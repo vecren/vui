@@ -14,10 +14,16 @@ enum class DrawColorSource { Fixed, Current };
 inline auto valid(DrawColorSource source) -> bool {
     return source == DrawColorSource::Fixed || source == DrawColorSource::Current;
 }
+struct ShapeShadow {
+    Color color;
+    Point offset;
+    Scalar sigma{};
+};
 class DrawOp {
     RSTD_ENUM(DrawOp, (Save), (Restore), (Transform, (vui::Transform value;)),
               (Clip, (vui::Shape value;)),
               (Shape, (vui::Shape shape; Color color; Scalar border_width; DrawColorSource color_source;)),
+              (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;)),
               (BackdropBlur, (vui::Shape mask; Scalar sigma;)),
               (Text, (TextLayout layout; Point origin; Color color; TextEffects effects{}; TextColors colors{};)),
               (Image, (ImageData data; Rect destination; Rect source; ImageSampling sampling;
@@ -198,6 +204,30 @@ class Canvas {
     void rect(Rect bounds, Color color, Scalar radius = 0,
               DrawColorSource color_source = DrawColorSource::Fixed) {
         fill(Shape::rounded_rect(bounds, radius), color, color_source);
+    }
+    void shadow(Shape shape, ShapeShadow shadow) {
+        if (!active())
+            return;
+        if (!shape.valid() || !shadow.color.valid() || !finite(shadow.offset.x) ||
+            !finite(shadow.offset.y) || !finite(shadow.sigma) || shadow.sigma < 0) {
+            reject(RecordingError::InvalidValue);
+            return;
+        }
+        if (shape.empty() || shadow.color.a == 0)
+            return;
+        shape = shape.normalized();
+        shape.bounds.x += shadow.offset.x;
+        shape.bounds.y += shadow.offset.y;
+        const auto spread = 3 * shadow.sigma;
+        const auto &box = shape.bounds;
+        const Rect bounds{box.x - spread, box.y - spread,
+                          box.width + 2 * spread, box.height + 2 * spread};
+        if (!shape.bounds.valid() || !bounds.valid()) {
+            reject(RecordingError::InvalidValue);
+            return;
+        }
+        include(bounds);
+        operations_.push(DrawOp::ShapeShadow(shape, bounds, shadow.sigma, shadow.color));
     }
     void backdrop_blur(Shape mask, Scalar sigma) {
         if (!active())

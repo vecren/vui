@@ -638,6 +638,15 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                     }
                 }
                 item.clip = value.clip;
+            } else if (draw.is_ShapeShadow()) {
+                const auto &value = draw.as_ShapeShadow();
+                shape_values(item.data.uv, item.data.radial, item.data.params[0], value.shape);
+                rectangle_values(item.data.rect, value.bounds);
+                // Fill is -1; a shadow encodes sigma below the fill and stroke range.
+                item.data.params[1] = -2 - static_cast<float>(value.sigma);
+                color(value.color);
+                transform_values(item.data, value.transform);
+                item.clip = value.clip;
             } else if (draw.is_BackdropBlur()) {
                 const auto &value = draw.as_BackdropBlur();
                 if (value.transform.inverse().is_none())

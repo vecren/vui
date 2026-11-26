@@ -48,6 +48,8 @@ class FrameDraw {
     RSTD_ENUM(FrameDraw,
               (Shape, (vui::Shape shape; Color color; Scalar border_width; Transform transform;
                        Index clip; RenderId node;)),
+              (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;
+                             Transform transform; Index clip; RenderId node;)),
               (BackdropBlur, (vui::Shape mask; Scalar sigma; Transform transform; Index clip; RenderId node;)),
               (Text, (TextLayout layout; Point origin; Color color; Transform transform; Index clip;
                       RenderId node; TextEffects effects{}; TextColors colors{}; Color tint{1, 1, 1, 1};)),
@@ -227,6 +229,11 @@ class FramePlanner {
                                  ? node->properties.paint_color : value.color;
                 output_.passes[usize(target)].draws.push(FrameDraw::Shape(
                     value.shape, color.modulate(node->properties.content_tint), value.border_width,
+                    state.transform, state.clip, id));
+            } else if (op.is_ShapeShadow()) {
+                const auto &value = op.as_ShapeShadow();
+                output_.passes[usize(target)].draws.push(FrameDraw::ShapeShadow(
+                    value.shape, value.bounds, value.sigma, value.color.modulate(node->properties.content_tint),
                     state.transform, state.clip, id));
             } else if (op.is_BackdropBlur()) {
                 const auto &value = op.as_BackdropBlur();
