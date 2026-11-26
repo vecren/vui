@@ -21,6 +21,7 @@ class SliderState {
     SliderOptions options_;
     SliderParts parts_;
     Scalar value_,grab_{};
+    Option<Scalar> composed_value_;
     UiId id_;
     String label_;
     bool semantics_pending_{};
@@ -31,12 +32,22 @@ class SliderState {
     auto geometry(UiId id,Point local) const -> Option<Geometry>;
     auto describe() -> Result<empty, UiError>;
     auto refresh_semantics() -> Result<empty, UiError>;
+    auto refresh_presentation(bool position_changed) -> Result<empty, UiError>;
+    void clear_press();
     auto write(Scalar value) -> bool;
     void drag(const Geometry &geometry);
   public:
     SliderState(UiSession &session, SliderOptions options, ref<str> label = ""_str)
         : session_(session), options_(options), value_(options.minimum), label_(String::make(label)) {}
+    SliderState(UiSession &session, SliderOptions options, ref<str> label, Scalar value)
+        : SliderState(session, options, label) {
+        composed_value_ = Some(value);
+        value_ = options.bounded(value);
+    }
     auto connect(UiId id) -> Result<empty,ControlError>;
+    auto configure(SliderOptions options, ref<str> label, Scalar value) -> Result<empty, UiError>;
+    auto options() const -> SliderOptions { return options_; }
+    void layout_parts(SliderParts parts) { parts_ = parts; }
     auto parts(UiDocument &ui,SliderParts value) -> Result<empty,UiError>;
     auto set(Scalar value) -> Result<empty, UiError>;
     auto status() const -> SliderStatus {return {value_,options_.ratio(value_),pointer_.is_some()};}

@@ -63,6 +63,12 @@ auto button(ref<str> title, F clicked, ButtonStyle appearance = {}, ButtonOption
         {.role = SemanticsRole::Text, .label = String::make(title)});
     return button(rstd::move(label), rstd::move(clicked), appearance, options, source);
 }
+template <class F>
+auto pressable(Element content, F clicked, ButtonOptions options = {},
+               rstd::source_location source = rstd::source_location::current()) -> Element {
+    options.appearance = ButtonAppearance::Custom;
+    return button(rstd::move(content), rstd::move(clicked), {}, options, source);
+}
 struct ScrollElement {
     ScrollStyle scroll;
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef>;

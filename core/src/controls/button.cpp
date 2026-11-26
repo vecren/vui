@@ -320,6 +320,8 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
     paint(context, event.current);
     auto current = status();
     if (previous != current) {
+        if (options_.appearance == ButtonAppearance::Custom)
+            context.document().invalidate_paint(event.current);
         if (tint_.is_some()) tint_->get()->update(current);
         status_changed_.emit(context.document(), event.current, current).unwrap();
     }

@@ -7,10 +7,11 @@ using namespace rstd::literals;
 
 export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
-inline auto context(CallSite site) -> ComposeResult<CompositionContext *> {
-    if (!site.id || !current()) {
+inline auto context(CallSite site, bool requires_site = true) -> ComposeResult<CompositionContext *> {
+    const auto missing_site = requires_site && !site.id;
+    if (missing_site || !current()) {
         ComposeError error(ComposeStage::Evaluation);
-        error.operation = String::make(!site.id ? "compose hook requires compiler site"_str : "compose hook requires active evaluation"_str);
+        error.operation = String::make(missing_site ? "compose hook requires compiler site"_str : "compose hook requires active evaluation"_str);
         error.source = site.source;
         return Err(rstd::move(error));
     }
@@ -87,7 +88,7 @@ auto read(vui::state::Value<T> value, CallSite site = {}) -> ComposeResult<vui::
 template <class T>
 [[clang::annotate("vui.compose.hook.v2")]]
 auto read(const CompositionLocal<T> &local, CallSite site = {}) -> ComposeResult<LocalSnapshot<T>> {
-    auto opened = compiler::context(site); if (opened.is_err()) return Err(opened.unwrap_err());
+    auto opened = compiler::context(site, false); if (opened.is_err()) return Err(opened.unwrap_err());
     return compiler::located(opened.unwrap()->read(local), site);
 }
 [[clang::annotate("vui.compose.hook.v2")]]

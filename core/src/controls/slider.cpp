@@ -18,9 +18,23 @@ auto SliderOptions::bounded(Scalar value) const -> Scalar {
 
 auto SliderState::geometry(UiId id,Point local) const -> Option<Geometry> {
     auto snapshot=session_.input().snapshot();if(snapshot.is_none())return None();
-    auto range=parts_.range.valid() ? parts_.range : id;auto node=snapshot->get(range);if(!node)return None();
     auto source=snapshot->get(id);if(!source)return None();
     auto source_point=source->content_position(local);if(source_point.is_none())return None();
+    if (composed_value_.is_some()) {
+        if (source->children.len() != usize(2)) return None();
+        auto range = snapshot->get(source->children[usize(0)]);
+        auto thumb = snapshot->get(source->children[usize(1)]);
+        if (!range || range->layout_slot.is_none() || !thumb || thumb->layout_slot.is_none()) return None();
+        auto track = *range->layout_slot;
+        auto handle = *thumb->layout_slot;
+        handle.x -= track.x;
+        handle.y -= track.y;
+        bool horizontal = options_.axis == SliderAxis::Horizontal;
+        return Some(Geometry{{source_point->x - track.x, source_point->y - track.y},
+                             horizontal ? track.width : track.height,
+                             horizontal ? handle.width : handle.height, handle});
+    }
+    auto range=parts_.range.valid() ? parts_.range : id;auto node=snapshot->get(range);if(!node)return None();
     auto transform=snapshot->content_transform_to(id,range);if(transform.is_err())return None();
     auto mapped=transform->map(*source_point);if(!finite(mapped.x) || !finite(mapped.y))return None();
     auto size=node->content_geometry.size;
@@ -73,6 +87,50 @@ auto SliderState::refresh_semantics() -> Result<empty, UiError> {
     return Ok(empty{});
 }
 
+auto SliderState::refresh_presentation(bool position_changed) -> Result<empty, UiError> {
+    if (composed_value_.is_none() || !id_.valid()) return Ok(empty{});
+    auto &ui = session_.document();
+    if (position_changed) {
+        auto placed = ui.invalidate_placement(id_);
+        if (placed.is_err()) return Err(placed.unwrap_err());
+    }
+    const UiId targets[]{id_, parts_.range, parts_.handle};
+    for (auto target : targets) {
+        if (!ui.valid(target)) continue;
+        auto painted = ui.invalidate_paint(target);
+        if (painted.is_err()) return Err(painted.unwrap_err());
+    }
+    return Ok(empty{});
+}
+
+void SliderState::clear_press() {
+    if (pointer_.is_none()) return;
+    pointer_ = None();
+    (void)refresh_presentation(false);
+}
+
+auto SliderState::configure(SliderOptions options, ref<str> label, Scalar value)
+    -> Result<empty, UiError> {
+    if (composed_value_.is_none() || !options.valid() || !finite(value) ||
+        value < options.minimum || value > options.maximum)
+        return Err(UiError::InvalidValue);
+    const auto range_changed = options.minimum != options_.minimum || options.maximum != options_.maximum;
+    const auto next = options.bounded(*composed_value_ != value || range_changed ? value : value_);
+    const auto value_changed = value_ != next;
+    const auto label_changed = label_.as_str() != label;
+    const auto position_changed = value_changed || options.reversed != options_.reversed || range_changed;
+    options_ = options;
+    value_ = next;
+    composed_value_ = Some(value);
+    if (label_changed) label_ = String::make(label);
+    if (position_changed) {
+        auto refreshed = refresh_presentation(true);
+        if (refreshed.is_err()) return Err(refreshed.unwrap_err());
+    }
+    if (value_changed || label_changed) return refresh_semantics();
+    return Ok(empty{});
+}
+
 auto SliderState::set(Scalar value) -> Result<empty, UiError> {
     if (!finite(value) || value < options_.minimum || value > options_.maximum) return Err(UiError::InvalidValue);
     value = options_.bounded(value);
@@ -81,7 +139,8 @@ auto SliderState::set(Scalar value) -> Result<empty, UiError> {
     value_ = value;
     auto updated = refresh_semantics();
     if (updated.is_err()) value_ = previous;
-    return updated;
+    if (updated.is_err()) return updated;
+    return refresh_presentation(true);
 }
 
 auto SliderState::write(Scalar value) -> bool {
@@ -89,12 +148,14 @@ auto SliderState::write(Scalar value) -> bool {
     if (value == value_) return false;
     value_ = value;
     refresh_semantics();
+    (void)refresh_presentation(true);
     changed_.emit(value_).unwrap();
     return true;
 }
 
 auto SliderState::connect(UiId id) -> Result<empty,ControlError> {
-    auto connected=session_.input().on_pointer_availability_changed(id,[&session=session_,id](bool available){if(!available)if(auto state=session.document().state<SliderState>(id))state->pointer_=None();});
+    if (availability_.alive() && id_ == id) return Ok(empty{});
+    auto connected=session_.input().on_pointer_availability_changed(id,[&session=session_,id](bool available){if(!available)if(auto state=session.document().state<SliderState>(id))state->clear_press();});
     if (connected.is_err()) return Err(ControlError{{}, Some(connected.unwrap_err())});
     id_ = id;
     auto described = describe();
@@ -104,14 +165,18 @@ auto SliderState::connect(UiId id) -> Result<empty,ControlError> {
 }
 
 auto SliderState::parts(UiDocument &ui,SliderParts value) -> Result<empty,UiError> {
-    if(pointer_.is_some())return Err(UiError::InvalidValue);
+    if(pointer_.is_some() || composed_value_.is_some())return Err(UiError::InvalidValue);
     if((value.range.valid() && !ui.valid(value.range)) || (value.handle.valid() && !ui.valid(value.handle)))return Err(UiError::InvalidId);
     parts_=value;return Ok(empty{});
 }
 
 void SliderState::handle(EventContext &context,const RoutedEvent &event) {
     const auto &input=event.input;PointerKey pointer{input.device,input.pointer};
-    if(input.type==EventType::CaptureLost || input.type==EventType::PointerCancel){if(pointer_==Some(pointer))pointer_=None();return;}
+    if(input.type==EventType::CaptureLost || input.type==EventType::PointerCancel){if(pointer_==Some(pointer))clear_press();return;}
+    if (input.type == EventType::FocusGained || input.type == EventType::FocusLost) {
+        if (event.target == event.current) (void)refresh_presentation(false);
+        return;
+    }
     auto increment = options_.step > 0 ? options_.step : options_.keyboard_step;
     if (input.type == EventType::SemanticAction) {
         if (event.target != event.current || context.default_prevented()) return;
@@ -137,16 +202,17 @@ void SliderState::handle(EventContext &context,const RoutedEvent &event) {
     if(input.type!=EventType::PointerMove && input.pointer_kind!=PointerKind::Touch && input.button!=PointerButton::Primary)return;
     if(input.type==EventType::PointerDown && pointer_.is_some())return;
     auto shape=geometry(event.current,event.local);
-    if(shape.is_none()){if(pointer_.is_some()){pointer_=None();context.release_pointer();}return;}
+    if(shape.is_none()){if(pointer_.is_some()){clear_press();context.release_pointer();}return;}
     if(input.type==EventType::PointerDown){
         if(shape->length<=0 || context.capture_pointer().is_err())return;
         pointer_=Some(pointer);context.focus();grab_=0;
-        if(parts_.handle.valid() && shape->handle.contains(shape->point) && shape->handle_length>0){
+        if(shape->handle_length>0 && shape->handle.contains(shape->point)){
             auto coordinate=options_.axis==SliderAxis::Horizontal ? shape->point.x : shape->point.y;
             auto start=options_.axis==SliderAxis::Horizontal ? shape->handle.x : shape->handle.y;
             grab_=(coordinate-start)/shape->handle_length-.5;
         }else drag(*shape);
-    }else{drag(*shape);if(input.type==EventType::PointerUp){pointer_=None();context.release_pointer();}}
+        (void)refresh_presentation(false);
+    }else{drag(*shape);if(input.type==EventType::PointerUp){clear_press();context.release_pointer();}}
     context.prevent_default();context.stop_propagation();
 }
 
