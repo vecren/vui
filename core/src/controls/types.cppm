@@ -14,6 +14,12 @@ struct ButtonStatus {
     bool pressed{}, focused{}, hovered{}, held{};
     friend auto operator==(const ButtonStatus &, const ButtonStatus &) -> bool = default;
 };
+enum class ButtonInteractionKind { Press, Release, Cancel, HoverEnter, HoverExit, Focus, Unfocus };
+struct ButtonInteraction {
+    UiId source;
+    ButtonInteractionKind kind;
+    Option<Point> position;
+};
 enum class ButtonVisualState { Normal, Hovered, Pressed, Focused, Disabled };
 inline auto button_visual_state(ButtonStatus status, bool enabled, bool retain_press_outside=false) -> ButtonVisualState {
     return !enabled ? ButtonVisualState::Disabled

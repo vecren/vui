@@ -72,6 +72,7 @@ class ButtonState {
     Option<rstd::rc::Rc<ButtonTintState>> tint_;
     Signal<void(EventContext &, const ClickEvent &)> clicked_;
     Signal<void(UiDocument &, UiId, const ButtonStatus &)> status_changed_;
+    Signal<void(UiDocument &, const ButtonInteraction &)> interactions_;
     Option<PointerKey> pointer_;
     Option<Key> key_;
     bool inside_{}, focused_{}, hovered_{};
@@ -117,6 +118,10 @@ class ButtonState {
     template <class F>
     auto on_status_changed(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return status_changed_.connect(registry, rstd::move(callback));
+    }
+    template <class F>
+    auto on_interaction(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+        return interactions_.connect(registry, rstd::move(callback));
     }
     template <class T, class F>
     auto bind_status_changed(BindingRegistry &registry, rstd::rc::Weak<T> receiver, F callback)
@@ -229,6 +234,16 @@ class Button {
         return Ok(rstd::move(binding));
     }
     static auto status(UiDocument &document, UiId id) -> Option<ButtonStatus>;
+    template <class F>
+    static auto on_interaction(UiDocument &document, UiId id, F callback) -> Result<Binding, ControlError> {
+        auto state = document.state<ButtonState>(id);
+        if (!state)
+            return Err(ControlError{Some(UiError::InvalidId), {}});
+        auto binding = state->on_interaction(document.bindings(), rstd::move(callback));
+        if (binding.is_err())
+            return Err(ControlError{Some(UiError::Limit), {}});
+        return Ok(binding.unwrap());
+    }
     static auto set_tint(UiSession &session, UiId id, UiId target, ButtonTintStyle style = {})
         -> Result<empty, ControlError>;
     static auto set_tint_frame_interval(UiDocument &ui, UiId id, Serial value)
