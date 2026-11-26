@@ -13,6 +13,8 @@ struct DocumentTextContent {
     TextWrap wrap{TextWrap::WordOrCharacter};
     TextAlignment alignment{TextAlignment::Natural};
     Scalar line_spacing{};
+    Option<Scalar> line_height;
+    TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
     Scalar character_spacing{};
     TextSpacing spacing;
     Index max_lines{};

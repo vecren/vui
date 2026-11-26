@@ -266,6 +266,8 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth) 
             ++stats_.text_layouts;
             TextRequest request{text.value.as_str(), text.family.as_str(), text.language.as_str(),
                 text.size, wrap_width, text.direction, text.wrap, text.bold, text.italic, text.alignment, text.line_spacing};
+            request.line_height = text.line_height;
+            request.line_height_alignment = text.line_height_alignment;
             request.character_spacing = text.character_spacing;
             request.spacing = text.spacing;
             request.max_lines=text.max_lines;request.overflow=text.overflow;
@@ -284,6 +286,8 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth) 
             }
             auto size=result->font_size();
             if (result->inline_objects() != text.inline_images.objects() || result->font_spans() != text.font_spans || result->line_breaks()!=text.line_breaks ||
+                (text.line_height.is_some() && (result->line_height() != text.line_height ||
+                    result->line_height_alignment() != text.line_height_alignment)) ||
                 (text.auto_size.is_some() && (size.is_none() || *size<text.auto_size->minimum || *size>text.auto_size->maximum))) {
                 text.error = Some(TextError::Unsupported);
                 return Err(UiError::TextLayoutFailed);

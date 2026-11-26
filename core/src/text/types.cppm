@@ -26,6 +26,7 @@ using vectext::TextWrap;
 using vectext::TextOverflow;
 using vectext::TextAutoSize;
 using vectext::TextLineBreaks;
+using vectext::TextLineHeightAlignment;
 using vectext::TextWhitespace;
 using vectext::TextAlignment;
 using vectext::TextAffinity;

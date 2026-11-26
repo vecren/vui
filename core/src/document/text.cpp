@@ -8,7 +8,9 @@ auto UiDocument::format_changed(const TextContent &text, TextFormat format) -> b
     return text.family.as_str() != format.family || text.language.as_str() != format.language ||
         text.size != format.size || text.direction != format.direction ||
         text.wrap != format.wrap || text.bold != format.bold || text.italic != format.italic ||
-        text.alignment != format.alignment || text.line_spacing != format.line_spacing || text.character_spacing != format.character_spacing || text.spacing != format.spacing ||
+        text.alignment != format.alignment || text.line_spacing != format.line_spacing ||
+        text.line_height != format.line_height || text.line_height_alignment != format.line_height_alignment ||
+        text.character_spacing != format.character_spacing || text.spacing != format.spacing ||
         text.max_lines != format.max_lines || text.overflow != format.overflow || text.auto_size!=format.auto_size || text.source!=format.source || text.line_breaks!=format.line_breaks || text.whitespace!=format.whitespace;
 }
 
@@ -22,6 +24,8 @@ void UiDocument::assign_format(TextContent &text, TextFormat format) {
         text.italic = format.italic;
         text.alignment = format.alignment;
         text.line_spacing = format.line_spacing;
+        text.line_height = format.line_height;
+        text.line_height_alignment = format.line_height_alignment;
         text.character_spacing = format.character_spacing;
         text.spacing = format.spacing;
         text.max_lines = format.max_lines;
@@ -40,6 +44,8 @@ auto UiDocument::text_format(const TextContent &text) -> TextFormat {
     result.italic = text.italic;
     result.alignment = text.alignment;
     result.line_spacing = text.line_spacing;
+    result.line_height = text.line_height;
+    result.line_height_alignment = text.line_height_alignment;
     result.character_spacing = text.character_spacing;
     result.spacing = text.spacing;
     result.max_lines = text.max_lines;
@@ -61,6 +67,9 @@ auto UiDocument::merge_format(TextFormat current, TextFormat before, TextFormat 
     if (before.italic != value.italic) current.italic = value.italic;
     if (before.alignment != value.alignment) current.alignment = value.alignment;
     if (before.line_spacing != value.line_spacing) current.line_spacing = value.line_spacing;
+    if (before.line_height != value.line_height) current.line_height = value.line_height;
+    if (before.line_height_alignment != value.line_height_alignment)
+        current.line_height_alignment = value.line_height_alignment;
     if (before.character_spacing != value.character_spacing) current.character_spacing = value.character_spacing;
     if (before.spacing != value.spacing) current.spacing = value.spacing;
     if (before.max_lines != value.max_lines) current.max_lines = value.max_lines;
