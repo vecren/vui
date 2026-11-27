@@ -60,8 +60,34 @@ enum class Key {
     End,
     PageUp,
     PageDown,
-    A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
-    Backspace, Delete
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
+    I,
+    J,
+    K,
+    L,
+    M,
+    N,
+    O,
+    P,
+    Q,
+    R,
+    S,
+    T,
+    U,
+    V,
+    W,
+    X,
+    Y,
+    Z,
+    Backspace,
+    Delete
 };
 enum class ScrollUnit { Pixels, Lines };
 struct Modifiers {
@@ -106,27 +132,33 @@ class TextInput {
     Option<rstd::sync::Arc<Data>> data_;
     TextInput(ref<str> text, Option<TextInputSelection> selection)
         : data_(Some(rstd::sync::Arc<Data>::make(text, selection))) {}
+
   public:
     TextInput() = default;
-    TextInput(const TextInput &other) : data_(other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>()) {}
+    TextInput(const TextInput &other)
+        : data_(other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>()) {}
     auto operator=(const TextInput &other) -> TextInput & {
-        if (this != &other) data_ = other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>();
+        if (this != &other)
+            data_ = other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>();
         return *this;
     }
     TextInput(TextInput &&) = default;
     auto operator=(TextInput &&) -> TextInput & = default;
     static auto create(ref<str> text, Option<TextInputSelection> selection = {}) -> Result<TextInput, InputError> {
-        if (text->len() > usize(~Index{})) return Err(InputError::Limit);
+        if (text->len() > usize(~Index{}))
+            return Err(InputError::Limit);
         if (selection.is_some() &&
             (usize(selection->start) > text->len() || !text->is_char_boundary(usize(selection->start)) ||
-             (selection->end.is_some() && (*selection->end < selection->start ||
-                usize(*selection->end) > text->len() || !text->is_char_boundary(usize(*selection->end))))))
+             (selection->end.is_some() && (*selection->end < selection->start || usize(*selection->end) > text->len() ||
+                                           !text->is_char_boundary(usize(*selection->end))))))
             return Err(InputError::InvalidEvent);
         return Ok(TextInput(text, selection));
     }
     auto present() const -> bool { return data_.is_some(); }
     auto text() const -> ref<str> { return data_.is_some() ? (*data_)->text.as_str() : ""_str; }
-    auto selection() const -> Option<TextInputSelection> { return data_.is_some() ? (*data_)->selection : None<TextInputSelection>(); }
+    auto selection() const -> Option<TextInputSelection> {
+        return data_.is_some() ? (*data_)->selection : None<TextInputSelection>();
+    }
 };
 struct TextPreeditCursor {
     Index anchor{}, cursor{};
@@ -145,14 +177,17 @@ struct TextInputEditing {
     Option<TextInputSelection> composition;
     auto present() const -> bool { return text.present(); }
     auto valid() const -> bool {
-        if (!text.present()) return anchor == 0 && cursor == 0 && composition.is_none();
+        if (!text.present())
+            return anchor == 0 && cursor == 0 && composition.is_none();
         auto value = text.text();
-        if (usize(anchor) > value->len() || usize(cursor) > value->len() ||
-            !value->is_char_boundary(usize(anchor)) || !value->is_char_boundary(usize(cursor))) return false;
+        if (usize(anchor) > value->len() || usize(cursor) > value->len() || !value->is_char_boundary(usize(anchor)) ||
+            !value->is_char_boundary(usize(cursor)))
+            return false;
         if (composition.is_some()) {
             auto range = *composition;
             if (range.end.is_none() || *range.end < range.start || usize(*range.end) > value->len() ||
-                !value->is_char_boundary(usize(range.start)) || !value->is_char_boundary(usize(*range.end))) return false;
+                !value->is_char_boundary(usize(range.start)) || !value->is_char_boundary(usize(*range.end)))
+                return false;
         }
         return true;
     }
@@ -165,20 +200,21 @@ struct TextInputTransaction {
     Option<TextSurroundingRevision> expected_surrounding;
     TextInputEditing editing;
     auto valid() const -> bool {
-        if (!editing.valid()) return false;
-        if (editing.present()) return !commit.present() && !preedit.present() &&
-            !delete_before && !delete_after && preedit_cursor.is_none() &&
-            (expected_surrounding.is_none() || expected_surrounding->text != 0);
+        if (!editing.valid())
+            return false;
+        if (editing.present())
+            return !commit.present() && !preedit.present() && !delete_before && !delete_after &&
+                   preedit_cursor.is_none() && (expected_surrounding.is_none() || expected_surrounding->text != 0);
         if ((expected_surrounding.is_some() && expected_surrounding->text == 0) ||
             (commit.present() && commit.selection().is_some()) ||
-            (preedit.present() && preedit.selection().is_some()) ||
-            (preedit_cursor.is_some() && !preedit.present())) return false;
+            (preedit.present() && preedit.selection().is_some()) || (preedit_cursor.is_some() && !preedit.present()))
+            return false;
         if (preedit_cursor.is_some() && preedit_cursor->visible) {
             auto text = preedit.text();
-            if (usize(preedit_cursor->anchor) > text->len() ||
-                usize(preedit_cursor->cursor) > text->len() ||
+            if (usize(preedit_cursor->anchor) > text->len() || usize(preedit_cursor->cursor) > text->len() ||
                 !text->is_char_boundary(usize(preedit_cursor->anchor)) ||
-                !text->is_char_boundary(usize(preedit_cursor->cursor))) return false;
+                !text->is_char_boundary(usize(preedit_cursor->cursor)))
+                return false;
         }
         return true;
     }
@@ -187,18 +223,21 @@ class TextTransaction {
     Option<rstd::sync::Arc<TextInputTransaction>> data_;
     explicit TextTransaction(TextInputTransaction transaction)
         : data_(Some(rstd::sync::Arc<TextInputTransaction>::make(rstd::move(transaction)))) {}
+
   public:
     TextTransaction() = default;
     TextTransaction(const TextTransaction &other)
         : data_(other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<TextInputTransaction>>()) {}
     auto operator=(const TextTransaction &other) -> TextTransaction & {
-        if (this != &other) data_ = other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<TextInputTransaction>>();
+        if (this != &other)
+            data_ = other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<TextInputTransaction>>();
         return *this;
     }
     TextTransaction(TextTransaction &&) = default;
     auto operator=(TextTransaction &&) -> TextTransaction & = default;
     static auto create(TextInputTransaction transaction) -> Result<TextTransaction, InputError> {
-        if (!transaction.valid()) return Err(InputError::InvalidEvent);
+        if (!transaction.valid())
+            return Err(InputError::InvalidEvent);
         return Ok(TextTransaction(rstd::move(transaction)));
     }
     auto get() const -> const TextInputTransaction * {
@@ -216,25 +255,30 @@ struct TextSurrounding {
     Index anchor{}, cursor{};
     auto present() const -> bool { return text.present(); }
     auto valid() const -> bool {
-        if (!present()) return anchor == 0 && cursor == 0;
+        if (!present())
+            return anchor == 0 && cursor == 0;
         auto content = text.text();
         return content->len() <= usize(~Index{}) && usize(anchor) <= content->len() &&
-            usize(cursor) <= content->len() && content->is_char_boundary(usize(anchor)) &&
-            content->is_char_boundary(usize(cursor));
+               usize(cursor) <= content->len() && content->is_char_boundary(usize(anchor)) &&
+               content->is_char_boundary(usize(cursor));
     }
     auto window(Index max_bytes) const -> Option<TextSurroundingRange> {
-        if (!present() || !valid()) return None();
+        if (!present() || !valid())
+            return None();
         auto content = text.text();
         Index length = Index(content->len().to_primitive());
         auto low = rstd::cmp::min(anchor, cursor), high = rstd::cmp::max(anchor, cursor);
-        if (high - low > max_bytes) return None();
+        if (high - low > max_bytes)
+            return None();
         auto room = max_bytes - (high - low);
         auto left = rstd::cmp::min(low, room / 2);
         auto right = rstd::cmp::min(length - high, room - left);
         left += rstd::cmp::min(low - left, room - left - right);
         auto start = low - left, end = high + right;
-        while (start < low && !content->is_char_boundary(usize(start))) ++start;
-        while (end > high && !content->is_char_boundary(usize(end))) --end;
+        while (start < low && !content->is_char_boundary(usize(start)))
+            ++start;
+        while (end > high && !content->is_char_boundary(usize(end)))
+            --end;
         return Some(TextSurroundingRange{TextBoundaries(text), start, end, anchor - start, cursor - start});
     }
     auto operator==(const TextSurrounding &) const -> bool = default;
@@ -249,8 +293,9 @@ struct TextInputState {
     TextInputRequest request;
     TextSurrounding surrounding;
     TextChangeCause change_cause{TextChangeCause::Other};
-    auto valid() const -> bool { return request.valid() && surrounding.valid() &&
-        unsigned(change_cause) <= unsigned(TextChangeCause::Other); }
+    auto valid() const -> bool {
+        return request.valid() && surrounding.valid() && unsigned(change_cause) <= unsigned(TextChangeCause::Other);
+    }
     auto operator==(const TextInputState &) const -> bool = default;
 };
 enum class ScrollPhase { Unknown, Begin, Update, End };

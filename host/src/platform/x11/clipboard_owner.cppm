@@ -34,9 +34,10 @@ class X11ClipboardOwner {
     auto valid_text(ref<str> text) const -> Option<ClipboardError>;
     auto latin() const -> bool;
     auto bytes(ffi::xcb_atom_t target) const -> Vec<u8>;
-    void change(ffi::xcb_window_t window, ffi::xcb_atom_t property, ffi::xcb_atom_t type,
-                rstd::uint8_t format, rstd::uint32_t length, const void *data) {
-        xcb_->xcb_change_property(connection_, ffi::XCB_PROP_MODE_REPLACE, window, property, type, format, length, data);
+    void change(ffi::xcb_window_t window, ffi::xcb_atom_t property, ffi::xcb_atom_t type, rstd::uint8_t format,
+                rstd::uint32_t length, const void *data) {
+        xcb_->xcb_change_property(connection_, ffi::XCB_PROP_MODE_REPLACE, window, property, type, format, length,
+                                  data);
     }
     auto convert(ffi::xcb_window_t window, ffi::xcb_atom_t target, ffi::xcb_atom_t property) -> bool;
     auto convert_multiple(ffi::xcb_window_t window, ffi::xcb_atom_t property) -> bool;
@@ -45,6 +46,7 @@ class X11ClipboardOwner {
     void send_next(usize index);
     void process(const ffi::xcb_generic_event_t &generic);
     auto server_timestamp() -> bool;
+
   public:
     X11ClipboardOwner() = default;
     X11ClipboardOwner(const X11ClipboardOwner &) = delete;

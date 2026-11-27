@@ -29,6 +29,7 @@ class Application {
     gpu::PresentMode presentation_{gpu::PresentMode::Fifo};
     bool opened_{}, running_{}, finished_{};
     auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks) -> Result<RunStats, RunError>;
+
   public:
     Application();
     Application(const Application &) = delete;
@@ -37,11 +38,13 @@ class Application {
     auto session() -> UiSession & { return session_; }
     // Producer contexts obtain a shared device before the renderer thread starts.
     auto device_session() const -> Result<vrento::vulkan::DeviceSession, gpu::Error> {
-        if (!opened_ || running_) return Err(gpu::Error{gpu::Stage::State});
+        if (!opened_ || running_)
+            return Err(gpu::Error{gpu::Stage::State});
         return renderer_.device_session();
     }
     auto set_image_cache_limits(gpu::ImageCacheLimits limits) -> Result<empty, gpu::Error> {
-        if (!opened_ || running_) return Err(gpu::Error{gpu::Stage::State});
+        if (!opened_ || running_)
+            return Err(gpu::Error{gpu::Stage::State});
         return renderer_.set_image_cache_limits(limits);
     }
     auto frame_waker() const -> Option<FrameWaker> { return window_.frame_waker(); }
@@ -55,7 +58,8 @@ class Application {
     auto request_capture() -> Result<Serial, FrameRequestError>;
     auto request_capture(CaptureSelection selection) -> Result<Serial, FrameRequestError>;
     auto snapshot() -> RenderSnapshot;
-    template <class Hooks> requires rstd::Impled<Hooks, RunHooks>
+    template <class Hooks>
+        requires rstd::Impled<Hooks, RunHooks>
     auto run(Hooks &hooks) -> Result<RunStats, RunError> {
         return run_with_hooks(dyn<RunHooks>::from_ref(hooks).as_mut_ref());
     }

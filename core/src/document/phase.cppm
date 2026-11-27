@@ -27,7 +27,11 @@ struct DocumentPhaseObservation {
     Vec<state::Subscription> subscriptions;
     DocumentPhaseObservation(UiId node, UiPhase stage, Serial generation)
         : target(node), phase(stage), mount(generation) {}
-    void close() { active = false; pending = false; subscriptions.clear(); }
+    void close() {
+        active = false;
+        pending = false;
+        subscriptions.clear();
+    }
 };
 struct DocumentPhaseCandidate {
     rstd::rc::Rc<DocumentPhaseObservation> observation;
@@ -42,6 +46,7 @@ class DocumentPhaseTransaction {
     };
     Vec<Protection> protections_;
     Vec<UiPhaseDiagnostic> &diagnostics_;
+
   public:
     Vec<DocumentPhaseCandidate> candidates;
     bool published{};
@@ -57,16 +62,15 @@ class DocumentPhaseReadScope final : public state::ReadObserver {
     bool previous_{}, finished_{};
     Option<state::StateError> error_;
     state::ReadTracking tracking_{*this};
+
   public:
-    DocumentPhaseReadScope(DocumentPhaseTransaction &transaction, UiId node, UiPhase phase,
-                           Serial mount, bool previous)
+    DocumentPhaseReadScope(DocumentPhaseTransaction &transaction, UiId node, UiPhase phase, Serial mount, bool previous)
         : transaction_(transaction), observation_(rstd::rc::make_rc<DocumentPhaseObservation>(node, phase, mount)),
           previous_(previous) {}
     DocumentPhaseReadScope(const DocumentPhaseReadScope &) = delete;
     DocumentPhaseReadScope(DocumentPhaseReadScope &&) = delete;
     ~DocumentPhaseReadScope();
-    auto observed(const state::GraphView &graph, const state::NodeId &value)
-        -> Option<state::StateError> override;
+    auto observed(const state::GraphView &graph, const state::NodeId &value) -> Option<state::StateError> override;
     auto finish(bool executed = true) -> Option<UiError>;
 };
 }

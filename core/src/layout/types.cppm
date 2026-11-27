@@ -27,9 +27,8 @@ struct LayoutStyle {
     friend auto operator==(const LayoutStyle &, const LayoutStyle &) -> bool = default;
     auto valid() const -> bool {
         return (width.is_none() || (finite(*width) && *width >= 0)) &&
-               (height.is_none() || (finite(*height) && *height >= 0)) && finite(gap) &&
-               finite(padding) && gap >= 0 && padding >= 0 &&
-               LayoutConstraints{max_width, max_height, min_width, min_height}.valid() &&
+               (height.is_none() || (finite(*height) && *height >= 0)) && finite(gap) && finite(padding) && gap >= 0 &&
+               padding >= 0 && LayoutConstraints{max_width, max_height, min_width, min_height}.valid() &&
                valid_alignment(horizontal) && valid_alignment(vertical);
     }
 };

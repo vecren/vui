@@ -9,7 +9,10 @@ using namespace rstd::prelude;
 
 enum class X11ConnectionError { State, Connect, Watch };
 
-struct X11InternalConnection { int fd{}; rstd::uint64_t generation{}; };
+struct X11InternalConnection {
+    int fd{};
+    rstd::uint64_t generation{};
+};
 
 class X11Connection {
     friend struct X11ConnectionTest;
@@ -37,11 +40,13 @@ class X11Connection {
     auto xi_dispatch() -> const XiDispatch *;
     void copy_internal(Vec<X11InternalConnection> &result) const {
         result.clear();
-        for (auto item : internal_) result.push(rstd::move(item));
+        for (auto item : internal_)
+            result.push(rstd::move(item));
     }
     auto current(X11InternalConnection item) const -> bool;
     void process(X11InternalConnection item) {
-        if (display_ && current(item)) api().XProcessInternalConnection(display_, item.fd);
+        if (display_ && current(item))
+            api().XProcessInternalConnection(display_, item.fd);
     }
 };
 } // namespace vui::host::detail

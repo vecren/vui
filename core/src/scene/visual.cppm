@@ -22,9 +22,13 @@ class UiFrame {
     UiFrame(UiUpdate update, Vec<RenderId> ids, FramePlan plan)
         : data_(rstd::sync::Arc<Data>::make(Data{rstd::move(update), rstd::move(ids), rstd::move(plan)})) {}
     friend class VisualBuilder;
+
   public:
     UiFrame(const UiFrame &other) : data_(other.data_.clone()) {}
-    auto operator=(const UiFrame &other) -> UiFrame & { data_ = other.data_.clone(); return *this; }
+    auto operator=(const UiFrame &other) -> UiFrame & {
+        data_ = other.data_.clone();
+        return *this;
+    }
     UiFrame(UiFrame &&) = default;
     auto operator=(UiFrame &&) -> UiFrame & = default;
     auto plan() const -> FramePlan { return FramePlan(data_->plan); }
@@ -33,7 +37,8 @@ class UiFrame {
     auto update() const -> const UiUpdate & { return data_->update; }
     auto image(UiId node, Serial image_id) const -> Result<Option<FrameImage>, FrameError>;
     auto content(UiId node, Serial source_id) const -> Result<Option<FrameContent>, FrameError> {
-        if (!data_->update.get(node)) return Ok(None<FrameContent>());
+        if (!data_->update.get(node))
+            return Ok(None<FrameContent>());
         return data_->plan.content(data_->ids[usize(node.slot)], source_id);
     }
 };
@@ -58,8 +63,8 @@ class VisualBuilder {
             result.push(id(state, child));
         return Children(rstd::move(result));
     }
-    static auto same_children(const UiVisual &a, const Published &a_state, const UiVisual &b,
-                              const Published &b_state) -> bool {
+    static auto same_children(const UiVisual &a, const Published &a_state, const UiVisual &b, const Published &b_state)
+        -> bool {
         if (a.children.len() != b.children.len())
             return false;
         for (usize i{}; i < a.children.len(); ++i)
@@ -79,15 +84,14 @@ class VisualBuilder {
     }
     auto frame(FramePlan plan) const -> Result<UiFrame, PublishError> {
         auto identity = plan.identity();
-        if (!applied_ || identity.scene_session != session_ || identity.scene_revision != applied_->revision || identity.ui_revision != applied_->update.revision())
+        if (!applied_ || identity.scene_session != session_ || identity.scene_revision != applied_->revision ||
+            identity.ui_revision != applied_->update.revision())
             return Err(PublishError::StaleUpdate);
         return Ok(UiFrame(UiUpdate(applied_->update), Vec<RenderId>::from(applied_->ids.as_slice()), rstd::move(plan)));
     }
     auto last_build_timings() const -> Option<BuildTimings> { return last_timings_; }
-    auto build(UiUpdate update, DiagnosticsOptions options = {})
-        -> Result<RenderTransaction, PublishError> {
-        BuildTimings sample{
-            update.document(), update.revision(), session_, applied_revision_, {}, {}, {}};
+    auto build(UiUpdate update, DiagnosticsOptions options = {}) -> Result<RenderTransaction, PublishError> {
+        BuildTimings sample{update.document(), update.revision(), session_, applied_revision_, {}, {}, {}};
         CpuTimer timer(options.timings ? &sample.build : nullptr);
         auto result = build_impl(rstd::move(update));
         timer.pause();
@@ -127,8 +131,7 @@ class VisualBuilder {
         next.ids.reserve(capacity);
         for (usize i{}; i < capacity; ++i)
             next.ids.push(RenderId{});
-        TransactionBuilder transaction(
-            {session_, applied_revision_, next.revision, next.update.revision()});
+        TransactionBuilder transaction({session_, applied_revision_, next.revision, next.update.revision()});
         for (const auto &visual : next.update.visuals()) {
             auto previous = applied_.is_some() ? applied_->update.get(visual.id) : nullptr;
             if (previous && previous->mount_generation == visual.mount_generation) {
@@ -136,8 +139,7 @@ class VisualBuilder {
             } else {
                 if (next_generation_ == ~Serial{})
                     return Err(PublishError::Limit);
-                next.ids[usize(visual.id.slot)] =
-                    RenderId{session_, visual.id.slot, next_generation_++};
+                next.ids[usize(visual.id.slot)] = RenderId{session_, visual.id.slot, next_generation_++};
             }
         }
         if (applied_.is_some())
@@ -151,8 +153,7 @@ class VisualBuilder {
             if (previous && previous->mount_generation != visual.mount_generation)
                 previous = nullptr;
             if (!previous) {
-                transaction.create(render, visual.properties, visual.content,
-                                   children(visual, next));
+                transaction.create(render, visual.properties, visual.content, children(visual, next));
             } else {
                 if (previous->properties != visual.properties)
                     transaction.properties(render, visual.properties);
@@ -162,8 +163,7 @@ class VisualBuilder {
                     transaction.children(render, children(visual, next));
             }
         }
-        transaction.root(next.update.root().is_some() ? Some(id(next, *next.update.root()))
-                                                      : None<RenderId>());
+        transaction.root(next.update.root().is_some() ? Some(id(next, *next.update.root())) : None<RenderId>());
         pending_ = Some(rstd::move(next));
         return Ok(rstd::move(transaction).finish());
     }
@@ -179,14 +179,12 @@ class VisualBuilder {
             revision = applied.revision;
             ui_revision = applied.ui_revision;
         } else {
-            auto header =
-                event.is_Rejected() ? event.as_Rejected().header : event.as_Cancelled().header;
+            auto header = event.is_Rejected() ? event.as_Rejected().header : event.as_Cancelled().header;
             session = header.session;
             revision = header.revision;
             ui_revision = header.ui_revision;
         }
-        if (session != session_ || revision != pending_->revision ||
-            ui_revision != pending_->update.revision())
+        if (session != session_ || revision != pending_->revision || ui_revision != pending_->update.revision())
             return Err(PublishError::WrongAcknowledgement);
         if (event.is_Applied()) {
             applied_revision_ = revision;

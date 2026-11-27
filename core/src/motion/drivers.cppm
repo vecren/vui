@@ -25,16 +25,14 @@ class MotionContext {
     MotionContext(UiDocument &document, Serial now, BindingGuard driver)
         : document_(document), now_(now), driver_(driver) {}
     auto now_ns() const -> Serial { return now_; }
-    auto write(PresentationLease &lease, const PresentationBatch &batch)
-        -> Result<empty, MotionError> {
+    auto write(PresentationLease &lease, const PresentationBatch &batch) -> Result<empty, MotionError> {
         if (!driver_.alive())
             return Err(MotionError::Unavailable);
         auto result = document_.write_presentation(lease, batch, Some(BindingGuard(driver_)));
-        return result.is_ok()
-                   ? Result<empty, MotionError>(Ok(empty{}))
-                   : Result<empty, MotionError>(Err(result.unwrap_err() == UiError::InvalidValue
-                                                        ? MotionError::InvalidValue
-                                                        : MotionError::Unavailable));
+        return result.is_ok() ? Result<empty, MotionError>(Ok(empty{}))
+                              : Result<empty, MotionError>(Err(result.unwrap_err() == UiError::InvalidValue
+                                                                   ? MotionError::InvalidValue
+                                                                   : MotionError::Unavailable));
     }
     auto request_tick(Serial deadline) -> Result<empty, MotionError> {
         if (deadline < now_)
@@ -48,8 +46,7 @@ class MotionContext {
 struct MotionDriver {
     template <class Self, class Delegate = void> struct Api {
         using Trait = MotionDriver;
-        auto sample(MotionContext &context, FrameTiming timing)
-            -> Result<MotionStatus, MotionError> {
+        auto sample(MotionContext &context, FrameTiming timing) -> Result<MotionStatus, MotionError> {
             return rstd::trait_call<0>(this, context, timing);
         }
     };
@@ -92,8 +89,7 @@ class MotionRuntime {
         struct Adapter {
             rstd::rc::Weak<T> receiver;
             BindingGuard guard;
-            auto sample(MotionContext &context, FrameTiming timing)
-                -> Result<MotionStatus, MotionError> {
+            auto sample(MotionContext &context, FrameTiming timing) -> Result<MotionStatus, MotionError> {
                 auto value = receiver.upgrade();
                 if (!guard.alive() || value.is_none())
                     return Err(MotionError::Unavailable);
@@ -102,8 +98,7 @@ class MotionRuntime {
         };
         MotionId id{owner_, next_++};
         entries_.push(
-            {id, binding.guard(),
-             Box<rstd::dyn<MotionDriver>>::make(Adapter{rstd::move(receiver), binding.guard()})});
+            {id, binding.guard(), Box<rstd::dyn<MotionDriver>>::make(Adapter{rstd::move(receiver), binding.guard()})});
         document_.bindings().wake();
         return Ok(MotionRegistration{id, rstd::move(binding)});
     }
@@ -194,8 +189,8 @@ class MotionRuntime {
     auto next_tick() const -> Option<Serial> {
         Option<Serial> next;
         for (const auto &entry : entries_)
-            if (entry.guard.alive() && entry.status == MotionStatus::Running &&
-                entry.deadline.is_some() && (next.is_none() || *entry.deadline < *next))
+            if (entry.guard.alive() && entry.status == MotionStatus::Running && entry.deadline.is_some() &&
+                (next.is_none() || *entry.deadline < *next))
                 next = entry.deadline;
         return next;
     }
@@ -206,8 +201,7 @@ class MotionRuntime {
         closed_ = true;
         for (auto &entry : entries_) {
             entry.guard.disconnect();
-            events_.push({entry.id, MotionEndReason::Cancelled,
-                          entry.sampled.is_some() ? *entry.sampled : 0});
+            events_.push({entry.id, MotionEndReason::Cancelled, entry.sampled.is_some() ? *entry.sampled : 0});
         }
         entries_.clear();
         return Ok(empty{});

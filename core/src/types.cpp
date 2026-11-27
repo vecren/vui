@@ -3,18 +3,15 @@ module vui;
 namespace vui {
 auto Shape::valid() const -> bool {
     return bounds.valid() && radii.valid() &&
-           (kind == ShapeKind::Rectangle || kind == ShapeKind::RoundedRectangle ||
-            kind == ShapeKind::Ellipse);
+           (kind == ShapeKind::Rectangle || kind == ShapeKind::RoundedRectangle || kind == ShapeKind::Ellipse);
 }
 
 auto Shape::normalized() const -> Shape {
     if (kind != ShapeKind::RoundedRectangle)
         return {bounds, {}, kind};
     auto limit = rstd::cmp::min(bounds.width, bounds.height) / 2;
-    CornerRadii corners{rstd::cmp::min(radii.top_left, limit),
-                        rstd::cmp::min(radii.top_right, limit),
-                        rstd::cmp::min(radii.bottom_right, limit),
-                        rstd::cmp::min(radii.bottom_left, limit)};
+    CornerRadii corners{rstd::cmp::min(radii.top_left, limit), rstd::cmp::min(radii.top_right, limit),
+                        rstd::cmp::min(radii.bottom_right, limit), rstd::cmp::min(radii.bottom_left, limit)};
     return corners == CornerRadii{} ? rectangle(bounds) : rounded_rect(bounds, corners);
 }
 
@@ -26,12 +23,11 @@ auto Shape::inset(Scalar amount) const -> Shape {
         return shape;
     auto inset_x = rstd::cmp::min(amount, bounds.width / 2);
     auto inset_y = rstd::cmp::min(amount, bounds.height / 2);
-    shape.bounds = {bounds.x + inset_x, bounds.y + inset_y,
-                    amount >= bounds.width / 2 ? 0 : bounds.width - 2 * inset_x,
+    shape.bounds = {bounds.x + inset_x, bounds.y + inset_y, amount >= bounds.width / 2 ? 0 : bounds.width - 2 * inset_x,
                     amount >= bounds.height / 2 ? 0 : bounds.height - 2 * inset_y};
     auto shrink = [amount](Scalar radius) { return rstd::cmp::max(Scalar(0), radius - amount); };
-    shape.radii = {shrink(shape.radii.top_left), shrink(shape.radii.top_right),
-                   shrink(shape.radii.bottom_right), shrink(shape.radii.bottom_left)};
+    shape.radii = {shrink(shape.radii.top_left), shrink(shape.radii.top_right), shrink(shape.radii.bottom_right),
+                   shrink(shape.radii.bottom_left)};
     return shape.normalized();
 }
 
@@ -49,8 +45,7 @@ auto Shape::contains(Point point) const -> bool {
     }
     auto left = x < bounds.width / 2;
     auto top = y < bounds.height / 2;
-    auto radius = top ? (left ? radii.top_left : radii.top_right)
-                      : (left ? radii.bottom_left : radii.bottom_right);
+    auto radius = top ? (left ? radii.top_left : radii.top_right) : (left ? radii.bottom_left : radii.bottom_right);
     radius = rstd::cmp::min(radius, rstd::cmp::min(bounds.width, bounds.height) / 2);
     if (radius == 0)
         return true;

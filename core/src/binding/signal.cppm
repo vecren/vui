@@ -20,8 +20,7 @@ template <class... Args> class Signal<void(Args...)> {
     Signal(const Signal &) = delete;
     Signal(Signal &&) = default;
     ~Signal() { close(); }
-    template <class F>
-    auto connect(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+    template <class F> auto connect(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         if (closed_)
             return Err(SignalError::Closed);
         if (!busy_)
@@ -33,14 +32,12 @@ template <class... Args> class Signal<void(Args...)> {
             F function;
             void operator()(Args... args) { function(rstd::forward<Args>(args)...); }
         };
-        entries_.push(
-            {next_++, binding.guard(),
-             Box<rstd::dyn<rstd::FnMut<void(Args...)>>>::make(Callback{rstd::move(callback)})});
+        entries_.push({next_++, binding.guard(),
+                       Box<rstd::dyn<rstd::FnMut<void(Args...)>>>::make(Callback{rstd::move(callback)})});
         return Ok(rstd::move(binding));
     }
     template <class T, class F>
-    auto bind(BindingRegistry &registry, rstd::rc::Weak<T> receiver, F callback)
-        -> Result<Binding, SignalError> {
+    auto bind(BindingRegistry &registry, rstd::rc::Weak<T> receiver, F callback) -> Result<Binding, SignalError> {
         if (closed_)
             return Err(SignalError::Closed);
         if (!busy_)
@@ -49,14 +46,14 @@ template <class... Args> class Signal<void(Args...)> {
             return Err(SignalError::Limit);
         auto binding = registry.make(receiver);
         auto guard = binding.guard();
-        entries_.push({next_++, guard,
-                       Box<rstd::dyn<rstd::FnMut<void(Args...)>>>::make(
-                           [guard, receiver = rstd::move(receiver),
-                            callback = rstd::move(callback)](Args... args) mutable {
-                               auto value = receiver.upgrade();
-                               if (guard.alive() && value.is_some())
-                                   callback(*value->get(), rstd::forward<Args>(args)...);
-                           })});
+        entries_.push(
+            {next_++, guard,
+             Box<rstd::dyn<rstd::FnMut<void(Args...)>>>::make(
+                 [guard, receiver = rstd::move(receiver), callback = rstd::move(callback)](Args... args) mutable {
+                     auto value = receiver.upgrade();
+                     if (guard.alive() && value.is_some())
+                         callback(*value->get(), rstd::forward<Args>(args)...);
+                 })});
         return Ok(rstd::move(binding));
     }
     auto emit(Args... args) -> Result<empty, SignalError> {

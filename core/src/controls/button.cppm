@@ -26,7 +26,8 @@ class ButtonTintState {
     auto desired() const -> Color;
     auto value_at(Serial time) const -> Color;
     void wake() {
-        if (motion_.binding.alive()) session_.motion().request(motion_.id);
+        if (motion_.binding.alive())
+            session_.motion().request(motion_.id);
     }
     auto restore() -> Result<empty, UiError>;
     void fail(UiError error);
@@ -59,8 +60,7 @@ struct ButtonStyle {
     Scalar radius{4};
     friend auto operator==(const ButtonStyle &, const ButtonStyle &) -> bool = default;
     auto valid() const -> bool {
-        return normal.valid() && pressed.valid() && focused.valid() && finite(radius) &&
-               radius >= 0;
+        return normal.valid() && pressed.valid() && focused.valid() && finite(radius) && radius >= 0;
     }
 };
 
@@ -85,29 +85,30 @@ class ButtonState {
 
   public:
     auto configured(ButtonStyle style, ButtonOptions options, Color background, Scalar radius) const -> bool {
-        return style_ == style && options_ == options && original_background_ == background && original_radius_ == radius;
+        return style_ == style && options_ == options && original_background_ == background &&
+               original_radius_ == radius;
     }
     void configure_prepared(ButtonStyle style, ButtonOptions options, Color background, Scalar radius) {
-        style_ = style; options_ = options; original_background_ = background; original_radius_ = radius;
+        style_ = style;
+        options_ = options;
+        original_background_ = background;
+        original_radius_ = radius;
     }
     auto configured_style(NodeStyle style) const -> NodeStyle;
-    explicit ButtonState(ButtonStyle style, ButtonOptions options = {})
-        : ButtonState(style, options, Color{}, 0) {}
+    explicit ButtonState(ButtonStyle style, ButtonOptions options = {}) : ButtonState(style, options, Color{}, 0) {}
     ButtonState(ButtonStyle style, ButtonOptions options, Color background, Scalar radius)
         : style_(style), options_(options), original_background_(background), original_radius_(radius) {}
-    auto set_tint(UiSession &session, UiId id, UiId target, ButtonTintStyle style)
-        -> Result<empty, ControlError>;
+    auto set_tint(UiSession &session, UiId id, UiId target, ButtonTintStyle style) -> Result<empty, ControlError>;
     auto set_tint_frame_interval(Serial value) -> Result<empty, UiError> {
         return tint_.is_some() ? tint_->get()->set_frame_interval(value)
-                              : Result<empty, UiError>(Err(UiError::InvalidValue));
+                               : Result<empty, UiError>(Err(UiError::InvalidValue));
     }
     void clear_tint() { tint_ = None(); }
     auto tint_status() const -> Option<ButtonTintStatus> {
         return tint_.is_some() ? Some(tint_->get()->status()) : None<ButtonTintStatus>();
     }
     auto set_appearance(UiDocument &ui, UiId id, ButtonAppearance appearance) -> Result<empty, UiError>;
-    template <class F>
-    auto on_clicked(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+    template <class F> auto on_clicked(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return clicked_.connect(registry, rstd::move(callback));
     }
     template <class T, class F>
@@ -115,12 +116,10 @@ class ButtonState {
         -> Result<Binding, SignalError> {
         return clicked_.bind(registry, rstd::move(receiver), rstd::move(callback));
     }
-    template <class F>
-    auto on_status_changed(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+    template <class F> auto on_status_changed(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return status_changed_.connect(registry, rstd::move(callback));
     }
-    template <class F>
-    auto on_interaction(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+    template <class F> auto on_interaction(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return interactions_.connect(registry, rstd::move(callback));
     }
     template <class T, class F>
@@ -143,20 +142,20 @@ class Button {
     static auto prepare_clicked(UiDocument &document, UiEditBatch &edit, UiNodeRef node, F callback)
         -> Result<Binding, ControlError> {
         auto state = edit.prepared_state<ButtonState>(node);
-        if (!state) return Err(ControlError{Some(UiError::InvalidId), {}});
+        if (!state)
+            return Err(ControlError{Some(UiError::InvalidId), {}});
         auto connected = state->on_clicked(document.bindings(), rstd::move(callback));
-        if (connected.is_err()) return Err(ControlError{Some(UiError::Limit), {}});
+        if (connected.is_err())
+            return Err(ControlError{Some(UiError::Limit), {}});
         return Ok(connected.unwrap());
     }
-    static auto prepare(UiDocument &document, UiEditBatch &edit, Option<UiId> previous,
-                        NodeStyle style, ButtonStyle appearance = {}, ButtonOptions options = {},
-                        Option<NodeStyle> before = {})
+    static auto prepare(UiDocument &document, UiEditBatch &edit, Option<UiId> previous, NodeStyle style,
+                        ButtonStyle appearance = {}, ButtonOptions options = {}, Option<NodeStyle> before = {})
         -> Result<UiNodeRef, ControlError>;
-    static auto create(UiSession &session, NodeStyle style, ButtonStyle appearance = {},
-                       ButtonOptions options = {}) -> Result<UiId, ControlError>;
+    static auto create(UiSession &session, NodeStyle style, ButtonStyle appearance = {}, ButtonOptions options = {})
+        -> Result<UiId, ControlError>;
     template <class F>
-    static auto on_clicked(UiDocument &document, UiId id, F callback)
-        -> Result<Binding, ControlError> {
+    static auto on_clicked(UiDocument &document, UiId id, F callback) -> Result<Binding, ControlError> {
         auto state = document.state<ButtonState>(id);
         if (!state)
             return Err(ControlError{Some(UiError::InvalidId), {}});
@@ -171,57 +170,52 @@ class Button {
         auto state = document.state<ButtonState>(id);
         if (!state)
             return Err(ControlError{Some(UiError::InvalidId), {}});
-        auto result =
-            state->bind_clicked(document.bindings(), rstd::move(receiver), rstd::move(callback));
+        auto result = state->bind_clicked(document.bindings(), rstd::move(receiver), rstd::move(callback));
         if (result.is_err())
             return Err(ControlError{Some(UiError::Limit), {}});
         return Ok(rstd::move(result).unwrap());
     }
     template <class F>
-    static auto on_status_changed(UiDocument &document, UiId id, F callback)
-        -> Result<Binding, ControlError> {
+    static auto on_status_changed(UiDocument &document, UiId id, F callback) -> Result<Binding, ControlError> {
         auto state = document.state<ButtonState>(id);
         if (!state)
             return Err(ControlError{Some(UiError::InvalidId), {}});
         auto function = rstd::rc::make_rc<F>(rstd::move(callback));
         auto connected = state->on_status_changed(
-            document.bindings(), [function](UiDocument &ui, UiId id, const ButtonStatus &status) {
-                (*function.get())(ui, id, status);
-            });
+            document.bindings(),
+            [function](UiDocument &ui, UiId id, const ButtonStatus &status) { (*function.get())(ui, id, status); });
         if (connected.is_err())
             return Err(ControlError{Some(UiError::Limit), {}});
         auto binding = rstd::move(connected).unwrap();
         auto guard = binding.guard();
-        auto initial =
-            document.defer([id, guard, function](UiDocument &ui) -> Result<empty, UiError> {
-                if (auto state = ui.state<ButtonState>(id); state && guard.alive()) {
-                    auto status = state->status();
-                    (*function.get())(ui, id, status);
-                }
-                return Ok(empty{});
-            });
+        auto initial = document.defer([id, guard, function](UiDocument &ui) -> Result<empty, UiError> {
+            if (auto state = ui.state<ButtonState>(id); state && guard.alive()) {
+                auto status = state->status();
+                (*function.get())(ui, id, status);
+            }
+            return Ok(empty{});
+        });
         if (initial.is_err())
             return Err(ControlError{Some(initial.unwrap_err()), {}});
         return Ok(rstd::move(binding));
     }
     template <class T, class F>
-    static auto bind_status_changed(UiDocument &document, UiId id, rstd::rc::Weak<T> receiver,
-                                    F callback) -> Result<Binding, ControlError> {
+    static auto bind_status_changed(UiDocument &document, UiId id, rstd::rc::Weak<T> receiver, F callback)
+        -> Result<Binding, ControlError> {
         auto state = document.state<ButtonState>(id);
         if (!state)
             return Err(ControlError{Some(UiError::InvalidId), {}});
         auto function = rstd::rc::make_rc<F>(rstd::move(callback));
-        auto connected = state->bind_status_changed(
-            document.bindings(), receiver,
-            [function](T &receiver, UiDocument &ui, UiId id, const ButtonStatus &status) {
-                (*function.get())(receiver, ui, id, status);
-            });
+        auto connected =
+            state->bind_status_changed(document.bindings(), receiver,
+                                       [function](T &receiver, UiDocument &ui, UiId id, const ButtonStatus &status) {
+                                           (*function.get())(receiver, ui, id, status);
+                                       });
         if (connected.is_err())
             return Err(ControlError{Some(UiError::Limit), {}});
         auto binding = rstd::move(connected).unwrap();
         auto guard = binding.guard();
-        auto initial = document.defer([id, guard, receiver,
-                                       function](UiDocument &ui) -> Result<empty, UiError> {
+        auto initial = document.defer([id, guard, receiver, function](UiDocument &ui) -> Result<empty, UiError> {
             auto value = receiver.upgrade();
             if (auto state = ui.state<ButtonState>(id); state && value.is_some() && guard.alive()) {
                 auto status = state->status();
@@ -246,16 +240,13 @@ class Button {
     }
     static auto set_tint(UiSession &session, UiId id, UiId target, ButtonTintStyle style = {})
         -> Result<empty, ControlError>;
-    static auto set_tint_frame_interval(UiDocument &ui, UiId id, Serial value)
-        -> Result<empty, UiError>;
+    static auto set_tint_frame_interval(UiDocument &ui, UiId id, Serial value) -> Result<empty, UiError>;
     static auto clear_tint(UiDocument &ui, UiId id) -> Result<empty, UiError>;
     static auto tint_status(UiDocument &ui, UiId id) -> Option<ButtonTintStatus> {
         auto state = ui.state<ButtonState>(id);
         return state ? state->tint_status() : None<ButtonTintStatus>();
     }
-    static auto set_appearance(UiDocument &ui, UiId id, ButtonAppearance appearance)
-        -> Result<empty, UiError>;
-    static auto set_style(UiDocument &document, UiId id, ButtonStyle style)
-        -> Result<empty, UiError>;
+    static auto set_appearance(UiDocument &ui, UiId id, ButtonAppearance appearance) -> Result<empty, UiError>;
+    static auto set_style(UiDocument &document, UiId id, ButtonStyle style) -> Result<empty, UiError>;
 };
 } // namespace vui

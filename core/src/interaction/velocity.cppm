@@ -26,8 +26,7 @@ class VelocityTracker {
         }
         if (!track.samples.is_empty()) {
             const auto &last = track.samples[track.samples.len() - usize(1)];
-            if (sample.time.clock != last.time.clock ||
-                sample.time.nanoseconds < last.time.nanoseconds) {
+            if (sample.time.clock != last.time.clock || sample.time.nanoseconds < last.time.nanoseconds) {
                 ++rejected_;
                 return;
             }
@@ -36,9 +35,8 @@ class VelocityTracker {
                 return;
             }
         }
-        track.samples.retain([&](const PointerSample &value) {
-            return sample.time.nanoseconds - value.time.nanoseconds <= window_ns_;
-        });
+        track.samples.retain(
+            [&](const PointerSample &value) { return sample.time.nanoseconds - value.time.nanoseconds <= window_ns_; });
         if (track.samples.len() >= usize(128))
             track.samples.remove(usize());
         track.samples.push(rstd::move(sample));
@@ -71,8 +69,7 @@ class VelocityTracker {
         for (const auto &sample : event.history)
             append(*value, PointerSample(sample));
         append(*value, {event.sample_time, event.position, event.pressure});
-        value->active =
-            event.type != EventType::PointerUp && event.type != EventType::PointerCancel;
+        value->active = event.type != EventType::PointerUp && event.type != EventType::PointerCancel;
     }
     auto velocity(PointerKey key) const -> Option<Point> {
         for (const auto &value : tracks_)
@@ -81,10 +78,8 @@ class VelocityTracker {
                 Scalar sum_t{}, sum_tt{}, sum_x{}, sum_y{}, sum_tx{}, sum_ty{};
                 auto count = Scalar(value.samples.len().to_primitive());
                 for (const auto &sample : value.samples) {
-                    auto t =
-                        Scalar(sample.time.nanoseconds - first.time.nanoseconds) / 1'000'000'000;
-                    auto x = sample.position.x - first.position.x,
-                         y = sample.position.y - first.position.y;
+                    auto t = Scalar(sample.time.nanoseconds - first.time.nanoseconds) / 1'000'000'000;
+                    auto x = sample.position.x - first.position.x, y = sample.position.y - first.position.y;
                     sum_t += t;
                     sum_tt += t * t;
                     sum_x += x;
@@ -143,14 +138,12 @@ class PanRecognizer {
                 auto dy = __builtin_fabs(packet.input.position.y - start.position.y);
                 bool enough = options_.axis == PanAxis::Free
                                   ? dx * dx + dy * dy >= options_.threshold * options_.threshold
-                              : options_.axis == PanAxis::Horizontal
-                                  ? dx >= options_.threshold && dx >= dy
-                                  : dy >= options_.threshold && dy >= dx;
+                              : options_.axis == PanAxis::Horizontal ? dx >= options_.threshold && dx >= dy
+                                                                     : dy >= options_.threshold && dy >= dx;
                 if (packet.input.type == EventType::PointerMove && enough)
                     return InputDecision::accept(options_.priority);
             }
-        if (packet.input.type == EventType::PointerUp ||
-            packet.input.type == EventType::PointerCancel)
+        if (packet.input.type == EventType::PointerUp || packet.input.type == EventType::PointerCancel)
             starts_.retain([&](const Start &start) { return start.key != key; });
         return {};
     }
@@ -167,15 +160,14 @@ struct DeltaOffer {
     DeltaSource source{DeltaSource::User};
     // An invalid node identifies surface coordinates.
     UiId coordinate_space;
-    explicit DeltaOffer(Point amount, ScrollUnit units = ScrollUnit::Pixels,
-                        SequenceId sequence_id = 0, DeltaSource origin = DeltaSource::User,
-                        UiId coordinates = {})
+    explicit DeltaOffer(Point amount, ScrollUnit units = ScrollUnit::Pixels, SequenceId sequence_id = 0,
+                        DeltaSource origin = DeltaSource::User, UiId coordinates = {})
         : original(amount), remaining(amount), unit(units), sequence(sequence_id), source(origin),
           coordinate_space(coordinates) {}
     auto consume(Point amount) -> Result<empty, InputError> {
         auto valid = [](Scalar value, Scalar remaining) {
-            return finite(value) && (remaining >= 0 ? value >= 0 && value <= remaining
-                                                    : value <= 0 && value >= remaining);
+            return finite(value) &&
+                   (remaining >= 0 ? value >= 0 && value <= remaining : value <= 0 && value >= remaining);
         };
         if (!valid(amount.x, remaining.x) || !valid(amount.y, remaining.y))
             return Err(InputError::InvalidEvent);

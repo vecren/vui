@@ -21,20 +21,21 @@ struct ButtonInteraction {
     Option<Point> position;
 };
 enum class ButtonVisualState { Normal, Hovered, Pressed, Focused, Disabled };
-inline auto button_visual_state(ButtonStatus status, bool enabled, bool retain_press_outside=false) -> ButtonVisualState {
-    return !enabled ? ButtonVisualState::Disabled
-        : (retain_press_outside ? status.held : status.pressed) ? ButtonVisualState::Pressed
-        : status.focused ? ButtonVisualState::Focused
-        : status.hovered ? ButtonVisualState::Hovered : ButtonVisualState::Normal;
+inline auto button_visual_state(ButtonStatus status, bool enabled, bool retain_press_outside = false)
+    -> ButtonVisualState {
+    return !enabled                                                ? ButtonVisualState::Disabled
+           : (retain_press_outside ? status.held : status.pressed) ? ButtonVisualState::Pressed
+           : status.focused                                        ? ButtonVisualState::Focused
+           : status.hovered                                        ? ButtonVisualState::Hovered
+                                                                   : ButtonVisualState::Normal;
 }
 struct ButtonTintStyle {
-    Color normal{1, 1, 1, 1}, hovered{1, 1, 1, 1}, pressed{1, 1, 1, 1},
-        focused{1, 1, 1, 1}, disabled{.5, .5, .5, .5};
+    Color normal{1, 1, 1, 1}, hovered{1, 1, 1, 1}, pressed{1, 1, 1, 1}, focused{1, 1, 1, 1}, disabled{.5, .5, .5, .5};
     Serial duration_ns{100'000'000}, frame_interval_ns{16'666'667};
     bool retain_press_outside{};
     auto valid() const -> bool {
-        return normal.valid() && hovered.valid() && pressed.valid() && focused.valid() &&
-               disabled.valid() && frame_interval_ns > 0;
+        return normal.valid() && hovered.valid() && pressed.valid() && focused.valid() && disabled.valid() &&
+               frame_interval_ns > 0;
     }
 };
 struct ButtonTintStatus {

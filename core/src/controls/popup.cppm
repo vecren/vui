@@ -32,8 +32,7 @@ class Popup {
         Serial identity{new_session()};
         bool opened{}, owns_root{};
         State(UiSession &s, UiId r, UiId c, PopupOptions o, bool owned)
-            : session(s), root(r), content(c), options(o),
-              lifetime(s.document().bindings().make()), owns_root(owned) {}
+            : session(s), root(r), content(c), options(o), lifetime(s.document().bindings().make()), owns_root(owned) {}
         auto connect() -> Result<empty, ControlError>;
         auto connect_outside() -> Result<empty, ControlError>;
         auto configure(PopupOptions) -> Result<empty, ControlError>;
@@ -45,7 +44,10 @@ class Popup {
         void key(EventContext &context, const RoutedEvent &event);
         void press(EventContext &context, const RoutedEvent &event);
     };
-    struct RootBinding { rstd::rc::Weak<State> receiver; Serial identity{}; };
+    struct RootBinding {
+        rstd::rc::Weak<State> receiver;
+        Serial identity{};
+    };
     rstd::rc::Rc<State> state_;
     explicit Popup(rstd::rc::Rc<State> state) : state_(rstd::move(state)) {}
     auto change(bool open) -> Result<empty, ControlError>;
@@ -72,16 +74,14 @@ class Popup {
     template <class F> auto on_close_requested(F callback) -> Result<Binding, SignalError> {
         if (!state_ || !state_.get()->lifetime.alive())
             return Err(SignalError::Closed);
-        return state_.get()->requested.connect(state_.get()->session.document().bindings(),
-                                               rstd::move(callback));
+        return state_.get()->requested.connect(state_.get()->session.document().bindings(), rstd::move(callback));
     }
     template <class T, class F>
-    auto bind_close_requested(rstd::rc::Weak<T> receiver, F callback)
-        -> Result<Binding, SignalError> {
+    auto bind_close_requested(rstd::rc::Weak<T> receiver, F callback) -> Result<Binding, SignalError> {
         if (!state_ || !state_.get()->lifetime.alive())
             return Err(SignalError::Closed);
-        return state_.get()->requested.bind(state_.get()->session.document().bindings(),
-                                            rstd::move(receiver), rstd::move(callback));
+        return state_.get()->requested.bind(state_.get()->session.document().bindings(), rstd::move(receiver),
+                                            rstd::move(callback));
     }
 };
 } // namespace vui

@@ -19,22 +19,29 @@ class ContentSender {
     rstd::sync::Arc<State> state_;
     explicit ContentSender(rstd::sync::Arc<State> state) : state_(rstd::move(state)) {}
     friend class ContentMailbox;
+
   public:
     ContentSender(const ContentSender &other) : state_(other.state_.clone()) {}
     ContentSender(ContentSender &&) = default;
     auto operator=(ContentSender &&) -> ContentSender & = default;
     // Rejection retains the producer's frame. Successful transfer permits final release on the UI.
     auto try_send(Option<TextureFrame> &frame) const -> Result<empty, ContentSendError> {
-        if (frame.is_none()) return Err(ContentSendError::Empty);
-        if (frame->info().producer_session != state_->producer) return Err(ContentSendError::WrongProducer);
-        if (!frame->concurrent_read()) return Err(ContentSendError::ThreadUnsafe);
+        if (frame.is_none())
+            return Err(ContentSendError::Empty);
+        if (frame->info().producer_session != state_->producer)
+            return Err(ContentSendError::WrongProducer);
+        if (!frame->concurrent_read())
+            return Err(ContentSendError::ThreadUnsafe);
         {
             auto lock = state_->mutex.lock().unwrap();
-            if (state_->closed) return Err(ContentSendError::Closed);
-            if (state_->pending.is_some()) return Err(ContentSendError::Busy);
+            if (state_->closed)
+                return Err(ContentSendError::Closed);
+            if (state_->pending.is_some())
+                return Err(ContentSendError::Busy);
             state_->pending = frame.take();
         }
-        if (state_->waker.is_some()) (void)state_->waker->request();
+        if (state_->waker.is_some())
+            (void)state_->waker->request();
         return Ok(empty{});
     }
 };
@@ -42,9 +49,11 @@ class ContentSender {
 class ContentMailbox {
     rstd::sync::Arc<ContentSender::State> state_;
     rstd::thread::ThreadId owner_{rstd::thread::current_id()};
+
   public:
     explicit ContentMailbox(const ContentSource &source, Option<FrameWaker> waker = {})
-        : state_(rstd::sync::Arc<ContentSender::State>::make(source.id(), source.producer_session(), rstd::move(waker))) {}
+        : state_(
+              rstd::sync::Arc<ContentSender::State>::make(source.id(), source.producer_session(), rstd::move(waker))) {}
     ContentMailbox(const ContentMailbox &) = delete;
     ContentMailbox(ContentMailbox &&) = delete;
     ~ContentMailbox() { close(); }
@@ -55,12 +64,15 @@ class ContentMailbox {
         Option<TextureFrame> frame;
         {
             auto lock = state_->mutex.lock().unwrap();
-            if (state_->closed) return Err(ContentError::Closed);
+            if (state_->closed)
+                return Err(ContentError::Closed);
             frame = state_->pending.take();
         }
-        if (frame.is_none()) return Ok(false);
+        if (frame.is_none())
+            return Ok(false);
         auto published = source.publish(rstd::move(frame).unwrap());
-        if (published.is_err()) return Err(published.unwrap_err());
+        if (published.is_err())
+            return Err(published.unwrap_err());
         return Ok(true);
     }
     void close() {

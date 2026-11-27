@@ -19,12 +19,19 @@ class WaylandText {
     Serial epoch_{};
     bool focused_{}, enabled_{}, failed_{}, sent_surrounding_{}, preedit_active_{};
     Option<TextInputState> desired_, sent_state_;
-    struct Commit { rstd::uint32_t serial; Serial session, epoch; TextSurrounding surrounding; };
+    struct Commit {
+        rstd::uint32_t serial;
+        Serial session, epoch;
+        TextSurrounding surrounding;
+    };
     Vec<Commit> commits_;
     TextInputTransaction pending_;
     bool pending_any_{}, pending_invalid_{};
 
-    void clear_pending() { pending_ = {}; pending_any_ = pending_invalid_ = false; }
+    void clear_pending() {
+        pending_ = {};
+        pending_any_ = pending_invalid_ = false;
+    }
     void destroy_input();
     void create_input();
     void record_commit(const TextInputState *state, bool has_surrounding);
@@ -37,7 +44,9 @@ class WaylandText {
     static void commit_string(void *data, ffi::zwp_text_input_v3 *, const char *text);
     static void delete_surrounding(void *data, ffi::zwp_text_input_v3 *, rstd::uint32_t before, rstd::uint32_t after) {
         auto &self = *static_cast<WaylandText *>(data);
-        self.pending_any_ = true; self.pending_.delete_before = before; self.pending_.delete_after = after;
+        self.pending_any_ = true;
+        self.pending_.delete_before = before;
+        self.pending_.delete_after = after;
     }
     static void done(void *data, ffi::zwp_text_input_v3 *, rstd::uint32_t serial);
     ffi::zwp_text_input_v3_listener listener_{enter, leave, preedit, commit_string, delete_surrounding, done};
@@ -49,12 +58,19 @@ class WaylandText {
     ~WaylandText() { close(); }
     void bind(ffi::wl_registry *registry, rstd::uint32_t name, rstd::uint32_t version);
     void remove(rstd::uint32_t name) {
-        if (!manager_ || name != manager_name_) return;
-        destroy_input(); ffi::manager_destroy(manager_); manager_ = nullptr; manager_name_ = 0;
+        if (!manager_ || name != manager_name_)
+            return;
+        destroy_input();
+        ffi::manager_destroy(manager_);
+        manager_ = nullptr;
+        manager_name_ = 0;
     }
     void set_seat(ffi::wl_seat *seat) {
-        if (seat_ == seat) return;
-        destroy_input(); seat_ = seat; create_input();
+        if (seat_ == seat)
+            return;
+        destroy_input();
+        seat_ = seat;
+        create_input();
     }
     void set_surface(ffi::wl_surface *surface) { surface_ = surface; }
     void close();

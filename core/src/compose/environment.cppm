@@ -15,9 +15,12 @@ template <class T> struct LocalStored final : LocalValue {
     explicit LocalStored(typename Traits::Stored source) : value(rstd::move(source)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
     auto equal(const LocalValue &other) const -> bool override {
-        if (other.type() != type()) return false;
-        if constexpr (Traits::comparable) return Traits::equal(value, static_cast<const LocalStored &>(other).value);
-        else return false;
+        if (other.type() != type())
+            return false;
+        if constexpr (Traits::comparable)
+            return Traits::equal(value, static_cast<const LocalStored &>(other).value);
+        else
+            return false;
     }
 };
 template <class T> class CompositionLocal;
@@ -27,6 +30,7 @@ template <class T> class LocalSnapshot {
     friend class CompositionEnvironment;
     friend class CompositionContext;
     explicit LocalSnapshot(rstd::rc::Rc<LocalValue> value) : value_(rstd::move(value)) {}
+
   public:
     auto value() const -> decltype(auto) {
         return InputTraits<T>::replay(static_cast<const LocalStored<T> &>(*value_).value);
@@ -38,8 +42,8 @@ class LocalBinding {
     template <class T> friend class CompositionLocal;
     friend class CompositionEnvironment;
     friend class CompositionContext;
-    LocalBinding(Serial identity, rstd::rc::Rc<LocalValue> value)
-        : identity_(identity), value_(rstd::move(value)) {}
+    LocalBinding(Serial identity, rstd::rc::Rc<LocalValue> value) : identity_(identity), value_(rstd::move(value)) {}
+
   public:
     LocalBinding(const LocalBinding &) = default;
     LocalBinding(LocalBinding &&) = default;
@@ -57,8 +61,10 @@ template <class T> class CompositionLocal {
     template <class A> static auto capture(A &&value) -> rstd::rc::Rc<LocalValue> {
         return rstd::rc::Rc<LocalValue>(new LocalStored<T>(InputTraits<T>::capture(rstd::forward<A>(value))));
     }
+
   public:
-    template <class A> requires (!rstd::mtp::same_as<rstd::mtp::decay<A>, CompositionLocal>)
+    template <class A>
+        requires(!rstd::mtp::same_as<rstd::mtp::decay<A>, CompositionLocal>)
     explicit CompositionLocal(A &&value) : default_(capture(rstd::forward<A>(value))) {}
     CompositionLocal(const CompositionLocal &) = default;
     CompositionLocal(CompositionLocal &&) = default;
@@ -79,6 +85,7 @@ class CompositionEnvironment {
     rstd::rc::Rc<LocalEnvironmentData> data_;
     friend class CompositionContext;
     auto resolve(const LocalBinding &) const -> LocalBinding;
+
   public:
     auto extended(slice<LocalBinding>) const -> ComposeResult<CompositionEnvironment>;
     auto changed(slice<LocalRead>) const -> bool;

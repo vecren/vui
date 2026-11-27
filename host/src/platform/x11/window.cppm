@@ -23,15 +23,13 @@ class X11Window {
     friend struct X11ConnectionTest;
     friend struct X11InputTest;
     X11Connection connection_;
-    X11Text text_{this,
-        [](void *data, InputEvent event) { static_cast<X11Window *>(data)->emit(rstd::move(event)); },
-        [](void *data) { ++static_cast<X11Window *>(data)->dropped_input_; }};
+    X11Text text_{this, [](void *data, InputEvent event) { static_cast<X11Window *>(data)->emit(rstd::move(event)); },
+                  [](void *data) { ++static_cast<X11Window *>(data)->dropped_input_; }};
     NativeInputClock native_clock_;
-    X11Input xi_{this,
-        [](void *data, InputEvent event) { static_cast<X11Window *>(data)->emit(rstd::move(event)); },
-        [](void *data) { ++static_cast<X11Window *>(data)->dropped_input_; }, native_clock_};
-    X11Clipboard clipboard_{this,
-        [](void *data, InputEvent event) { static_cast<X11Window *>(data)->emit(rstd::move(event)); }};
+    X11Input xi_{this, [](void *data, InputEvent event) { static_cast<X11Window *>(data)->emit(rstd::move(event)); },
+                 [](void *data) { ++static_cast<X11Window *>(data)->dropped_input_; }, native_clock_};
+    X11Clipboard clipboard_{
+        this, [](void *data, InputEvent event) { static_cast<X11Window *>(data)->emit(rstd::move(event)); }};
     X11ClipboardOwner clipboard_owner_;
     X11State state_;
     X11Displays displays_;
@@ -51,10 +49,13 @@ class X11Window {
 
     void emit(InputEvent input);
     auto native_time(rstd::uint32_t value) -> SampleTime;
-    void expire_clipboard() { clipboard_.expire(); clipboard_owner_.expire(); }
+    void expire_clipboard() {
+        clipboard_.expire();
+        clipboard_owner_.expire();
+    }
     static auto modifiers(unsigned state) -> Modifiers {
-        return {bool(state & ffi::ShiftMask), bool(state & ffi::ControlMask),
-                bool(state & ffi::Mod1Mask), bool(state & ffi::Mod4Mask)};
+        return {bool(state & ffi::ShiftMask), bool(state & ffi::ControlMask), bool(state & ffi::Mod1Mask),
+                bool(state & ffi::Mod4Mask)};
     }
 
     auto fail(X11WindowError error) -> Result<empty, X11WindowError> {
@@ -68,8 +69,8 @@ class X11Window {
     auto operator=(const X11Window &) -> X11Window & = delete;
     ~X11Window() { close(); }
 
-    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height,
-              const char *display = nullptr) -> Result<empty, X11WindowError>;
+    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr)
+        -> Result<empty, X11WindowError>;
     auto resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto position() const -> Option<Point>;
@@ -84,8 +85,8 @@ class X11Window {
     auto set_text_input(Option<TextInputState> state) -> NativeTextInputResult;
     auto dispatch(bool bounded = false) -> Result<empty, X11WindowError>;
     auto synchronize() -> Result<empty, X11WindowError>;
-    auto wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision,
-                         bool &redraw) -> Result<empty, gpu::Error>;
+    auto wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
+        -> Result<empty, gpu::Error>;
     static auto surface_extension() -> const char *;
     static auto create_surface(const vvk::Instance &instance, const rstd::sync::Arc<X11Window> &native)
         -> Result<gpu::NativeSurface, gpu::Error>;
@@ -95,13 +96,20 @@ class X11Window {
     auto api() const -> const ffi::XlibDispatch & { return connection_.api(); }
     auto pending() const -> bool { return display() && api().XPending(display()) > 0; }
     auto fd() const -> int { return display() ? api().XConnectionNumber(display()) : -1; }
-    void flush() { if (display()) api().XFlush(display()); }
+    void flush() {
+        if (display())
+            api().XFlush(display());
+    }
     auto request_clipboard(Serial id) -> Result<empty, ClipboardError> {
-        if (!input_.can_reserve(clipboard_.pending())) return Err(ClipboardError::Limit);
+        if (!input_.can_reserve(clipboard_.pending()))
+            return Err(ClipboardError::Limit);
         return clipboard_.request(id);
     }
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError> { return clipboard_owner_.write(text); }
-    auto dispatch_state() -> bool { state_.dispatch(); return state_.take_changed(); }
+    auto dispatch_state() -> bool {
+        state_.dispatch();
+        return state_.take_changed();
+    }
     void dispatch_displays() { displays_.dispatch(); }
     auto displays() const -> DisplaySnapshot { return displays_.snapshot(); }
     auto display_revision() const -> Serial { return displays_.revision(); }

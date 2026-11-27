@@ -79,8 +79,7 @@ class PresentationBatch {
         writes_.push({{id, PresentationProperty::Clip}, AnimationValue::Number(0), value});
     }
     void viewport_offset(UiId id, Point value) {
-        writes_.push(
-            {{id, PresentationProperty::ViewportOffset}, AnimationValue::Number(0), {}, value});
+        writes_.push({{id, PresentationProperty::ViewportOffset}, AnimationValue::Number(0), {}, value});
     }
 };
 struct PropertyLeaseState {
@@ -95,8 +94,7 @@ struct PropertyLeaseState {
 class PresentationLease {
     rstd::rc::Rc<PropertyLeaseState> state_;
     friend class UiDocument;
-    explicit PresentationLease(rstd::rc::Rc<PropertyLeaseState> state)
-        : state_(rstd::move(state)) {}
+    explicit PresentationLease(rstd::rc::Rc<PropertyLeaseState> state) : state_(rstd::move(state)) {}
 
   public:
     PresentationLease() = default;

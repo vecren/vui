@@ -1,3 +1,5 @@
+module;
+#include <rstd/macro.hpp>
 module vui.render;
 import :frame_resources;
 using namespace rstd::prelude;
@@ -5,8 +7,7 @@ using namespace rstd::prelude;
 namespace vui::gpu::detail {
 auto FrameResources::can_cache(Serial bytes) const -> bool {
     return stats.cached_entries < limits.max_cached_entries &&
-           fits(bytes, stats.cached_target_bytes + stats.cached_buffer_bytes,
-                limits.max_cached_bytes);
+           fits(bytes, stats.cached_target_bytes + stats.cached_buffer_bytes, limits.max_cached_bytes);
 }
 
 auto FrameResources::can_cache_target(const Target &target) const -> bool {
@@ -76,12 +77,11 @@ void FrameResources::release(FrameBuffer buffer, bool reusable) {
     }
 }
 
-auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent,
-                            vrento::TextureFormat format, TargetUse use) -> Result<Target, Error> {
+auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format,
+                            TargetUse use) -> Result<Target, Error> {
     for (usize i{}; i < targets.len(); ++i) {
-        if (targets[i].extent.width != extent.width ||
-            targets[i].extent.height != extent.height || targets[i].use != use ||
-            targets[i].image.description().format != format)
+        if (targets[i].extent.width != extent.width || targets[i].extent.height != extent.height ||
+            targets[i].use != use || targets[i].image.description().format != format)
             continue;
         auto result = take(targets, i);
         stats.cached_target_bytes -= result.bytes();
@@ -102,14 +102,8 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent,
     image.format = format;
     image.usage = vrento::texture::Usage::ColorAttachment | vrento::texture::Usage::Sampled |
                   vrento::texture::Usage::TransferSource;
-    auto allocated = textures.CreateTexture(image);
-    if (allocated.is_err())
-        return Err(allocation_failure(VkResult(allocated.unwrap_err().native)));
-    result.image = allocated.unwrap();
-    auto view = textures.CreateView(result.image, {});
-    if (view.is_err())
-        return Err(allocation_failure(VkResult(view.unwrap_err().native)));
-    result.view = view.unwrap();
+    result.image = rstd_try(textures.CreateTexture(image), Err(allocation_failure(VkResult(_e.native))));
+    result.view = rstd_try(textures.CreateView(result.image, {}), Err(allocation_failure(VkResult(_e.native))));
     ++stats.target_allocations;
     stats.target_bytes += bytes;
     if (stats.target_bytes > stats.peak_target_bytes)
@@ -142,14 +136,12 @@ auto FrameResources::buffer(const vk::Device &device, Serial bytes, FrameBufferK
         return Err(budget_failure());
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = capacity;
-    info.usage = kind == FrameBufferKind::Storage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-                                                  : VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    auto allocation = device.memory_allocator().create_buffer(
-        info, kind == FrameBufferKind::Storage ? vvk::MemoryRequest::Upload()
-                                               : vvk::MemoryRequest::Readback());
-    if (allocation.is_err())
-        return Err(allocation_failure(allocation.unwrap_err().api_result));
-    FrameBuffer result{allocation.unwrap(), capacity, kind};
+    info.usage =
+        kind == FrameBufferKind::Storage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    auto request = kind == FrameBufferKind::Storage ? vvk::MemoryRequest::Upload() : vvk::MemoryRequest::Readback();
+    auto allocation =
+        rstd_try(device.memory_allocator().create_buffer(info, request), Err(allocation_failure(_e.api_result)));
+    FrameBuffer result{rstd::move(allocation), capacity, kind};
     ++stats.buffer_allocations;
     stats.buffer_bytes += capacity;
     if (stats.buffer_bytes > stats.peak_buffer_bytes)

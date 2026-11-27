@@ -7,15 +7,21 @@ using namespace rstd::prelude;
 export namespace vui::compose {
 class [[clang::annotate("vui.compose.content.type.v2")]] MovableContent {
     rstd::rc::Rc<MovableIdentity> identity_;
+
   public:
-    template <class F> requires (!rstd::mtp::same_as<rstd::mtp::decay<F>, MovableContent>)
+    template <class F>
+        requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, MovableContent>)
     explicit MovableContent([[clang::annotate("vui.compose.content.v2")]] F body,
                             rstd::source_location source = rstd::source_location::current())
-        : identity_(rstd::rc::make_rc<MovableIdentity>(rstd::rc::make_rc<ViewFunction>(
-            [body = rstd::move(body)](CompositionContext &context) mutable -> ComposeResult<Element> {
-                if constexpr (requires { body(context); }) return compiler::evaluated(body(context));
-                else return compiler::evaluated(body());
-            }), source)) {}
+        : identity_(rstd::rc::make_rc<MovableIdentity>(
+              rstd::rc::make_rc<ViewFunction>(
+                  [body = rstd::move(body)](CompositionContext &context) mutable -> ComposeResult<Element> {
+                      if constexpr (requires { body(context); })
+                          return compiler::evaluated(body(context));
+                      else
+                          return compiler::evaluated(body());
+                  }),
+              source)) {}
     MovableContent(const MovableContent &) = default;
     MovableContent(MovableContent &&) = default;
     auto operator=(const MovableContent &) -> MovableContent & = default;

@@ -32,8 +32,8 @@ class Window final : public gpu::SurfaceHost {
     ~Window();
     Window(const Window &) = delete;
     auto operator=(const Window &) -> Window & = delete;
-    auto open(const char *title, Index width, Index height,
-              WindowBackend backend = WindowBackend::Automatic) -> Result<empty, gpu::Error>;
+    auto open(const char *title, Index width, Index height, WindowBackend backend = WindowBackend::Automatic)
+        -> Result<empty, gpu::Error>;
     void close();
     auto backend() const -> WindowBackend;
     auto configured() const -> bool;
@@ -46,7 +46,7 @@ class Window final : public gpu::SurfaceHost {
     auto event_waker() const -> Option<FrameWaker>;
     auto wake_stats() const -> WakeStats;
     // Wayland signals after the next surface commit; false is pending, true is ready.
-    auto request_frame_signal() -> Result<Serial,FrameSignalError>;
+    auto request_frame_signal() -> Result<Serial, FrameSignalError>;
     auto frame_signal(Serial token) const -> Option<bool>;
     auto cancel_frame_signal(Serial token) -> bool;
     // Stamps are taken on native queue insertion; toggling does not change queued events.

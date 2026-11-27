@@ -49,8 +49,7 @@ void UiDocument::apply_layout_requests() {
     }
 }
 
-auto UiDocument::layout_failure(UiId id, LayoutIssue issue, UiError error)
-    -> Option<UiError> {
+auto UiDocument::layout_failure(UiId id, LayoutIssue issue, UiError error) -> Option<UiError> {
     layout_diagnostics_.push(LayoutDiagnostic{id, issue});
     dirty_measure(id);
     return Some(error);
@@ -63,20 +62,21 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
     Index depth;
     Vec<bool> visited;
     Option<UiError> error;
-    MeasureContext(UiDocument &d, Node &n, UiId i, Index level)
-        : document(d), node(n), id(i), depth(level) {
+    MeasureContext(UiDocument &d, Node &n, UiId i, Index level) : document(d), node(n), id(i), depth(level) {
         for (usize j{}; j < node.children.len(); ++j)
             visited.push(false);
     }
     auto node_id() const -> UiId override { return id; }
     auto style() const -> LayoutStyle override {
         auto value = effective_style(node).layout;
-        if (!node.modifiers.is_empty()) value.padding = 0;
+        if (!node.modifiers.is_empty())
+            value.padding = 0;
         return value;
     }
     auto parent_viewport_constraints() const -> Option<LayoutConstraints> override {
         auto parent = node.parent ? document.resolve(*node.parent) : nullptr;
-        if (!parent || !parent->viewport) return None();
+        if (!parent || !parent->viewport)
+            return None();
         auto &viewport = **parent->viewport;
         viewport.child_measures_bounds = true;
         return viewport.measure_bounds;
@@ -93,8 +93,7 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
             return Err(UiError::MissingChild);
         return Ok(UiId(node.children[index]));
     }
-    auto measure_child(usize index, LayoutConstraints constraints)
-        -> Result<Size, UiError> override {
+    auto measure_child(usize index, LayoutConstraints constraints) -> Result<Size, UiError> override {
         if (error.is_some() && *error != UiError::LayoutPending)
             return Err(*error);
         if (index >= child_count() || !constraints.valid()) {
@@ -134,7 +133,8 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
     auto node_id() const -> UiId override { return id; }
     auto style() const -> LayoutStyle override {
         auto value = effective_style(node).layout;
-        if (!node.modifiers.is_empty()) value.padding = 0;
+        if (!node.modifiers.is_empty())
+            value.padding = 0;
         return value;
     }
     auto child_relation(usize index) const -> Result<UiRelation, UiError> override {
@@ -159,30 +159,42 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
         return Ok(Size(document.resolve(node.children[index])->desired));
     }
     auto child_text(usize index) -> Result<TextPlacement, UiError> override {
-        if (index >= child_count()) return Err(UiError::MissingChild);
+        if (index >= child_count())
+            return Err(UiError::MissingChild);
         const auto &child = *document.resolve(node.children[index]);
-        if (child.text.is_none()) return Err(UiError::InvalidValue);
-        if (!child.modifiers.is_empty() && !visited[index]) return Err(UiError::LayoutPending);
+        if (child.text.is_none())
+            return Err(UiError::InvalidValue);
+        if (!child.modifiers.is_empty() && !visited[index])
+            return Err(UiError::LayoutPending);
         const auto &text = **child.text;
-        if (text.dirty || text.layout.is_none()) return Err(UiError::LayoutPending);
+        if (text.dirty || text.layout.is_none())
+            return Err(UiError::LayoutPending);
         return Ok(TextPlacement{*text.layout, text_origin(child),
-            child.modifiers.is_empty() ? Transform{} : child.modifier_content_transform});
+                                child.modifiers.is_empty() ? Transform{} : child.modifier_content_transform});
     }
     auto set_text_input_area(Option<Rect> area) -> Result<empty, UiError> override {
-        if (area.is_some() && !area->valid()) return Err(UiError::InvalidValue);
-        if (area.is_some()) { area->x += padding; area->y += padding; }
+        if (area.is_some() && !area->valid())
+            return Err(UiError::InvalidValue);
+        if (area.is_some()) {
+            area->x += padding;
+            area->y += padding;
+        }
         if (area.is_some() && !node.modifiers.is_empty()) {
             auto mapping = node.modifier_content_transform;
             Point corners[]{mapping.map({area->x, area->y}), mapping.map({area->x + area->width, area->y}),
-                mapping.map({area->x, area->y + area->height}), mapping.map({area->x + area->width, area->y + area->height})};
+                            mapping.map({area->x, area->y + area->height}),
+                            mapping.map({area->x + area->width, area->y + area->height})};
             auto left = corners[0].x, right = left, top = corners[0].y, bottom = top;
             for (auto point : corners) {
-                left = rstd::cmp::min(left, point.x); right = maximum(right, point.x);
-                top = rstd::cmp::min(top, point.y); bottom = maximum(bottom, point.y);
+                left = rstd::cmp::min(left, point.x);
+                right = maximum(right, point.x);
+                top = rstd::cmp::min(top, point.y);
+                bottom = maximum(bottom, point.y);
             }
             area = Some(Rect{left, top, right - left, bottom - top});
         }
-        node.layout_has_text_input_area = true; node.layout_text_input_area = area;
+        node.layout_has_text_input_area = true;
+        node.layout_text_input_area = area;
         return Ok(empty{});
     }
     void request_paint() override { node.paint_dirty = true; }
@@ -201,8 +213,7 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
         visited[index] = true;
         return Ok(empty{});
     }
-    auto place_child(usize index, LayoutPlacement placement)
-        -> Result<empty, UiError> override {
+    auto place_child(usize index, LayoutPlacement placement) -> Result<empty, UiError> override {
         if (error.is_some())
             return Err(*error);
         if (index >= child_count() || visited[index] || !placement.valid()) {
@@ -213,9 +224,8 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
         placement.slot.y += padding;
         auto child = node.children[index];
         error = document.measure(child,
-                                 {Some(placement.local_size.width),
-                                  Some(placement.local_size.height), placement.local_size.width,
-                                  placement.local_size.height},
+                                 {Some(placement.local_size.width), Some(placement.local_size.height),
+                                  placement.local_size.width, placement.local_size.height},
                                  depth + 1);
         if (error.is_none())
             error = document.arrange(child, placement.slot, depth + 1, Some(placement));
@@ -246,7 +256,8 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
 
 auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth) -> Result<Size, UiError> {
     auto &node = *resolve(id);
-    if (auto pending = require_subcomposition(id, inner); pending.is_some()) return Err(*pending);
+    if (auto pending = require_subcomposition(id, inner); pending.is_some())
+        return Err(*pending);
     const auto style = effective_style(node).layout;
     auto fail = [&](LayoutIssue issue, UiError error = UiError::LayoutFailed) -> Result<Size, UiError> {
         layout_failure(id, issue, error);
@@ -261,20 +272,33 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth) 
             text.auto_size.is_none() && text.wrap == TextWrap::None && text.alignment == TextAlignment::Natural
                 ? None<Scalar>()
                 : inner.max_width;
-        auto fit_height=text.auto_size.is_some()?inner.max_height:None<Scalar>();
-        if (text.dirty || text.layout.is_none() || text.width != wrap_width || text.height!=fit_height) {
+        auto fit_height = text.auto_size.is_some() ? inner.max_height : None<Scalar>();
+        if (text.dirty || text.layout.is_none() || text.width != wrap_width || text.height != fit_height) {
             ++stats_.text_layouts;
-            TextRequest request{text.value.as_str(), text.family.as_str(), text.language.as_str(),
-                text.size, wrap_width, text.direction, text.wrap, text.bold, text.italic, text.alignment, text.line_spacing};
+            TextRequest request{text.value.as_str(),
+                                text.family.as_str(),
+                                text.language.as_str(),
+                                text.size,
+                                wrap_width,
+                                text.direction,
+                                text.wrap,
+                                text.bold,
+                                text.italic,
+                                text.alignment,
+                                text.line_spacing};
             request.line_height = text.line_height;
             request.line_height_alignment = text.line_height_alignment;
             request.character_spacing = text.character_spacing;
             request.spacing = text.spacing;
-            request.max_lines=text.max_lines;request.overflow=text.overflow;
-            request.height=fit_height;request.auto_size=text.auto_size;
-            request.source=text.source;
-            request.line_breaks=text.line_breaks;request.whitespace=text.whitespace;
-            if (text.boundaries.present()) request.boundaries = &text.boundaries;
+            request.max_lines = text.max_lines;
+            request.overflow = text.overflow;
+            request.height = fit_height;
+            request.auto_size = text.auto_size;
+            request.source = text.source;
+            request.line_breaks = text.line_breaks;
+            request.whitespace = text.whitespace;
+            if (text.boundaries.present())
+                request.boundaries = &text.boundaries;
             else if (text.layout.is_some() && text.layout->text() == text.value.as_str())
                 request.boundaries = &text.layout->boundaries();
             request.inline_objects = text.inline_images.objects();
@@ -284,11 +308,13 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth) 
                 text.error = Some(result.unwrap_err());
                 return Err(UiError::TextLayoutFailed);
             }
-            auto size=result->font_size();
-            if (result->inline_objects() != text.inline_images.objects() || result->font_spans() != text.font_spans || result->line_breaks()!=text.line_breaks ||
+            auto size = result->font_size();
+            if (result->inline_objects() != text.inline_images.objects() || result->font_spans() != text.font_spans ||
+                result->line_breaks() != text.line_breaks ||
                 (text.line_height.is_some() && (result->line_height() != text.line_height ||
-                    result->line_height_alignment() != text.line_height_alignment)) ||
-                (text.auto_size.is_some() && (size.is_none() || *size<text.auto_size->minimum || *size>text.auto_size->maximum))) {
+                                                result->line_height_alignment() != text.line_height_alignment)) ||
+                (text.auto_size.is_some() &&
+                 (size.is_none() || *size < text.auto_size->minimum || *size > text.auto_size->maximum))) {
                 text.error = Some(TextError::Unsupported);
                 return Err(UiError::TextLayoutFailed);
             }
@@ -330,7 +356,10 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth) 
         for (auto child : node.children) {
             auto error = measure(child, child_limits, depth + 1);
             if (error.is_some()) {
-                if (*error == UiError::LayoutPending) { pending = true; continue; }
+                if (*error == UiError::LayoutPending) {
+                    pending = true;
+                    continue;
+                }
                 return Err(*error);
             }
             auto size = resolve(child)->desired;
@@ -345,10 +374,10 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth) 
                 desired.height = maximum(desired.height, size.height);
             }
         }
-        if (pending) return Err(UiError::LayoutPending);
+        if (pending)
+            return Err(UiError::LayoutPending);
         if (node.children.len() > usize(1)) {
-            auto gap = style.gap *
-                       static_cast<Scalar>((node.children.len() - usize(1)).to_primitive());
+            auto gap = style.gap * static_cast<Scalar>((node.children.len() - usize(1)).to_primitive());
             if (node.kind == LayoutKind::Row)
                 desired.width += gap;
             if (node.kind == LayoutKind::Column)
@@ -366,18 +395,23 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth) 
 }
 
 auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> Result<Size, UiError> {
-    if (!can_route() || phase_transaction_) return Err(UiError::Routing);
+    if (!can_route() || phase_transaction_)
+        return Err(UiError::Routing);
     auto root = resolve(id);
-    if (!root) return Err(UiError::InvalidId);
-    if (root->parent || root_ == Some(id) || !constraints.valid()) return Err(UiError::InvalidValue);
+    if (!root)
+        return Err(UiError::InvalidId);
+    if (root->parent || root_ == Some(id) || !constraints.valid())
+        return Err(UiError::InvalidValue);
     Vec<UiId> nodes;
     nodes.push(UiId(id));
     for (usize i{}; i < nodes.len(); ++i) {
         const auto &node = *resolve(nodes[i]);
         if ((node.kind == LayoutKind::Custom && !node.layout_strategy) || node.scene || !node.subcomposition.expired())
             return Err(UiError::InvalidValue);
-        if (nodes.len() + node.children.len() > usize(128)) return Err(UiError::Limit);
-        for (auto child : node.children) nodes.push(UiId(child));
+        if (nodes.len() + node.children.len() > usize(128))
+            return Err(UiError::Limit);
+        for (auto child : node.children)
+            nodes.push(UiId(child));
     }
     const auto diagnostics = layout_diagnostics_.len();
     const auto old_stats = stats_;
@@ -392,15 +426,18 @@ auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> 
     layout_active_ = false;
     layout_work_ = work;
     stats_ = old_stats;
-    while (layout_diagnostics_.len() > diagnostics) (void)layout_diagnostics_.pop();
+    while (layout_diagnostics_.len() > diagnostics)
+        (void)layout_diagnostics_.pop();
     if (!phase_transaction.candidates.is_empty()) {
         const auto dirty = layout_dirty_;
         discard_phase_reads(phase_transaction);
         layout_dirty_ = dirty;
         return Err(error ? *error : UiError::InvalidValue);
     }
-    if (error) return Err(*error);
-    for (auto node : nodes) resolve(node)->premeasured = true;
+    if (error)
+        return Err(*error);
+    for (auto node : nodes)
+        resolve(node)->premeasured = true;
     return Ok(Size(root->desired));
 }
 
@@ -423,11 +460,9 @@ auto UiDocument::measure(UiId id, LayoutConstraints available, Index depth) -> O
     auto min_height = maximum(style.min_height, available.min_height);
     node.constraint_conflict =
         (available.max_width.is_some() &&
-         (min_width > *available.max_width ||
-          (style.width.is_some() && *style.width > *available.max_width))) ||
+         (min_width > *available.max_width || (style.width.is_some() && *style.width > *available.max_width))) ||
         (available.max_height.is_some() &&
-         (min_height > *available.max_height ||
-          (style.height.is_some() && *style.height > *available.max_height))) ||
+         (min_height > *available.max_height || (style.height.is_some() && *style.height > *available.max_height))) ||
         (style.max_width.is_some() && *style.max_width < available.min_width) ||
         (style.max_height.is_some() && *style.max_height < available.min_height);
     // Parent constraints take precedence over a child's preferred range.
@@ -437,21 +472,20 @@ auto UiDocument::measure(UiId id, LayoutConstraints available, Index depth) -> O
         max_height = Some(maximum(*max_height, available.min_height));
     min_width = constrain(min_width, max_width);
     min_height = constrain(min_height, max_height);
-    auto width =
-        style.width.is_some() ? Some(bounded(*style.width, min_width, max_width)) : max_width;
-    auto height = style.height.is_some() ? Some(bounded(*style.height, min_height, max_height))
-                                         : max_height;
+    auto width = style.width.is_some() ? Some(bounded(*style.width, min_width, max_width)) : max_width;
+    auto height = style.height.is_some() ? Some(bounded(*style.height, min_height, max_height)) : max_height;
     LayoutConstraints inner{inset(width, style.padding), inset(height, style.padding),
-        maximum(Scalar(0), (style.width.is_some() ? *width : min_width) - 2 * style.padding),
-        maximum(Scalar(0), (style.height.is_some() ? *height : min_height) - 2 * style.padding)};
+                            maximum(Scalar(0), (style.width.is_some() ? *width : min_width) - 2 * style.padding),
+                            maximum(Scalar(0), (style.height.is_some() ? *height : min_height) - 2 * style.padding)};
     if (node.viewport.is_some()) {
         auto &viewport = **node.viewport;
-        if (viewport.requires_bounds && ((viewport.axes.horizontal && !inner.max_width) ||
-                                         (viewport.axes.vertical && !inner.max_height)))
+        if (viewport.requires_bounds &&
+            ((viewport.axes.horizontal && !inner.max_width) || (viewport.axes.vertical && !inner.max_height)))
             return layout_failure(id, LayoutIssue::ConstraintConflict, UiError::InvalidValue);
         // Descendants normally see an unbounded scroll axis, so its resize would hit their measure cache.
         if (viewport.child_measures_bounds && viewport.measure_bounds != Some(inner))
-            for (auto child : node.children) resolve(child)->measure_dirty = true;
+            for (auto child : node.children)
+                resolve(child)->measure_dirty = true;
         viewport.measure_bounds = Some(inner);
         if (viewport.axes.horizontal)
             inner.max_width = None();
@@ -470,7 +504,8 @@ auto UiDocument::measure(UiId id, LayoutConstraints available, Index depth) -> O
     desired.height += 2 * style.padding;
     if (!desired.valid())
         return layout_failure(id, LayoutIssue::Strategy, UiError::InvalidValue);
-    if (auto error = observation.finish(); error.is_some()) return error;
+    if (auto error = observation.finish(); error.is_some())
+        return error;
     node.desired = {width.is_some() && (style.width.is_some() || node.viewport.is_some())
                         ? *width
                         : bounded(desired.width, min_width, max_width),
@@ -523,28 +558,23 @@ auto UiDocument::arrange_content(UiId id, Size inner, Index depth, Scalar paddin
     if (node.viewport.is_some()) {
         auto &view = **node.viewport;
         view.metrics.viewport = inner;
-        view.metrics.extent =
-            node.children.is_empty() ? Size{} : resolve(node.children[usize()])->measured;
-        view.metrics.maximum = {
-            view.axes.horizontal ? maximum(view.metrics.extent.width - inner.width, 0) : 0,
-            view.axes.vertical ? maximum(view.metrics.extent.height - inner.height, 0) : 0};
+        view.metrics.extent = node.children.is_empty() ? Size{} : resolve(node.children[usize()])->measured;
+        view.metrics.maximum = {view.axes.horizontal ? maximum(view.metrics.extent.width - inner.width, 0) : 0,
+                                view.axes.vertical ? maximum(view.metrics.extent.height - inner.height, 0) : 0};
         clamp_viewport(view);
     }
     return None();
 }
 
-auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped)
-    -> Option<UiError> {
+auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped) -> Option<UiError> {
     if (depth >= depth_limit_ || ++layout_work_ > 1'000'000)
         return layout_failure(id, LayoutIssue::Limit, UiError::Limit);
     if (!slot.valid())
         return layout_failure(id, LayoutIssue::Strategy, UiError::InvalidValue);
     auto &node = *resolve(id);
-    if (!node.arrange_dirty && !node.subtree_arrange_dirty &&
-        node.arranged_slot == Some(slot) &&
+    if (!node.arrange_dirty && !node.subtree_arrange_dirty && node.arranged_slot == Some(slot) &&
         node.layout_mapping == (mapped.is_some() ? mapped->local_to_slot : Transform{}) &&
-        node.layout_local_size ==
-            (mapped.is_some() ? Some(mapped->local_size) : None<Size>())) {
+        node.layout_local_size == (mapped.is_some() ? Some(mapped->local_size) : None<Size>())) {
         ++stats_.arrange_cache_hits;
         return None();
     }
@@ -564,26 +594,19 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
     const auto previous = *node.measure_constraints;
     auto min_width = maximum(style.min_width, previous.min_width);
     auto min_height = maximum(style.min_height, previous.min_height);
-    auto max_width = style.max_width.is_some()
-                         ? Some(maximum(*style.max_width, previous.min_width))
-                         : None<Scalar>();
-    auto max_height = style.max_height.is_some()
-                          ? Some(maximum(*style.max_height, previous.min_height))
-                          : None<Scalar>();
+    auto max_width = style.max_width.is_some() ? Some(maximum(*style.max_width, previous.min_width)) : None<Scalar>();
+    auto max_height =
+        style.max_height.is_some() ? Some(maximum(*style.max_height, previous.min_height)) : None<Scalar>();
     max_width = intersection(max_width, Some(slot.width));
     max_height = intersection(max_height, Some(slot.height));
-    auto width =
-        bounded(horizontal_stretch ? slot.width : node.desired.width, min_width, max_width);
-    auto height =
-        bounded(vertical_stretch ? slot.height : node.desired.height, min_height, max_height);
+    auto width = bounded(horizontal_stretch ? slot.width : node.desired.width, min_width, max_width);
+    auto height = bounded(vertical_stretch ? slot.height : node.desired.height, min_height, max_height);
     if (node.desired.width > width || node.desired.height > height ||
-        (horizontal_stretch && node.desired.width != width) ||
-        (vertical_stretch && node.desired.height != height)) {
-        auto error =
-            measure(id,
-                    {Some(width), max_height, constrain(previous.min_width, Some(width)),
-                     constrain(previous.min_height, max_height)},
-                    depth);
+        (horizontal_stretch && node.desired.width != width) || (vertical_stretch && node.desired.height != height)) {
+        auto error = measure(id,
+                             {Some(width), max_height, constrain(previous.min_width, Some(width)),
+                              constrain(previous.min_height, max_height)},
+                             depth);
         if (error.is_some())
             return error;
         if (!horizontal_stretch)
@@ -593,15 +616,13 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
     }
     ++stats_.arrangements;
     Size measured{width, height};
-    bool visit_children =
-        node.arrange_dirty || node.subtree_arrange_dirty || node.measured != measured;
+    bool visit_children = node.arrange_dirty || node.subtree_arrange_dirty || node.measured != measured;
     if (node.measured != measured)
         node.paint_dirty = true;
     node.measured = measured;
     node.position = {slot.x + aligned_offset(slot.width - width, style.horizontal),
                      slot.y + aligned_offset(slot.height - height, style.vertical)};
-    Size inner{limit(width - 2 * style.padding, width),
-               limit(height - 2 * style.padding, height)};
+    Size inner{limit(width - 2 * style.padding, width), limit(height - 2 * style.padding, height)};
     if (visit_children) {
         node.layout_clip = {};
         node.layout_clip_transform = {};
@@ -609,12 +630,13 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
         node.layout_text_input_area = None();
     }
     if (visit_children) {
-        auto error = node.modifiers.is_empty()
-            ? arrange_content(id, inner, depth, style.padding)
-            : arrange_modifier(id, usize(), inner,
-                Transform{1, 0, 0, 1, style.padding, style.padding}, depth);
+        auto error =
+            node.modifiers.is_empty()
+                ? arrange_content(id, inner, depth, style.padding)
+                : arrange_modifier(id, usize(), inner, Transform{1, 0, 0, 1, style.padding, style.padding}, depth);
         if (error.is_some()) {
-            if (*error != UiError::LayoutPending && !node.modifiers.is_empty()) return layout_failure(id, LayoutIssue::Strategy, *error);
+            if (*error != UiError::LayoutPending && !node.modifiers.is_empty())
+                return layout_failure(id, LayoutIssue::Strategy, *error);
             return error;
         }
         if (node.modifiers.is_empty()) {
@@ -622,7 +644,8 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
             node.modifier_content_transform = {};
         }
     }
-    if (auto error = observation.finish(visit_children); error.is_some()) return error;
+    if (auto error = observation.finish(visit_children); error.is_some())
+        return error;
     node.arranged_slot = Some(allocated);
     node.arrange_dirty = false;
     node.subtree_arrange_dirty = false;
@@ -632,8 +655,7 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
 auto UiDocument::set_layout_strategy(UiId id, Box<LayoutStrategy> strategy) -> Result<empty, UiError> {
     struct Adapter {
         Box<LayoutStrategy> strategy;
-        auto measure(LayoutMeasureContext &context, LayoutConstraints c)
-            -> Result<Size, UiError> {
+        auto measure(LayoutMeasureContext &context, LayoutConstraints c) -> Result<Size, UiError> {
             return strategy->measure(context, c);
         }
         auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
@@ -669,10 +691,13 @@ auto UiDocument::set_viewport_axes(UiId id, ScrollAxes axes) -> Result<empty, Ui
 }
 
 auto UiDocument::set_viewport_requires_bounds(UiId id, bool required) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (!node->viewport) return Err(UiError::InvalidValue);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!node->viewport)
+        return Err(UiError::InvalidValue);
     auto &viewport = **node->viewport;
     if (viewport.requires_bounds != required) {
         viewport.requires_bounds = required;
@@ -681,15 +706,20 @@ auto UiDocument::set_viewport_requires_bounds(UiId id, bool required) -> Result<
     return Ok(empty{});
 }
 
-auto UiDocument::set_viewport_boundary(UiId id, ViewportBoundary boundary) -> Result<empty,UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
-    auto node=resolve(id); if (!node) return Err(UiError::InvalidId);
-    if (node->viewport.is_none() || (boundary!=ViewportBoundary::Clamped && boundary!=ViewportBoundary::Unclamped)) return Err(UiError::InvalidValue);
-    auto &view=**node->viewport;
-    if (view.metrics.boundary!=boundary) {
-        view.metrics.boundary=boundary;
-        if (!layout_dirty_ && mounted(id)) clamp_viewport(view);
-        changed(false,Some(id));
+auto UiDocument::set_viewport_boundary(UiId id, ViewportBoundary boundary) -> Result<empty, UiError> {
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
+    auto node = resolve(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->viewport.is_none() || (boundary != ViewportBoundary::Clamped && boundary != ViewportBoundary::Unclamped))
+        return Err(UiError::InvalidValue);
+    auto &view = **node->viewport;
+    if (view.metrics.boundary != boundary) {
+        view.metrics.boundary = boundary;
+        if (!layout_dirty_ && mounted(id))
+            clamp_viewport(view);
+        changed(false, Some(id));
     }
     return Ok(empty{});
 }
@@ -706,7 +736,7 @@ auto UiDocument::set_viewport_offset(UiId id, Point offset) -> Result<empty, UiE
         return Err(UiError::InvalidValue);
     auto &view = **node->viewport;
     if (!layout_dirty_ && mounted(id))
-        offset = viewport_offset(view,offset);
+        offset = viewport_offset(view, offset);
     if (view.requested != offset) {
         view.requested = offset;
         if (!layout_dirty_ && mounted(id))

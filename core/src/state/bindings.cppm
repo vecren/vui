@@ -22,8 +22,7 @@ class StateUpdateContext {
     BindingGuard guard_;
 
   public:
-    StateUpdateContext(UiDocument &document, BindingGuard guard)
-        : document_(document), guard_(rstd::move(guard)) {}
+    StateUpdateContext(UiDocument &document, BindingGuard guard) : document_(document), guard_(rstd::move(guard)) {}
     auto document() -> UiDocument & { return document_; }
     auto guard() const -> BindingGuard { return guard_; }
 };
@@ -102,8 +101,7 @@ template <class T> struct TypedStateSlot : StateBindingSlot {
     state::Value<T> source;
     state::Subscription subscription;
     Option<state::ValueSnapshot<T>> prepared;
-    TypedStateSlot(state::Value<T> value, BindingGuard guard,
-                   rstd::rc::Weak<StateBindingOwner> scope)
+    TypedStateSlot(state::Value<T> value, BindingGuard guard, rstd::rc::Weak<StateBindingOwner> scope)
         : StateBindingSlot(rstd::move(guard), rstd::move(scope)), source(rstd::move(value)) {}
     auto graph() const -> state::GraphView override { return source.graph(); }
     auto source_id() const -> state::NodeId override { return source.id(); }
@@ -153,11 +151,10 @@ template <class T> struct PropertyStateSlot final : TypedStateSlot<T> {
     UiTargetSubscription target_watch;
     bool mounted{};
     Serial mount_generation{};
-    PropertyStateSlot(state::Value<T> source, BindingGuard guard,
-                      rstd::rc::Weak<StateBindingOwner> owner, UiPropertyTarget<T> destination,
-                      UiValueWriter<T> output)
-        : TypedStateSlot<T>(rstd::move(source), rstd::move(guard), rstd::move(owner)),
-          target(rstd::move(destination)), writer(rstd::move(output)) {
+    PropertyStateSlot(state::Value<T> source, BindingGuard guard, rstd::rc::Weak<StateBindingOwner> owner,
+                      UiPropertyTarget<T> destination, UiValueWriter<T> output)
+        : TypedStateSlot<T>(rstd::move(source), rstd::move(guard), rstd::move(owner)), target(rstd::move(destination)),
+          writer(rstd::move(output)) {
         auto status = target.status();
         mounted = status.mounted;
         mount_generation = status.generation;
@@ -166,8 +163,7 @@ template <class T> struct PropertyStateSlot final : TypedStateSlot<T> {
     auto ready() const -> bool override { return this->active() && target.status().mounted; }
     auto property() const -> bool override { return true; }
     void target_changed(UiTargetStatus status) {
-        if (!status.valid ||
-            (mounted && (!status.mounted || status.generation != mount_generation))) {
+        if (!status.valid || (mounted && (!status.mounted || status.generation != mount_generation))) {
             this->cancel();
             return;
         }
@@ -177,8 +173,7 @@ template <class T> struct PropertyStateSlot final : TypedStateSlot<T> {
             this->mark();
         }
     }
-    auto prepare(state::ReadBatch &reads, UiValueBatch &batch)
-        -> Result<bool, state::StateError> override {
+    auto prepare(state::ReadBatch &reads, UiValueBatch &batch) -> Result<bool, state::StateError> override {
         auto staged = this->stage(reads);
         if (staged.is_err())
             return Err(staged.unwrap_err());
@@ -202,15 +197,12 @@ template <class T> struct PropertyStateSlot final : TypedStateSlot<T> {
 template <class T> struct EffectStateSlot final : TypedStateSlot<T> {
     Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(StateUpdateContext &, const T &)>>> callback;
     template <class F>
-    EffectStateSlot(state::Value<T> value, BindingGuard guard,
-                    rstd::rc::Weak<StateBindingOwner> owner, F update)
+    EffectStateSlot(state::Value<T> value, BindingGuard guard, rstd::rc::Weak<StateBindingOwner> owner, F update)
         : TypedStateSlot<T>(rstd::move(value), rstd::move(guard), rstd::move(owner)),
-          callback(
-              Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(StateUpdateContext &, const T &)>>>::
-                  make(rstd::move(update))) {}
+          callback(Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(StateUpdateContext &, const T &)>>>::make(
+              rstd::move(update))) {}
     auto property() const -> bool override { return false; }
-    auto prepare(state::ReadBatch &reads, UiValueBatch &)
-        -> Result<bool, state::StateError> override {
+    auto prepare(state::ReadBatch &reads, UiValueBatch &) -> Result<bool, state::StateError> override {
         return this->stage(reads);
     }
     auto complete(UiDocument &document) -> Result<empty, UiError> override {
@@ -265,8 +257,7 @@ template <class T> class StateBinding {
     auto replace_source(state::Value<T> source) -> Result<empty, StateBindingError> {
         if (!alive())
             return Err(StateBindingError{Some(UiError::Cancelled), {}});
-        auto result =
-            static_cast<TypedStateSlot<T> *>(slot_.get())->connect(slot_, rstd::move(source));
+        auto result = static_cast<TypedStateSlot<T> *>(slot_.get())->connect(slot_, rstd::move(source));
         if (result.is_err())
             return Err(StateBindingError{{}, Some(result.unwrap_err())});
         return Ok(empty{});
@@ -300,26 +291,24 @@ class UiStateBindings {
     UiStateBindings(const UiStateBindings &) = delete;
     ~UiStateBindings() { close(); }
     template <class T>
-    auto bind(UiPropertyTarget<T> target, state::Value<T> value)
-        -> Result<StateBinding<T>, StateBindingError> {
+    auto bind(UiPropertyTarget<T> target, state::Value<T> value) -> Result<StateBinding<T>, StateBindingError> {
         if (auto error = available(); error.is_some())
             return Err(StateBindingError{error, {}});
         auto claimed = document_.claim_value_writer(target);
         if (claimed.is_err())
             return Err(StateBindingError{Some(claimed.unwrap_err()), {}});
         auto lifetime = document_.bindings().make();
-        rstd::rc::Rc<StateBindingSlot> concrete(new PropertyStateSlot<T>(
-            value, lifetime.guard(), owner_.downgrade(), target, claimed.unwrap()));
+        rstd::rc::Rc<StateBindingSlot> concrete(
+            new PropertyStateSlot<T>(value, lifetime.guard(), owner_.downgrade(), target, claimed.unwrap()));
         auto typed = static_cast<PropertyStateSlot<T> *>(concrete.get());
         auto connected = typed->connect(concrete, rstd::move(value));
         if (connected.is_err())
             return Err(StateBindingError{{}, Some(connected.unwrap_err())});
-        auto observed =
-            document_.observe_target(target, [weak = concrete.downgrade()](UiTargetStatus status) {
-                auto slot = weak.upgrade();
-                if (slot.is_some())
-                    static_cast<PropertyStateSlot<T> *>(slot->get())->target_changed(status);
-            });
+        auto observed = document_.observe_target(target, [weak = concrete.downgrade()](UiTargetStatus status) {
+            auto slot = weak.upgrade();
+            if (slot.is_some())
+                static_cast<PropertyStateSlot<T> *>(slot->get())->target_changed(status);
+        });
         if (observed.is_err())
             return Err(StateBindingError{Some(observed.unwrap_err()), {}});
         typed->target_watch = observed.unwrap();
@@ -332,10 +321,9 @@ class UiStateBindings {
         if (auto error = available(); error.is_some())
             return Err(StateBindingError{error, {}});
         auto lifetime = document_.bindings().make();
-        rstd::rc::Rc<StateBindingSlot> concrete(new EffectStateSlot<T>(
-            value, lifetime.guard(), owner_.downgrade(), rstd::move(callback)));
-        auto connected =
-            static_cast<TypedStateSlot<T> *>(concrete.get())->connect(concrete, rstd::move(value));
+        rstd::rc::Rc<StateBindingSlot> concrete(
+            new EffectStateSlot<T>(value, lifetime.guard(), owner_.downgrade(), rstd::move(callback)));
+        auto connected = static_cast<TypedStateSlot<T> *>(concrete.get())->connect(concrete, rstd::move(value));
         if (connected.is_err())
             return Err(StateBindingError{{}, Some(connected.unwrap_err())});
         owner_.get()->slots.push(concrete.clone());
@@ -350,8 +338,7 @@ class UiStateBindings {
                 return true;
         return false;
     }
-    auto drain(bool strict = false, usize group_budget = usize(16))
-        -> Result<StateDrainResult, UiError> {
+    auto drain(bool strict = false, usize group_budget = usize(16)) -> Result<StateDrainResult, UiError> {
         if (!owner_->open || !document_lifetime_.alive())
             return Err(UiError::Cancelled);
         if (owner_->draining)
@@ -383,8 +370,7 @@ class UiStateBindings {
             Vec<rstd::rc::Rc<StateBindingSlot>> active, properties;
             Vec<Prepared> staged;
             for (auto &slot : owner_->slots)
-                if (slot->active() && slot->pending && slot->ready() &&
-                    slot->graph().id() == group.id())
+                if (slot->active() && slot->pending && slot->ready() && slot->graph().id() == group.id())
                     active.push(slot.clone());
             auto started = state::begin_read(group);
             if (started.is_err()) {
@@ -420,8 +406,7 @@ class UiStateBindings {
                 auto error = applied.unwrap_err();
                 if (error.index < properties.len()) {
                     auto failed = properties[error.index];
-                    owner_.get()->report(
-                        {failed->source_id(), failed->target_id(), {Some(error.error), {}}});
+                    owner_.get()->report({failed->source_id(), failed->target_id(), {Some(error.error), {}}});
                     failed.get()->cancel();
                 }
                 for (auto &item : staged)
@@ -434,9 +419,8 @@ class UiStateBindings {
                     auto slot = item.slot;
                     auto completed = slot.get()->complete(document_);
                     if (completed.is_err()) {
-                        owner_.get()->report({slot->source_id(),
-                                              slot->target_id(),
-                                              {Some(completed.unwrap_err()), {}}});
+                        owner_.get()->report(
+                            {slot->source_id(), slot->target_id(), {Some(completed.unwrap_err()), {}}});
                         slot.get()->cancel();
                     }
                 }
@@ -453,9 +437,7 @@ class UiStateBindings {
             owner_.get()->wake();
     }
     auto stats() const -> StateBindingStats { return owner_->stats; }
-    auto take_diagnostics() -> Vec<StateBindingDiagnostic> {
-        return rstd::exchange(owner_.get()->diagnostics, {});
-    }
+    auto take_diagnostics() -> Vec<StateBindingDiagnostic> { return rstd::exchange(owner_.get()->diagnostics, {}); }
     void close() {
         if (!owner_->open)
             return;

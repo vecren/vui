@@ -12,17 +12,14 @@ auto UiDocument::animation_index(AnimationId id) const -> Option<usize> {
 }
 
 auto UiDocument::animation_reservations() const -> usize {
-    return animations_.len() + animation_completions_.len() + animation_events_.len() +
-           dispatching_animation_count_;
+    return animations_.len() + animation_completions_.len() + animation_events_.len() + dispatching_animation_count_;
 }
 
-void UiDocument::apply_overlay(UiId id, Node &node, AnimationProperty property,
-                   const AnimationValue *value) {
+void UiDocument::apply_overlay(UiId id, Node &node, AnimationProperty property, const AnimationValue *value) {
     auto before = effective_style(node);
     switch (property) {
     case AnimationProperty::Transform:
-        node.animated.transform =
-            value ? Some(Transform(value->as_Matrix().value)) : None<Transform>();
+        node.animated.transform = value ? Some(Transform(value->as_Matrix().value)) : None<Transform>();
         break;
     case AnimationProperty::Opacity:
         node.animated.opacity = value ? Some(Scalar(value->as_Number().value)) : None<Scalar>();
@@ -48,8 +45,7 @@ void UiDocument::apply_overlay(UiId id, Node &node, AnimationProperty property,
 void UiDocument::end_animation(usize index, AnimationEndReason reason, bool clear_overlay) {
     auto track = animations_.remove(index);
     if (auto node = resolve(track.state.target)) {
-        if (reason == AnimationEndReason::Finished &&
-            track.state.options.end == AnimationEndPolicy::CommitFinal) {
+        if (reason == AnimationEndReason::Finished && track.state.options.end == AnimationEndPolicy::CommitFinal) {
             const auto &value = track.state.target_value;
             switch (track.state.property) {
             case AnimationProperty::Transform:
@@ -72,10 +68,10 @@ void UiDocument::end_animation(usize index, AnimationEndReason reason, bool clea
         if (clear_overlay)
             apply_overlay(track.state.target, *node, track.state.property, nullptr);
     }
-    animation_completions_.push(AnimationCompletion{
-        {track.state.id, track.state.target, track.state.property, reason,
-         animation_time_.is_some() ? *animation_time_ : 0, track.state.mount_generation},
-        rstd::move(track.callback)});
+    animation_completions_.push(
+        AnimationCompletion{{track.state.id, track.state.target, track.state.property, reason,
+                             animation_time_.is_some() ? *animation_time_ : 0, track.state.mount_generation},
+                            rstd::move(track.callback)});
 }
 
 void UiDocument::detach_animations(UiId id) {
@@ -84,8 +80,8 @@ void UiDocument::detach_animations(UiId id) {
             end_animation(i - usize(1), AnimationEndReason::TargetDetached);
 }
 
-auto UiDocument::start_animation(UiId id, AnimationProperty property, AnimationValue to,
-                     AnimationOptions options) -> Result<AnimationId, AnimationError> {
+auto UiDocument::start_animation(UiId id, AnimationProperty property, AnimationValue to, AnimationOptions options)
+    -> Result<AnimationId, AnimationError> {
     if ((layout_active_ || painting_ || evaluating_ || editing_))
         return Err(AnimationError::Reentrant);
     if (animations_closed_)
@@ -113,14 +109,12 @@ auto UiDocument::start_animation(UiId id, AnimationProperty property, AnimationV
     case AnimationProperty::Width:
         if (style.layout.width.is_none() && layout_dirty_)
             return Err(AnimationError::LayoutPending);
-        from = AnimationValue::Number(style.layout.width.is_some() ? *style.layout.width
-                                                                   : node->measured.width);
+        from = AnimationValue::Number(style.layout.width.is_some() ? *style.layout.width : node->measured.width);
         break;
     case AnimationProperty::Height:
         if (style.layout.height.is_none() && layout_dirty_)
             return Err(AnimationError::LayoutPending);
-        from = AnimationValue::Number(style.layout.height.is_some() ? *style.layout.height
-                                                                    : node->measured.height);
+        from = AnimationValue::Number(style.layout.height.is_some() ? *style.layout.height : node->measured.height);
         break;
     }
     for (usize i{}; i < animations_.len(); ++i)
@@ -129,40 +123,34 @@ auto UiDocument::start_animation(UiId id, AnimationProperty property, AnimationV
             break;
         }
     AnimationId handle{session_, next_animation_++};
-    animations_.push(
-        RunningAnimation{{handle, id, property, AnimationValue(from), rstd::move(to), options,
-                          animation_time_, node->mount_generation},
-                         AnimationValue(from),
-                         {}});
+    animations_.push(RunningAnimation{
+        {handle, id, property, AnimationValue(from), rstd::move(to), options, animation_time_, node->mount_generation},
+        AnimationValue(from),
+        {}});
     apply_overlay(id, *node, property, &from);
     return Ok(handle);
 }
 
 auto UiDocument::animate_transform(UiId id, Transform to, AnimationOptions options)
     -> Result<AnimationId, AnimationError> {
-    return start_animation(id, AnimationProperty::Transform, AnimationValue::Matrix(to),
-                           options);
+    return start_animation(id, AnimationProperty::Transform, AnimationValue::Matrix(to), options);
 }
 
-auto UiDocument::animate_opacity(UiId id, Scalar to, AnimationOptions options)
-    -> Result<AnimationId, AnimationError> {
+auto UiDocument::animate_opacity(UiId id, Scalar to, AnimationOptions options) -> Result<AnimationId, AnimationError> {
     return start_animation(id, AnimationProperty::Opacity, AnimationValue::Number(to), options);
 }
 
-auto UiDocument::animate_width(UiId id, Scalar to, AnimationOptions options)
-    -> Result<AnimationId, AnimationError> {
+auto UiDocument::animate_width(UiId id, Scalar to, AnimationOptions options) -> Result<AnimationId, AnimationError> {
     return start_animation(id, AnimationProperty::Width, AnimationValue::Number(to), options);
 }
 
-auto UiDocument::animate_height(UiId id, Scalar to, AnimationOptions options)
-    -> Result<AnimationId, AnimationError> {
+auto UiDocument::animate_height(UiId id, Scalar to, AnimationOptions options) -> Result<AnimationId, AnimationError> {
     return start_animation(id, AnimationProperty::Height, AnimationValue::Number(to), options);
 }
 
 auto UiDocument::animate_background(UiId id, Color to, AnimationOptions options)
     -> Result<AnimationId, AnimationError> {
-    return start_animation(id, AnimationProperty::Background, AnimationValue::Tint(to),
-                           options);
+    return start_animation(id, AnimationProperty::Background, AnimationValue::Tint(to), options);
 }
 
 auto UiDocument::animation_state(AnimationId id) const -> Result<AnimationState, AnimationError> {
@@ -234,8 +222,7 @@ auto UiDocument::sample_animations(Serial time) -> Result<empty, AnimationError>
             t = t * t * (3 - 2 * t);
         track.state.value = track.from.interpolate(track.state.target_value, t).unwrap();
         if (!finished || track.state.options.end == AnimationEndPolicy::CommitFinal)
-            apply_overlay(track.state.target, *resolve(track.state.target),
-                          track.state.property, &track.state.value);
+            apply_overlay(track.state.target, *resolve(track.state.target), track.state.property, &track.state.value);
         if (finished)
             end_animation(i, AnimationEndReason::Finished);
         else

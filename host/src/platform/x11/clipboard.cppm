@@ -34,6 +34,7 @@ class X11Clipboard {
         xlib_->XFlush(display_);
     }
     void property(usize index, bool initial);
+
   public:
     X11Clipboard(void *sink, void (*emit)(void *, InputEvent)) : sink_(sink), emit_(emit) {}
     X11Clipboard(const X11Clipboard &) = delete;
@@ -45,8 +46,13 @@ class X11Clipboard {
     auto wait(Index milliseconds) const -> Index;
     auto pending() const -> usize { return requests_.len(); }
     void close() {
-        if (display_) for (const auto &request : requests_) xlib_->XDestroyWindow(display_, request->window);
-        requests_.clear(); display_ = nullptr; root_ = 0; xlib_ = nullptr;
+        if (display_)
+            for (const auto &request : requests_)
+                xlib_->XDestroyWindow(display_, request->window);
+        requests_.clear();
+        display_ = nullptr;
+        root_ = 0;
+        xlib_ = nullptr;
     }
 };
 }

@@ -35,20 +35,15 @@ struct RunHooks {
         auto on_close_requested() -> bool { return rstd::trait_call<3>(this); }
     };
     template <class T>
-    using Funcs = rstd::TraitFuncs<&T::before_advance, &T::after_advance, &T::on_frame_event,
-                                   &T::on_close_requested>;
+    using Funcs = rstd::TraitFuncs<&T::before_advance, &T::after_advance, &T::on_frame_event, &T::on_close_requested>;
 };
 template <class B, class A, class F, class C> struct CallbackHooks {
     B before;
     A after;
     F frame;
     C close;
-    auto before_advance(const HostEvents &events) -> Result<empty, UiError> {
-        return before(events);
-    }
-    auto after_advance(const AdvanceResult &result) -> Result<empty, UiError> {
-        return after(result);
-    }
+    auto before_advance(const HostEvents &events) -> Result<empty, UiError> { return before(events); }
+    auto after_advance(const AdvanceResult &result) -> Result<empty, UiError> { return after(result); }
     auto on_frame_event(const FrameEvent &event) -> Result<empty, UiError> { return frame(event); }
     auto on_close_requested() -> bool { return close(); }
 };
@@ -73,9 +68,7 @@ template <class Frames> class SessionRunner {
     bool request_close_{}, request_redraw_{}, running_{}, finished_{};
     bool dirty_{true}, closing_{}, animating_{}, driving_{};
     RunStats stats_;
-    auto fail(RunError error) -> Result<RunStats, RunError> {
-        return Err(rstd::move(error));
-    }
+    auto fail(RunError error) -> Result<RunStats, RunError> { return Err(rstd::move(error)); }
 
   public:
     SessionRunner(UiSession &session, Frames &frames) : session_(session), frames_(frames) {}
@@ -86,7 +79,8 @@ template <class Frames> class SessionRunner {
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
         auto previous = frames_.requested_present_mode();
         auto configured = frames_.set_present_mode(mode);
-        if (configured.is_ok() && previous != mode) request_redraw();
+        if (configured.is_ok() && previous != mode)
+            request_redraw();
         return configured;
     }
     auto stats() const -> RunStats { return stats_; }
@@ -176,8 +170,8 @@ template <class Frames> class SessionRunner {
                     if (dispatched.is_err())
                         return Err(dispatched.unwrap_err());
                     auto status = frames_.status();
-                    return Err(RunError{RunStage::Frame, {}, rstd::move(status.fault), {}, {},
-                                        Some(requested.unwrap_err())});
+                    return Err(
+                        RunError{RunStage::Frame, {}, rstd::move(status.fault), {}, {}, Some(requested.unwrap_err())});
                 }
             }
         }
@@ -224,6 +218,7 @@ template <class Frames> class SessionRunner {
 class Runner {
     FrameLoop frames_;
     SessionRunner<FrameLoop> runner_;
+
   public:
     Runner(UiSession &session, gpu::Renderer &renderer, bool windowed = true)
         : frames_(session, renderer, windowed), runner_(session, frames_) {}
@@ -232,7 +227,8 @@ class Runner {
     void set_frame_interval(Serial value) { runner_.set_frame_interval(value); }
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> { return runner_.set_present_mode(mode); }
     auto stats() const -> RunStats { return runner_.stats(); }
-    template <class Driver, class Hooks>
-    auto run(Driver &driver, Hooks &hooks) -> Result<RunStats, RunError> { return runner_.run(driver, hooks); }
+    template <class Driver, class Hooks> auto run(Driver &driver, Hooks &hooks) -> Result<RunStats, RunError> {
+        return runner_.run(driver, hooks);
+    }
 };
 } // namespace vui::host

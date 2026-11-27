@@ -62,7 +62,10 @@ class ScrollNestedBinding {
 
   public:
     auto active() const -> bool { return binding_.alive(); }
-    void disconnect() { binding_ = {}; callback_.reset(); }
+    void disconnect() {
+        binding_ = {};
+        callback_.reset();
+    }
 };
 }
 
@@ -71,7 +74,12 @@ class ScrollInteraction {
     friend class ScrollDeltaLease;
     enum class Mode { Idle, Pending, Drag, NestedDrag, Animate, Programmatic } mode_{Mode::Idle};
     enum class Phase { Rest, Decay, Spring };
-    struct Axis { Phase phase{Phase::Rest};ScalarMotion initial;Scalar target{};Serial started{}; } x_,y_;
+    struct Axis {
+        Phase phase{Phase::Rest};
+        ScalarMotion initial;
+        Scalar target{};
+        Serial started{};
+    } x_, y_;
     struct OffsetAnimation {
         rstd::rc::Rc<ScrollAnimationStatus> status;
         Point from, to;
@@ -79,7 +87,7 @@ class ScrollInteraction {
         bool user_scroll{};
     };
     UiSession &session_;
-    UiId root_,viewport_;
+    UiId root_, viewport_;
     ScrollStyle &style_;
     Signal<void(UserScroll)> &changed_;
     Option<Box<ScrollDeltaResolver>> &resolve_delta_;
@@ -88,16 +96,16 @@ class ScrollInteraction {
     Serial gesture_{};
     ParticipantRegistration participant_;
     MotionRegistration motion_;
-    Binding press_,up_,metrics_,availability_;
+    Binding press_, up_, metrics_, availability_;
     PanRecognizer pan_;
     VelocityTracker tracker_;
     PresentationLease lease_;
     Option<PointerKey> pointer_;
     Option<Transform> inverse_;
-    Point anchor_,origin_,last_local_,velocity_,written_,tracked_offset_;
+    Point anchor_, origin_, last_local_, velocity_, written_, tracked_offset_;
     Size viewport_size_;
     Point maximum_;
-    bool geometry_known_{},rebase_{},boundary_owned_{};
+    bool geometry_known_{}, rebase_{}, boundary_owned_{};
     Option<UiError> error_;
     Option<OffsetAnimation> animation_;
     Option<Box<ScrollDeltaCompletion>> pending_delta_;
@@ -131,22 +139,32 @@ class ScrollInteraction {
     Point drag_delta_, nested_remaining_, nested_consumed_;
     Vec<rstd::rc::Weak<ScrollInteraction>> nested_drag_members_;
     bool nested_scroll_{}, handoff_pending_{};
-    auto ui() -> UiDocument & {return session_.document();}
-    static auto bounded(Scalar value,Scalar maximum) -> Scalar {return value<0 ? 0 : value>maximum ? maximum : value;}
-    static auto bounded(Point value,Point maximum) -> Point {return {bounded(value.x,maximum.x),bounded(value.y,maximum.y)};}
-    auto masked(Point value) const -> Point {return {style_.axes.horizontal ? value.x : 0,style_.axes.vertical ? value.y : 0};}
-    auto now() -> Serial {auto value=ui().animation_sample_time();return value.is_some() ? *value : 0;}
-    void wake() {if (motion_.binding.alive()) session_.motion().request(motion_.id);}
+    auto ui() -> UiDocument & { return session_.document(); }
+    static auto bounded(Scalar value, Scalar maximum) -> Scalar {
+        return value < 0 ? 0 : value > maximum ? maximum : value;
+    }
+    static auto bounded(Point value, Point maximum) -> Point {
+        return {bounded(value.x, maximum.x), bounded(value.y, maximum.y)};
+    }
+    auto masked(Point value) const -> Point {
+        return {style_.axes.horizontal ? value.x : 0, style_.axes.vertical ? value.y : 0};
+    }
+    auto now() -> Serial {
+        auto value = ui().animation_sample_time();
+        return value.is_some() ? *value : 0;
+    }
+    void wake() {
+        if (motion_.binding.alive())
+            session_.motion().request(motion_.id);
+    }
     auto acquire() -> bool;
     auto owns_delta(Serial gesture) -> bool;
-    auto local_event(const InputSnapshot &snapshot,const InputEvent &input) -> Option<InputEvent>;
-    auto drag_value(Point position,const ViewportMetrics &metrics) const -> Point;
-    void track(InputEvent event,const ViewportMetrics &metrics,Point actual,bool measured);
-    auto write(Point value,const ViewportMetrics &metrics) -> bool;
+    auto local_event(const InputSnapshot &snapshot, const InputEvent &input) -> Option<InputEvent>;
+    auto drag_value(Point position, const ViewportMetrics &metrics) const -> Point;
+    void track(InputEvent event, const ViewportMetrics &metrics, Point actual, bool measured);
+    auto write(Point value, const ViewportMetrics &metrics) -> bool;
     auto single_axis() const -> bool { return style_.axes.horizontal != style_.axes.vertical; }
-    auto uses_scroll_deltas() const -> bool {
-        return resolve_delta_ || nested_scroll_ || mode_ == Mode::NestedDrag;
-    }
+    auto uses_scroll_deltas() const -> bool { return resolve_delta_ || nested_scroll_ || mode_ == Mode::NestedDrag; }
     auto uses_elastic_deltas() const -> bool {
         return uses_scroll_deltas() && single_axis() && style_.motion.movement == ScrollMovement::Elastic;
     }
@@ -162,8 +180,8 @@ class ScrollInteraction {
     auto write_pull(Scalar pull, const ViewportMetrics &metrics) -> bool;
     auto drag_by(Point delta, const ViewportMetrics &metrics) -> bool;
     auto consume_drag(Point delta, ViewportMetrics metrics) -> bool;
-    auto ancestor(Point delta, const ScrollInteraction *drag, bool test_range = true,
-                  NestedRoute *route = nullptr) -> Option<Ancestor>;
+    auto ancestor(Point delta, const ScrollInteraction *drag, bool test_range = true, NestedRoute *route = nullptr)
+        -> Option<Ancestor>;
     void notify_nested(const InputSnapshot &snapshot, UiId node, NestedRoute &route);
     auto has_nested_connection() -> bool;
     auto pre_nested(ScrollNestedPhase phase, Point amount) -> Point;
@@ -178,12 +196,12 @@ class ScrollInteraction {
     auto reached_boundary(Point remaining, const ViewportMetrics &metrics, Serial time) -> bool;
     auto sample_edge_spring(const ViewportMetrics &metrics, Serial time) -> bool;
     auto resolve_delta(Point delta, const ViewportMetrics &metrics) -> Result<Option<ScrollDeltaResolution>, UiError>;
-    void spring(Axis &axis,Scalar value,Scalar velocity,Scalar target,Serial started) {
-        axis={Phase::Spring,{value,velocity},target,started};
+    void spring(Axis &axis, Scalar value, Scalar velocity, Scalar target, Serial started) {
+        axis = {Phase::Spring, {value, velocity}, target, started};
     }
-    void begin_axis(Axis &axis,Scalar value,Scalar velocity,Scalar maximum,bool enabled,Serial started);
+    void begin_axis(Axis &axis, Scalar value, Scalar velocity, Scalar maximum, bool enabled, Serial started);
     void begin_motion(const ViewportMetrics &metrics, Point velocity, Serial started, bool transferred = false);
-    auto sample_axis(Axis &axis,Scalar maximum,Serial time) -> ScalarMotion;
+    auto sample_axis(Axis &axis, Scalar maximum, Serial time) -> ScalarMotion;
     auto decay_sample(const Axis &axis, Serial elapsed) const -> ScalarMotion;
     auto decay_hit_time(const Axis &axis, Scalar edge, Serial elapsed) const -> Serial;
     auto begin_snap(const ViewportMetrics &metrics, Serial time) -> bool;
@@ -192,36 +210,46 @@ class ScrollInteraction {
         -> Result<MotionStatus, MotionError>;
     void restart_animation(Point from, Serial time);
     auto sample_animation(MotionContext &context, const ViewportMetrics &metrics) -> Result<MotionStatus, MotionError>;
-    void press(EventContext &,const RoutedEvent &event);
-    void pending_up(EventContext &,const RoutedEvent &event);
+    void press(EventContext &, const RoutedEvent &event);
+    void pending_up(EventContext &, const RoutedEvent &event);
+
   public:
     ScrollInteraction(UiSession &session, UiId root, UiId viewport, ScrollStyle &style,
                       Signal<void(UserScroll)> &changed, Option<Box<ScrollDeltaResolver>> &resolve_delta,
                       Option<Box<ScrollSnapLayout>> &snap_layout)
         : session_(session), root_(root), viewport_(viewport), style_(style), changed_(changed),
-          resolve_delta_(resolve_delta), snap_layout_(snap_layout) { configure(); }
+          resolve_delta_(resolve_delta), snap_layout_(snap_layout) {
+        configure();
+    }
     ~ScrollInteraction();
     void configure() {
-        pan_=PanRecognizer({style_.motion.threshold,style_.axes.horizontal && style_.axes.vertical ? PanAxis::Free : style_.axes.horizontal ? PanAxis::Horizontal : PanAxis::Vertical});
-        inverse_=None();
+        pan_ = PanRecognizer({style_.motion.threshold, style_.axes.horizontal && style_.axes.vertical ? PanAxis::Free
+                                                       : style_.axes.horizontal ? PanAxis::Horizontal
+                                                                                : PanAxis::Vertical});
+        inverse_ = None();
     }
     static auto make(UiSession &session, UiId root, UiId viewport, ScrollStyle &style,
                      Signal<void(UserScroll)> &changed, Option<Box<ScrollDeltaResolver>> &resolve_delta,
                      Option<Box<ScrollSnapLayout>> &snap_layout)
         -> Result<rstd::rc::Rc<ScrollInteraction>, ControlError>;
-    void stop(bool clamp=true,bool release=true,bool request=true);
+    void stop(bool clamp = true, bool release = true, bool request = true);
     auto rebase_offset(Point value) -> Result<empty, UiError>;
     auto animate_offset(Point value, Serial duration_ns) -> Result<ScrollAnimation, UiError>;
     auto retarget_offset(const ScrollAnimation &animation, Point value) -> Result<empty, UiError>;
     auto describe_semantics() const -> Result<empty, UiError>;
-    auto status() const -> ScrollStatus {return {mode_==Mode::Drag || mode_==Mode::NestedDrag,mode_==Mode::Animate || mode_==Mode::Programmatic,velocity_,error_};}
-    auto observe(InputContext &context,const InputPacket &packet) -> InputDecision;
-    void cancel(InputContext &context,CancelReason reason) {
-        pan_.cancel(context,reason);tracker_.remove(context.pointer());
-        if (pointer_==Some(PointerKey(context.pointer()))) stop(true,false);
+    auto status() const -> ScrollStatus {
+        return {mode_ == Mode::Drag || mode_ == Mode::NestedDrag, mode_ == Mode::Animate || mode_ == Mode::Programmatic,
+                velocity_, error_};
     }
-    auto handle(EventContext &context,const RoutedEvent &event) -> bool;
-    auto sample(MotionContext &context,FrameTiming) -> Result<MotionStatus,MotionError>;
+    auto observe(InputContext &context, const InputPacket &packet) -> InputDecision;
+    void cancel(InputContext &context, CancelReason reason) {
+        pan_.cancel(context, reason);
+        tracker_.remove(context.pointer());
+        if (pointer_ == Some(PointerKey(context.pointer())))
+            stop(true, false);
+    }
+    auto handle(EventContext &context, const RoutedEvent &event) -> bool;
+    auto sample(MotionContext &context, FrameTiming) -> Result<MotionStatus, MotionError>;
 };
 } // namespace vui
 
@@ -245,11 +273,17 @@ class ScrollState {
     auto finish_configuration() -> Result<empty, UiError>;
     auto viewport() const -> UiId { return viewport_; }
     auto connect(UiSession &session, UiId root) -> Result<empty, ControlError>;
-    void stop() {if (interaction_.is_some()) interaction_->get()->stop();}
-    auto status() const -> ScrollStatus {return interaction_.is_some() ? interaction_->get()->status() : ScrollStatus{};}
+    void stop() {
+        if (interaction_.is_some())
+            interaction_->get()->stop();
+    }
+    auto status() const -> ScrollStatus {
+        return interaction_.is_some() ? interaction_->get()->status() : ScrollStatus{};
+    }
     auto on_user_scrolled(UiDocument &ui, auto callback) -> Result<Binding, UiError> {
         auto connected = user_scrolled_.connect(ui.bindings(), rstd::move(callback));
-        return connected.is_ok() ? Result<Binding, UiError>(Ok(rstd::move(connected).unwrap())) : Result<Binding, UiError>(Err(UiError::Limit));
+        return connected.is_ok() ? Result<Binding, UiError>(Ok(rstd::move(connected).unwrap()))
+                                 : Result<Binding, UiError>(Err(UiError::Limit));
     }
     auto set_style(UiDocument &ui, ScrollStyle style) -> Result<empty, UiError>;
     auto rebase_offset(UiDocument &ui, Point value) -> Result<empty, UiError>;
@@ -261,12 +295,14 @@ class ScrollView {
         UiNodeRef node;
         bool created{}, changed{};
     };
-    static auto prepare(UiDocument &ui, UiEditBatch &edit, Option<UiId> previous,
-                        NodeStyle style, ScrollStyle scroll, Option<NodeStyle> before = {}) -> Result<Prepared, UiError>;
-    static auto prepare_state(UiDocument::PreparedEdit &edit, Prepared prepared, ScrollStyle scroll) -> Result<empty, UiError>;
+    static auto prepare(UiDocument &ui, UiEditBatch &edit, Option<UiId> previous, NodeStyle style, ScrollStyle scroll,
+                        Option<NodeStyle> before = {}) -> Result<Prepared, UiError>;
+    static auto prepare_state(UiDocument::PreparedEdit &edit, Prepared prepared, ScrollStyle scroll)
+        -> Result<empty, UiError>;
     static auto connect(UiSession &session, UiId id) -> Result<empty, ControlError> {
         auto state = session.document().state<ScrollState>(id);
-        return state ? state->connect(session, id) : Result<empty, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
+        return state ? state->connect(session, id)
+                     : Result<empty, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
     }
     static auto set_delta_resolver(UiDocument &ui, UiId id, Option<Box<ScrollDeltaResolver>> resolver)
         -> Result<empty, UiError>;
@@ -274,8 +310,8 @@ class ScrollView {
         -> Result<empty, UiError>;
     static auto bind_nested_scroll(UiDocument &ui, UiId id, Box<ScrollNestedCallback> callback)
         -> Result<ScrollNestedBinding, UiError>;
-    template <class F> static auto on_nested_scroll(UiDocument &ui, UiId id, F callback)
-        -> Result<ScrollNestedBinding, UiError> {
+    template <class F>
+    static auto on_nested_scroll(UiDocument &ui, UiId id, F callback) -> Result<ScrollNestedBinding, UiError> {
         return bind_nested_scroll(ui, id, Box<ScrollNestedCallback>::make(rstd::move(callback)));
     }
     static auto finish_configuration(UiDocument &ui, UiId id) -> Result<empty, UiError> {
@@ -284,12 +320,14 @@ class ScrollView {
     }
     static auto on_metrics_changed(UiDocument &ui, UiId id, auto callback) -> Result<Binding, UiError> {
         auto state = ui.state<ScrollState>(id);
-        return state ? ui.on_viewport_changed(state->viewport(), rstd::move(callback)) : Result<Binding, UiError>(Err(UiError::InvalidId));
+        return state ? ui.on_viewport_changed(state->viewport(), rstd::move(callback))
+                     : Result<Binding, UiError>(Err(UiError::InvalidId));
     }
     // Programmatic offsets and layout clamping do not emit this input notification.
     static auto on_user_scrolled(UiDocument &ui, UiId id, auto callback) -> Result<Binding, UiError> {
         auto state = ui.state<ScrollState>(id);
-        return state ? state->on_user_scrolled(ui, rstd::move(callback)) : Result<Binding, UiError>(Err(UiError::InvalidId));
+        return state ? state->on_user_scrolled(ui, rstd::move(callback))
+                     : Result<Binding, UiError>(Err(UiError::InvalidId));
     }
     static auto create(UiSession &session, UiId content, NodeStyle style, ScrollStyle scroll = {})
         -> Result<UiId, ControlError>;
@@ -300,11 +338,17 @@ class ScrollView {
     static auto retarget_offset(UiDocument &ui, UiId id, const ScrollAnimation &animation, Point value)
         -> Result<empty, UiError>;
     static auto metrics(UiDocument &ui, UiId id) -> Result<ViewportMetrics, UiError>;
-    static auto status(UiDocument &ui,UiId id) -> Result<ScrollStatus,UiError> {
-        auto state=ui.state<ScrollState>(id);return state ? Result<ScrollStatus,UiError>(Ok(state->status())) : Result<ScrollStatus,UiError>(Err(UiError::InvalidId));
+    static auto status(UiDocument &ui, UiId id) -> Result<ScrollStatus, UiError> {
+        auto state = ui.state<ScrollState>(id);
+        return state ? Result<ScrollStatus, UiError>(Ok(state->status()))
+                     : Result<ScrollStatus, UiError>(Err(UiError::InvalidId));
     }
-    static auto stop(UiDocument &ui,UiId id) -> Result<empty,UiError> {
-        auto state=ui.state<ScrollState>(id);if (!state) return Err(UiError::InvalidId);state->stop();return Ok(empty{});
+    static auto stop(UiDocument &ui, UiId id) -> Result<empty, UiError> {
+        auto state = ui.state<ScrollState>(id);
+        if (!state)
+            return Err(UiError::InvalidId);
+        state->stop();
+        return Ok(empty{});
     }
     static auto content(UiDocument &ui, UiId id) -> Result<Option<UiId>, UiError>;
     static auto attach_content(UiDocument &ui, UiId id, UiId content) -> Result<empty, UiError>;

@@ -10,12 +10,8 @@ struct Range {
     Range(double value);
     Range(double low, double high) : low(low), high(high) {}
     static auto rounded(double low, double high) -> Range;
-    friend auto operator+(Range a, Range b) -> Range {
-        return rounded(a.low + b.low, a.high + b.high);
-    }
-    friend auto operator-(Range a, Range b) -> Range {
-        return rounded(a.low - b.high, a.high - b.low);
-    }
+    friend auto operator+(Range a, Range b) -> Range { return rounded(a.low + b.low, a.high + b.high); }
+    friend auto operator-(Range a, Range b) -> Range { return rounded(a.low - b.high, a.high - b.low); }
     friend auto operator*(Range a, Range b) -> Range;
     friend auto operator/(Range a, Range b) -> Range;
     auto absolute() const -> Range;
@@ -47,14 +43,11 @@ struct ClipCoverage {
     bool empty{};
     Option<RasterBounds> inner;
 };
-void prepare_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, float scale_y,
-                  bool restrict_outer);
-auto prepare_clips(slice<GpuClip> clips, slice<ClipInstance> instances, RasterBounds surface,
-                   float scale_x, float scale_y, bool build_inner)
-    -> Vec<ClipCoverage>;
+void prepare_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, float scale_y, bool restrict_outer);
+auto prepare_clips(slice<GpuClip> clips, slice<ClipInstance> instances, RasterBounds surface, float scale_x,
+                   float scale_y, bool build_inner) -> Vec<ClipCoverage>;
 auto clip_tolerance(const GpuClip &clip, float scale_x, float scale_y) -> ClipTolerance;
-auto clipped(RasterBounds pixels, const GpuClip &clip, ClipTolerance tolerance,
-             float scale_x, float scale_y) -> bool;
+auto clipped(RasterBounds pixels, const GpuClip &clip, ClipTolerance tolerance, float scale_x, float scale_y) -> bool;
 } // namespace visibility
 
 } // namespace vui::gpu::detail

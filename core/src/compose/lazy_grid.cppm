@@ -31,8 +31,7 @@ class GridCells {
     static auto fixed_size(Scalar size) -> GridCells { return {Kind::FixedSize, size}; }
     auto valid() const -> bool { return finite(value_) && value_ > 0; }
     auto slots(Scalar available, Scalar spacing, Index max_slots = 4096,
-               LazyArrangement arrangement = LazyArrangement::Start) const
-        -> Result<LazyGridSlots, UiError>;
+               LazyArrangement arrangement = LazyArrangement::Start) const -> Result<LazyGridSlots, UiError>;
     friend auto operator==(const GridCells &, const GridCells &) -> bool = default;
 };
 }
@@ -81,14 +80,14 @@ class LazyGridLines {
     template <class F> auto line_at(Index line, F &&span) -> Result<LazyGridLine, UiError> {
         auto callback = [&](Index item, Index remaining) { return Index(span(item, remaining)); };
         return line_at(line, SpanReader{&callback, [](void *context, Index item, Index remaining) {
-            return (*static_cast<decltype(callback) *>(context))(item, remaining);
-        }});
+                                            return (*static_cast<decltype(callback) *>(context))(item, remaining);
+                                        }});
     }
     template <class F> auto line_for_item(Index item, F &&span) -> Result<Index, UiError> {
         auto callback = [&](Index item, Index remaining) { return Index(span(item, remaining)); };
         return line_for_item(item, SpanReader{&callback, [](void *context, Index item, Index remaining) {
-            return (*static_cast<decltype(callback) *>(context))(item, remaining);
-        }});
+                                                  return (*static_cast<decltype(callback) *>(context))(item, remaining);
+                                              }});
     }
 };
 } // namespace vui::compose

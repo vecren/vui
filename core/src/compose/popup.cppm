@@ -16,25 +16,35 @@ struct PopupOptions {
     Insets content_insets;
     PopupOptions() = default;
     PopupOptions(const PopupOptions &other)
-        : modal(other.modal), initial_focus(other.initial_focus.is_some() ? Some(NodeRef(*other.initial_focus)) : None<NodeRef>()),
+        : modal(other.modal),
+          initial_focus(other.initial_focus.is_some() ? Some(NodeRef(*other.initial_focus)) : None<NodeRef>()),
           parent_scope(other.parent_scope), restore_focus(other.restore_focus), escape(other.escape),
           outside_press(other.outside_press), backdrop(other.backdrop), content_insets(other.content_insets) {}
     PopupOptions(PopupOptions &&) = default;
     auto operator=(PopupOptions other) -> PopupOptions & {
-        modal = other.modal; initial_focus = rstd::move(other.initial_focus); parent_scope = other.parent_scope;
-        restore_focus = other.restore_focus; escape = other.escape; outside_press = other.outside_press;
-        backdrop = other.backdrop; content_insets = other.content_insets; return *this;
+        modal = other.modal;
+        initial_focus = rstd::move(other.initial_focus);
+        parent_scope = other.parent_scope;
+        restore_focus = other.restore_focus;
+        escape = other.escape;
+        outside_press = other.outside_press;
+        backdrop = other.backdrop;
+        content_insets = other.content_insets;
+        return *this;
     }
 };
 struct PopupFunction {
     Box<rstd::dyn<rstd::FnMut<ComposeResult<empty>(PopupCloseReason)>>> invoke;
-    template <class F> explicit PopupFunction(F callback)
+    template <class F>
+    explicit PopupFunction(F callback)
         : invoke(Box<rstd::dyn<rstd::FnMut<ComposeResult<empty>(PopupCloseReason)>>>::make(
-            [callback = rstd::move(callback)](PopupCloseReason reason) mutable -> ComposeResult<empty> {
-                if constexpr (rstd::mtp::same_as<decltype(callback(reason)), void>) {
-                    callback(reason); return Ok(empty{});
-                } else return callback(reason);
-            })) {}
+              [callback = rstd::move(callback)](PopupCloseReason reason) mutable -> ComposeResult<empty> {
+                  if constexpr (rstd::mtp::same_as<decltype(callback(reason)), void>) {
+                      callback(reason);
+                      return Ok(empty{});
+                  } else
+                      return callback(reason);
+              })) {}
 };
 struct PopupElement {
     rstd::rc::Rc<PopupFunction> callback;
@@ -44,11 +54,19 @@ struct PopupElement {
 template <class F>
 auto popup(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F on_close_requested,
            PopupOptions options = {}, rstd::source_location source = rstd::source_location::current()) -> Element {
-    Vec<Element> children; children.push(rstd::move(content));
-    auto style = NodeStyleBuilder{}.background(options.backdrop).visible(false).focusable(true)
-        .hit_self(options.modal).horizontal(Alignment::Stretch).vertical(Alignment::Stretch).build();
+    Vec<Element> children;
+    children.push(rstd::move(content));
+    auto style = NodeStyleBuilder{}
+                     .background(options.backdrop)
+                     .visible(false)
+                     .focusable(true)
+                     .hit_self(options.modal)
+                     .horizontal(Alignment::Stretch)
+                     .vertical(Alignment::Stretch)
+                     .build();
     return element(PopupElement{rstd::rc::make_rc<PopupFunction>(rstd::move(on_close_requested)), rstd::move(options)},
-                   rstd::move(children), source).style(style);
+                   rstd::move(children), source)
+        .style(style);
 }
 template <class F>
 auto dialog(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F on_close_requested,

@@ -3,19 +3,19 @@ import :content;
 using namespace rstd::prelude;
 
 namespace vui::gpu {
-auto NativeTextureFrame::wrap(vrento::texture::TextureViewRef view,
-                 TextureFrameInfo info)
+auto NativeTextureFrame::wrap(vrento::texture::TextureViewRef view, TextureFrameInfo info)
     -> Result<TextureFrame, ContentError> {
     if (!view.valid() || !view.permits(false))
         return Err(ContentError::InvalidValue);
     auto shared = view.share_read();
-    if (shared.is_err()) return Err(shared.unwrap_err().kind == vrento::texture::ErrorKind::Busy
-                                        ? ContentError::Busy : ContentError::InvalidValue);
+    if (shared.is_err())
+        return Err(shared.unwrap_err().kind == vrento::texture::ErrorKind::Busy ? ContentError::Busy
+                                                                                : ContentError::InvalidValue);
     view = rstd::move(shared).unwrap();
     const auto &desc = view.texture().description();
     const auto range = view.description().range;
-    if (view.description().dimension != vrento::texture::Dimension::D2 ||
-        range.layer_count != 1 || range.mip_count != 1)
+    if (view.description().dimension != vrento::texture::Dimension::D2 || range.layer_count != 1 ||
+        range.mip_count != 1)
         return Err(ContentError::InvalidValue);
     auto extent = vrento::texture::mip_extent(desc, range.first_mip);
     info.width = extent.width;
@@ -43,11 +43,9 @@ auto NativeTextureFrame::wrap(vrento::texture::TextureViewRef view,
     default:
         return Err(ContentError::InvalidValue);
     }
-    if ((info.format == ContentFormat::Rgba8Srgb ||
-         info.format == ContentFormat::Bgra8Srgb) &&
+    if ((info.format == ContentFormat::Rgba8Srgb || info.format == ContentFormat::Bgra8Srgb) &&
         info.color_space != ContentColorSpace::Srgb)
         return Err(ContentError::InvalidValue);
-    return TextureFrame::make(info,
-                              NativeTextureFrame(rstd::move(view), info), true);
+    return TextureFrame::make(info, NativeTextureFrame(rstd::move(view), info), true);
 }
 } // namespace vui::gpu

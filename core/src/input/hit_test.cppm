@@ -11,8 +11,7 @@ struct HitResult {
 };
 class HitTest {
     template <class Snapshot>
-    static auto target(const Snapshot &update, UiId id, Point parent_point, Index depth)
-        -> Option<UiId> {
+    static auto target(const Snapshot &update, UiId id, Point parent_point, Index depth) -> Option<UiId> {
         if (depth >= 256)
             return None();
         const auto *node = update.get(id);
@@ -26,30 +25,29 @@ class HitTest {
             return None();
         if (node->properties.clip.enabled) {
             auto coordinates = node->properties.clip_transform.inverse();
-            if (coordinates.is_none() || !node->properties.clip.contains(coordinates->map(local))) return None();
+            if (coordinates.is_none() || !node->properties.clip.contains(coordinates->map(local)))
+                return None();
         }
         if (node->properties.layout_clip.enabled) {
             auto coordinates = node->properties.layout_clip_transform.inverse();
-            if (coordinates.is_none() || !node->properties.layout_clip.contains(coordinates->map(local))) return None();
+            if (coordinates.is_none() || !node->properties.layout_clip.contains(coordinates->map(local)))
+                return None();
         }
         for (auto i = node->children.len(); i > usize(); --i) {
             auto hit = target(update, node->children[i - usize(1)], local, depth + 1);
             if (hit.is_some())
                 return hit;
         }
-        return node->hit_self && node->layout_bounds.contains(local) ? Some(UiId(id))
-                                                                     : None<UiId>();
+        return node->hit_self && node->layout_bounds.contains(local) ? Some(UiId(id)) : None<UiId>();
     }
 
   public:
-    template <class Snapshot>
-    static auto target_at(const Snapshot &update, Point point) -> Option<UiId> {
+    template <class Snapshot> static auto target_at(const Snapshot &update, Point point) -> Option<UiId> {
         if (!finite(point.x) || !finite(point.y) || update.root().is_none())
             return None();
         return target(update, *update.root(), point, 0);
     }
-    template <class Snapshot>
-    static auto at(const Snapshot &update, Point point) -> Option<HitResult> {
+    template <class Snapshot> static auto at(const Snapshot &update, Point point) -> Option<HitResult> {
         if (!finite(point.x) || !finite(point.y) || update.root().is_none())
             return None();
         auto hit = target_at(update, point);

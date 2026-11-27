@@ -35,14 +35,21 @@ class ThreadedFrames {
         Option<gpu::Error> surface_error;
         Option<FrameWaker> waker;
         explicit Channel(Option<FrameWaker> wake) : waker(rstd::move(wake)) {}
-        void wake_ui() const { if (waker.is_some()) (void)waker->request(); }
+        void wake_ui() const {
+            if (waker.is_some())
+                (void)waker->request();
+        }
     };
     UiSession &session_;
     rstd::sync::Arc<Channel> channel_;
     Option<rstd::thread::JoinHandle<void>> worker_;
     Option<Serial> pending_;
     Serial next_request_{}, next_capture_{};
-    struct Lease { Serial request; FramePlan plan; Option<UiFrame> view; };
+    struct Lease {
+        Serial request;
+        FramePlan plan;
+        Option<UiFrame> view;
+    };
     Vec<Lease> leases_;
     Vec<FrameEvent> events_;
     FrameLoopStatus status_;
@@ -64,8 +71,8 @@ class ThreadedFrames {
     static auto clock() -> FrameTiming {
         return {Serial(rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive()), {}};
     }
-    template <class Backend> static void execute(Backend &renderer, bool windowed, gpu::DrawOptions draw,
-                        rstd::sync::Arc<Channel> channel) {
+    template <class Backend>
+    static void execute(Backend &renderer, bool windowed, gpu::DrawOptions draw, rstd::sync::Arc<Channel> channel) {
         FrameExecutor frames(renderer, windowed, draw);
         Option<FramePacket> packet;
         Serial request{}, revision{}, surface_completed{};
@@ -78,7 +85,8 @@ class ThreadedFrames {
                 auto lock = channel->mutex.lock().unwrap();
                 control = channel->control;
                 capacity = channel->events.len() < usize(48);
-                if (capture.is_none()) capture = rstd::exchange(channel->capture, Option<CaptureRequest>{});
+                if (capture.is_none())
+                    capture = rstd::exchange(channel->capture, Option<CaptureRequest>{});
                 if (packet.is_none() && channel->packet.is_some() && control.surface_request == surface_completed) {
                     packet = rstd::move(channel->packet);
                     channel->packet = None();
@@ -93,7 +101,8 @@ class ThreadedFrames {
                 frames.set_surface(control.extent, control.generation);
                 frames.set_suspended(control.suspended);
                 frames.set_frame_interval(control.interval);
-                if (windowed) (void)frames.set_present_mode(control.mode);
+                if (windowed)
+                    (void)frames.set_present_mode(control.mode);
             }
             bool changing_surface = control.surface_request != surface_completed;
             bool changed_surface{};
@@ -131,25 +140,35 @@ class ThreadedFrames {
                     channel->changed.notify_all();
                 }
             }
-            if (control.close) frames.close();
+            if (control.close)
+                frames.close();
             if (packet.is_some() && !enqueued && !control.close && !changing_surface) {
                 (void)frames.request(Some(request));
                 enqueued = true;
             }
             if ((capacity && !changing_surface) || control.close) {
-                (void)frames.pump_with_clock(clock, [&]() -> Result<FramePacket, FrameError> {
-                    if (packet.is_none()) return Err(FrameError::Busy);
-                    return Ok(FramePacket{FramePlan(packet->plan), packet->inputs.clone(), packet->frozen,
-                        packet->view ? Some(UiFrame(*packet->view)) : Option<UiFrame>{}});
-                }, [&] {
-                    Control latest;
-                    { auto lock = channel->mutex.lock().unwrap(); latest = channel->control; }
-                    frames.set_surface(latest.extent, latest.generation);
-                    frames.set_suspended(latest.suspended);
-                    frames.set_frame_interval(latest.interval);
-                    if (windowed) (void)frames.set_present_mode(latest.mode);
-                    if (latest.close) frames.close();
-                });
+                (void)frames.pump_with_clock(
+                    clock,
+                    [&]() -> Result<FramePacket, FrameError> {
+                        if (packet.is_none())
+                            return Err(FrameError::Busy);
+                        return Ok(FramePacket{FramePlan(packet->plan), packet->inputs.clone(), packet->frozen,
+                                              packet->view ? Some(UiFrame(*packet->view)) : Option<UiFrame>{}});
+                    },
+                    [&] {
+                        Control latest;
+                        {
+                            auto lock = channel->mutex.lock().unwrap();
+                            latest = channel->control;
+                        }
+                        frames.set_surface(latest.extent, latest.generation);
+                        frames.set_suspended(latest.suspended);
+                        frames.set_frame_interval(latest.interval);
+                        if (windowed)
+                            (void)frames.set_present_mode(latest.mode);
+                        if (latest.close)
+                            frames.close();
+                    });
             }
             auto events = frames.poll_events();
             if (packet.is_some() && changed_surface) {
@@ -166,8 +185,10 @@ class ThreadedFrames {
             const FrameEvent *completed{};
             bool terminal{};
             for (const auto &event : events) {
-                if (event.type == FrameEventType::GpuComplete) completed = &event;
-                if (event.type == FrameEventType::Failed) frames.close();
+                if (event.type == FrameEventType::GpuComplete)
+                    completed = &event;
+                if (event.type == FrameEventType::Failed)
+                    frames.close();
                 terminal |= detail::is_terminal_frame_event(event.type);
             }
             auto did_complete = completed != nullptr;
@@ -194,19 +215,24 @@ class ThreadedFrames {
                 result.request = completed->request;
                 result.frame = completed->frame;
                 auto pixels = renderer.readback();
-                if (pixels.is_ok()) result.pixels = Some(rstd::move(pixels).unwrap());
-                else result.error = Some(pixels.unwrap_err());
+                if (pixels.is_ok())
+                    result.pixels = Some(rstd::move(pixels).unwrap());
+                else
+                    result.error = Some(pixels.unwrap_err());
                 events.push(rstd::move(result));
             }
-            RenderSnapshot snapshot{renderer.validation_errors(), renderer.draw_stats(), renderer.frame_timings(),
-                                    renderer.text_cache_stats(), renderer.image_cache_stats(), {}, renderer.pixel_extent()};
+            RenderSnapshot snapshot{renderer.validation_errors(), renderer.draw_stats(),
+                                    renderer.frame_timings(),     renderer.text_cache_stats(),
+                                    renderer.image_cache_stats(), {},
+                                    renderer.pixel_extent()};
             if constexpr (requires { renderer.present_mode(); })
                 snapshot.present_mode = renderer.present_mode();
             if constexpr (requires { renderer.surface_resize_stats(); })
                 snapshot.surface_resize = renderer.surface_resize_stats();
             auto status = frames.status();
             Option<Serial> released;
-            if (packet.is_some() && terminal && status.active.is_none() && status.pending.is_none() && status.fault.is_none() && !status.closing) {
+            if (packet.is_some() && terminal && status.active.is_none() && status.pending.is_none() &&
+                status.fault.is_none() && !status.closing) {
                 bool safe = true;
                 if (did_complete) {
                     auto release = renderer.release_completed_frame();
@@ -219,32 +245,42 @@ class ThreadedFrames {
                     }
                 }
                 // The UI lease remains alive after this worker reference is dropped.
-                if (safe) { packet = None(); released = Some(request); }
+                if (safe) {
+                    packet = None();
+                    released = Some(request);
+                }
             }
-            if (status.fault.is_some()) frames.close();
+            if (status.fault.is_some())
+                frames.close();
             if constexpr (requires { renderer.frame_resource_stats(); })
                 snapshot.frame_resources = renderer.frame_resource_stats();
             bool stopped = status.closed;
             if (stopped) {
                 packet = None();
-                if (request) released = Some(request);
-                if (capture.is_some()) events.push(capture_failed(capture->id, status.fault.clone()));
+                if (request)
+                    released = Some(request);
+                if (capture.is_some())
+                    events.push(capture_failed(capture->id, status.fault.clone()));
             }
             bool notify = !events.is_empty() || released.is_some() || stopped;
             {
                 auto lock = channel->mutex.lock().unwrap();
-                for (auto &event : events) channel->events.push(rstd::move(event));
+                for (auto &event : events)
+                    channel->events.push(rstd::move(event));
                 if (stopped && channel->capture.is_some()) {
                     channel->events.push(capture_failed(channel->capture->id, status.fault.clone()));
                     channel->capture = None();
                 }
                 if (released.is_some()) {
                     channel->released.push(Serial(*released));
-                    if (channel->working == released) channel->working = None();
+                    if (channel->working == released)
+                        channel->working = None();
                 }
                 channel->status = status.clone();
-                if (snapshot.draws.is_none()) snapshot.draws = channel->snapshot.draws;
-                if (snapshot.timings.is_none()) snapshot.timings = channel->snapshot.timings;
+                if (snapshot.draws.is_none())
+                    snapshot.draws = channel->snapshot.draws;
+                if (snapshot.timings.is_none())
+                    snapshot.timings = channel->snapshot.timings;
                 channel->snapshot = rstd::move(snapshot);
                 auto ready = packet.is_none() && !stopped && !control.close && !changing_surface &&
                              status.fault.is_none() && !frames.production_wait(clock().now_ns);
@@ -252,14 +288,16 @@ class ThreadedFrames {
                 channel->ready = ready;
                 channel->stopped = stopped;
             }
-            if (notify) channel->wake_ui();
+            if (notify)
+                channel->wake_ui();
             if (stopped) {
                 channel->changed.notify_all();
                 break;
             }
             auto lock = channel->mutex.lock().unwrap();
             if (channel->control.revision != revision || channel->control.close != control.close ||
-                channel->packet.is_some() || channel->capture.is_some()) continue;
+                channel->packet.is_some() || channel->capture.is_some())
+                continue;
             auto wait = changing_surface ? Index(1) : frames.wait_milliseconds(false, clock());
             (void)channel->changed.wait_timeout(lock, rstd::time::Duration::from_millis(rstd::u64(wait ? wait : 1)));
         }
@@ -276,12 +314,14 @@ class ThreadedFrames {
     ThreadedFrames(const ThreadedFrames &) = delete;
     ~ThreadedFrames();
     template <class Backend> auto start(Backend &renderer) -> Result<empty, gpu::Error> {
-        if (worker_.is_some() || closing_) return Err(gpu::Error{gpu::Stage::State});
-        auto spawned = rstd::thread::spawn([&renderer, windowed = windowed_, draw = draw_,
-                                            channel = channel_.clone()]() mutable {
-            execute(renderer, windowed, draw, rstd::move(channel));
-        });
-        if (spawned.is_err()) return Err(gpu::Error{gpu::Stage::State});
+        if (worker_.is_some() || closing_)
+            return Err(gpu::Error{gpu::Stage::State});
+        auto spawned =
+            rstd::thread::spawn([&renderer, windowed = windowed_, draw = draw_, channel = channel_.clone()]() mutable {
+                execute(renderer, windowed, draw, rstd::move(channel));
+            });
+        if (spawned.is_err())
+            return Err(gpu::Error{gpu::Stage::State});
         worker_ = Some(rstd::move(spawned).unwrap());
         return Ok(empty{});
     }
@@ -311,7 +351,10 @@ class ThreadedFrames {
     }
     void close();
     auto status() -> FrameLoopStatus;
-    auto snapshot() -> RenderSnapshot { collect(); return snapshot_; }
+    auto snapshot() -> RenderSnapshot {
+        collect();
+        return snapshot_;
+    }
     auto poll_events() -> Vec<FrameEvent> {
         collect();
         return rstd::exchange(events_, Vec<FrameEvent>{});

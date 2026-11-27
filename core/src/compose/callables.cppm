@@ -11,14 +11,15 @@ namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
 struct ContentTag {};
 struct ContentFunction {
     Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>()>>> invoke;
-    template <class F> explicit ContentFunction(F body)
+    template <class F>
+    explicit ContentFunction(F body)
         : invoke(Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>()>>>::make(
-            [body = rstd::move(body)]() mutable -> ComposeResult<Element> {
-                using R = decltype(body());
-                static_assert(rstd::mtp::same_as<R, Element> || rstd::mtp::same_as<R, ComposeResult<Element>>,
-                    "Content must return Element or ComposeResult<Element>");
-                return evaluated(body());
-            })) {}
+              [body = rstd::move(body)]() mutable -> ComposeResult<Element> {
+                  using R = decltype(body());
+                  static_assert(rstd::mtp::same_as<R, Element> || rstd::mtp::same_as<R, ComposeResult<Element>>,
+                                "Content must return Element or ComposeResult<Element>");
+                  return evaluated(body());
+              })) {}
 };
 struct ContentParameters final : ComponentParameters {
     rstd::rc::Rc<ContentFunction> function;
@@ -30,15 +31,17 @@ struct ContentParameters final : ComponentParameters {
 };
 template <class Signature> struct ActionFunction {
     Box<rstd::dyn<rstd::FnMut<Signature>>> invoke;
-    template <class F> explicit ActionFunction(F callback)
-        : invoke(Box<rstd::dyn<rstd::FnMut<Signature>>>::make(rstd::move(callback))) {}
+    template <class F>
+    explicit ActionFunction(F callback) : invoke(Box<rstd::dyn<rstd::FnMut<Signature>>>::make(rstd::move(callback))) {}
 };
 }
 
 class [[clang::annotate("vui.compose.content.type.v2")]] Content {
     rstd::rc::Rc<compiler::ContentFunction> function_;
+
   public:
-    template <class F> requires (!rstd::mtp::same_as<rstd::mtp::decay<F>, Content>)
+    template <class F>
+        requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, Content>)
     explicit Content([[clang::annotate("vui.compose.content.v2")]] F body)
         : function_(rstd::rc::make_rc<compiler::ContentFunction>(rstd::move(body))) {}
     Content(const Content &) = default;
@@ -58,7 +61,8 @@ class [[clang::annotate("vui.compose.content.type.v2")]] Content {
             auto &value = static_cast<compiler::ContentParameters &>(*parameters.get());
             return value.function.get()->invoke->operator()();
         };
-        return Ok(component<compiler::ContentTag>(compiler::identity(site), rstd::move(evaluate), site.source, rstd::move(parameters)));
+        return Ok(component<compiler::ContentTag>(compiler::identity(site), rstd::move(evaluate), site.source,
+                                                  rstd::move(parameters)));
     }
     auto same_instance(const Content &other) const -> bool { return function_.get() == other.function_.get(); }
 };
@@ -67,11 +71,12 @@ template <class F> auto make_content([[clang::annotate("vui.compose.content.v2")
 }
 
 template <class Signature> class Action;
-template <class R, class... A>
-class [[clang::annotate("vui.compose.action.v2")]] Action<R(A...)> {
+template <class R, class... A> class [[clang::annotate("vui.compose.action.v2")]] Action<R(A...)> {
     rstd::rc::Rc<compiler::ActionFunction<R(A...)>> function_;
+
   public:
-    template <class F> requires (!rstd::mtp::same_as<rstd::mtp::decay<F>, Action>)
+    template <class F>
+        requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, Action>)
     explicit Action(F callback)
         : function_(rstd::rc::make_rc<compiler::ActionFunction<R(A...)>>(rstd::move(callback))) {}
     Action(const Action &) = default;

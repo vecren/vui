@@ -40,16 +40,13 @@ struct Point {
 };
 struct Size {
     Scalar width{}, height{};
-    auto valid() const -> bool {
-        return finite(width) && finite(height) && width >= 0 && height >= 0;
-    }
+    auto valid() const -> bool { return finite(width) && finite(height) && width >= 0 && height >= 0; }
     friend auto operator==(const Size &, const Size &) -> bool = default;
 };
 struct Rect {
     Scalar x{}, y{}, width{}, height{};
     auto valid() const -> bool {
-        return finite(x) && finite(y) && Size{width, height}.valid() && finite(x + width) &&
-               finite(y + height);
+        return finite(x) && finite(y) && Size{width, height}.valid() && finite(x + width) && finite(y + height);
     }
     auto contains(Point point) const -> bool {
         return point.x >= x && point.y >= y && point.x < x + width && point.y < y + height;
@@ -58,9 +55,7 @@ struct Rect {
 };
 struct Transform {
     Scalar a{1}, b{}, c{}, d{1}, tx{}, ty{};
-    auto valid() const -> bool {
-        return finite(a) && finite(b) && finite(c) && finite(d) && finite(tx) && finite(ty);
-    }
+    auto valid() const -> bool { return finite(a) && finite(b) && finite(c) && finite(d) && finite(tx) && finite(ty); }
     auto map(Point p) const -> Point { return {a * p.x + c * p.y + tx, b * p.x + d * p.y + ty}; }
     auto operator*(const Transform &rhs) const -> Transform {
         return {a * rhs.a + c * rhs.b, b * rhs.a + d * rhs.b,        a * rhs.c + c * rhs.d,
@@ -70,8 +65,7 @@ struct Transform {
         Scalar det = a * d - b * c;
         if (!valid() || !finite(det) || det == 0)
             return rstd::None();
-        Transform result{
-            d / det, -b / det, -c / det, a / det, (c * ty - d * tx) / det, (b * tx - a * ty) / det};
+        Transform result{d / det, -b / det, -c / det, a / det, (c * ty - d * tx) / det, (b * tx - a * ty) / det};
         if (!result.valid())
             return rstd::None();
         return rstd::Some(result);
@@ -81,13 +75,12 @@ struct Transform {
 struct Color {
     float r{}, g{}, b{}, a{1};
     auto valid() const -> bool {
-        return finite(r) && finite(g) && finite(b) && finite(a) && r >= 0 && g >= 0 && b >= 0 &&
-               a >= 0 && r <= a && g <= a && b <= a && a <= 1;
+        return finite(r) && finite(g) && finite(b) && finite(a) && r >= 0 && g >= 0 && b >= 0 && a >= 0 && r <= a &&
+               g <= a && b <= a && a <= 1;
     }
-    static auto from_linear(float r, float g, float b, float a = 1)
-        -> rstd::Result<Color, UiError> {
-        if (!finite(r) || !finite(g) || !finite(b) || !finite(a) || r < 0 || g < 0 || b < 0 ||
-            a < 0 || r > 1 || g > 1 || b > 1 || a > 1)
+    static auto from_linear(float r, float g, float b, float a = 1) -> rstd::Result<Color, UiError> {
+        if (!finite(r) || !finite(g) || !finite(b) || !finite(a) || r < 0 || g < 0 || b < 0 || a < 0 || r > 1 ||
+            g > 1 || b > 1 || a > 1)
             return rstd::Err(UiError::InvalidValue);
         return rstd::Ok(Color{r * a, g * a, b * a, a});
     }
@@ -95,13 +88,10 @@ struct Color {
         auto checked = from_linear(r, g, b, a);
         if (checked.is_err())
             return rstd::Err(checked.unwrap_err());
-        auto linear = [](float c) {
-            return c <= .04045f ? c / 12.92f : __builtin_powf((c + .055f) / 1.055f, 2.4f);
-        };
+        auto linear = [](float c) { return c <= .04045f ? c / 12.92f : __builtin_powf((c + .055f) / 1.055f, 2.4f); };
         return from_linear(linear(r), linear(g), linear(b), a);
     }
-    static auto from_srgba8(Index r, Index g, Index b, Index a = 255)
-        -> rstd::Result<Color, UiError> {
+    static auto from_srgba8(Index r, Index g, Index b, Index a = 255) -> rstd::Result<Color, UiError> {
         if (r > 255 || g > 255 || b > 255 || a > 255)
             return rstd::Err(UiError::InvalidValue);
         return from_srgba(r / 255.f, g / 255.f, b / 255.f, a / 255.f);
@@ -114,8 +104,8 @@ enum class ShapeKind { Rectangle, RoundedRectangle, Ellipse };
 struct CornerRadii {
     Scalar top_left{}, top_right{}, bottom_right{}, bottom_left{};
     auto valid() const -> bool {
-        return finite(top_left) && finite(top_right) && finite(bottom_right) && finite(bottom_left) &&
-               top_left >= 0 && top_right >= 0 && bottom_right >= 0 && bottom_left >= 0;
+        return finite(top_left) && finite(top_right) && finite(bottom_right) && finite(bottom_left) && top_left >= 0 &&
+               top_right >= 0 && bottom_right >= 0 && bottom_left >= 0;
     }
     friend auto operator==(const CornerRadii &, const CornerRadii &) -> bool = default;
 };
@@ -152,8 +142,7 @@ struct Clip {
     Shape shape;
     constexpr Clip() = default;
     constexpr Clip(bool enabled, Shape shape) : enabled(enabled), shape(shape) {}
-    constexpr Clip(bool enabled, Rect bounds, Scalar radius = 0)
-        : Clip(enabled, Shape::rounded_rect(bounds, radius)) {}
+    constexpr Clip(bool enabled, Rect bounds, Scalar radius = 0) : Clip(enabled, Shape::rounded_rect(bounds, radius)) {}
     auto bounds() const -> Rect { return shape.bounds; }
     auto valid() const -> bool { return shape.valid(); }
     auto contains(Point point) const -> bool { return !enabled || shape.contains(point); }

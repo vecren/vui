@@ -20,10 +20,9 @@ struct StoredSemantics {
 auto semantics_key() -> NodeStateKey { return NodeStateKey::of<Semantics>(); }
 
 auto equal_properties(const SemanticsProperties &a, const SemanticsProperties &b) -> bool {
-    return a.role == b.role && a.label.as_str() == b.label.as_str() &&
-           a.value.as_str() == b.value.as_str() && a.actions == b.actions &&
-           a.merge_descendants == b.merge_descendants && a.checked == b.checked && a.collection == b.collection &&
-           a.exclude_subtree == b.exclude_subtree;
+    return a.role == b.role && a.label.as_str() == b.label.as_str() && a.value.as_str() == b.value.as_str() &&
+           a.actions == b.actions && a.merge_descendants == b.merge_descendants && a.checked == b.checked &&
+           a.collection == b.collection && a.exclude_subtree == b.exclude_subtree;
 }
 
 auto map_bounds(Rect rect, Transform transform) -> Rect {
@@ -32,7 +31,8 @@ auto map_bounds(Rect rect, Transform transform) -> Rect {
     auto end_y = transform.map({rect.x, rect.y + rect.height});
     auto opposite = transform.map({rect.x + rect.width, rect.y + rect.height});
     for (auto corner : {origin, end_x, end_y, opposite})
-        if (!finite(corner.x) || !finite(corner.y)) return {};
+        if (!finite(corner.x) || !finite(corner.y))
+            return {};
     using rstd::cmp::max;
     using rstd::cmp::min;
     auto left = min(min(origin.x, end_x.x), min(end_y.x, opposite.x));
@@ -63,30 +63,36 @@ struct ClipChain {
 
 auto project(Rect bounds, Transform transform, Rect clip, const ClipChain *chain) -> Rect {
     auto visible = intersect(clip, map_bounds(bounds, transform));
-    if (!has_area(visible) || (axis_aligned(transform) && !chain)) return visible;
+    if (!has_area(visible) || (axis_aligned(transform) && !chain))
+        return visible;
     DocumentRevealRegion region(bounds);
-    if (region.map(transform).is_err() || region.clip(clip).is_err()) return {};
+    if (region.map(transform).is_err() || region.clip(clip).is_err())
+        return {};
     for (; chain; chain = chain->previous) {
         auto inverse = chain->transform.inverse();
         if (inverse.is_none() || region.map(*inverse).is_err() || region.clip(chain->bounds).is_err() ||
             region.map(chain->transform).is_err())
             return {};
-        if (region.points.is_empty()) return {};
+        if (region.points.is_empty())
+            return {};
     }
     auto result = region.bounds();
     return result.is_ok() ? result.unwrap() : Rect{};
 }
 
 void append_label(String &label, ref<str> text) {
-    if (text.is_empty()) return;
-    if (!label.is_empty()) label.push_str(" "_str);
+    if (text.is_empty())
+        return;
+    if (!label.is_empty())
+        label.push_str(" "_str);
     label.push_str(text);
 }
 } // namespace
 
 auto SemanticsSnapshot::get(SemanticsId id) const -> const SemanticsNode * {
     for (const auto &node : nodes())
-        if (node.id == id) return &node;
+        if (node.id == id)
+            return &node;
     return nullptr;
 }
 
@@ -99,28 +105,33 @@ auto Semantics::set_default(UiId id, SemanticsProperties properties) -> Result<e
 }
 
 auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults) -> Result<empty, UiError> {
-    if (document_.routing() || !document_.can_animate()) return Err(UiError::Routing);
+    if (document_.routing() || !document_.can_animate())
+        return Err(UiError::Routing);
     constexpr auto valid_actions = semantics_action_mask(SemanticsAction::ScrollToPosition) * 2u - 1u;
     if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::Image) ||
         (properties.actions & ~valid_actions))
         return Err(UiError::InvalidValue);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
         auto &slot = defaults ? stored->defaults : stored->custom;
-        if (slot.is_some() && equal_properties(*slot, properties)) return Ok(empty{});
+        if (slot.is_some() && equal_properties(*slot, properties))
+            return Ok(empty{});
         slot = Some(rstd::move(properties));
     } else {
         StoredSemantics state;
         (defaults ? state.defaults : state.custom) = Some(rstd::move(properties));
         auto attached = document_.attach_state(id, rstd::move(state), semantics_key());
-        if (attached.is_err()) return Err(attached.unwrap_err());
+        if (attached.is_err())
+            return Err(attached.unwrap_err());
     }
     document_.bindings().wake();
     return Ok(empty{});
 }
 
 auto Semantics::clear(UiId id) -> Result<empty, UiError> {
-    if (document_.routing() || !document_.can_animate()) return Err(UiError::Routing);
-    if (!document_.valid(id)) return Err(UiError::InvalidId);
+    if (document_.routing() || !document_.can_animate())
+        return Err(UiError::Routing);
+    if (!document_.valid(id))
+        return Err(UiError::InvalidId);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key()); stored && stored->custom.is_some()) {
         stored->custom = None();
         document_.bindings().wake();
@@ -131,7 +142,8 @@ auto Semantics::clear(UiId id) -> Result<empty, UiError> {
 auto Semantics::snapshot() const -> SemanticsSnapshot {
     Vec<SemanticsNode> nodes;
     auto snapshot = input_.snapshot();
-    if (snapshot.is_none() || snapshot->root().is_none()) return SemanticsSnapshot(rstd::move(nodes));
+    if (snapshot.is_none() || snapshot->root().is_none())
+        return SemanticsSnapshot(rstd::move(nodes));
     auto focused = input_.focused();
     struct Merge {
         usize owner;
@@ -139,16 +151,19 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
     };
     auto visit = [&](auto &self, UiId id, Transform transform, Rect clip, const ClipChain *chain, bool enabled,
                      Option<SemanticsId> parent, Option<Merge> merge, Index depth) -> void {
-        if (depth >= 256) return;
+        if (depth >= 256)
+            return;
         auto visual = snapshot->get(id);
         if (!visual || !document_.valid(id) || !visual->properties.visible || visual->properties.opacity == 0)
             return;
         const auto &properties = visual->properties;
         transform = transform * properties.transform;
-        if (transform.inverse().is_none()) return;
+        if (transform.inverse().is_none())
+            return;
         ClipChain own_clips[2];
         auto restrict_clip = [&](const Clip &local_clip, Transform local_transform, ClipChain &entry) {
-            if (!local_clip.enabled) return;
+            if (!local_clip.enabled)
+                return;
             auto world = transform * local_transform;
             auto bounds = local_clip.bounds();
             clip = intersect(clip, map_bounds(bounds, world));
@@ -159,12 +174,14 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         };
         restrict_clip(properties.clip, properties.clip_transform, own_clips[0]);
         restrict_clip(properties.layout_clip, properties.layout_clip_transform, own_clips[1]);
-        if (!has_area(clip)) return;
+        if (!has_area(clip))
+            return;
 
         enabled = enabled && visual->enabled;
         auto stored = document_.state<StoredSemantics>(id, semantics_key());
         auto description = stored ? stored->get() : nullptr;
-        if (description && description->exclude_subtree) return;
+        if (description && description->exclude_subtree)
+            return;
         if (description && input_.allows_semantics(*snapshot, id)) {
             auto bounds = project(visual->layout_bounds, transform, clip, chain);
             auto mount = document_.mount_state(id);
@@ -173,16 +190,16 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                 const auto &value = *description;
                 auto independent = value.actions || value.role == SemanticsRole::Dialog || value.merge_descendants;
                 if (merge.is_some() && !independent) {
-                    if (merge->collect_label) append_label(nodes[merge->owner].properties.label, value.label.as_str());
+                    if (merge->collect_label)
+                        append_label(nodes[merge->owner].properties.label, value.label.as_str());
                 } else {
                     auto exported = value.clone();
-                    if (!enabled) exported.actions = 0;
+                    if (!enabled)
+                        exported.actions = 0;
                     else if (!input_.eligible(*snapshot, id, false))
                         exported.actions &= ~semantics_action_mask(SemanticsAction::Focus);
                     SemanticsId identity{id, visual->mount_generation};
-                    merge = value.merge_descendants
-                                ? Some(Merge{nodes.len(), value.label.is_empty()})
-                                : None<Merge>();
+                    merge = value.merge_descendants ? Some(Merge{nodes.len(), value.label.is_empty()}) : None<Merge>();
                     nodes.push({identity, parent, bounds, rstd::move(exported), enabled, focused == Some(id)});
                     parent = Some(identity);
                 }
@@ -216,7 +233,8 @@ auto Semantics::perform(SemanticsId id, SemanticsAction action, Option<Semantics
     }
     auto state = snapshot();
     auto node = state.get(id);
-    if (!node || !(node->properties.actions & mask)) return Ok(false);
+    if (!node || !(node->properties.actions & mask))
+        return Ok(false);
     return input_.dispatch_semantics(id.node, action, position);
 }
 } // namespace vui

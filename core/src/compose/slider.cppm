@@ -8,14 +8,16 @@ using namespace rstd::literals;
 export namespace vui::compose {
 struct SliderChangeFunction {
     Box<rstd::dyn<rstd::FnMut<ComposeResult<empty>(Scalar)>>> invoke;
-    template <class F> explicit SliderChangeFunction(F changed)
+    template <class F>
+    explicit SliderChangeFunction(F changed)
         : invoke(Box<rstd::dyn<rstd::FnMut<ComposeResult<empty>(Scalar)>>>::make(
-            [changed = rstd::move(changed)](Scalar value) mutable -> ComposeResult<empty> {
-                if constexpr (rstd::mtp::same_as<decltype(changed(value)), void>) {
-                    changed(value);
-                    return Ok(empty{});
-                } else return changed(value);
-            })) {}
+              [changed = rstd::move(changed)](Scalar value) mutable -> ComposeResult<empty> {
+                  if constexpr (rstd::mtp::same_as<decltype(changed(value)), void>) {
+                      changed(value);
+                      return Ok(empty{});
+                  } else
+                      return changed(value);
+              })) {}
 };
 
 auto slider_element(Element track, Element thumb, Scalar value, rstd::rc::Rc<SliderChangeFunction> changed,

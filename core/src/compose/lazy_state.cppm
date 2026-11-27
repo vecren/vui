@@ -42,7 +42,10 @@ struct LazyPinLease {
     bool active{true};
     Box<rstd::dyn<rstd::FnMut<void()>>> wake;
     explicit LazyPinLease(Box<rstd::dyn<rstd::FnMut<void()>>> callback) : wake(rstd::move(callback)) {}
-    ~LazyPinLease() { if (active) (*wake)(); }
+    ~LazyPinLease() {
+        if (active)
+            (*wake)();
+    }
 };
 
 struct LazyStateObservation {
@@ -76,6 +79,7 @@ class LazyItemPin {
     friend struct LazyStateAccess;
     rstd::rc::Rc<LazyPinLease> lease_;
     explicit LazyItemPin(rstd::rc::Rc<LazyPinLease> lease) : lease_(rstd::move(lease)) {}
+
   public:
     LazyItemPin(const LazyItemPin &) = delete;
     auto operator=(const LazyItemPin &) -> LazyItemPin & = delete;
@@ -113,9 +117,7 @@ class LazyState {
 
 namespace vui::compose {
 struct LazyStateAccess {
-    static auto share(const LazyState &state) -> rstd::rc::Rc<LazyStateData> {
-        return state.data_.clone();
-    }
+    static auto share(const LazyState &state) -> rstd::rc::Rc<LazyStateData> { return state.data_.clone(); }
     static auto pin(rstd::rc::Rc<LazyPinLease> lease) -> LazyItemPin { return LazyItemPin(rstd::move(lease)); }
 };
 }

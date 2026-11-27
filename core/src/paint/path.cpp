@@ -40,8 +40,10 @@ auto Path::create(slice<PathCommand> commands) -> Result<Path, PathError> {
             include(command.control2);
             include(command.end);
             break;
-        case PathVerb::Close: break;
-        default: return Err(PathError::InvalidCommand);
+        case PathVerb::Close:
+            break;
+        default:
+            return Err(PathError::InvalidCommand);
         }
     }
     const Rect bounds{minimum.x, minimum.y, maximum.x - minimum.x, maximum.y - minimum.y};

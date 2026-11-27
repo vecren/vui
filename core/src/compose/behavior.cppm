@@ -7,6 +7,7 @@ class BehaviorContext {
     UiSession &session_;
     UiId target_;
     NodeStateKey role_;
+
   public:
     BehaviorContext(UiSession &session, UiId target, NodeStateKey role)
         : session_(session), target_(target), role_(role) {}
@@ -31,9 +32,10 @@ struct AttachedBehaviorConfig {
     virtual auto attach(AttachedBehaviorState &, BehaviorContext &) const -> ComposeResult<EffectLease> = 0;
     virtual auto input() const -> bool = 0;
     virtual auto modifier() const -> bool = 0;
-    virtual auto bind_modifier(UiDocument &, UiId, NodeStateKey, AttachedBehaviorState &) const -> Result<Binding, UiError> = 0;
-    virtual auto prepare_input(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &,
-                               UiNodeRef, NodeStateKey, AttachedBehaviorState &) const -> Result<Binding, InputError> = 0;
+    virtual auto bind_modifier(UiDocument &, UiId, NodeStateKey, AttachedBehaviorState &) const
+        -> Result<Binding, UiError> = 0;
+    virtual auto prepare_input(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &, UiNodeRef,
+                               NodeStateKey, AttachedBehaviorState &) const -> Result<Binding, InputError> = 0;
 };
 template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
     using State = typename T::State;
@@ -42,32 +44,43 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
     auto create() const -> ComposeResult<rstd::rc::Rc<AttachedBehaviorState>> override {
         auto created = [&]() -> ComposeResult<State> {
-            if constexpr (rstd::mtp::same_as<decltype(value.create()), State>) return Ok(value.create());
-            else return value.create();
+            if constexpr (rstd::mtp::same_as<decltype(value.create()), State>)
+                return Ok(value.create());
+            else
+                return value.create();
         }();
-        if (created.is_err()) return Err(created.unwrap_err());
+        if (created.is_err())
+            return Err(created.unwrap_err());
         return Ok(rstd::rc::Rc<AttachedBehaviorState>(new AttachedBehaviorValue<State>(created.unwrap())));
     }
     auto validate(const AttachedBehaviorState &state) const -> ComposeResult<empty> override {
         const auto &receiver = *static_cast<const AttachedBehaviorValue<State> &>(state).receiver;
-        if constexpr (requires { value.validate(receiver); }) return value.validate(receiver);
-        else return Ok(empty{});
+        if constexpr (requires { value.validate(receiver); })
+            return value.validate(receiver);
+        else
+            return Ok(empty{});
     }
     auto update(AttachedBehaviorState &state, BehaviorContext &context) const -> ComposeResult<empty> override {
         auto &receiver = *static_cast<AttachedBehaviorValue<State> &>(state).receiver.get();
         if constexpr (requires { value.update(receiver, context); }) {
             if constexpr (rstd::mtp::same_as<decltype(value.update(receiver, context)), void>) {
-                value.update(receiver, context); return Ok(empty{});
-            } else return value.update(receiver, context);
-        } else return Ok(empty{});
+                value.update(receiver, context);
+                return Ok(empty{});
+            } else
+                return value.update(receiver, context);
+        } else
+            return Ok(empty{});
     }
     auto attach(AttachedBehaviorState &state, BehaviorContext &context) const -> ComposeResult<EffectLease> override {
         auto &receiver = static_cast<AttachedBehaviorValue<State> &>(state).receiver;
         if constexpr (requires { value.attach(*receiver.get(), context, receiver.downgrade()); }) {
-            if constexpr (rstd::mtp::same_as<decltype(value.attach(*receiver.get(), context, receiver.downgrade())), EffectLease>)
+            if constexpr (rstd::mtp::same_as<decltype(value.attach(*receiver.get(), context, receiver.downgrade())),
+                                             EffectLease>)
                 return Ok(value.attach(*receiver.get(), context, receiver.downgrade()));
-            else return value.attach(*receiver.get(), context, receiver.downgrade());
-        } else return Ok(EffectLease{});
+            else
+                return value.attach(*receiver.get(), context, receiver.downgrade());
+        } else
+            return Ok(EffectLease{});
     }
     auto input() const -> bool override { return rstd::Impled<State, vui::Behavior>; }
     auto modifier() const -> bool override {
@@ -76,27 +89,35 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
     auto bind_modifier(UiDocument &document, UiId target, NodeStateKey role, AttachedBehaviorState &state) const
         -> Result<Binding, UiError> override {
         if constexpr (rstd::Impled<State, vui::LayoutModifier> || rstd::Impled<State, vui::DrawModifier>)
-            return document.bind_modifier(target,
-                static_cast<AttachedBehaviorValue<State> &>(state).receiver.downgrade(), role);
-        else return Err(UiError::InvalidValue);
+            return document.bind_modifier(
+                target, static_cast<AttachedBehaviorValue<State> &>(state).receiver.downgrade(), role);
+        else
+            return Err(UiError::InvalidValue);
     }
     auto prepare_input(EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &document,
-                       UiNodeRef target, NodeStateKey role, AttachedBehaviorState &state) const -> Result<Binding, InputError> override {
+                       UiNodeRef target, NodeStateKey role, AttachedBehaviorState &state) const
+        -> Result<Binding, InputError> override {
         if constexpr (rstd::Impled<State, vui::Behavior>)
             return input.prepare_bind_behavior(edit, document, target,
-                static_cast<AttachedBehaviorValue<State> &>(state).receiver.downgrade(), InputDelivery::EverySample, role);
-        else return Err(InputError::InvalidSequence);
+                                               static_cast<AttachedBehaviorValue<State> &>(state).receiver.downgrade(),
+                                               InputDelivery::EverySample, role);
+        else
+            return Err(InputError::InvalidSequence);
     }
 };
 struct BehaviorDeclaration {
     Key key;
     rstd::rc::Rc<AttachedBehaviorConfig> config;
-    template <class T> BehaviorDeclaration(Key name, T value)
-        : key(rstd::move(name)), config(rstd::rc::Rc<AttachedBehaviorConfig>(new AttachedBehaviorModel<T>(rstd::move(value)))) {}
+    template <class T>
+    BehaviorDeclaration(Key name, T value)
+        : key(rstd::move(name)),
+          config(rstd::rc::Rc<AttachedBehaviorConfig>(new AttachedBehaviorModel<T>(rstd::move(value)))) {}
     BehaviorDeclaration(const BehaviorDeclaration &other) : key(other.key), config(other.config) {}
     BehaviorDeclaration(BehaviorDeclaration &&) = default;
     auto operator=(BehaviorDeclaration other) -> BehaviorDeclaration & {
-        key = rstd::move(other.key); config = rstd::move(other.config); return *this;
+        key = rstd::move(other.key);
+        config = rstd::move(other.config);
+        return *this;
     }
 };
 } // namespace vui::compose

@@ -49,9 +49,7 @@ struct InputParticipant {
         auto observe(InputContext &context, const InputPacket &packet) -> InputDecision {
             return rstd::trait_call<0>(this, context, packet);
         }
-        void cancel(InputContext &context, CancelReason reason) {
-            rstd::trait_call<1>(this, context, reason);
-        }
+        void cancel(InputContext &context, CancelReason reason) { rstd::trait_call<1>(this, context, reason); }
     };
     template <class T> using Funcs = rstd::TraitFuncs<&T::observe, &T::cancel>;
 };
@@ -69,31 +67,28 @@ struct ClaimResolution {
 struct ArbitrationPolicy {
     template <class Self, class Delegate = void> struct Api {
         using Trait = ArbitrationPolicy;
-        auto resolve(InputContext &context, slice<ClaimRequest> requests)
-            -> Result<ClaimResolution, InputError> {
+        auto resolve(InputContext &context, slice<ClaimRequest> requests) -> Result<ClaimResolution, InputError> {
             return rstd::trait_call<0>(this, context, requests);
         }
     };
     template <class T> using Funcs = rstd::TraitFuncs<&T::resolve>;
 };
 struct PriorityArbitration {
-    auto resolve(InputContext &context, slice<ClaimRequest> requests)
-        -> Result<ClaimResolution, InputError> {
+    auto resolve(InputContext &context, slice<ClaimRequest> requests) -> Result<ClaimResolution, InputError> {
         ClaimResolution result;
         if (requests.is_empty())
             return Ok(rstd::move(result));
         usize chosen{};
         for (usize i{1}; i < requests.len(); ++i)
             if (requests[i].priority > requests[chosen].priority ||
-                (requests[i].priority==requests[chosen].priority && requests[i].target!=requests[chosen].target &&
-                 input_descendant(context.snapshot(),requests[chosen].target,requests[i].target)))
+                (requests[i].priority == requests[chosen].priority && requests[i].target != requests[chosen].target &&
+                 input_descendant(context.snapshot(), requests[chosen].target, requests[i].target)))
                 chosen = i;
         const auto &winner = requests[chosen];
         result.winners.push(ParticipantId(winner.participant));
         if (winner.mode == ClaimMode::Shared && winner.group)
             for (usize i{}; i < requests.len(); ++i)
-                if (i != chosen && requests[i].mode == ClaimMode::Shared &&
-                    requests[i].group == winner.group)
+                if (i != chosen && requests[i].mode == ClaimMode::Shared && requests[i].group == winner.group)
                     result.winners.push(ParticipantId(requests[i].participant));
         return Ok(rstd::move(result));
     }
@@ -136,8 +131,7 @@ class InputArena {
     Serial owner_{new_session()};
     Vec<Slot> slots_;
     Vec<Stream> streams_;
-    Box<rstd::dyn<ArbitrationPolicy>> policy_{
-        Box<rstd::dyn<ArbitrationPolicy>>::make(PriorityArbitration{})};
+    Box<rstd::dyn<ArbitrationPolicy>> policy_{Box<rstd::dyn<ArbitrationPolicy>>::make(PriorityArbitration{})};
     bool busy_{};
     Option<UiId> scope_root_;
     InputWork work_;
@@ -173,8 +167,8 @@ class InputArena {
         auto cursor = Some(target);
         for (unsigned depth{}; cursor.is_some() && depth < 256; ++depth) {
             auto visual = snapshot.get(*cursor);
-            if (!visual || !visual->enabled || !visual->hit_test_visible ||
-                !visual->properties.visible || visual->properties.transform.inverse().is_none())
+            if (!visual || !visual->enabled || !visual->hit_test_visible || !visual->properties.visible ||
+                visual->properties.transform.inverse().is_none())
                 return false;
             if (cursor == snapshot.root())
                 return true;
@@ -192,17 +186,22 @@ class InputArena {
     }
     template <class Match>
     auto cancel_matching(const InputSnapshot &previous, slice<PointerContact> contacts, Match match,
-                         CancelReason reason = CancelReason::Detached)
-        -> Result<empty, InputError> {
-        if (busy_) return Err(InputError::Reentrant);
+                         CancelReason reason = CancelReason::Detached) -> Result<empty, InputError> {
+        if (busy_)
+            return Err(InputError::Reentrant);
         busy_ = true;
-        struct Guard { bool &busy; ~Guard() { busy = false; } } guard{busy_};
+        struct Guard {
+            bool &busy;
+            ~Guard() { busy = false; }
+        } guard{busy_};
         for (auto &stream : streams_) {
             InputContext context(previous, contacts, stream.key);
             for (auto &candidate : stream.candidates) {
                 auto value = entry(candidate.id);
-                if (!value || !value->guard.alive()) cancel_candidate(candidate, context, CancelReason::ReceiverLost);
-                else if (match(value->target)) cancel_candidate(candidate, context, reason);
+                if (!value || !value->guard.alive())
+                    cancel_candidate(candidate, context, CancelReason::ReceiverLost);
+                else if (match(value->target))
+                    cancel_candidate(candidate, context, reason);
             }
         }
         return Ok(empty{});
@@ -250,13 +249,11 @@ class InputArena {
                     rstd::as<InputParticipant>(*value->get()).cancel(context, reason);
             }
         };
-        slots_[index].entry = Some(Entry{
-            target, binding.guard(),
-            Box<rstd::dyn<InputParticipant>>::make(Adapter{rstd::move(receiver), binding.guard()}),
-            global});
-        return Ok(ParticipantRegistration{
-            {owner_, static_cast<Index>(index.to_primitive()), slots_[index].generation},
-            rstd::move(binding)});
+        slots_[index].entry =
+            Some(Entry{target, binding.guard(),
+                       Box<rstd::dyn<InputParticipant>>::make(Adapter{rstd::move(receiver), binding.guard()}), global});
+        return Ok(ParticipantRegistration{{owner_, static_cast<Index>(index.to_primitive()), slots_[index].generation},
+                                          rstd::move(binding)});
     }
     template <class T>
         requires rstd::Impled<T, ArbitrationPolicy>
@@ -299,8 +296,7 @@ class InputArena {
     }
     auto has_participants() const -> bool {
         for (const auto &slot : slots_)
-            if (slot.entry.is_some() && slot.entry->guard.alive() &&
-                document_.valid(slot.entry->target))
+            if (slot.entry.is_some() && slot.entry->guard.alive() && document_.valid(slot.entry->target))
                 return true;
         return false;
     }
@@ -311,22 +307,26 @@ class InputArena {
                 return true;
         return false;
     }
-    auto cancel_detached(const InputSnapshot &previous, slice<PointerContact> contacts)
-        -> Result<empty, InputError> {
+    auto cancel_detached(const InputSnapshot &previous, slice<PointerContact> contacts) -> Result<empty, InputError> {
         return cancel_matching(previous, contacts,
-            [&](UiId target) { return !input_current_mount(document_, previous, target); });
+                               [&](UiId target) { return !input_current_mount(document_, previous, target); });
     }
     auto cancel_subtree(UiId root, const InputSnapshot &previous, slice<PointerContact> contacts, bool current = false)
         -> Result<empty, InputError> {
-        if (!document_.valid(root)) return Err(InputError::InvalidId);
-        return cancel_matching(previous, contacts, [&](UiId target) {
-            if (!current) return input_descendant(previous, root, target);
-            auto descendant = document_.is_descendant(root, target);
-            return descendant.is_ok() && descendant.unwrap();
-        }, CancelReason::Explicit);
+        if (!document_.valid(root))
+            return Err(InputError::InvalidId);
+        return cancel_matching(
+            previous, contacts,
+            [&](UiId target) {
+                if (!current)
+                    return input_descendant(previous, root, target);
+                auto descendant = document_.is_descendant(root, target);
+                return descendant.is_ok() && descendant.unwrap();
+            },
+            CancelReason::Explicit);
     }
-    auto synchronize(const InputSnapshot &previous, const InputSnapshot &next,
-                     slice<PointerContact> contacts) -> Result<empty, InputError> {
+    auto synchronize(const InputSnapshot &previous, const InputSnapshot &next, slice<PointerContact> contacts)
+        -> Result<empty, InputError> {
         if (busy_)
             return Err(InputError::Reentrant);
         busy_ = true;
@@ -346,8 +346,7 @@ class InputArena {
                 if (!before || !after || before->mount_generation != after->mount_generation ||
                     !eligible(next, value->target))
                     cancel_candidate(candidate, context,
-                                     scope_root_.is_some() &&
-                                             !input_descendant(next, *scope_root_, value->target)
+                                     scope_root_.is_some() && !input_descendant(next, *scope_root_, value->target)
                                          ? CancelReason::ScopeChanged
                                          : CancelReason::Detached);
             }
@@ -358,26 +357,22 @@ class InputArena {
         if (busy_)
             return;
         for (auto &slot : slots_)
-            if (slot.entry.is_some() &&
-                (!document_.valid(slot.entry->target) || !slot.entry->guard.alive())) {
+            if (slot.entry.is_some() && (!document_.valid(slot.entry->target) || !slot.entry->guard.alive())) {
                 slot.entry->guard.disconnect();
                 slot.entry = None();
                 ++slot.generation;
             }
     }
-    auto transfer(ParticipantId participant, slice<PointerKey> pointers,
-                  const InputSnapshot &snapshot, slice<PointerContact> contacts)
-        -> Result<Vec<OwnershipChange>, InputError> {
+    auto transfer(ParticipantId participant, slice<PointerKey> pointers, const InputSnapshot &snapshot,
+                  slice<PointerContact> contacts) -> Result<Vec<OwnershipChange>, InputError> {
         if (busy_)
             return Err(InputError::Reentrant);
         auto receiver = entry(participant);
-        if (!receiver || !receiver->guard.alive() || !eligible(snapshot, receiver->target) ||
-            pointers.is_empty())
+        if (!receiver || !receiver->guard.alive() || !eligible(snapshot, receiver->target) || pointers.is_empty())
             return Err(InputError::InvalidId);
         for (usize i{}; i < pointers.len(); ++i) {
             auto state = stream(pointers[i]);
-            if (!state ||
-                (!receiver->global && !ancestor(snapshot, receiver->target, state->original)))
+            if (!state || (!receiver->global && !ancestor(snapshot, receiver->target, state->original)))
                 return Err(InputError::InvalidSequence);
             for (usize j{}; j < i; ++j)
                 if (pointers[j] == pointers[i])
@@ -432,8 +427,8 @@ class InputArena {
         state->owners.clear();
         return Ok(empty{});
     }
-    auto process(const InputPacket &packet, const InputSnapshot &snapshot,
-                 slice<PointerContact> contacts) -> Result<Vec<OwnershipChange>, InputError> {
+    auto process(const InputPacket &packet, const InputSnapshot &snapshot, slice<PointerContact> contacts)
+        -> Result<Vec<OwnershipChange>, InputError> {
         if (busy_)
             return Err(InputError::Reentrant);
         busy_ = true;
@@ -452,11 +447,9 @@ class InputArena {
             Stream next{key, packet.input.sequence, packet.target};
             for (usize i{}; i < slots_.len(); ++i) {
                 const auto &slot = slots_[i];
-                if (slot.entry.is_some() && slot.entry->guard.alive() &&
-                    eligible(snapshot, slot.entry->target) &&
+                if (slot.entry.is_some() && slot.entry->guard.alive() && eligible(snapshot, slot.entry->target) &&
                     (slot.entry->global || ancestor(snapshot, slot.entry->target, packet.target)))
-                    next.candidates.push(
-                        {{owner_, static_cast<Index>(i.to_primitive()), slot.generation}});
+                    next.candidates.push({{owner_, static_cast<Index>(i.to_primitive()), slot.generation}});
             }
             streams_.push(rstd::move(next));
             state = stream(key);
@@ -473,8 +466,7 @@ class InputArena {
                 candidate.state = InputDecisionState::Reject;
                 continue;
             }
-            if (decision.state != InputDecisionState::Accept ||
-                candidate.state == InputDecisionState::Accept)
+            if (decision.state != InputDecisionState::Accept || candidate.state == InputDecisionState::Accept)
                 continue;
             if (!eligible(snapshot, value->target))
                 continue;
@@ -483,19 +475,17 @@ class InputArena {
             bool valid{true};
             for (usize i{}; i < decision.pointers.len(); ++i) {
                 auto affected = stream(decision.pointers[i]);
-                valid &= affected &&
-                         (value->global || ancestor(snapshot, value->target, affected->original));
+                valid &= affected && (value->global || ancestor(snapshot, value->target, affected->original));
                 if (affected && !affected->owners.is_empty())
-                    valid &= affected->mode == ClaimMode::Shared &&
-                             decision.mode == ClaimMode::Shared && affected->group &&
-                             affected->group == decision.group;
+                    valid &= affected->mode == ClaimMode::Shared && decision.mode == ClaimMode::Shared &&
+                             affected->group && affected->group == decision.group;
                 for (usize j{}; j < i; ++j)
                     valid &= decision.pointers[i] != decision.pointers[j];
             }
             if (!valid)
                 continue;
-            requests.push({candidate.id, value->target, decision.mode, decision.group,
-                           decision.priority, rstd::move(decision.pointers)});
+            requests.push({candidate.id, value->target, decision.mode, decision.group, decision.priority,
+                           rstd::move(decision.pointers)});
             ++work_.claims;
         }
         auto resolved = policy_->resolve(context, requests.as_slice());
@@ -518,9 +508,8 @@ class InputArena {
                 for (auto a : request->pointers)
                     for (auto b : previous->pointers)
                         overlapping |= a == b;
-                if (overlapping &&
-                    (request->mode != ClaimMode::Shared || previous->mode != ClaimMode::Shared ||
-                     !request->group || request->group != previous->group))
+                if (overlapping && (request->mode != ClaimMode::Shared || previous->mode != ClaimMode::Shared ||
+                                    !request->group || request->group != previous->group))
                     return Err(InputError::InvalidSequence);
                 if (resolution.winners[i] == resolution.winners[j])
                     return Err(InputError::InvalidSequence);
@@ -540,9 +529,8 @@ class InputArena {
             for (auto pointer : request->pointers) {
                 auto affected = stream(pointer);
                 bool first = affected->owners.is_empty();
-                if (!first &&
-                    (affected->mode != ClaimMode::Shared || request->mode != ClaimMode::Shared ||
-                     affected->group != request->group))
+                if (!first && (affected->mode != ClaimMode::Shared || request->mode != ClaimMode::Shared ||
+                               affected->group != request->group))
                     continue;
                 if (first) {
                     affected->mode = request->mode;

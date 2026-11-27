@@ -12,7 +12,10 @@ void UiDocument::sweep_bindings() {
         auto &node = *value;
         bool modifiers_changed{};
         for (usize i{}; i < node.modifiers.len();) {
-            if (node.modifiers[i].binding.alive()) { ++i; continue; }
+            if (node.modifiers[i].binding.alive()) {
+                ++i;
+                continue;
+            }
             node.modifiers.remove(i);
             modifiers_changed = true;
         }
@@ -46,11 +49,16 @@ void UiDocument::track_binding(UiId id) {
 }
 
 auto UiDocument::acquire_read() -> Result<ReadScope, UiError> {
-    if (!can_route()) return Err(UiError::Routing);
-    evaluating_ = true; return Ok(ReadScope(*this));
+    if (!can_route())
+        return Err(UiError::Routing);
+    evaluating_ = true;
+    return Ok(ReadScope(*this));
 }
 
-UiDocument::~UiDocument() { bindings_.close(); clear_phase_observations(); }
+UiDocument::~UiDocument() {
+    bindings_.close();
+    clear_phase_observations();
+}
 
 auto UiDocument::acquire_route() -> Result<RouteScope, UiError> {
     if (!can_route())
@@ -79,8 +87,7 @@ auto UiDocument::flush_mutations() -> Result<Vec<MutationResult>, UiError> {
     Vec<MutationResult> results;
     for (auto &mutation : pending) {
         auto result = mutation->apply(*this);
-        results.push(
-            {mutation->id, result.is_err() ? Some(result.unwrap_err()) : None<UiError>()});
+        results.push({mutation->id, result.is_err() ? Some(result.unwrap_err()) : None<UiError>()});
     }
     draining_ = false;
     return Ok(rstd::move(results));

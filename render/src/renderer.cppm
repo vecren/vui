@@ -40,11 +40,10 @@ struct Error {
     Option<vrento::ErrorDiagnostic> backend;
     Error(Stage value, VkResult native = VK_SUCCESS, Option<TextError> text_error = {},
           Option<vrento::texture::ErrorSnapshot> texture_error = {})
-        : stage(value), result(native), text(rstd::move(text_error)),
-          content(rstd::move(texture_error)) {}
+        : stage(value), result(native), text(rstd::move(text_error)), content(rstd::move(texture_error)) {}
     Error(const Error &other)
-        : stage(other.stage), result(other.result), text(other.text.clone()),
-          content(other.content.clone()), graph_error(other.graph_error.clone()), backend(other.backend.clone()) {}
+        : stage(other.stage), result(other.result), text(other.text.clone()), content(other.content.clone()),
+          graph_error(other.graph_error.clone()), backend(other.backend.clone()) {}
     Error(Error &&) = default;
     auto operator=(Error &&) -> Error & = default;
     auto operator=(const Error &other) -> Error & {
@@ -129,8 +128,7 @@ enum class GpuTimingStatus { Unsupported, Prepared, Pending, Available, Failed, 
 struct FrameTimings {
     FrameIdentity frame;
     Serial submission{};
-    CpuTiming prepare, resolve, visibility, record, acquire, present_reuse, queue_submit, poll,
-        wait, present;
+    CpuTiming prepare, resolve, visibility, record, acquire, present_reuse, queue_submit, poll, wait, present;
     Serial acquire_unavailable{}, poll_pending{}, wait_timeouts{};
     GpuTimingStatus gpu_status{GpuTimingStatus::Unsupported};
     Index timestamp_valid_bits{};
@@ -166,8 +164,7 @@ class Renderer {
     auto set_text_cache_limits_impl(TextCacheLimits limits) -> Result<empty, Error>;
     auto finish_initialize() -> Result<empty, Error>;
     auto initialize_session_impl(vrento::vulkan::DeviceSession, bool) -> Result<empty, Error>;
-    auto prepare_impl(FramePlan plan, DrawOptions options,
-                      Option<vrento::texture::TextureViewRef> target = None(),
+    auto prepare_impl(FramePlan plan, DrawOptions options, Option<vrento::texture::TextureViewRef> target = None(),
                       vrento::vulkan::AttachmentLoad load = vrento::vulkan::AttachmentLoad::Clear,
                       vrento::texture::Submission *external_work = nullptr) -> Result<empty, Error>;
     auto submit_impl() -> Result<Serial, Error>;
@@ -177,8 +174,7 @@ class Renderer {
     auto present_impl() -> Result<PresentResult, Error>;
     auto discard_prepared_impl(Serial timeout_nanoseconds) -> Result<empty, Error>;
     auto resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option<PresentMode> mode = {},
-                     bool reuse_existing = false)
-        -> Result<empty, Error>;
+                     bool reuse_existing = false) -> Result<empty, Error>;
     auto detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, Error>;
     auto attach_surface_impl(SurfaceHost &, Serial timeout_nanoseconds) -> Result<empty, Error>;
     auto shutdown_impl(Serial timeout_nanoseconds) -> Result<empty, Error>;
@@ -190,18 +186,16 @@ class Renderer {
     Renderer(const Renderer &) = delete;
     auto operator=(const Renderer &) -> Renderer & = delete;
     auto initialize(bool validation = false) -> Result<empty, Error>;
-    auto initialize(SurfaceHost &, bool validation = false, bool readback = false)
-        -> Result<empty, Error>;
+    auto initialize(SurfaceHost &, bool validation = false, bool readback = false) -> Result<empty, Error>;
     auto initialize(vrento::vulkan::DeviceSession, bool readback = true) -> Result<empty, Error>;
-    auto set_pipeline_preparation_mode(vrento::vulkan::PipelinePreparationMode)
-        -> Result<empty, Error>;
+    auto set_pipeline_preparation_mode(vrento::vulkan::PipelinePreparationMode) -> Result<empty, Error>;
     auto device_lost() const -> bool;
     auto device_epoch() const -> Serial;
     auto device_session() const -> Result<vrento::vulkan::DeviceSession, Error>;
     auto prepare(FramePlan plan, DrawOptions options = {}) -> Result<empty, Error>;
     auto record(vrento::texture::Submission &, FramePlan, vrento::texture::TextureViewRef,
-                vrento::vulkan::AttachmentLoad load = vrento::vulkan::AttachmentLoad::Load,
-                DrawOptions options = {}) -> Result<empty, Error>;
+                vrento::vulkan::AttachmentLoad load = vrento::vulkan::AttachmentLoad::Load, DrawOptions options = {})
+        -> Result<empty, Error>;
     auto renderer_statistics() const -> vrento::vulkan::RendererStatistics;
     auto draw_stats() const -> Option<DrawStats>;
     auto frame_timings() const -> Option<FrameTimings>;
@@ -219,16 +213,13 @@ class Renderer {
     auto present() -> Result<PresentResult, Error>;
     auto discard_prepared(Serial timeout_nanoseconds = 0) -> Result<empty, Error>;
     // Resolves the physical surface extent and reuses a compatible swapchain.
-    auto configure_surface(VkExtent2D, PresentMode, Serial timeout_nanoseconds = 1'000'000'000)
-        -> Result<empty, Error>;
+    auto configure_surface(VkExtent2D, PresentMode, Serial timeout_nanoseconds = 1'000'000'000) -> Result<empty, Error>;
     // Swapchain recreation may wait for device idle beyond the frame timeout.
     auto resize(VkExtent2D, Serial timeout_nanoseconds = 1'000'000'000) -> Result<empty, Error>;
-    auto resize(VkExtent2D, PresentMode, Serial timeout_nanoseconds = 1'000'000'000)
-        -> Result<empty, Error>;
+    auto resize(VkExtent2D, PresentMode, Serial timeout_nanoseconds = 1'000'000'000) -> Result<empty, Error>;
     // Surface changes retire presentation work and may wait for device idle.
     auto detach_surface(Serial timeout_nanoseconds = 1'000'000'000) -> Result<empty, Error>;
-    auto attach_surface(SurfaceHost &, Serial timeout_nanoseconds = 1'000'000'000)
-        -> Result<empty, Error>;
+    auto attach_surface(SurfaceHost &, Serial timeout_nanoseconds = 1'000'000'000) -> Result<empty, Error>;
     auto present_mode() const -> Option<PresentMode>;
     auto presentation_capabilities() const -> Option<PresentationCapabilities>;
     // Window shutdown may wait for device idle beyond the frame timeout.

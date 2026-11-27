@@ -14,7 +14,10 @@ struct TextEditOptions {
     bool single_line{true};
     Index max_graphemes{}, max_bytes{1048576}, history_limit{64};
 };
-struct TextEditError { Option<TextError> text; Option<state::StateError> state; };
+struct TextEditError {
+    Option<TextError> text;
+    Option<state::StateError> state;
+};
 enum class TextEditMove { Previous, Next, PreviousWord, NextWord, Start, End };
 struct TextEditState {
     TextBoundaries text, display;
@@ -27,14 +30,19 @@ struct TextEditState {
     Option<TextSelection> display_selection;
     auto operator==(const TextEditState &) const -> bool = default;
     auto selected_text() const -> ref<str> {
-        auto range = selection.range(); return text.text()->get(usize(range.start), usize(range.end)).unwrap();
+        auto range = selection.range();
+        return text.text()->get(usize(range.start), usize(range.end)).unwrap();
     }
-    auto committed_index(Index index, TextBoundaryBias bias = TextBoundaryBias::After) const -> Result<Index, TextError> {
-        if (!display.contains(index)) return Err(TextError::InvalidIndex);
+    auto committed_index(Index index, TextBoundaryBias bias = TextBoundaryBias::After) const
+        -> Result<Index, TextError> {
+        if (!display.contains(index))
+            return Err(TextError::InvalidIndex);
         if (composing) {
             auto range = selection.range();
-            if (index >= composition.end) index = range.end + index - composition.end;
-            else if (index > composition.start) index = bias == TextBoundaryBias::Before ? range.start : range.end;
+            if (index >= composition.end)
+                index = range.end + index - composition.end;
+            else if (index > composition.start)
+                index = bias == TextBoundaryBias::Before ? range.start : range.end;
         }
         return text.snap(index, bias);
     }
@@ -43,6 +51,7 @@ class TextEdit {
     struct Impl;
     Box<Impl> data_;
     explicit TextEdit(Box<Impl>);
+
   public:
     ~TextEdit();
     TextEdit(const TextEdit &) = delete;

@@ -6,37 +6,42 @@ using namespace rstd::literals;
 namespace vui {
 auto UiDocument::format_changed(const TextContent &text, TextFormat format) -> bool {
     return text.family.as_str() != format.family || text.language.as_str() != format.language ||
-        text.size != format.size || text.direction != format.direction ||
-        text.wrap != format.wrap || text.bold != format.bold || text.italic != format.italic ||
-        text.alignment != format.alignment || text.line_spacing != format.line_spacing ||
-        text.line_height != format.line_height || text.line_height_alignment != format.line_height_alignment ||
-        text.character_spacing != format.character_spacing || text.spacing != format.spacing ||
-        text.max_lines != format.max_lines || text.overflow != format.overflow || text.auto_size!=format.auto_size || text.source!=format.source || text.line_breaks!=format.line_breaks || text.whitespace!=format.whitespace;
+           text.size != format.size || text.direction != format.direction || text.wrap != format.wrap ||
+           text.bold != format.bold || text.italic != format.italic || text.alignment != format.alignment ||
+           text.line_spacing != format.line_spacing || text.line_height != format.line_height ||
+           text.line_height_alignment != format.line_height_alignment ||
+           text.character_spacing != format.character_spacing || text.spacing != format.spacing ||
+           text.max_lines != format.max_lines || text.overflow != format.overflow ||
+           text.auto_size != format.auto_size || text.source != format.source ||
+           text.line_breaks != format.line_breaks || text.whitespace != format.whitespace;
 }
 
 void UiDocument::assign_format(TextContent &text, TextFormat format) {
-        text.family = String::make(format.family);
-        text.language = String::make(format.language);
-        text.size = format.size;
-        text.direction = format.direction;
-        text.wrap = format.wrap;
-        text.bold = format.bold;
-        text.italic = format.italic;
-        text.alignment = format.alignment;
-        text.line_spacing = format.line_spacing;
-        text.line_height = format.line_height;
-        text.line_height_alignment = format.line_height_alignment;
-        text.character_spacing = format.character_spacing;
-        text.spacing = format.spacing;
-        text.max_lines = format.max_lines;
-        text.overflow = format.overflow;
-        text.auto_size = format.auto_size;
-        text.source = format.source;
-        text.line_breaks=format.line_breaks;text.whitespace=format.whitespace;
+    text.family = String::make(format.family);
+    text.language = String::make(format.language);
+    text.size = format.size;
+    text.direction = format.direction;
+    text.wrap = format.wrap;
+    text.bold = format.bold;
+    text.italic = format.italic;
+    text.alignment = format.alignment;
+    text.line_spacing = format.line_spacing;
+    text.line_height = format.line_height;
+    text.line_height_alignment = format.line_height_alignment;
+    text.character_spacing = format.character_spacing;
+    text.spacing = format.spacing;
+    text.max_lines = format.max_lines;
+    text.overflow = format.overflow;
+    text.auto_size = format.auto_size;
+    text.source = format.source;
+    text.line_breaks = format.line_breaks;
+    text.whitespace = format.whitespace;
 }
 
 auto UiDocument::text_format(const TextContent &text) -> TextFormat {
-    TextFormat result; result.family = text.family.as_str(); result.language = text.language.as_str();
+    TextFormat result;
+    result.family = text.family.as_str();
+    result.language = text.language.as_str();
     result.size = text.size;
     result.direction = text.direction;
     result.wrap = text.wrap;
@@ -58,26 +63,44 @@ auto UiDocument::text_format(const TextContent &text) -> TextFormat {
 }
 
 auto UiDocument::merge_format(TextFormat current, TextFormat before, TextFormat value) -> TextFormat {
-    if (before.family != value.family) current.family = value.family;
-    if (before.language != value.language) current.language = value.language;
-    if (before.size != value.size) current.size = value.size;
-    if (before.direction != value.direction) current.direction = value.direction;
-    if (before.wrap != value.wrap) current.wrap = value.wrap;
-    if (before.bold != value.bold) current.bold = value.bold;
-    if (before.italic != value.italic) current.italic = value.italic;
-    if (before.alignment != value.alignment) current.alignment = value.alignment;
-    if (before.line_spacing != value.line_spacing) current.line_spacing = value.line_spacing;
-    if (before.line_height != value.line_height) current.line_height = value.line_height;
+    if (before.family != value.family)
+        current.family = value.family;
+    if (before.language != value.language)
+        current.language = value.language;
+    if (before.size != value.size)
+        current.size = value.size;
+    if (before.direction != value.direction)
+        current.direction = value.direction;
+    if (before.wrap != value.wrap)
+        current.wrap = value.wrap;
+    if (before.bold != value.bold)
+        current.bold = value.bold;
+    if (before.italic != value.italic)
+        current.italic = value.italic;
+    if (before.alignment != value.alignment)
+        current.alignment = value.alignment;
+    if (before.line_spacing != value.line_spacing)
+        current.line_spacing = value.line_spacing;
+    if (before.line_height != value.line_height)
+        current.line_height = value.line_height;
     if (before.line_height_alignment != value.line_height_alignment)
         current.line_height_alignment = value.line_height_alignment;
-    if (before.character_spacing != value.character_spacing) current.character_spacing = value.character_spacing;
-    if (before.spacing != value.spacing) current.spacing = value.spacing;
-    if (before.max_lines != value.max_lines) current.max_lines = value.max_lines;
-    if (before.overflow != value.overflow) current.overflow = value.overflow;
-    if (before.auto_size != value.auto_size) current.auto_size = value.auto_size;
-    if (before.source != value.source) current.source = value.source;
-    if (before.line_breaks != value.line_breaks) current.line_breaks = value.line_breaks;
-    if (before.whitespace != value.whitespace) current.whitespace = value.whitespace;
+    if (before.character_spacing != value.character_spacing)
+        current.character_spacing = value.character_spacing;
+    if (before.spacing != value.spacing)
+        current.spacing = value.spacing;
+    if (before.max_lines != value.max_lines)
+        current.max_lines = value.max_lines;
+    if (before.overflow != value.overflow)
+        current.overflow = value.overflow;
+    if (before.auto_size != value.auto_size)
+        current.auto_size = value.auto_size;
+    if (before.source != value.source)
+        current.source = value.source;
+    if (before.line_breaks != value.line_breaks)
+        current.line_breaks = value.line_breaks;
+    if (before.whitespace != value.whitespace)
+        current.whitespace = value.whitespace;
     return current;
 }
 
@@ -85,7 +108,13 @@ auto UiDocument::write_text(UiId id, Node &node, String value, TextBoundaries bo
     auto &text = **node.text;
     if (text.value.as_str() == value.as_str() && (!boundaries.present() || boundaries == text.boundaries))
         return false;
-    if (text.value.as_str() != value.as_str()) { text.colors = {}; text.decorations = {}; text.inline_images = {}; text.font_spans = {};text.line_breaks={}; }
+    if (text.value.as_str() != value.as_str()) {
+        text.colors = {};
+        text.decorations = {};
+        text.inline_images = {};
+        text.font_spans = {};
+        text.line_breaks = {};
+    }
     text.value = rstd::move(value);
     text.boundaries = rstd::move(boundaries);
     text.dirty = true;
@@ -125,8 +154,7 @@ auto UiDocument::text_fonts_changed() -> Result<empty, UiError> {
         auto &slot = slots_[index];
         if (slot.node.is_some() && slot.node->text.is_some()) {
             (*slot.node->text)->dirty = true;
-            dirty_measure(
-                {session_, static_cast<Index>(index.to_primitive()), slot.generation});
+            dirty_measure({session_, static_cast<Index>(index.to_primitive()), slot.generation});
         }
     }
     layout_dirty_ = true;
@@ -150,11 +178,15 @@ auto UiDocument::set_text(UiId id, ref<str> value) -> Result<empty, UiError> {
 }
 
 auto UiDocument::set_text(UiId id, const TextBoundaries &value) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (node->text.is_none() || !value.present()) return Err(UiError::InvalidValue);
-    if (value_occupied(*node, UiValueProperty::Text)) return Err(UiError::PropertyOwned);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->text.is_none() || !value.present())
+        return Err(UiError::InvalidValue);
+    if (value_occupied(*node, UiValueProperty::Text))
+        return Err(UiError::PropertyOwned);
     if ((**node->text).boundaries != value)
         write_text(id, *node, String::make(value.text()), TextBoundaries(value));
     return Ok(empty{});
@@ -179,29 +211,45 @@ auto UiDocument::set_text_format(UiId id, TextFormat format) -> Result<empty, Ui
     return Ok(empty{});
 }
 
-auto UiDocument::set_text_font_spans(UiId id, TextFontSpans spans) -> Result<empty,UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
-    auto node=resolve(id); if (!node) return Err(UiError::InvalidId);
-    if (node->text.is_none() || !spans.matches((*node->text)->value.as_str())) return Err(UiError::InvalidValue);
-    auto &text=**node->text;
-    if (text.font_spans != spans) { text.font_spans=rstd::move(spans); text.dirty=true; changed(true,Some(id)); }
+auto UiDocument::set_text_font_spans(UiId id, TextFontSpans spans) -> Result<empty, UiError> {
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
+    auto node = resolve(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->text.is_none() || !spans.matches((*node->text)->value.as_str()))
+        return Err(UiError::InvalidValue);
+    auto &text = **node->text;
+    if (text.font_spans != spans) {
+        text.font_spans = rstd::move(spans);
+        text.dirty = true;
+        changed(true, Some(id));
+    }
     return Ok(empty{});
 }
 
-auto UiDocument::set_text_font_spans(UiId id, slice<TextFontSpan> spans) -> Result<empty,UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
-    auto node=resolve(id); if (!node) return Err(UiError::InvalidId);
-    if (node->text.is_none()) return Err(UiError::InvalidValue);
-    auto value=TextFontSpans::create((*node->text)->value.as_str(),spans);
-    if (value.is_err()) return Err(UiError::InvalidValue);
-    return set_text_font_spans(id,rstd::move(value).unwrap());
+auto UiDocument::set_text_font_spans(UiId id, slice<TextFontSpan> spans) -> Result<empty, UiError> {
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
+    auto node = resolve(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->text.is_none())
+        return Err(UiError::InvalidValue);
+    auto value = TextFontSpans::create((*node->text)->value.as_str(), spans);
+    if (value.is_err())
+        return Err(UiError::InvalidValue);
+    return set_text_font_spans(id, rstd::move(value).unwrap());
 }
 
 auto UiDocument::set_text_effects(UiId id, TextEffects effects) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (node->text.is_none() || !effects.valid()) return Err(UiError::InvalidValue);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->text.is_none() || !effects.valid())
+        return Err(UiError::InvalidValue);
     if ((*node->text)->effects != effects) {
         (*node->text)->effects = effects;
         node->paint_dirty = true;
@@ -239,10 +287,13 @@ auto UiDocument::set_text_color(UiId id, Color color) -> Result<empty, UiError> 
 }
 
 auto UiDocument::set_text_colors(UiId id, TextColors colors) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (node->text.is_none() || !colors.matches((*node->text)->value.as_str())) return Err(UiError::InvalidValue);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->text.is_none() || !colors.matches((*node->text)->value.as_str()))
+        return Err(UiError::InvalidValue);
     if ((*node->text)->colors != colors) {
         (*node->text)->colors = rstd::move(colors);
         node->paint_dirty = true;
@@ -252,20 +303,27 @@ auto UiDocument::set_text_colors(UiId id, TextColors colors) -> Result<empty, Ui
 }
 
 auto UiDocument::set_text_colors(UiId id, slice<TextColorSpan> spans) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (node->text.is_none()) return Err(UiError::InvalidValue);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->text.is_none())
+        return Err(UiError::InvalidValue);
     auto colors = TextColors::create((*node->text)->value.as_str(), spans);
-    if (colors.is_err()) return Err(UiError::InvalidValue);
+    if (colors.is_err())
+        return Err(UiError::InvalidValue);
     return set_text_colors(id, rstd::move(colors).unwrap());
 }
 
 auto UiDocument::set_text_decorations(UiId id, TextDecorations decorations) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (node->text.is_none() || !decorations.matches((*node->text)->value.as_str())) return Err(UiError::InvalidValue);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->text.is_none() || !decorations.matches((*node->text)->value.as_str()))
+        return Err(UiError::InvalidValue);
     if ((*node->text)->decorations != decorations) {
         (*node->text)->decorations = rstd::move(decorations);
         node->paint_dirty = true;
@@ -275,26 +333,37 @@ auto UiDocument::set_text_decorations(UiId id, TextDecorations decorations) -> R
 }
 
 auto UiDocument::set_text_decorations(UiId id, slice<TextDecorationSpan> spans) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (node->text.is_none()) return Err(UiError::InvalidValue);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->text.is_none())
+        return Err(UiError::InvalidValue);
     auto decorations = TextDecorations::create((*node->text)->value.as_str(), spans);
-    if (decorations.is_err()) return Err(UiError::InvalidValue);
+    if (decorations.is_err())
+        return Err(UiError::InvalidValue);
     return set_text_decorations(id, rstd::move(decorations).unwrap());
 }
 
 auto UiDocument::set_text_inline_images(UiId id, TextInlineImages images) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (node->text.is_none() || !images.matches((*node->text)->value.as_str())) return Err(UiError::InvalidValue);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->text.is_none() || !images.matches((*node->text)->value.as_str()))
+        return Err(UiError::InvalidValue);
     auto &text = **node->text;
     if (text.inline_images != images) {
         bool layout = text.inline_images.objects() != images.objects();
         text.inline_images = rstd::move(images);
         node->paint_dirty = true;
-        if (layout) { text.dirty = true; changed(true, Some(id)); } else changed(false);
+        if (layout) {
+            text.dirty = true;
+            changed(true, Some(id));
+        } else
+            changed(false);
     }
     return Ok(empty{});
 }
@@ -318,7 +387,7 @@ auto UiDocument::text_placement(UiId id) -> Result<TextPlacement, UiError> {
     auto layout = rstd::move(result).unwrap();
     auto &node = *resolve(id);
     return Ok(TextPlacement{rstd::move(layout), text_origin(node),
-        node.modifiers.is_empty() ? Transform{} : node.modifier_content_transform});
+                            node.modifiers.is_empty() ? Transform{} : node.modifier_content_transform});
 }
 
 auto UiDocument::text_error(UiId id) -> Result<Option<TextError>, UiError> {

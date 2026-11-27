@@ -9,15 +9,7 @@ enum class AnimationProperty { Transform, Opacity, Width, Height, Background };
 enum class AnimationEasing { Linear, EaseInOut };
 enum class AnimationEndPolicy { RestoreBase, CommitFinal };
 enum class AnimationEndReason { Finished, Cancelled, Replaced, TargetDetached };
-enum class AnimationError {
-    InvalidTarget,
-    InvalidValue,
-    InvalidHandle,
-    LayoutPending,
-    Limit,
-    Reentrant,
-    Closed
-};
+enum class AnimationError { InvalidTarget, InvalidValue, InvalidHandle, LayoutPending, Limit, Reentrant, Closed };
 struct AnimationId {
     Serial owner{}, value{};
     friend auto operator==(const AnimationId &, const AnimationId &) -> bool = default;
@@ -51,10 +43,9 @@ class AnimationValue {
                ((property == AnimationProperty::Opacity && as_Number().value <= 1) ||
                 property == AnimationProperty::Width || property == AnimationProperty::Height);
     }
-    auto interpolate(const AnimationValue &to, Scalar t) const
-        -> Result<AnimationValue, AnimationError> {
-        if (!finite(t) || t < 0 || t > 1 || is_Number() != to.is_Number() ||
-            is_Matrix() != to.is_Matrix() || is_Tint() != to.is_Tint())
+    auto interpolate(const AnimationValue &to, Scalar t) const -> Result<AnimationValue, AnimationError> {
+        if (!finite(t) || t < 0 || t > 1 || is_Number() != to.is_Number() || is_Matrix() != to.is_Matrix() ||
+            is_Tint() != to.is_Tint())
             return Err(AnimationError::InvalidValue);
         auto well_formed = [](const AnimationValue &v) {
             return v.is_Number()   ? finite(v.as_Number().value)
@@ -78,12 +69,11 @@ class AnimationValue {
             return Ok(Number(mix(as_Number().value, to.as_Number().value)));
         if (is_Matrix()) {
             auto a = as_Matrix().value, b = to.as_Matrix().value;
-            return Ok(Matrix(Transform{mix(a.a, b.a), mix(a.b, b.b), mix(a.c, b.c), mix(a.d, b.d),
-                                       mix(a.tx, b.tx), mix(a.ty, b.ty)}));
+            return Ok(Matrix(Transform{mix(a.a, b.a), mix(a.b, b.b), mix(a.c, b.c), mix(a.d, b.d), mix(a.tx, b.tx),
+                                       mix(a.ty, b.ty)}));
         }
         auto a = as_Tint().value, b = to.as_Tint().value;
-        return Ok(Tint(Color{float(mix(a.r, b.r)), float(mix(a.g, b.g)), float(mix(a.b, b.b)),
-                             float(mix(a.a, b.a))}));
+        return Ok(Tint(Color{float(mix(a.r, b.r)), float(mix(a.g, b.g)), float(mix(a.b, b.b)), float(mix(a.a, b.a))}));
     }
 };
 struct AnimationState {

@@ -26,11 +26,15 @@ class UiUpdates {
 
   public:
     explicit UiUpdates(UiDocument &document) : document_(document) {}
-    template <class T> requires rstd::Impled<T, UiUpdateParticipant>
+    template <class T>
+        requires rstd::Impled<T, UiUpdateParticipant>
     auto bind(rstd::rc::Rc<T> receiver) -> Result<Binding, UiError> {
-        if (closed_) return Err(UiError::Cancelled);
-        if (document_.routing()) return Err(UiError::Routing);
-        if (entries_.len() + incoming_.len() >= usize(4096)) return Err(UiError::Limit);
+        if (closed_)
+            return Err(UiError::Cancelled);
+        if (document_.routing())
+            return Err(UiError::Routing);
+        if (entries_.len() + incoming_.len() >= usize(4096))
+            return Err(UiError::Limit);
         struct Adapter {
             rstd::rc::Rc<T> receiver;
             auto pending() const -> bool { return rstd::as<UiUpdateParticipant>(*receiver.get()).pending(); }
@@ -41,42 +45,64 @@ class UiUpdates {
         };
         auto binding = document_.bindings().make();
         Entry entry{binding.guard(), Box<rstd::dyn<UiUpdateParticipant>>::make(Adapter{rstd::move(receiver)})};
-        if (busy_) incoming_.push(rstd::move(entry)); else entries_.push(rstd::move(entry));
+        if (busy_)
+            incoming_.push(rstd::move(entry));
+        else
+            entries_.push(rstd::move(entry));
         document_.bindings().wake();
         return Ok(rstd::move(binding));
     }
     auto pending() const -> bool {
-        if (closed_) return false;
-        if (!incoming_.is_empty()) return true;
+        if (closed_)
+            return false;
+        if (!incoming_.is_empty())
+            return true;
         for (const auto &entry : entries_)
-            if (!entry.guard.alive() || entry.participant->pending()) return true;
+            if (!entry.guard.alive() || entry.participant->pending())
+                return true;
         return false;
     }
+
   private:
     friend class UiSession;
     auto drain(UiSession &session) -> Result<empty, UiError> {
-        if (closed_) return Ok(empty{});
-        if (busy_) return Err(UiError::Routing);
+        if (closed_)
+            return Ok(empty{});
+        if (busy_)
+            return Err(UiError::Routing);
         busy_ = true;
-        struct Guard { bool &value; ~Guard() { value = false; } } guard{busy_};
+        struct Guard {
+            bool &value;
+            ~Guard() { value = false; }
+        } guard{busy_};
         for (auto &entry : entries_) {
-            if (entry.closed) continue;
-            if (!entry.guard.alive()) { entry.closed = true; entry.participant->close(session); }
-            else if (entry.participant->pending()) {
+            if (entry.closed)
+                continue;
+            if (!entry.guard.alive()) {
+                entry.closed = true;
+                entry.participant->close(session);
+            } else if (entry.participant->pending()) {
                 auto result = entry.participant->update(session);
-                if (result.is_err()) return result;
+                if (result.is_err())
+                    return result;
             }
         }
         entries_.retain([](const auto &entry) { return !entry.closed; });
-        for (auto &entry : incoming_) entries_.push(rstd::move(entry));
+        for (auto &entry : incoming_)
+            entries_.push(rstd::move(entry));
         incoming_.clear();
         return Ok(empty{});
     }
     void close(UiSession &session) {
-        if (closed_) return;
+        if (closed_)
+            return;
         closed_ = true;
-        for (auto &entry : entries_) if (!entry.closed) entry.participant->close(session);
-        for (auto &entry : incoming_) if (!entry.closed) entry.participant->close(session);
+        for (auto &entry : entries_)
+            if (!entry.closed)
+                entry.participant->close(session);
+        for (auto &entry : incoming_)
+            if (!entry.closed)
+                entry.participant->close(session);
         entries_.clear();
         incoming_.clear();
     }

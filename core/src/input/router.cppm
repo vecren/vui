@@ -22,9 +22,7 @@ class EventContext;
 struct Behavior {
     template <class Self, class Delegate = void> struct Api {
         using Trait = Behavior;
-        void handle(EventContext &context, const RoutedEvent &event) {
-            rstd::trait_call<0>(this, context, event);
-        }
+        void handle(EventContext &context, const RoutedEvent &event) { rstd::trait_call<0>(this, context, event); }
     };
     template <class T> using Funcs = rstd::TraitFuncs<&T::handle>;
 };
@@ -38,8 +36,7 @@ class EventContext {
     using ScrollCompletion = rstd::dyn<rstd::FnMut<Point()>>;
     auto defer_scroll_completion(Box<ScrollCompletion> completion) -> Result<empty, InputError>;
     friend class EventRouter;
-    EventContext(EventRouter &router, const RoutedEvent &event, bool &stopped, bool &prevented,
-                 Point &remaining_scroll)
+    EventContext(EventRouter &router, const RoutedEvent &event, bool &stopped, bool &prevented, Point &remaining_scroll)
         : router_(router), event_(event), stopped_(stopped), prevented_(prevented),
           remaining_scroll_(remaining_scroll) {}
 
@@ -54,7 +51,8 @@ class EventContext {
     // The final wheel behavior at a node may settle its layout before reporting consumption.
     auto can_defer_scroll() const -> bool;
     template <class F> auto defer_scroll(F completion) -> Result<empty, InputError> {
-        if (!can_defer_scroll()) return Err(InputError::Unavailable);
+        if (!can_defer_scroll())
+            return Err(InputError::Unavailable);
         return defer_scroll_completion(Box<ScrollCompletion>::make(rstd::move(completion)));
     }
     void stop_propagation() { stopped_ = true; }
@@ -111,9 +109,7 @@ class EventRouter {
         F function;
         Callback(ConnectionId id, UiId target, EventType type, RoutePhase phase, F function)
             : Handler(id, target, type, phase), function(rstd::move(function)) {}
-        void invoke(EventContext &context, const RoutedEvent &event) override {
-            function(context, event);
-        }
+        void invoke(EventContext &context, const RoutedEvent &event) override { function(context, event); }
     };
     struct Pointer {
         Index id{};
@@ -142,7 +138,7 @@ class EventRouter {
     Serial owner_{new_session()}, next_handler_{1};
     Vec<Box<Handler>> handlers_;
     Vec<Box<BehaviorEntry>> behaviors_;
-    template<class T> struct AvailabilityObserver {
+    template <class T> struct AvailabilityObserver {
         UiId target;
         BindingGuard guard;
         T available{};
@@ -231,35 +227,41 @@ class EventRouter {
     Option<TextInputRequest> text_request_;
     Option<UiId> text_client_;
     NativeTextInputResult text_result_{NativeTextInputResult::Unsupported};
-    struct SurroundingEntry { UiId client; TextSurrounding value; TextChangeCause cause; };
+    struct SurroundingEntry {
+        UiId client;
+        TextSurrounding value;
+        TextChangeCause cause;
+    };
     Vec<SurroundingEntry> surroundings_;
     Option<TextInputState> delivered_text_state_;
     Option<Box<rstd::dyn<rstd::FnMut<Result<String, ClipboardError>()>>>> clipboard_read_;
     Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(ref<str>)>>>> clipboard_write_;
     Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial)>>>> clipboard_request_;
-    Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, Serial, ref<str>)>>>> clipboard_write_request_;
-    struct ClipboardPending { Serial id; UiId target; Serial focus_revision; bool write{}; };
+    Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, Serial, ref<str>)>>>>
+        clipboard_write_request_;
+    struct ClipboardPending {
+        Serial id;
+        UiId target;
+        Serial focus_revision;
+        bool write{};
+    };
     Vec<ClipboardPending> clipboard_pending_;
     static void path(const InputSnapshot &update, UiId id, Vec<UiId> &result);
     static auto path(const InputSnapshot &update, UiId id) -> Vec<UiId>;
-    auto eligible(const InputSnapshot &update, UiId id, bool pointer,
-                  bool require_focus = true) const -> bool {
-        return input_eligible(update, id, pointer, require_focus) &&
-               scopes_.allows(update, id, pointer);
+    auto eligible(const InputSnapshot &update, UiId id, bool pointer, bool require_focus = true) const -> bool {
+        return input_eligible(update, id, pointer, require_focus) && scopes_.allows(update, id, pointer);
     }
     auto hit_at(const InputSnapshot &snapshot, Point position) const -> Option<UiId> {
         auto target = HitTest::target_at(snapshot, position);
         return target.is_some() && scopes_.allows(snapshot, *target, true) ? target : None<UiId>();
     }
-    static auto local(const InputSnapshot &update, slice<UiId> route, usize index, Point point)
-        -> Point;
+    static auto local(const InputSnapshot &update, slice<UiId> route, usize index, Point point) -> Point;
     void refresh_contacts();
     auto pointer(Index id, DeviceId device = 0) -> Pointer *;
     void behavior(EventContext &context, const RoutedEvent &event, bool prevented);
     void invoke(const InputSnapshot &update, slice<UiId> nodes, usize index, RoutePhase phase, RouteState &route);
     void bubble(const InputSnapshot &update, Vec<UiId> &nodes, usize cursor, RouteState &route);
-    auto route(const InputSnapshot &update, UiId target, InputEvent input, bool direct = false)
-        -> bool;
+    auto route(const InputSnapshot &update, UiId target, InputEvent input, bool direct = false) -> bool;
     auto dispatch_for_session(InputEvent input) -> Result<empty, InputError>;
     auto resume_wheel() -> Result<empty, InputError>;
     auto allows_semantics(const InputSnapshot &snapshot, UiId target) const -> bool;
@@ -286,14 +288,19 @@ class EventRouter {
     void apply_transfer(const OwnershipChange &change);
     void drain();
     void begin();
-    void dispatch_availability(auto &observers,auto read) {
-        for (auto &observer:observers) {
-            if (!observer.guard.alive()) continue;
-            auto available=read(observer.target);
-            if (available!=observer.available) {observer.available=available;observer.changed->operator()(available);}
-            if (!document_.valid(observer.target)) observer.guard.disconnect();
+    void dispatch_availability(auto &observers, auto read) {
+        for (auto &observer : observers) {
+            if (!observer.guard.alive())
+                continue;
+            auto available = read(observer.target);
+            if (available != observer.available) {
+                observer.available = available;
+                observer.changed->operator()(available);
+            }
+            if (!document_.valid(observer.target))
+                observer.guard.disconnect();
         }
-        observers.retain([](const auto &observer){return observer.guard.alive();});
+        observers.retain([](const auto &observer) { return observer.guard.alive(); });
     }
     auto end() -> Result<empty, InputError>;
     auto command(Command value) -> Result<empty, InputError>;
@@ -302,56 +309,87 @@ class EventRouter {
 
   public:
     class BehaviorEdit {
-        struct Role { UiId target; NodeStateKey key; };
-        struct Order { UiId target; Vec<NodeStateKey> roles; };
+        struct Role {
+            UiId target;
+            NodeStateKey key;
+        };
+        struct Order {
+            UiId target;
+            Vec<NodeStateKey> roles;
+        };
         Vec<Box<BehaviorEntry>> entries_;
         Vec<BindingGuard> bindings_;
         Vec<Role> retired_;
         Vec<Order> orders_;
         bool published_{};
         friend class EventRouter;
+
       public:
         BehaviorEdit() = default;
         BehaviorEdit(const BehaviorEdit &) = delete;
         BehaviorEdit(BehaviorEdit &&) = default;
-        ~BehaviorEdit() { if (!published_) for (auto &binding : bindings_) binding.disconnect(); }
+        ~BehaviorEdit() {
+            if (!published_)
+                for (auto &binding : bindings_)
+                    binding.disconnect();
+        }
     };
-    template <class T> requires rstd::Impled<T, vui::Behavior>
-    auto prepare_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref, NodeStateKey role = {})
-        -> Result<empty, InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || document_.routing()) return Err(InputError::Reentrant);
+    template <class T>
+        requires rstd::Impled<T, vui::Behavior>
+    auto prepare_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref,
+                          NodeStateKey role = {}) -> Result<empty, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || document_.routing())
+            return Err(InputError::Reentrant);
         auto target = document.id(ref);
         if (target.session != document_.session() || document.state_type(ref, role) != Some(rstd::any::TypeId::of<T>()))
             return Err(InputError::InvalidId);
-        for (const auto &entry : behaviors_) if (entry->target == target && entry->role == role && (entry->binding.is_none() || entry->binding->alive())) return Err(InputError::InvalidSequence);
-        for (const auto &entry : edit.entries_) if (entry->target == target && entry->role == role) return Err(InputError::InvalidSequence);
-        if (behaviors_.len() + edit.entries_.len() >= usize(65536)) return Err(InputError::Limit);
+        for (const auto &entry : behaviors_)
+            if (entry->target == target && entry->role == role && (entry->binding.is_none() || entry->binding->alive()))
+                return Err(InputError::InvalidSequence);
+        for (const auto &entry : edit.entries_)
+            if (entry->target == target && entry->role == role)
+                return Err(InputError::InvalidSequence);
+        if (behaviors_.len() + edit.entries_.len() >= usize(65536))
+            return Err(InputError::Limit);
         auto entry = Box<NodeBehavior<T>>::make(target, role);
         edit.entries_.push(Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
         behaviors_.reserve(edit.entries_.len());
         return Ok(empty{});
     }
-    template <class T> requires rstd::Impled<T, vui::Behavior>
+    template <class T>
+        requires rstd::Impled<T, vui::Behavior>
     auto prepare_bind_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref,
-                               rstd::rc::Weak<T> receiver, InputDelivery delivery = InputDelivery::EverySample, NodeStateKey role = {})
-        -> Result<Binding, InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || document_.routing()) return Err(InputError::Reentrant);
+                               rstd::rc::Weak<T> receiver, InputDelivery delivery = InputDelivery::EverySample,
+                               NodeStateKey role = {}) -> Result<Binding, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || document_.routing())
+            return Err(InputError::Reentrant);
         auto target = document.id(ref);
-        if (target.session != document_.session() || receiver.expired()) return Err(InputError::InvalidId);
-        for (const auto &entry : behaviors_) if (entry->target == target && entry->role == role &&
-            (entry->binding.is_none() || entry->binding->alive())) return Err(InputError::InvalidSequence);
-        for (const auto &entry : edit.entries_) if (entry->target == target && entry->role == role) return Err(InputError::InvalidSequence);
-        if (behaviors_.len() + edit.entries_.len() >= usize(65536)) return Err(InputError::Limit);
+        if (target.session != document_.session() || receiver.expired())
+            return Err(InputError::InvalidId);
+        for (const auto &entry : behaviors_)
+            if (entry->target == target && entry->role == role && (entry->binding.is_none() || entry->binding->alive()))
+                return Err(InputError::InvalidSequence);
+        for (const auto &entry : edit.entries_)
+            if (entry->target == target && entry->role == role)
+                return Err(InputError::InvalidSequence);
+        if (behaviors_.len() + edit.entries_.len() >= usize(65536))
+            return Err(InputError::Limit);
         auto binding = document_.bindings().make(receiver);
         struct Entry : BehaviorEntry {
             rstd::rc::Weak<T> receiver;
             Entry(UiId id, rstd::rc::Weak<T> value, BindingGuard guard, NodeStateKey key, InputDelivery delivery)
-                : BehaviorEntry(id, key), receiver(rstd::move(value)) { this->binding = Some(rstd::move(guard)); this->delivery = delivery; }
+                : BehaviorEntry(id, key), receiver(rstd::move(value)) {
+                this->binding = Some(rstd::move(guard));
+                this->delivery = delivery;
+            }
             void invoke(EventContext &context, const RoutedEvent &event) override {
                 auto value = receiver.upgrade();
-                if (this->binding->alive() && value.is_some()) rstd::as<vui::Behavior>(*value->get()).handle(context, event);
+                if (this->binding->alive() && value.is_some())
+                    rstd::as<vui::Behavior>(*value->get()).handle(context, event);
             }
         };
         auto entry = Box<Entry>::make(target, rstd::move(receiver), binding.guard(), role, delivery);
@@ -383,20 +421,19 @@ class EventRouter {
         routes_dirty_ = true;
         prune_requested_ = true;
         for (const auto &behavior : behaviors_)
-            if (behavior->target == target && behavior->role == role && (behavior->binding.is_none() || behavior->binding->alive()))
+            if (behavior->target == target && behavior->role == role &&
+                (behavior->binding.is_none() || behavior->binding->alive()))
                 return Err(InputError::InvalidSequence);
         if (behaviors_.len() >= usize(65536))
             return Err(InputError::Limit);
         auto behavior = Box<NodeBehavior<T>>::make(target, role);
-        behaviors_.push(Box<BehaviorEntry>::from_raw(
-            rstd::move(behavior).into_raw().template cast<BehaviorEntry>()));
+        behaviors_.push(Box<BehaviorEntry>::from_raw(rstd::move(behavior).into_raw().template cast<BehaviorEntry>()));
         return Ok(empty{});
     }
     template <class T>
         requires rstd::Impled<T, vui::Behavior>
-    auto bind_behavior(UiId target, rstd::rc::Weak<T> receiver,
-                       InputDelivery delivery = InputDelivery::EverySample, NodeStateKey role = {})
-        -> Result<Binding, InputError> {
+    auto bind_behavior(UiId target, rstd::rc::Weak<T> receiver, InputDelivery delivery = InputDelivery::EverySample,
+                       NodeStateKey role = {}) -> Result<Binding, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || document_.routing())
@@ -425,8 +462,7 @@ class EventRouter {
         };
         auto entry = Box<Entry>::make(target, rstd::move(receiver), binding.guard(), role);
         entry->delivery = delivery;
-        behaviors_.push(Box<BehaviorEntry>::from_raw(
-            rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
+        behaviors_.push(Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
         return Ok(rstd::move(binding));
     }
     template <class T, class F>
@@ -437,8 +473,8 @@ class EventRouter {
         auto guard = binding.guard();
         auto result = on(
             target, type,
-            [receiver = rstd::move(receiver), guard,
-             function = rstd::move(function)](auto &context, const auto &event) mutable {
+            [receiver = rstd::move(receiver), guard, function = rstd::move(function)](auto &context,
+                                                                                      const auto &event) mutable {
                 auto value = receiver.upgrade();
                 if (guard.alive() && value.is_some())
                     function(*value->get(), context, event);
@@ -467,14 +503,12 @@ class EventRouter {
         ConnectionId id{owner_, next_handler_++};
         auto handler = Box<Callback<F>>::make(id, target, type, phase, rstd::move(callback));
         handler->access = access;
-        handlers_.push(
-            Box<Handler>::from_raw(rstd::move(handler).into_raw().template cast<Handler>()));
+        handlers_.push(Box<Handler>::from_raw(rstd::move(handler).into_raw().template cast<Handler>()));
         return Ok(id);
     }
     template <class F>
-    auto on(UiId target, EventType type, BindingGuard guard, F callback,
-            RoutePhase phase = RoutePhase::Target, ScopeAccess access = ScopeAccess::Scoped)
-        -> Result<ConnectionId, InputError> {
+    auto on(UiId target, EventType type, BindingGuard guard, F callback, RoutePhase phase = RoutePhase::Target,
+            ScopeAccess access = ScopeAccess::Scoped) -> Result<ConnectionId, InputError> {
         auto result = on(
             target, type,
             [guard, callback = rstd::move(callback)](auto &context, const auto &event) mutable {
@@ -491,27 +525,38 @@ class EventRouter {
     auto disconnect(ConnectionId id) -> bool;
     template <class F> void set_native_capture(F callback) {
         native_capture_ =
-            Some(Box<rstd::dyn<rstd::FnMut<NativeCaptureResult(PointerKind, bool)>>>::make(
-                rstd::move(callback)));
+            Some(Box<rstd::dyn<rstd::FnMut<NativeCaptureResult(PointerKind, bool)>>>::make(rstd::move(callback)));
     }
     // Keep the host alive until this router is closed, destroyed, or explicitly unbound.
     template <class F> auto set_native_text_input(F callback) -> Result<empty, InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || !document_.can_route()) return Err(InputError::Reentrant);
-        if (native_text_input_.is_some()) (*native_text_input_)->operator()(None<TextInputRequest>());
-        if (native_text_state_.is_some()) (*native_text_state_)->operator()(None<TextInputState>());
-        native_text_state_ = None(); delivered_text_state_ = None();
-        native_text_input_ = Some(Box<rstd::dyn<rstd::FnMut<NativeTextInputResult(Option<TextInputRequest>)>>>::make(rstd::move(callback)));
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || !document_.can_route())
+            return Err(InputError::Reentrant);
+        if (native_text_input_.is_some())
+            (*native_text_input_)->operator()(None<TextInputRequest>());
+        if (native_text_state_.is_some())
+            (*native_text_state_)->operator()(None<TextInputState>());
+        native_text_state_ = None();
+        delivered_text_state_ = None();
+        native_text_input_ = Some(
+            Box<rstd::dyn<rstd::FnMut<NativeTextInputResult(Option<TextInputRequest>)>>>::make(rstd::move(callback)));
         text_result_ = (*native_text_input_)->operator()(text_request_);
         return Ok(empty{});
     }
     template <class F> auto set_native_text_input_state(F callback) -> Result<empty, InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || !document_.can_route()) return Err(InputError::Reentrant);
-        if (native_text_input_.is_some()) (*native_text_input_)->operator()(None<TextInputRequest>());
-        if (native_text_state_.is_some()) (*native_text_state_)->operator()(None<TextInputState>());
-        native_text_input_ = None(); delivered_text_state_ = None();
-        native_text_state_ = Some(Box<rstd::dyn<rstd::FnMut<NativeTextInputResult(Option<TextInputState>)>>>::make(rstd::move(callback)));
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || !document_.can_route())
+            return Err(InputError::Reentrant);
+        if (native_text_input_.is_some())
+            (*native_text_input_)->operator()(None<TextInputRequest>());
+        if (native_text_state_.is_some())
+            (*native_text_state_)->operator()(None<TextInputState>());
+        native_text_input_ = None();
+        delivered_text_state_ = None();
+        native_text_state_ = Some(
+            Box<rstd::dyn<rstd::FnMut<NativeTextInputResult(Option<TextInputState>)>>>::make(rstd::move(callback)));
         notify_text_input(true);
         return Ok(empty{});
     }
@@ -523,32 +568,42 @@ class EventRouter {
     auto set_text_input_surrounding(UiId client, TextSurrounding surrounding,
                                     TextChangeCause cause = TextChangeCause::Other) -> Result<empty, InputError>;
     auto restart_text_input(UiId client) -> Result<empty, InputError> {
-        if (text_client_ != Some(client)) return Err(InputError::Unavailable);
+        if (text_client_ != Some(client))
+            return Err(InputError::Unavailable);
         return command({CommandType::RestartText, 0, Some(client)});
     }
-    template <class Read, class Write>
-    auto set_clipboard(Read read, Write write) -> Result<empty, InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || !document_.can_route()) return Err(InputError::Reentrant);
-        clipboard_request_ = None(); clipboard_write_request_ = None(); clipboard_pending_.clear();
+    template <class Read, class Write> auto set_clipboard(Read read, Write write) -> Result<empty, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || !document_.can_route())
+            return Err(InputError::Reentrant);
+        clipboard_request_ = None();
+        clipboard_write_request_ = None();
+        clipboard_pending_.clear();
         clipboard_read_ = Some(Box<rstd::dyn<rstd::FnMut<Result<String, ClipboardError>()>>>::make(rstd::move(read)));
-        clipboard_write_ = Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(ref<str>)>>>::make(rstd::move(write)));
+        clipboard_write_ =
+            Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(ref<str>)>>>::make(rstd::move(write)));
         return Ok(empty{});
     }
-    template <class Request>
-    auto set_clipboard_request(Request request) -> Result<empty, InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || !document_.can_route()) return Err(InputError::Reentrant);
+    template <class Request> auto set_clipboard_request(Request request) -> Result<empty, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || !document_.can_route())
+            return Err(InputError::Reentrant);
         clipboard_pending_.retain([](const ClipboardPending &pending) { return pending.write; });
-        clipboard_request_ = Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial)>>>::make(rstd::move(request)));
+        clipboard_request_ =
+            Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial)>>>::make(rstd::move(request)));
         return Ok(empty{});
     }
-    template <class Request>
-    auto set_clipboard_write_request(Request request) -> Result<empty, InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || !document_.can_route()) return Err(InputError::Reentrant);
+    template <class Request> auto set_clipboard_write_request(Request request) -> Result<empty, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || !document_.can_route())
+            return Err(InputError::Reentrant);
         clipboard_pending_.retain([](const ClipboardPending &pending) { return !pending.write; });
-        clipboard_write_request_ = Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, Serial, ref<str>)>>>::make(rstd::move(request)));
+        clipboard_write_request_ =
+            Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, Serial, ref<str>)>>>::make(
+                rstd::move(request)));
         return Ok(empty{});
     }
     auto clear_clipboard() -> Result<empty, InputError>;
@@ -559,29 +614,41 @@ class EventRouter {
     auto native_capture(Index id, DeviceId device = 0) const -> NativeCaptureResult;
     template <class F> void set_navigation(F policy) {
         navigation_ =
-            Some(Box<rstd::dyn<rstd::FnMut<void(EventRouter &, const InputEvent &)>>>::make(
-                rstd::move(policy)));
+            Some(Box<rstd::dyn<rstd::FnMut<void(EventRouter &, const InputEvent &)>>>::make(rstd::move(policy)));
     }
     auto pointer_available(UiId id) const -> bool;
     auto input_availability(UiId id) -> InputAvailability;
-    template <class F> auto on_input_availability_changed(UiId target,F callback) -> Result<Binding,InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || document_.routing()) return Err(InputError::Reentrant);
-        if (!document_.valid(target)) return Err(InputError::InvalidId);
-        input_observers_.retain([](const auto &observer){return observer.guard.alive();});
-        if (input_observers_.len()>=usize(65536)) return Err(InputError::Limit);
-        auto binding=document_.bindings().make();
-        input_observers_.push({target,binding.guard(),input_availability(target),Box<rstd::dyn<rstd::FnMut<void(const InputAvailability &)>>>::make(rstd::move(callback))});
+    template <class F> auto on_input_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || document_.routing())
+            return Err(InputError::Reentrant);
+        if (!document_.valid(target))
+            return Err(InputError::InvalidId);
+        input_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
+        if (input_observers_.len() >= usize(65536))
+            return Err(InputError::Limit);
+        auto binding = document_.bindings().make();
+        input_observers_.push(
+            {target, binding.guard(), input_availability(target),
+             Box<rstd::dyn<rstd::FnMut<void(const InputAvailability &)>>>::make(rstd::move(callback))});
         return Ok(rstd::move(binding));
     }
-    template <class F> auto on_pointer_availability_changed(UiId target,F callback) -> Result<Binding,InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || document_.routing()) return Err(InputError::Reentrant);
-        if (!document_.valid(target)) return Err(InputError::InvalidId);
-        pointer_observers_.retain([](const auto &observer){return observer.guard.alive();});
-        if (pointer_observers_.len()>=usize(65536)) return Err(InputError::Limit);
-        auto binding=document_.bindings().make();
-        pointer_observers_.push({target,binding.guard(),pointer_available(target),Box<rstd::dyn<rstd::FnMut<void(const bool &)>>>::make([callback=rstd::move(callback)](const bool &value) mutable {callback(value);})});
+    template <class F> auto on_pointer_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || document_.routing())
+            return Err(InputError::Reentrant);
+        if (!document_.valid(target))
+            return Err(InputError::InvalidId);
+        pointer_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
+        if (pointer_observers_.len() >= usize(65536))
+            return Err(InputError::Limit);
+        auto binding = document_.bindings().make();
+        pointer_observers_.push(
+            {target, binding.guard(), pointer_available(target),
+             Box<rstd::dyn<rstd::FnMut<void(const bool &)>>>::make(
+                 [callback = rstd::move(callback)](const bool &value) mutable { callback(value); })});
         return Ok(rstd::move(binding));
     }
     auto focus_candidates() const -> Vec<UiId>;
@@ -589,34 +656,39 @@ class EventRouter {
     auto move_focus(FocusDirection direction) -> Result<empty, InputError>;
     template <class Extend, class Release, class Accepts>
     auto on_focus_search(UiId root, Extend extend, Release release, Accepts accepts) -> Result<Binding, InputError> {
-        if (closed_) return Err(InputError::Unavailable);
-        if (busy_ || !document_.can_route()) return Err(InputError::Reentrant);
-        if (!document_.valid(root)) return Err(InputError::InvalidId);
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || !document_.can_route())
+            return Err(InputError::Reentrant);
+        if (!document_.valid(root))
+            return Err(InputError::InvalidId);
         focus_providers_.retain([](const auto &provider) { return provider.guard.alive(); });
-        if (focus_provider(root)) return Err(InputError::InvalidSequence);
-        if (focus_providers_.len() >= usize(4096)) return Err(InputError::Limit);
+        if (focus_provider(root))
+            return Err(InputError::InvalidSequence);
+        if (focus_providers_.len() >= usize(4096))
+            return Err(InputError::Limit);
         auto binding = document_.bindings().make();
-        focus_providers_.push({
-            root, binding.guard(),
-            Box<rstd::dyn<rstd::FnMut<bool(const InputSnapshot &, FocusDirection)>>>::make(
-                [extend = rstd::move(extend)](const InputSnapshot &snapshot, FocusDirection direction) mutable {
-                    if constexpr (requires { extend(snapshot, direction); }) return extend(snapshot, direction);
-                    else return (direction == FocusDirection::Next || direction == FocusDirection::Previous) &&
+        focus_providers_.push(
+            {root, binding.guard(),
+             Box<rstd::dyn<rstd::FnMut<bool(const InputSnapshot &, FocusDirection)>>>::make(
+                 [extend = rstd::move(extend)](const InputSnapshot &snapshot, FocusDirection direction) mutable {
+                     if constexpr (requires { extend(snapshot, direction); })
+                         return extend(snapshot, direction);
+                     else
+                         return (direction == FocusDirection::Next || direction == FocusDirection::Previous) &&
                                 extend(direction == FocusDirection::Previous);
-                }),
-            Box<rstd::dyn<rstd::FnMut<bool()>>>::make(rstd::move(release)),
-            Box<rstd::dyn<rstd::FnMut<bool(const InputSnapshot &, UiId)>>>::make(rstd::move(accepts))
-        });
+                 }),
+             Box<rstd::dyn<rstd::FnMut<bool()>>>::make(rstd::move(release)),
+             Box<rstd::dyn<rstd::FnMut<bool(const InputSnapshot &, UiId)>>>::make(rstd::move(accepts))});
         return Ok(rstd::move(binding));
     }
-    auto transfer_input(ParticipantId participant, slice<PointerKey> pointers)
-        -> Result<empty, InputError>;
+    auto transfer_input(ParticipantId participant, slice<PointerKey> pointers) -> Result<empty, InputError>;
     auto arena() -> InputArena & { return arena_; }
     auto release_input(slice<PointerKey> pointers) -> Result<empty, InputError>;
     auto work() const -> InputWork { return work_; }
     auto contacts() const -> slice<PointerContact> { return contacts_.as_slice(); }
     auto focused() const -> Option<UiId> { return focus_; }
-    auto cancel_subtree(UiId root) -> Result<empty,InputError>;
+    auto cancel_subtree(UiId root) -> Result<empty, InputError>;
     auto cancel_detached() -> Result<empty, InputError>;
     auto focus_revision() const -> Serial { return focus_revision_; }
     auto captured(Index id, DeviceId device = 0) const -> Option<UiId>;
@@ -625,13 +697,14 @@ class EventRouter {
         return scopes_.open(root, options, guard);
     }
     auto set_scope_options(const InputScopeRegistration &scope, InputScopeOptions options)
-        -> Result<empty, InputError> { return scopes_.set_options(scope, options); }
+        -> Result<empty, InputError> {
+        return scopes_.set_options(scope, options);
+    }
     auto focus_when_ready(UiId target, Option<ScopeId> scope, BindingGuard guard)
         -> Result<FocusRequestId, InputError> {
         return scopes_.request(target, scope, guard);
     }
-    auto focus_when_ready(UiId target, ScopeId scope, BindingGuard guard)
-        -> Result<FocusRequestId, InputError> {
+    auto focus_when_ready(UiId target, ScopeId scope, BindingGuard guard) -> Result<FocusRequestId, InputError> {
         return scopes_.request(target, Some(scope), guard);
     }
     auto bookmark_focus() const -> FocusBookmark {
@@ -640,9 +713,7 @@ class EventRouter {
     auto poll_scope_events() -> Vec<ScopeEvent> { return scopes_.poll_events(); }
     auto poll_focus_events() -> Vec<FocusRequestEvent> { return scopes_.poll_focus_events(); }
     auto scope_diagnostics() const -> ScopeDiagnostics { return scopes_.diagnostics(); }
-    auto focus_request_result(FocusRequestId id) const -> Option<FocusRequestEvent> {
-        return scopes_.focus_result(id);
-    }
+    auto focus_request_result(FocusRequestId id) const -> Option<FocusRequestEvent> { return scopes_.focus_result(id); }
     auto pending_sync() const -> bool { return scopes_.pending() || !commands_.is_empty(); }
     auto request_focus(Option<UiId> target) -> Result<empty, InputError> {
         return command({CommandType::Focus, 0, target});

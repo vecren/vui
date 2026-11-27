@@ -202,26 +202,76 @@ inline constexpr auto alias_XBUTTON2 = XBUTTON2;
 
 module vui.host:platform.win32.ffi;
 namespace ffi {
-using ::BOOL; using ::DWORD; using ::HANDLE; using ::HINSTANCE; using ::HMODULE;
-using ::HWND; using ::LONG_PTR; using ::LPARAM; using ::LRESULT; using ::MSG;
-using ::POINT; using ::RECT; using ::TRACKMOUSEEVENT; using ::UINT; using ::WPARAM;
-using ::WNDCLASSEXW; using ::CREATESTRUCTW;
-using ::MINMAXINFO; using ::MONITORINFO; using ::WINDOWPLACEMENT;
-using ::HIMC; using ::COMPOSITIONFORM; using ::CANDIDATEFORM;
-using ::CreateEventW; using ::SetEvent; using ::ResetEvent; using ::CloseHandle;
-using ::CreateThread; using ::WaitForSingleObject; using ::WaitForMultipleObjects;
-using ::GetCurrentThreadId; using ::GetLastError; using ::GetModuleHandleW;
-using ::RegisterClassExW; using ::CreateWindowExW; using ::DestroyWindow;
-using ::DefWindowProcW; using ::PeekMessageW; using ::GetMessageW;
-using ::TranslateMessage; using ::DispatchMessageW; using ::PostThreadMessageW;
-using ::PostMessageW; using ::ShowWindow; using ::GetClientRect; using ::GetWindowRect;
-using ::GetDpiForWindow; using ::SetThreadDpiAwarenessContext; using ::AdjustWindowRectExForDpi;
-using ::SetWindowPos; using ::IsIconic; using ::GetMessageTime; using ::GetKeyState;
-using ::ScreenToClient; using ::TrackMouseEvent; using ::SetCapture; using ::GetCapture;
-using ::ReleaseCapture; using ::ValidateRect; using ::GetDpiForSystem;
-using ::GetWindowPlacement; using ::SetWindowPlacement; using ::MonitorFromWindow; using ::GetMonitorInfoW;
-using ::ImmGetContext; using ::ImmReleaseContext; using ::ImmGetCompositionStringW;
-using ::ImmSetCompositionWindow; using ::ImmSetCandidateWindow; using ::ImmNotifyIME;
+using ::BOOL;
+using ::DWORD;
+using ::HANDLE;
+using ::HINSTANCE;
+using ::HMODULE;
+using ::HWND;
+using ::LONG_PTR;
+using ::LPARAM;
+using ::LRESULT;
+using ::MSG;
+using ::POINT;
+using ::RECT;
+using ::TRACKMOUSEEVENT;
+using ::UINT;
+using ::WPARAM;
+using ::WNDCLASSEXW;
+using ::CREATESTRUCTW;
+using ::MINMAXINFO;
+using ::MONITORINFO;
+using ::WINDOWPLACEMENT;
+using ::HIMC;
+using ::COMPOSITIONFORM;
+using ::CANDIDATEFORM;
+using ::CreateEventW;
+using ::SetEvent;
+using ::ResetEvent;
+using ::CloseHandle;
+using ::CreateThread;
+using ::WaitForSingleObject;
+using ::WaitForMultipleObjects;
+using ::GetCurrentThreadId;
+using ::GetLastError;
+using ::GetModuleHandleW;
+using ::RegisterClassExW;
+using ::CreateWindowExW;
+using ::DestroyWindow;
+using ::DefWindowProcW;
+using ::PeekMessageW;
+using ::GetMessageW;
+using ::TranslateMessage;
+using ::DispatchMessageW;
+using ::PostThreadMessageW;
+using ::PostMessageW;
+using ::ShowWindow;
+using ::GetClientRect;
+using ::GetWindowRect;
+using ::GetDpiForWindow;
+using ::SetThreadDpiAwarenessContext;
+using ::AdjustWindowRectExForDpi;
+using ::SetWindowPos;
+using ::IsIconic;
+using ::GetMessageTime;
+using ::GetKeyState;
+using ::ScreenToClient;
+using ::TrackMouseEvent;
+using ::SetCapture;
+using ::GetCapture;
+using ::ReleaseCapture;
+using ::ValidateRect;
+using ::GetDpiForSystem;
+using ::GetWindowPlacement;
+using ::SetWindowPlacement;
+using ::MonitorFromWindow;
+using ::GetMonitorInfoW;
+using ::ImmGetContext;
+using ::ImmReleaseContext;
+using ::ImmGetCompositionStringW;
+using ::ImmSetCompositionWindow;
+using ::ImmSetCandidateWindow;
+using ::ImmNotifyIME;
 
 inline constexpr auto CFS_EXCLUDE = alias_CFS_EXCLUDE;
 inline constexpr auto CFS_POINT = alias_CFS_POINT;
@@ -322,14 +372,17 @@ inline constexpr auto GET_XBUTTON_WPARAM = alias_GET_XBUTTON_WPARAM;
 
 inline const auto DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = alias_DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2;
 
-inline constexpr auto ime_preedit_updates = GCS_COMPSTR | GCS_CURSORPOS | GCS_COMPATTR | GCS_COMPCLAUSE | GCS_DELTASTART;
+inline constexpr auto ime_preedit_updates =
+    GCS_COMPSTR | GCS_CURSORPOS | GCS_COMPATTR | GCS_COMPCLAUSE | GCS_DELTASTART;
 inline constexpr auto ime_all_updates = GCS_COMPREADSTR | GCS_COMPREADATTR | GCS_COMPREADCLAUSE | GCS_COMPSTR |
-    GCS_COMPATTR | GCS_COMPCLAUSE | GCS_CURSORPOS | GCS_DELTASTART | GCS_RESULTREADSTR |
-    GCS_RESULTREADCLAUSE | GCS_RESULTSTR | GCS_RESULTCLAUSE;
+                                        GCS_COMPATTR | GCS_COMPCLAUSE | GCS_CURSORPOS | GCS_DELTASTART |
+                                        GCS_RESULTREADSTR | GCS_RESULTREADCLAUSE | GCS_RESULTSTR | GCS_RESULTCLAUSE;
 
 inline constexpr auto msg_command = WM_APP + 1;
 
-inline auto set_data(HWND window, LONG_PTR value) -> LONG_PTR { return SetWindowLongPtrW(window, GWLP_USERDATA, value); }
+inline auto set_data(HWND window, LONG_PTR value) -> LONG_PTR {
+    return SetWindowLongPtrW(window, GWLP_USERDATA, value);
+}
 inline auto get_data(HWND window) -> LONG_PTR { return GetWindowLongPtrW(window, GWLP_USERDATA); }
 inline auto get_style(HWND window) -> LONG_PTR { return GetWindowLongPtrW(window, GWL_STYLE); }
 inline auto set_style(HWND window, LONG_PTR style) -> bool {

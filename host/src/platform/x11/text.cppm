@@ -33,7 +33,8 @@ class X11Text {
 
     static auto spot(Rect area, ffi::XPoint &point) -> bool;
     void free_font() {
-        if (font_) xlib_->XFreeFontSet(display_, font_);
+        if (font_)
+            xlib_->XFreeFontSet(display_, font_);
         font_ = nullptr;
     }
 
@@ -43,8 +44,13 @@ class X11Text {
     }
     void publish_preedit();
     void clear_preedit(bool publish) {
-        if (publish && accepts_preedit()) { preedit_.clear(); publish_preedit(); }
-        preedit_.clear(); preedit_live_ = false; preedit_session_ = 0;
+        if (publish && accepts_preedit()) {
+            preedit_.clear();
+            publish_preedit();
+        }
+        preedit_.clear();
+        preedit_live_ = false;
+        preedit_session_ = 0;
     }
     static auto preedit_start(ffi::XIM, char *data, char *) -> int;
     static void preedit_done(ffi::XIM, char *data, char *) {
@@ -56,24 +62,26 @@ class X11Text {
 
     static void im_destroyed(ffi::XIM, char *data, char *);
     static void ic_destroyed(ffi::XIM, char *data, char *);
-    static void instantiate(ffi::Display *, char *data, char *) {
-        reinterpret_cast<X11Text *>(data)->open_im();
-    }
+    static void instantiate(ffi::Display *, char *data, char *) { reinterpret_cast<X11Text *>(data)->open_im(); }
     void update_focus();
     void reset();
     void open_im();
+
   public:
-    X11Text(void *sink, void (*emit)(void *, InputEvent), void (*drop)(void *)) : sink_(sink), emit_(emit), drop_(drop) {}
+    X11Text(void *sink, void (*emit)(void *, InputEvent), void (*drop)(void *))
+        : sink_(sink), emit_(emit), drop_(drop) {}
     X11Text(const X11Text &) = delete;
     auto operator=(const X11Text &) -> X11Text & = delete;
     ~X11Text() { close(); }
-    auto open(const ffi::XlibDispatch &api, const rstd::sync::Arc<ffi::XkbDispatch> &keyboard,
-              ffi::Display *display, ffi::Window window, unsigned long event_mask) -> bool;
+    auto open(const ffi::XlibDispatch &api, const rstd::sync::Arc<ffi::XkbDispatch> &keyboard, ffi::Display *display,
+              ffi::Window window, unsigned long event_mask) -> bool;
     void close();
     auto set_state(Option<TextInputState> state) -> NativeTextInputResult;
     void focus(bool focused) {
-        if (focused_ && !focused) reset();
-        focused_ = focused; update_focus();
+        if (focused_ && !focused)
+            reset();
+        focused_ = focused;
+        update_focus();
     }
     auto session() const -> Option<Serial> {
         return state_.is_some() ? Some(Serial(state_->request.session)) : None<Serial>();

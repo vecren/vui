@@ -22,22 +22,26 @@ void X11Window::emit(InputEvent input) {
     dropped_input_ += input_.push(rstd::move(input), clipboard_.pending(), [&](InputEvent &queued) {
         if (!queued.sample_time.clock) {
             auto now = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
-            queued.sample_time = {sample_clock_, now > ~Serial{} ? ~Serial{} : Serial(now), 1,
-                                  TimeOrigin::Received};
+            queued.sample_time = {sample_clock_, now > ~Serial{} ? ~Serial{} : Serial(now), 1, TimeOrigin::Received};
         }
         queued.coordinate_generation = revision_ + 1;
-        if (trace_input_) queued.stamp = input_trace_.stamp();
+        if (trace_input_)
+            queued.stamp = input_trace_.stamp();
     });
 }
 
 auto X11Window::native_time(rstd::uint32_t value) -> SampleTime {
     auto sample = native_clock_.sample(value);
-    if (sample.discontinuity) { InputEvent reset; reset.type = EventType::InputReset; emit(rstd::move(reset)); }
+    if (sample.discontinuity) {
+        InputEvent reset;
+        reset.type = EventType::InputReset;
+        emit(rstd::move(reset));
+    }
     return sample.time;
 }
 
-auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t height,
-          const char *display) -> Result<empty, X11WindowError> {
+auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display)
+    -> Result<empty, X11WindowError> {
     if (window_)
         return Err(X11WindowError::State);
     if (!title || !width || !height || width > 32768 || height > 32768)
@@ -62,8 +66,7 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     auto wm_state = api().XInternAtom(native, "WM_STATE", 0);
     auto desktop = api().XInternAtom(native, "_NET_CURRENT_DESKTOP", 0);
     auto workarea = api().XInternAtom(native, "_NET_WORKAREA", 0);
-    if (!protocols_ || !delete_window_ ||
-        !api().XSetWMProtocols(native, window_, &delete_window_, 1))
+    if (!protocols_ || !delete_window_ || !api().XSetWMProtocols(native, window_, &delete_window_, 1))
         return fail(X11WindowError::Protocol);
     width_ = width;
     height_ = height;
@@ -73,14 +76,13 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     int supported{};
     detectable_repeat_ = api().XkbSetDetectableAutoRepeat(native, 1, &supported) && supported;
     api().XStoreName(native, window_, title);
-    auto event_mask = ffi::StructureNotifyMask |
-        ffi::PointerMotionMask | ffi::ButtonPressMask |
-        ffi::ButtonReleaseMask | ffi::FocusChangeMask |
-        ffi::EnterWindowMask | ffi::LeaveWindowMask |
-        ffi::KeyPressMask | ffi::KeyReleaseMask;
+    auto event_mask = ffi::StructureNotifyMask | ffi::PointerMotionMask | ffi::ButtonPressMask |
+                      ffi::ButtonReleaseMask | ffi::FocusChangeMask | ffi::EnterWindowMask | ffi::LeaveWindowMask |
+                      ffi::KeyPressMask | ffi::KeyReleaseMask;
     api().XSelectInput(native, window_, event_mask);
     api().XSync(native, 0);
-    (void)state_.open(api().XDisplayString(native), root, window_, supported_atom_, state_atom_, fullscreen_atom_, wm_state);
+    (void)state_.open(api().XDisplayString(native), root, window_, supported_atom_, state_atom_, fullscreen_atom_,
+                      wm_state);
     (void)displays_.open(api().XDisplayString(native), root, window_, desktop, workarea);
     xi_.open(connection_, window_, root);
     clipboard_.open(api(), native, root);
@@ -103,74 +105,98 @@ auto X11Window::resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<em
 }
 
 auto X11Window::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError> {
-    if (!window_) return Err(X11WindowError::State);
-    if (width > 32768 || height > 32768) return Err(X11WindowError::InvalidSize);
+    if (!window_)
+        return Err(X11WindowError::State);
+    if (width > 32768 || height > 32768)
+        return Err(X11WindowError::InvalidSize);
     ffi::XSizeHints hints{};
     long supplied{};
     (void)api().XGetWMNormalHints(connection_.display(), window_, &hints, &supplied);
     hints.flags &= ~ffi::PMinSize;
     if (width || height) {
         hints.flags |= ffi::PMinSize;
-        hints.min_width = int(width); hints.min_height = int(height);
+        hints.min_width = int(width);
+        hints.min_height = int(height);
     }
     api().XSetWMNormalHints(connection_.display(), window_, &hints);
     api().XFlush(connection_.display());
-    minimum_width_ = width; minimum_height_ = height;
+    minimum_width_ = width;
+    minimum_height_ = height;
     return Ok(empty{});
 }
 
 auto X11Window::position() const -> Option<Point> {
-    if (!window_) return None();
-    auto display = connection_.display(); auto root = api().XRootWindow(display, api().XDefaultScreen(display));
-    ffi::Window child{}; int x{}, y{};
-    if (!api().XTranslateCoordinates(display, window_, root, 0, 0, &x, &y, &child)) return None();
+    if (!window_)
+        return None();
+    auto display = connection_.display();
+    auto root = api().XRootWindow(display, api().XDefaultScreen(display));
+    ffi::Window child{};
+    int x{}, y{};
+    if (!api().XTranslateCoordinates(display, window_, root, 0, 0, &x, &y, &child))
+        return None();
     return Some(Point{Scalar(x), Scalar(y)});
 }
 
 auto X11Window::set_position(int x, int y) -> Result<empty, X11WindowError> {
-    if (!window_) return Err(X11WindowError::State);
+    if (!window_)
+        return Err(X11WindowError::State);
     api().XMoveWindow(connection_.display(), window_, x, y);
-    api().XFlush(connection_.display()); return Ok(empty{});
+    api().XFlush(connection_.display());
+    return Ok(empty{});
 }
 
 auto X11Window::minimize() -> bool {
-    if (!window_) return false;
+    if (!window_)
+        return false;
     auto display = connection_.display();
     auto result = api().XIconifyWindow(display, window_, api().XDefaultScreen(display));
-    api().XFlush(display); return result != 0;
+    api().XFlush(display);
+    return result != 0;
 }
 
 auto X11Window::restore() -> bool {
-    if (!window_) return false;
-    auto display = connection_.display(); auto result = api().XMapWindow(display, window_);
-    api().XFlush(display); return result != 0;
+    if (!window_)
+        return false;
+    auto display = connection_.display();
+    auto result = api().XMapWindow(display, window_);
+    api().XFlush(display);
+    return result != 0;
 }
 
 auto X11Window::set_fullscreen(bool enabled) -> bool {
-    if (!window_) return false;
-    auto display = connection_.display(); auto root = api().XRootWindow(display, api().XDefaultScreen(display));
+    if (!window_)
+        return false;
+    auto display = connection_.display();
+    auto root = api().XRootWindow(display, api().XDefaultScreen(display));
     ffi::XEvent event{};
-    event.xclient.type = ffi::ClientMessage; event.xclient.window = window_;
-    event.xclient.message_type = state_atom_; event.xclient.format = 32;
-    event.xclient.data.l[0] = enabled ? 1 : 0; event.xclient.data.l[1] = long(fullscreen_atom_);
+    event.xclient.type = ffi::ClientMessage;
+    event.xclient.window = window_;
+    event.xclient.message_type = state_atom_;
+    event.xclient.format = 32;
+    event.xclient.data.l[0] = enabled ? 1 : 0;
+    event.xclient.data.l[1] = long(fullscreen_atom_);
     event.xclient.data.l[3] = 1;
-    auto result = api().XSendEvent(display, root, 0,
-        ffi::SubstructureNotifyMask | ffi::SubstructureRedirectMask, &event);
-    api().XFlush(display); return result != 0;
+    auto result =
+        api().XSendEvent(display, root, 0, ffi::SubstructureNotifyMask | ffi::SubstructureRedirectMask, &event);
+    api().XFlush(display);
+    return result != 0;
 }
 
 auto X11Window::capture(bool enabled) -> NativeCaptureResult {
-    if (!window_) return NativeCaptureResult::Failed;
-    if (enabled == pointer_grabbed_) return NativeCaptureResult::Succeeded;
+    if (!window_)
+        return NativeCaptureResult::Failed;
+    if (enabled == pointer_grabbed_)
+        return NativeCaptureResult::Succeeded;
     auto display = connection_.display();
     if (enabled) {
-        if (xi_.has_implicit_pointer_capture()) return NativeCaptureResult::Succeeded;
+        if (xi_.has_implicit_pointer_capture())
+            return NativeCaptureResult::Succeeded;
         auto result = api().XGrabPointer(display, window_, 1,
-            ffi::ButtonPressMask | ffi::ButtonReleaseMask |
-            ffi::PointerMotionMask | ffi::EnterWindowMask |
-            ffi::LeaveWindowMask, ffi::GrabModeAsync,
-            ffi::GrabModeAsync, 0, 0, ffi::CurrentTime);
-        if (result != ffi::GrabSuccess) return NativeCaptureResult::Failed;
+                                         ffi::ButtonPressMask | ffi::ButtonReleaseMask | ffi::PointerMotionMask |
+                                             ffi::EnterWindowMask | ffi::LeaveWindowMask,
+                                         ffi::GrabModeAsync, ffi::GrabModeAsync, 0, 0, ffi::CurrentTime);
+        if (result != ffi::GrabSuccess)
+            return NativeCaptureResult::Failed;
         pointer_grabbed_ = true;
     } else {
         api().XUngrabPointer(display, ffi::CurrentTime);
@@ -181,8 +207,10 @@ auto X11Window::capture(bool enabled) -> NativeCaptureResult {
 }
 
 auto X11Window::set_text_input(Option<TextInputState> state) -> NativeTextInputResult {
-    if (!window_) return state.is_some() ? NativeTextInputResult::Failed : NativeTextInputResult::Succeeded;
-    if (state.is_some() && !state->valid()) return NativeTextInputResult::Failed;
+    if (!window_)
+        return state.is_some() ? NativeTextInputResult::Failed : NativeTextInputResult::Succeeded;
+    if (state.is_some() && !state->valid())
+        return NativeTextInputResult::Failed;
     auto next = state.is_some() ? Some(Serial(state->request.session)) : None<Serial>();
     if (text_.session() != next) {
         if (dispatch().is_err() || !window_)
@@ -199,8 +227,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
     while (api().XPending(display) > 0) {
         ffi::XEvent event{};
         api().XNextEvent(display, &event);
-        auto code = (event.type == ffi::KeyPress || event.type == ffi::KeyRelease)
-                        ? event.xkey.keycode : 0;
+        auto code = (event.type == ffi::KeyPress || event.type == ffi::KeyRelease) ? event.xkey.keycode : 0;
         auto filtered = text_.filter(event);
         if (event.type == ffi::KeyPress || event.type == ffi::KeyRelease)
             event.xkey.keycode = code;
@@ -213,24 +240,22 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             continue;
         }
         if (clipboard_.event(event)) {
-            if (bounded && ++clipboard_events >= 8) break;
+            if (bounded && ++clipboard_events >= 8)
+                break;
             continue;
         }
         if (event.xany.window != window_)
             continue;
-        if (event.type == ffi::ConfigureNotify && event.xconfigure.width > 0 &&
-            event.xconfigure.height > 0) {
+        if (event.type == ffi::ConfigureNotify && event.xconfigure.width > 0 && event.xconfigure.height > 0) {
             displays_.window_changed();
-            auto width = rstd::uint32_t(event.xconfigure.width),
-                 height = rstd::uint32_t(event.xconfigure.height);
+            auto width = rstd::uint32_t(event.xconfigure.width), height = rstd::uint32_t(event.xconfigure.height);
             if (width != width_ || height != height_) {
                 width_ = width;
                 height_ = height;
                 ++revision_;
             }
-        } else if (event.type == ffi::ClientMessage &&
-                   event.xclient.message_type == protocols_ && event.xclient.format == 32 &&
-                   static_cast<ffi::Atom>(event.xclient.data.l[0]) == delete_window_) {
+        } else if (event.type == ffi::ClientMessage && event.xclient.message_type == protocols_ &&
+                   event.xclient.format == 32 && static_cast<ffi::Atom>(event.xclient.data.l[0]) == delete_window_) {
             close_requested_ = true;
         } else if (event.type == ffi::DestroyNotify) {
             (void)capture(false);
@@ -247,11 +272,12 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             text_.focus(false);
             xi_.clear_contacts();
             xi_.clear_pointer_buttons();
-            InputEvent input; input.type = EventType::WindowFocusLost;
+            InputEvent input;
+            input.type = EventType::WindowFocusLost;
             emit(rstd::move(input));
         } else if (event.type == ffi::FocusIn || event.type == ffi::FocusOut) {
-            if (event.xfocus.mode == ffi::NotifyGrab ||
-                event.xfocus.mode == ffi::NotifyUngrab) continue;
+            if (event.xfocus.mode == ffi::NotifyGrab || event.xfocus.mode == ffi::NotifyUngrab)
+                continue;
             if (event.type == ffi::FocusOut && event.xfocus.detail == ffi::NotifyPointer) {
                 auto queued = api().XEventsQueued(display, ffi::QueuedAfterReading);
                 if (!queued) {
@@ -262,31 +288,33 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
                     ffi::XEvent next{};
                     api().XPeekEvent(display, &next);
                     if (next.type == ffi::FocusIn && next.xfocus.window == window_ &&
-                        next.xfocus.detail == ffi::NotifyNonlinear &&
-                        next.xfocus.mode == event.xfocus.mode && next.xfocus.serial == event.xfocus.serial)
+                        next.xfocus.detail == ffi::NotifyNonlinear && next.xfocus.mode == event.xfocus.mode &&
+                        next.xfocus.serial == event.xfocus.serial)
                         continue;
                 }
             }
             InputEvent input;
-            input.type = event.type == ffi::FocusIn ? EventType::WindowFocusGained
-                                                           : EventType::WindowFocusLost;
+            input.type = event.type == ffi::FocusIn ? EventType::WindowFocusGained : EventType::WindowFocusLost;
             text_.focus(event.type == ffi::FocusIn);
             if (event.type == ffi::FocusOut) {
                 (void)capture(false);
-                for (auto &key : pressed_) key = false;
+                for (auto &key : pressed_)
+                    key = false;
                 xi_.clear_contacts();
                 xi_.clear_pointer_buttons();
             }
             emit(rstd::move(input));
         } else if (event.type == ffi::KeyPress || event.type == ffi::KeyRelease) {
             auto code = event.xkey.keycode;
-            if (code >= 256) continue;
+            if (code >= 256)
+                continue;
             if (event.type == ffi::KeyRelease && !detectable_repeat_ &&
                 api().XEventsQueued(display, ffi::QueuedAfterReading)) {
                 ffi::XEvent next{};
                 api().XPeekEvent(display, &next);
-                if (next.type == ffi::KeyPress && next.xkey.window == window_ &&
-                    next.xkey.keycode == code && next.xkey.time - event.xkey.time < 20) continue;
+                if (next.type == ffi::KeyPress && next.xkey.window == window_ && next.xkey.keycode == code &&
+                    next.xkey.time - event.xkey.time < 20)
+                    continue;
             }
             unsigned consumed{};
             unsigned long symbol{};
@@ -303,24 +331,29 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             if (event.type == ffi::KeyPress && !filtered) {
                 bool invalid{};
                 auto mods = modifiers(event.xkey.state);
-                auto text = text_.lookup(event.xkey, rstd::uint32_t(symbol),
-                                         mods.control || mods.alt || mods.meta, invalid);
-                if (invalid) ++dropped_input_;
+                auto text =
+                    text_.lookup(event.xkey, rstd::uint32_t(symbol), mods.control || mods.alt || mods.meta, invalid);
+                if (invalid)
+                    ++dropped_input_;
                 auto session = text_.session();
                 if (text.present() && session.is_some() && !mods.control && !mods.alt && !mods.meta) {
-                    InputEvent typed; typed.type = EventType::TextInput; typed.text = rstd::move(text);
-                    typed.text_session = *session; typed.modifiers = mods;
+                    InputEvent typed;
+                    typed.type = EventType::TextInput;
+                    typed.text = rstd::move(text);
+                    typed.text_session = *session;
+                    typed.modifiers = mods;
                     typed.sample_time = sample;
                     emit(rstd::move(typed));
                 }
             }
-        } else if (event.type == ffi::MotionNotify ||
-                   event.type == ffi::EnterNotify || event.type == ffi::LeaveNotify) {
-            if (xi_.enabled() && event.type == ffi::MotionNotify) continue;
+        } else if (event.type == ffi::MotionNotify || event.type == ffi::EnterNotify ||
+                   event.type == ffi::LeaveNotify) {
+            if (xi_.enabled() && event.type == ffi::MotionNotify)
+                continue;
             InputEvent input;
-            input.type = event.type == ffi::MotionNotify ? EventType::PointerMove
+            input.type = event.type == ffi::MotionNotify  ? EventType::PointerMove
                          : event.type == ffi::EnterNotify ? EventType::WindowPointerEnter
-                                                                : EventType::WindowPointerLeave;
+                                                          : EventType::WindowPointerLeave;
             if (event.type == ffi::MotionNotify) {
                 input.position = {Scalar(event.xmotion.x), Scalar(event.xmotion.y)};
                 input.modifiers = modifiers(event.xmotion.state);
@@ -332,22 +365,30 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             }
             emit(rstd::move(input));
         } else if (event.type == ffi::ButtonPress || event.type == ffi::ButtonRelease) {
-            if (xi_.enabled()) continue;
+            if (xi_.enabled())
+                continue;
             InputEvent input;
             auto button = event.xbutton.button;
             input.position = {Scalar(event.xbutton.x), Scalar(event.xbutton.y)};
             input.modifiers = modifiers(event.xbutton.state);
             if (button >= 4 && button <= 7) {
-                if (event.type == ffi::ButtonRelease) continue;
+                if (event.type == ffi::ButtonRelease)
+                    continue;
                 input.type = EventType::Wheel;
                 input.scroll_unit = ScrollUnit::Lines;
-                input.scroll_delta = button == 4 ? Point{0, -1} : button == 5 ? Point{0, 1}
-                                     : button == 6 ? Point{-1, 0} : Point{1, 0};
+                input.scroll_delta = button == 4   ? Point{0, -1}
+                                     : button == 5 ? Point{0, 1}
+                                     : button == 6 ? Point{-1, 0}
+                                                   : Point{1, 0};
             } else {
-                input.button = button == 1 ? PointerButton::Primary : button == 2 ? PointerButton::Middle
-                               : button == 3 ? PointerButton::Secondary : button == 8 ? PointerButton::Back
-                               : button == 9 ? PointerButton::Forward : PointerButton::None;
-                if (input.button == PointerButton::None) continue;
+                input.button = button == 1   ? PointerButton::Primary
+                               : button == 2 ? PointerButton::Middle
+                               : button == 3 ? PointerButton::Secondary
+                               : button == 8 ? PointerButton::Back
+                               : button == 9 ? PointerButton::Forward
+                                             : PointerButton::None;
+                if (input.button == PointerButton::None)
+                    continue;
                 input.type = event.type == ffi::ButtonPress ? EventType::PointerDown : EventType::PointerUp;
             }
             input.sample_time = native_time(rstd::uint32_t(event.xbutton.time));
@@ -364,8 +405,8 @@ auto X11Window::synchronize() -> Result<empty, X11WindowError> {
     return dispatch();
 }
 
-auto X11Window::wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision,
-                                bool &redraw) -> Result<empty, gpu::Error> {
+auto X11Window::wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
+    -> Result<empty, gpu::Error> {
     dispatch_displays();
     if (displays_.failed()) {
         displays_.close();
@@ -380,7 +421,8 @@ auto X11Window::wait_for_events(Index milliseconds, int wake_fd, Serial observed
     redraw = redraw || state_.pending();
     clipboard_owner_.dispatch();
     redraw = redraw || clipboard_owner_.pending() || pending();
-    if (dispatch(true).is_err()) return Err(gpu::Error{gpu::Stage::Surface});
+    if (dispatch(true).is_err())
+        return Err(gpu::Error{gpu::Stage::Surface});
     expire_clipboard();
     auto timeout_ms = clipboard_owner_.wait(clipboard_.wait(milliseconds));
     redraw = redraw || has_input();
@@ -396,7 +438,8 @@ auto X11Window::wait_for_events(Index milliseconds, int wake_fd, Serial observed
         fds.push({item.fd, ffi::POLLIN, 0});
 
     auto append_fd = [&fds](int fd) -> Option<usize> {
-        if (fd < 0) return None();
+        if (fd < 0)
+            return None();
         auto index = fds.len();
         fds.push({fd, ffi::POLLIN, 0});
         return Some(index);
@@ -430,8 +473,10 @@ auto X11Window::wait_for_events(Index milliseconds, int wake_fd, Serial observed
     for (usize i{}; i < poll_connections_.len(); i += usize(1)) {
         auto entry = poll_connections_[i];
         auto ready = fds[first_internal_fd + i].revents;
-        if (!ready || !connection_.current(entry)) continue;
-        if (ready & ffi::POLLNVAL) return Err(gpu::Error{gpu::Stage::Surface});
+        if (!ready || !connection_.current(entry))
+            continue;
+        if (ready & ffi::POLLNVAL)
+            return Err(gpu::Error{gpu::Stage::Surface});
         if (ready & (ffi::POLLIN | ffi::disconnected)) {
             connection_.process(entry);
             redraw = true;
@@ -439,27 +484,29 @@ auto X11Window::wait_for_events(Index milliseconds, int wake_fd, Serial observed
                 return Err(gpu::Error{gpu::Stage::Surface});
         }
     }
-    if (dispatch(true).is_err()) return Err(gpu::Error{gpu::Stage::Surface});
+    if (dispatch(true).is_err())
+        return Err(gpu::Error{gpu::Stage::Surface});
     expire_clipboard();
     return Ok(empty{});
 }
 
-auto X11Window::surface_extension() -> const char * {
-    return VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
-}
+auto X11Window::surface_extension() -> const char * { return VK_KHR_XLIB_SURFACE_EXTENSION_NAME; }
 
 auto X11Window::create_surface(const vvk::Instance &instance, const rstd::sync::Arc<X11Window> &native)
     -> Result<gpu::NativeSurface, gpu::Error> {
-    if (!instance) return Err(gpu::Error{gpu::Stage::State});
+    if (!instance)
+        return Err(gpu::Error{gpu::Stage::State});
     auto create = instance.Dispatch().vkCreateXlibSurfaceKHR;
-    if (!create) return Err(gpu::Error{gpu::Stage::Surface});
+    if (!create)
+        return Err(gpu::Error{gpu::Stage::Surface});
     VkXlibSurfaceCreateInfoKHR info{};
     info.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
     info.dpy = native->display();
     info.window = native->window();
     VkSurfaceKHR surface{};
     auto result = create(*instance, &info, nullptr, &surface);
-    if (result != VK_SUCCESS) return Err(gpu::Error{gpu::Stage::Surface, result});
+    if (result != VK_SUCCESS)
+        return Err(gpu::Error{gpu::Stage::Surface, result});
     return Ok(gpu::NativeSurface{surface, Box<dyn<gpu::SurfaceLifetime>>::make(native.clone())});
 }
 
@@ -473,7 +520,8 @@ void X11Window::deactivate() {
 }
 
 void X11Window::close() {
-    if (window_) (void)capture(false);
+    if (window_)
+        (void)capture(false);
     text_.close();
     xi_.close();
     clipboard_.close();
@@ -489,6 +537,7 @@ void X11Window::close() {
     input_.clear();
     native_clock_.reset();
     dropped_input_ = 0;
-    for (auto &key : pressed_) key = false;
+    for (auto &key : pressed_)
+        key = false;
 }
 } // namespace vui::host::detail

@@ -15,8 +15,6 @@ struct DocumentMutation {
 template <class F> struct DocumentDeferred : DocumentMutation {
     F callback;
     DocumentDeferred(Serial id, F value) : DocumentMutation(id), callback(rstd::move(value)) {}
-    auto apply(UiDocument &document) -> Result<empty, UiError> override {
-        return callback(document);
-    }
+    auto apply(UiDocument &document) -> Result<empty, UiError> override { return callback(document); }
 };
 } // namespace vui

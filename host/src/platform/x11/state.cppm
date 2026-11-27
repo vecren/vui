@@ -7,7 +7,11 @@ using namespace rstd::prelude;
 
 class X11State {
     friend struct X11StateTest;
-    struct Query { unsigned sequence{}; bool active{}, dirty{true}, ready{}; Option<bool> value; };
+    struct Query {
+        unsigned sequence{};
+        bool active{}, dirty{true}, ready{};
+        Option<bool> value;
+    };
     Option<ffi::XcbDispatch> xcb_;
     ffi::xcb_connection_t *connection_{};
     ffi::xcb_generic_event_t *deferred_{};
@@ -24,13 +28,14 @@ class X11State {
     void finish(Query &query, Option<bool> &destination);
     void event(const ffi::xcb_generic_event_t &event);
     void drain_events(unsigned &count);
+
   public:
     X11State() = default;
     X11State(const X11State &) = delete;
     auto operator=(const X11State &) -> X11State & = delete;
     ~X11State() { close(); }
-    auto open(const char *display, ffi::xcb_window_t root, ffi::xcb_window_t window,
-              ffi::xcb_atom_t supported, ffi::xcb_atom_t state, ffi::xcb_atom_t fullscreen, ffi::xcb_atom_t wm_state) -> bool;
+    auto open(const char *display, ffi::xcb_window_t root, ffi::xcb_window_t window, ffi::xcb_atom_t supported,
+              ffi::xcb_atom_t state, ffi::xcb_atom_t fullscreen, ffi::xcb_atom_t wm_state) -> bool;
     void dispatch();
     auto supported() const -> Option<bool> { return fullscreen_supported_; }
     auto active() const -> Option<bool> { return fullscreen_active_; }

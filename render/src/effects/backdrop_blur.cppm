@@ -14,9 +14,8 @@ struct BackdropBlur {
     Kernel horizontal, vertical;
     Serial samples{};
 
-    static auto plan(const DrawData &, Scalar sigma, Size logical, VkExtent2D target,
-                     slice<GpuClip> clips, slice<visibility::ClipCoverage> coverage, Index clip)
-        -> Option<BackdropBlur>;
+    static auto plan(const DrawData &, Scalar sigma, Size logical, VkExtent2D target, slice<GpuClip> clips,
+                     slice<visibility::ClipCoverage> coverage, Index clip) -> Option<BackdropBlur>;
     void snapshot(DrawData &) const;
     void filter(DrawData &, bool vertical_pass) const;
     void composite(DrawData &) const;

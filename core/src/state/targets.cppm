@@ -65,8 +65,7 @@ template <class T> class UiValueWriter {
             state_.get()->active = false;
     }
     auto alive() const -> bool {
-        return state_ && state_->active && state_->target->owner.alive() &&
-               state_->target->status.valid;
+        return state_ && state_->active && state_->target->owner.alive() && state_->target->status.valid;
     }
 };
 using UiTargetSubscription = Binding;
@@ -85,11 +84,7 @@ class UiValueBatch {
     Vec<Entry> entries_;
     friend class UiDocument;
     template <class T> auto entry(const UiValueWriter<T> &writer) -> Entry {
-        return {writer.state_,
-                writer.state_ ? writer.state_->target->status.generation : 0,
-                {},
-                false,
-                {}};
+        return {writer.state_, writer.state_ ? writer.state_->target->status.generation : 0, {}, false, {}};
     }
 
   public:

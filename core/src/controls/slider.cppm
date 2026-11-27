@@ -11,16 +11,21 @@ struct SliderOptions {
     SliderAxis axis{SliderAxis::Horizontal};
     bool reversed{};
     auto valid() const -> bool;
-    auto ratio(Scalar value) const -> Scalar {return (value-minimum)/(maximum-minimum);}
+    auto ratio(Scalar value) const -> Scalar { return (value - minimum) / (maximum - minimum); }
     auto bounded(Scalar value) const -> Scalar;
 };
-struct SliderParts {UiId range,handle;};
-struct SliderStatus {Scalar value{},ratio{};bool dragging{};};
+struct SliderParts {
+    UiId range, handle;
+};
+struct SliderStatus {
+    Scalar value{}, ratio{};
+    bool dragging{};
+};
 class SliderState {
     UiSession &session_;
     SliderOptions options_;
     SliderParts parts_;
-    Scalar value_,grab_{};
+    Scalar value_, grab_{};
     Option<Scalar> composed_value_;
     UiId id_;
     String label_;
@@ -28,14 +33,19 @@ class SliderState {
     Option<PointerKey> pointer_;
     Binding availability_;
     Signal<void(Scalar)> changed_;
-    struct Geometry {Point point;Scalar length{},handle_length{};Rect handle;};
-    auto geometry(UiId id,Point local) const -> Option<Geometry>;
+    struct Geometry {
+        Point point;
+        Scalar length{}, handle_length{};
+        Rect handle;
+    };
+    auto geometry(UiId id, Point local) const -> Option<Geometry>;
     auto describe() -> Result<empty, UiError>;
     auto refresh_semantics() -> Result<empty, UiError>;
     auto refresh_presentation(bool position_changed) -> Result<empty, UiError>;
     void clear_press();
     auto write(Scalar value) -> bool;
     void drag(const Geometry &geometry);
+
   public:
     SliderState(UiSession &session, SliderOptions options, ref<str> label = ""_str)
         : session_(session), options_(options), value_(options.minimum), label_(String::make(label)) {}
@@ -44,26 +54,46 @@ class SliderState {
         composed_value_ = Some(value);
         value_ = options.bounded(value);
     }
-    auto connect(UiId id) -> Result<empty,ControlError>;
+    auto connect(UiId id) -> Result<empty, ControlError>;
     auto configure(SliderOptions options, ref<str> label, Scalar value) -> Result<empty, UiError>;
     auto options() const -> SliderOptions { return options_; }
     void layout_parts(SliderParts parts) { parts_ = parts; }
-    auto parts(UiDocument &ui,SliderParts value) -> Result<empty,UiError>;
+    auto parts(UiDocument &ui, SliderParts value) -> Result<empty, UiError>;
     auto set(Scalar value) -> Result<empty, UiError>;
-    auto status() const -> SliderStatus {return {value_,options_.ratio(value_),pointer_.is_some()};}
-    auto on_changed(UiDocument &ui,auto callback) -> Result<Binding,ControlError> {
-        auto connected=changed_.connect(ui.bindings(),rstd::move(callback));if(connected.is_err())return Err(ControlError{Some(UiError::Limit),{}});return Ok(rstd::move(connected).unwrap());
+    auto status() const -> SliderStatus { return {value_, options_.ratio(value_), pointer_.is_some()}; }
+    auto on_changed(UiDocument &ui, auto callback) -> Result<Binding, ControlError> {
+        auto connected = changed_.connect(ui.bindings(), rstd::move(callback));
+        if (connected.is_err())
+            return Err(ControlError{Some(UiError::Limit), {}});
+        return Ok(rstd::move(connected).unwrap());
     }
-    void handle(EventContext &context,const RoutedEvent &event);
+    void handle(EventContext &context, const RoutedEvent &event);
 };
 // Existing layouts and paint remain owned by the caller; status exposes the normalized value.
 class Slider {
-    static auto attach(UiSession &session, UiId id, SliderOptions options, ref<str> label) -> Result<empty, ControlError>;
+    static auto attach(UiSession &session, UiId id, SliderOptions options, ref<str> label)
+        -> Result<empty, ControlError>;
+
   public:
-    static auto create(UiSession &session, NodeStyle style = {}, SliderOptions options = {}, ref<str> label = ""_str) -> Result<UiId, ControlError>;
-    static auto set_parts(UiDocument &ui,UiId id,SliderParts parts) -> Result<empty,UiError> {auto state=ui.state<SliderState>(id);return state ? state->parts(ui,parts) : Result<empty,UiError>(Err(UiError::InvalidId));}
-    static auto set_value(UiDocument &ui,UiId id,Scalar value) -> Result<empty,UiError> {auto state=ui.state<SliderState>(id);return state ? state->set(value) : Result<empty,UiError>(Err(UiError::InvalidId));}
-    static auto status(UiDocument &ui,UiId id) -> Result<SliderStatus,UiError> {auto state=ui.state<SliderState>(id);return state ? Result<SliderStatus,UiError>(Ok(state->status())) : Result<SliderStatus,UiError>(Err(UiError::InvalidId));}
-    static auto on_changed(UiDocument &ui,UiId id,auto callback) -> Result<Binding,ControlError> {auto state=ui.state<SliderState>(id);return state ? state->on_changed(ui,rstd::move(callback)) : Result<Binding,ControlError>(Err(ControlError{Some(UiError::InvalidId),{}}));}
+    static auto create(UiSession &session, NodeStyle style = {}, SliderOptions options = {}, ref<str> label = ""_str)
+        -> Result<UiId, ControlError>;
+    static auto set_parts(UiDocument &ui, UiId id, SliderParts parts) -> Result<empty, UiError> {
+        auto state = ui.state<SliderState>(id);
+        return state ? state->parts(ui, parts) : Result<empty, UiError>(Err(UiError::InvalidId));
+    }
+    static auto set_value(UiDocument &ui, UiId id, Scalar value) -> Result<empty, UiError> {
+        auto state = ui.state<SliderState>(id);
+        return state ? state->set(value) : Result<empty, UiError>(Err(UiError::InvalidId));
+    }
+    static auto status(UiDocument &ui, UiId id) -> Result<SliderStatus, UiError> {
+        auto state = ui.state<SliderState>(id);
+        return state ? Result<SliderStatus, UiError>(Ok(state->status()))
+                     : Result<SliderStatus, UiError>(Err(UiError::InvalidId));
+    }
+    static auto on_changed(UiDocument &ui, UiId id, auto callback) -> Result<Binding, ControlError> {
+        auto state = ui.state<SliderState>(id);
+        return state ? state->on_changed(ui, rstd::move(callback))
+                     : Result<Binding, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
+    }
 };
 }

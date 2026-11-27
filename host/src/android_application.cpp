@@ -175,21 +175,19 @@ struct AndroidBridge {
         auto &host = **data.host;
         if (data.failed || data.closed || data.runner.is_none())
             return -1;
-        auto hooks = callback_hooks(
-            [&app](const HostEvents &events) { return app.before_advance(events); },
-            [&app](const AdvanceResult &result) { return app.after_advance(result); },
-            [&app, &host](const FrameEvent &event) {
-                if (event.type == FrameEventType::PresentQueued && event.frame.is_some())
-                    host.presented(event.frame->surface_generation);
-                return app.on_frame_event(event);
-            },
-            [&app] { return app.on_close_requested(); });
+        auto hooks = callback_hooks([&app](const HostEvents &events) { return app.before_advance(events); },
+                                    [&app](const AdvanceResult &result) { return app.after_advance(result); },
+                                    [&app, &host](const FrameEvent &event) {
+                                        if (event.type == FrameEventType::PresentQueued && event.frame.is_some())
+                                            host.presented(event.frame->surface_generation);
+                                        return app.on_frame_event(event);
+                                    },
+                                    [&app] { return app.on_close_requested(); });
         auto result = (*data.runner)->pump(host.events(), timing, hooks);
         if (result.is_err()) {
             data.failed = true;
             const auto &error = result.unwrap_err();
-            __android_log_print(ANDROID_LOG_ERROR, "Vui", "session pump failed: stage=%u",
-                                unsigned(error.stage));
+            __android_log_print(ANDROID_LOG_ERROR, "Vui", "session pump failed: stage=%u", unsigned(error.stage));
             if (error.session.is_some())
                 __android_log_print(ANDROID_LOG_ERROR, "Vui", "session stage=%u", unsigned(error.session->stage));
             if (error.callback.is_some())
@@ -220,17 +218,15 @@ struct AndroidBridge {
     }
     static auto perform_semantics(jlong handle, SemanticsId id, jint action, jint row, jint column) -> bool {
         auto &data = *get(handle).data_;
-        if (data.failed || data.closed || !host(handle).attached() ||
-            action <= 0 || action > jint(SemanticsAction::ScrollToPosition) + 1)
+        if (data.failed || data.closed || !host(handle).attached() || action <= 0 ||
+            action > jint(SemanticsAction::ScrollToPosition) + 1)
             return false;
-        auto position = row >= 0 && column >= 0
-            ? Some(SemanticsPosition{Index(row), Index(column)}) : None<SemanticsPosition>();
+        auto position =
+            row >= 0 && column >= 0 ? Some(SemanticsPosition{Index(row), Index(column)}) : None<SemanticsPosition>();
         auto result = data.session.semantics().perform(id, SemanticsAction(action - 1), position);
         return result.is_ok() && result.unwrap();
     }
-    static void redraw_async(JNIEnv *env, jlong handle, jobject runnable) {
-        host(handle).redraw_async(env, runnable);
-    }
+    static void redraw_async(JNIEnv *env, jlong handle, jobject runnable) { host(handle).redraw_async(env, runnable); }
 };
 } // namespace vui::host::detail
 
@@ -251,7 +247,7 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeResize(JNIEnv *, jclass, jlong 
         AndroidBridge::host(handle).resize(width, height);
 }
 JNIEXPORT jint JNICALL Java_io_vui_VuiView_nativePump(JNIEnv *, jclass, jlong handle, jlong time, jlong sample,
-                                                   jlong expected) {
+                                                      jlong expected) {
     using vui::Serial;
     using namespace rstd::prelude;
     auto present = expected > time ? Some(Serial(expected)) : None<Serial>();
@@ -261,8 +257,8 @@ JNIEXPORT jobjectArray JNICALL Java_io_vui_VuiView_nativeSemantics(JNIEnv *env, 
     return AndroidBridge::semantics(env, handle);
 }
 JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativePerformSemantics(JNIEnv *, jclass, jlong handle, jlong session,
-                                                                    jint slot, jlong generation, jlong mount,
-                                                                    jint action, jint row, jint column) {
+                                                                      jint slot, jlong generation, jlong mount,
+                                                                      jint action, jint row, jint column) {
     using namespace vui;
     return AndroidBridge::perform_semantics(handle, {{Serial(session), Index(slot), Serial(generation)}, Serial(mount)},
                                             action, row, column);

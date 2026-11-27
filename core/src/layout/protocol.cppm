@@ -8,9 +8,7 @@ struct LayoutPlacement {
     Rect slot;
     Size local_size;
     Transform local_to_slot;
-    auto valid() const -> bool {
-        return slot.valid() && local_size.valid() && local_to_slot.valid();
-    }
+    auto valid() const -> bool { return slot.valid() && local_size.valid() && local_to_slot.valid(); }
 };
 class LayoutMeasureContext {
   public:
@@ -37,9 +35,7 @@ class LayoutArrangeContext {
     virtual auto set_text_input_area(Option<Rect>) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual void request_paint() {}
     virtual auto arrange_child(usize, Rect) -> Result<empty, UiError> = 0;
-    virtual auto place_child(usize, LayoutPlacement) -> Result<empty, UiError> {
-        return Err(UiError::InvalidValue);
-    }
+    virtual auto place_child(usize, LayoutPlacement) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual auto set_clip(Clip) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual void request_layout() = 0;
 };
@@ -52,8 +48,7 @@ class LayoutStrategy {
 struct Layout {
     template <class Self, class Delegate = void> struct Api {
         using Trait = Layout;
-        auto measure(LayoutMeasureContext &context, LayoutConstraints constraints)
-            -> Result<Size, UiError> {
+        auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
             return rstd::trait_call<0>(this, context, constraints);
         }
         auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {

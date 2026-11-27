@@ -19,9 +19,7 @@ struct DocumentAnimationCallback {
 template <class F> struct DocumentAnimationFunction : DocumentAnimationCallback {
     F callback;
     explicit DocumentAnimationFunction(F value) : callback(rstd::move(value)) {}
-    void invoke(UiDocument &document, const AnimationEvent &event) override {
-        callback(document, event);
-    }
+    void invoke(UiDocument &document, const AnimationEvent &event) override { callback(document, event); }
 };
 
 struct DocumentRunningAnimation {

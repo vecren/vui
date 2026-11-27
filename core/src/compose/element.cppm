@@ -9,8 +9,10 @@ using namespace rstd::literals;
 export namespace vui::compose {
 struct ViewFunction {
     Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &)>>> invoke;
-    template <class F> explicit ViewFunction(F callback)
-        : invoke(Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &)>>>::make(rstd::move(callback))) {}
+    template <class F>
+    explicit ViewFunction(F callback)
+        : invoke(
+              Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &)>>>::make(rstd::move(callback))) {}
 };
 struct MovableIdentity {
     Serial identity{new_session()};
@@ -37,7 +39,8 @@ struct ElementAdapter {
 struct AdapterFunction {
     rstd::any::TypeId type;
     Box<rstd::dyn<ElementAdapter>> value;
-    template <class T> explicit AdapterFunction(T config)
+    template <class T>
+    explicit AdapterFunction(T config)
         : type(rstd::any::TypeId::of<T>()), value(Box<rstd::dyn<ElementAdapter>>::make(rstd::move(config))) {}
 };
 enum class ElementKind { Native, Fragment, Component, Custom, Provider, Movable };
@@ -53,13 +56,20 @@ struct ElementModifier {
     explicit ElementModifier(ModifierKind value) : kind(value) {}
     ElementModifier(const ElementModifier &other)
         : kind(other.kind), style(other.style), scalar(other.scalar),
-          text(other.text.is_some() ? Some(UiTextValue(*other.text)) : None<UiTextValue>()),
-          color(other.color), reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
-          behavior(other.behavior.is_some() ? Some(BehaviorDeclaration(*other.behavior)) : None<BehaviorDeclaration>()) {}
+          text(other.text.is_some() ? Some(UiTextValue(*other.text)) : None<UiTextValue>()), color(other.color),
+          reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
+          behavior(other.behavior.is_some() ? Some(BehaviorDeclaration(*other.behavior))
+                                            : None<BehaviorDeclaration>()) {}
     ElementModifier(ElementModifier &&) = default;
     auto operator=(ElementModifier other) -> ElementModifier & {
-        kind = other.kind; style = other.style; scalar = other.scalar; text = rstd::move(other.text);
-        color = other.color; reference = rstd::move(other.reference); behavior = rstd::move(other.behavior); return *this;
+        kind = other.kind;
+        style = other.style;
+        scalar = other.scalar;
+        text = rstd::move(other.text);
+        color = other.color;
+        reference = rstd::move(other.reference);
+        behavior = rstd::move(other.behavior);
+        return *this;
     }
 };
 struct ElementData;
@@ -68,6 +78,7 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto copy() const -> Element;
     auto owned() && -> Element;
     friend auto with_saved_item(Element, rstd::rc::Rc<SaveableStateHolder>, Key) -> Element;
+
   public:
     Element();
     explicit Element(rstd::rc::Rc<ElementData> data);
@@ -134,7 +145,10 @@ inline Element::Element() : data_(rstd::rc::make_rc<ElementData>()) {}
 inline Element::Element(rstd::rc::Rc<ElementData> data) : data_(rstd::move(data)) {}
 inline Element::Element(const Element &other) : data_(other.data_.clone()) {}
 inline Element::Element(Element &&) noexcept = default;
-inline auto Element::operator=(const Element &other) -> Element & { data_ = other.data_.clone(); return *this; }
+inline auto Element::operator=(const Element &other) -> Element & {
+    data_ = other.data_.clone();
+    return *this;
+}
 inline auto Element::operator=(Element &&) noexcept -> Element & = default;
 inline Element::~Element() noexcept = default;
 inline auto Element::data() const -> const ElementData & { return *data_.get(); }
@@ -148,59 +162,103 @@ inline auto Element::color(Color value) const & -> Element { return copy().color
 inline auto Element::key(Key value) const & -> Element { return copy().key(rstd::move(value)); }
 inline auto Element::identity(CallIdentity value) const & -> Element { return copy().identity(rstd::move(value)); }
 inline auto Element::reference(NodeRef value) const & -> Element { return copy().reference(rstd::move(value)); }
-inline auto Element::behavior(BehaviorDeclaration value) const & -> Element { return copy().behavior(rstd::move(value)); }
-
-
-
-
-
-inline auto Element::key(Key value) && -> Element { auto next = rstd::move(*this).owned(); next.data_.get()->key = Some(rstd::move(value)); return next; }
-inline auto Element::identity(CallIdentity value) && -> Element {
-    auto next = rstd::move(*this).owned(); next.data_.get()->identity = Some(rstd::move(value)); next.data_.get()->key = None<Key>(); return next;
+inline auto Element::behavior(BehaviorDeclaration value) const & -> Element {
+    return copy().behavior(rstd::move(value));
 }
 
+inline auto Element::key(Key value) && -> Element {
+    auto next = rstd::move(*this).owned();
+    next.data_.get()->key = Some(rstd::move(value));
+    return next;
+}
+inline auto Element::identity(CallIdentity value) && -> Element {
+    auto next = rstd::move(*this).owned();
+    next.data_.get()->identity = Some(rstd::move(value));
+    next.data_.get()->key = None<Key>();
+    return next;
+}
 
 auto with_semantics(Element element, SemanticsProperties properties) -> Element;
-auto native(LayoutKind kind, Vec<Element> children = {}, rstd::source_location source = rstd::source_location::current()) -> Element;
+auto native(LayoutKind kind, Vec<Element> children = {},
+            rstd::source_location source = rstd::source_location::current()) -> Element;
 inline auto elements(initializer_list<Element> values) -> Vec<Element> {
-    Vec<Element> result; for (const auto &value : values) result.push(Element(value)); return result;
+    Vec<Element> result;
+    for (const auto &value : values)
+        result.push(Element(value));
+    return result;
 }
-inline auto row(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element { return native(LayoutKind::Row, rstd::move(children), source); }
-inline auto row(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element { return row(elements(children), source); }
-inline auto column(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element { return native(LayoutKind::Column, rstd::move(children), source); }
-inline auto column(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element { return column(elements(children), source); }
-inline auto stack(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element { return native(LayoutKind::Stack, rstd::move(children), source); }
-inline auto stack(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element { return stack(elements(children), source); }
-inline auto fragment(Vec<Element> children = {}, rstd::source_location source = rstd::source_location::current()) -> Element {
-    auto data = rstd::rc::make_rc<ElementData>(); data.get()->source = source; data.get()->children = rstd::move(children); return Element(rstd::move(data));
+inline auto row(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
+    return native(LayoutKind::Row, rstd::move(children), source);
 }
-inline auto fragment(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element { return fragment(elements(children), source); }
-auto provide(Vec<LocalBinding> values, Element content, rstd::source_location source = rstd::source_location::current()) -> Element;
+inline auto row(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
+    -> Element {
+    return row(elements(children), source);
+}
+inline auto column(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
+    return native(LayoutKind::Column, rstd::move(children), source);
+}
+inline auto column(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
+    -> Element {
+    return column(elements(children), source);
+}
+inline auto stack(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
+    return native(LayoutKind::Stack, rstd::move(children), source);
+}
+inline auto stack(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
+    -> Element {
+    return stack(elements(children), source);
+}
+inline auto fragment(Vec<Element> children = {}, rstd::source_location source = rstd::source_location::current())
+    -> Element {
+    auto data = rstd::rc::make_rc<ElementData>();
+    data.get()->source = source;
+    data.get()->children = rstd::move(children);
+    return Element(rstd::move(data));
+}
+inline auto fragment(initializer_list<Element> children,
+                     rstd::source_location source = rstd::source_location::current()) -> Element {
+    return fragment(elements(children), source);
+}
+auto provide(Vec<LocalBinding> values, Element content, rstd::source_location source = rstd::source_location::current())
+    -> Element;
 inline auto provide(initializer_list<LocalBinding> values, Element content,
                     rstd::source_location source = rstd::source_location::current()) -> Element {
     Vec<LocalBinding> owned;
-    for (const auto &value : values) owned.push(LocalBinding(value));
+    for (const auto &value : values)
+        owned.push(LocalBinding(value));
     return provide(rstd::move(owned), rstd::move(content), source);
 }
 auto text(ref<str> value, rstd::source_location source = rstd::source_location::current()) -> Element;
 auto image(ImageData value, rstd::source_location source = rstd::source_location::current()) -> Element;
-template <class Tag, class F> auto component(Key key, F evaluate, rstd::source_location source = rstd::source_location::current(),
-    rstd::rc::Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {
-    auto data = rstd::rc::make_rc<ElementData>(); data.get()->kind = ElementKind::Component;
-    data.get()->key = Some(rstd::move(key)); data.get()->component_type = rstd::any::TypeId::of<Tag>(); data.get()->source = source;
+template <class Tag, class F>
+auto component(Key key, F evaluate, rstd::source_location source = rstd::source_location::current(),
+               rstd::rc::Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {
+    auto data = rstd::rc::make_rc<ElementData>();
+    data.get()->kind = ElementKind::Component;
+    data.get()->key = Some(rstd::move(key));
+    data.get()->component_type = rstd::any::TypeId::of<Tag>();
+    data.get()->source = source;
     data.get()->view = rstd::rc::make_rc<ViewFunction>(rstd::move(evaluate));
-    data.get()->parameters = rstd::move(parameters); data.get()->precompose = precompose;
+    data.get()->parameters = rstd::move(parameters);
+    data.get()->precompose = precompose;
     return Element(rstd::move(data));
 }
-template <class Tag, class F> auto component(CallIdentity identity, F evaluate, rstd::source_location source = rstd::source_location::current(),
-    rstd::rc::Rc<ComponentParameters> parameters = {}) -> Element {
-    return component<Tag>(Key{Serial{}}, rstd::move(evaluate), source, rstd::move(parameters)).identity(rstd::move(identity));
+template <class Tag, class F>
+auto component(CallIdentity identity, F evaluate, rstd::source_location source = rstd::source_location::current(),
+               rstd::rc::Rc<ComponentParameters> parameters = {}) -> Element {
+    return component<Tag>(Key{Serial{}}, rstd::move(evaluate), source, rstd::move(parameters))
+        .identity(rstd::move(identity));
 }
-template <class T> requires rstd::Impled<T, ElementAdapter>
-auto element(T config, Vec<Element> children = {}, rstd::source_location source = rstd::source_location::current()) -> Element {
-    auto data = rstd::rc::make_rc<ElementData>(); data.get()->kind = ElementKind::Custom;
-    data.get()->source = source; data.get()->adapter = rstd::rc::make_rc<AdapterFunction>(rstd::move(config));
-    data.get()->children = rstd::move(children); return Element(rstd::move(data));
+template <class T>
+    requires rstd::Impled<T, ElementAdapter>
+auto element(T config, Vec<Element> children = {}, rstd::source_location source = rstd::source_location::current())
+    -> Element {
+    auto data = rstd::rc::make_rc<ElementData>();
+    data.get()->kind = ElementKind::Custom;
+    data.get()->source = source;
+    data.get()->adapter = rstd::rc::make_rc<AdapterFunction>(rstd::move(config));
+    data.get()->children = rstd::move(children);
+    return Element(rstd::move(data));
 }
 auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> ComposeResult<Element>;
 auto with_saved_item(Element value, rstd::rc::Rc<SaveableStateHolder> holder, Key key) -> Element;

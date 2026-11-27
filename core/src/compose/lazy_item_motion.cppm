@@ -57,8 +57,8 @@ class LazyItemAnimator {
     Option<LazyContent> content_;
     LazyItemViewport viewport_;
 
-    auto start_exiting(UiDocument &document, LazyItemGhost ghost, Point offset,
-                       Option<Scalar> edge, bool horizontal) -> Result<empty, UiError>;
+    auto start_exiting(UiDocument &document, LazyItemGhost ghost, Point offset, Option<Scalar> edge, bool horizontal)
+        -> Result<empty, UiError>;
 
   public:
     auto layer(rstd::source_location source) const -> Element;
@@ -67,9 +67,8 @@ class LazyItemAnimator {
         -> Vec<LazyItemGhost>;
     void stage_changes(Vec<LazyItemGhost> ghosts) { pending_ = rstd::move(ghosts); }
     auto update(UiDocument &document, const LazyContent &content, Vec<LazyAnimatedItem> items,
-                const Vec<LazyVisibleItemInfo> &visible, LazyItemViewport viewport,
-                Point anchor_correction, const rstd::rc::Rc<Box<LazyMoveCompletion>> &completion)
-        -> Result<empty, UiError>;
+                const Vec<LazyVisibleItemInfo> &visible, LazyItemViewport viewport, Point anchor_correction,
+                const rstd::rc::Rc<Box<LazyMoveCompletion>> &completion) -> Result<empty, UiError>;
     void reset();
 };
 } // namespace vui::compose

@@ -1,7 +1,7 @@
-module;
-#include <cmath>
 module vui.render;
 import :effects.backdrop_blur;
+
+using rstd::f64;
 
 namespace vui::gpu::detail {
 namespace {
@@ -14,8 +14,8 @@ void cover(DrawData &draw, VkExtent2D extent) {
     draw.params[3] = 1;
 }
 
-void trim(RasterBounds &bounds, double RasterBounds::*edge, double RasterBounds::*opposite,
-          const GpuClip &clip, visibility::ClipTolerance tolerance, float scale_x, float scale_y) {
+void trim(RasterBounds &bounds, double RasterBounds::*edge, double RasterBounds::*opposite, const GpuClip &clip,
+          visibility::ClipTolerance tolerance, float scale_x, float scale_y) {
     // Retain every strip that cannot be conservatively rejected by the clip test.
     auto first = bounds.*edge;
     auto last = bounds.*opposite;
@@ -23,7 +23,7 @@ void trim(RasterBounds &bounds, double RasterBounds::*edge, double RasterBounds:
     strip.*opposite = first;
     if (!visibility::clipped(strip, clip, tolerance, scale_x, scale_y))
         return;
-    while (std::fabs(last - first) > 1) {
+    while (f64(last - first).abs() > f64(1)) {
         auto middle = (first + last) * .5;
         strip.*opposite = middle;
         if (visibility::clipped(strip, clip, tolerance, scale_x, scale_y))
@@ -35,13 +35,14 @@ void trim(RasterBounds &bounds, double RasterBounds::*edge, double RasterBounds:
 }
 }
 
-auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExtent2D target,
-                        slice<GpuClip> clips, slice<visibility::ClipCoverage> coverage, Index clip_index)
-    -> Option<BackdropBlur> {
-    auto bounds = visibility::QuadMapping(draw).quad(draw, target)
+auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExtent2D target, slice<GpuClip> clips,
+                        slice<visibility::ClipCoverage> coverage, Index clip_index) -> Option<BackdropBlur> {
+    auto bounds = visibility::QuadMapping(draw)
+                      .quad(draw, target)
                       .unwrap_or(RasterBounds{0, 0, double(target.width), double(target.height)});
-    bounds = {std::fmax(0, bounds.left), std::fmax(0, bounds.top),
-              std::fmin(target.width, bounds.right), std::fmin(target.height, bounds.bottom)};
+    bounds = {f64(bounds.left).max(f64(0)).to_primitive(), f64(bounds.top).max(f64(0)).to_primitive(),
+              f64(bounds.right).min(f64(target.width)).to_primitive(),
+              f64(bounds.bottom).min(f64(target.height)).to_primitive()};
     if (bounds.left >= bounds.right || bounds.top >= bounds.bottom)
         return None();
     const auto scale_x = draw.row0[3];
@@ -63,9 +64,9 @@ auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExte
 
     BackdropBlur result;
     auto roi = [](double first, double last, double deviation, Index limit, Index &origin) {
-        auto margin = std::ceil(3 * deviation) + 4;
-        origin = static_cast<Index>(std::fmax(0, std::floor(first - margin)));
-        return static_cast<Index>(std::fmin(limit, std::ceil(last + margin))) - origin;
+        auto margin = f64(3 * deviation).ceil().to_primitive() + 4;
+        origin = static_cast<Index>(f64(first - margin).floor().max(f64(0)).to_primitive());
+        return static_cast<Index>(f64(last + margin).ceil().min(f64(limit)).to_primitive()) - origin;
     };
     const auto sigma_x = sigma * (target.width / logical.width);
     const auto sigma_y = sigma * (target.height / logical.height);
@@ -81,7 +82,7 @@ auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExte
     auto kernel = [](double sigma, Index filtered, Index captured) -> Kernel {
         auto deviation = sigma * (double(filtered) / captured);
         constexpr Index max_radius = 96;
-        auto radius = std::ceil(3 * deviation);
+        auto radius = f64(3 * deviation).ceil().to_primitive();
         if (radius > max_radius)
             return {0, max_radius + 1};
         auto value = static_cast<float>(deviation);
@@ -89,10 +90,9 @@ auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExte
     };
     result.horizontal = kernel(sigma_x, result.filtered.width, result.capture.width);
     result.vertical = kernel(sigma_y, result.filtered.height, result.capture.height);
-    result.samples = pixels(result.capture) + pixels(result.filtered) *
-        (2 + 2 * Serial(result.horizontal.radius) + 2 * Serial(result.vertical.radius));
-    if ((!result.horizontal.sigma && result.horizontal.radius) ||
-        (!result.vertical.sigma && result.vertical.radius))
+    result.samples = pixels(result.capture) + pixels(result.filtered) * (2 + 2 * Serial(result.horizontal.radius) +
+                                                                         2 * Serial(result.vertical.radius));
+    if ((!result.horizontal.sigma && result.horizontal.radius) || (!result.vertical.sigma && result.vertical.radius))
         result.samples = backdrop_sample_budget + 1;
     return Some(result);
 }

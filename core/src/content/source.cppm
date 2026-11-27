@@ -19,8 +19,7 @@ struct TextureFrameInfo {
     ContentOrigin origin{ContentOrigin::TopLeft};
     auto valid() const -> bool {
         return producer_session && frame_version && device_epoch && width && height &&
-               (color_space == ContentColorSpace::LinearSrgb ||
-                color_space == ContentColorSpace::Srgb) &&
+               (color_space == ContentColorSpace::LinearSrgb || color_space == ContentColorSpace::Srgb) &&
                (alpha == ContentAlpha::Opaque || alpha == ContentAlpha::Premultiplied ||
                 alpha == ContentAlpha::Straight) &&
                (format == ContentFormat::Rgba8Unorm || format == ContentFormat::Rgba8Srgb ||
@@ -37,7 +36,7 @@ struct ScenePlacement {
     TextureFrameInfo frame;
     ImagePlacement image;
     auto content_position(Point local, ContentBounds bounds = ContentBounds::RequireInside) const -> Option<Point> {
-        return image.content_position(local,bounds);
+        return image.content_position(local, bounds);
     }
 };
 class TextureFrame {
@@ -45,7 +44,8 @@ class TextureFrame {
         TextureFrameInfo info;
         detail::FramePayload payload;
         bool concurrent_read{};
-        Data(TextureFrameInfo i, detail::FramePayload p, bool shared) : info(i), payload(rstd::move(p)), concurrent_read(shared) {}
+        Data(TextureFrameInfo i, detail::FramePayload p, bool shared)
+            : info(i), payload(rstd::move(p)), concurrent_read(shared) {}
     };
     rstd::sync::Arc<Data> data_;
     Option<detail::FrameMetadata> metadata_;
@@ -54,7 +54,8 @@ class TextureFrame {
 
   public:
     TextureFrame(const TextureFrame &other) : data_(other.data_.clone()) {
-        if (other.metadata_) metadata_ = Some(other.metadata_->clone());
+        if (other.metadata_)
+            metadata_ = Some(other.metadata_->clone());
     }
     auto operator=(const TextureFrame &other) -> TextureFrame & {
         if (this != &other) {
@@ -67,31 +68,29 @@ class TextureFrame {
     auto operator=(TextureFrame &&) -> TextureFrame & = default;
     template <class T>
     // Shared payloads permit concurrent const access; the UI retains the final frame reference.
-    static auto make(TextureFrameInfo info, T payload, bool concurrent_read = false) -> Result<TextureFrame, ContentError> {
+    static auto make(TextureFrameInfo info, T payload, bool concurrent_read = false)
+        -> Result<TextureFrame, ContentError> {
         if (!info.valid())
             return Err(ContentError::InvalidValue);
-        return Ok(TextureFrame(info,detail::FramePayload::make(rstd::move(payload)),concurrent_read));
+        return Ok(TextureFrame(info, detail::FramePayload::make(rstd::move(payload)), concurrent_read));
     }
-    auto concurrent_read() const -> bool { return data_->concurrent_read && (!metadata_ || metadata_->concurrent_read()); }
+    auto concurrent_read() const -> bool {
+        return data_->concurrent_read && (!metadata_ || metadata_->concurrent_read());
+    }
     auto valid() const -> bool { return bool(data_); }
     auto info() const -> TextureFrameInfo { return data_->info; }
-    template <class T> auto payload() const -> const T * {
-        return valid() ? data_->payload.get<T>():nullptr;
-    }
+    template <class T> auto payload() const -> const T * { return valid() ? data_->payload.get<T>() : nullptr; }
     template <class T> auto with_metadata(T value, bool concurrent_read = false) const -> TextureFrame {
         auto result = TextureFrame(*this);
-        result.metadata_ = Some(detail::FrameMetadata::make(rstd::move(value),concurrent_read));
+        result.metadata_ = Some(detail::FrameMetadata::make(rstd::move(value), concurrent_read));
         return result;
     }
-    template <class T> auto metadata() const -> const T * {
-        return metadata_ ? metadata_->get<T>():nullptr;
-    }
+    template <class T> auto metadata() const -> const T * { return metadata_ ? metadata_->get<T>() : nullptr; }
 };
 class ContentSubscription {
     friend class ContentSource;
     rstd::sync::Arc<FrameWaker> listener_;
-    explicit ContentSubscription(rstd::sync::Arc<FrameWaker> value)
-        : listener_(rstd::move(value)) {}
+    explicit ContentSubscription(rstd::sync::Arc<FrameWaker> value) : listener_(rstd::move(value)) {}
 
   public:
     ContentSubscription(const ContentSubscription &) = delete;

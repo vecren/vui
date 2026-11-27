@@ -21,28 +21,44 @@ class InputQueue {
         return reset_.is_none() && capacity_ > usize(1) && events_.len() + pending < capacity_ - usize(1);
     }
     template <class F> auto push(InputEvent event, usize pending, F prepare) -> Serial {
-        if (event.type == EventType::WindowFocusLost) focused_ = Some(false);
-        else if (event.type == EventType::WindowFocusGained) focused_ = Some(true);
+        if (event.type == EventType::WindowFocusLost)
+            focused_ = Some(false);
+        else if (event.type == EventType::WindowFocusGained)
+            focused_ = Some(true);
         if (completion(event.type)) {
-            if (events_.len() >= capacity_) return 1;
-            prepare(event); events_.push(rstd::move(event)); return 0;
+            if (events_.len() >= capacity_)
+                return 1;
+            prepare(event);
+            events_.push(rstd::move(event));
+            return 0;
         }
-        if (reset_.is_some()) return 1;
+        if (reset_.is_some())
+            return 1;
         if (!can_reserve(pending)) {
             if (events_.len() < capacity_) {
-                InputEvent reset; reset.type = EventType::InputReset;
-                prepare(reset); reset_ = Some(events_.len()); events_.push(rstd::move(reset));
+                InputEvent reset;
+                reset.type = EventType::InputReset;
+                prepare(reset);
+                reset_ = Some(events_.len());
+                events_.push(rstd::move(reset));
             }
             return 1;
         }
-        prepare(event); events_.push(rstd::move(event)); return 0;
+        prepare(event);
+        events_.push(rstd::move(event));
+        return 0;
     }
     auto is_empty() const -> bool { return events_.is_empty(); }
     auto take() -> Vec<InputEvent> {
-        if (reset_.is_some()) events_[*reset_].window_focused = focused_;
+        if (reset_.is_some())
+            events_[*reset_].window_focused = focused_;
         reset_ = None();
         return rstd::exchange(events_, Vec<InputEvent>{});
     }
-    void clear() { events_.clear(); reset_ = None(); focused_ = None(); }
+    void clear() {
+        events_.clear();
+        reset_ = None();
+        focused_ = None();
+    }
 };
 } // namespace vui::host::detail

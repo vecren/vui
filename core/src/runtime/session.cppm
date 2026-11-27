@@ -59,8 +59,7 @@ struct InputSample {
     InputWork work;
 };
 struct InputBatchTiming {
-    Serial document{}, sequence{}, successful_sequence{}, scene_session{}, ui_revision{},
-        render_revision{};
+    Serial document{}, sequence{}, successful_sequence{}, scene_session{}, ui_revision{}, render_revision{};
     usize input_count{}, untraced{}, omitted{};
     Option<rstd::time::Instant> applied;
     rstd::time::Instant finished{};
@@ -112,8 +111,7 @@ class UiSession {
     Serial input_sequence_{}, successful_input_sequence_{};
     usize input_cursor_{};
     auto begin_input_timings(slice<InputEvent> events) -> Option<InputTimings::Data>;
-    void finish_input_timings(Option<InputTimings::Data> data, Option<SessionStage> error,
-                              bool has_events);
+    void finish_input_timings(Option<InputTimings::Data> data, Option<SessionStage> error, bool has_events);
     Option<FrameWaker> frame_waker_;
     struct ContentObservation {
         ContentSource source;
@@ -126,10 +124,13 @@ class UiSession {
     template <class Snapshot>
     auto settle_focus(const Snapshot &snapshot, unsigned iteration) -> Result<bool, SessionError> {
         if (input_.focus_search_pending()) {
-            if (iteration >= 12) return Ok(false);
+            if (iteration >= 12)
+                return Ok(false);
             auto searched = input_.continue_focus_search();
-            if (searched.is_err()) return Err(SessionError{SessionStage::Input, {}, Some(searched.unwrap_err())});
-            if (searched.unwrap()) return Ok(true);
+            if (searched.is_err())
+                return Err(SessionError{SessionStage::Input, {}, Some(searched.unwrap_err())});
+            if (searched.unwrap())
+                return Ok(true);
         }
         if (revealed_focus_ != input_.focus_revision()) {
             if (auto target = input_.focused(); target.is_some()) {
@@ -138,12 +139,12 @@ class UiSession {
                     return Err(SessionError{SessionStage::Update, Some(revealed.unwrap_err())});
             }
             revealed_focus_ = input_.focus_revision();
-            if (document_.revision() != snapshot.revision()) return Ok(true);
+            if (document_.revision() != snapshot.revision())
+                return Ok(true);
         }
         return Ok(input_.release_focus_search());
     }
-    auto settle_input(Size size, const FrameTiming &timing, UpdateStats &stats)
-        -> Result<empty, SessionError>;
+    auto settle_input(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError>;
     auto settle(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError>;
     auto resume_subcomposition(UiError) -> Result<bool, SessionError>;
 
@@ -160,8 +161,10 @@ class UiSession {
     auto state_bindings() -> UiStateBindings & { return state_bindings_; }
     auto updates() -> UiUpdates & { return updates_; }
     template <class F> auto defer_idle(F callback) -> Result<empty, UiError> {
-        if (closed_ || closing_) return Err(UiError::Cancelled);
-        if (idle_work_.len() >= usize(4096)) return Err(UiError::Limit);
+        if (closed_ || closing_)
+            return Err(UiError::Cancelled);
+        if (idle_work_.len() >= usize(4096))
+            return Err(UiError::Limit);
         idle_work_.push(Box<rstd::dyn<rstd::FnMut<bool()>>>::make(rstd::move(callback)));
         document_.bindings().wake();
         return Ok(empty{});
@@ -170,23 +173,18 @@ class UiSession {
     auto render_scene() const -> const RenderScene & { return endpoint_.scene(); }
     auto set_frame_waker(Option<FrameWaker> waker) -> Result<empty, SessionError>;
     auto content_pending() const -> bool;
-    auto visual_update() const -> const UiUpdate * {
-        return update_.is_some() ? &*update_ : nullptr;
-    }
+    auto visual_update() const -> const UiUpdate * { return update_.is_some() ? &*update_ : nullptr; }
     auto render_id(UiId id) const -> Option<RenderId> { return visual_.render_id(id); }
-    auto poll_mutations() -> Vec<MutationResult> {
-        return rstd::exchange(mutations_, Vec<MutationResult>{});
-    }
+    auto poll_mutations() -> Vec<MutationResult> { return rstd::exchange(mutations_, Vec<MutationResult>{}); }
     auto last_advance_timings() const -> Option<AdvanceTimings> { return last_timings_; }
     auto last_input_timings() const -> Option<InputTimings> {
         return last_inputs_.is_some() ? Some(InputTimings(*last_inputs_)) : None<InputTimings>();
     }
     auto last_successful_input_timings() const -> Option<InputTimings> {
-        return applied_inputs_.is_some() ? Some(InputTimings(*applied_inputs_))
-                                         : None<InputTimings>();
+        return applied_inputs_.is_some() ? Some(InputTimings(*applied_inputs_)) : None<InputTimings>();
     }
-    auto advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface,
-                 DiagnosticsOptions options = {}) -> Result<AdvanceResult, SessionError>;
+    auto advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface, DiagnosticsOptions options = {})
+        -> Result<AdvanceResult, SessionError>;
 
   private:
     auto advance_impl(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface)

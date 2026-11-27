@@ -1,6 +1,6 @@
 module;
 #include <cmath>
-#include <cstring>
+#include <rstd/macro.hpp>
 module vui.render;
 import :atlas;
 using namespace rstd::prelude;
@@ -26,27 +26,30 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
         return Err(Error{Stage::TextCacheLimit});
     GlyphBitmap bitmap;
     if (outline > 0) {
-        auto original = resolve(font, glyph, scale, max_extent);
-        if (original.is_err()) return Err(original.unwrap_err());
-        auto base = original.unwrap();
-        if (entries.len() >= usize(limits.max_entries)) return Err(Error{Stage::TextCacheLimit});
+        auto base = rstd_try(resolve(font, glyph, scale, max_extent));
+        if (entries.len() >= usize(limits.max_entries))
+            return Err(Error{Stage::TextCacheLimit});
         if (base.width && base.height) {
-            if (!finite(outline) || outline > 64) return Err(Error{Stage::TextCacheLimit});
+            if (!finite(outline) || outline > 64)
+                return Err(Error{Stage::TextCacheLimit});
             auto radius = Index(std::ceil(outline));
-            if (max_extent < 2 * radius + 3 ||
-                base.width > max_extent - 2 * radius - 2 ||
+            if (max_extent < 2 * radius + 3 || base.width > max_extent - 2 * radius - 2 ||
                 base.height > max_extent - 2 * radius - 2)
                 return Err(Error{Stage::TextCacheLimit});
             bitmap.width = base.width + radius * 2;
             bitmap.height = base.height + radius * 2;
             bitmap.origin = {base.bearing.x - radius, base.bearing.y - radius};
             bitmap.coverage.resize(usize(bitmap.width) * usize(bitmap.height), 0);
-            struct Neighbor { int x, y; Scalar weight; };
+            struct Neighbor {
+                int x, y;
+                Scalar weight;
+            };
             Vec<Neighbor> neighbors;
             for (int y = -int(radius); y <= int(radius); ++y)
                 for (int x = -int(radius); x <= int(radius); ++x) {
                     auto weight = outline + 1 - std::hypot(Scalar(x), Scalar(y));
-                    if (weight > 0) neighbors.push({x, y, weight > 1 ? 1 : weight});
+                    if (weight > 0)
+                        neighbors.push({x, y, weight > 1 ? 1 : weight});
                 }
             const auto &page = pages[usize(base.page)];
             const auto *source = page.pixels.data();
@@ -54,20 +57,20 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
             for (Index y{}; y < base.height; ++y)
                 for (Index x{}; x < base.width; ++x) {
                     auto coverage = source[(base.y + y) * page.width + base.x + x];
-                    if (!coverage) continue;
+                    if (!coverage)
+                        continue;
                     for (const auto &n : neighbors) {
                         auto offset = (y + radius + n.y) * bitmap.width + x + radius + n.x;
                         auto value = static_cast<unsigned char>(std::round(coverage * n.weight));
-                        if (value > target[offset]) target[offset] = value;
+                        if (value > target[offset])
+                            target[offset] = value;
                     }
                 }
         }
     } else {
         ++stats.rasterizations;
-        auto raster = font.rasterize(glyph, scale);
-        if (raster.is_err())
-            return Err(Error{Stage::TextRaster, VK_SUCCESS, Some(raster.unwrap_err())});
-        bitmap = rstd::move(raster).unwrap();
+        bitmap =
+            rstd_try(font.rasterize(glyph, scale), Err(Error{Stage::TextRaster, VK_SUCCESS, Some(rstd::move(_e))}));
     }
     GlyphEntry entry{font.id(), glyph, scale, outline};
     entry.width = bitmap.width;
@@ -94,14 +97,11 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
                 break;
         }
         if (page_index == pages.len().to_primitive()) {
-            auto width =
-                bitmap.width + 2 > limits.page_extent ? bitmap.width + 2 : limits.page_extent;
-            auto height =
-                bitmap.height + 2 > limits.page_extent ? bitmap.height + 2 : limits.page_extent;
+            auto width = bitmap.width + 2 > limits.page_extent ? bitmap.width + 2 : limits.page_extent;
+            auto height = bitmap.height + 2 > limits.page_extent ? bitmap.height + 2 : limits.page_extent;
             auto bytes = Serial(width) * height;
-            if (pages.len() >= usize(limits.max_pages) || width > max_extent ||
-                height > max_extent || bytes > limits.max_bytes ||
-                stats.cpu_bytes > limits.max_bytes - bytes)
+            if (pages.len() >= usize(limits.max_pages) || width > max_extent || height > max_extent ||
+                bytes > limits.max_bytes || stats.cpu_bytes > limits.max_bytes - bytes)
                 return Err(Error{Stage::TextCacheLimit});
             AtlasPage page;
             page.width = width;
@@ -122,9 +122,8 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
         }
         page.resident = false;
         for (Index i{}; i < bitmap.height; ++i)
-            std::memcpy(page.pixels.as_mut_slice().as_raw_ptr() + (y + i) * page.width + x,
-                        bitmap.coverage.as_slice().as_raw_ptr() + i * bitmap.width,
-                        bitmap.width);
+            rstd::mem::memcpy(page.pixels.as_mut_slice().as_raw_ptr() + (y + i) * page.width + x,
+                              bitmap.coverage.as_slice().as_raw_ptr() + i * bitmap.width, usize(bitmap.width));
         page.x = x + bitmap.width + 2;
         page.y = y;
         page.row_height = bitmap.height > row ? bitmap.height : row;

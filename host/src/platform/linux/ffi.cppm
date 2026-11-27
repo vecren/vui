@@ -77,6 +77,13 @@ inline constexpr auto event_flags = EFD_CLOEXEC | EFD_NONBLOCK;
 inline auto map_failed(void *p) { return p == MAP_FAILED; }
 inline auto error_number() { return errno; }
 inline auto make_pipe(int *fds) { return pipe2(fds, O_CLOEXEC); }
-inline auto nonblocking(int fd) { auto flags = fcntl(fd, F_GETFL); return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0; }
-inline auto block_sigpipe() { sigset_t signals; return sigemptyset(&signals) == 0 && sigaddset(&signals, SIGPIPE) == 0 && pthread_sigmask(SIG_BLOCK, &signals, nullptr) == 0; }
+inline auto nonblocking(int fd) {
+    auto flags = fcntl(fd, F_GETFL);
+    return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0;
+}
+inline auto block_sigpipe() {
+    sigset_t signals;
+    return sigemptyset(&signals) == 0 && sigaddset(&signals, SIGPIPE) == 0 &&
+           pthread_sigmask(SIG_BLOCK, &signals, nullptr) == 0;
+}
 }

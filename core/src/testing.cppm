@@ -48,7 +48,8 @@ class UiTest {
             return Err(TestError{TestStage::Clock});
         for (Index frame{}; frame < max_frames; ++frame) {
             auto result = pump({}, frame ? step_ns : Serial{});
-            if (result.is_err()) return Err(result.unwrap_err());
+            if (result.is_err())
+                return Err(result.unwrap_err());
             if (!result->animations_active && !result->state_pending)
                 return Ok(result.unwrap());
         }
@@ -63,10 +64,12 @@ class UiTest {
         for (const auto &node : tree.nodes()) {
             if (node.properties.label.as_str() != label || (role && node.properties.role != *role))
                 continue;
-            if (found) return Err(TestError{TestStage::Ambiguous});
+            if (found)
+                return Err(TestError{TestStage::Ambiguous});
             found = Some(SemanticsId(node.id));
         }
-        if (!found) return Err(TestError{TestStage::NotFound});
+        if (!found)
+            return Err(TestError{TestStage::NotFound});
         return Ok(*found);
     }
 
@@ -80,11 +83,10 @@ class UiTest {
         return pump();
     }
 
-    auto pointer(EventType type, Point position, Serial elapsed_ns = 0, Index index = 1,
-                 DeviceId device = 1, PointerKind kind = PointerKind::Touch)
-        -> Result<AdvanceResult, TestError> {
-        if (type != EventType::PointerDown && type != EventType::PointerMove &&
-            type != EventType::PointerUp && type != EventType::PointerCancel)
+    auto pointer(EventType type, Point position, Serial elapsed_ns = 0, Index index = 1, DeviceId device = 1,
+                 PointerKind kind = PointerKind::Touch) -> Result<AdvanceResult, TestError> {
+        if (type != EventType::PointerDown && type != EventType::PointerMove && type != EventType::PointerUp &&
+            type != EventType::PointerCancel)
             return Err(TestError{TestStage::Pointer});
         if (elapsed_ns > ~Serial{} - now_)
             return Err(TestError{TestStage::Clock});
@@ -101,14 +103,14 @@ class UiTest {
         return pump(slice<InputEvent>::from_raw_parts(&event, usize(1)), elapsed_ns);
     }
 
-    auto press(SemanticsId target, Index index = 1, DeviceId device = 1)
-        -> Result<AdvanceResult, TestError> {
+    auto press(SemanticsId target, Index index = 1, DeviceId device = 1) -> Result<AdvanceResult, TestError> {
         auto tree = snapshot();
         const auto *node = tree.get(target);
-        if (!node) return Err(TestError{TestStage::NotFound});
+        if (!node)
+            return Err(TestError{TestStage::NotFound});
         const auto bounds = node->bounds;
-        return pointer(EventType::PointerDown, {bounds.x + bounds.width / 2, bounds.y + bounds.height / 2},
-                       0, index, device);
+        return pointer(EventType::PointerDown, {bounds.x + bounds.width / 2, bounds.y + bounds.height / 2}, 0, index,
+                       device);
     }
 };
 
@@ -137,8 +139,8 @@ class DifferentialFixture {
   public:
     // The fixture exposes session() and owns all state needed by that session.
     template <class T> static auto own(Box<T> fixture) -> DifferentialFixture {
-        return DifferentialFixture(Box<Access>::make(
-            [fixture = rstd::move(fixture)]() mutable -> UiSession & { return fixture->session(); }));
+        return DifferentialFixture(
+            Box<Access>::make([fixture = rstd::move(fixture)]() mutable -> UiSession & { return fixture->session(); }));
     }
 };
 
@@ -161,8 +163,7 @@ class DifferentialTester {
     DifferentialTester(Box<Factory> factory, SurfaceInfo surface, Box<Instance> live)
         : factory_(rstd::move(factory)), initial_surface_(surface), live_(rstd::move(live)) {}
     static auto create_impl(Box<Factory>, SurfaceInfo) -> Result<DifferentialTester, DifferentialError>;
-    static auto start(Box<Factory> &, SurfaceInfo, DifferentialSide)
-        -> Result<Box<Instance>, DifferentialError>;
+    static auto start(Box<Factory> &, SurfaceInfo, DifferentialSide) -> Result<Box<Instance>, DifferentialError>;
     auto apply(Box<ReplayOperation>) -> Result<empty, DifferentialError>;
 
   public:
@@ -177,8 +178,8 @@ class DifferentialTester {
     // Payloads must use replayable values, as session-issued tokens differ across fixtures.
     auto pump(slice<InputEvent> events = {}, Serial elapsed_ns = 0) -> Result<empty, DifferentialError>;
     auto advance(Serial elapsed_ns) -> Result<empty, DifferentialError> { return pump({}, elapsed_ns); }
-    auto pointer(EventType type, Point position, Serial elapsed_ns = 0, Index index = 1,
-                 DeviceId device = 1, PointerKind kind = PointerKind::Touch) -> Result<empty, DifferentialError>;
+    auto pointer(EventType type, Point position, Serial elapsed_ns = 0, Index index = 1, DeviceId device = 1,
+                 PointerKind kind = PointerKind::Touch) -> Result<empty, DifferentialError>;
     auto perform(ref<str> label, SemanticsAction action, Option<SemanticsRole> role = {},
                  Option<SemanticsPosition> position = {}) -> Result<empty, DifferentialError>;
     auto resize(SurfaceInfo surface) -> Result<empty, DifferentialError>;

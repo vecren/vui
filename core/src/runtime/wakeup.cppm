@@ -19,8 +19,7 @@ class FrameWaker {
         explicit State(Box<Signal> value) : signal(rstd::move(value)) {}
     };
     rstd::sync::Arc<State> state_;
-    explicit FrameWaker(Box<Signal> signal)
-        : state_(rstd::sync::Arc<State>::make(rstd::move(signal))) {}
+    explicit FrameWaker(Box<Signal> signal) : state_(rstd::sync::Arc<State>::make(rstd::move(signal))) {}
 
   public:
     FrameWaker(const FrameWaker &other) : state_(other.state_.clone()) {}
@@ -34,12 +33,9 @@ class FrameWaker {
     // Callbacks only enqueue work. Cross-thread use requires a thread-safe callback and captures.
     template <class F> static auto make(F callback) -> FrameWaker {
         auto value = Box<Callback<F>>::make(rstd::move(callback));
-        return FrameWaker(
-            Box<Signal>::from_raw(rstd::move(value).into_raw().template cast<Signal>()));
+        return FrameWaker(Box<Signal>::from_raw(rstd::move(value).into_raw().template cast<Signal>()));
     }
     auto valid() const -> bool { return bool(state_); }
-    auto request() const -> FrameWakeResult {
-        return state_ ? state_->signal->request() : FrameWakeResult::Closed;
-    }
+    auto request() const -> FrameWakeResult { return state_ ? state_->signal->request() : FrameWakeResult::Closed; }
 };
 } // namespace vui

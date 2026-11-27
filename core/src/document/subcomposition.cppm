@@ -22,7 +22,7 @@ struct DocumentSubcomposition {
     Serial mount{};
     bool dispatched{};
     DocumentSubcomposition(UiId node, BindingGuard binding,
-        Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> receiver)
+                           Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> receiver)
         : target(node), guard(rstd::move(binding)), callback(rstd::move(receiver)) {}
 };
 }
@@ -34,6 +34,7 @@ class SubcompositionLease {
     friend class UiDocument;
     SubcompositionLease(rstd::rc::Rc<DocumentSubcomposition> state, Binding binding)
         : state_(rstd::move(state)), binding_(rstd::move(binding)) {}
+
   public:
     SubcompositionLease(const SubcompositionLease &) = delete;
     SubcompositionLease(SubcompositionLease &&) = default;

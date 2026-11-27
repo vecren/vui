@@ -29,11 +29,10 @@ class RenderEndpoint {
     Option<ApplyTimings> last_timings_;
 
   public:
-    explicit RenderEndpoint(Serial session, Index node_limit = 1'000'000)
-        : scene_(session, node_limit) {}
+    explicit RenderEndpoint(Serial session, Index node_limit = 1'000'000) : scene_(session, node_limit) {}
     auto scene() const -> const RenderScene & { return scene_; }
-    auto try_enqueue(Option<RenderTransaction> &transaction,
-                     TransactionKind kind = TransactionKind::Update) -> EnqueueResult {
+    auto try_enqueue(Option<RenderTransaction> &transaction, TransactionKind kind = TransactionKind::Update)
+        -> EnqueueResult {
         if (closed_)
             return EnqueueResult::Closed;
         if (pending_.is_some() || !events_.is_empty())
@@ -53,8 +52,7 @@ class RenderEndpoint {
         auto transaction = pending_.take().unwrap();
         ApplyTimings sample{transaction.header(), kind_, {}, {}};
         CpuTimer timer(options.timings ? &sample.apply : nullptr);
-        auto result = kind_ == TransactionKind::Snapshot ? scene_.reset(transaction)
-                                                         : scene_.apply(transaction);
+        auto result = kind_ == TransactionKind::Snapshot ? scene_.reset(transaction) : scene_.apply(transaction);
         timer.pause();
         if (result.is_err())
             sample.error = Some(result.unwrap_err());

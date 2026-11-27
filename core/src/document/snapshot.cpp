@@ -15,34 +15,32 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
             placement.tx -= (*parent->viewport)->metrics.offset.x;
             placement.ty -= (*parent->viewport)->metrics.offset.y;
         }
-        if (!parent->modifiers.is_empty()) placement = parent->modifier_content_transform * placement;
+        if (!parent->modifiers.is_empty())
+            placement = parent->modifier_content_transform * placement;
     }
     auto clip = node.style.clip;
     Transform clip_transform;
     if (node.viewport.is_some()) {
         auto size = (*node.viewport)->metrics.viewport;
         auto padding = node.modifiers.is_empty() ? node.style.layout.padding : Scalar(0);
-        clip = {true,
-                {padding, padding, size.width, size.height},
-                0};
-        if (!node.modifiers.is_empty()) clip_transform = node.modifier_content_transform;
+        clip = {true, {padding, padding, size.width, size.height}, 0};
+        if (!node.modifiers.is_empty())
+            clip_transform = node.modifier_content_transform;
     }
     Rect layout_bounds{0, 0, node.measured.width, node.measured.height};
     auto content_bounds = layout_bounds;
     if (auto extent = node.content.bounds(); extent.is_some()) {
-        auto left = rstd::cmp::min(Scalar(0), extent->x),
-             top = rstd::cmp::min(Scalar(0), extent->y);
-        content_bounds = {
-            left, top, rstd::cmp::max(layout_bounds.width, extent->x + extent->width) - left,
-            rstd::cmp::max(layout_bounds.height, extent->y + extent->height) - top};
+        auto left = rstd::cmp::min(Scalar(0), extent->x), top = rstd::cmp::min(Scalar(0), extent->y);
+        content_bounds = {left, top, rstd::cmp::max(layout_bounds.width, extent->x + extent->width) - left,
+                          rstd::cmp::max(layout_bounds.height, extent->y + extent->height) - top};
     }
     auto style = effective_style(node);
-    auto transform = node.layout_mapping == Transform{}
-                         ? placement * style.transform
-                         : placement * node.layout_mapping * style.transform;
-    RenderProperties properties{transform,     content_bounds, clip,
-                                style.opacity, style.visible,  node.layout_clip, style.content_tint, style.paint_color,
-                                node.layout_clip_transform, clip_transform};
+    auto transform = node.layout_mapping == Transform{} ? placement * style.transform
+                                                        : placement * node.layout_mapping * style.transform;
+    RenderProperties properties{transform,          content_bounds,    clip,
+                                style.opacity,      style.visible,     node.layout_clip,
+                                style.content_tint, style.paint_color, node.layout_clip_transform,
+                                clip_transform};
     if (node.frozen_paint) {
         properties = **node.frozen_paint;
         properties.transform = transform * properties.transform;
@@ -51,26 +49,26 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
     }
     if (!properties.valid())
         return Err(UiError::InvalidValue);
-    UiVisual visual{
-        id,
-        properties,
-        node.content,
-        {},
-        node.style.hit_test_visible,
-        node.style.enabled,
-        node.style.focusable,
-        node.parent,
-        node.mount_generation,
-        node.viewport.is_some() ? Some(ViewportMetrics((*node.viewport)->metrics))
-                                : None<ViewportMetrics>(),
-        layout_bounds,
-        {node.position.x, node.position.y, node.measured.width, node.measured.height},
-        node.arranged_slot,
-        node.style.hit_self,
-        node.layout_has_text_input_area ? node.layout_text_input_area : node.style.text_input_area};
+    UiVisual visual{id,
+                    properties,
+                    node.content,
+                    {},
+                    node.style.hit_test_visible,
+                    node.style.enabled,
+                    node.style.focusable,
+                    node.parent,
+                    node.mount_generation,
+                    node.viewport.is_some() ? Some(ViewportMetrics((*node.viewport)->metrics))
+                                            : None<ViewportMetrics>(),
+                    layout_bounds,
+                    {node.position.x, node.position.y, node.measured.width, node.measured.height},
+                    node.arranged_slot,
+                    node.style.hit_self,
+                    node.layout_has_text_input_area ? node.layout_text_input_area : node.style.text_input_area};
     if (include_geometry) {
         auto geometry = content_geometry(id);
-        if (geometry.is_err()) return Err(geometry.unwrap_err());
+        if (geometry.is_err())
+            return Err(geometry.unwrap_err());
         visual.content_geometry = geometry.unwrap();
     }
     for (auto child : node.children)
@@ -78,8 +76,7 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
     return Ok(rstd::move(visual));
 }
 
-auto UiDocument::collect(UiId id, UiUpdate::Data &output, Index depth, bool recording)
-    -> Option<UiError> {
+auto UiDocument::collect(UiId id, UiUpdate::Data &output, Index depth, bool recording) -> Option<UiError> {
     ++stats_.collected_nodes;
     if (depth >= depth_limit_)
         return Some(UiError::Limit);
@@ -106,7 +103,8 @@ auto UiDocument::collect(UiId id, UiUpdate::Data &output, Index depth, bool reco
 }
 
 auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::Data, UiError> {
-    if (routing_ || animation_dispatching_ || subcomposition_dispatching_ || (layout_active_ || painting_ || evaluating_ || editing_))
+    if (routing_ || animation_dispatching_ || subcomposition_dispatching_ ||
+        (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);
     if (!viewport.valid())
         return Err(UiError::InvalidValue);
@@ -158,8 +156,8 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
                 }
             }
             if (layout_dirty_) {
-                layout_failure(layout_requester_.is_some() ? *layout_requester_ : *root_,
-                               LayoutIssue::Limit, UiError::Limit);
+                layout_failure(layout_requester_.is_some() ? *layout_requester_ : *root_, LayoutIssue::Limit,
+                               UiError::Limit);
                 return Err(UiError::Limit);
             }
             if (layout_revision_ == ~Serial{})
@@ -181,12 +179,12 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
     }
     output.layout_revision = layout_revision_;
     output.stats = stats_;
-    if (auto error = publish_phase_reads(phase_transaction); error.is_some()) return Err(*error);
+    if (auto error = publish_phase_reads(phase_transaction); error.is_some())
+        return Err(*error);
     return Ok(rstd::move(output));
 }
 
-auto UiDocument::input_snapshot(Size viewport, DiagnosticsOptions options)
-    -> Result<InputSnapshot, UiError> {
+auto UiDocument::input_snapshot(Size viewport, DiagnosticsOptions options) -> Result<InputSnapshot, UiError> {
     if (updating_ || !can_route())
         return Err(UiError::Routing);
     apply_phase_invalidations();
@@ -216,8 +214,7 @@ auto UiDocument::input_snapshot(Size viewport, DiagnosticsOptions options)
     return Ok(InputSnapshot(UiUpdate(*input_base_), rstd::move(changes), revision_));
 }
 
-auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recording)
-    -> Result<UiUpdate, UiError> {
+auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recording) -> Result<UiUpdate, UiError> {
     if (updating_)
         return Err(UiError::Routing);
     updating_ = true;
@@ -250,41 +247,52 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
 }
 auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<PaintedSubtree, UiError> {
     auto node = resolve(id);
-    if (!node || !mounted(id)) return Err(UiError::InvalidId);
-    if (!node->arranged_slot) return Err(UiError::LayoutPending);
-    if (!node_limit) return Err(UiError::Limit);
+    if (!node || !mounted(id))
+        return Err(UiError::InvalidId);
+    if (!node->arranged_slot)
+        return Err(UiError::LayoutPending);
+    if (!node_limit)
+        return Err(UiError::Limit);
     PaintedSubtree snapshot;
     auto visit = [&](auto &self, UiId target, Option<Index> parent) -> Result<empty, UiError> {
-        if (snapshot.entries_.len() >= usize(node_limit)) return Err(UiError::Limit);
+        if (snapshot.entries_.len() >= usize(node_limit))
+            return Err(UiError::Limit);
         auto visual = make_visual(target, false);
-        if (visual.is_err()) return Err(visual.unwrap_err());
+        if (visual.is_err())
+            return Err(visual.unwrap_err());
         auto entry = visual.unwrap();
-        if (entry.content.has_frame_queries()) return Err(UiError::InvalidValue);
+        if (entry.content.has_frame_queries())
+            return Err(UiError::InvalidValue);
         auto index = Index(snapshot.entries_.len().to_primitive());
         snapshot.entries_.push({entry.properties, rstd::move(entry.content), parent});
         for (auto child : entry.children) {
             auto copied = self(self, child, Some(Index(index)));
-            if (copied.is_err()) return copied;
+            if (copied.is_err())
+                return copied;
         }
         return Ok(empty{});
     };
     auto captured = visit(visit, id, None<Index>());
-    if (captured.is_err()) return Err(captured.unwrap_err());
+    if (captured.is_err())
+        return Err(captured.unwrap_err());
     return Ok(rstd::move(snapshot));
 }
 
 auto UiDocument::append_painted_subtree(UiId parent, PaintedSubtree snapshot) -> Result<UiId, UiError> {
-    if (snapshot.entries_.is_empty()) return Err(UiError::InvalidValue);
+    if (snapshot.entries_.is_empty())
+        return Err(UiError::InvalidValue);
     Vec<UiId> nodes;
     auto fail = [&](UiError error) -> Result<UiId, UiError> {
-        if (!nodes.is_empty()) (void)destroy(nodes[usize()]);
+        if (!nodes.is_empty())
+            (void)destroy(nodes[usize()]);
         return Err(error);
     };
     for (usize i{}; i < snapshot.entries_.len(); ++i) {
         auto &entry = snapshot.entries_[i];
         NodeStyle style{.hit_test_visible = false, .enabled = false, .hit_self = false};
         auto made = create<Stack>(style);
-        if (made.is_err()) return fail(made.unwrap_err());
+        if (made.is_err())
+            return fail(made.unwrap_err());
         auto id = made.unwrap();
         auto *node = resolve(id);
         node->content = rstd::move(entry.content);
@@ -300,7 +308,8 @@ auto UiDocument::append_painted_subtree(UiId parent, PaintedSubtree snapshot) ->
     }
     auto root = nodes[usize()];
     auto attached = attach(parent, root);
-    if (attached.is_err()) return fail(attached.unwrap_err());
+    if (attached.is_err())
+        return fail(attached.unwrap_err());
     return Ok(root);
 }
 } // namespace vui

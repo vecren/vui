@@ -5,18 +5,23 @@ using namespace rstd::prelude;
 namespace vui {
 auto DocumentPhaseTransaction::protect(state::GraphView graph) -> Option<state::StateError> {
     for (const auto &entry : protections_)
-        if (entry.graph.id() == graph.id()) return None();
-    if (protections_.len() >= usize(4096)) return Some(state::StateError::Capacity);
+        if (entry.graph.id() == graph.id())
+            return None();
+    if (protections_.len() >= usize(4096))
+        return Some(state::StateError::Capacity);
     auto epoch = graph.epoch();
-    if (epoch.is_err()) return Some(epoch.unwrap_err());
+    if (epoch.is_err())
+        return Some(epoch.unwrap_err());
     auto guard = state::protect_writes(graph);
-    if (guard.is_err()) return Some(guard.unwrap_err());
+    if (guard.is_err())
+        return Some(guard.unwrap_err());
     protections_.push({graph, guard.unwrap(), epoch.unwrap()});
     return None();
 }
 
 void DocumentPhaseTransaction::report(UiId node, UiPhase phase, state::StateError error) {
-    if (diagnostics_.len() < usize(256)) diagnostics_.push({node, phase, error});
+    if (diagnostics_.len() < usize(256))
+        diagnostics_.push({node, phase, error});
 }
 
 void DocumentPhaseTransaction::stage(rstd::rc::Rc<DocumentPhaseObservation> observation, bool completed) {
@@ -31,8 +36,10 @@ void DocumentPhaseTransaction::stage(rstd::rc::Rc<DocumentPhaseObservation> obse
 auto DocumentPhaseTransaction::ready() const -> Option<state::StateError> {
     for (const auto &entry : protections_) {
         auto epoch = entry.graph.epoch();
-        if (epoch.is_err()) return Some(epoch.unwrap_err());
-        if (epoch.unwrap() != entry.epoch) return Some(state::StateError::Reentrant);
+        if (epoch.is_err())
+            return Some(epoch.unwrap_err());
+        if (epoch.unwrap() != entry.epoch)
+            return Some(state::StateError::Reentrant);
     }
     return None();
 }
@@ -44,11 +51,13 @@ DocumentPhaseReadScope::~DocumentPhaseReadScope() {
 
 auto DocumentPhaseReadScope::observed(const state::GraphView &graph, const state::NodeId &value)
     -> Option<state::StateError> {
-    if (error_.is_some()) return error_;
+    if (error_.is_some())
+        return error_;
     for (const auto &entry : observation_->dependencies)
-        if (entry.value == value) return None();
-    auto error = observation_->dependencies.len() >= usize(4096)
-                     ? Some(state::StateError::Capacity) : transaction_.protect(graph);
+        if (entry.value == value)
+            return None();
+    auto error = observation_->dependencies.len() >= usize(4096) ? Some(state::StateError::Capacity)
+                                                                 : transaction_.protect(graph);
     if (error.is_some()) {
         error_ = error;
         transaction_.report(observation_->target, observation_->phase, *error);
@@ -59,7 +68,8 @@ auto DocumentPhaseReadScope::observed(const state::GraphView &graph, const state
 }
 
 auto DocumentPhaseReadScope::finish(bool executed) -> Option<UiError> {
-    if (finished_) return error_.is_some() ? Some(UiError::InvalidValue) : None<UiError>();
+    if (finished_)
+        return error_.is_some() ? Some(UiError::InvalidValue) : None<UiError>();
     finished_ = true;
     if (executed && (previous_ || !observation_->dependencies.is_empty()))
         transaction_.stage(observation_.clone(), error_.is_none());
@@ -74,8 +84,9 @@ auto UiDocument::observe_phase(UiId id, UiPhase phase) -> DocumentPhaseReadScope
 
 void UiDocument::schedule_phase(rstd::rc::Rc<DocumentPhaseObservation> observation) {
     auto node = resolve(observation->target);
-    if (!observation->active || observation->pending || !node ||
-        node->mount_generation != observation->mount || !mounted(observation->target)) return;
+    if (!observation->active || observation->pending || !node || node->mount_generation != observation->mount ||
+        !mounted(observation->target))
+        return;
     observation.get()->pending = true;
     phase_invalidations_.push(observation.downgrade());
     changed(false, Some(UiId(observation->target)));
@@ -86,14 +97,21 @@ void UiDocument::apply_phase_invalidations() {
     auto pending = rstd::exchange(phase_invalidations_, Vec<rstd::rc::Weak<DocumentPhaseObservation>>{});
     for (const auto &weak : pending) {
         auto observation = weak.upgrade();
-        if (observation.is_none()) continue;
+        if (observation.is_none())
+            continue;
         auto &value = *observation->get();
         value.pending = false;
         auto node = resolve(value.target);
-        if (!value.active || !node || node->mount_generation != value.mount || !mounted(value.target)) continue;
-        if (value.phase == UiPhase::Measure) { dirty_measure(value.target); layout_dirty_ = true; }
-        else if (value.phase == UiPhase::Placement) { dirty_arrange(value.target); layout_dirty_ = true; }
-        else node->paint_dirty = true;
+        if (!value.active || !node || node->mount_generation != value.mount || !mounted(value.target))
+            continue;
+        if (value.phase == UiPhase::Measure) {
+            dirty_measure(value.target);
+            layout_dirty_ = true;
+        } else if (value.phase == UiPhase::Placement) {
+            dirty_arrange(value.target);
+            layout_dirty_ = true;
+        } else
+            node->paint_dirty = true;
     }
 }
 
@@ -104,16 +122,20 @@ auto UiDocument::publish_phase_reads(DocumentPhaseTransaction &transaction) -> O
         return Some(UiError::InvalidValue);
     }
     for (auto &entry : transaction.candidates) {
-        if (!entry.completed) return Some(UiError::InvalidValue);
+        if (!entry.completed)
+            return Some(UiError::InvalidValue);
         auto observation = entry.observation.clone();
         auto node = resolve(observation->target);
-        if (!node || node->mount_generation != observation->mount) return Some(UiError::InvalidId);
+        if (!node || node->mount_generation != observation->mount)
+            return Some(UiError::InvalidId);
         auto &previous = node->phase_observations[static_cast<unsigned>(observation->phase)];
         bool same = previous && previous->dependencies.len() == observation->dependencies.len();
         for (const auto &dependency : observation->dependencies) {
-            if (!same) break;
+            if (!same)
+                break;
             bool found{};
-            for (const auto &old : previous->dependencies) found |= old.value == dependency.value;
+            for (const auto &old : previous->dependencies)
+                found |= old.value == dependency.value;
             same = found;
         }
         if (same) {
@@ -122,10 +144,11 @@ auto UiDocument::publish_phase_reads(DocumentPhaseTransaction &transaction) -> O
             continue;
         }
         for (const auto &dependency : observation->dependencies) {
-            auto subscription = dependency.graph.watch(dependency.value,
-                [this, guard = lifetime(), weak = observation.downgrade()](state::Invalidation) {
+            auto subscription = dependency.graph.watch(
+                dependency.value, [this, guard = lifetime(), weak = observation.downgrade()](state::Invalidation) {
                     auto value = weak.upgrade();
-                    if (guard.alive() && value.is_some()) schedule_phase(rstd::move(*value));
+                    if (guard.alive() && value.is_some())
+                        schedule_phase(rstd::move(*value));
                 });
             if (subscription.is_err()) {
                 transaction.report(observation->target, observation->phase, subscription.unwrap_err());
@@ -135,10 +158,12 @@ auto UiDocument::publish_phase_reads(DocumentPhaseTransaction &transaction) -> O
         }
     }
     for (auto &entry : transaction.candidates) {
-        if (entry.reused) continue;
+        if (entry.reused)
+            continue;
         auto observation = entry.observation.clone();
         auto &slot = resolve(observation->target)->phase_observations[static_cast<unsigned>(observation->phase)];
-        if (slot) slot.get()->close();
+        if (slot)
+            slot.get()->close();
         slot = observation->dependencies.is_empty() ? rstd::rc::Rc<DocumentPhaseObservation>{} : observation;
         observation.get()->active = true;
     }
@@ -147,19 +172,28 @@ auto UiDocument::publish_phase_reads(DocumentPhaseTransaction &transaction) -> O
 }
 
 void UiDocument::discard_phase_reads(DocumentPhaseTransaction &transaction) {
-    if (transaction.published) return;
+    if (transaction.published)
+        return;
     for (const auto &entry : transaction.candidates) {
         auto node = resolve(entry.observation->target);
-        if (!node) continue;
-        if (entry.observation->phase == UiPhase::Measure) { dirty_measure(entry.observation->target); layout_dirty_ = true; }
-        else if (entry.observation->phase == UiPhase::Placement) { dirty_arrange(entry.observation->target); layout_dirty_ = true; }
-        else node->paint_dirty = true;
+        if (!node)
+            continue;
+        if (entry.observation->phase == UiPhase::Measure) {
+            dirty_measure(entry.observation->target);
+            layout_dirty_ = true;
+        } else if (entry.observation->phase == UiPhase::Placement) {
+            dirty_arrange(entry.observation->target);
+            layout_dirty_ = true;
+        } else
+            node->paint_dirty = true;
     }
 }
 
 auto UiDocument::invalidate_placement(UiId id) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
-    if (!resolve(id)) return Err(UiError::InvalidId);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
+    if (!resolve(id))
+        return Err(UiError::InvalidId);
     dirty_arrange(id);
     layout_dirty_ = true;
     changed(false, Some(id));
@@ -171,7 +205,8 @@ void UiDocument::clear_phase_observations() {
     for (auto &slot : slots_)
         if (slot.node.is_some())
             for (auto &observation : slot.node->phase_observations) {
-                if (observation) observation.get()->close();
+                if (observation)
+                    observation.get()->close();
                 observation = {};
             }
     phase_invalidations_.clear();

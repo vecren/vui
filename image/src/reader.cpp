@@ -1,6 +1,7 @@
 module;
 #include <cstddef>
 #include <cstdlib>
+#include <rstd/macro.hpp>
 
 namespace {
 struct Budget {
@@ -74,8 +75,7 @@ auto tag(slice<unsigned char> bytes, usize offset, const char *value, unsigned c
             return false;
     return true;
 }
-auto metadata(slice<unsigned char> bytes, ImageReadOptions options)
-    -> Result<bool, ImageReadError> {
+auto metadata(slice<unsigned char> bytes, ImageReadOptions options) -> Result<bool, ImageReadError> {
     bool srgb{}, other_color{};
     if (tag(bytes, usize(), "\x89PNG\r\n\x1a\n", 8)) {
         usize cursor(8);
@@ -109,8 +109,7 @@ auto metadata(slice<unsigned char> bytes, ImageReadOptions options)
         if (other_color && !srgb)
             return Err(ImageReadError{ImageReadStage::Unsupported});
     } else if (bytes.len() >= usize(2) && bytes[usize()] == 255 && bytes[usize(1)] == 216) {
-        if (bytes.len() < usize(4) || bytes[bytes.len() - usize(2)] != 255 ||
-            bytes[bytes.len() - usize(1)] != 217)
+        if (bytes.len() < usize(4) || bytes[bytes.len() - usize(2)] != 255 || bytes[bytes.len() - usize(1)] != 217)
             return Err(ImageReadError{ImageReadStage::InvalidInput});
         usize cursor(2);
         while (cursor < bytes.len()) {
@@ -145,63 +144,49 @@ auto ImageReader::read(slice<unsigned char> bytes) const -> Result<ImageData, Im
     const auto &options = options_;
     if (!finite(options.density) || options.density <= 0 || bytes.is_empty())
         return Err(ImageReadError{ImageReadStage::InvalidInput});
-    if (bytes.len().to_primitive() > options.max_encoded_bytes ||
-        bytes.len().to_primitive() > 0x7fffffff || !options.max_working_bytes)
+    if (bytes.len().to_primitive() > options.max_encoded_bytes || bytes.len().to_primitive() > 0x7fffffff ||
+        !options.max_working_bytes)
         return Err(ImageReadError{ImageReadStage::Limit});
-    auto color = metadata(bytes, options);
-    if (color.is_err())
-        return Err(rstd::move(color).unwrap_err());
+    (void)rstd_try(metadata(bytes, options));
     struct BudgetGuard {
         Budget previous;
-        explicit BudgetGuard(Serial limit) : previous(decode_budget) {
-            decode_budget = {0, limit, false};
-        }
+        explicit BudgetGuard(Serial limit) : previous(decode_budget) { decode_budget = {0, limit, false}; }
         ~BudgetGuard() { decode_budget = previous; }
     } budget(options.max_working_bytes);
     int width{}, height{}, channels{};
     auto length = static_cast<int>(bytes.len().to_primitive());
     if (!stbi_info_from_memory(bytes.as_ptr(), length, &width, &height, &channels))
-        return Err(ImageReadError{decode_budget.exceeded ? ImageReadStage::Limit
-                                                         : ImageReadStage::Decode});
+        return Err(ImageReadError{decode_budget.exceeded ? ImageReadStage::Limit : ImageReadStage::Decode});
     if (bytes[usize()] == 255 && channels != 1 && channels != 3)
         return Err(ImageReadError{ImageReadStage::Unsupported});
-    auto dimensions = ImageData::validate_dimensions(width, height, options.density);
-    if (dimensions.is_err())
-        return Err(ImageReadError{ImageReadStage::Pixels, {}, Some(dimensions.unwrap_err())});
+    rstd_try(ImageData::validate_dimensions(width, height, options.density),
+             Err(ImageReadError{ImageReadStage::Pixels, {}, Some(rstd::move(_e))}));
     Serial output_size = Serial(width) * height * 4;
     if (output_size > options.max_decoded_bytes)
         return Err(ImageReadError{ImageReadStage::Limit});
     auto pixels = stbi_load_from_memory(bytes.as_ptr(), length, &width, &height, &channels, 4);
     if (!pixels)
-        return Err(ImageReadError{decode_budget.exceeded ? ImageReadStage::Limit
-                                                         : ImageReadStage::Decode});
+        return Err(ImageReadError{decode_budget.exceeded ? ImageReadStage::Limit : ImageReadStage::Decode});
     struct Pixels {
         unsigned char *value;
         ~Pixels() { stbi_image_free(value); }
     } owned{pixels};
     if (output_size > options.max_working_bytes - decode_budget.used)
         return Err(ImageReadError{ImageReadStage::Limit});
-    auto image = ImageData::rgba8_srgb(
-        width, height, slice<unsigned char>::from_raw_parts(pixels, usize(output_size)),
-        options.density);
-    if (image.is_err())
-        return Err(ImageReadError{ImageReadStage::Pixels, {}, Some(image.unwrap_err())});
-    return Ok(rstd::move(image).unwrap());
+    return Ok(
+        rstd_try(ImageData::rgba8_srgb(width, height, slice<unsigned char>::from_raw_parts(pixels, usize(output_size)),
+                                       options.density),
+                 Err(ImageReadError{ImageReadStage::Pixels, {}, Some(rstd::move(_e))})));
 }
 
 auto ImageReader::read(ref<rstd::path::Path> path) const -> Result<ImageData, ImageReadError> {
-    auto opened = rstd::fs::File::open(path);
-    if (opened.is_err())
-        return Err(ImageReadError{ImageReadStage::Io, Some(rstd::move(opened).unwrap_err())});
-    auto file = rstd::move(opened).unwrap();
+    auto file = rstd_try(rstd::fs::File::open(path), Err(ImageReadError{ImageReadStage::Io, Some(rstd::move(_e))}));
     Vec<unsigned char> bytes;
     rstd::byte chunk[4096]{};
     while (true) {
-        auto read = file.read(
-            rstd::as_u8_slice_mut(mut_ref<rstd::byte[]>::from_raw_parts(chunk, usize(4096))));
-        if (read.is_err())
-            return Err(ImageReadError{ImageReadStage::Io, Some(rstd::move(read).unwrap_err())});
-        auto count = read.unwrap();
+        auto count =
+            rstd_try(file.read(rstd::as_u8_slice_mut(mut_ref<rstd::byte[]>::from_raw_parts(chunk, usize(4096)))),
+                     Err(ImageReadError{ImageReadStage::Io, Some(rstd::move(_e))}));
         if (count == usize())
             break;
         if (bytes.len().to_primitive() > options_.max_encoded_bytes ||

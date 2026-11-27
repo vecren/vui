@@ -63,8 +63,8 @@ struct NodeStyle {
     Color paint_color{1, 1, 1, 1};
     friend auto operator==(const NodeStyle &, const NodeStyle &) -> bool = default;
     auto valid() const -> bool {
-        return layout.valid() && background.valid() && content_tint.valid() && paint_color.valid() && finite(radius) && radius >= 0 &&
-               RenderProperties{transform, {}, clip, opacity, visible}.valid() &&
+        return layout.valid() && background.valid() && content_tint.valid() && paint_color.valid() && finite(radius) &&
+               radius >= 0 && RenderProperties{transform, {}, clip, opacity, visible}.valid() &&
                (text_input_area.is_none() || text_input_area->valid());
     }
 };

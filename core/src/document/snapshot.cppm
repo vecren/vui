@@ -37,7 +37,8 @@ struct UiVisual {
     ModifierGeometry content_geometry;
     auto content_position(Point local) const -> Option<Point> {
         auto inverse = content_geometry.local_to_node.inverse();
-        if (inverse.is_none()) return None();
+        if (inverse.is_none())
+            return None();
         auto point = inverse->map(local);
         return finite(point.x) && finite(point.y) ? Some(point) : None<Point>();
     }
@@ -80,8 +81,7 @@ struct UpdateTimings {
     UpdateStats work;
     Option<UiError> error;
 };
-template <class Snapshot>
-auto surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {
+template <class Snapshot> auto surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {
     Transform result;
     auto cursor = Some(id);
     unsigned depth{};
@@ -99,9 +99,11 @@ auto surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, U
 template <class Snapshot>
 auto content_surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {
     auto node = snapshot.get(id);
-    if (!node) return Err(UiError::InvalidId);
+    if (!node)
+        return Err(UiError::InvalidId);
     auto outer = surface_transform(snapshot, id);
-    if (outer.is_err()) return Err(outer.unwrap_err());
+    if (outer.is_err())
+        return Err(outer.unwrap_err());
     auto transform = outer.unwrap() * node->content_geometry.local_to_node;
     return transform.valid() ? Result<Transform, UiError>(Ok(transform))
                              : Result<Transform, UiError>(Err(UiError::InvalidValue));
@@ -146,11 +148,14 @@ auto between_transform(const Snapshot &snapshot, UiId from, UiId to) -> Result<T
 template <class Snapshot>
 auto between_content_transform(const Snapshot &snapshot, UiId from, UiId to) -> Result<Transform, UiError> {
     auto source = snapshot.get(from), target = snapshot.get(to);
-    if (!source || !target) return Err(UiError::InvalidId);
+    if (!source || !target)
+        return Err(UiError::InvalidId);
     auto outer = between_transform(snapshot, from, to);
-    if (outer.is_err()) return Err(outer.unwrap_err());
+    if (outer.is_err())
+        return Err(outer.unwrap_err());
     auto inverse = target->content_geometry.local_to_node.inverse();
-    if (inverse.is_none()) return Err(UiError::InvalidValue);
+    if (inverse.is_none())
+        return Err(UiError::InvalidValue);
     auto transform = *inverse * outer.unwrap() * source->content_geometry.local_to_node;
     return transform.valid() ? Result<Transform, UiError>(Ok(transform))
                              : Result<Transform, UiError>(Err(UiError::InvalidValue));
@@ -158,9 +163,11 @@ auto between_content_transform(const Snapshot &snapshot, UiId from, UiId to) -> 
 template <class Snapshot>
 auto relative_geometry(const Snapshot &snapshot, UiId from, UiId to) -> Option<RelativeGeometry> {
     auto source = snapshot.get(from), reference = snapshot.get(to);
-    if (!source || !reference) return None();
+    if (!source || !reference)
+        return None();
     auto transform = between_transform(snapshot, from, to);
-    if (transform.is_err()) return None();
+    if (transform.is_err())
+        return None();
     bool visible = true;
     UiId targets[]{from, to};
     for (auto id : targets) {
@@ -168,15 +175,16 @@ auto relative_geometry(const Snapshot &snapshot, UiId from, UiId to) -> Option<R
         unsigned depth{};
         while (cursor.is_some() && depth++ < 256) {
             auto node = snapshot.get(*cursor);
-            if (!node) return None();
+            if (!node)
+                return None();
             visible = visible && node->properties.visible;
             cursor = node->parent;
         }
-        if (cursor.is_some()) return None();
+        if (cursor.is_some())
+            return None();
     }
-    return Some(RelativeGeometry{source->layout_bounds, reference->layout_bounds,
-                                 transform.unwrap(), source->mount_generation,
-                                 reference->mount_generation, visible});
+    return Some(RelativeGeometry{source->layout_bounds, reference->layout_bounds, transform.unwrap(),
+                                 source->mount_generation, reference->mount_generation, visible});
 }
 class UiDocument;
 class UiUpdate {
@@ -223,9 +231,7 @@ class UiUpdate {
             return Err(UiError::InvalidId);
         return Ok(Option<Rect>(node->layout_slot));
     }
-    auto local_to_surface(UiId id) const -> Result<Transform, UiError> {
-        return surface_transform(*this, id);
-    }
+    auto local_to_surface(UiId id) const -> Result<Transform, UiError> { return surface_transform(*this, id); }
     auto transform_to(UiId from, UiId to) const -> Result<Transform, UiError> {
         return between_transform(*this, from, to);
     }
@@ -322,9 +328,7 @@ class InputSnapshot {
             return Err(UiError::InvalidId);
         return Ok(Option<Rect>(node->layout_slot));
     }
-    auto local_to_surface(UiId id) const -> Result<Transform, UiError> {
-        return surface_transform(*this, id);
-    }
+    auto local_to_surface(UiId id) const -> Result<Transform, UiError> { return surface_transform(*this, id); }
     auto transform_to(UiId from, UiId to) const -> Result<Transform, UiError> {
         return between_transform(*this, from, to);
     }

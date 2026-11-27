@@ -30,8 +30,9 @@ class ModifierDrawContext {
 struct LayoutModifier {
     template <class Self, class Delegate = void> struct Api {
         using Trait = LayoutModifier;
-        auto measure(ModifierMeasureContext &context, LayoutConstraints constraints)
-            -> Result<Size, UiError> { return rstd::trait_call<0>(this, context, constraints); }
+        auto measure(ModifierMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
+            return rstd::trait_call<0>(this, context, constraints);
+        }
         auto arrange(ModifierArrangeContext &context, Size size) -> Result<empty, UiError> {
             return rstd::trait_call<1>(this, context, size);
         }
@@ -41,9 +42,7 @@ struct LayoutModifier {
 struct DrawModifier {
     template <class Self, class Delegate = void> struct Api {
         using Trait = DrawModifier;
-        auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
-            return rstd::trait_call<0>(this, context);
-        }
+        auto draw(ModifierDrawContext &context) -> Result<empty, UiError> { return rstd::trait_call<0>(this, context); }
     };
     template <class T> using Funcs = rstd::TraitFuncs<&T::draw>;
 };

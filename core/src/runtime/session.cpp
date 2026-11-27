@@ -5,19 +5,29 @@ using namespace rstd::prelude;
 namespace vui {
 namespace {
 struct SubcompositionProgress {
-    struct Entry { UiId target; Serial request{}; unsigned changes{}; };
+    struct Entry {
+        UiId target;
+        Serial request{};
+        unsigned changes{};
+    };
     Vec<Entry> entries;
     auto observe(const Vec<SubcompositionRequest> &requests) -> Result<bool, UiError> {
         bool progressed{};
         for (const auto &request : requests) {
             Entry *found{};
-            for (auto &entry : entries) if (entry.target == request.target) { found = &entry; break; }
+            for (auto &entry : entries)
+                if (entry.target == request.target) {
+                    found = &entry;
+                    break;
+                }
             if (!found) {
-                if (entries.len() >= usize(4096)) return Err(UiError::Limit);
+                if (entries.len() >= usize(4096))
+                    return Err(UiError::Limit);
                 entries.push(Entry{request.target, request.id, 1});
                 progressed = true;
             } else if (found->request != request.id) {
-                if (++found->changes > 16) return Err(UiError::Limit);
+                if (++found->changes > 16)
+                    return Err(UiError::Limit);
                 found->request = request.id;
                 progressed = true;
             }
@@ -54,8 +64,7 @@ auto UiSession::begin_input_timings(slice<InputEvent> events) -> Option<InputTim
     return Some(rstd::move(result));
 }
 
-void UiSession::finish_input_timings(Option<InputTimings::Data> data, Option<SessionStage> error,
-                          bool has_events) {
+void UiSession::finish_input_timings(Option<InputTimings::Data> data, Option<SessionStage> error, bool has_events) {
     active_inputs_ = nullptr;
     last_inputs_ = None();
     if (has_events)
@@ -113,14 +122,15 @@ auto UiSession::observe_content() -> bool {
 }
 
 auto UiSession::resume_subcomposition(UiError error) -> Result<bool, SessionError> {
-    if (error != UiError::LayoutPending || document_.pending_subcompositions() == usize()) return Ok(false);
+    if (error != UiError::LayoutPending || document_.pending_subcompositions() == usize())
+        return Ok(false);
     auto dispatched = document_.dispatch_subcompositions();
-    if (dispatched.is_err()) return Err(SessionError{SessionStage::Update, Some(dispatched.unwrap_err())});
+    if (dispatched.is_err())
+        return Err(SessionError{SessionStage::Update, Some(dispatched.unwrap_err())});
     return Ok(dispatched.unwrap() != usize() || updates_.pending());
 }
 
-auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &stats)
-    -> Result<empty, SessionError> {
+auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError> {
     auto sample_time = timing.sample_time_ns();
     SubcompositionProgress progress;
     for (unsigned iteration{}; iteration < 16;) {
@@ -152,7 +162,8 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
         if (state.is_err())
             return Err(SessionError{SessionStage::Update, Some(state.unwrap_err())});
         auto composed = updates_.drain(*this);
-        if (composed.is_err()) return Err(SessionError{SessionStage::Update, Some(composed.unwrap_err())});
+        if (composed.is_err())
+            return Err(SessionError{SessionStage::Update, Some(composed.unwrap_err())});
         auto next = document_.input_snapshot(size, {active_timings_ != nullptr});
         geometry.pause();
         stats.add(document_.input_stats());
@@ -165,28 +176,37 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
             }
         if (next.is_err()) {
             auto observed = next.unwrap_err() == UiError::LayoutPending
-                ? progress.observe(document_.subcomposition_requests()) : Result<bool, UiError>(Ok(false));
+                                ? progress.observe(document_.subcomposition_requests())
+                                : Result<bool, UiError>(Ok(false));
             if (observed.is_err()) {
                 document_.report_subcomposition_limit();
                 return Err(SessionError{SessionStage::Limit, Some(observed.unwrap_err())});
             }
             auto resumed = resume_subcomposition(next.unwrap_err());
-            if (resumed.is_err()) return Err(resumed.unwrap_err());
-            if (resumed.unwrap()) { if (observed.unwrap()) --iteration; continue; }
+            if (resumed.is_err())
+                return Err(resumed.unwrap_err());
+            if (resumed.unwrap()) {
+                if (observed.unwrap())
+                    --iteration;
+                continue;
+            }
             return Err(SessionError{SessionStage::Update, Some(next.unwrap_err())});
         }
         auto snapshot = rstd::move(next).unwrap();
         auto viewport_callbacks = document_.dispatch_viewport_callbacks(snapshot);
-        if (viewport_callbacks.is_err()) return Err(SessionError{SessionStage::Update, Some(viewport_callbacks.unwrap_err())});
+        if (viewport_callbacks.is_err())
+            return Err(SessionError{SessionStage::Update, Some(viewport_callbacks.unwrap_err())});
         auto geometry_callbacks = document_.dispatch_geometry_callbacks(snapshot);
-        if (geometry_callbacks.is_err()) return Err(SessionError{SessionStage::Update, Some(geometry_callbacks.unwrap_err())});
+        if (geometry_callbacks.is_err())
+            return Err(SessionError{SessionStage::Update, Some(geometry_callbacks.unwrap_err())});
         auto revision = snapshot.revision();
         auto synced = input_.synchronize(rstd::move(snapshot));
         if (synced.is_err())
             return Err(SessionError{SessionStage::Input, {}, Some(synced.unwrap_err())});
         if (revision == document_.revision() && document_.pending_mutations() == usize() &&
-            !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() && !document_.pending_geometry_callbacks() && !input_.pending_sync() &&
-            !state_bindings_.pending() && !motion_.pending(sample_time) && !updates_.pending()) {
+            !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
+            !document_.pending_geometry_callbacks() && !input_.pending_sync() && !state_bindings_.pending() &&
+            !motion_.pending(sample_time) && !updates_.pending()) {
             auto revealed = settle_focus(input_.snapshot().unwrap(), iteration);
             if (revealed.is_err())
                 return Err(revealed.unwrap_err());
@@ -234,7 +254,8 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats)
             return Err(SessionError{SessionStage::Update, Some(state.unwrap_err())});
         auto state_result = state.unwrap();
         auto composed = updates_.drain(*this);
-        if (composed.is_err()) return Err(SessionError{SessionStage::Update, Some(composed.unwrap_err())});
+        if (composed.is_err())
+            return Err(SessionError{SessionStage::Update, Some(composed.unwrap_err())});
         auto next = document_.update(size, {active_timings_ != nullptr});
         stats.add(document_.update_stats());
         if (active_timings_) {
@@ -247,29 +268,37 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats)
         }
         if (next.is_err()) {
             auto observed = next.unwrap_err() == UiError::LayoutPending
-                ? progress.observe(document_.subcomposition_requests()) : Result<bool, UiError>(Ok(false));
+                                ? progress.observe(document_.subcomposition_requests())
+                                : Result<bool, UiError>(Ok(false));
             if (observed.is_err()) {
                 document_.report_subcomposition_limit();
                 return Err(SessionError{SessionStage::Limit, Some(observed.unwrap_err())});
             }
             auto resumed = resume_subcomposition(next.unwrap_err());
-            if (resumed.is_err()) return Err(resumed.unwrap_err());
-            if (resumed.unwrap()) { if (observed.unwrap()) --iteration; continue; }
+            if (resumed.is_err())
+                return Err(resumed.unwrap_err());
+            if (resumed.unwrap()) {
+                if (observed.unwrap())
+                    --iteration;
+                continue;
+            }
             return Err(SessionError{SessionStage::Update, Some(next.unwrap_err())});
         }
         update_ = Some(next.unwrap());
         auto viewport_callbacks = document_.dispatch_viewport_callbacks(*update_);
-        if (viewport_callbacks.is_err()) return Err(SessionError{SessionStage::Update, Some(viewport_callbacks.unwrap_err())});
+        if (viewport_callbacks.is_err())
+            return Err(SessionError{SessionStage::Update, Some(viewport_callbacks.unwrap_err())});
         auto geometry_callbacks = document_.dispatch_geometry_callbacks(*update_);
-        if (geometry_callbacks.is_err()) return Err(SessionError{SessionStage::Update, Some(geometry_callbacks.unwrap_err())});
+        if (geometry_callbacks.is_err())
+            return Err(SessionError{SessionStage::Update, Some(geometry_callbacks.unwrap_err())});
         auto synced = input_.synchronize(*update_);
         if (synced.is_err())
             return Err(SessionError{SessionStage::Input, {}, Some(synced.unwrap_err())});
-        if (document_.revision() == update_->revision() &&
-            document_.pending_mutations() == usize() &&
-            !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() && !document_.pending_geometry_callbacks() && !input_.pending_sync() &&
-            (!state_result.pending || state_result.groups >= usize(16)) &&
-            !motion_.pending(sample_time) && !updates_.pending()) {
+        if (document_.revision() == update_->revision() && document_.pending_mutations() == usize() &&
+            !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
+            !document_.pending_geometry_callbacks() && !input_.pending_sync() &&
+            (!state_result.pending || state_result.groups >= usize(16)) && !motion_.pending(sample_time) &&
+            !updates_.pending()) {
             auto revealed = settle_focus(*update_, iteration);
             if (revealed.is_err())
                 return Err(revealed.unwrap_err());
@@ -300,11 +329,9 @@ auto UiSession::set_frame_waker(Option<FrameWaker> waker) -> Result<empty, Sessi
         return Err(SessionError{SessionStage::Reentrant});
     if (waker.is_some() && !waker->valid())
         waker = None();
-    document_.bindings().set_waker(waker.is_some() ? Some(FrameWaker(*waker))
-                                                   : None<FrameWaker>());
+    document_.bindings().set_waker(waker.is_some() ? Some(FrameWaker(*waker)) : None<FrameWaker>());
     frame_waker_ = rstd::move(waker);
-    state_bindings_.set_waker(frame_waker_.is_some() ? Some(FrameWaker(*frame_waker_))
-                                                     : None<FrameWaker>());
+    state_bindings_.set_waker(frame_waker_.is_some() ? Some(FrameWaker(*frame_waker_)) : None<FrameWaker>());
     for (auto &observed : content_) {
         observed.subscription = None();
         if (frame_waker_.is_some() && frame_waker_->valid() && !observed.source.closed())
@@ -324,8 +351,8 @@ auto UiSession::content_pending() const -> bool {
     return false;
 }
 
-auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface,
-             DiagnosticsOptions options) -> Result<AdvanceResult, SessionError> {
+auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface, DiagnosticsOptions options)
+    -> Result<AdvanceResult, SessionError> {
     if (closed_ || closing_)
         return Err(SessionError{SessionStage::Closed});
     if (advancing_ || planning_ || !document_.can_route())
@@ -374,7 +401,8 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
         return failure(SessionError{SessionStage::Surface});
     if (timing.now_ns < last_timing_.now_ns)
         return failure(SessionError{SessionStage::Timing});
-    if (!surface_ || *surface_ != surface) input_.completed_frame_ = None();
+    if (!surface_ || *surface_ != surface)
+        input_.completed_frame_ = None();
     advancing_ = true;
     struct Guard {
         bool &flag;
@@ -395,22 +423,19 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
         auto last = event_index;
         Vec<PointerSample> history;
         while (last + usize(1) < events.len() &&
-               history.len() + events[last].history.len() +
-                       events[last + usize(1)].history.len() <
-                   usize(512) &&
+               history.len() + events[last].history.len() + events[last + usize(1)].history.len() < usize(512) &&
                !document_.pending_mutations().to_primitive() && !state_bindings_.pending() && !updates_.pending() &&
                input_.can_coalesce(events[last], events[last + usize(1)])) {
             for (const auto &sample : events[last].history)
                 history.push(PointerSample(sample));
-            history.push({events[last].sample_time, events[last].position,
-                          events[last].pressure, events[last].tilt, events[last].twist});
+            history.push({events[last].sample_time, events[last].position, events[last].pressure, events[last].tilt,
+                          events[last].twist});
             ++last;
         }
         if (last != event_index) {
             event = events[last];
             for (auto i = event_index; i < last; ++i)
-                event.history_lost +=
-                    rstd::min(events[i].history_lost, ~Serial{} - event.history_lost);
+                event.history_lost += rstd::min(events[i].history_lost, ~Serial{} - event.history_lost);
             for (const auto &sample : event.history)
                 history.push(PointerSample(sample));
             event.history = history.as_slice();
@@ -429,7 +454,8 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
         auto dispatched = input_.dispatch_for_session(event);
         input_time.pause();
         auto record_dispatch = [&](bool success) {
-            if (!dispatch_started) return;
+            if (!dispatch_started)
+                return;
             auto finished = rstd::time::Instant::now();
             for (auto i = sample_begin; i < input_cursor_; ++i) {
                 auto &sample = active_inputs_->samples[i];
@@ -447,18 +473,20 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
             active_timings_->processed_events = processed;
         if (dispatched.is_err()) {
             record_dispatch(false);
-            return failure(
-                SessionError{SessionStage::Input, {}, Some(dispatched.unwrap_err())});
+            return failure(SessionError{SessionStage::Input, {}, Some(dispatched.unwrap_err())});
         }
         const bool deferred_wheel = input_.deferred_wheel_.is_some();
-        if (!deferred_wheel) record_dispatch(true);
+        if (!deferred_wheel)
+            record_dispatch(true);
         for (;;) {
             settled = settle_input(surface.logical_size, timing, stats);
             if (settled.is_err()) {
-                if (deferred_wheel) record_dispatch(false);
+                if (deferred_wheel)
+                    record_dispatch(false);
                 return failure(settled.unwrap_err());
             }
-            if (!input_.deferred_wheel_) break;
+            if (!input_.deferred_wheel_)
+                break;
             CpuTimer resume_time(active_timings_ ? &active_timings_->input : nullptr);
             auto resumed = input_.resume_wheel();
             resume_time.pause();
@@ -467,7 +495,8 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
                 return failure(SessionError{SessionStage::Input, {}, Some(resumed.unwrap_err())});
             }
         }
-        if (deferred_wheel) record_dispatch(true);
+        if (deferred_wheel)
+            record_dispatch(true);
     }
     if (!events.is_empty()) {
         settled = settle(surface.logical_size, timing, stats);
@@ -478,21 +507,24 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
         auto work = idle_work_.remove(usize());
         if ((*work)()) {
             settled = settle(surface.logical_size, timing, stats);
-            if (settled.is_err()) return failure(settled.unwrap_err());
+            if (settled.is_err())
+                return failure(settled.unwrap_err());
         }
     }
     bool changed = published_ui_ != update_->revision();
     bool surface_changed = surface_.is_none() || *surface_ != surface;
     auto published = publish_update();
-    if (published.is_err()) return failure(published.unwrap_err());
+    if (published.is_err())
+        return failure(published.unwrap_err());
     surface_ = Some(surface);
     bool content_changed = observe_content();
-    if (!idle_work_.is_empty() || input_.focus_search_pending()) document_.bindings().wake();
+    if (!idle_work_.is_empty() || input_.focus_search_pending())
+        document_.bindings().wake();
     return Ok(AdvanceResult{update_->revision(), visual_.applied_revision(), stats,
                             changed || surface_changed || content_changed || frame_content_.active(), processed,
                             document_.animations_active() || motion_.active() || frame_content_.active(),
                             state_bindings_.pending() || updates_.pending() || !idle_work_.is_empty() ||
-                            input_.focus_search_pending()});
+                                input_.focus_search_pending()});
 }
 
 auto UiSession::publish_update() -> Result<empty, SessionError> {
@@ -502,8 +534,7 @@ auto UiSession::publish_update() -> Result<empty, SessionError> {
         if (active_timings_)
             active_timings_->build.add(visual_.last_build_timings()->build);
         if (transaction.is_err())
-            return Err(
-                SessionError{SessionStage::Publish, {}, {}, Some(transaction.unwrap_err())});
+            return Err(SessionError{SessionStage::Publish, {}, {}, Some(transaction.unwrap_err())});
         auto pending = Some(transaction.unwrap());
         auto enqueued = endpoint_.try_enqueue(pending);
         if (enqueued != EnqueueResult::Accepted) {
@@ -519,14 +550,9 @@ auto UiSession::publish_update() -> Result<empty, SessionError> {
                 active_inputs_->batch.applied = Some(rstd::time::Instant::now());
             auto acknowledged = visual_.acknowledge(event);
             if (acknowledged.is_err())
-                return Err(SessionError{
-                    SessionStage::Publish, {}, {}, Some(acknowledged.unwrap_err())});
+                return Err(SessionError{SessionStage::Publish, {}, {}, Some(acknowledged.unwrap_err())});
             if (event.is_Rejected())
-                return Err(SessionError{SessionStage::Apply,
-                                            {},
-                                            {},
-                                            {},
-                                            Some(ApplyError(event.as_Rejected().error))});
+                return Err(SessionError{SessionStage::Apply, {}, {}, {}, Some(ApplyError(event.as_Rejected().error))});
             if (event.is_Cancelled())
                 return Err(SessionError{SessionStage::Closed});
         }
@@ -538,32 +564,43 @@ auto UiSession::publish_update() -> Result<empty, SessionError> {
 auto UiSession::plan_frame(FrameClipPolicy clip_policy) -> Result<FramePlan, FrameError> {
     if (closed_ || closing_ || surface_.is_none())
         return Err(FrameError::InvalidSurface);
-    if (advancing_ || planning_ || !document_.can_route()) return Err(FrameError::InvalidContent);
+    if (advancing_ || planning_ || !document_.can_route())
+        return Err(FrameError::InvalidContent);
     if (frame_id_ == ~Serial{})
         return Err(FrameError::Limit);
     planning_ = true;
-    struct Guard {bool &value; ~Guard() {value = false;}} guard{planning_};
+    struct Guard {
+        bool &value;
+        ~Guard() { value = false; }
+    } guard{planning_};
     auto timing = last_timing_;
     timing.sample_ns = update_->animation_sample_time();
-    if (timing.sample_ns.is_none()) return Err(FrameError::InvalidContent);
+    if (timing.sample_ns.is_none())
+        return Err(FrameError::InvalidContent);
     auto refresh = [&]() -> Result<const UiUpdate *, FrameError> {
         if (document_.revision() != update_->revision() || document_.pending_mutations() != usize()) {
             UpdateStats stats;
             auto settled = settle(surface_->logical_size, timing, stats);
-            if (settled.is_err()) return Err(FrameError::InvalidContent);
+            if (settled.is_err())
+                return Err(FrameError::InvalidContent);
         }
         return Ok(&*update_);
     };
     auto initial = refresh();
-    if (initial.is_err()) return Err(initial.unwrap_err());
+    if (initial.is_err())
+        return Err(initial.unwrap_err());
     auto layout = update_->layout_revision();
     auto prepared = frame_content_.prepare(refresh, *surface_);
-    if (prepared.is_err()) return Err(prepared.unwrap_err());
+    if (prepared.is_err())
+        return Err(prepared.unwrap_err());
     auto refreshed = refresh();
-    if (refreshed.is_err()) return Err(refreshed.unwrap_err());
-    if (layout != update_->layout_revision()) return Err(FrameError::InvalidContent);
+    if (refreshed.is_err())
+        return Err(refreshed.unwrap_err());
+    if (layout != update_->layout_revision())
+        return Err(FrameError::InvalidContent);
     auto published = publish_update();
-    if (published.is_err()) return Err(FrameError::InvalidContent);
+    if (published.is_err())
+        return Err(FrameError::InvalidContent);
     observe_content();
     FramePlanner planner;
     return planner.build(endpoint_.scene(), *surface_, ++frame_id_, clip_policy);
@@ -571,18 +608,23 @@ auto UiSession::plan_frame(FrameClipPolicy clip_policy) -> Result<FramePlan, Fra
 
 auto UiSession::plan_ui_frame(FrameClipPolicy clip_policy) -> Result<UiFrame, FrameError> {
     auto plan = plan_frame(clip_policy);
-    if (plan.is_err()) return Err(plan.unwrap_err());
+    if (plan.is_err())
+        return Err(plan.unwrap_err());
     auto frame = visual_.frame(rstd::move(*plan));
-    if (frame.is_err()) return Err(FrameError::InvalidContent);
+    if (frame.is_err())
+        return Err(FrameError::InvalidContent);
     return Ok(rstd::move(*frame));
 }
 
 auto UiSession::complete_frame(UiFrame frame) -> Result<bool, FrameError> {
-    if (closed_ || closing_) return Ok(false);
-    if (advancing_ || planning_ || !document_.can_route()) return Err(FrameError::InvalidContent);
+    if (closed_ || closing_)
+        return Ok(false);
+    if (advancing_ || planning_ || !document_.can_route())
+        return Err(FrameError::InvalidContent);
     if (frame.update().document() != document_.session() || frame.identity().scene_session != render_session_)
         return Err(FrameError::InvalidContent);
-    if (!surface_ || frame.surface() != *surface_ || frame.identity().id <= input_.completed_frame_id_) return Ok(false);
+    if (!surface_ || frame.surface() != *surface_ || frame.identity().id <= input_.completed_frame_id_)
+        return Ok(false);
     input_.completed_frame_id_ = frame.identity().id;
     input_.completed_frame_ = Some(rstd::move(frame));
     return Ok(true);

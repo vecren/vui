@@ -16,9 +16,7 @@ struct ScrollSnapOptions {
     Point interval;
     Serial duration_ns{180'000'000};
     Option<Point> (*target)(const ScrollSnapRequest &){};
-    auto enabled() const -> bool {
-        return target || interval != Point{} || alignment != ScrollSnapAlignment::None;
-    }
+    auto enabled() const -> bool { return target || interval != Point{} || alignment != ScrollSnapAlignment::None; }
     auto valid() const -> bool;
 };
 // A custom curve samples a monotone offset and velocity from its release time.
@@ -43,12 +41,22 @@ struct ScrollStyle {
     ScrollAxes axes;
     Scalar line_step{40};
     ScrollWheelMode wheel_mode{ScrollWheelMode::Direct};
-    Point wheel_direction{1,1};
+    Point wheel_direction{1, 1};
     ScrollMotionOptions motion;
     bool user_scroll_enabled{true}, reverse_semantics{};
-    auto valid() const -> bool { return finite(line_step) && line_step>0 && (wheel_mode==ScrollWheelMode::Direct || wheel_mode==ScrollWheelMode::SingleAxis) &&
-        (wheel_direction.x==1 || wheel_direction.x==-1) && (wheel_direction.y==1 || wheel_direction.y==-1) && motion.valid(); }
+    auto valid() const -> bool {
+        return finite(line_step) && line_step > 0 &&
+               (wheel_mode == ScrollWheelMode::Direct || wheel_mode == ScrollWheelMode::SingleAxis) &&
+               (wheel_direction.x == 1 || wheel_direction.x == -1) &&
+               (wheel_direction.y == 1 || wheel_direction.y == -1) && motion.valid();
+    }
 };
-struct UserScroll { Point offset, maximum; };
-struct ScrollStatus { bool dragging{}, moving{};Point velocity;Option<UiError> error; };
+struct UserScroll {
+    Point offset, maximum;
+};
+struct ScrollStatus {
+    bool dragging{}, moving{};
+    Point velocity;
+    Option<UiError> error;
+};
 } // namespace vui

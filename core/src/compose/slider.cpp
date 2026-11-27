@@ -9,17 +9,20 @@ struct SliderLayout {
     SliderAxis axis;
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
-        if (context.child_count() != usize(2)) return Err(UiError::MissingChild);
+        if (context.child_count() != usize(2))
+            return Err(UiError::MissingChild);
         LayoutConstraints available{constraints.max_width, constraints.max_height};
         auto thumb = context.measure_child(usize(1), available);
-        if (thumb.is_err()) return Err(thumb.unwrap_err());
+        if (thumb.is_err())
+            return Err(thumb.unwrap_err());
 
         if (axis == SliderAxis::Horizontal && available.max_width)
             available.max_width = Some(rstd::cmp::max(Scalar(0), *available.max_width - thumb->width));
         if (axis == SliderAxis::Vertical && available.max_height)
             available.max_height = Some(rstd::cmp::max(Scalar(0), *available.max_height - thumb->height));
         auto track = context.measure_child(usize(0), available);
-        if (track.is_err()) return Err(track.unwrap_err());
+        if (track.is_err())
+            return Err(track.unwrap_err());
         if (axis == SliderAxis::Horizontal)
             return Ok(Size{track->width + thumb->width, rstd::cmp::max(track->height, thumb->height)});
         return Ok(Size{rstd::cmp::max(track->width, thumb->width), track->height + thumb->height});
@@ -27,11 +30,14 @@ struct SliderLayout {
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         auto state = document.state<SliderState>(context.node_id());
-        if (!state) return Err(UiError::InvalidValue);
+        if (!state)
+            return Err(UiError::InvalidValue);
         auto track = context.desired_child(usize(0));
-        if (track.is_err()) return Err(track.unwrap_err());
+        if (track.is_err())
+            return Err(track.unwrap_err());
         auto thumb = context.desired_child(usize(1));
-        if (thumb.is_err()) return Err(thumb.unwrap_err());
+        if (thumb.is_err())
+            return Err(thumb.unwrap_err());
         const auto ratio = state->status().ratio;
         const auto position = state->options().reversed ? 1 - ratio : ratio;
 
@@ -49,9 +55,11 @@ struct SliderLayout {
             thumb_slot = {(size.width - handle.width) / 2, position * travel, handle.width, handle.height};
         }
         auto placed = context.place_child(usize(0), {track_slot, {track_slot.width, track_slot.height}, {}});
-        if (placed.is_err()) return placed;
+        if (placed.is_err())
+            return placed;
         placed = context.place_child(usize(1), {thumb_slot, handle, {}});
-        if (placed.is_err()) return placed;
+        if (placed.is_err())
+            return placed;
         state->layout_parts({context.child_id(usize(0)).unwrap(), context.child_id(usize(1)).unwrap()});
         return Ok(empty{});
     }
@@ -67,14 +75,16 @@ struct SliderCallback {
 
     void emit(Scalar value) {
         auto owner = signal.upgrade();
-        if (owner.is_none() || owner->get()->closed || !changed) return;
+        if (owner.is_none() || owner->get()->closed || !changed)
+            return;
         auto callback = changed.clone();
         auto result = callback.get()->invoke->operator()(value);
         if (result.is_err()) {
             auto error = result.unwrap_err();
             error.stage = ComposeStage::Action;
             error.node = Some(UiId(id));
-            if (!error.source.line()) error.source = source;
+            if (!error.source.line())
+                error.source = source;
             owner->get()->report(rstd::move(error), Some(Serial(revision)));
         }
     }
@@ -92,14 +102,15 @@ struct SliderElement {
         auto state = previous.is_some() ? context.document().state<SliderState>(*previous) : nullptr;
         if (previous.is_some() && !state)
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidId)));
-        auto runtime = context.runtime<SliderCallback>([]() -> ComposeResult<rstd::rc::Rc<SliderCallback>> {
-            return Ok(rstd::rc::make_rc<SliderCallback>());
-        });
-        if (runtime.is_err()) return Err(runtime.unwrap_err());
+        auto runtime = context.runtime<SliderCallback>(
+            []() -> ComposeResult<rstd::rc::Rc<SliderCallback>> { return Ok(rstd::rc::make_rc<SliderCallback>()); });
+        if (runtime.is_err())
+            return Err(runtime.unwrap_err());
         auto slot = runtime.unwrap();
 
         style.focusable = true;
-        auto node = previous.is_some() ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
+        auto node =
+            previous.is_some() ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
         if (auto before = context.previous_style(); before.is_some()) {
             before->focusable = true;
             context.edit().style(node, NodeStylePatch::difference(*before, style));
@@ -117,28 +128,34 @@ struct SliderElement {
 
         auto target = context.target();
         context.on_commit([target, slot, value = value, options = options, label = label.clone(), changed = changed,
-                           signal = context.signal(), source = context.source()](CommittedContext &committed) mutable
-            -> ComposeResult<empty> {
+                           signal = context.signal(),
+                           source = context.source()](CommittedContext &committed) mutable -> ComposeResult<empty> {
             auto id = committed.resolve(target);
-            if (id.is_err()) return Err(id.unwrap_err());
+            if (id.is_err())
+                return Err(id.unwrap_err());
             auto state = committed.session().document().state<SliderState>(*id);
-            if (!state) return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidId)));
+            if (!state)
+                return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidId)));
             auto configured = state->configure(options, label.as_str(), value);
-            if (configured.is_err()) return Err(ComposeError(ComposeStage::Effect, Some(configured.unwrap_err())));
+            if (configured.is_err())
+                return Err(ComposeError(ComposeStage::Effect, Some(configured.unwrap_err())));
             slot.get()->id = *id;
             slot.get()->source = source;
             slot.get()->signal = signal;
             slot.get()->changed = rstd::move(changed);
             auto owner = signal.upgrade();
-            if (owner.is_some()) slot.get()->revision = owner->get()->committed_revision;
+            if (owner.is_some())
+                slot.get()->revision = owner->get()->committed_revision;
             return Ok(empty{});
         });
         context.on_mount([target, slot](CommittedContext &committed) mutable -> ComposeResult<EffectLease> {
             auto id = committed.resolve(target);
-            if (id.is_err()) return Err(id.unwrap_err());
+            if (id.is_err())
+                return Err(id.unwrap_err());
             auto &ui = committed.session().document();
             auto state = ui.state<SliderState>(*id);
-            if (!state) return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidId)));
+            if (!state)
+                return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidId)));
             auto connected = state->connect(*id);
             if (connected.is_err()) {
                 auto failure = connected.unwrap_err();
@@ -149,13 +166,16 @@ struct SliderElement {
             auto weak = slot.downgrade();
             auto binding = state->on_changed(ui, [weak](Scalar value) {
                 auto receiver = weak.upgrade();
-                if (receiver.is_some()) receiver->get()->emit(value);
+                if (receiver.is_some())
+                    receiver->get()->emit(value);
             });
-            if (binding.is_err()) return Err(ComposeError(ComposeStage::Effect, binding.unwrap_err().ui));
+            if (binding.is_err())
+                return Err(ComposeError(ComposeStage::Effect, binding.unwrap_err().ui));
             slot.get()->binding = binding.unwrap();
             return Ok(EffectLease([weak] {
                 auto receiver = weak.upgrade();
-                if (receiver.is_some()) receiver->get()->binding.disconnect();
+                if (receiver.is_some())
+                    receiver->get()->binding.disconnect();
             }));
         });
         return Ok(node);
@@ -168,6 +188,7 @@ auto slider_element(Element track, Element thumb, Scalar value, rstd::rc::Rc<Sli
     Vec<Element> children;
     children.push(rstd::move(track));
     children.push(rstd::move(thumb));
-    return element(SliderElement{value, rstd::move(changed), options, String::make(label)}, rstd::move(children), source);
+    return element(SliderElement{value, rstd::move(changed), options, String::make(label)}, rstd::move(children),
+                   source);
 }
 } // namespace vui::compose

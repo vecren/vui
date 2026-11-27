@@ -25,10 +25,21 @@ class Win32Window {
         rstd::uint32_t width{}, height{}, dpi{96};
         rstd::uint32_t minimum_width{}, minimum_height{};
         unsigned surrogate{};
-        bool ready{}, opened{}, redraw{}, close_requested{}, minimized{}, tracking{}, tracing{}, fullscreen{}, active{true};
+        bool ready{}, opened{}, redraw{}, close_requested{}, minimized{}, tracking{}, tracing{}, fullscreen{},
+            active{true};
     };
     struct Command {
-        enum class Kind { Synchronize, Deactivate, Resize, MinimumSize, Fullscreen, TextInput, Capture, Minimize, Restore } kind;
+        enum class Kind {
+            Synchronize,
+            Deactivate,
+            Resize,
+            MinimumSize,
+            Fullscreen,
+            TextInput,
+            Capture,
+            Minimize,
+            Restore
+        } kind;
         ffi::HANDLE done{};
         int x{}, y{};
         bool enabled{}, succeeded{};
@@ -64,9 +75,10 @@ class Win32Window {
     void command(Command &value);
     void text(State &state, unsigned value);
     auto message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wparam, ffi::LPARAM lparam) -> ffi::LRESULT;
-    static auto __stdcall window_proc(ffi::HWND window, ffi::UINT message, ffi::WPARAM wparam,
-                                       ffi::LPARAM lparam) -> ffi::LRESULT;
+    static auto __stdcall window_proc(ffi::HWND window, ffi::UINT message, ffi::WPARAM wparam, ffi::LPARAM lparam)
+        -> ffi::LRESULT;
     static auto __stdcall thread_main(void *data) -> ffi::DWORD;
+
   public:
     Win32Window() = default;
     Win32Window(const Win32Window &) = delete;
@@ -80,9 +92,12 @@ class Win32Window {
     auto alive() const -> bool { return thread_ && ffi::WaitForSingleObject(thread_, 0) == ffi::WAIT_TIMEOUT; }
     auto snapshot() -> Win32Snapshot;
     auto view() -> Win32Snapshot;
-    void tracing(bool enabled) { auto state = state_.lock().unwrap(); state->tracing = enabled; }
-    auto execute(Command::Kind kind, int x = 0, int y = 0, bool enabled = false,
-                 Option<TextInputState> *text = nullptr, NativeTextInputResult *text_result = nullptr) -> bool;
+    void tracing(bool enabled) {
+        auto state = state_.lock().unwrap();
+        state->tracing = enabled;
+    }
+    auto execute(Command::Kind kind, int x = 0, int y = 0, bool enabled = false, Option<TextInputState> *text = nullptr,
+                 NativeTextInputResult *text_result = nullptr) -> bool;
     auto synchronize() -> bool { return execute(Command::Kind::Synchronize); }
     auto deactivate() -> bool { return execute(Command::Kind::Deactivate); }
     auto resize(int width, int height) -> bool { return execute(Command::Kind::Resize, width, height); }
@@ -92,7 +107,10 @@ class Win32Window {
         NativeTextInputResult result{NativeTextInputResult::Failed};
         return execute(Command::Kind::TextInput, 0, 0, false, &value, &result) ? result : NativeTextInputResult::Failed;
     }
-    auto fullscreen() -> bool { auto state = state_.lock().unwrap(); return state->fullscreen; }
+    auto fullscreen() -> bool {
+        auto state = state_.lock().unwrap();
+        return state->fullscreen;
+    }
     auto minimum_size() -> Size {
         auto state = state_.lock().unwrap();
         return {Scalar(state->minimum_width), Scalar(state->minimum_height)};

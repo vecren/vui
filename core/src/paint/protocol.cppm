@@ -26,18 +26,14 @@ class PaintContext {
     auto size() const -> Size { return size_; }
     auto local_to_node() const -> Transform { return recorder_.local_transform(); }
     auto canvas() -> Canvas & { return recorder_; }
-    void children() {
-        recorder_.children(children_mapping_.unwrap_or(Transform{}));
-    }
+    void children() { recorder_.children(children_mapping_.unwrap_or(Transform{})); }
     void request_repaint() { repaint_ = true; }
     auto repaint_requested() const -> bool { return repaint_; }
 };
 struct Paint {
     template <class Self, class Delegate = void> struct Api {
         using Trait = Paint;
-        auto paint(PaintContext &context) -> Result<empty, UiError> {
-            return rstd::trait_call<0>(this, context);
-        }
+        auto paint(PaintContext &context) -> Result<empty, UiError> { return rstd::trait_call<0>(this, context); }
     };
     template <class T> using Funcs = rstd::TraitFuncs<&T::paint>;
 };

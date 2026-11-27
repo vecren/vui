@@ -1,6 +1,5 @@
 module;
 #include <cmath>
-#include <cstring>
 module vui.render;
 import :visibility;
 using namespace rstd::prelude;
@@ -17,8 +16,7 @@ auto finite_bounds(RasterBounds value) -> bool {
 
 auto Range::absolute() const -> Range {
     auto left = std::fabs(low), right = std::fabs(high);
-    return {low <= 0 && high >= 0 ? 0 : (left < right ? left : right),
-            left > right ? left : right};
+    return {low <= 0 && high >= 0 ? 0 : (left < right ? left : right), left > right ? left : right};
 }
 
 Range::Range(double value) : low(value), high(value) {
@@ -54,9 +52,9 @@ QuadMapping::QuadMapping(const DrawData &data)
 
 auto QuadMapping::matches(const DrawData &data) const -> bool {
     return (key.params[3] == 0) == (data.params[3] == 0) &&
-           std::memcmp(key.row0, data.row0, sizeof(key.row0)) == 0 &&
-           std::memcmp(key.row1, data.row1, sizeof(key.row1)) == 0 &&
-           std::memcmp(key.surface, data.surface, sizeof(key.surface)) == 0;
+           !rstd::mem::memcmp(key.row0, data.row0, usize(sizeof(key.row0))) &&
+           !rstd::mem::memcmp(key.row1, data.row1, usize(sizeof(key.row1))) &&
+           !rstd::mem::memcmp(key.surface, data.surface, usize(sizeof(key.surface)));
 }
 
 auto QuadMapping::quad(const DrawData &data, VkExtent2D extent) const -> Option<RasterBounds> {
@@ -66,12 +64,11 @@ auto QuadMapping::quad(const DrawData &data, VkExtent2D extent) const -> Option<
     auto y = Range(data.rect[1]) - my + Range(0, 1) * (Range(data.rect[3]) + my * Range(2));
     auto world_x = a * x + c * y + Range(data.row0[2]);
     auto world_y = b * x + d * y + Range(data.row1[2]);
-    auto screen_x = (world_x / Range(data.surface[0]) * Range(2) - Range(1) + Range(1)) *
-                    Range(double(extent.width) / 2);
-    auto screen_y = (world_y / Range(data.surface[1]) * Range(2) - Range(1) + Range(1)) *
-                    Range(double(extent.height) / 2);
-    RasterBounds bounds{screen_x.low - 2, screen_y.low - 2, screen_x.high + 2,
-                        screen_y.high + 2};
+    auto screen_x =
+        (world_x / Range(data.surface[0]) * Range(2) - Range(1) + Range(1)) * Range(double(extent.width) / 2);
+    auto screen_y =
+        (world_y / Range(data.surface[1]) * Range(2) - Range(1) + Range(1)) * Range(double(extent.height) / 2);
+    RasterBounds bounds{screen_x.low - 2, screen_y.low - 2, screen_x.high + 2, screen_y.high + 2};
     if (!finite_bounds(bounds))
         return None();
     return Some(RasterBounds(bounds));
@@ -98,8 +95,7 @@ namespace {
 auto center(const DrawData &data) -> Point {
     auto x = double(data.rect[0]) + double(data.rect[2]) / 2;
     auto y = double(data.rect[1]) + double(data.rect[3]) / 2;
-    return {data.row0[0] * x + data.row0[1] * y + data.row0[2],
-            data.row1[0] * x + data.row1[1] * y + data.row1[2]};
+    return {data.row0[0] * x + data.row0[1] * y + data.row0[2], data.row1[0] * x + data.row1[1] * y + data.row1[2]};
 }
 
 auto around(Point center, double rx, double ry) -> RasterBounds {
@@ -127,18 +123,20 @@ auto quad_inside(const DrawData &data, VkExtent2D extent, RasterBounds bounds) -
     const auto sy = double(extent.height) / data.surface[1];
     const auto scale = double(data.surface[2]);
     auto usable_scale = [](double value) { return value >= 0x1p-16 && value <= 0x1p16; };
-    if (!usable_scale(sx) || !usable_scale(sy) || !usable_scale(scale) ||
-        data.rect[2] < 0 || data.rect[3] < 0) return false;
+    if (!usable_scale(sx) || !usable_scale(sy) || !usable_scale(scale) || data.rect[2] < 0 || data.rect[3] < 0)
+        return false;
     const double a = data.row0[0], c = data.row0[1], b = data.row1[0], d = data.row1[1];
     const auto aa = std::fabs(a), ac = std::fabs(c), ab = std::fabs(b), ad = std::fabs(d);
-    if (aa + ac + ab + ad > 0x1p16) return false;
+    if (aa + ac + ab + ad > 0x1p16)
+        return false;
 
     double mx{}, my{};
     if (data.params[3] == 0) {
         // Enclose the vertex shader determinant and both divisions, including FMA contraction.
         const auto p = a * d, q = c * b;
         const auto determinant = std::fabs(p - q) - (std::fabs(p) + std::fabs(q)) * error;
-        if (determinant <= 0x1p-16) return false;
+        if (determinant <= 0x1p-16)
+            return false;
         const auto inverse = (1 + error) / (determinant * scale);
         mx = (ad + ac) * inverse;
         my = (ab + aa) * inverse;
@@ -152,12 +150,13 @@ auto quad_inside(const DrawData &data, VkExtent2D extent, RasterBounds bounds) -
     const auto y = local(data.rect[1], data.rect[3], my);
     const auto abs_x = std::fmax(std::fabs(x.low), std::fabs(x.high));
     const auto abs_y = std::fmax(std::fabs(y.low), std::fabs(y.high));
-    if (abs_x > working_limit || abs_y > working_limit) return false;
+    if (abs_x > working_limit || abs_y > working_limit)
+        return false;
 
-    auto fits = [&](double u, double v, double t, double pixels_per_unit, Index pixels,
-                    double low, double high) {
+    auto fits = [&](double u, double v, double t, double pixels_per_unit, Index pixels, double low, double high) {
         const auto magnitude = std::fabs(u) * abs_x + std::fabs(v) * abs_y + std::fabs(t);
-        if (magnitude > working_limit) return false;
+        if (magnitude > working_limit)
+            return false;
         const auto lo = u * (u < 0 ? x.high : x.low) + v * (v < 0 ? y.high : y.low) + t;
         const auto hi = u * (u < 0 ? x.low : x.high) + v * (v < 0 ? y.low : y.high) + t;
         // Budget rounding for the affine dot, NDC conversion, and subpixel rasterization.
@@ -173,8 +172,8 @@ auto outside(RasterBounds a, RasterBounds b) -> bool {
 }
 
 auto intersect(RasterBounds a, RasterBounds b) -> RasterBounds {
-    return {rstd::cmp::max(a.left, b.left), rstd::cmp::max(a.top, b.top),
-            rstd::min(a.right, b.right), rstd::min(a.bottom, b.bottom)};
+    return {rstd::cmp::max(a.left, b.left), rstd::cmp::max(a.top, b.top), rstd::min(a.right, b.right),
+            rstd::min(a.bottom, b.bottom)};
 }
 
 auto clip_tolerance(const GpuClip &clip, float scale_x, float scale_y) -> ClipTolerance {
@@ -182,8 +181,10 @@ auto clip_tolerance(const GpuClip &clip, float scale_x, float scale_y) -> ClipTo
     const auto derivative = std::hypot(double(clip.row0[0]), double(clip.row1[0])) / scale_x +
                             std::hypot(double(clip.row0[1]), double(clip.row1[1])) / scale_y;
     double magnitude = 1;
-    for (auto value : clip.rect) magnitude += std::fabs(value);
-    for (auto value : clip.radii) magnitude += std::fabs(value);
+    for (auto value : clip.rect)
+        magnitude += std::fabs(value);
+    for (auto value : clip.radii)
+        magnitude += std::fabs(value);
     const auto aa_margin = std::isfinite(derivative) ? 4 * std::fmax(derivative, 0.0001) : derivative;
     return {aa_margin, magnitude};
 }
@@ -206,14 +207,14 @@ auto coverage_margin(RasterBounds local, ClipTolerance tolerance) -> Option<doub
 }
 } // namespace
 
-auto clipped(RasterBounds pixels, const GpuClip &clip, ClipTolerance tolerance,
-             float scale_x, float scale_y) -> bool {
-    if (clip.params[2] == 0) return true;
+auto clipped(RasterBounds pixels, const GpuClip &clip, ClipTolerance tolerance, float scale_x, float scale_y) -> bool {
+    if (clip.params[2] == 0)
+        return true;
     const auto local = local_bounds(pixels, clip, scale_x, scale_y);
     const auto margin = coverage_margin(local, tolerance);
-    if (!margin) return false;
-    RasterBounds expanded{clip.rect[0] - *margin, clip.rect[1] - *margin,
-                          double(clip.rect[0]) + clip.rect[2] + *margin,
+    if (!margin)
+        return false;
+    RasterBounds expanded{clip.rect[0] - *margin, clip.rect[1] - *margin, double(clip.rect[0]) + clip.rect[2] + *margin,
                           double(clip.rect[1]) + clip.rect[3] + *margin};
     return outside(local, expanded);
 }
@@ -226,23 +227,28 @@ auto solid_half_size(Size half, const GpuClip &clip, double margin) -> Size {
         return {half.width * factor, half.height * factor};
     }
     double radius{};
-    for (auto corner : clip.radii) radius = std::fmax(radius, corner);
+    for (auto corner : clip.radii)
+        radius = std::fmax(radius, corner);
     const auto inset = radius * (1 - diagonal) + margin;
     return {half.width - inset, half.height - inset};
 }
 
-auto certified_inner(RasterBounds parent, const GpuClip &clip, ClipTolerance tolerance,
-                     float scale_x, float scale_y, Size half, auto project) -> Option<RasterBounds> {
-    if (half.width <= 0 || half.height <= 0) return None();
+auto certified_inner(RasterBounds parent, const GpuClip &clip, ClipTolerance tolerance, float scale_x, float scale_y,
+                     Size half, auto project) -> Option<RasterBounds> {
+    if (half.width <= 0 || half.height <= 0)
+        return None();
     const RasterBounds neighborhood{parent.left - 2, parent.top - 2, parent.right + 2, parent.bottom + 2};
     const auto margin = coverage_margin(local_bounds(neighborhood, clip, scale_x, scale_y), tolerance);
-    if (!margin) return None();
+    if (!margin)
+        return None();
     const auto solid = solid_half_size(half, clip, *margin);
-    if (!(solid.width > 0 && solid.height > 0)) return None();
+    if (!(solid.width > 0 && solid.height > 0))
+        return None();
     const auto candidate = intersect(parent, project(solid));
     const RasterBounds device{std::ceil(candidate.left) + 1, std::ceil(candidate.top) + 1,
                               std::floor(candidate.right) - 1, std::floor(candidate.bottom) - 1};
-    if (!(device.left < device.right && device.top < device.bottom)) return None();
+    if (!(device.left < device.right && device.top < device.bottom))
+        return None();
     const auto local = local_bounds(device, clip, scale_x, scale_y);
     const auto safe = around({clip.rect[0] + half.width, clip.rect[1] + half.height}, solid.width, solid.height);
     if (local.left >= safe.left && local.top >= safe.top && local.right <= safe.right && local.bottom <= safe.bottom)
@@ -250,10 +256,8 @@ auto certified_inner(RasterBounds parent, const GpuClip &clip, ClipTolerance tol
     return None();
 }
 
-void project_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, float scale_y,
-                  bool restrict_outer) {
-    const Transform inverse{clip.row0[0], clip.row1[0], clip.row0[1], clip.row1[1],
-                            clip.row0[2], clip.row1[2]};
+void project_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, float scale_y, bool restrict_outer) {
+    const Transform inverse{clip.row0[0], clip.row1[0], clip.row0[1], clip.row1[1], clip.row0[2], clip.row1[2]};
     const auto forward = inverse.inverse();
     if (!forward || !(scale_x > 0 && scale_y > 0)) {
         coverage.keep = None();
@@ -269,7 +273,7 @@ void project_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, fl
     const auto by = std::fabs(forward->b) * scale_y, dy = std::fabs(forward->d) * scale_y;
     const auto rx = ax * hx + cx * hy, ry = by * hx + dy * hy;
     const auto estimate = around(pixel, rx + (ax + cx) * coverage.tolerance.aa_margin + 2,
-                                  ry + (by + dy) * coverage.tolerance.aa_margin + 2);
+                                 ry + (by + dy) * coverage.tolerance.aa_margin + 2);
     if (!finite_bounds(estimate) || rx <= 0 || ry <= 0) {
         coverage.keep = None();
         coverage.inner = None();
@@ -286,15 +290,16 @@ void project_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, fl
         return around(pixel, half_x * factor, half_y * factor);
     };
     if (coverage.inner)
-        coverage.inner = certified_inner(*coverage.inner, clip, coverage.tolerance,
-                                         scale_x, scale_y, {hx, hy}, project_inside);
+        coverage.inner =
+            certified_inner(*coverage.inner, clip, coverage.tolerance, scale_x, scale_y, {hx, hy}, project_inside);
 
     if (coverage.keep) {
         // Fit the hint inside the local rectangle. Only CPU retention uses it.
         coverage.keep = Some(intersect(*coverage.keep, project_inside({hx, hy})));
     }
 
-    if (!restrict_outer) return;
+    if (!restrict_outer)
+        return;
     auto &outer = coverage.outer;
     auto rejects = [&](RasterBounds strip) { return clipped(strip, clip, coverage.tolerance, scale_x, scale_y); };
     if (outside(estimate, outer)) {
@@ -313,8 +318,7 @@ void project_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, fl
 }
 } // namespace
 
-void prepare_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, float scale_y,
-                  bool restrict_outer) {
+void prepare_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, float scale_y, bool restrict_outer) {
     coverage.empty |= clip.params[2] == 0;
     if (!coverage.empty) {
         coverage.tolerance = clip_tolerance(clip, scale_x, scale_y);
@@ -326,13 +330,13 @@ void prepare_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, fl
     }
 }
 
-auto prepare_clips(slice<GpuClip> clips, slice<ClipInstance> instances, RasterBounds surface,
-                   float scale_x, float scale_y, bool build_inner)
-    -> Vec<ClipCoverage> {
+auto prepare_clips(slice<GpuClip> clips, slice<ClipInstance> instances, RasterBounds surface, float scale_x,
+                   float scale_y, bool build_inner) -> Vec<ClipCoverage> {
     Vec<ClipCoverage> prepared;
     prepared.reserve(clips.len());
     ClipCoverage root{surface, Some(RasterBounds(surface))};
-    if (build_inner) root.inner = Some(RasterBounds(surface));
+    if (build_inner)
+        root.inner = Some(RasterBounds(surface));
     for (usize index{}; index < clips.len(); ++index) {
         const auto &clip = clips[index];
         const auto parent = clip.params[1] < 0 ? no_clip : static_cast<Index>(clip.params[1]);

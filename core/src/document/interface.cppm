@@ -104,8 +104,7 @@ class UiDocument {
     auto write_text_color(UiId id, Node &node, Color value) -> bool;
     auto write_visible(UiId id, Node &node, bool value) -> bool;
     auto write_image(UiId id, Node &node, Option<ImageData> data) -> bool;
-    template <class T>
-    auto value_target(UiId id, UiValueProperty property) -> Result<UiPropertyTarget<T>, UiError> {
+    template <class T> auto value_target(UiId id, UiValueProperty property) -> Result<UiPropertyTarget<T>, UiError> {
         auto node = resolve(id);
         if (!node)
             return Err(UiError::InvalidId);
@@ -120,13 +119,8 @@ class UiDocument {
         }
         if (value_targets_.len() >= usize(4096))
             return Err(UiError::Limit);
-        auto target = rstd::rc::make_rc<UiTargetState>(
-            UiTargetState{session_,
-                          id,
-                          property,
-                          lease_owner_.guard(),
-                          {true, mounted(id), node->mount_generation},
-                          {}});
+        auto target = rstd::rc::make_rc<UiTargetState>(UiTargetState{
+            session_, id, property, lease_owner_.guard(), {true, mounted(id), node->mount_generation}, {}});
         value_targets_.push(target.downgrade());
         return Ok(UiPropertyTarget<T>(rstd::move(target)));
     }
@@ -163,9 +157,7 @@ class UiDocument {
         return result;
     }
     static auto effective_style(const Node &node) -> NodeStyle { return effective_style(node, node.style); }
-    static auto property_index(PresentationProperty property) -> unsigned {
-        return static_cast<unsigned>(property);
-    }
+    static auto property_index(PresentationProperty property) -> unsigned { return static_cast<unsigned>(property); }
     auto property_occupied(Node &node, PresentationProperty property) -> bool {
         auto owner = node.property_owner[property_index(property)].upgrade();
         return owner.is_some() && owner->get()->active && owner->get()->owner.alive() &&
@@ -176,18 +168,16 @@ class UiDocument {
     auto validate_style(Node &node, const NodeStylePatch &patch) -> Result<NodeStyle, UiError>;
     void style_changed(UiId id, Node &node, const NodeStyle &base);
     void revoke_property(Node &node, PresentationProperty property);
-    auto read_property(UiId id, Node &node, PresentationProperty property, bool base = false)
-        -> PropertyWrite;
+    auto read_property(UiId id, Node &node, PresentationProperty property, bool base = false) -> PropertyWrite;
     auto valid_property(const PropertyWrite &write, const Node &node) const -> bool;
     void apply_property(Node &node, const PropertyWrite &write);
     auto animation_index(AnimationId id) const -> Option<usize>;
     auto animation_reservations() const -> usize;
-    void apply_overlay(UiId id, Node &node, AnimationProperty property,
-                       const AnimationValue *value);
+    void apply_overlay(UiId id, Node &node, AnimationProperty property, const AnimationValue *value);
     void end_animation(usize index, AnimationEndReason reason, bool clear_overlay = true);
     void detach_animations(UiId id);
-    auto start_animation(UiId id, AnimationProperty property, AnimationValue to,
-                         AnimationOptions options) -> Result<AnimationId, AnimationError>;
+    auto start_animation(UiId id, AnimationProperty property, AnimationValue to, AnimationOptions options)
+        -> Result<AnimationId, AnimationError>;
     void remount(UiId id, slice<UiId> preserved = {});
     static auto limit(Scalar value, Scalar maximum) -> Scalar {
         return value < 0 ? 0 : value > maximum ? maximum : value;
@@ -200,12 +190,12 @@ class UiDocument {
     }
     auto mounted(UiId id) -> bool;
     static auto viewport_offset(const ViewportLayout &view, Point requested) -> Point {
-        if (view.metrics.boundary==ViewportBoundary::Clamped)
-            return {limit(requested.x,view.metrics.maximum.x),limit(requested.y,view.metrics.maximum.y)};
-        return {view.axes.horizontal ? requested.x : 0,view.axes.vertical ? requested.y : 0};
+        if (view.metrics.boundary == ViewportBoundary::Clamped)
+            return {limit(requested.x, view.metrics.maximum.x), limit(requested.y, view.metrics.maximum.y)};
+        return {view.axes.horizontal ? requested.x : 0, view.axes.vertical ? requested.y : 0};
     }
     static void clamp_viewport(ViewportLayout &view) {
-        view.metrics.offset = viewport_offset(view,view.requested);
+        view.metrics.offset = viewport_offset(view, view.requested);
         view.requested = view.metrics.offset;
     }
     static auto intersection(Option<Scalar> a, Option<Scalar> b) -> Option<Scalar> {
@@ -219,8 +209,7 @@ class UiDocument {
     static auto bounded(Scalar value, Scalar minimum, Option<Scalar> maximum) -> Scalar {
         return constrain(value < minimum ? minimum : value, maximum);
     }
-    auto layout_failure(UiId id, LayoutIssue issue, UiError error = UiError::LayoutFailed)
-        -> Option<UiError>;
+    auto layout_failure(UiId id, LayoutIssue issue, UiError error = UiError::LayoutFailed) -> Option<UiError>;
     struct MeasureContext;
     struct ArrangeContext;
     struct ModifierMeasure;
@@ -241,8 +230,7 @@ class UiDocument {
     static auto aligned_offset(Scalar remaining, Alignment align) -> Scalar {
         return align == Alignment::Center ? remaining / 2 : align == Alignment::End ? remaining : 0;
     }
-    auto arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped = {})
-        -> Option<UiError>;
+    auto arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped = {}) -> Option<UiError>;
     static auto text_origin(const Node &node) -> Point {
         const auto &text = **node.text;
         auto bounds = text.layout->logical_bounds();
@@ -254,8 +242,7 @@ class UiDocument {
     static auto place_image_content(const Node &node) -> Option<ImagePlacement>;
     auto paint(UiId id, Node &node) -> Option<UiError>;
     auto make_visual(UiId id, bool content_geometry = true) -> Result<UiVisual, UiError>;
-    auto collect(UiId id, UiUpdate::Data &output, Index depth, bool recording = true)
-        -> Option<UiError>;
+    auto collect(UiId id, UiUpdate::Data &output, Index depth, bool recording = true) -> Option<UiError>;
     void erase(UiId id);
 
   public:
@@ -263,10 +250,14 @@ class UiDocument {
         UiDocument *document_;
         friend class UiDocument;
         explicit ReadScope(UiDocument &value) : document_(&value) {}
+
       public:
         ReadScope(const ReadScope &) = delete;
         ReadScope(ReadScope &&other) : document_(rstd::exchange(other.document_, nullptr)) {}
-        ~ReadScope() { if (document_) document_->evaluating_ = false; }
+        ~ReadScope() {
+            if (document_)
+                document_->evaluating_ = false;
+        }
     };
     auto acquire_read() -> Result<ReadScope, UiError>;
     class PreparedEdit {
@@ -282,7 +273,10 @@ class UiDocument {
             bool relation_changed{}, children_changed{}, created{}, updated{};
             Vec<UiNodeStateSlot> states;
             Vec<UiNodeStateUpdate> patches;
-            struct StateType { NodeStateKey key; rstd::any::TypeId type; };
+            struct StateType {
+                NodeStateKey key;
+                rstd::any::TypeId type;
+            };
             Vec<StateType> state_types;
             Option<UiTreePermit> children_owner;
             Option<NodeStyle> previous_style;
@@ -291,7 +285,9 @@ class UiDocument {
             Option<BindingGuard> previous_layout_binding;
             bool layout_changed{};
         };
-        struct Retirement final : UiEditRetirement { Vec<Entry> entries; };
+        struct Retirement final : UiEditRetirement {
+            Vec<Entry> entries;
+        };
         Serial session_{}, base_{}, batch_{};
         BindingGuard lifetime_;
         UiTreeAccess access_;
@@ -309,38 +305,57 @@ class UiDocument {
         PreparedEdit(const PreparedEdit &) = delete;
         PreparedEdit(PreparedEdit &&) = default;
         auto operator=(PreparedEdit &&) -> PreparedEdit & = default;
-        auto id(UiNodeRef ref) const -> UiId { return ref.batch == batch_ && ref.index < entries_.len() ? entries_[ref.index].id : UiId{}; }
+        auto id(UiNodeRef ref) const -> UiId {
+            return ref.batch == batch_ && ref.index < entries_.len() ? entries_[ref.index].id : UiId{};
+        }
         auto retired() const -> slice<UiId> { return retired_.as_slice(); }
         auto state_type(UiNodeRef ref, NodeStateKey key = {}) const -> Option<rstd::any::TypeId> {
             if (ref.batch == batch_ && ref.index < entries_.len())
-                for (const auto &state : entries_[ref.index].state_types) if (state.key == key) return Some(rstd::any::TypeId(state.type));
+                for (const auto &state : entries_[ref.index].state_types)
+                    if (state.key == key)
+                        return Some(rstd::any::TypeId(state.type));
             return None();
         }
-        auto children(UiNodeRef ref) const -> slice<UiId> { return ref.batch == batch_ && ref.index < entries_.len() ? entries_[ref.index].children.as_slice() : slice<UiId>{}; }
+        auto children(UiNodeRef ref) const -> slice<UiId> {
+            return ref.batch == batch_ && ref.index < entries_.len() ? entries_[ref.index].children.as_slice()
+                                                                     : slice<UiId>{};
+        }
         auto viewport_axes(UiId id, ScrollAxes value) -> Result<empty, UiError> {
-            for (auto &entry : entries_) if (entry.id == id) {
-                if (entry.kind != LayoutKind::Viewport) return Err(UiError::InvalidValue);
-                entry.axes = Some(value); return Ok(empty{});
-            }
+            for (auto &entry : entries_)
+                if (entry.id == id) {
+                    if (entry.kind != LayoutKind::Viewport)
+                        return Err(UiError::InvalidValue);
+                    entry.axes = Some(value);
+                    return Ok(empty{});
+                }
             return Err(UiError::InvalidId);
         }
         template <class T> auto state(UiNodeRef ref, T value, NodeStateKey key = {}) -> Result<empty, UiError> {
-            if (!lifetime_.alive()) return Err(UiError::Cancelled);
-            if (ref.batch != batch_ || ref.index >= entries_.len()) return Err(UiError::InvalidId);
+            if (!lifetime_.alive())
+                return Err(UiError::Cancelled);
+            if (ref.batch != batch_ || ref.index >= entries_.len())
+                return Err(UiError::InvalidId);
             auto &entry = entries_[ref.index];
-            if (state_type(ref, key).is_some()) return Err(UiError::InvalidValue);
+            if (state_type(ref, key).is_some())
+                return Err(UiError::InvalidValue);
             auto node = entry.fresh.is_some() ? &*entry.fresh : document_->resolve(entry.id);
-            if (!node) return Err(UiError::InvalidId);
+            if (!node)
+                return Err(UiError::InvalidId);
             node->states.reserve(entry.states.len() + usize(1));
             auto stored = Box<UiStoredState<T>>::make(rstd::move(value));
-            entry.states.push({key, Box<UiNodeState>::from_raw(rstd::move(stored).into_raw().template cast<UiNodeState>())});
-            entry.state_types.push({key, rstd::any::TypeId::of<T>()}); return Ok(empty{});
+            entry.states.push(
+                {key, Box<UiNodeState>::from_raw(rstd::move(stored).into_raw().template cast<UiNodeState>())});
+            entry.state_types.push({key, rstd::any::TypeId::of<T>()});
+            return Ok(empty{});
         }
     };
     auto node_kind(const UiEditBatch &edit, UiNodeRef ref) -> Result<LayoutKind, UiError>;
     auto prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError>;
     auto publish(PreparedEdit edit) -> Result<UiCommitReport, UiError>;
-    void notify_edit_targets() { if (!editing_ && !evaluating_) notify_targets(); }
+    void notify_edit_targets() {
+        if (!editing_ && !evaluating_)
+            notify_targets();
+    }
     class RouteScope {
         UiDocument *document_;
         friend class UiDocument;
@@ -367,9 +382,7 @@ class UiDocument {
     auto claim_children(UiId id) -> Result<UiTreeOwner, UiError>;
     auto release_children(UiId id, const UiTreeOwner &owner) -> Result<empty, UiError>;
     auto lifetime() const -> BindingGuard { return lease_owner_.guard(); }
-    auto paint_diagnostics() const -> slice<PaintDiagnostic> {
-        return paint_diagnostics_.as_slice();
-    }
+    auto paint_diagnostics() const -> slice<PaintDiagnostic> { return paint_diagnostics_.as_slice(); }
     auto invalidate_paint(UiId id) -> Result<empty, UiError>;
     auto invalidate_placement(UiId id) -> Result<empty, UiError>;
     auto phase_diagnostics() const -> slice<UiPhaseDiagnostic> { return phase_diagnostics_.as_slice(); }
@@ -377,7 +390,8 @@ class UiDocument {
     auto revision() const -> Serial { return revision_; }
     auto routing() const -> bool { return routing_ || evaluating_ || editing_; }
     auto can_route() const -> bool {
-        return !routing_ && !draining_ && !animation_dispatching_ && !layout_active_ && !painting_ && !evaluating_ && !editing_;
+        return !routing_ && !draining_ && !animation_dispatching_ && !layout_active_ && !painting_ && !evaluating_ &&
+               !editing_;
     }
     auto can_animate() const -> bool { return !layout_active_ && !painting_ && !evaluating_ && !editing_; }
     auto acquire_route() -> Result<RouteScope, UiError>;
@@ -399,20 +413,18 @@ class UiDocument {
         }
         auto id = next_mutation_++;
         auto item = Box<Deferred<F>>::make(id, rstd::move(callback));
-        mutations_.push(
-            Box<Mutation>::from_raw(rstd::move(item).into_raw().template cast<Mutation>()));
+        mutations_.push(Box<Mutation>::from_raw(rstd::move(item).into_raw().template cast<Mutation>()));
         bindings_.wake();
         return Ok(id);
     }
     auto rejected_cleanup_count() const -> Serial { return rejected_cleanups_; }
-    template <class F>
-    auto defer(UiId target, BindingGuard guard, F callback) -> Result<Serial, UiError> {
+    template <class F> auto defer(UiId target, BindingGuard guard, F callback) -> Result<Serial, UiError> {
         auto mount = mount_state(target);
         if (mount.is_err())
             return Err(mount.unwrap_err());
         auto generation = mount.unwrap().generation;
-        return defer([target, generation, guard, callback = rstd::move(callback)](
-                         UiDocument &document) mutable -> Result<empty, UiError> {
+        return defer([target, generation, guard,
+                      callback = rstd::move(callback)](UiDocument &document) mutable -> Result<empty, UiError> {
             auto current = document.mount_state(target);
             if (!guard.alive() || current.is_err() || current.unwrap().generation != generation)
                 return Err(UiError::Cancelled);
@@ -420,19 +432,16 @@ class UiDocument {
         });
     }
     template <class T, class F>
-    auto defer(UiId target, BindingGuard guard, rstd::rc::Weak<T> receiver, F callback)
-        -> Result<Serial, UiError> {
+    auto defer(UiId target, BindingGuard guard, rstd::rc::Weak<T> receiver, F callback) -> Result<Serial, UiError> {
         auto mount = mount_state(target);
         if (mount.is_err())
             return Err(mount.unwrap_err());
         auto generation = mount.unwrap().generation;
         return defer([target, generation, guard, receiver = rstd::move(receiver),
-                      callback = rstd::move(callback)](
-                         UiDocument &document) mutable -> Result<empty, UiError> {
+                      callback = rstd::move(callback)](UiDocument &document) mutable -> Result<empty, UiError> {
             auto current = document.mount_state(target);
             auto value = receiver.upgrade();
-            if (!guard.alive() || value.is_none() || current.is_err() ||
-                current.unwrap().generation != generation)
+            if (!guard.alive() || value.is_none() || current.is_err() || current.unwrap().generation != generation)
                 return Err(UiError::Cancelled);
             return callback(*value->get(), document);
         });
@@ -470,8 +479,7 @@ class UiDocument {
         if (!style.valid() || (T::layout == LayoutKind::Viewport && style.clip.enabled))
             return Err(UiError::InvalidValue);
         usize index{};
-        while (index < slots_.len() &&
-               (slots_[index].node.is_some() || slots_[index].generation == ~Serial{}))
+        while (index < slots_.len() && (slots_[index].node.is_some() || slots_[index].generation == ~Serial{}))
             ++index;
         if (index.to_primitive() >= 1'000'000)
             return Err(UiError::Limit);
@@ -487,17 +495,19 @@ class UiDocument {
         if constexpr (T::layout == LayoutKind::Scene)
             slots_[index].node->scene = Some(Box<SceneContent>::make());
         changed(false);
-        return Ok(
-            UiId{session_, static_cast<Index>(index.to_primitive()), slots_[index].generation});
+        return Ok(UiId{session_, static_cast<Index>(index.to_primitive()), slots_[index].generation});
     }
     auto parent_relation(UiId child) -> Result<Option<UiRelation>, UiError>;
     auto is_descendant(UiId root, UiId child) -> Result<bool, UiError>;
     auto child_relation(UiId parent, UiId child) -> Result<UiRelation, UiError>;
     auto attach(UiId parent, UiId child, const UiTreeAccess &access = {}) -> Result<empty, UiError>;
-    template <class T> auto append(UiId parent, NodeStyle style = {}, const UiTreeAccess &access = {}) -> Result<UiId, UiError> {
+    template <class T>
+    auto append(UiId parent, NodeStyle style = {}, const UiTreeAccess &access = {}) -> Result<UiId, UiError> {
         if (!valid(parent))
             return Err(UiError::InvalidId);
-        auto allowed = children_access(parent, access); if (allowed.is_err()) return Err(allowed.unwrap_err());
+        auto allowed = children_access(parent, access);
+        if (allowed.is_err())
+            return Err(allowed.unwrap_err());
         auto result = create<T>(style);
         if (result.is_err())
             return result;
@@ -517,15 +527,14 @@ class UiDocument {
     auto text_target(UiId id) -> Result<UiPropertyTarget<String>, UiError>;
     auto visible_target(UiId id) -> Result<UiPropertyTarget<bool>, UiError>;
     auto image_target(UiId id) -> Result<UiPropertyTarget<Option<ImageData>>, UiError>;
-    template <class T>
-    auto claim_value_writer(const UiPropertyTarget<T> &target)
-        -> Result<UiValueWriter<T>, UiError> {
+    template <class T> auto claim_value_writer(const UiPropertyTarget<T> &target) -> Result<UiValueWriter<T>, UiError> {
         if (layout_active_ || painting_ || evaluating_ || editing_)
             return Err(UiError::Routing);
         if (target.document() != session_ || !target.status().valid)
             return Err(UiError::InvalidId);
         auto node = resolve(target.node());
-        if (target.state_->property == UiValueProperty::Visible && property_occupied(*node, PresentationProperty::Visible))
+        if (target.state_->property == UiValueProperty::Visible &&
+            property_occupied(*node, PresentationProperty::Visible))
             return Err(UiError::PropertyOwned);
         if (value_occupied(*node, target.state_->property))
             return Err(UiError::PropertyOwned);
@@ -534,8 +543,7 @@ class UiDocument {
         return Ok(UiValueWriter<T>(rstd::move(writer)));
     }
     template <class T, class F>
-    auto observe_target(UiPropertyTarget<T> target, F callback)
-        -> Result<UiTargetSubscription, UiError> {
+    auto observe_target(UiPropertyTarget<T> target, F callback) -> Result<UiTargetSubscription, UiError> {
         if (target.document() != session_ || !target.status().valid)
             return Err(UiError::InvalidId);
         auto &state = *target.state_.get();
@@ -544,82 +552,72 @@ class UiDocument {
             return Err(UiError::Limit);
         auto lifetime = bindings_.make();
         state.observers.push(rstd::rc::make_rc<UiTargetObserver>(UiTargetObserver{
-            lifetime.guard(),
-            Box<rstd::dyn<rstd::FnMut<void(UiTargetStatus)>>>::make(rstd::move(callback))}));
+            lifetime.guard(), Box<rstd::dyn<rstd::FnMut<void(UiTargetStatus)>>>::make(rstd::move(callback))}));
         return Ok(rstd::move(lifetime));
     }
     auto apply_values(UiValueBatch batch) -> Result<usize, UiValueBatchError>;
     auto take_over(slice<PropertyKey> keys, TakeoverPolicy policy = TakeoverPolicy::PreserveCurrent)
         -> Result<PresentationLease, UiError>;
-    auto write_presentation(PresentationLease &lease, const PresentationBatch &batch,
-                            Option<BindingGuard> driver = {}) -> Result<empty, UiError>;
+    auto write_presentation(PresentationLease &lease, const PresentationBatch &batch, Option<BindingGuard> driver = {})
+        -> Result<empty, UiError>;
     auto set_presentation(const PresentationBatch &batch) -> Result<empty, UiError>;
-    auto release_presentation(PresentationLease &lease,
-                              LeaseEndPolicy policy = LeaseEndPolicy::CommitCurrent)
+    auto release_presentation(PresentationLease &lease, LeaseEndPolicy policy = LeaseEndPolicy::CommitCurrent)
         -> Result<empty, UiError>;
     auto base_style(UiId id) -> Result<NodeStyle, UiError>;
     auto resolved_style(UiId id) -> Result<NodeStyle, UiError>;
     // Capture recorded paint in the source parent's coordinates.
     auto capture_painted_subtree(UiId id, Index node_limit) -> Result<PaintedSubtree, UiError>;
     auto append_painted_subtree(UiId parent, PaintedSubtree snapshot) -> Result<UiId, UiError>;
-    auto animate_transform(UiId id, Transform to, AnimationOptions options = {})
-        -> Result<AnimationId, AnimationError>;
-    auto animate_opacity(UiId id, Scalar to, AnimationOptions options = {})
-        -> Result<AnimationId, AnimationError>;
-    auto animate_width(UiId id, Scalar to, AnimationOptions options = {})
-        -> Result<AnimationId, AnimationError>;
-    auto animate_height(UiId id, Scalar to, AnimationOptions options = {})
-        -> Result<AnimationId, AnimationError>;
-    auto animate_background(UiId id, Color to, AnimationOptions options = {})
-        -> Result<AnimationId, AnimationError>;
+    auto animate_transform(UiId id, Transform to, AnimationOptions options = {}) -> Result<AnimationId, AnimationError>;
+    auto animate_opacity(UiId id, Scalar to, AnimationOptions options = {}) -> Result<AnimationId, AnimationError>;
+    auto animate_width(UiId id, Scalar to, AnimationOptions options = {}) -> Result<AnimationId, AnimationError>;
+    auto animate_height(UiId id, Scalar to, AnimationOptions options = {}) -> Result<AnimationId, AnimationError>;
+    auto animate_background(UiId id, Color to, AnimationOptions options = {}) -> Result<AnimationId, AnimationError>;
     auto animation_state(AnimationId id) const -> Result<AnimationState, AnimationError>;
     auto retarget_animation(AnimationId id, AnimationValue to, AnimationOptions options)
         -> Result<empty, AnimationError>;
     auto retarget_animation(AnimationId id, AnimationValue to) -> Result<empty, AnimationError>;
     auto cancel_animation(AnimationId id) -> Result<empty, AnimationError>;
-    template <class F>
-    auto on_animation_end(AnimationId id, F callback) -> Result<empty, AnimationError> {
+    template <class F> auto on_animation_end(AnimationId id, F callback) -> Result<empty, AnimationError> {
         if ((layout_active_ || painting_ || evaluating_ || editing_))
             return Err(AnimationError::Reentrant);
         auto index = animation_index(id);
         if (index.is_none())
             return Err(AnimationError::InvalidHandle);
         auto item = Box<AnimationFunction<F>>::make(rstd::move(callback));
-        animations_[*index].callback = Some(Box<AnimationCallback>::from_raw(
-            rstd::move(item).into_raw().template cast<AnimationCallback>()));
+        animations_[*index].callback =
+            Some(Box<AnimationCallback>::from_raw(rstd::move(item).into_raw().template cast<AnimationCallback>()));
         return Ok(empty{});
     }
     template <class F>
-    auto on_animation_end(AnimationId id, BindingGuard guard, F callback)
-        -> Result<empty, AnimationError> {
-        return on_animation_end(id, [guard, callback = rstd::move(callback)](
-                                        UiDocument &document, const AnimationEvent &event) mutable {
-            if (!guard.alive())
-                return;
-            if (event.reason == AnimationEndReason::Finished) {
-                auto mount = document.mount_state(event.target);
-                if (mount.is_err() || mount.unwrap().generation != event.mount_generation)
-                    return;
-            }
-            callback(document, event);
-        });
-    }
-    template <class T, class F>
-    auto on_animation_end(AnimationId id, BindingGuard guard, rstd::rc::Weak<T> receiver,
-                          F callback) -> Result<empty, AnimationError> {
+    auto on_animation_end(AnimationId id, BindingGuard guard, F callback) -> Result<empty, AnimationError> {
         return on_animation_end(
-            id, [guard, receiver = rstd::move(receiver), callback = rstd::move(callback)](
-                    UiDocument &document, const AnimationEvent &event) mutable {
-                auto value = receiver.upgrade();
-                if (!guard.alive() || value.is_none())
+            id, [guard, callback = rstd::move(callback)](UiDocument &document, const AnimationEvent &event) mutable {
+                if (!guard.alive())
                     return;
                 if (event.reason == AnimationEndReason::Finished) {
                     auto mount = document.mount_state(event.target);
                     if (mount.is_err() || mount.unwrap().generation != event.mount_generation)
                         return;
                 }
-                callback(*value->get(), document, event);
+                callback(document, event);
             });
+    }
+    template <class T, class F>
+    auto on_animation_end(AnimationId id, BindingGuard guard, rstd::rc::Weak<T> receiver, F callback)
+        -> Result<empty, AnimationError> {
+        return on_animation_end(id, [guard, receiver = rstd::move(receiver), callback = rstd::move(callback)](
+                                        UiDocument &document, const AnimationEvent &event) mutable {
+            auto value = receiver.upgrade();
+            if (!guard.alive() || value.is_none())
+                return;
+            if (event.reason == AnimationEndReason::Finished) {
+                auto mount = document.mount_state(event.target);
+                if (mount.is_err() || mount.unwrap().generation != event.mount_generation)
+                    return;
+            }
+            callback(*value->get(), document, event);
+        });
     }
     auto animations_active() const -> bool { return !animations_.is_empty(); }
     auto animation_sample_time() const -> Option<Serial> { return animation_time_; }
@@ -630,8 +628,7 @@ class UiDocument {
     auto close_animations() -> Result<empty, AnimationError>;
     auto set_scene_source(UiId id, Option<ContentSource> source) -> Result<empty, UiError>;
     auto set_scene_presentation(UiId id, ImageFit fit, ImageSampling sampling,
-                                Color placeholder = {0.15, 0.15, 0.15, 1})
-        -> Result<empty, UiError>;
+                                Color placeholder = {0.15, 0.15, 0.15, 1}) -> Result<empty, UiError>;
     auto scene_placement(UiId id) -> Result<Option<ScenePlacement>, UiError>;
     auto set_image(UiId id, Option<ImageData> data) -> Result<empty, UiError>;
     auto set_image_tint(UiId id, Color tint) -> Result<empty, UiError>;
@@ -645,8 +642,8 @@ class UiDocument {
     auto set_text(UiId id, const TextBoundaries &value) -> Result<empty, UiError>;
     auto set_text_format(UiId id, TextFormat format) -> Result<empty, UiError>;
 
-    auto set_text_font_spans(UiId id, TextFontSpans spans) -> Result<empty,UiError>;
-    auto set_text_font_spans(UiId id, slice<TextFontSpan> spans) -> Result<empty,UiError>;
+    auto set_text_font_spans(UiId id, TextFontSpans spans) -> Result<empty, UiError>;
+    auto set_text_font_spans(UiId id, slice<TextFontSpan> spans) -> Result<empty, UiError>;
     auto set_text_effects(UiId id, TextEffects effects) -> Result<empty, UiError>;
     auto set_text_character_spacing(UiId id, Scalar value) -> Result<empty, UiError>;
     auto set_text_color(UiId id, Color color) -> Result<empty, UiError>;
@@ -659,9 +656,8 @@ class UiDocument {
     auto text_placement(UiId id) -> Result<TextPlacement, UiError>;
     auto text_error(UiId id) -> Result<Option<TextError>, UiError>;
     template <class T>
-        requires (rstd::Impled<T, LayoutModifier> || rstd::Impled<T, DrawModifier>)
-    auto bind_modifier(UiId id, rstd::rc::Weak<T> receiver, NodeStateKey role)
-        -> Result<Binding, UiError> {
+        requires(rstd::Impled<T, LayoutModifier> || rstd::Impled<T, DrawModifier>)
+    auto bind_modifier(UiId id, rstd::rc::Weak<T> receiver, NodeStateKey role) -> Result<Binding, UiError> {
         auto binding = bindings_.make(receiver);
         struct Adapter final : ModifierReceiver {
             rstd::rc::Weak<T> receiver;
@@ -672,43 +668,51 @@ class UiDocument {
                 -> Result<Size, UiError> override {
                 if constexpr (rstd::Impled<T, LayoutModifier>) {
                     auto value = receiver.upgrade();
-                    if (value.is_none()) return Err(UiError::Cancelled);
+                    if (value.is_none())
+                        return Err(UiError::Cancelled);
                     return rstd::as<LayoutModifier>(*value->get()).measure(context, constraints);
-                } else return Err(UiError::InvalidValue);
+                } else
+                    return Err(UiError::InvalidValue);
             }
-            auto arrange(ModifierArrangeContext &context, Size size)
-                -> Result<empty, UiError> override {
+            auto arrange(ModifierArrangeContext &context, Size size) -> Result<empty, UiError> override {
                 if constexpr (rstd::Impled<T, LayoutModifier>) {
                     auto value = receiver.upgrade();
-                    if (value.is_none()) return Err(UiError::Cancelled);
+                    if (value.is_none())
+                        return Err(UiError::Cancelled);
                     return rstd::as<LayoutModifier>(*value->get()).arrange(context, size);
-                } else return Err(UiError::InvalidValue);
+                } else
+                    return Err(UiError::InvalidValue);
             }
             auto draw(ModifierDrawContext &context) -> Result<empty, UiError> override {
                 if constexpr (rstd::Impled<T, DrawModifier>) {
                     auto value = receiver.upgrade();
-                    if (value.is_none()) return Err(UiError::Cancelled);
+                    if (value.is_none())
+                        return Err(UiError::Cancelled);
                     return rstd::as<DrawModifier>(*value->get()).draw(context);
-                } else return Err(UiError::InvalidValue);
+                } else
+                    return Err(UiError::InvalidValue);
             }
         };
         auto adapter = Box<Adapter>::make(rstd::move(receiver));
-        auto installed = register_modifier(id, role, binding.guard(),
+        auto installed = register_modifier(
+            id, role, binding.guard(),
             Box<ModifierReceiver>::from_raw(rstd::move(adapter).into_raw().template cast<ModifierReceiver>()));
-        if (installed.is_err()) return Err(installed.unwrap_err());
+        if (installed.is_err())
+            return Err(installed.unwrap_err());
         return Ok(rstd::move(binding));
     }
     auto set_modifier_order(UiId, Vec<NodeStateKey>) -> Result<empty, UiError>;
     auto invalidate_modifier(UiId, NodeStateKey) -> Result<empty, UiError>;
     auto modifier_geometry(UiId, NodeStateKey) -> Result<ModifierGeometry, UiError>;
     auto content_geometry(UiId) -> Result<ModifierGeometry, UiError>;
-    template <class F>
-    auto bind_subcomposition(UiId id, F callback) -> Result<SubcompositionLease, UiError> {
+    template <class F> auto bind_subcomposition(UiId id, F callback) -> Result<SubcompositionLease, UiError> {
         auto binding = bindings_.make();
-        auto state = rstd::rc::make_rc<DocumentSubcomposition>(id, binding.guard(),
+        auto state = rstd::rc::make_rc<DocumentSubcomposition>(
+            id, binding.guard(),
             Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>::make(rstd::move(callback)));
         auto installed = install_subcomposition(id, state.clone());
-        if (installed.is_err()) return Err(installed.unwrap_err());
+        if (installed.is_err())
+            return Err(installed.unwrap_err());
         return Ok(SubcompositionLease(rstd::move(state), rstd::move(binding)));
     }
     auto complete_subcomposition(const SubcompositionLease &, SubcompositionRequest) -> Result<bool, UiError>;
@@ -738,8 +742,7 @@ class UiDocument {
             UiDocument *document;
             UiId id;
             NodeStateKey role;
-            auto measure(LayoutMeasureContext &context, LayoutConstraints c)
-                -> Result<Size, UiError> {
+            auto measure(LayoutMeasureContext &context, LayoutConstraints c) -> Result<Size, UiError> {
                 auto receiver = document->state<T>(id, role);
                 if (!receiver)
                     return Err(UiError::Cancelled);
@@ -761,8 +764,7 @@ class UiDocument {
         struct Adapter {
             rstd::rc::Weak<T> receiver;
             BindingGuard guard;
-            auto measure(LayoutMeasureContext &context, LayoutConstraints c)
-                -> Result<Size, UiError> {
+            auto measure(LayoutMeasureContext &context, LayoutConstraints c) -> Result<Size, UiError> {
                 auto value = receiver.upgrade();
                 if (!guard.alive() || value.is_none())
                     return Err(UiError::Cancelled);
@@ -834,9 +836,7 @@ class UiDocument {
         return Ok(rstd::move(binding));
     }
     auto invalidate_layout(UiId id) -> Result<empty, UiError>;
-    auto layout_diagnostics() const -> slice<LayoutDiagnostic> {
-        return layout_diagnostics_.as_slice();
-    }
+    auto layout_diagnostics() const -> slice<LayoutDiagnostic> { return layout_diagnostics_.as_slice(); }
     auto patch_style(UiId id, const NodeStylePatch &patch) -> Result<empty, UiError>;
     auto set_layout(UiId id, LayoutStyle value) -> Result<empty, UiError>;
     auto premeasure_detached(UiId id, LayoutConstraints constraints) -> Result<Size, UiError>;
@@ -852,62 +852,86 @@ class UiDocument {
     auto set_interaction(UiId id, bool hit_test_visible, bool enabled, bool focusable) -> Result<empty, UiError>;
     auto set_viewport_axes(UiId id, ScrollAxes axes) -> Result<empty, UiError>;
     auto set_viewport_requires_bounds(UiId id, bool required) -> Result<empty, UiError>;
-    auto set_viewport_boundary(UiId id, ViewportBoundary boundary) -> Result<empty,UiError>;
+    auto set_viewport_boundary(UiId id, ViewportBoundary boundary) -> Result<empty, UiError>;
     auto set_viewport_offset(UiId id, Point offset) -> Result<empty, UiError>;
     auto viewport_metrics(UiId id) -> Result<ViewportMetrics, UiError>;
     // Callbacks observe a completed snapshot; structural changes must be deferred.
     auto on_geometry_changed(UiId source, UiId reference, auto callback) -> Result<Binding, UiError> {
-        if (!valid(source) || !valid(reference)) return Err(UiError::InvalidId);
+        if (!valid(source) || !valid(reference))
+            return Err(UiError::InvalidId);
         observed_geometry_.retain([](const auto &observer) { return observer->subscriber.alive(); });
-        if (observed_geometry_.len() >= usize(4096)) return Err(UiError::Limit);
+        if (observed_geometry_.len() >= usize(4096))
+            return Err(UiError::Limit);
         auto observer = rstd::rc::make_rc<GeometryObserver>(source, reference);
         auto connected = observer.get()->changed.connect(bindings_, rstd::move(callback));
-        if (connected.is_err()) return Err(UiError::Limit);
+        if (connected.is_err())
+            return Err(UiError::Limit);
         auto binding = rstd::move(connected).unwrap();
         observer.get()->subscriber = binding.guard();
         observed_geometry_.push(rstd::move(observer));
-        pending_geometry_ = true; bindings_.wake();
+        pending_geometry_ = true;
+        bindings_.wake();
         return Ok(rstd::move(binding));
     }
     auto pending_geometry_callbacks() const -> bool { return pending_geometry_; }
     template <class Snapshot> auto dispatch_geometry_callbacks(const Snapshot &snapshot) -> Result<empty, UiError> {
-        auto scope = acquire_route(); if (scope.is_err()) return Err(scope.unwrap_err());
-        if (snapshot.document() != session_) return Err(UiError::InvalidValue);
+        auto scope = acquire_route();
+        if (scope.is_err())
+            return Err(scope.unwrap_err());
+        if (snapshot.document() != session_)
+            return Err(UiError::InvalidValue);
         pending_geometry_ = false;
         auto observers = Vec<rstd::rc::Rc<GeometryObserver>>::from(observed_geometry_.as_slice());
         for (auto &observer : observers) {
-            if (snapshot.revision() != revision_) { pending_geometry_ = true; return Ok(empty{}); }
-            if (!observer->subscriber.alive()) continue;
+            if (snapshot.revision() != revision_) {
+                pending_geometry_ = true;
+                return Ok(empty{});
+            }
+            if (!observer->subscriber.alive())
+                continue;
             auto geometry = relative_geometry(snapshot, observer->source, observer->reference);
-            if (observer->initialized && observer->published == geometry) continue;
-            observer.get()->initialized = true; observer.get()->published = geometry;
+            if (observer->initialized && observer->published == geometry)
+                continue;
+            observer.get()->initialized = true;
+            observer.get()->published = geometry;
             auto emitted = observer.get()->changed.emit(geometry);
-            if (emitted.is_err()) return Err(UiError::Routing);
+            if (emitted.is_err())
+                return Err(UiError::Routing);
         }
         observed_geometry_.retain([](const auto &observer) { return observer->subscriber.alive(); });
         return Ok(empty{});
     }
     // Observers receive a completed layout snapshot; structural changes must be deferred.
     auto on_viewport_changed(UiId id, auto callback) -> Result<Binding, UiError> {
-        auto node = resolve(id); if (!node) return Err(UiError::InvalidId);
-        if (node->viewport.is_none()) return Err(UiError::InvalidValue);
+        auto node = resolve(id);
+        if (!node)
+            return Err(UiError::InvalidId);
+        if (node->viewport.is_none())
+            return Err(UiError::InvalidValue);
         auto &view = **node->viewport;
         if (view.observer.is_none()) {
-            view.observer = Some(rstd::rc::make_rc<ViewportObserver>()); observed_viewports_.push(UiId(id));
+            view.observer = Some(rstd::rc::make_rc<ViewportObserver>());
+            observed_viewports_.push(UiId(id));
         }
         auto observer = *view.observer;
         auto connected = observer.get()->changed.connect(bindings_, rstd::move(callback));
-        if (connected.is_err()) return Err(UiError::Limit);
-        auto binding = rstd::move(connected).unwrap(); observer.get()->subscribers.push(binding.guard());
-        observer.get()->published = None(); pending_viewports_ = true; bindings_.wake();
+        if (connected.is_err())
+            return Err(UiError::Limit);
+        auto binding = rstd::move(connected).unwrap();
+        observer.get()->subscribers.push(binding.guard());
+        observer.get()->published = None();
+        pending_viewports_ = true;
+        bindings_.wake();
         return Ok(rstd::move(binding));
     }
     auto pending_viewport_callbacks() const -> bool { return pending_viewports_; }
     // Layout may request a new snapshot observation without changing the viewport geometry.
     auto invalidate_viewport_observation(UiId id) -> Result<empty, UiError> {
         auto node = resolve(id);
-        if (!node) return Err(UiError::InvalidId);
-        if (!node->viewport) return Err(UiError::InvalidValue);
+        if (!node)
+            return Err(UiError::InvalidId);
+        if (!node->viewport)
+            return Err(UiError::InvalidValue);
         auto &view = **node->viewport;
         if (view.observer) {
             view.observer->get()->published = None();
@@ -916,23 +940,42 @@ class UiDocument {
         return Ok(empty{});
     }
     template <class Snapshot> auto dispatch_viewport_callbacks(const Snapshot &snapshot) -> Result<empty, UiError> {
-        auto scope = acquire_route(); if (scope.is_err()) return Err(scope.unwrap_err());
-        if (snapshot.document() != session_) return Err(UiError::InvalidValue);
+        auto scope = acquire_route();
+        if (scope.is_err())
+            return Err(scope.unwrap_err());
+        if (snapshot.document() != session_)
+            return Err(UiError::InvalidValue);
         pending_viewports_ = false;
         auto observed = Vec<UiId>::from(observed_viewports_.as_slice());
         for (auto id : observed) {
-            auto node = resolve(id); if (!node || node->viewport.is_none() || (*node->viewport)->observer.is_none()) continue;
+            auto node = resolve(id);
+            if (!node || node->viewport.is_none() || (*node->viewport)->observer.is_none())
+                continue;
             auto observer = *(*node->viewport)->observer;
             observer.get()->subscribers.retain([](const auto &guard) { return guard.alive(); });
-            if (observer->subscribers.is_empty()) { observer.get()->changed.close(); (*node->viewport)->observer = None(); continue; }
+            if (observer->subscribers.is_empty()) {
+                observer.get()->changed.close();
+                (*node->viewport)->observer = None();
+                continue;
+            }
             auto visual = snapshot.get(id);
-            if (!visual || visual->viewport.is_none()) { observer.get()->published = None(); continue; }
+            if (!visual || visual->viewport.is_none()) {
+                observer.get()->published = None();
+                continue;
+            }
             auto metrics = *visual->viewport;
-            if (observer->published == Some(metrics) && observer->mount == visual->mount_generation) continue;
-            observer.get()->published = Some(metrics); observer.get()->mount = visual->mount_generation;
-            auto emitted = observer.get()->changed.emit(metrics); if (emitted.is_err()) return Err(UiError::Routing);
+            if (observer->published == Some(metrics) && observer->mount == visual->mount_generation)
+                continue;
+            observer.get()->published = Some(metrics);
+            observer.get()->mount = visual->mount_generation;
+            auto emitted = observer.get()->changed.emit(metrics);
+            if (emitted.is_err())
+                return Err(UiError::Routing);
         }
-        observed_viewports_.retain([this](UiId id) { auto node = resolve(id); return node && node->viewport.is_some() && (*node->viewport)->observer.is_some(); });
+        observed_viewports_.retain([this](UiId id) {
+            auto node = resolve(id);
+            return node && node->viewport.is_some() && (*node->viewport)->observer.is_some();
+        });
         return Ok(empty{});
     }
     auto viewport_content(UiId id) -> Result<Option<UiId>, UiError>;
@@ -971,8 +1014,7 @@ class UiDocument {
                 return Ok(BringIntoViewResult{RevealStatus::Hidden});
             if (node.properties.transform.inverse().is_none())
                 return Ok(BringIntoViewResult{RevealStatus::NonInvertible});
-            if (node.viewport.is_some() &&
-                (node.viewport->viewport.width == 0 || node.viewport->viewport.height == 0))
+            if (node.viewport.is_some() && (node.viewport->viewport.width == 0 || node.viewport->viewport.height == 0))
                 return Ok(BringIntoViewResult{RevealStatus::Partial});
         }
         struct OffsetChange {
@@ -996,51 +1038,64 @@ class UiDocument {
             const auto &clip = node.properties.clip;
             if (node.viewport.is_some() && id != target) {
                 auto inverse = node.properties.clip_transform.inverse();
-                if (inverse.is_none()) return Ok(BringIntoViewResult{RevealStatus::NonInvertible});
+                if (inverse.is_none())
+                    return Ok(BringIntoViewResult{RevealStatus::NonInvertible});
                 auto mapped = visible.map(*inverse);
-                if (mapped.is_err()) return Err(mapped.unwrap_err());
+                if (mapped.is_err())
+                    return Err(mapped.unwrap_err());
                 auto bounds = visible.bounds();
-                if (bounds.is_err()) return Err(bounds.unwrap_err());
+                if (bounds.is_err())
+                    return Err(bounds.unwrap_err());
                 rect = bounds.unwrap();
                 const auto &metrics = *node.viewport;
                 const auto viewport_bounds = clip.bounds();
-                Point requested{metrics.offset.x + nearest(rect.x, rect.width, viewport_bounds.x,
-                                                           metrics.viewport.width),
-                                metrics.offset.y + nearest(rect.y, rect.height, viewport_bounds.y,
-                                                           metrics.viewport.height)};
+                Point requested{
+                    metrics.offset.x + nearest(rect.x, rect.width, viewport_bounds.x, metrics.viewport.width),
+                    metrics.offset.y + nearest(rect.y, rect.height, viewport_bounds.y, metrics.viewport.height)};
                 if (!finite(requested.x) || !finite(requested.y))
                     return Err(UiError::InvalidValue);
-                Point offset{limit(requested.x, metrics.maximum.x),
-                             limit(requested.y, metrics.maximum.y)};
-                auto shifted = visible.map({1, 0, 0, 1, metrics.offset.x - offset.x,
-                                           metrics.offset.y - offset.y});
-                if (shifted.is_err()) return Err(shifted.unwrap_err());
+                Point offset{limit(requested.x, metrics.maximum.x), limit(requested.y, metrics.maximum.y)};
+                auto shifted = visible.map({1, 0, 0, 1, metrics.offset.x - offset.x, metrics.offset.y - offset.y});
+                if (shifted.is_err())
+                    return Err(shifted.unwrap_err());
                 mapped = visible.map(node.properties.clip_transform);
-                if (mapped.is_err()) return Err(mapped.unwrap_err());
+                if (mapped.is_err())
+                    return Err(mapped.unwrap_err());
                 if (offset != metrics.offset)
                     changes.push(OffsetChange{id, offset});
             }
             Clip clips[]{node.properties.clip, node.properties.layout_clip};
             Transform coordinates[]{node.properties.clip_transform, node.properties.layout_clip_transform};
             for (unsigned index = 0; index < 2; ++index) {
-                if (!clips[index].enabled) continue;
+                if (!clips[index].enabled)
+                    continue;
                 auto inverse = coordinates[index].inverse();
-                if (inverse.is_none()) return Ok(BringIntoViewResult{RevealStatus::NonInvertible});
+                if (inverse.is_none())
+                    return Ok(BringIntoViewResult{RevealStatus::NonInvertible});
                 auto mapped = visible.map(*inverse);
-                if (mapped.is_err()) return Err(mapped.unwrap_err());
+                if (mapped.is_err())
+                    return Err(mapped.unwrap_err());
                 auto clipped = visible.clip(clips[index].bounds());
-                if (clipped.is_err()) return Err(clipped.unwrap_err());
-                if (clipped.unwrap()) result.status = RevealStatus::Partial;
+                if (clipped.is_err())
+                    return Err(clipped.unwrap_err());
+                if (clipped.unwrap())
+                    result.status = RevealStatus::Partial;
                 mapped = visible.map(coordinates[index]);
-                if (mapped.is_err()) return Err(mapped.unwrap_err());
+                if (mapped.is_err())
+                    return Err(mapped.unwrap_err());
             }
-            if (visible.points.is_empty()) { result.status = RevealStatus::Partial; break; }
+            if (visible.points.is_empty()) {
+                result.status = RevealStatus::Partial;
+                break;
+            }
             if (node.parent.is_some()) {
                 auto mapped = visible.map(node.properties.transform);
-                if (mapped.is_err()) return Err(mapped.unwrap_err());
+                if (mapped.is_err())
+                    return Err(mapped.unwrap_err());
             }
             auto bounds = visible.bounds();
-            if (bounds.is_err()) return Err(bounds.unwrap_err());
+            if (bounds.is_err())
+                return Err(bounds.unwrap_err());
             rect = bounds.unwrap();
         }
         for (const auto &change : changes) {
@@ -1059,10 +1114,8 @@ class UiDocument {
   public:
     auto input_stats() const -> UpdateStats { return input_stats_; }
     auto update_stats() const -> UpdateStats { return stats_; }
-    auto input_snapshot(Size viewport, DiagnosticsOptions options = {})
-        -> Result<InputSnapshot, UiError>;
+    auto input_snapshot(Size viewport, DiagnosticsOptions options = {}) -> Result<InputSnapshot, UiError>;
     auto last_update_timings() const -> Option<UpdateTimings> { return last_timings_; }
-    auto update(Size viewport, DiagnosticsOptions options = {}, bool recording = true)
-        -> Result<UiUpdate, UiError>;
+    auto update(Size viewport, DiagnosticsOptions options = {}, bool recording = true) -> Result<UiUpdate, UiError>;
 };
 } // namespace vui

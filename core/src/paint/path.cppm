@@ -27,7 +27,8 @@ class Path {
 
     Path(const Path &other) : data_(other.data_.clone()) {}
     auto operator=(const Path &other) -> Path & {
-        if (this != &other) data_ = other.data_.clone();
+        if (this != &other)
+            data_ = other.data_.clone();
         return *this;
     }
     Path(Path &&) = default;

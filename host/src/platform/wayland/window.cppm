@@ -49,9 +49,12 @@ class WaylandWindow {
     }
     auto valid_scale(rstd::uint32_t numerator, rstd::uint32_t width, rstd::uint32_t height) const -> bool {
         return numerator && pixels(width, numerator) && pixels(height, numerator) &&
-            pixels(width, numerator) <= ~rstd::uint32_t{} && pixels(height, numerator) <= ~rstd::uint32_t{};
+               pixels(width, numerator) <= ~rstd::uint32_t{} && pixels(height, numerator) <= ~rstd::uint32_t{};
     }
-    void mark_geometry_changed() { ++revision_; connection_.input().set_generation(revision_ + 1); }
+    void mark_geometry_changed() {
+        ++revision_;
+        connection_.input().set_generation(revision_ + 1);
+    }
     static void preferred_scale(void *data, ffi::wp_fractional_scale_v1 *, rstd::uint32_t numerator);
     ffi::wp_fractional_scale_v1_listener fractional_listener_{preferred_scale};
     void setup_fractional();
@@ -70,8 +73,7 @@ class WaylandWindow {
     void clear_resize_frame();
     void request_resize_frame();
 
-    static void decoration_configure(void *data, ffi::zxdg_toplevel_decoration_v1 *,
-                                     rstd::uint32_t mode) {
+    static void decoration_configure(void *data, ffi::zxdg_toplevel_decoration_v1 *, rstd::uint32_t mode) {
         static_cast<WaylandWindow *>(data)->incoming_.decoration_mode = mode;
     }
     ffi::zxdg_toplevel_decoration_v1_listener decoration_listener_{decoration_configure};
@@ -79,8 +81,8 @@ class WaylandWindow {
     void apply_configure(bool pace = true);
     void apply_geometry(const Configure &);
     static void configure(void *data, ffi::xdg_surface *, rstd::uint32_t serial);
-    static void resize(void *data, ffi::xdg_toplevel *, rstd::int32_t width,
-                       rstd::int32_t height, ffi::wl_array *states);
+    static void resize(void *data, ffi::xdg_toplevel *, rstd::int32_t width, rstd::int32_t height,
+                       ffi::wl_array *states);
     static void request_close(void *data, ffi::xdg_toplevel *) {
         static_cast<WaylandWindow *>(data)->close_requested_ = true;
     }
@@ -88,8 +90,7 @@ class WaylandWindow {
     static void capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array *values);
 
     ffi::xdg_surface_listener surface_listener_{configure};
-    ffi::xdg_toplevel_listener toplevel_listener_{resize, request_close, bounds,
-                                                             capabilities};
+    ffi::xdg_toplevel_listener toplevel_listener_{resize, request_close, bounds, capabilities};
 
     auto fail(WaylandWindowError error) -> Result<empty, WaylandWindowError> {
         close();
@@ -102,8 +103,8 @@ class WaylandWindow {
     auto operator=(const WaylandWindow &) -> WaylandWindow & = delete;
     ~WaylandWindow() { close(); }
 
-    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height,
-              const char *display = nullptr) -> Result<empty, WaylandWindowError>;
+    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr)
+        -> Result<empty, WaylandWindowError>;
     auto roundtrip() -> Result<empty, WaylandWindowError>;
     auto wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
         -> Result<empty, gpu::Error>;
@@ -112,28 +113,37 @@ class WaylandWindow {
     static auto surface_extension() -> const char *;
     static auto create_surface(const vvk::Instance &instance, const rstd::sync::Arc<WaylandWindow> &native)
         -> Result<gpu::NativeSurface, gpu::Error>;
-    auto request_frame_signal() -> Result<Serial,WaylandWindowError>;
+    auto request_frame_signal() -> Result<Serial, WaylandWindowError>;
     auto frame_signal(Serial token) const -> Option<bool> {
-        if (!token || token!=frame_signal_token_) return None();
+        if (!token || token != frame_signal_token_)
+            return None();
         return Some(bool(frame_signal_ready_));
     }
-    auto frame_signal_pending() const -> bool { return frame_signal_!=nullptr; }
+    auto frame_signal_pending() const -> bool { return frame_signal_ != nullptr; }
     auto cancel_frame_signal(Serial token) -> bool;
     void clear_frame_signal() {
-        if (frame_signal_) ffi::wl_callback_destroy(frame_signal_);
-        frame_signal_=nullptr; frame_signal_token_=0; frame_signal_ready_=false;
+        if (frame_signal_)
+            ffi::wl_callback_destroy(frame_signal_);
+        frame_signal_ = nullptr;
+        frame_signal_token_ = 0;
+        frame_signal_ready_ = false;
     }
     auto resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, WaylandWindowError>;
     auto set_fullscreen(bool enabled) -> Result<empty, WaylandWindowError>;
-    auto fullscreen() const -> Option<bool> { return configured_ && mode_known_ ? Some(bool(fullscreen_)) : None<bool>(); }
+    auto fullscreen() const -> Option<bool> {
+        return configured_ && mode_known_ ? Some(bool(fullscreen_)) : None<bool>();
+    }
     auto suspended() const -> Option<bool> {
         return toplevel_ && ffi::xdg_toplevel_get_version(toplevel_) >= 6 && configured_ && mode_known_
-            ? Some(bool(suspended_)) : None<bool>();
+                   ? Some(bool(suspended_))
+                   : None<bool>();
     }
     auto minimize_capability() const -> Option<bool>;
     auto minimize() -> bool {
-        if (!toplevel_) return false;
-        ffi::xdg_toplevel_set_minimized(toplevel_); return true;
+        if (!toplevel_)
+            return false;
+        ffi::xdg_toplevel_set_minimized(toplevel_);
+        return true;
     }
     auto set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, WaylandWindowError>;
     void deactivate();

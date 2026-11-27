@@ -57,9 +57,7 @@ template <class T> struct StoredValue final : Payload {
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
     auto address() const -> const void * override { return &value; }
 };
-template <class T> auto store(T value) -> SharedValue {
-    return SharedValue(new StoredValue<T>(rstd::move(value)));
-}
+template <class T> auto store(T value) -> SharedValue { return SharedValue(new StoredValue<T>(rstd::move(value))); }
 template <class T> class ValueSnapshot {
     SharedValue value_;
     Version version_{}, epoch_{};
@@ -106,8 +104,7 @@ struct Observer {
     Box<rstd::dyn<rstd::FnMut<void(Invalidation)>>> schedule;
     template <class F>
     Observer(NodeId id, F callback)
-        : value(id),
-          schedule(Box<rstd::dyn<rstd::FnMut<void(Invalidation)>>>::make(rstd::move(callback))) {}
+        : value(id), schedule(Box<rstd::dyn<rstd::FnMut<void(Invalidation)>>>::make(rstd::move(callback))) {}
 };
 class Subscription {
     rstd::rc::Rc<Observer> observer_;
@@ -148,8 +145,8 @@ struct Node {
     template <class Equal>
     Node(NodeId identity, rstd::any::TypeId value_type, Equal comparison, NodeOptions options)
         : id(identity), name(rstd::move(options.name)), type(value_type),
-          equal(Box<rstd::dyn<rstd::Fn<bool(const SharedValue &, const SharedValue &)>>>::make(
-              rstd::move(comparison))) {}
+          equal(
+              Box<rstd::dyn<rstd::Fn<bool(const SharedValue &, const SharedValue &)>>>::make(rstd::move(comparison))) {}
 };
 struct GraphData {
     struct Slot {
@@ -197,8 +194,7 @@ struct GraphData {
     }
     void report(StateError error, NodeId value) {
         auto node = resolve(value);
-        StateDiagnostic diagnostic{
-            error, value, {}, node ? String::make(node->name.as_str()) : String{}};
+        StateDiagnostic diagnostic{error, value, {}, node ? String::make(node->name.as_str()) : String{}};
         for (auto dependency : evaluating)
             diagnostic.path.push(NodeId(dependency));
         if (diagnostics.len() == usize(256))
@@ -210,12 +206,11 @@ struct GraphData {
         auto view = ligraph::traversal_view<NodeId, StateError>(
             [](NodeId) -> Result<empty, StateError> { return Ok(empty{}); },
             [this](NodeId id) {
-                auto neighbors = rstd::iter::from_fn(
-                    [node = resolve(id), index = usize()]() mutable -> Option<NodeId> {
-                        if (!node || index == node->consumers.len())
-                            return None();
-                        return Some(NodeId(node->consumers[index++]));
-                    });
+                auto neighbors = rstd::iter::from_fn([node = resolve(id), index = usize()]() mutable -> Option<NodeId> {
+                    if (!node || index == node->consumers.len())
+                        return None();
+                    return Some(NodeId(node->consumers[index++]));
+                });
                 return Result<decltype(neighbors), StateError>(Ok(rstd::move(neighbors)));
             });
         Vec<NodeId> roots;
@@ -256,8 +251,7 @@ struct GraphData {
                 continue;
             observer.get()->pending = false;
             ++stats.notifications;
-            observer.get()->schedule->operator()(
-                {observer.get()->value, epoch, observer.get()->reason});
+            observer.get()->schedule->operator()({observer.get()->value, epoch, observer.get()->reason});
         }
         observers.retain([](const auto &observer) { return observer.get()->active; });
         stats.observers = observers.len();
@@ -300,8 +294,7 @@ struct GraphData {
             for (auto id : node.get()->dependencies) {
                 auto dependency = resolve(id);
                 if (dependency)
-                    dependency.get()->consumers.retain(
-                        [&](NodeId consumer) { return consumer != node.get()->id; });
+                    dependency.get()->consumers.retain([&](NodeId consumer) { return consumer != node.get()->id; });
             }
             stats.edges -= node.get()->dependencies.len();
             --stats.nodes;
@@ -321,8 +314,7 @@ struct GraphData {
             notifying = true;
             for (auto &observer : observers)
                 if (observer.get()->active) {
-                    observer.get()->schedule->operator()(
-                        {observer.get()->value, epoch, InvalidationReason::Closed});
+                    observer.get()->schedule->operator()({observer.get()->value, epoch, InvalidationReason::Closed});
                     observer.get()->active = false;
                 }
             notifying = false;
@@ -354,8 +346,7 @@ class GraphView {
     friend auto begin_update(GraphView) -> Result<GraphUpdate, StateError>;
     friend auto protect_writes(GraphView) -> Result<StateWriteGuard, StateError>;
     explicit GraphView(const rstd::rc::Rc<GraphData> &data)
-        : data_(data.downgrade()), thread_(Some(rstd::thread::ThreadId(data.get()->thread))),
-          id_(data.get()->id) {}
+        : data_(data.downgrade()), thread_(Some(rstd::thread::ThreadId(data.get()->thread))), id_(data.get()->id) {}
     auto open() const -> Result<rstd::rc::Rc<GraphData>, StateError> {
         if (thread_.is_some() && *thread_ != rstd::thread::current_id())
             return Err(StateError::WrongThread);
@@ -374,17 +365,13 @@ class GraphView {
             return Err(data.unwrap_err());
         return Ok(data.unwrap()->epoch);
     }
-    template <class T, class F>
-    auto watch(const Value<T> &value, F callback) const -> Result<Subscription, StateError>;
-    template <class F>
-    auto watch(NodeId value, F callback) const -> Result<Subscription, StateError>;
+    template <class T, class F> auto watch(const Value<T> &value, F callback) const -> Result<Subscription, StateError>;
+    template <class F> auto watch(NodeId value, F callback) const -> Result<Subscription, StateError>;
 };
 class StateWriteGuard {
     rstd::rc::Rc<GraphData> data_;
     friend auto protect_writes(GraphView) -> Result<StateWriteGuard, StateError>;
-    explicit StateWriteGuard(rstd::rc::Rc<GraphData> data) : data_(rstd::move(data)) {
-        ++data_.get()->write_blocks;
-    }
+    explicit StateWriteGuard(rstd::rc::Rc<GraphData> data) : data_(rstd::move(data)) { ++data_.get()->write_blocks; }
 
   public:
     StateWriteGuard(const StateWriteGuard &) = delete;
@@ -428,8 +415,7 @@ class EvalContext {
             if (id == value.id())
                 declared = true;
         if (!declared) {
-            fault_ = Some(value.id().graph == graph_.id ? StateError::UndeclaredDependency
-                                                        : StateError::WrongGraph);
+            fault_ = Some(value.id().graph == graph_.id ? StateError::UndeclaredDependency : StateError::WrongGraph);
             return Err(*fault_);
         }
         auto ensured = graph_.ensure(value.id());
@@ -491,8 +477,7 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
             work.push({item.id, true});
             for (auto dependency : node.get()->dependencies) {
                 auto upstream = resolve(dependency);
-                if (upstream && !upstream.get()->source &&
-                    (upstream.get()->dirty || !upstream.get()->evaluated))
+                if (upstream && !upstream.get()->source && (upstream.get()->dirty || !upstream.get()->evaluated))
                     work.push({dependency, false});
             }
             continue;
@@ -511,8 +496,7 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
                     error = upstream.get()->error;
             }
         }
-        bool changed = node.get()->force || !node.get()->evaluated ||
-                       versions.len() != node.get()->versions.len();
+        bool changed = node.get()->force || !node.get()->evaluated || versions.len() != node.get()->versions.len();
         for (usize i{}; !changed && i < versions.len(); ++i)
             changed = versions[i] != node.get()->versions[i];
         if (!changed) {
@@ -536,8 +520,7 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
         bool different =
             node.get()->evaluated &&
             (error != node.get()->error ||
-             (error.is_none() &&
-              (!node.get()->current || !node.get()->equal->operator()(node.get()->current, next))));
+             (error.is_none() && (!node.get()->current || !node.get()->equal->operator()(node.get()->current, next))));
         if (different)
             ++node.get()->version;
         if (error.is_some() && (!node.get()->evaluated || error != node.get()->error))
@@ -557,8 +540,7 @@ class ReadBatch {
     rstd::rc::Rc<GraphData> data_;
     Version epoch_{};
     friend auto begin_read(GraphView) -> Result<ReadBatch, StateError>;
-    explicit ReadBatch(rstd::rc::Rc<GraphData> data)
-        : data_(rstd::move(data)), epoch_(data_.get()->epoch) {
+    explicit ReadBatch(rstd::rc::Rc<GraphData> data) : data_(rstd::move(data)), epoch_(data_.get()->epoch) {
         ++data_.get()->reads;
     }
 
@@ -599,8 +581,8 @@ inline auto begin_read(GraphView graph) -> Result<ReadBatch, StateError> {
     if (opened.is_err())
         return Err(opened.unwrap_err());
     auto data = opened.unwrap();
-    if (data.get()->notifying || data.get()->publishing || !data.get()->evaluating.is_empty() ||
-        data.get()->reads || data.get()->observations)
+    if (data.get()->notifying || data.get()->publishing || !data.get()->evaluating.is_empty() || data.get()->reads ||
+        data.get()->observations)
         return Err(StateError::Reentrant);
     return Ok(ReadBatch(rstd::move(data)));
 }
@@ -614,8 +596,7 @@ template <class T, class F>
 auto GraphView::watch(const Value<T> &value, F callback) const -> Result<Subscription, StateError> {
     return watch(value.id(), rstd::move(callback));
 }
-template <class F>
-auto GraphView::watch(NodeId value, F callback) const -> Result<Subscription, StateError> {
+template <class F> auto GraphView::watch(NodeId value, F callback) const -> Result<Subscription, StateError> {
     auto opened = open();
     if (opened.is_err())
         return Err(opened.unwrap_err());
@@ -678,7 +659,8 @@ template <class T> class Computed {
     auto operator=(Computed &&) -> Computed & = default;
     auto value() const -> Value<T> { return owner_.value(); }
     auto invalidate() -> Result<empty, StateError> {
-        if (ReadTracking::current()) return Err(StateError::Reentrant);
+        if (ReadTracking::current())
+            return Err(StateError::Reentrant);
         auto opened = value().graph().open();
         if (opened.is_err())
             return Err(opened.unwrap_err());
@@ -707,9 +689,7 @@ class GraphUpdate {
     rstd::rc::Rc<GraphData> data_;
     Vec<Write> writes_;
     friend auto begin_update(GraphView) -> Result<GraphUpdate, StateError>;
-    explicit GraphUpdate(rstd::rc::Rc<GraphData> data) : data_(rstd::move(data)) {
-        data_.get()->transaction = true;
-    }
+    explicit GraphUpdate(rstd::rc::Rc<GraphData> data) : data_(rstd::move(data)) { data_.get()->transaction = true; }
 
   public:
     GraphUpdate(const GraphUpdate &) = delete;
@@ -719,7 +699,8 @@ class GraphUpdate {
             data_.get()->transaction = false;
     }
     template <class T> auto set(const Cell<T> &cell, T value) -> Result<empty, StateError> {
-        if (ReadTracking::current()) return Err(StateError::Reentrant);
+        if (ReadTracking::current())
+            return Err(StateError::Reentrant);
         if (!data_)
             return Err(StateError::Closed);
         if (auto error = data_.get()->check(); error.is_some())
@@ -755,7 +736,8 @@ class GraphUpdate {
         return Ok(ValueSnapshot<T>(node.get()->current, node.get()->version, data_.get()->epoch));
     }
     auto commit() -> Result<CommitResult, StateError> {
-        if (ReadTracking::current()) return Err(StateError::Reentrant);
+        if (ReadTracking::current())
+            return Err(StateError::Reentrant);
         if (!data_)
             return Err(StateError::Closed);
         auto data = data_;
@@ -799,7 +781,8 @@ class GraphUpdate {
     }
 };
 inline auto begin_update(GraphView graph) -> Result<GraphUpdate, StateError> {
-    if (ReadTracking::current()) return Err(StateError::Reentrant);
+    if (ReadTracking::current())
+        return Err(StateError::Reentrant);
     auto opened = graph.open();
     if (opened.is_err())
         return Err(opened.unwrap_err());
@@ -829,31 +812,30 @@ struct ValueEqual {
     }
 };
 template <class T, class Equal>
-auto allocate_node(rstd::rc::Rc<GraphData> &data, Equal comparison, NodeOptions options, bool observed = false) -> Result<rstd::rc::Rc<Node>, StateError> {
-        if (ReadTracking::current()) return Err(StateError::Reentrant);
-        if (auto error = data.get()->check(); error.is_some())
-            return Err(*error);
-        if ((!observed && (data.get()->busy() || data.get()->write_blocks)) || data.get()->transaction)
-            return Err(StateError::Reentrant);
-        if (data.get()->stats.nodes >= data.get()->limits.nodes)
-            return Err(StateError::Capacity);
-        usize slot{};
-        while (slot < data.get()->slots.len() && data.get()->slots[slot].node)
-            ++slot;
-        if (slot == data.get()->slots.len())
-            data.get()->slots.push({});
-        NodeId id{data.get()->id, data.get()->slots[slot].generation, slot};
-        auto equal = [comparison = rstd::move(comparison)](const SharedValue &a,
-                                                           const SharedValue &b) {
-            return comparison(*static_cast<const T *>(a->address()),
-                              *static_cast<const T *>(b->address()));
-        };
-        auto node = rstd::rc::make_rc<Node>(id, rstd::any::TypeId::of<T>(), rstd::move(equal),
-                                            rstd::move(options));
-        data.get()->slots[slot].node = node;
-        ++data.get()->stats.nodes;
-        return Ok(rstd::move(node));
-    }
+auto allocate_node(rstd::rc::Rc<GraphData> &data, Equal comparison, NodeOptions options, bool observed = false)
+    -> Result<rstd::rc::Rc<Node>, StateError> {
+    if (ReadTracking::current())
+        return Err(StateError::Reentrant);
+    if (auto error = data.get()->check(); error.is_some())
+        return Err(*error);
+    if ((!observed && (data.get()->busy() || data.get()->write_blocks)) || data.get()->transaction)
+        return Err(StateError::Reentrant);
+    if (data.get()->stats.nodes >= data.get()->limits.nodes)
+        return Err(StateError::Capacity);
+    usize slot{};
+    while (slot < data.get()->slots.len() && data.get()->slots[slot].node)
+        ++slot;
+    if (slot == data.get()->slots.len())
+        data.get()->slots.push({});
+    NodeId id{data.get()->id, data.get()->slots[slot].generation, slot};
+    auto equal = [comparison = rstd::move(comparison)](const SharedValue &a, const SharedValue &b) {
+        return comparison(*static_cast<const T *>(a->address()), *static_cast<const T *>(b->address()));
+    };
+    auto node = rstd::rc::make_rc<Node>(id, rstd::any::TypeId::of<T>(), rstd::move(equal), rstd::move(options));
+    data.get()->slots[slot].node = node;
+    ++data.get()->stats.nodes;
+    return Ok(rstd::move(node));
+}
 class ObservationBatch {
     rstd::rc::Rc<GraphData> data_;
     Version epoch_{};
@@ -862,17 +844,22 @@ class ObservationBatch {
     bool reading_{}, published_{};
     explicit ObservationBatch(rstd::rc::Rc<GraphData> data)
         : data_(rstd::move(data)), epoch_(data_.get()->epoch), reading_(true) {
-        ++data_.get()->reads; ++data_.get()->write_blocks; ++data_.get()->observations;
+        ++data_.get()->reads;
+        ++data_.get()->write_blocks;
+        ++data_.get()->observations;
     }
 
   public:
     static auto begin(GraphView graph) -> Result<ObservationBatch, StateError> {
         auto opened = graph.open();
-        if (opened.is_err()) return Err(opened.unwrap_err());
+        if (opened.is_err())
+            return Err(opened.unwrap_err());
         auto data = opened.unwrap();
-        if (data.get()->busy() || data.get()->transaction || data.get()->write_blocks) return Err(StateError::Reentrant);
+        if (data.get()->busy() || data.get()->transaction || data.get()->write_blocks)
+            return Err(StateError::Reentrant);
         data.get()->prune_observers();
-        if (auto error = data.get()->check(); error.is_some()) return Err(*error);
+        if (auto error = data.get()->check(); error.is_some())
+            return Err(*error);
         return Ok(ObservationBatch(rstd::move(data)));
     }
     ObservationBatch(const ObservationBatch &) = delete;
@@ -881,10 +868,14 @@ class ObservationBatch {
           observers_(rstd::move(other.observers_)), reading_(rstd::exchange(other.reading_, false)),
           published_(other.published_) {}
     ~ObservationBatch() {
-        if (!data_) return;
+        if (!data_)
+            return;
         if (!published_) {
-            for (auto &observer : observers_) observer.get()->active = false;
-            for (auto id : cells_) if (auto node = data_.get()->resolve(id)) node.get()->retire = true;
+            for (auto &observer : observers_)
+                observer.get()->active = false;
+            for (auto id : cells_)
+                if (auto node = data_.get()->resolve(id))
+                    node.get()->retire = true;
         }
         finish_reads();
         --data_.get()->observations;
@@ -893,51 +884,72 @@ class ObservationBatch {
     }
     auto graph() const -> Version { return data_.get()->id; }
     auto ready() const -> Result<empty, StateError> {
-        if (auto error = data_.get()->check(); error.is_some()) return Err(*error);
-        if (data_.get()->closing) return Err(StateError::Closed);
-        if (data_.get()->epoch != epoch_) return Err(StateError::Reentrant);
+        if (auto error = data_.get()->check(); error.is_some())
+            return Err(*error);
+        if (data_.get()->closing)
+            return Err(StateError::Closed);
+        if (data_.get()->epoch != epoch_)
+            return Err(StateError::Reentrant);
         return Ok(empty{});
     }
     void finish_reads() {
-        if (reading_) { --data_.get()->reads; reading_ = false; }
+        if (reading_) {
+            --data_.get()->reads;
+            reading_ = false;
+        }
     }
     void publish() {
-        if (published_) return;
+        if (published_)
+            return;
         finish_reads();
-        for (auto &observer : observers_) if (observer.get()->active) data_.get()->observers.push(observer.clone());
+        for (auto &observer : observers_)
+            if (observer.get()->active)
+                data_.get()->observers.push(observer.clone());
         data_.get()->stats.observers = data_.get()->observers.len();
         published_ = true;
     }
     template <class T> auto cell(T initial) -> Result<Cell<T>, StateError> {
-        if (!reading_) return Err(StateError::Reentrant);
+        if (!reading_)
+            return Err(StateError::Reentrant);
         auto available = ready();
-        if (available.is_err()) return Err(available.unwrap_err());
+        if (available.is_err())
+            return Err(available.unwrap_err());
         auto allocated = allocate_node<T>(data_, ValueEqual{}, {}, true);
-        if (allocated.is_err()) return Err(allocated.unwrap_err());
-        auto node = allocated.unwrap(); node.get()->source = node.get()->evaluated = true;
-        node.get()->current = store(rstd::move(initial)); cells_.push(NodeId(node.get()->id));
+        if (allocated.is_err())
+            return Err(allocated.unwrap_err());
+        auto node = allocated.unwrap();
+        node.get()->source = node.get()->evaluated = true;
+        node.get()->current = store(rstd::move(initial));
+        cells_.push(NodeId(node.get()->id));
         return Ok(Cell<T>(Value<T>(GraphView(data_), node.get()->id)));
     }
     template <class T> auto read(const Value<T> &value) -> Result<ValueSnapshot<T>, StateError> {
-        if (!reading_) return Err(StateError::Reentrant);
+        if (!reading_)
+            return Err(StateError::Reentrant);
         auto available = ready();
-        if (available.is_err()) return Err(available.unwrap_err());
+        if (available.is_err())
+            return Err(available.unwrap_err());
         auto result = data_.get()->ensure(value.id());
-        if (result.is_err()) return Err(result.unwrap_err());
+        if (result.is_err())
+            return Err(result.unwrap_err());
         auto node = data_.get()->resolve(value.id());
-        if (node.get()->type != rstd::any::TypeId::of<T>()) return Err(StateError::TypeMismatch);
+        if (node.get()->type != rstd::any::TypeId::of<T>())
+            return Err(StateError::TypeMismatch);
         if (auto observer = ReadTracking::current())
             if (auto error = observer->observed(value.graph(), value.id()); error.is_some())
                 return Err(*error);
         return Ok(ValueSnapshot<T>(node.get()->current, node.get()->version, epoch_));
     }
-    template <class T, class F>
-    auto watch(const Value<T> &value, F callback) -> Result<Subscription, StateError> {
-        if (!reading_ || published_) return Err(StateError::Reentrant);
+    template <class T, class F> auto watch(const Value<T> &value, F callback) -> Result<Subscription, StateError> {
+        if (!reading_ || published_)
+            return Err(StateError::Reentrant);
         auto available = ready();
-        if (available.is_err()) return Err(available.unwrap_err());
-        if (auto error = data_.get()->validate(value.id()); error.is_some()) return Err(*error);
-        if (data_.get()->observers.len() + observers_.len() >= data_.get()->limits.observers) return Err(StateError::Capacity);
+        if (available.is_err())
+            return Err(available.unwrap_err());
+        if (auto error = data_.get()->validate(value.id()); error.is_some())
+            return Err(*error);
+        if (data_.get()->observers.len() + observers_.len() >= data_.get()->limits.observers)
+            return Err(StateError::Capacity);
         auto observer = rstd::rc::make_rc<Observer>(value.id(), rstd::move(callback));
         observers_.push(observer.clone());
         data_.get()->observers.reserve(observers_.len());
@@ -946,7 +958,6 @@ class ObservationBatch {
 };
 class Graph {
     rstd::rc::Rc<GraphData> data_;
-
 
   public:
     explicit Graph(GraphLimits limits = {}) : data_(rstd::rc::make_rc<GraphData>(limits)) {}
@@ -960,12 +971,9 @@ class Graph {
     auto view() const -> GraphView { return GraphView(data_); }
     auto epoch() const -> Version { return data_.get()->epoch; }
     auto stats() const -> GraphStats { return data_.get()->stats; }
-    auto take_diagnostics() -> Vec<StateDiagnostic> {
-        return rstd::exchange(data_.get()->diagnostics, {});
-    }
+    auto take_diagnostics() -> Vec<StateDiagnostic> { return rstd::exchange(data_.get()->diagnostics, {}); }
     template <class T, class Equal = ValueEqual>
-    auto cell(T initial, Equal equal = {}, NodeOptions options = {})
-        -> Result<Cell<T>, StateError> {
+    auto cell(T initial, Equal equal = {}, NodeOptions options = {}) -> Result<Cell<T>, StateError> {
         auto allocated = allocate_node<T>(data_, rstd::move(equal), rstd::move(options));
         if (allocated.is_err())
             return Err(allocated.unwrap_err());
@@ -1000,15 +1008,13 @@ class Graph {
         for (auto key : node.get()->dependencies)
             data_.get()->resolve(key).get()->consumers.push(NodeId(node.get()->id));
         data_.get()->stats.edges += node.get()->dependencies.len();
-        node.get()->evaluate =
-            Some(Box<rstd::dyn<rstd::FnMut<Result<SharedValue, StateError>(EvalContext &)>>>::make(
-                [evaluate = rstd::move(evaluate)](
-                    EvalContext &context) mutable -> Result<SharedValue, StateError> {
-                    auto result = evaluate(context);
-                    if (result.is_err())
-                        return Err(result.unwrap_err());
-                    return Ok(store<T>(rstd::move(result.unwrap())));
-                }));
+        node.get()->evaluate = Some(Box<rstd::dyn<rstd::FnMut<Result<SharedValue, StateError>(EvalContext &)>>>::make(
+            [evaluate = rstd::move(evaluate)](EvalContext &context) mutable -> Result<SharedValue, StateError> {
+                auto result = evaluate(context);
+                if (result.is_err())
+                    return Err(result.unwrap_err());
+                return Ok(store<T>(rstd::move(result.unwrap())));
+            }));
         return Ok(Computed<T>(Value<T>(view(), node.get()->id)));
     }
     auto begin_update() -> Result<GraphUpdate, StateError> {
@@ -1027,14 +1033,14 @@ class Graph {
             return Err(batch.unwrap_err());
         return batch.unwrap().read(value);
     }
-    template <class T, class F>
-    auto watch(const Value<T> &value, F callback) -> Result<Subscription, StateError> {
+    template <class T, class F> auto watch(const Value<T> &value, F callback) -> Result<Subscription, StateError> {
         if (auto error = data_.get()->check(); error.is_some())
             return Err(*error);
         return view().watch(value, rstd::move(callback));
     }
     auto close() -> Result<empty, StateError> {
-        if (ReadTracking::current()) return Err(StateError::Reentrant);
+        if (ReadTracking::current())
+            return Err(StateError::Reentrant);
         if (data_.get()->closed)
             return Ok(empty{});
         if (auto error = data_.get()->check(); error.is_some())

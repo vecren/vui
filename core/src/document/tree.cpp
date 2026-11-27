@@ -40,29 +40,37 @@ void UiDocument::changed(bool layout, Option<UiId> target) {
 
 auto UiDocument::children_access(UiId id, const UiTreeAccess &access) -> Result<empty, UiError> {
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (!access.valid(session_) || (node->children_owner.is_some() && node->children_owner->alive() && !access.allows(*node->children_owner)))
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!access.valid(session_) ||
+        (node->children_owner.is_some() && node->children_owner->alive() && !access.allows(*node->children_owner)))
         return Err(UiError::PropertyOwned);
     return Ok(empty{});
 }
 
 auto UiDocument::relation_access(UiId id, const UiTreeAccess &access) -> Result<empty, UiError> {
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (!access.valid(session_)) return Err(UiError::PropertyOwned);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!access.valid(session_))
+        return Err(UiError::PropertyOwned);
     return node->parent.is_some() ? children_access(*node->parent, access) : Result<empty, UiError>(Ok(empty{}));
 }
 
 void UiDocument::remount(UiId id, slice<UiId> preserved) {
-    for (auto root : preserved) if (root == id) return;
+    for (auto root : preserved)
+        if (root == id)
+            return;
     detach_animations(id);
     auto &node = *resolve(id);
     for (auto &observation : node.phase_observations) {
-        if (observation) observation.get()->close();
+        if (observation)
+            observation.get()->close();
         observation = {};
     }
     node.paint_dirty = true;
-    if (!node.premeasured) node.measure_dirty = true;
+    if (!node.premeasured)
+        node.measure_dirty = true;
     node.premeasured = false;
     node.arrange_dirty = true;
     node.subtree_arrange_dirty = true;
@@ -90,13 +98,16 @@ auto UiDocument::mounted(UiId id) -> bool {
 
 void UiDocument::erase(UiId id) {
     auto &slot = slots_[usize(id.slot)];
-    if (slot.node->viewport.is_some() && (*slot.node->viewport)->observer.is_some()) (*(*slot.node->viewport)->observer).get()->changed.close();
+    if (slot.node->viewport.is_some() && (*slot.node->viewport)->observer.is_some())
+        (*(*slot.node->viewport)->observer).get()->changed.close();
     if (slot.node->layout_binding.is_some())
         slot.node->layout_binding->disconnect();
     if (slot.node->paint_binding.is_some())
         slot.node->paint_binding->disconnect();
-    for (const auto &entry : slot.node->modifiers) entry.binding.disconnect();
-    if (auto state = slot.node->subcomposition.upgrade(); state.is_some()) state->get()->guard.disconnect();
+    for (const auto &entry : slot.node->modifiers)
+        entry.binding.disconnect();
+    if (auto state = slot.node->subcomposition.upgrade(); state.is_some())
+        state->get()->guard.disconnect();
     auto children = rstd::move(slot.node->children);
     for (auto child : children)
         erase(child);
@@ -106,42 +117,55 @@ void UiDocument::erase(UiId id) {
 }
 
 auto UiDocument::claim_children(UiId id, const UiTreeOwner &owner) -> Result<empty, UiError> {
-    if (!can_route()) return Err(UiError::Routing);
+    if (!can_route())
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
+    if (!node)
+        return Err(UiError::InvalidId);
     auto permit = owner.permit();
     if (!accepts_children(node->kind) || !permit.alive() || permit.document() != session_ ||
         (node->children_owner.is_some() && node->children_owner->alive() && !permit.same_owner(*node->children_owner)))
         return Err(UiError::PropertyOwned);
-    if (node->children_owner.is_some() && permit.same_owner(*node->children_owner)) return Ok(empty{});
-    node->children_owner = Some(rstd::move(permit)); changed(false); return Ok(empty{});
+    if (node->children_owner.is_some() && permit.same_owner(*node->children_owner))
+        return Ok(empty{});
+    node->children_owner = Some(rstd::move(permit));
+    changed(false);
+    return Ok(empty{});
 }
 
 auto UiDocument::claim_children(UiId id) -> Result<UiTreeOwner, UiError> {
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (!node->children.is_empty()) return Err(UiError::PropertyOwned);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!node->children.is_empty())
+        return Err(UiError::PropertyOwned);
     auto owner = make_tree_owner();
-    auto claimed = claim_children(id, owner); if (claimed.is_err()) return Err(claimed.unwrap_err());
+    auto claimed = claim_children(id, owner);
+    if (claimed.is_err())
+        return Err(claimed.unwrap_err());
     return Ok(rstd::move(owner));
 }
 
 auto UiDocument::release_children(UiId id, const UiTreeOwner &owner) -> Result<empty, UiError> {
-    if (!can_route()) return Err(UiError::Routing);
+    if (!can_route())
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (!owner.alive() || owner.permit().document() != session_ || !node->children_owner.is_some() || !owner.permit().same_owner(*node->children_owner))
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!owner.alive() || owner.permit().document() != session_ || !node->children_owner.is_some() ||
+        !owner.permit().same_owner(*node->children_owner))
         return Err(UiError::PropertyOwned);
-    node->children_owner = None(); changed(false); return Ok(empty{});
+    node->children_owner = None();
+    changed(false);
+    return Ok(empty{});
 }
 
 auto UiDocument::parent_relation(UiId child) -> Result<Option<UiRelation>, UiError> {
     auto node = resolve(child);
     if (!node)
         return Err(UiError::InvalidId);
-    return Ok(node->parent.is_some()
-                  ? Some(UiRelation{*node->parent, child, node->relation_generation})
-                  : None<UiRelation>());
+    return Ok(node->parent.is_some() ? Some(UiRelation{*node->parent, child, node->relation_generation})
+                                     : None<UiRelation>());
 }
 
 auto UiDocument::is_descendant(UiId root, UiId child) -> Result<bool, UiError> {
@@ -169,12 +193,15 @@ auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> 
     auto p = resolve(parent), c = resolve(child);
     if (!p || !c)
         return Err(UiError::InvalidId);
-    auto target_access = children_access(parent, access); if (target_access.is_err()) return target_access;
-    auto source_access = relation_access(child, access); if (source_access.is_err()) return source_access;
+    auto target_access = children_access(parent, access);
+    if (target_access.is_err())
+        return target_access;
+    auto source_access = relation_access(child, access);
+    if (source_access.is_err())
+        return source_access;
     if (!accepts_children(p->kind))
         return Err(UiError::MissingChild);
-    if (p->kind == LayoutKind::Viewport && !p->children.is_empty() &&
-        p->children[usize()] != child)
+    if (p->kind == LayoutKind::Viewport && !p->children.is_empty() && p->children[usize()] != child)
         return Err(UiError::InvalidValue);
     if (root_.is_some() && child == *root_)
         return Err(UiError::Root);
@@ -241,7 +268,9 @@ auto UiDocument::detach(UiId id, const UiTreeAccess &access) -> Result<empty, Ui
     auto node = resolve(id);
     if (!node)
         return Err(UiError::InvalidId);
-    auto allowed = relation_access(id, access); if (allowed.is_err()) return allowed;
+    auto allowed = relation_access(id, access);
+    if (allowed.is_err())
+        return allowed;
     remount(id);
     if (node->parent.is_some()) {
         ++node->relation_generation;
@@ -265,13 +294,16 @@ auto UiDocument::destroy(UiId id, const UiTreeAccess &access) -> Result<empty, U
     return Ok(empty{});
 }
 
-auto UiDocument::reorder(UiId parent, UiId child, usize destination, const UiTreeAccess &access) -> Result<empty, UiError> {
+auto UiDocument::reorder(UiId parent, UiId child, usize destination, const UiTreeAccess &access)
+    -> Result<empty, UiError> {
     if (routing_ || (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);
     auto node = resolve(parent);
     if (!node)
         return Err(UiError::InvalidId);
-    auto allowed = children_access(parent, access); if (allowed.is_err()) return allowed;
+    auto allowed = children_access(parent, access);
+    if (allowed.is_err())
+        return allowed;
     if (destination >= node->children.len())
         return Err(UiError::MissingChild);
     usize index{};

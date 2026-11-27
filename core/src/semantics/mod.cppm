@@ -52,7 +52,8 @@ class SemanticsSnapshot {
     SemanticsSnapshot() : SemanticsSnapshot(Vec<SemanticsNode>{}) {}
     SemanticsSnapshot(const SemanticsSnapshot &other) : data_(other.data_.clone()) {}
     auto operator=(const SemanticsSnapshot &other) -> SemanticsSnapshot & {
-        if (this != &other) data_ = other.data_.clone();
+        if (this != &other)
+            data_ = other.data_.clone();
         return *this;
     }
     SemanticsSnapshot(SemanticsSnapshot &&) = default;

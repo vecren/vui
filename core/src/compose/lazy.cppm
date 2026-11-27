@@ -10,9 +10,7 @@ using namespace rstd::prelude;
 struct LazyCacheWindow {
     Scalar ahead{}, behind{};
     Index nested_prefetch{2};
-    auto valid() const -> bool {
-        return finite(ahead) && finite(behind) && ahead >= 0 && behind >= 0;
-    }
+    auto valid() const -> bool { return finite(ahead) && finite(behind) && ahead >= 0 && behind >= 0; }
     friend auto operator==(const LazyCacheWindow &, const LazyCacheWindow &) -> bool = default;
 };
 

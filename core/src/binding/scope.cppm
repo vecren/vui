@@ -80,8 +80,8 @@ class BindingRegistry {
     template <class F> auto make(F available) -> Binding {
         if (!owner_.get()->open)
             return {};
-        return Binding(rstd::rc::make_rc<BindingState>(
-            owner_.downgrade(), Box<rstd::dyn<rstd::Fn<bool()>>>::make(rstd::move(available))));
+        return Binding(rstd::rc::make_rc<BindingState>(owner_.downgrade(),
+                                                       Box<rstd::dyn<rstd::Fn<bool()>>>::make(rstd::move(available))));
     }
     template <class T> auto make(rstd::rc::Weak<T> receiver) -> Binding {
         return make([receiver = rstd::move(receiver)] { return !receiver.expired(); });

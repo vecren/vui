@@ -6,8 +6,7 @@ using namespace rstd::literals;
 namespace vui {
 auto UiDocument::write_image(UiId id, Node &node, Option<ImageData> data) -> bool {
     auto &image = **node.image;
-    if (image.data.is_some() == data.is_some() &&
-        (data.is_none() || *image.data == *data))
+    if (image.data.is_some() == data.is_some() && (data.is_none() || *image.data == *data))
         return false;
     auto old_size = image.data.is_some() ? image.data->natural_size() : Size{};
     auto new_size = data.is_some() ? data->natural_size() : Size{};
@@ -29,8 +28,7 @@ auto UiDocument::place_image_content(const Node &node) -> Option<ImagePlacement>
     }
     auto padding = node.style.layout.padding;
     return Some(place_image(*image.data,
-                            {padding, padding,
-                             limit(node.measured.width - 2 * padding, node.measured.width),
+                            {padding, padding, limit(node.measured.width - 2 * padding, node.measured.width),
                              limit(node.measured.height - 2 * padding, node.measured.height)},
                             image.fit)
                     .unwrap());
@@ -45,8 +43,7 @@ auto UiDocument::set_scene_source(UiId id, Option<ContentSource> source) -> Resu
     if (node->scene.is_none() || (source.is_some() && !source->valid()))
         return Err(UiError::InvalidValue);
     auto &scene = **node->scene;
-    if (scene.source.is_some() == source.is_some() &&
-        (source.is_none() || scene.source->id() == source->id()))
+    if (scene.source.is_some() == source.is_some() && (source.is_none() || scene.source->id() == source->id()))
         return Ok(empty{});
     scene.source = rstd::move(source);
     node->paint_dirty = true;
@@ -54,8 +51,7 @@ auto UiDocument::set_scene_source(UiId id, Option<ContentSource> source) -> Resu
     return Ok(empty{});
 }
 
-auto UiDocument::set_scene_presentation(UiId id, ImageFit fit, ImageSampling sampling,
-                            Color placeholder)
+auto UiDocument::set_scene_presentation(UiId id, ImageFit fit, ImageSampling sampling, Color placeholder)
     -> Result<empty, UiError> {
     if ((layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);
@@ -95,12 +91,12 @@ auto UiDocument::scene_placement(UiId id) -> Result<Option<ScenePlacement>, UiEr
     auto padding = chained ? Scalar(0) : node->style.layout.padding;
     auto placed = place_image(
         Size{Scalar(info.width), Scalar(info.height)},
-        {padding, padding, limit(size.width - 2 * padding, size.width),
-         limit(size.height - 2 * padding, size.height)},
+        {padding, padding, limit(size.width - 2 * padding, size.width), limit(size.height - 2 * padding, size.height)},
         scene.fit);
     if (placed.is_err())
         return Err(UiError::InvalidValue);
-    if (chained) placed->local_to_node = node->modifier_content_transform;
+    if (chained)
+        placed->local_to_node = node->modifier_content_transform;
     return Ok(Some(ScenePlacement{info, placed.unwrap()}));
 }
 
@@ -135,10 +131,13 @@ auto UiDocument::set_image_tint(UiId id, Color tint) -> Result<empty, UiError> {
 }
 
 auto UiDocument::set_image_radial_fill(UiId id, ImageRadialFill radial) -> Result<empty, UiError> {
-    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    if (layout_active_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
     auto node = resolve(id);
-    if (!node) return Err(UiError::InvalidId);
-    if (node->image.is_none() || !radial.valid()) return Err(UiError::InvalidValue);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (node->image.is_none() || !radial.valid())
+        return Err(UiError::InvalidValue);
     if ((*node->image)->radial != radial) {
         (*node->image)->radial = radial;
         node->paint_dirty = true;
@@ -153,8 +152,7 @@ auto UiDocument::set_image_fit(UiId id, ImageFit fit) -> Result<empty, UiError> 
     auto node = resolve(id);
     if (!node)
         return Err(UiError::InvalidId);
-    if (node->image.is_none() ||
-        (fit != ImageFit::Fill && fit != ImageFit::Contain && fit != ImageFit::Cover))
+    if (node->image.is_none() || (fit != ImageFit::Fill && fit != ImageFit::Contain && fit != ImageFit::Cover))
         return Err(UiError::InvalidValue);
     if ((*node->image)->fit != fit) {
         (*node->image)->fit = fit;
@@ -170,8 +168,7 @@ auto UiDocument::set_image_sampling(UiId id, ImageSampling sampling) -> Result<e
     auto node = resolve(id);
     if (!node)
         return Err(UiError::InvalidId);
-    if (node->image.is_none() ||
-        (sampling != ImageSampling::Nearest && sampling != ImageSampling::Linear))
+    if (node->image.is_none() || (sampling != ImageSampling::Nearest && sampling != ImageSampling::Linear))
         return Err(UiError::InvalidValue);
     if ((*node->image)->sampling != sampling) {
         (*node->image)->sampling = sampling;
@@ -192,34 +189,32 @@ auto UiDocument::image_placement(UiId id) -> Result<Option<ImagePlacement>, UiEr
     return Ok(place_image_content(*node));
 }
 
-auto UiDocument::paint_content(UiId id, Node &node, DisplayListRecorder &recorder, bool &repaint)
-    -> Option<UiError> {
+auto UiDocument::paint_content(UiId id, Node &node, DisplayListRecorder &recorder, bool &repaint) -> Option<UiError> {
     auto style = effective_style(node);
     auto chained = !node.modifiers.is_empty();
-    if (chained) style.layout.padding = 0;
+    if (chained)
+        style.layout.padding = 0;
     auto size = chained ? node.modifier_content_size : node.measured;
     auto child_space = chained ? node.modifier_content_transform.inverse() : None<Transform>();
     if (style.background.a > 0)
-        recorder.rect({0, 0, size.width, size.height}, style.background,
-                      style.radius);
+        recorder.rect({0, 0, size.width, size.height}, style.background, style.radius);
     if (node.text.is_some() && (*node.text)->layout.is_some()) {
         auto &text = **node.text;
         auto origin = text_origin(node);
-        recorder.text(TextLayout(*text.layout), origin, text.color, text.effects, TextColors(text.colors), TextDecorations(text.decorations), TextInlineImages(text.inline_images));
+        recorder.text(TextLayout(*text.layout), origin, text.color, text.effects, TextColors(text.colors),
+                      TextDecorations(text.decorations), TextInlineImages(text.inline_images));
     }
     if (node.image.is_some() && (*node.image)->data.is_some()) {
         auto &image = **node.image;
         auto placed = chained ? place_image(*image.data, {0, 0, size.width, size.height}, image.fit).unwrap()
                               : *place_image_content(node);
-        recorder.image(ImageData(*image.data), placed.destination, placed.source,
-                       image.sampling, image.tint, ImageEdges::All, false,
-                       ImageBlend::SourceOver, image.radial);
+        recorder.image(ImageData(*image.data), placed.destination, placed.source, image.sampling, image.tint,
+                       ImageEdges::All, false, ImageBlend::SourceOver, image.radial);
     }
     if (node.scene.is_some()) {
         const auto &scene = **node.scene;
         auto padding = chained ? Scalar(0) : node.style.layout.padding;
-        Rect box{padding, padding,
-                 limit(size.width - 2 * padding, size.width),
+        Rect box{padding, padding, limit(size.width - 2 * padding, size.width),
                  limit(size.height - 2 * padding, size.height)};
         if (scene.source.is_some())
             recorder.external(*scene.source, box, scene.fit, scene.sampling, scene.placeholder);
@@ -233,10 +228,12 @@ auto UiDocument::paint_content(UiId id, Node &node, DisplayListRecorder &recorde
             return Some(result.unwrap_err());
         }
         repaint |= context.repaint_requested();
-    } else if (node.kind != LayoutKind::Leaf && node.kind != LayoutKind::Text &&
-               node.kind != LayoutKind::Image && node.kind != LayoutKind::Scene) {
-        if (child_space.is_some()) recorder.children(*child_space);
-        else recorder.children();
+    } else if (node.kind != LayoutKind::Leaf && node.kind != LayoutKind::Text && node.kind != LayoutKind::Image &&
+               node.kind != LayoutKind::Scene) {
+        if (child_space.is_some())
+            recorder.children(*child_space);
+        else
+            recorder.children();
     }
     return None();
 }
@@ -252,13 +249,15 @@ auto UiDocument::paint(UiId id, Node &node) -> Option<UiError> {
     DisplayListRecorder recorder;
     bool repaint{};
     Option<UiError> error;
-    if (node.modifiers.is_empty()) error = paint_content(id, node, recorder, repaint);
+    if (node.modifiers.is_empty())
+        error = paint_content(id, node, recorder, repaint);
     else {
         recorder.save();
         recorder.transform(node.modifiers[usize()].local_to_node);
         error = paint_modifier(id, node, usize(), recorder, node.modifiers[usize()].local_to_node, repaint);
         recorder.restore();
-        if (!recorder.has_children()) recorder.suppress_children();
+        if (!recorder.has_children())
+            recorder.suppress_children();
     }
     if (error.is_some()) {
         paint_diagnostics_.push({id, {}, *error});
@@ -274,7 +273,8 @@ auto UiDocument::paint(UiId id, Node &node) -> Option<UiError> {
         paint_diagnostics_.push({id, {}, UiError::MissingChild});
         return Some(UiError::PaintFailed);
     }
-    if (auto error = observation.finish(); error.is_some()) return error;
+    if (auto error = observation.finish(); error.is_some())
+        return error;
     node.content = rstd::move(content);
     node.paint_dirty = repaint;
     if (repaint)

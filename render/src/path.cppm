@@ -9,6 +9,5 @@ struct PathEdge {
 };
 static_assert(sizeof(PathEdge) == 16);
 
-auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixels)
-    -> Result<empty, Error>;
+auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixels) -> Result<empty, Error>;
 } // namespace vui::gpu::detail

@@ -59,7 +59,10 @@ struct DocumentNode {
     DocumentNode(LayoutKind value, NodeStyle properties) : kind(value), style(properties) {}
     DocumentNode(DocumentNode &&) = default;
     auto operator=(DocumentNode &&) -> DocumentNode & = default;
-    ~DocumentNode() { while (!states.is_empty()) (void)states.pop(); }
+    ~DocumentNode() {
+        while (!states.is_empty())
+            (void)states.pop();
+    }
 };
 
 struct DocumentSlot {

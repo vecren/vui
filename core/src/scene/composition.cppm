@@ -7,8 +7,7 @@ class Children {
     rstd::sync::Arc<Vec<RenderId>> ids_;
 
   public:
-    explicit Children(Vec<RenderId> ids = {})
-        : ids_(rstd::sync::Arc<Vec<RenderId>>::make(rstd::move(ids))) {}
+    explicit Children(Vec<RenderId> ids = {}) : ids_(rstd::sync::Arc<Vec<RenderId>>::make(rstd::move(ids))) {}
     Children(const Children &other) : ids_(other.ids_.clone()) {}
     auto operator=(const Children &other) -> Children & {
         if (this != &other)
@@ -32,8 +31,9 @@ struct RenderProperties {
     Transform layout_clip_transform;
     Transform clip_transform;
     auto valid() const -> bool {
-        return transform.valid() && bounds.valid() && clip.valid() && clip_transform.valid() && layout_clip.valid() && layout_clip_transform.valid() && content_tint.valid() && paint_color.valid() &&
-               finite(opacity) && opacity >= 0 && opacity <= 1;
+        return transform.valid() && bounds.valid() && clip.valid() && clip_transform.valid() && layout_clip.valid() &&
+               layout_clip_transform.valid() && content_tint.valid() && paint_color.valid() && finite(opacity) &&
+               opacity >= 0 && opacity <= 1;
     }
     friend auto operator==(const RenderProperties &, const RenderProperties &) -> bool = default;
 };
@@ -109,8 +109,7 @@ class TransactionBuilder {
 
   public:
     explicit TransactionBuilder(TransactionHeader header) { data_.header = header; }
-    void create(RenderId id, RenderProperties properties, DisplayList content,
-                Children children = Children{}) {
+    void create(RenderId id, RenderProperties properties, DisplayList content, Children children = Children{}) {
         data_.creates.push(RenderNode{id, properties, rstd::move(content), rstd::move(children)});
     }
     void properties(RenderId id, RenderProperties value) { data_.properties.push({id, value}); }
@@ -168,9 +167,8 @@ class RenderScene {
         Vec<Slot> candidate;
         Vec<unsigned char> touched;
         Vec<Index> parents, queue;
-        if (candidate.try_reserve_exact(size).is_err() ||
-            touched.try_reserve_exact(size).is_err() || parents.try_reserve_exact(size).is_err() ||
-            queue.try_reserve_exact(size).is_err())
+        if (candidate.try_reserve_exact(size).is_err() || touched.try_reserve_exact(size).is_err() ||
+            parents.try_reserve_exact(size).is_err() || queue.try_reserve_exact(size).is_err())
             return Err(ApplyError::Allocation);
         for (usize i{}; i < size; ++i) {
             Slot slot;
@@ -212,8 +210,7 @@ class RenderScene {
             if (node.id.generation <= slot.generation)
                 return Err(ApplyError::StaleId);
             auto copy = node;
-            copy.properties_version = copy.content_version = copy.children_version =
-                header.revision;
+            copy.properties_version = copy.content_version = copy.children_version = header.revision;
             slot.generation = copy.id.generation;
             slot.node = Some(rstd::move(copy));
         }
@@ -288,8 +285,7 @@ class RenderScene {
         if (queue.len() != count)
             return Err(ApplyError::Cycle);
         for (usize i{}; i < size; ++i)
-            if (candidate[i].node.is_some() && parents[i] == no_parent &&
-                (root.is_none() || i != usize(root->slot)))
+            if (candidate[i].node.is_some() && parents[i] == no_parent && (root.is_none() || i != usize(root->slot)))
                 return Err(ApplyError::Unreachable);
         if (has_frame_queries) {
             for (auto i = queue.len(); i != usize();) {
@@ -309,8 +305,7 @@ class RenderScene {
     }
 
   public:
-    explicit RenderScene(Serial session, Index node_limit = 1'000'000)
-        : session_(session), limit_(node_limit) {}
+    explicit RenderScene(Serial session, Index node_limit = 1'000'000) : session_(session), limit_(node_limit) {}
     RenderScene(const RenderScene &) = delete;
     auto operator=(const RenderScene &) -> RenderScene & = delete;
     auto session() const -> Serial { return session_; }
@@ -331,8 +326,6 @@ class RenderScene {
     auto apply(const RenderTransaction &transaction) -> Result<Applied, ApplyError> {
         return apply_to(transaction, false);
     }
-    auto reset(const RenderTransaction &snapshot) -> Result<Applied, ApplyError> {
-        return apply_to(snapshot, true);
-    }
+    auto reset(const RenderTransaction &snapshot) -> Result<Applied, ApplyError> { return apply_to(snapshot, true); }
 };
 } // namespace vui

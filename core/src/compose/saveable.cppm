@@ -3,8 +3,9 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui::compose {
-template <class T> concept SaveableStateValue = rstd::mtp::is_arithmetic<T> ||
-    rstd::mtp::same_as<T, bool> || rstd::mtp::same_as<T, String>;
+template <class T>
+concept SaveableStateValue =
+    rstd::mtp::is_arithmetic<T> || rstd::mtp::same_as<T, bool> || rstd::mtp::same_as<T, String>;
 
 struct MemoryPayload {
     virtual ~MemoryPayload() = default;
@@ -31,12 +32,15 @@ struct SavedAddress {
 
     explicit SavedAddress(Key key) : hook(rstd::move(key)) {}
     SavedAddress(SavedAddress &&) = default;
-    SavedAddress(const SavedAddress &other) : hook(other.hook), path(Vec<SavedPathSegment>::from(other.path.as_slice())) {}
+    SavedAddress(const SavedAddress &other)
+        : hook(other.hook), path(Vec<SavedPathSegment>::from(other.path.as_slice())) {}
     auto operator=(SavedAddress &&) -> SavedAddress & = default;
     friend auto operator==(const SavedAddress &a, const SavedAddress &b) -> bool {
-        if (a.hook != b.hook || a.path.len() != b.path.len()) return false;
+        if (a.hook != b.hook || a.path.len() != b.path.len())
+            return false;
         for (usize i{}; i < a.path.len(); ++i)
-            if (a.path[i] != b.path[i]) return false;
+            if (a.path[i] != b.path[i])
+                return false;
         return true;
     }
 };

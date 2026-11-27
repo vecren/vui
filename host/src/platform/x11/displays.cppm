@@ -9,14 +9,19 @@ using namespace rstd::prelude;
 
 class X11Displays {
     friend struct X11DisplaysTest;
-    struct Query { unsigned sequence{}; bool active{}, dirty{true}; };
+    struct Query {
+        unsigned sequence{};
+        bool active{}, dirty{true};
+    };
     struct Output {
         rstd::uint32_t native{};
         DisplayInfo info;
         unsigned output_query{}, crtc_query{};
         bool output_pending{}, crtc_pending{}, connected{};
     };
-    struct Mode { rstd::uint32_t id{}, width{}, height{}, flags{}, dot_clock{}, htotal{}, vtotal{}; };
+    struct Mode {
+        rstd::uint32_t id{}, width{}, height{}, flags{}, dot_clock{}, htotal{}, vtotal{};
+    };
     Option<ffi::XcbDispatch> xcb_;
     Option<ffi::RandrDispatch> randr_api_;
     ffi::xcb_connection_t *connection_{};
@@ -46,7 +51,9 @@ class X11Displays {
         return {rotated ? mode.height : mode.width, rotated ? mode.width : mode.height};
     }
     auto id(rstd::uint32_t native) const -> Serial {
-        for (const auto &output : outputs_) if (output.native == native) return output.info.id;
+        for (const auto &output : outputs_)
+            if (output.native == native)
+                return output.info.id;
         return new_session();
     }
     void start_topology();
@@ -59,17 +66,20 @@ class X11Displays {
     void start_workarea();
     void receive_property(Query &query, Option<Vec<rstd::uint32_t>> &result);
     void receive_workarea() {
-        receive_property(desktop_, pending_desktop_); receive_property(workarea_, pending_workarea_);
+        receive_property(desktop_, pending_desktop_);
+        receive_property(workarea_, pending_workarea_);
     }
     void finish_workarea();
     void event(const ffi::xcb_generic_event_t &event);
     void drain_events(unsigned &count);
+
   public:
     X11Displays() = default;
     X11Displays(const X11Displays &) = delete;
     auto operator=(const X11Displays &) -> X11Displays & = delete;
     ~X11Displays() { close(); }
-    auto open(const char *display, ffi::xcb_window_t root, ffi::xcb_window_t window, ffi::xcb_atom_t desktop, ffi::xcb_atom_t workarea) -> bool;
+    auto open(const char *display, ffi::xcb_window_t root, ffi::xcb_window_t window, ffi::xcb_atom_t desktop,
+              ffi::xcb_atom_t workarea) -> bool;
     void dispatch();
     void window_changed() { window_geometry_.dirty = true; }
     auto fd() const -> int { return connection_ ? xcb_->xcb_get_file_descriptor(connection_) : -1; }

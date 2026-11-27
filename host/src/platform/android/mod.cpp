@@ -140,15 +140,24 @@ auto encode(JNIEnv *env, ref<str> value) -> jstring {
 }
 auto accessibility_class(SemanticsRole role) -> const char * {
     switch (role) {
-    case SemanticsRole::Text: return "android.widget.TextView";
-    case SemanticsRole::Button: return "android.widget.Button";
-    case SemanticsRole::Slider: return "android.widget.SeekBar";
-    case SemanticsRole::TextField: return "android.widget.EditText";
-    case SemanticsRole::ScrollArea: return "android.widget.ScrollView";
-    case SemanticsRole::Dialog: return "android.app.Dialog";
-    case SemanticsRole::Switch: return "android.widget.Switch";
-    case SemanticsRole::Image: return "android.widget.ImageView";
-    default: return "android.view.View";
+    case SemanticsRole::Text:
+        return "android.widget.TextView";
+    case SemanticsRole::Button:
+        return "android.widget.Button";
+    case SemanticsRole::Slider:
+        return "android.widget.SeekBar";
+    case SemanticsRole::TextField:
+        return "android.widget.EditText";
+    case SemanticsRole::ScrollArea:
+        return "android.widget.ScrollView";
+    case SemanticsRole::Dialog:
+        return "android.app.Dialog";
+    case SemanticsRole::Switch:
+        return "android.widget.Switch";
+    case SemanticsRole::Image:
+        return "android.widget.ImageView";
+    default:
+        return "android.view.View";
     }
 }
 auto utf16_offset(ref<str> value, Index offset) -> int {
@@ -231,8 +240,8 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     auto type = env->FindClass("io/vui/VuiAccessibility$Node");
     if (!type)
         return nullptr;
-    auto constructor = env->GetMethodID(type, "<init>",
-                                       "(JIJJJIJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIZZZ)V");
+    auto constructor = env->GetMethodID(
+        type, "<init>", "(JIJJJIJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIZZZ)V");
     if (!constructor || nodes.len() > usize(0x7fffffff))
         return nullptr;
     auto array = env->NewObjectArray(jsize(nodes.len().to_primitive()), type, nullptr);
@@ -256,23 +265,26 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
             return count && *count <= Index(0x7fffffff) ? jint(*count) : -1;
         };
         const auto collection = properties.collection;
-        auto class_name = env->NewStringUTF(
-            properties.role == SemanticsRole::ScrollArea && collection && collection->horizontal
-                ? "android.widget.HorizontalScrollView" : accessibility_class(properties.role));
+        auto class_name =
+            env->NewStringUTF(properties.role == SemanticsRole::ScrollArea && collection && collection->horizontal
+                                  ? "android.widget.HorizontalScrollView"
+                                  : accessibility_class(properties.role));
         auto label = class_name ? encode(env, properties.label.as_str()) : nullptr;
         auto value = label ? encode(env, properties.value.as_str()) : nullptr;
-        auto result = !value ? nullptr : env->NewObject(
-            type, constructor, jlong(node.id.node.session), jint(node.id.node.slot), jlong(node.id.node.generation),
-            jlong(node.id.mount_generation), jlong(parent.node.session), jint(parent.node.slot),
-            jlong(parent.node.generation), jlong(parent.mount_generation), class_name, label, value,
-            jfloat(bounds.x * scale), jfloat(bounds.y * scale), jfloat((bounds.x + bounds.width) * scale),
-            jfloat((bounds.y + bounds.height) * scale), action(SemanticsAction::Activate),
-            forward ? forward : action(SemanticsAction::ScrollForward),
-            backward ? backward : action(SemanticsAction::ScrollBackward), action(SemanticsAction::Focus), checked,
-            action(SemanticsAction::ScrollToPosition),
-            collection ? collection_count(collection->rows) : -1,
-            collection ? collection_count(collection->columns) : -1,
-            jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused));
+        auto result =
+            !value ? nullptr
+                   : env->NewObject(type, constructor, jlong(node.id.node.session), jint(node.id.node.slot),
+                                    jlong(node.id.node.generation), jlong(node.id.mount_generation),
+                                    jlong(parent.node.session), jint(parent.node.slot), jlong(parent.node.generation),
+                                    jlong(parent.mount_generation), class_name, label, value, jfloat(bounds.x * scale),
+                                    jfloat(bounds.y * scale), jfloat((bounds.x + bounds.width) * scale),
+                                    jfloat((bounds.y + bounds.height) * scale), action(SemanticsAction::Activate),
+                                    forward ? forward : action(SemanticsAction::ScrollForward),
+                                    backward ? backward : action(SemanticsAction::ScrollBackward),
+                                    action(SemanticsAction::Focus), checked, action(SemanticsAction::ScrollToPosition),
+                                    collection ? collection_count(collection->rows) : -1,
+                                    collection ? collection_count(collection->columns) : -1,
+                                    jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused));
         auto written = result != nullptr;
         if (written)
             env->SetObjectArrayElement(array, index++, result);
@@ -380,7 +392,8 @@ void AndroidHost::set_system_bar_icons(AndroidSystemBarIcons status, AndroidSyst
     Environment current(data_->view->vm);
     if (current.env)
         current.env->CallVoidMethod(data_->view->view, data_->view->system_bar_icons,
-            jboolean(status == AndroidSystemBarIcons::Dark), jboolean(navigation == AndroidSystemBarIcons::Dark));
+                                    jboolean(status == AndroidSystemBarIcons::Dark),
+                                    jboolean(navigation == AndroidSystemBarIcons::Dark));
 }
 auto AndroidHost::attached() const -> bool { return data_->window.is_some(); }
 auto AndroidHost::suspended() const -> bool { return !attached() || !data_->active; }
