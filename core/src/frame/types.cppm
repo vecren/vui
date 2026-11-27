@@ -1,6 +1,7 @@
 module;
 #include <rstd/enum.hpp>
 export module vui:frame.types;
+import :paint.path;
 import :scene.composition;
 using namespace rstd::prelude;
 
@@ -60,7 +61,9 @@ class FrameDraw {
               (External, (TextureFrame frame; Serial source_id; Rect destination; Rect source;
                           ImageSampling sampling; Transform transform; Index clip; RenderId node; Color tint{1, 1, 1, 1};
                           ImageBlend blend{ImageBlend::SourceOver};)),
-              (Composite, (Index source_pass; Scalar opacity; Index clip; RenderId node;)))
+              (Composite, (Index source_pass; Scalar opacity; Index clip; RenderId node;)),
+              (Path, (vui::Path path; Color color; PathFillRule rule; Transform transform;
+                      Index clip; RenderId node;)))
 };
 struct FramePass {
     Vec<FrameDraw> draws;
@@ -229,6 +232,13 @@ class FramePlanner {
                                  ? node->properties.paint_color : value.color;
                 output_.passes[usize(target)].draws.push(FrameDraw::Shape(
                     value.shape, color.modulate(node->properties.content_tint), value.border_width,
+                    state.transform, state.clip, id));
+            } else if (op.is_Path()) {
+                const auto &value = op.as_Path();
+                auto color = value.color_source == DrawColorSource::Current
+                                 ? node->properties.paint_color : value.color;
+                output_.passes[usize(target)].draws.push(FrameDraw::Path(
+                    Path(value.path), color.modulate(node->properties.content_tint), value.rule,
                     state.transform, state.clip, id));
             } else if (op.is_ShapeShadow()) {
                 const auto &value = op.as_ShapeShadow();

@@ -1,6 +1,7 @@
 module;
 #include <rstd/enum.hpp>
 export module vui:paint.display_list;
+import :paint.path;
 import :text.types;
 import :text.images;
 import :image.types;
@@ -33,7 +34,8 @@ class DrawOp {
               (External, (ContentSource source; Rect destination; ImageFit fit;
                           ImageSampling sampling; Color placeholder;
                           ImageBlend blend{ImageBlend::SourceOver};)),
-              (Children, (Transform parent_coordinates{};)))
+              (Children, (Transform parent_coordinates{};)),
+              (Path, (vui::Path path; Color color; PathFillRule rule; DrawColorSource color_source;)))
 };
 
 enum class RecordingError {
@@ -196,6 +198,21 @@ class Canvas {
     }
     void fill(Shape shape, Color color, DrawColorSource color_source = DrawColorSource::Fixed) {
         draw_shape(shape, color, 0, color_source, false);
+    }
+    void fill_path(Path path, Color color, PathFillRule rule = PathFillRule::NonZero,
+                   DrawColorSource color_source = DrawColorSource::Fixed) {
+        if (!active())
+            return;
+        if (!color.valid() || !valid(color_source) ||
+            (rule != PathFillRule::NonZero && rule != PathFillRule::EvenOdd)) {
+            reject(RecordingError::InvalidValue);
+            return;
+        }
+        const auto bounds = path.bounds();
+        if (bounds.width == 0 || bounds.height == 0)
+            return;
+        include(bounds);
+        operations_.push(DrawOp::Path(rstd::move(path), color, rule, color_source));
     }
     void border(Shape shape, Scalar width, Color color,
                 DrawColorSource color_source = DrawColorSource::Fixed) {

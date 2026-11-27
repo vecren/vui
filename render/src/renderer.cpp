@@ -7,6 +7,7 @@ import vrento;
 import :atlas;
 import :images;
 import :frame_resources;
+import :path;
 import :timestamps;
 import :visibility;
 import :effects.backdrop_blur;
@@ -60,9 +61,12 @@ auto Error::resource(Stage stage, vrento::resource::ResourceError cause) -> Erro
 }
 namespace {
 using CpuSample = vui::CpuTimer;
-enum class DrawKind { Shape, Composite, Glyph, Image, External, BackdropFilter, BackdropComposite };
+enum class DrawKind { Shape, Composite, Glyph, Image, External, Path, BackdropFilter, BackdropComposite };
 auto pipeline_kind(DrawKind kind) -> DrawKind {
     return kind == DrawKind::External ? DrawKind::Image : kind;
+}
+auto samples_texture(DrawKind kind) -> bool {
+    return kind != DrawKind::Shape && kind != DrawKind::Path;
 }
 struct PaintItem {
     DrawData data{};
@@ -111,7 +115,7 @@ struct RecordContext {
     VkCommandBuffer command;
     const vvk::DeviceDispatch &dispatch;
     VkPipelineLayout layout;
-    VkPipeline shape, composite, glyph, image, additive, additive_rgb, plus;
+    VkPipeline shape, composite, glyph, image, additive, additive_rgb, plus, path;
     VkPipeline backdrop_filter{}, backdrop_composite{};
     Option<VkRect2D> scissor_area;
 };
@@ -129,7 +133,7 @@ struct FrameGpu {
     bool recyclable{true};
     Vec<Target> targets;
     Vec<tex::SamplerRef> image_samplers;
-    FrameBuffer clips, instances, readback;
+    FrameBuffer clips, instances, path_edges, readback;
     VkDescriptorPool pool{};
     FrameGpu(vk::DeviceSession owner, rstd::sync::Arc<FrameResources> cache)
         : session(rstd::move(owner)), resources(rstd::move(cache)) {}
@@ -143,6 +147,7 @@ struct FrameGpu {
             resources->release(rstd::move(target), recyclable);
         resources->release(rstd::move(clips), recyclable);
         resources->release(rstd::move(instances), recyclable);
+        resources->release(rstd::move(path_edges), recyclable);
         resources->release(rstd::move(readback), recyclable);
     }
 };
@@ -226,6 +231,7 @@ struct OwnedFrame {
     }
     Vec<SampleBinding> samples;
     Vec<ExternalBinding> externals;
+    Vec<Path> paths;
     Vec<rg::ResourceId> textures;
     FrameOutput output;
     VkExtent2D extent{};
@@ -367,7 +373,7 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
                                                 : context.scissors->rects[usize(paint.clip)];
         VkImageView source_view{}, original_view{};
         auto sources = frame.sources[paint_index++];
-        if (item.kind != DrawKind::Shape) {
+        if (samples_texture(item.kind)) {
             auto view = sampled_view(sources.primary);
             if (view.is_err())
                 return Err(view.unwrap_err());
@@ -425,6 +431,7 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
                 vrento::vulkan::GraphExecutionCause::Native(allocation_result)});
         VkDescriptorBufferInfo buffer{frame.gpu->clips.handle(), 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo instances{frame.gpu->instances.handle(), 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo path_edges{frame.gpu->path_edges.handle(), 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet writes[4]{};
         writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[0].dstSet = item.descriptor;
@@ -438,21 +445,29 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
         VkDescriptorImageInfo image{sampler, source_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkDescriptorImageInfo original{context.sampler, original_view,
                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        if (item.kind != DrawKind::Shape) {
+        unsigned write_count = 2;
+        if (source_view) {
             writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[2].dstSet = item.descriptor;
             writes[2].dstBinding = 0;
             writes[2].descriptorCount = 1;
             writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             writes[2].pImageInfo = &image;
+            ++write_count;
         }
         if (original_view) {
             writes[3] = writes[2];
             writes[3].dstBinding = 3;
             writes[3].pImageInfo = &original;
+            ++write_count;
         }
-        d.vkUpdateDescriptorSets(*context.device.handle(),
-                                 original_view ? 4 : source_view ? 3 : 2, writes, 0, nullptr);
+        if (item.kind == DrawKind::Path) {
+            writes[write_count] = writes[1];
+            writes[write_count].dstBinding = 4;
+            writes[write_count].pBufferInfo = &path_edges;
+            ++write_count;
+        }
+        d.vkUpdateDescriptorSets(*context.device.handle(), write_count, writes, 0, nullptr);
         draws.push(rstd::move(item));
     }
     if (context.scissors) {
@@ -477,6 +492,7 @@ auto UiExecutor::record(RecordContext &context) const -> Result<empty, vk::Graph
                             draw.kind == DrawKind::Image || draw.kind == DrawKind::External
                                 ? (draw.blend == ImageBlend::Plus ? context.plus : draw.blend == ImageBlend::AdditiveRgb ? context.additive_rgb : draw.blend == ImageBlend::Additive ? context.additive : context.image)
                             : draw.kind == DrawKind::Glyph     ? context.glyph
+                            : draw.kind == DrawKind::Path      ? context.path
                             : draw.kind == DrawKind::Composite ? context.composite
                             : draw.kind == DrawKind::BackdropFilter ? context.backdrop_filter
                             : draw.kind == DrawKind::BackdropComposite ? context.backdrop_composite
@@ -489,7 +505,7 @@ auto UiExecutor::record(RecordContext &context) const -> Result<empty, vk::Graph
 }
 constexpr rg::GraphSerial ui_kind = 0x5655494452415701ull;
 constexpr rg::GraphSerial ui_effect_kind = 0x5655494452415702ull;
-constexpr usize ui_pipeline_count{7};
+constexpr usize ui_pipeline_count{8};
 struct UiAssets {
     vk::DeviceSession session;
     vrento::resource_registry::DescriptorLayoutRegistry &descriptors;
@@ -637,6 +653,19 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                         radii_values(item.data.uv, inner.radii);
                     }
                 }
+                item.clip = value.clip;
+            } else if (draw.is_Path()) {
+                const auto &value = draw.as_Path();
+                const auto bounds = value.path.bounds();
+                if (bounds.width == 0 || bounds.height == 0 || value.transform.inverse().is_none())
+                    continue;
+                item.kind = DrawKind::Path;
+                item.resource_index = static_cast<Index>(frame.paths.len().to_primitive());
+                frame.paths.push(Path(value.path));
+                rectangle_values(item.data.rect, bounds);
+                transform_values(item.data, value.transform);
+                color(value.color);
+                item.data.image_edges = value.rule == PathFillRule::EvenOdd ? 1 : 0;
                 item.clip = value.clip;
             } else if (draw.is_ShapeShadow()) {
                 const auto &value = draw.as_ShapeShadow();
@@ -850,6 +879,68 @@ auto cull_items(OwnedFrame &frame, slice<GpuClip> clips, slice<visibility::ClipC
         items = rstd::move(visible);
     }
     return Ok(empty{});
+}
+
+auto prepare_paths(OwnedFrame &frame, slice<visibility::ClipCoverage> clips, float scale_x,
+                   float scale_y) -> Result<Vec<PathEdge>, Error> {
+    Vec<PathEdge> edges;
+    if (frame.paths.is_empty()) return Ok(rstd::move(edges));
+    const RasterBounds surface{0, 0, double(frame.extent.width), double(frame.extent.height)};
+    constexpr Scalar max_pixel_edges = 128 * 1024 * 1024;
+    Scalar pixel_edges{};
+    for (auto &items : frame.items) {
+        Vec<PaintItem> prepared;
+        prepared.reserve(items.len());
+        for (auto &item : items) {
+            if (item.kind != DrawKind::Path) {
+                prepared.push(rstd::move(item));
+                continue;
+            }
+            auto &data = item.data;
+            Transform to_pixels{Scalar(data.row0[0]) * scale_x, Scalar(data.row1[0]) * scale_y,
+                Scalar(data.row0[1]) * scale_x, Scalar(data.row1[1]) * scale_y,
+                Scalar(data.row0[2]) * scale_x, Scalar(data.row1[2]) * scale_y};
+            const auto first = edges.len();
+            auto appended = append_path_edges(edges, frame.paths[usize(item.resource_index)], to_pixels);
+            if (appended.is_err()) return Err(appended.unwrap_err());
+            const auto count = edges.len() - first;
+            if (count == usize()) continue;
+            const auto &edge = edges[first];
+            RasterBounds area{edge.start_x, edge.start_y, edge.start_x, edge.start_y};
+            auto include = [&](double x, double y) {
+                area.left = rstd::cmp::min(area.left, x);
+                area.right = rstd::cmp::max(area.right, x);
+                area.top = rstd::cmp::min(area.top, y);
+                area.bottom = rstd::cmp::max(area.bottom, y);
+            };
+            for (auto i = first; i < edges.len(); ++i) {
+                const auto &segment = edges[i];
+                include(segment.start_x, segment.start_y);
+                include(segment.end_x, segment.end_y);
+            }
+            // The quad includes the antialiasing footprint of the subpixel samples.
+            const RasterBounds quad{area.left - 1, area.top - 1, area.right + 1, area.bottom + 1};
+            auto visible = visibility::intersect(quad, surface);
+            if (!clips.is_empty() && item.clip != no_clip)
+                visible = visibility::intersect(visible, clips[usize(item.clip)].outer);
+            const auto width = std::ceil(visible.right) - std::floor(visible.left);
+            const auto height = std::ceil(visible.bottom) - std::floor(visible.top);
+            pixel_edges += rstd::cmp::max(0., width) * rstd::cmp::max(0., height) *
+                           count.to_primitive();
+            if (pixel_edges > max_pixel_edges) return Err(Error{Stage::DrawLimit});
+            rectangle_values(data.rect, {quad.left / scale_x, quad.top / scale_y,
+                                         (quad.right - quad.left) / scale_x,
+                                         (quad.bottom - quad.top) / scale_y});
+            transform_values(data, {});
+            data.params[0] = static_cast<float>(first.to_primitive());
+            data.params[1] = static_cast<float>(count.to_primitive());
+            data.params[3] = 1;
+            prepared.push(rstd::move(item));
+        }
+        items = rstd::move(prepared);
+    }
+    frame.paths.clear();
+    return Ok(rstd::move(edges));
 }
 
 auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, slice<GpuClip> clips,
@@ -1097,10 +1188,11 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs,
                          *(*pipelines)[usize(3)].pipeline->pipeline.handle,
                          *(*pipelines)[usize(4)].pipeline->pipeline.handle,
                          *(*pipelines)[usize(5)].pipeline->pipeline.handle,
-                         *(*pipelines)[usize(6)].pipeline->pipeline.handle};
+                         *(*pipelines)[usize(6)].pipeline->pipeline.handle,
+                         *(*pipelines)[usize(7)].pipeline->pipeline.handle};
     if (description.kind == ui_effect_kind) {
-        native.backdrop_filter = *(*pipelines)[usize(7)].pipeline->pipeline.handle;
-        native.backdrop_composite = *(*pipelines)[usize(8)].pipeline->pipeline.handle;
+        native.backdrop_filter = *(*pipelines)[ui_pipeline_count].pipeline->pipeline.handle;
+        native.backdrop_composite = *(*pipelines)[ui_pipeline_count + usize(1)].pipeline->pipeline.handle;
     }
     if (scissors) native.scissor_area = Some(VkRect2D(area));
     return Ok(rstd::sync::Arc<dyn<vk::VulkanPass>>::make(
@@ -1133,6 +1225,8 @@ auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Err
                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     set.bindings.push(
         {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
+    set.bindings.push(
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     request.descriptor_sets.push(rstd::move(set));
     auto created = layouts.Ensure(session.device(), request, descriptors);
     if (created.is_err())
@@ -1169,7 +1263,9 @@ auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Err
     if (additive.is_err()) return additive;
     auto rgb = add(shaders::image, ImageBlend::AdditiveRgb);
     if (rgb.is_err()) return rgb;
-    return add(shaders::image, ImageBlend::Plus);
+    auto plus = add(shaders::image, ImageBlend::Plus);
+    if (plus.is_err()) return plus;
+    return add(shaders::path);
 }
 
 template <class Shader>
@@ -1757,6 +1853,11 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options,
     visibility.pause();
     if (culled.is_err())
         return culled;
+    resolve.resume();
+    auto paths = prepare_paths(frame, coverage.as_slice(), raster_x, raster_y);
+    resolve.pause();
+    if (paths.is_err())
+        return Err(paths.unwrap_err());
     auto atlas_ready = prepare_atlas(frame, self.glyph_cache, *self.textures);
     if (atlas_ready.is_err())
         return atlas_ready;
@@ -1857,6 +1958,24 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options,
         if (flushed.is_err())
             return fail(Stage::Allocation, flushed.unwrap_err().api_result);
     }
+    if (!paths->is_empty()) {
+        buffer_bytes = paths->len().to_primitive() * sizeof(PathEdge);
+        if (buffer_bytes > self.device().limits().maxStorageBufferRange)
+            return Err(Error{Stage::DrawLimit});
+        allocation = self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage);
+        if (allocation.is_err())
+            return Err(allocation.unwrap_err());
+        frame.gpu->path_edges = allocation.unwrap();
+        auto memory = frame.gpu->path_edges.allocation();
+        auto mapped = memory.map();
+        if (mapped.is_err())
+            return fail(Stage::Allocation, mapped.unwrap_err().api_result);
+        auto mapping = mapped.unwrap();
+        std::memcpy(mapping.data(), paths->as_slice().as_raw_ptr(), buffer_bytes);
+        auto flushed = memory.flush();
+        if (flushed.is_err())
+            return fail(Stage::Allocation, flushed.unwrap_err().api_result);
+    }
     if (self.readback_enabled) {
         buffer_bytes = VkDeviceSize(frame.extent.width) * frame.extent.height * 4;
         allocation =
@@ -1870,7 +1989,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options,
         count += static_cast<unsigned>(items.len().to_primitive());
     if (!count)
         count = 1;
-    VkDescriptorPoolSize pool_sizes[]{{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 2},
+    VkDescriptorPoolSize pool_sizes[]{{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 3},
                                       {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2}};
     VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool_info.maxSets = count;
@@ -1929,6 +2048,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options,
                     i == usize() && target_override && load == rg::AttachmentLoad::Load);
     auto clips = host_buffer(frame.gpu->clips);
     auto instances = host_buffer(frame.gpu->instances);
+    const auto path_edges = frame.gpu->path_edges.capacity ? host_buffer(frame.gpu->path_edges) : rg::ResourceId{};
     for (auto &page : frame.samples)
         page.texture = texture(page.gpu->view, true);
     for (usize index{}; index < frame.segments.len(); ++index) {
@@ -1946,6 +2066,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options,
                                    rg::PassStages::Fragment));
         pass.uses.push(buffer_read(instances, frame.gpu->instances.capacity, rg::PassUsage::Storage,
                                    rg::PassStages::Vertex | rg::PassStages::Fragment));
+        for (const auto &item : frame.items[index]) {
+            if (item.kind != DrawKind::Path) continue;
+            pass.uses.push(buffer_read(path_edges, frame.gpu->path_edges.capacity, rg::PassUsage::Storage,
+                                       rg::PassStages::Fragment));
+            break;
+        }
         auto sample = [&](rg::ResourceId id, rg::GraphIndex version) {
             for (const auto &use : pass.uses)
                 if (use.resource == id && use.version == version && use.usage == rg::PassUsage::Sampled)

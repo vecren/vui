@@ -16,6 +16,7 @@ for _, shader in ipairs({
   { name = "image", source = "image.frag", stage = "fragment" },
   { name = "backdrop_filter", source = "backdrop_filter.frag", stage = "fragment" },
   { name = "backdrop_composite", source = "backdrop_composite.frag", stage = "fragment" },
+  { name = "path", source = "path.frag", stage = "fragment" },
 }) do
   local result = spirv.compile({
     backend = "glslang", tool = compiler, language = "glsl",
