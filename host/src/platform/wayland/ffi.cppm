@@ -417,6 +417,7 @@ using ::xdg_toplevel_listener;
 using ::xdg_wm_base;
 inline const auto &xdg_wm_base_interface = ::vui_xdg_wm_base_interface;
 using ::XDG_TOPLEVEL_STATE_FULLSCREEN;
+using ::XDG_TOPLEVEL_STATE_RESIZING;
 using ::XDG_TOPLEVEL_STATE_SUSPENDED;
 using ::XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
 using ::xdg_wm_base_listener;

@@ -9,14 +9,34 @@ auto FrameResources::can_cache(Serial bytes) const -> bool {
                 limits.max_cached_bytes);
 }
 
+auto FrameResources::can_cache_target(const Target &target) const -> bool {
+    return target.use == TargetUse::Independent ||
+           (target.extent.width == window_extent.width && target.extent.height == window_extent.height);
+}
+
+void FrameResources::evict_cached_target(const Target &target) {
+    stats.target_bytes -= target.bytes();
+    stats.cached_target_bytes -= target.bytes();
+    --stats.cached_entries;
+    ++stats.evictions;
+}
+
 void FrameResources::clear_targets() {
-    for (const auto &target : targets) {
-        stats.target_bytes -= target.bytes();
-        stats.cached_target_bytes -= target.bytes();
-        --stats.cached_entries;
-        ++stats.evictions;
-    }
+    for (const auto &target : targets)
+        evict_cached_target(target);
     targets.clear();
+}
+
+void FrameResources::set_window_extent(VkExtent2D extent) {
+    if (window_extent.width == extent.width && window_extent.height == extent.height)
+        return;
+    window_extent = extent;
+    targets.retain([&](const Target &target) {
+        if (can_cache_target(target))
+            return true;
+        evict_cached_target(target);
+        return false;
+    });
 }
 
 void FrameResources::clear_buffers() {
@@ -33,7 +53,7 @@ void FrameResources::release(Target target, bool reusable) {
     if (!target.managed)
         return;
     reusable &= target.image.check().is_ok();
-    if (reusable && can_cache(target.bytes())) {
+    if (reusable && can_cache_target(target) && can_cache(target.bytes())) {
         stats.cached_target_bytes += target.bytes();
         ++stats.cached_entries;
         targets.push(rstd::move(target));
@@ -57,10 +77,10 @@ void FrameResources::release(FrameBuffer buffer, bool reusable) {
 }
 
 auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent,
-                            vrento::TextureFormat format) -> Result<Target, Error> {
+                            vrento::TextureFormat format, TargetUse use) -> Result<Target, Error> {
     for (usize i{}; i < targets.len(); ++i) {
         if (targets[i].extent.width != extent.width ||
-            targets[i].extent.height != extent.height ||
+            targets[i].extent.height != extent.height || targets[i].use != use ||
             targets[i].image.description().format != format)
             continue;
         auto result = take(targets, i);
@@ -76,6 +96,7 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent,
         return Err(budget_failure());
     Target result;
     result.extent = extent;
+    result.use = use;
     vrento::texture::TextureDesc image;
     image.extent = {extent.width, extent.height, 1};
     image.format = format;

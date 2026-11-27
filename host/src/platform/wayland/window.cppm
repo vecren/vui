@@ -16,22 +16,33 @@ class WaylandWindow {
     WaylandConnection connection_;
     ffi::wl_surface *surface_{};
     ffi::wl_callback *frame_signal_{};
+    ffi::wl_callback *resize_frame_{};
     Serial frame_signal_token_{};
     bool frame_signal_ready_{};
     ffi::xdg_surface *xdg_{};
     ffi::xdg_toplevel *toplevel_{};
     ffi::zxdg_toplevel_decoration_v1 *decoration_{};
-    rstd::uint32_t decoration_mode_{}, pending_decoration_mode_{};
-    rstd::uint32_t width_{}, height_{}, pending_width_{}, pending_height_{};
+    rstd::uint32_t decoration_mode_{};
+    rstd::uint32_t width_{}, height_{};
     rstd::uint32_t minimum_width_{}, minimum_height_{};
     rstd::uint32_t windowed_width_{}, windowed_height_{};
     ffi::wp_viewport *viewport_{};
     ffi::wp_fractional_scale_v1 *fractional_{};
     rstd::uint32_t scale_numerator_{120};
     rstd::uint64_t revision_{};
-    bool configured_{}, close_requested_{}, fullscreen_{}, pending_fullscreen_{}, mode_known_{}, pending_mode_known_{}, scale_failed_{};
-    bool suspended_{}, pending_suspended_{};
-    Option<bool> minimize_capability_, pending_minimize_capability_;
+    bool configured_{}, close_requested_{}, fullscreen_{}, mode_known_{}, scale_failed_{}, suspended_{};
+    Option<bool> minimize_capability_;
+    struct Configure {
+        rstd::uint32_t width{}, height{}, decoration_mode{};
+        bool fullscreen{}, suspended{}, resizing{}, mode_known{};
+        Option<bool> minimize_capability;
+    };
+    struct Configuration {
+        rstd::uint32_t serial;
+        Configure state;
+    };
+    Configure incoming_;
+    Option<Configuration> pending_;
 
     static auto pixels(rstd::uint32_t size, rstd::uint32_t numerator) -> rstd::uint64_t {
         return (rstd::uint64_t(size) * numerator + 60) / 120;
@@ -40,7 +51,7 @@ class WaylandWindow {
         return numerator && pixels(width, numerator) && pixels(height, numerator) &&
             pixels(width, numerator) <= ~rstd::uint32_t{} && pixels(height, numerator) <= ~rstd::uint32_t{};
     }
-    void mark_scale_changed() { ++revision_; connection_.input().set_generation(revision_ + 1); }
+    void mark_geometry_changed() { ++revision_; connection_.input().set_generation(revision_ + 1); }
     static void preferred_scale(void *data, ffi::wp_fractional_scale_v1 *, rstd::uint32_t numerator);
     ffi::wp_fractional_scale_v1_listener fractional_listener_{preferred_scale};
     void setup_fractional();
@@ -54,18 +65,20 @@ class WaylandWindow {
     ffi::wl_surface_listener surface_output_listener_{enter_output, leave_output};
     static void frame_done(void *data, ffi::wl_callback *callback, rstd::uint32_t);
     ffi::wl_callback_listener frame_listener_{frame_done};
+    static void resize_frame_done(void *data, ffi::wl_callback *callback, rstd::uint32_t);
+    ffi::wl_callback_listener resize_frame_listener_{resize_frame_done};
+    void clear_resize_frame();
+    void request_resize_frame();
 
     static void decoration_configure(void *data, ffi::zxdg_toplevel_decoration_v1 *,
                                      rstd::uint32_t mode) {
-        static_cast<WaylandWindow *>(data)->pending_decoration_mode_ = mode;
+        static_cast<WaylandWindow *>(data)->incoming_.decoration_mode = mode;
     }
     ffi::zxdg_toplevel_decoration_v1_listener decoration_listener_{decoration_configure};
 
-    void apply_configure();
-    static void configure(void *data, ffi::xdg_surface *surface, rstd::uint32_t serial) {
-        ffi::xdg_surface_ack_configure(surface, serial);
-        static_cast<WaylandWindow *>(data)->apply_configure();
-    }
+    void apply_configure(bool pace = true);
+    void apply_geometry(const Configure &);
+    static void configure(void *data, ffi::xdg_surface *, rstd::uint32_t serial);
     static void resize(void *data, ffi::xdg_toplevel *, rstd::int32_t width,
                        rstd::int32_t height, ffi::wl_array *states);
     static void request_close(void *data, ffi::xdg_toplevel *) {

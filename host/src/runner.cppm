@@ -116,7 +116,7 @@ template <class Frames> class SessionRunner {
             for (const auto &event : frames_.poll_events()) {
                 if (event.type == FrameEventType::Failed)
                     return Err(RunError{RunStage::Frame, {}, event.error.clone(), {}, event.plan_error});
-                if (event.present.is_some() && *event.present != gpu::PresentStatus::Queued)
+                if (event.type == FrameEventType::PresentRejected)
                     dirty_ = true;
                 if (event.type == FrameEventType::Skipped && event.plan_error == Some(FrameError::InvalidSurface))
                     dirty_ = true;

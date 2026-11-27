@@ -34,8 +34,11 @@ auto WindowDriver::wait(Index milliseconds) -> HostEvents {
         return events;
     }
     auto events = rstd::move(result).unwrap();
-    return {rstd::move(events.input), events.surface,
-            window.configured() ? window.pixel_extent() : VkExtent2D{},
+    auto extent = window.configured()
+        ? (events.surface.pixel_size ? VkExtent2D{events.surface.pixel_size->width, events.surface.pixel_size->height}
+                                     : window.pixel_extent())
+        : VkExtent2D{};
+    return {rstd::move(events.input), events.surface, extent,
             events.redraw, events.close_requested, events.dropped_input, {}, events.minimized, events.suspended};
 }
 

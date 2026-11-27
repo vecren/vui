@@ -3,11 +3,13 @@ import :renderer;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
 namespace vk = ::vrento::vulkan;
+enum class TargetUse { Independent, WindowSized };
 struct Target {
     vrento::texture::TextureRef image;
     vrento::texture::TextureViewRef view;
     VkExtent2D extent{};
     bool managed{true};
+    TargetUse use{TargetUse::Independent};
     auto bytes() const -> Serial { return Serial(extent.width) * extent.height * 4; }
 };
 enum class FrameBufferKind { Storage, Readback };
@@ -23,6 +25,7 @@ struct FrameResources {
     FrameResourceStats stats;
     Vec<Target> targets;
     Vec<FrameBuffer> buffers;
+    VkExtent2D window_extent{};
 
     template <class T> static auto take(Vec<T> &values, usize index) -> T {
         auto result = rstd::move(values[index]);
@@ -35,8 +38,11 @@ struct FrameResources {
         return bytes <= limit && used <= limit - bytes;
     }
     auto can_cache(Serial bytes) const -> bool;
+    auto can_cache_target(const Target &) const -> bool;
+    void evict_cached_target(const Target &);
     void clear_targets();
     void clear_buffers();
+    void set_window_extent(VkExtent2D);
     void clear() {
         clear_targets();
         clear_buffers();
@@ -52,7 +58,8 @@ struct FrameResources {
         return Error{Stage::Allocation, result};
     }
     auto target(vk::TextureContext &textures, VkExtent2D extent,
-                vrento::TextureFormat format = vrento::TextureFormat::RGBA8_SRGB)
+                vrento::TextureFormat format = vrento::TextureFormat::RGBA8_SRGB,
+                TargetUse use = TargetUse::Independent)
         -> Result<Target, Error>;
     auto buffer(const vk::Device &device, Serial bytes, FrameBufferKind kind)
         -> Result<FrameBuffer, Error>;

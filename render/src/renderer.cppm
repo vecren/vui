@@ -150,6 +150,10 @@ struct FrameResourceStats {
     Serial peak_target_bytes{}, peak_buffer_bytes{};
     Index cached_entries{};
 };
+struct SurfaceResizeStats {
+    Serial recreations{}, last_wait_nanoseconds{}, last_create_nanoseconds{};
+    Index image_count{};
+};
 class Renderer {
     struct Impl;
     Box<Impl> impl_;
@@ -172,7 +176,8 @@ class Renderer {
     auto readback_impl() -> Result<Pixels, Error>;
     auto present_impl() -> Result<PresentResult, Error>;
     auto discard_prepared_impl(Serial timeout_nanoseconds) -> Result<empty, Error>;
-    auto resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option<PresentMode> mode = {})
+    auto resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option<PresentMode> mode = {},
+                     bool reuse_existing = false)
         -> Result<empty, Error>;
     auto detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, Error>;
     auto attach_surface_impl(SurfaceHost &, Serial timeout_nanoseconds) -> Result<empty, Error>;
@@ -201,6 +206,7 @@ class Renderer {
     auto draw_stats() const -> Option<DrawStats>;
     auto frame_timings() const -> Option<FrameTimings>;
     auto frame_resource_stats() const -> FrameResourceStats;
+    auto surface_resize_stats() const -> SurfaceResizeStats;
     auto pipeline_cache_stats() const -> vrento::resource_registry::PipelineCacheStats;
     auto set_frame_resource_limits(FrameResourceLimits) -> Result<empty, Error>;
     auto clear_frame_resource_cache() -> Result<empty, Error>;
@@ -212,6 +218,9 @@ class Renderer {
     auto readback() -> Result<Pixels, Error>;
     auto present() -> Result<PresentResult, Error>;
     auto discard_prepared(Serial timeout_nanoseconds = 0) -> Result<empty, Error>;
+    // Resolves the physical surface extent and reuses a compatible swapchain.
+    auto configure_surface(VkExtent2D, PresentMode, Serial timeout_nanoseconds = 1'000'000'000)
+        -> Result<empty, Error>;
     // Swapchain recreation may wait for device idle beyond the frame timeout.
     auto resize(VkExtent2D, Serial timeout_nanoseconds = 1'000'000'000) -> Result<empty, Error>;
     auto resize(VkExtent2D, PresentMode, Serial timeout_nanoseconds = 1'000'000'000)

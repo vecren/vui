@@ -146,6 +146,8 @@ class ThreadedFrames {
                     { auto lock = channel->mutex.lock().unwrap(); latest = channel->control; }
                     frames.set_surface(latest.extent, latest.generation);
                     frames.set_suspended(latest.suspended);
+                    frames.set_frame_interval(latest.interval);
+                    if (windowed) (void)frames.set_present_mode(latest.mode);
                     if (latest.close) frames.close();
                 });
             }
@@ -200,6 +202,8 @@ class ThreadedFrames {
                                     renderer.text_cache_stats(), renderer.image_cache_stats(), {}, renderer.pixel_extent()};
             if constexpr (requires { renderer.present_mode(); })
                 snapshot.present_mode = renderer.present_mode();
+            if constexpr (requires { renderer.surface_resize_stats(); })
+                snapshot.surface_resize = renderer.surface_resize_stats();
             auto status = frames.status();
             Option<Serial> released;
             if (packet.is_some() && terminal && status.active.is_none() && status.pending.is_none() && status.fault.is_none() && !status.closing) {
@@ -218,6 +222,8 @@ class ThreadedFrames {
                 if (safe) { packet = None(); released = Some(request); }
             }
             if (status.fault.is_some()) frames.close();
+            if constexpr (requires { renderer.frame_resource_stats(); })
+                snapshot.frame_resources = renderer.frame_resource_stats();
             bool stopped = status.closed;
             if (stopped) {
                 packet = None();
@@ -254,10 +260,7 @@ class ThreadedFrames {
             auto lock = channel->mutex.lock().unwrap();
             if (channel->control.revision != revision || channel->control.close != control.close ||
                 channel->packet.is_some() || channel->capture.is_some()) continue;
-            auto remaining = frames.production_wait(clock().now_ns);
-            auto wait = status.active.is_some() || status.closing || changing_surface
-                            ? Index(1)
-                            : (remaining ? remaining : Index(1000));
+            auto wait = changing_surface ? Index(1) : frames.wait_milliseconds(false, clock());
             (void)channel->changed.wait_timeout(lock, rstd::time::Duration::from_millis(rstd::u64(wait ? wait : 1)));
         }
     }

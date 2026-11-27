@@ -1381,6 +1381,7 @@ struct Renderer::Impl {
         bool pending{};
     };
     Vec<PresentSync> presents;
+    SurfaceResizeStats surface_resize;
     PFN_vkReleaseSwapchainImagesEXT release_images{};
     bool windowed{}, initialized{}, readback_enabled{true};
     auto maintenance() const -> bool {
@@ -1714,6 +1715,7 @@ auto Renderer::finish_initialize() -> Result<empty, Error> {
         auto sync = self.presentation_sync();
         if (sync.is_err())
             return sync;
+        self.frame_resources->set_window_extent(self.device().swapchain().extent());
     }
     auto assets = rstd::sync::Arc<UiAssets>::make(*self.session);
     auto result = assets->initialize(self.pipeline_mode);
@@ -1762,6 +1764,23 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options,
     auto &self = *impl_;
     if (self.state != Impl::State::Ready && self.state != Impl::State::Complete)
         return Err(Error{Stage::State});
+    auto surface = plan.surface();
+    auto [width, height] = surface_pixels(surface);
+    if (self.windowed) {
+        const auto extent = self.device().swapchain().extent();
+#if __is_target_environment(android)
+        // SurfaceView can report the new size before WSI updates the buffer extent.
+        if (width != extent.width || height != extent.height)
+            return Err(Error{Stage::Surface, VK_ERROR_OUT_OF_DATE_KHR});
+#endif
+        width = extent.width;
+        height = extent.height;
+    }
+    if (!(surface.logical_size.width > 0 && surface.logical_size.height > 0) ||
+        width < 1 || height < 1 || width > self.device().limits().maxImageDimension2D ||
+        height > self.device().limits().maxImageDimension2D || plan.pass_count() > usize(1024) ||
+        plan.clips().len() > usize(65535))
+        return Err(Error{Stage::Unsupported});
     VkFormat formats[]{format, target_override
                                    ? vk::ToVkType(target_override->texture().description().format)
                                    : format};
@@ -1802,12 +1821,6 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options,
     Option<rstd::time::Instant> prepare_start;
     if (options.timings)
         prepare_start = Some(rstd::time::Instant::now());
-    auto surface = plan.surface();
-    const auto [width, height] = surface_pixels(surface);
-    if (width < 1 || height < 1 || width > self.device().limits().maxImageDimension2D ||
-        height > self.device().limits().maxImageDimension2D || plan.pass_count() > usize(1024) ||
-        plan.clips().len() > usize(65535))
-        return Err(Error{Stage::Unsupported});
     auto candidate = rstd::sync::Arc<OwnedFrame>::make(*self.session, self.frame_resources.clone(),
                                                        rstd::move(plan));
     auto &frame = *candidate;
@@ -1815,11 +1828,6 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options,
     frame.stats->frame = frame.plan.identity();
     frame.timings.frame = frame.plan.identity();
     frame.extent = {static_cast<unsigned>(width), static_cast<unsigned>(height)};
-    if (self.windowed) {
-        auto extent = self.device().swapchain().extent();
-        if (extent.width != frame.extent.width || extent.height != frame.extent.height)
-            return Err(Error{Stage::Surface, VK_ERROR_OUT_OF_DATE_KHR});
-    }
     const auto &device = self.device().handle();
     const auto &d = device.Dispatch();
     auto fail = [&](Stage stage, VkResult result) -> Result<empty, Error> {
@@ -1883,7 +1891,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options,
             frame.textures.push(rg::ResourceId{});
             continue;
         }
-        auto target = self.frame_resources->target(*self.textures, frame.extent);
+        auto target = self.frame_resources->target(
+            *self.textures, frame.extent, vrento::TextureFormat::RGBA8_SRGB,
+            self.windowed ? TargetUse::WindowSized : TargetUse::Independent);
         if (target.is_err())
             return Err(target.unwrap_err());
         frame.gpu->targets.push(target.unwrap());
@@ -2680,28 +2690,56 @@ auto Renderer::resize(VkExtent2D extent, PresentMode mode, Serial timeout_nanose
         return Err(Error{Stage::State});
     return impl_->observe_result(resize_impl(extent, timeout_nanoseconds, Some(mode)));
 }
-auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option<PresentMode> mode)
+auto Renderer::configure_surface(VkExtent2D extent, PresentMode mode, Serial timeout_nanoseconds)
     -> Result<empty, Error> {
+    if (impl_->is_lost())
+        return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
+    if (unsigned(mode) > unsigned(PresentMode::FifoRelaxed))
+        return Err(Error{Stage::State});
+    return impl_->observe_result(resize_impl(extent, timeout_nanoseconds, Some(mode), true));
+}
+auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option<PresentMode> mode,
+                           bool reuse_existing) -> Result<empty, Error> {
     auto &self = *impl_;
     if (!self.windowed || !self.initialized || self.state == Impl::State::Lost ||
         self.state == Impl::State::Closed)
         return Err(Error{Stage::State});
+    VkExtent2D effective{};
+    if (extent.width && extent.height) {
+        auto resolved = self.session->surface_extent(extent);
+        if (resolved.is_err())
+            return Err(Error::session(resolved.unwrap_err()));
+        effective = resolved.unwrap();
+        if (!effective.width || !effective.height)
+            return Err(Error{Stage::Pending, VK_NOT_READY});
+        const auto &chain = self.device().swapchain();
+        if (reuse_existing && self.state != Impl::State::Unavailable &&
+            chain.extent().width == effective.width && chain.extent().height == effective.height &&
+            mode.unwrap_or(self.presentation) == self.presentation)
+            return Ok(empty{});
+    }
+    const auto wait_start = rstd::time::Instant::now();
     auto retired = self.retire(timeout_nanoseconds);
     if (retired.is_err())
         return retired;
     if (mode.is_some()) self.presentation = *mode;
     if (!extent.width || !extent.height) {
         self.frame = None();
+        self.frame_resources->set_window_extent({});
         self.state = Impl::State::Unavailable;
         return Ok(empty{});
     }
     auto idle = self.session->wait_idle();
     if (idle != VK_SUCCESS)
         return Err(Error{idle == VK_ERROR_DEVICE_LOST ? Stage::Lost : Stage::Device, idle});
+    self.surface_resize.last_wait_nanoseconds = elapsed_nanoseconds(wait_start);
     self.frame = None();
+    self.frame_resources->set_window_extent(effective);
     self.presents.clear();
     self.state = Impl::State::Unavailable;
+    const auto create_start = rstd::time::Instant::now();
     auto resized = self.session->resize_surface(extent, self.swapchain_options());
+    self.surface_resize.last_create_nanoseconds = elapsed_nanoseconds(create_start);
     if (resized.is_err())
         return Err(Error::session(resized.unwrap_err()));
     auto features = self.device()
@@ -2713,6 +2751,8 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
     auto sync = self.presentation_sync();
     if (sync.is_err())
         return sync;
+    self.frame_resources->set_window_extent(self.device().swapchain().extent());
+    ++self.surface_resize.recreations;
     self.state = Impl::State::Ready;
     return Ok(empty{});
 }
@@ -2730,6 +2770,7 @@ auto Renderer::detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, 
     if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST)
         return Err(Error{Stage::Device, idle});
     self.frame = None();
+    self.frame_resources->set_window_extent({});
     self.presents.clear();
     self.scopes = vk::GraphicsScopeCache{};
     self.graph_shape = None();
@@ -2782,6 +2823,7 @@ auto Renderer::attach_surface_impl(SurfaceHost &host, Serial timeout_nanoseconds
         self.session->detach_surface();
         return sync;
     }
+    self.frame_resources->set_window_extent(self.device().swapchain().extent());
     self.state = Impl::State::Ready;
     return Ok(empty{});
 }
@@ -2834,6 +2876,12 @@ auto Renderer::presentation_capabilities() const -> Option<PresentationCapabilit
 }
 auto Renderer::frame_resource_stats() const -> FrameResourceStats {
     return impl_->frame_resources->stats;
+}
+auto Renderer::surface_resize_stats() const -> SurfaceResizeStats {
+    auto stats = impl_->surface_resize;
+    if (const auto extent = pixel_extent(); extent.width && extent.height)
+        stats.image_count = Index(impl_->device().swapchain().images().len().to_primitive());
+    return stats;
 }
 auto Renderer::clear_frame_resource_cache() -> Result<empty, Error> {
     if (impl_->is_lost())
