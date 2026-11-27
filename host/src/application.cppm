@@ -11,6 +11,10 @@ struct ApplicationOptions {
     bool validation{true}, readback{};
     WindowBackend backend{WindowBackend::Automatic};
     gpu::DrawOptions draw{.timings = true};
+    WindowDecoration decoration{WindowDecoration::System};
+    ClientShadow client_shadow{ClientShadow::Default};
+    Scalar client_corner_radius{default_client_corner_radius};
+    WindowTransparency transparency{WindowTransparency::Default};
 };
 struct WindowDriver {
     Window &window;

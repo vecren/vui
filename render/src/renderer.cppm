@@ -69,12 +69,20 @@ struct Pixels {
 };
 using SurfaceLifetime = vrento::vulkan::SurfaceLifetime;
 using NativeSurface = vrento::vulkan::SessionSurface;
+struct SurfacePreparation {
+    Option<Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>> before_present;
+    Option<Box<dyn<rstd::FnMut<void(VkCompositeAlphaFlagBitsKHR)>>>> alpha_changed;
+};
 class SurfaceHost {
   public:
     virtual ~SurfaceHost() = default;
     virtual auto instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, Error> = 0;
     virtual auto create_surface(const vvk::Instance &) -> Result<NativeSurface, Error> = 0;
     virtual auto pixel_extent() const -> VkExtent2D = 0;
+    virtual auto preferred_composite_alpha() const -> VkCompositeAlphaFlagBitsKHR {
+        return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    }
+    virtual auto prepare_presentation(VkCompositeAlphaFlagBitsKHR) -> SurfacePreparation { return {}; }
 };
 enum class PresentStatus { Queued, Suboptimal, OutOfDate };
 enum class PresentationPath { Maintenance, Basic };

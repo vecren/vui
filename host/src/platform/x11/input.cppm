@@ -13,6 +13,7 @@ class X11Input {
     void *sink_{};
     void (*emit_)(void *, InputEvent){};
     void (*drop_)(void *){};
+    bool (*chrome_)(void *, const ffi::XIDeviceEvent &){};
     NativeInputClock &clock_;
     ffi::Window window_{};
     int opcode_{};
@@ -59,6 +60,7 @@ class X11Input {
     auto operator=(const X11Input &) -> X11Input & = delete;
     void open(X11Connection &connection, ffi::Window window, ffi::Window root);
     void event(int type, const void *data);
+    void set_chrome_handler(bool (*handler)(void *, const ffi::XIDeviceEvent &)) { chrome_ = handler; }
     void clear_contacts() { contacts_.clear(); }
     void clear_pointer_buttons() {
         pointer_buttons_.clear();
@@ -69,6 +71,7 @@ class X11Input {
     }
     void close() {
         enabled_ = false;
+        chrome_ = nullptr;
         window_ = 0;
         contacts_.clear();
         devices_.clear();

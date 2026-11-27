@@ -3,6 +3,7 @@ import :platform.input;
 import :platform.wayland.input;
 import :platform.wayland.ffi;
 import :platform.linux.ffi;
+import :platform.linux.chrome;
 import :platform.xkb.ffi;
 import :platform.xkb;
 import :platform.wayland.text;
@@ -86,6 +87,10 @@ void WaylandInput::release_pointer() {
     pointer_device_ = new_session();
     pointer_focused_ = false;
     pointer_buttons_ = 0;
+    chrome_buttons_ = 0;
+    if (cursor_device_)
+        ffi::cursor_destroy(rstd::exchange(cursor_device_, nullptr));
+    pointer_enter_serial_ = cursor_shape_ = 0;
     if (ffi::wl_pointer_get_version(pointer_) >= ffi::WL_POINTER_RELEASE_SINCE_VERSION)
         ffi::wl_pointer_release(pointer_);
     else
@@ -170,13 +175,16 @@ void WaylandInput::capabilities(void *data, ffi::wl_seat *seat, rstd::uint32_t c
         self.release_keyboard();
 }
 
-void WaylandInput::enter(void *data, ffi::wl_pointer *, rstd::uint32_t, ffi::wl_surface *surface, ffi::wl_fixed_t x,
+void WaylandInput::enter(void *data, ffi::wl_pointer *, rstd::uint32_t serial, ffi::wl_surface *surface, ffi::wl_fixed_t x,
                          ffi::wl_fixed_t y) {
     auto &self = *static_cast<WaylandInput *>(data);
     self.pointer_focused_ = surface && surface == self.surface_;
     if (!self.pointer_focused_)
         return;
     self.position_ = {ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
+    self.pointer_enter_serial_ = serial;
+    self.cursor_shape_ = 0;
+    self.update_pointer_cursor();
     InputEvent event;
     event.type = EventType::WindowPointerEnter;
     event.device = self.pointer_device_;
@@ -204,6 +212,7 @@ void WaylandInput::leave(void *data, ffi::wl_pointer *, rstd::uint32_t, ffi::wl_
     event.position = self.position_;
     self.emit(rstd::move(event));
     self.pointer_focused_ = false;
+    self.pointer_enter_serial_ = self.cursor_shape_ = 0;
 }
 
 void WaylandInput::motion(void *data, ffi::wl_pointer *, rstd::uint32_t time, ffi::wl_fixed_t x, ffi::wl_fixed_t y) {
@@ -211,6 +220,7 @@ void WaylandInput::motion(void *data, ffi::wl_pointer *, rstd::uint32_t time, ff
     if (!self.pointer_focused_)
         return;
     self.position_ = {ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
+    self.update_pointer_cursor();
     InputEvent event;
     event.type = EventType::PointerMove;
     event.device = self.pointer_device_;
@@ -235,10 +245,23 @@ void WaylandInput::button(void *data, ffi::wl_pointer *, rstd::uint32_t serial, 
     if (event.button == PointerButton::None)
         return;
     auto mask = 1u << (unsigned(event.button) - 1);
-    if (state == ffi::WL_POINTER_BUTTON_STATE_PRESSED)
+    if (state == ffi::WL_POINTER_BUTTON_STATE_PRESSED) {
+        self.chrome_buttons_ &= ~mask;
+        if (!self.pointer_buttons_ && self.chrome_press_ &&
+            self.chrome_press_(self.chrome_context_, self.seat_, serial, self.position_, event.button)) {
+            self.chrome_buttons_ |= mask;
+            return;
+        }
         self.pointer_buttons_ |= mask;
-    else
+    } else {
+        if (self.chrome_buttons_ & mask) {
+            self.chrome_buttons_ &= ~mask;
+            self.update_pointer_cursor();
+            return;
+        }
         self.pointer_buttons_ &= ~mask;
+        self.update_pointer_cursor();
+    }
     event.type = state == ffi::WL_POINTER_BUTTON_STATE_PRESSED ? EventType::PointerDown : EventType::PointerUp;
     event.device = self.pointer_device_;
     event.position = self.position_;
@@ -296,6 +319,9 @@ void WaylandInput::touch_down(void *data, ffi::wl_touch *, rstd::uint32_t serial
         return;
     }
     Point pos{ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
+    if (self.contacts_.is_empty() && !self.pointer_buttons_ && self.chrome_press_ &&
+        self.chrome_press_(self.chrome_context_, self.seat_, serial, pos, PointerButton::Primary))
+        return;
     auto pointer = self.next_contact_++;
     self.contacts_.push({id, pointer, pos});
     InputEvent event;
@@ -541,6 +567,49 @@ auto WaylandInput::load() -> bool {
         return false;
     xkb_api_ = Some(rstd::move(loaded).unwrap());
     return true;
+}
+
+void WaylandInput::bind_cursor(ffi::wl_registry *registry, rstd::uint32_t name) {
+    if (cursor_manager_)
+        return;
+    cursor_manager_ = static_cast<ffi::wp_cursor_shape_manager_v1 *>(
+        ffi::wl_registry_bind(registry, name, &ffi::wp_cursor_shape_manager_v1_interface, 1));
+    if (cursor_manager_) {
+        cursor_manager_name_ = name;
+        update_pointer_cursor();
+    }
+}
+
+void WaylandInput::close_cursor() {
+    if (cursor_device_)
+        ffi::cursor_destroy(rstd::exchange(cursor_device_, nullptr));
+    if (cursor_manager_)
+        ffi::cursor_destroy(rstd::exchange(cursor_manager_, nullptr));
+    cursor_manager_name_ = cursor_shape_ = 0;
+}
+
+void WaylandInput::update_pointer_cursor() {
+    if (!cursor_manager_ || !pointer_focused_ || !chrome_edges_ || pointer_buttons_)
+        return;
+    if (!cursor_device_)
+        cursor_device_ = ffi::cursor_pointer(cursor_manager_, pointer_);
+    if (!cursor_device_)
+        return;
+    auto shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+    switch (chrome_edges_(chrome_context_, position_)) {
+    case ChromeTop: case ChromeBottom: shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE; break;
+    case ChromeLeft: case ChromeRight: shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE; break;
+    case ChromeTop | ChromeRight: case ChromeBottom | ChromeLeft:
+        shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE;
+        break;
+    case ChromeTop | ChromeLeft: case ChromeBottom | ChromeRight:
+        shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE;
+        break;
+    }
+    if (cursor_shape_ != unsigned(shape)) {
+        ffi::cursor_shape(cursor_device_, pointer_enter_serial_, shape);
+        cursor_shape_ = unsigned(shape);
+    }
 }
 
 void WaylandInput::bind(ffi::wl_registry *registry, rstd::uint32_t name, rstd::uint32_t version) {

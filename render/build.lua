@@ -12,6 +12,7 @@ for _, shader in ipairs({
   { name = "quad", source = "quad.vert", stage = "vertex" },
   { name = "shape", source = "shape.frag", stage = "fragment" },
   { name = "composite", source = "composite.frag", stage = "fragment" },
+  { name = "present", source = "present.frag", stage = "fragment" },
   { name = "glyph", source = "glyph.frag", stage = "fragment" },
   { name = "image", source = "image.frag", stage = "fragment" },
   { name = "backdrop_filter", source = "backdrop_filter.frag", stage = "fragment" },

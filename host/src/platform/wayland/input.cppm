@@ -28,6 +28,13 @@ class WaylandInput {
     rstd::uint32_t seat_name_{};
     bool failed_{}, pointer_focused_{}, keyboard_focused_{};
     rstd::uint32_t pointer_buttons_{};
+    unsigned chrome_buttons_{};
+    void *chrome_context_{};
+    bool (*chrome_press_)(void *, ffi::wl_seat *, rstd::uint32_t, Point, PointerButton){};
+    unsigned (*chrome_edges_)(void *, Point){};
+    ffi::wp_cursor_shape_manager_v1 *cursor_manager_{};
+    ffi::wp_cursor_shape_device_v1 *cursor_device_{};
+    rstd::uint32_t cursor_manager_name_{}, pointer_enter_serial_{}, cursor_shape_{};
     Modifiers modifiers_{};
     rstd::int32_t repeat_rate_{4}, repeat_delay_{500};
     rstd::uint32_t repeat_key_{};
@@ -150,6 +157,9 @@ class WaylandInput {
     ~WaylandInput() { close(); }
     auto load() -> bool;
     void bind(ffi::wl_registry *registry, rstd::uint32_t name, rstd::uint32_t version);
+    void bind_cursor(ffi::wl_registry *registry, rstd::uint32_t name);
+    void update_pointer_cursor();
+    void close_cursor();
     void bind_text(ffi::wl_registry *registry, rstd::uint32_t name, rstd::uint32_t version) {
         text_.bind(registry, name, version);
     }
@@ -159,15 +169,21 @@ class WaylandInput {
     void remove(rstd::uint32_t name) {
         if (seat_ && seat_name_ == name)
             close_seat();
+        if (cursor_manager_name_ == name)
+            close_cursor();
         text_.remove(name);
         clipboard_.remove(name);
     }
     void close_seat();
     void close() {
         close_seat();
+        close_cursor();
         clipboard_.close();
         text_.close();
         surface_ = nullptr;
+        chrome_context_ = nullptr;
+        chrome_press_ = nullptr;
+        chrome_edges_ = nullptr;
         input_.clear();
         native_clock_.reset();
         queued_activations_.clear();
@@ -181,6 +197,13 @@ class WaylandInput {
         text_.set_surface(surface);
     }
     void set_generation(Serial generation) { generation_ = generation; }
+    void set_chrome_handler(void *context,
+                            bool (*press)(void *, ffi::wl_seat *, rstd::uint32_t, Point, PointerButton),
+                            unsigned (*edges)(void *, Point) = nullptr) {
+        chrome_context_ = context;
+        chrome_press_ = press;
+        chrome_edges_ = edges;
+    }
     auto failed() const -> bool { return failed_ || text_.failed() || clipboard_.failed(); }
     auto request_clipboard(Serial id) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(Serial id, Serial token, ref<str> text) -> Result<empty, ClipboardError>;

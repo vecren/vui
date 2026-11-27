@@ -10,6 +10,8 @@ local protocols = {
   { "viewporter", "viewporter" },
   { "xdg-output-unstable-v1", "xdg-output-unstable-v1" },
   { "xdg-decoration-unstable-v1", "xdg-decoration-unstable-v1" },
+  { "tablet-v2", "tablet-v2" },
+  { "cursor-shape-v1", "cursor-shape-v1" },
 }
 for _, protocol in ipairs(protocols) do
   for _, output in ipairs({

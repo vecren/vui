@@ -19,9 +19,10 @@ struct SurfaceInfo {
     Scalar scale{1};
     Serial generation{1};
     Option<PixelSize> pixel_size;
+    CornerRadii corners;
     friend auto operator==(const SurfaceInfo &, const SurfaceInfo &) -> bool = default;
     auto valid() const -> bool {
-        return logical_size.valid() && finite(scale) && scale > 0 && generation != 0 &&
+        return logical_size.valid() && corners.valid() && finite(scale) && scale > 0 && generation != 0 &&
                finite(logical_size.width * scale) && finite(logical_size.height * scale);
     }
 };
@@ -100,6 +101,7 @@ class FramePlan {
     struct Data {
         FrameIdentity identity;
         SurfaceInfo surface;
+        Index surface_clip{no_clip};
         Vec<ClipInstance> clips;
         Vec<FramePass> passes;
         Vec<DisplayList> contents;
@@ -135,6 +137,8 @@ class FramePlan {
     }
     auto identity() const -> FrameIdentity { return data_->identity; }
     auto surface() const -> SurfaceInfo { return data_->surface; }
+    // The clip on the final surface composite, when present.
+    auto surface_clip() const -> Index { return data_->surface_clip; }
     auto clips() const -> slice<ClipInstance> { return data_->clips.as_slice(); }
     auto pass_count() const -> usize { return data_->passes.len(); }
     auto draws(Index pass) const -> slice<FrameDraw> { return data_->passes[usize(pass)].draws.as_slice(); }
@@ -321,10 +325,20 @@ class FramePlanner {
         output_.surface = surface;
         output_.passes.push(FramePass{});
         if (scene.root().is_some()) {
-            auto error = append(scene, *scene.root(), {}, no_clip, culling_.surface, 0, 0);
+            const bool round = surface.corners != CornerRadii{};
+            if (round)
+                output_.passes.push(FramePass{});
+            auto error = append(scene, *scene.root(), {}, no_clip, culling_.surface, round ? 1 : 0, 0);
             if (error.is_some()) {
                 output_ = FramePlan::Data{};
                 return Err(*error);
+            }
+            if (round) {
+                const auto size = surface.logical_size;
+                const auto mask = clip(Shape::rounded_rect({0, 0, size.width, size.height}, surface.corners).normalized(),
+                                       {}, no_clip);
+                output_.surface_clip = mask;
+                output_.passes[usize(0)].draws.push(FrameDraw::Composite(1, 1, mask, *scene.root()));
             }
         }
         return Ok(FramePlan(rstd::move(output_)));

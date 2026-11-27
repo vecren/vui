@@ -51,6 +51,7 @@ struct XIDeviceEvent {
 };
 int XIQueryVersion(Display *, int *, int *);
 int XISelectEvents(Display *, Window, XIEventMask *, int);
+int XIUngrabDevice(Display *, int, Time);
 }
 
 module vui.host:platform.x11.ffi.xi2;
@@ -65,6 +66,7 @@ using ::XIHierarchyEvent;
 using ::XIDeviceEvent;
 using ::XIQueryVersion;
 using ::XISelectEvents;
+using ::XIUngrabDevice;
 
 inline constexpr int XIAllDevices = 0, XIAllMasterDevices = 1;
 inline constexpr int XI_ButtonPress = 4, XI_ButtonRelease = 5, XI_Motion = 6;

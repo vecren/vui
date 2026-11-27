@@ -2,6 +2,7 @@ module vui.host;
 import :platform.linux.ffi;
 import :platform.input;
 import :platform.linux.poll;
+import :platform.linux.chrome;
 import :platform.x11.window;
 import :platform.x11.connection;
 import :platform.x11.input;
@@ -10,10 +11,12 @@ import :platform.x11.clipboard_owner;
 import :platform.x11.state;
 import :platform.x11.displays;
 import :platform.x11.ffi.xlib;
+import :platform.x11.ffi.xi2;
 import :platform.xkb;
 import :platform.x11.text;
 import vvk;
 import vui.render;
+import :window;
 
 namespace vui::host::detail {
 using namespace rstd::prelude;
@@ -40,8 +43,8 @@ auto X11Window::native_time(rstd::uint32_t value) -> SampleTime {
     return sample.time;
 }
 
-auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display)
-    -> Result<empty, X11WindowError> {
+auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display,
+                     WindowDecoration decoration) -> Result<empty, X11WindowError> {
     if (window_)
         return Err(X11WindowError::State);
     if (!title || !width || !height || width > 32768 || height > 32768)
@@ -63,11 +66,24 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     supported_atom_ = api().XInternAtom(native, "_NET_SUPPORTED", 0);
     state_atom_ = api().XInternAtom(native, "_NET_WM_STATE", 0);
     fullscreen_atom_ = api().XInternAtom(native, "_NET_WM_STATE_FULLSCREEN", 0);
+    maximized_horizontal_atom_ = api().XInternAtom(native, "_NET_WM_STATE_MAXIMIZED_HORZ", 0);
+    maximized_vertical_atom_ = api().XInternAtom(native, "_NET_WM_STATE_MAXIMIZED_VERT", 0);
+    move_resize_atom_ = api().XInternAtom(native, "_NET_WM_MOVERESIZE", 0);
     auto wm_state = api().XInternAtom(native, "WM_STATE", 0);
     auto desktop = api().XInternAtom(native, "_NET_CURRENT_DESKTOP", 0);
     auto workarea = api().XInternAtom(native, "_NET_WORKAREA", 0);
     if (!protocols_ || !delete_window_ || !api().XSetWMProtocols(native, window_, &delete_window_, 1))
         return fail(X11WindowError::Protocol);
+    decoration_policy_ = decoration;
+    if (decoration != WindowDecoration::System) {
+        auto motif = api().XInternAtom(native, "_MOTIF_WM_HINTS", 0);
+        if (!motif)
+            return fail(X11WindowError::Protocol);
+        const unsigned long decorations_hint = 1ul << 1;
+        const unsigned long hints[]{decorations_hint, 0, 0, 0, 0};
+        api().XChangeProperty(native, window_, motif, motif, 32, ffi::PropModeReplace,
+                              reinterpret_cast<const unsigned char *>(hints), 5);
+    }
     width_ = width;
     height_ = height;
     minimum_width_ = minimum_height_ = 0;
@@ -82,9 +98,20 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     api().XSelectInput(native, window_, event_mask);
     api().XSync(native, 0);
     (void)state_.open(api().XDisplayString(native), root, window_, supported_atom_, state_atom_, fullscreen_atom_,
-                      wm_state);
+                      wm_state, maximized_horizontal_atom_, maximized_vertical_atom_, move_resize_atom_);
     (void)displays_.open(api().XDisplayString(native), root, window_, desktop, workarea);
     xi_.open(connection_, window_, root);
+    if (decoration != WindowDecoration::System)
+        xi_.set_chrome_handler([](void *data, const ffi::XIDeviceEvent &event) {
+            auto &self = *static_cast<X11Window *>(data);
+            Point position{event.event_x, event.event_y};
+            if (event.evtype == ffi::XI_Motion) {
+                self.update_chrome_cursor(self.resize_edges(position));
+                return false;
+            }
+            return self.chrome_button(position, {event.root_x, event.root_y}, event.deviceid,
+                                      event.evtype == ffi::XI_ButtonPress);
+        });
     clipboard_.open(api(), native, root);
     (void)clipboard_owner_.open(api().XDisplayString(native));
     if (!text_.open(api(), connection_.xkb_dispatch(), native, window_, event_mask))
@@ -163,7 +190,9 @@ auto X11Window::restore() -> bool {
     return result != 0;
 }
 
-auto X11Window::set_fullscreen(bool enabled) -> bool {
+auto X11Window::set_fullscreen(bool enabled) -> bool { return request_wm_state(enabled, fullscreen_atom_); }
+
+auto X11Window::request_wm_state(bool enabled, ffi::Atom first, ffi::Atom second) -> bool {
     if (!window_)
         return false;
     auto display = connection_.display();
@@ -174,12 +203,171 @@ auto X11Window::set_fullscreen(bool enabled) -> bool {
     event.xclient.message_type = state_atom_;
     event.xclient.format = 32;
     event.xclient.data.l[0] = enabled ? 1 : 0;
-    event.xclient.data.l[1] = long(fullscreen_atom_);
+    event.xclient.data.l[1] = long(first);
+    event.xclient.data.l[2] = long(second);
     event.xclient.data.l[3] = 1;
     auto result =
         api().XSendEvent(display, root, 0, ffi::SubstructureNotifyMask | ffi::SubstructureRedirectMask, &event);
     api().XFlush(display);
     return result != 0;
+}
+
+auto X11Window::set_maximized(bool enabled) -> Result<empty, WindowActionError> {
+    auto supported = state_.maximize_supported();
+    if (!window_ || supported.is_none())
+        return Err(WindowActionError::Unavailable);
+    if (!*supported)
+        return Err(WindowActionError::Unsupported);
+    if (!request_wm_state(enabled, maximized_horizontal_atom_, maximized_vertical_atom_))
+        return Err(WindowActionError::Failed);
+    return Ok(empty{});
+}
+
+auto X11Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation)
+    -> Result<empty, WindowActionError> {
+    if (!window_)
+        return Err(WindowActionError::Unavailable);
+    if (decoration_policy_ == WindowDecoration::System)
+        return Err(WindowActionError::Unsupported);
+    if (!generation || generation > revision_ + 1 || !valid_window_chrome_regions(regions))
+        return Err(WindowActionError::Failed);
+    if (generation == revision_ + 1) {
+        chrome_regions_ = Vec<WindowChromeRegion>::from(regions);
+        chrome_generation_ = generation;
+    }
+    return Ok(empty{});
+}
+
+auto X11Window::resize_edges(Point position) const -> unsigned {
+    if (decoration_policy_ == WindowDecoration::System || !state_.supports_move_resize() ||
+        fullscreen() == Some(true) || maximized() == Some(true) ||
+        !Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position))
+        return 0;
+    return chrome_resize_edges(position, {Scalar(width_), Scalar(height_)});
+}
+
+void X11Window::update_chrome_cursor(unsigned edges) {
+    if (chrome_cursor_edges_ == edges)
+        return;
+    unsigned shape{};
+    switch (edges) {
+    case ChromeTop | ChromeLeft:
+        shape = ffi::XC_top_left_corner;
+        break;
+    case ChromeTop | ChromeRight:
+        shape = ffi::XC_top_right_corner;
+        break;
+    case ChromeBottom | ChromeLeft:
+        shape = ffi::XC_bottom_left_corner;
+        break;
+    case ChromeBottom | ChromeRight:
+        shape = ffi::XC_bottom_right_corner;
+        break;
+    case ChromeTop:
+        shape = ffi::XC_top_side;
+        break;
+    case ChromeBottom:
+        shape = ffi::XC_bottom_side;
+        break;
+    case ChromeLeft:
+        shape = ffi::XC_left_side;
+        break;
+    case ChromeRight:
+        shape = ffi::XC_right_side;
+        break;
+    default:
+        break;
+    }
+    if (shape) {
+        auto cursor = api().XCreateFontCursor(display(), shape);
+        if (!cursor)
+            return;
+        api().XDefineCursor(display(), window_, cursor);
+        api().XFreeCursor(display(), cursor);
+    } else {
+        api().XUndefineCursor(display(), window_);
+    }
+    chrome_cursor_edges_ = edges;
+}
+
+auto X11Window::send_move_resize(Point root_position, long direction) -> bool {
+    auto root = api().XRootWindow(display(), api().XDefaultScreen(display()));
+    ffi::XEvent event{};
+    event.xclient.type = ffi::ClientMessage;
+    event.xclient.window = window_;
+    event.xclient.message_type = move_resize_atom_;
+    event.xclient.format = 32;
+    event.xclient.data.l[0] = long(root_position.x);
+    event.xclient.data.l[1] = long(root_position.y);
+    event.xclient.data.l[2] = direction;
+    event.xclient.data.l[3] = 1;
+    event.xclient.data.l[4] = 1;
+    auto sent =
+        api().XSendEvent(display(), root, 0, ffi::SubstructureNotifyMask | ffi::SubstructureRedirectMask, &event);
+    api().XFlush(display());
+    return sent != 0;
+}
+
+auto X11Window::chrome_button(Point position, Point root, int device, bool pressed) -> bool {
+    if (!pressed) {
+        if (chrome_pointer_ != Some(device))
+            return false;
+        chrome_pointer_ = None();
+        // The window manager may not have acquired its grab before the release.
+        constexpr long cancel = 11;
+        (void)send_move_resize({}, cancel);
+        return true;
+    }
+    chrome_pointer_ = None();
+    if (decoration_policy_ == WindowDecoration::System || !state_.supports_move_resize() ||
+        fullscreen() == Some(true) || pointer_grabbed_ || xi_.has_implicit_pointer_capture() ||
+        !Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position) || !finite(root.x) || !finite(root.y))
+        return false;
+
+    constexpr long move = 8;
+    long direction = move;
+    switch (resize_edges(position)) {
+    case ChromeTop | ChromeLeft:
+        direction = 0;
+        break;
+    case ChromeTop:
+        direction = 1;
+        break;
+    case ChromeTop | ChromeRight:
+        direction = 2;
+        break;
+    case ChromeRight:
+        direction = 3;
+        break;
+    case ChromeBottom | ChromeRight:
+        direction = 4;
+        break;
+    case ChromeBottom:
+        direction = 5;
+        break;
+    case ChromeBottom | ChromeLeft:
+        direction = 6;
+        break;
+    case ChromeLeft:
+        direction = 7;
+        break;
+    default:
+        break;
+    }
+    if (direction == move && (chrome_generation_ != revision_ + 1 ||
+                              window_chrome_role_at(chrome_regions_.as_slice(), position) != WindowChromeRole::Drag))
+        return false;
+    if (device > 0) {
+        auto xi = connection_.xi_dispatch();
+        if (!xi || xi->XIUngrabDevice(display(), device, ffi::CurrentTime) != ffi::Success)
+            return false;
+    } else {
+        api().XUngrabPointer(display(), ffi::CurrentTime);
+    }
+    if (!send_move_resize(root, direction))
+        return false;
+    chrome_pointer_ = Some(device);
+    return true;
 }
 
 auto X11Window::capture(bool enabled) -> NativeCaptureResult {
@@ -269,6 +457,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             close_requested_ = true;
         } else if (event.type == ffi::UnmapNotify) {
             pointer_grabbed_ = false;
+            chrome_pointer_ = None();
             text_.focus(false);
             xi_.clear_contacts();
             xi_.clear_pointer_buttons();
@@ -363,6 +552,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
                 input.modifiers = modifiers(event.xcrossing.state);
                 input.sample_time = native_time(rstd::uint32_t(event.xcrossing.time));
             }
+            update_chrome_cursor(event.type == ffi::LeaveNotify ? 0u : resize_edges(input.position));
             emit(rstd::move(input));
         } else if (event.type == ffi::ButtonPress || event.type == ffi::ButtonRelease) {
             if (xi_.enabled())
@@ -371,6 +561,10 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             auto button = event.xbutton.button;
             input.position = {Scalar(event.xbutton.x), Scalar(event.xbutton.y)};
             input.modifiers = modifiers(event.xbutton.state);
+            if (button == 1 && !event.xbutton.send_event &&
+                chrome_button(input.position, {Scalar(event.xbutton.x_root), Scalar(event.xbutton.y_root)}, 0,
+                              event.type == ffi::ButtonPress))
+                continue;
             if (button >= 4 && button <= 7) {
                 if (event.type == ffi::ButtonRelease)
                     continue;
@@ -513,6 +707,7 @@ auto X11Window::create_surface(const vvk::Instance &instance, const rstd::sync::
 void X11Window::deactivate() {
     (void)capture(false);
     (void)set_text_input(None());
+    xi_.set_chrome_handler(nullptr);
     clipboard_.close();
     clipboard_owner_.close();
     state_.close();
@@ -533,6 +728,10 @@ void X11Window::close() {
     window_ = 0;
     connection_.close();
     close_requested_ = false;
+    chrome_generation_ = 0;
+    chrome_regions_.clear();
+    chrome_pointer_ = None();
+    chrome_cursor_edges_ = 0;
     minimum_width_ = minimum_height_ = 0;
     input_.clear();
     native_clock_.reset();

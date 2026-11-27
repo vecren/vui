@@ -16,7 +16,7 @@ sources = ["src/platform/macos/window.mm"]
 [[when]]
 condition = 'target.os == "windows"'
 [when.usage]
-system-libraries = ["user32", "gdi32", "imm32"]
+system-libraries = ["user32", "gdi32", "imm32", "dwmapi"]
 
 [[when]]
 condition = 'target.os == "android"'

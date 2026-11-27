@@ -72,9 +72,14 @@ struct Window::Impl {
 Window::Window() : impl_(Box<Impl>::make()) {}
 Window::~Window() { close(); }
 
-auto Window::open(const char *title, Index width, Index height, WindowBackend backend) -> Result<empty, gpu::Error> {
+auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
+                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency)
+    -> Result<empty, gpu::Error> {
     if (impl_->native.is_some() || !title || !width || !height || width > 32768 || height > 32768 ||
-        (backend != WindowBackend::Automatic && backend != WindowBackend::Win32))
+        (backend != WindowBackend::Automatic && backend != WindowBackend::Win32) ||
+        unsigned(decoration) > unsigned(WindowDecoration::Frameless) ||
+        unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||
+        unsigned(shadow) > unsigned(ClientShadow::None) || !detail::valid_client_corner_radius(client_corner_radius))
         return Err(gpu::Error{gpu::Stage::State});
     auto event = ffi::CreateEventW(nullptr, true, false, nullptr);
     if (!event)
@@ -83,7 +88,8 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     auto native = rstd::sync::Arc<detail::Win32Window>::make();
     auto mutable_native = native.get_mut().unwrap();
     mutable_native->tracing(impl_->trace_input);
-    if (!mutable_native->open(title, width, height))
+    if (!mutable_native->open(title, width, height, decoration, client_corner_radius,
+                              transparency == WindowTransparency::Transparent))
         return Err(gpu::Error{gpu::Stage::Surface});
     impl_->native = Some(rstd::move(native));
     impl_->wake = Some(rstd::move(wake));
@@ -101,8 +107,22 @@ void Window::close() {
 auto Window::backend() const -> WindowBackend {
     return impl_->native.is_some() ? WindowBackend::Win32 : WindowBackend::Automatic;
 }
+auto Window::decoration() const -> Option<WindowDecoration> {
+    return configured() ? Some((*impl_->native)->decoration()) : None<WindowDecoration>();
+}
+auto Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation)
+    -> Result<empty, WindowActionError> {
+    if (!configured())
+        return Err(WindowActionError::Unavailable);
+    if ((*impl_->native)->decoration() == WindowDecoration::System)
+        return Err(WindowActionError::Unsupported);
+    return (*impl_->native)->set_chrome_regions(regions, generation);
+}
 auto Window::configured() const -> bool {
     return impl_->native.is_some() && (*impl_->native)->alive() && (*impl_->native)->handle();
+}
+auto Window::actual_transparency() const -> Option<WindowTransparency> {
+    return configured() ? (*impl_->native)->actual_transparency() : None<WindowTransparency>();
 }
 auto Window::synchronize() -> Result<empty, gpu::Error> {
     return configured() && (*impl_->native)->synchronize() ? Result<empty, gpu::Error>(Ok(empty{}))
@@ -209,6 +229,17 @@ auto Window::restore() -> Result<empty, WindowActionError> {
         return Err(WindowActionError::Unavailable);
     return (*impl_->native)->restore() ? Result<empty, WindowActionError>(Ok(empty{})) : Err(WindowActionError::Failed);
 }
+auto Window::maximized() const -> Option<bool> {
+    return configured() ? Some((*impl_->native)->view().maximized) : None<bool>();
+}
+auto Window::set_maximized(bool enabled) -> Result<empty, WindowActionError> {
+    if (!configured())
+        return Err(WindowActionError::Unavailable);
+    if ((*impl_->native)->fullscreen())
+        return Err(WindowActionError::Unsupported);
+    return (*impl_->native)->set_maximized(enabled) ? Result<empty, WindowActionError>(Ok(empty{}))
+                                                    : Err(WindowActionError::Failed);
+}
 auto Window::displays() const -> DisplaySnapshot {
     return {configured() ? DisplayStatus::Unsupported : DisplayStatus::Unavailable};
 }
@@ -235,13 +266,14 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     impl_->observed_revision = value.revision;
     auto scale = Scalar(value.dpi) / Scalar(96);
     Size logical{Scalar(value.width) / scale, Scalar(value.height) / scale};
-    return Ok(WindowEvents{rstd::move(value.input),
-                           {logical, scale, value.revision + 1, Some(PixelSize{value.width, value.height})},
-                           redraw,
-                           value.close_requested,
-                           value.dropped,
-                           Some(bool(value.minimized)),
-                           Some(bool(value.minimized))});
+    return Ok(
+        WindowEvents{rstd::move(value.input),
+                     {logical, scale, value.revision + 1, Some(PixelSize{value.width, value.height}), value.corners},
+                     redraw,
+                     value.close_requested,
+                     value.dropped,
+                     Some(bool(value.minimized)),
+                     Some(bool(value.minimized))});
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (!configured())
@@ -274,5 +306,21 @@ auto Window::pixel_extent() const -> VkExtent2D {
         return {};
     auto value = (*impl_->native)->view();
     return {value.width, value.height};
+}
+auto Window::preferred_composite_alpha() const -> VkCompositeAlphaFlagBitsKHR {
+    if (impl_->native.is_some() && (*impl_->native)->alpha_available())
+        return VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+}
+auto Window::prepare_presentation(VkCompositeAlphaFlagBitsKHR alpha) -> gpu::SurfacePreparation {
+    if (impl_->native.is_none())
+        return {};
+    auto native = impl_->native->clone();
+    auto configure = [native = rstd::move(native)](VkCompositeAlphaFlagBitsKHR selected) {
+        native.as_ptr().as_raw_ptr()->set_presentation_alpha(selected == VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR);
+    };
+    configure(alpha);
+    return {.alpha_changed =
+                Some(Box<dyn<rstd::FnMut<void(VkCompositeAlphaFlagBitsKHR)>>>::make(rstd::move(configure)))};
 }
 }

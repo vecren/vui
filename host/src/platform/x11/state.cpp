@@ -6,7 +6,7 @@ import vui.render;
 namespace vui::host::detail {
 using namespace rstd::prelude;
 
-void X11State::query(Query &query, ffi::xcb_window_t window, ffi::xcb_atom_t property) {
+void X11State::query(Query<AtomFlags> &query, ffi::xcb_window_t window, ffi::xcb_atom_t property) {
     if (!query.dirty || query.active || query.ready || !connection_)
         return;
     auto cookie = xcb_->xcb_get_property(connection_, 0, window, property, ffi::XCB_ATOM_ATOM, 0, 1024);
@@ -16,7 +16,7 @@ void X11State::query(Query &query, ffi::xcb_window_t window, ffi::xcb_atom_t pro
     xcb_->xcb_flush(connection_);
 }
 
-void X11State::receive(Query &query, bool supported) {
+void X11State::receive(Query<AtomFlags> &query, bool supported) {
     if (!query.active || !connection_)
         return;
     void *raw{};
@@ -24,20 +24,25 @@ void X11State::receive(Query &query, bool supported) {
     if (!xcb_->xcb_poll_for_reply(connection_, query.sequence, &raw, &error))
         return;
     query.active = false;
-    Option<bool> result;
+    Option<AtomFlags> result;
     auto reply = static_cast<ffi::xcb_get_property_reply_t *>(raw);
     if (!error && reply && !reply->bytes_after &&
         ((reply->type == ffi::XCB_NONE && reply->format == 0) ||
          (reply->type == ffi::XCB_ATOM_ATOM && reply->format == 32))) {
-        bool found_state{}, found_fullscreen{};
+        bool found_state{}, found_fullscreen{}, horizontal{}, vertical{}, move_resize{};
         auto length = xcb_->xcb_get_property_value_length(reply);
         auto values = static_cast<const ffi::xcb_atom_t *>(xcb_->xcb_get_property_value(reply));
         if (length >= 0 && length % 4 == 0 && (!length || values)) {
             for (int i{}; i < length / 4; ++i) {
                 found_state |= values[i] == state_;
                 found_fullscreen |= values[i] == fullscreen_;
+                horizontal |= maximized_horizontal_ && values[i] == maximized_horizontal_;
+                vertical |= maximized_vertical_ && values[i] == maximized_vertical_;
+                move_resize |= move_resize_ && values[i] == move_resize_;
             }
-            result = Some(supported ? found_state && found_fullscreen : found_fullscreen);
+            const bool applicable = !supported || found_state;
+            result = Some(AtomFlags{applicable && found_fullscreen, applicable && horizontal && vertical,
+                                    supported && move_resize});
         }
     }
     if (raw)
@@ -82,7 +87,7 @@ void X11State::receive_minimized() {
     minimized_query_.ready = true;
 }
 
-void X11State::finish(Query &query, Option<bool> &destination) {
+template <class T> void X11State::finish(Query<T> &query, Option<T> &destination) {
     if (!query.ready)
         return;
     if (!query.dirty && destination != query.value) {
@@ -125,7 +130,9 @@ void X11State::drain_events(unsigned &count) {
 }
 
 auto X11State::open(const char *display, ffi::xcb_window_t root, ffi::xcb_window_t window, ffi::xcb_atom_t supported,
-                    ffi::xcb_atom_t state, ffi::xcb_atom_t fullscreen, ffi::xcb_atom_t wm_state) -> bool {
+                    ffi::xcb_atom_t state, ffi::xcb_atom_t fullscreen, ffi::xcb_atom_t wm_state,
+                    ffi::xcb_atom_t maximized_horizontal, ffi::xcb_atom_t maximized_vertical,
+                    ffi::xcb_atom_t move_resize) -> bool {
     if (connection_ || !root || !window || !supported || !state || !fullscreen || !wm_state)
         return false;
     xcb_ = ffi::XcbDispatch::open();
@@ -143,6 +150,9 @@ auto X11State::open(const char *display, ffi::xcb_window_t root, ffi::xcb_window
     state_ = state;
     fullscreen_ = fullscreen;
     wm_state_ = wm_state;
+    maximized_horizontal_ = maximized_horizontal;
+    maximized_vertical_ = maximized_vertical;
+    move_resize_ = move_resize;
     rstd::uint32_t mask = ffi::XCB_EVENT_MASK_PROPERTY_CHANGE;
     xcb_->xcb_change_window_attributes(connection_, root_, ffi::XCB_CW_EVENT_MASK, &mask);
     xcb_->xcb_change_window_attributes(connection_, window_, ffi::XCB_CW_EVENT_MASK, &mask);
@@ -162,8 +172,8 @@ void X11State::dispatch() {
     receive_minimized();
     drain_events(count);
     if (!deferred_) {
-        finish(supported_query_, fullscreen_supported_);
-        finish(state_query_, fullscreen_active_);
+        finish(supported_query_, supported_flags_);
+        finish(state_query_, state_flags_);
         finish(minimized_query_, minimized_);
     }
     query(supported_query_, root_, supported_);
@@ -172,10 +182,10 @@ void X11State::dispatch() {
     if (xcb_->xcb_connection_has_error(connection_))
         failed_ = true;
     if (failed_) {
-        if (fullscreen_supported_.is_some() || fullscreen_active_.is_some() || minimized_.is_some())
+        if (supported_flags_.is_some() || state_flags_.is_some() || minimized_.is_some())
             changed_ = true;
-        fullscreen_supported_ = None();
-        fullscreen_active_ = None();
+        supported_flags_ = None();
+        state_flags_ = None();
         minimized_ = None();
     }
 }
@@ -192,8 +202,8 @@ void X11State::close() {
     supported_query_ = {};
     state_query_ = {};
     minimized_query_ = {};
-    fullscreen_supported_ = None();
-    fullscreen_active_ = None();
+    supported_flags_ = None();
+    state_flags_ = None();
     minimized_ = None();
     changed_ = failed_ = false;
 }

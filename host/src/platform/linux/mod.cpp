@@ -75,15 +75,22 @@ struct Window::Impl {
     Option<rstd::sync::Arc<WakeState>> wake;
     Serial observed_revision{};
     Serial observed_display_revision{};
+    WindowTransparency transparency{WindowTransparency::Default};
+    Option<WindowTransparency> actual_transparency;
     bool trace_input{};
 };
 
 Window::Window() : impl_(Box<Impl>::make()) {}
 Window::~Window() { close(); }
 
-auto Window::open(const char *title, Index width, Index height, WindowBackend backend) -> Result<empty, gpu::Error> {
+auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
+                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency)
+    -> Result<empty, gpu::Error> {
     if (impl_->wayland.is_some() || impl_->x11.is_some() || !title || !width || !height || width > 32768 ||
-        height > 32768 || unsigned(backend) > unsigned(WindowBackend::X11))
+        height > 32768 || unsigned(backend) > unsigned(WindowBackend::X11) ||
+        unsigned(decoration) > unsigned(WindowDecoration::Frameless) ||
+        unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||
+        unsigned(shadow) > unsigned(ClientShadow::None) || !detail::valid_client_corner_radius(client_corner_radius))
         return Err(gpu::Error{gpu::Stage::State});
     if (backend == WindowBackend::Automatic) {
         auto session = rstd::env::var("XDG_SESSION_TYPE"_str);
@@ -98,10 +105,12 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     if (wake_fd < 0)
         return Err(gpu::Error{gpu::Stage::Surface});
     auto wake = rstd::sync::Arc<WakeState>::make(wake_fd);
+    impl_->transparency = transparency;
     if (backend == WindowBackend::Automatic || backend == WindowBackend::Wayland) {
         auto window = rstd::sync::Arc<detail::WaylandWindow>::make();
         window.get_mut().unwrap()->input().set_input_tracing(impl_->trace_input);
-        auto opened = window.get_mut().unwrap()->open(title, width, height);
+        auto opened =
+            window.get_mut().unwrap()->open(title, width, height, nullptr, decoration, shadow, client_corner_radius);
         if (opened.is_ok()) {
             window.get_mut().unwrap()->input().clipboard().set_waker(
                 FrameWaker::make([state = wake.clone()] { return state->request(); }));
@@ -117,7 +126,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     }
     auto window = rstd::sync::Arc<detail::X11Window>::make();
     window.get_mut().unwrap()->set_input_tracing(impl_->trace_input);
-    auto opened = window.get_mut().unwrap()->open(title, width, height);
+    auto opened = window.get_mut().unwrap()->open(title, width, height, nullptr, decoration);
     if (opened.is_err())
         return Err(gpu::Error{gpu::Stage::Surface});
     impl_->x11 = Some(rstd::move(window));
@@ -138,12 +147,29 @@ void Window::close() {
     impl_->wayland = None();
     impl_->x11 = None();
     impl_->selected = WindowBackend::Automatic;
+    impl_->actual_transparency = None();
 }
 auto Window::backend() const -> WindowBackend { return impl_->selected; }
+auto Window::decoration() const -> Option<WindowDecoration> {
+    if (impl_->wayland.is_some())
+        return (*impl_->wayland)->decoration();
+    return impl_->x11.is_some() ? (*impl_->x11)->decoration() : None<WindowDecoration>();
+}
+auto Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation)
+    -> Result<empty, WindowActionError> {
+    if (impl_->wayland.is_some())
+        return (*impl_->wayland)->set_chrome_regions(regions, generation);
+    if (impl_->x11.is_some())
+        return (*impl_->x11)->set_chrome_regions(regions, generation);
+    return Err(WindowActionError::Unavailable);
+}
 auto Window::configured() const -> bool {
     if (impl_->wayland.is_some())
         return (*impl_->wayland)->configured();
     return impl_->x11.is_some() && (*impl_->x11)->window() != 0;
+}
+auto Window::actual_transparency() const -> Option<WindowTransparency> {
+    return impl_->x11.is_some() ? Some(WindowTransparency::Opaque) : impl_->actual_transparency;
 }
 auto Window::synchronize() -> Result<empty, gpu::Error> {
     if (impl_->wayland.is_some()) {
@@ -302,6 +328,22 @@ auto Window::mode() const -> Option<WindowMode> {
 auto Window::minimized() const -> Option<bool> {
     return impl_->x11.is_some() ? (*impl_->x11)->minimized() : None<bool>();
 }
+auto Window::maximized() const -> Option<bool> {
+    if (impl_->wayland.is_some())
+        return (*impl_->wayland)->maximized();
+    return impl_->x11.is_some() ? (*impl_->x11)->maximized() : None<bool>();
+}
+auto Window::set_maximized(bool enabled) -> Result<empty, WindowActionError> {
+    if (impl_->wayland.is_some()) {
+        auto result = (*impl_->wayland)->set_maximized(enabled);
+        if (result.is_ok() && impl_->wake.is_some())
+            (void)(*impl_->wake)->request();
+        return result;
+    }
+    if (impl_->x11.is_some())
+        return (*impl_->x11)->set_maximized(enabled);
+    return Err(WindowActionError::Unavailable);
+}
 auto Window::suspended() const -> Option<bool> {
     if (impl_->wayland.is_some())
         return (*impl_->wayland)->suspended();
@@ -409,9 +451,11 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     auto logical = logical_size();
     auto scale = impl_->wayland.is_some() ? Scalar((*impl_->wayland)->scale()) : Scalar(1);
     auto extent = pixel_extent();
+    auto corners = impl_->wayland.is_some() ? (*impl_->wayland)->corners() : CornerRadii{};
     return Ok(
         WindowEvents{rstd::move(input),
-                     {logical.unwrap_or(Size{}), scale, revision + 1, Some(PixelSize{extent.width, extent.height})},
+                     {logical.unwrap_or(Size{}), scale, revision + 1, Some(PixelSize{extent.width, extent.height}),
+                      corners},
                      redraw,
                      close_requested,
                      dropped,
@@ -440,5 +484,24 @@ auto Window::pixel_extent() const -> VkExtent2D {
     if (impl_->x11.is_some())
         return {(*impl_->x11)->width(), (*impl_->x11)->height()};
     return {};
+}
+auto Window::preferred_composite_alpha() const -> VkCompositeAlphaFlagBitsKHR {
+    if (impl_->wayland.is_some() && impl_->transparency != WindowTransparency::Opaque &&
+        (impl_->transparency == WindowTransparency::Transparent || (*impl_->wayland)->uses_client_appearance()))
+        return VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+    return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+}
+auto Window::prepare_presentation(VkCompositeAlphaFlagBitsKHR alpha) -> gpu::SurfacePreparation {
+    const bool transparent = preferred_composite_alpha() == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR &&
+                             alpha == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+    impl_->actual_transparency = Some(transparent ? WindowTransparency::Transparent : WindowTransparency::Opaque);
+    if (!transparent || !(*impl_->wayland)->uses_client_appearance())
+        return {};
+    auto native = impl_->wayland->clone();
+    native.as_ptr().as_raw_ptr()->enable_appearance();
+    return {.before_present =
+                Some(Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>::make([native = rstd::move(native)](SurfaceInfo info) {
+                    native.as_ptr().as_raw_ptr()->prepare_appearance(info);
+                }))};
 }
 } // namespace vui::host

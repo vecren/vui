@@ -15,6 +15,10 @@ class WaylandConnection {
     ffi::wl_display *display_{};
     ffi::wl_registry *registry_{};
     ffi::wl_compositor *compositor_{};
+    rstd::sync::Mutex<empty> shadow_globals_;
+    ffi::wl_shm *shm_{};
+    ffi::wl_subcompositor *subcompositor_{};
+    rstd::uint32_t shm_name_{}, subcompositor_name_{};
     ffi::xdg_wm_base *shell_{};
     ffi::zxdg_decoration_manager_v1 *decoration_{};
     rstd::uint32_t decoration_name_{};
@@ -49,6 +53,11 @@ class WaylandConnection {
     void close();
     auto display() const -> ffi::wl_display * { return display_; }
     auto compositor() const -> ffi::wl_compositor * { return compositor_; }
+    void with_shadow_globals(auto use) {
+        auto guard = shadow_globals_.lock().unwrap();
+        if (subcompositor_ && viewporter_ && shm_)
+            use(compositor_, subcompositor_, viewporter_, shm_);
+    }
     auto shell() const -> ffi::xdg_wm_base * { return shell_; }
     auto decoration() const -> ffi::zxdg_decoration_manager_v1 * { return decoration_; }
     auto input() -> WaylandInput & { return input_; }

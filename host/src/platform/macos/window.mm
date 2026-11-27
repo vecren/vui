@@ -21,6 +21,9 @@ asm(".linker_option \"-framework\", \"CoreGraphics\"");
 }
 @end
 
+@interface VuiMacosFramelessWindow : NSWindow
+@end
+
 @interface VuiMacosDelegate : NSObject <NSWindowDelegate> {
   @public
     ffi::MacosWindow *data_;
@@ -101,7 +104,8 @@ struct MacosWindow {
     NSString *surrounding{};
     MacosTextState text_state;
     MacosGeometry dimensions;
-    bool active{true}, cancelling_text{}, pointer_inside{}, focused{};
+    MacosDecoration decoration{MacosDecoration::System};
+    bool active{true}, cancelling_text{}, pointer_inside{}, focused{}, window_drag_press{};
     MacosWindow *retired_next{};
     void *retired_owner{};
     void (*destroy_owner)(void *){};
@@ -128,6 +132,15 @@ struct MacosWindow {
         }
     }
     auto is_active() const -> bool { return __atomic_load_n(&active, __ATOMIC_ACQUIRE); }
+    void hide_system_title_bar() const {
+        if (decoration != MacosDecoration::Client)
+            return;
+        [window setTitleVisibility:NSWindowTitleHidden];
+        [window setTitlebarAppearsTransparent:YES];
+        [[window standardWindowButton:NSWindowCloseButton] setHidden:YES];
+        [[window standardWindowButton:NSWindowMiniaturizeButton] setHidden:YES];
+        [[window standardWindowButton:NSWindowZoomButton] setHidden:YES];
+    }
     void emit(MacosEvent event, NSEvent *native = nil) {
         if (!is_active() || !callbacks.event)
             return;
@@ -154,10 +167,27 @@ struct MacosWindow {
         dimensions.suspended = dimensions.minimized || !(window.occlusionState & NSWindowOcclusionStateVisible) ||
                                !dimensions.pixel_width || !dimensions.pixel_height;
         dimensions.fullscreen = bool(window.styleMask & NSWindowStyleMaskFullScreen);
+        dimensions.maximized = !dimensions.fullscreen && window.zoomed;
         [layer setContentsScale:scale];
         [layer setDrawableSize:CGSizeMake(dimensions.pixel_width, dimensions.pixel_height)];
         if (is_active() && callbacks.geometry)
             callbacks.geometry(context, dimensions);
+    }
+    auto begin_window_move(NSEvent *event) -> bool {
+        if (event.type != NSEventTypeLeftMouseDown)
+            return false;
+        window_drag_press = false;
+        if (!is_active() || decoration == MacosDecoration::System || dimensions.fullscreen || !callbacks.can_drag)
+            return false;
+        auto point = [view convertPoint:event.locationInWindow fromView:nil];
+        if (!callbacks.can_drag(context, point.x, point.y))
+            return false;
+        window_drag_press = true;
+        if (event.clickCount == 2)
+            [window zoom:nil];
+        else
+            [window performWindowDragWithEvent:event];
+        return true;
     }
     void pointer(NSEvent *native, MacosEventKind kind) {
         auto point = [view convertPoint:native.locationInWindow fromView:nil];
@@ -367,8 +397,8 @@ auto macos_post_empty_event() -> bool {
         return true;
     }
 }
-auto macos_open(const char *title, uint32_t width, uint32_t height, void *context, MacosCallbacks callbacks)
-    -> MacosWindow * {
+auto macos_open(const char *title, uint32_t width, uint32_t height, MacosDecoration decoration, void *context,
+                MacosCallbacks callbacks) -> MacosWindow * {
     if (!macos_on_main_thread() || !title || !width || !height || width > 32768 || height > 32768)
         return nullptr;
     macos_drain_retired();
@@ -383,12 +413,20 @@ auto macos_open(const char *title, uint32_t width, uint32_t height, void *contex
             return nullptr;
         data->context = context;
         data->callbacks = callbacks;
-        data->window =
-            [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
-                                        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                                  NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
-                                          backing:NSBackingStoreBuffered
-                                            defer:NO];
+        data->decoration = decoration;
+        NSWindowStyleMask style =
+            NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+        Class window_class = [NSWindow class];
+        if (decoration == MacosDecoration::Frameless)
+            window_class = [VuiMacosFramelessWindow class];
+        else
+            style |= NSWindowStyleMaskTitled;
+        if (decoration == MacosDecoration::Client)
+            style |= NSWindowStyleMaskFullSizeContentView;
+        data->window = [[window_class alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
+                                                       styleMask:style
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
         if (!data->window) {
             delete data;
             return nullptr;
@@ -396,6 +434,12 @@ auto macos_open(const char *title, uint32_t width, uint32_t height, void *contex
         [data->window setReleasedWhenClosed:NO];
         [data->window setTitle:name];
         [data->window setAcceptsMouseMovedEvents:YES];
+        data->hide_system_title_bar();
+        if (decoration != MacosDecoration::System)
+            [data->window setHasShadow:YES];
+        if (decoration == MacosDecoration::Frameless)
+            [data->window
+                setCollectionBehavior:data->window.collectionBehavior | NSWindowCollectionBehaviorFullScreenPrimary];
         data->view = [[VuiMacosView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
         data->delegate = [[VuiMacosDelegate alloc] init];
         data->layer = [[CAMetalLayer alloc] init];
@@ -507,6 +551,16 @@ auto macos_set_fullscreen(MacosWindow *window, bool enabled) -> bool {
     }
     return true;
 }
+auto macos_set_maximized(MacosWindow *window, bool enabled) -> bool {
+    if (!macos_on_main_thread() || !window || window->dimensions.fullscreen)
+        return false;
+    @autoreleasepool {
+        if (bool(window->window.zoomed) != enabled)
+            [window->window zoom:nil];
+        window->geometry();
+        return window->dimensions.maximized == enabled;
+    }
+}
 auto macos_minimize(MacosWindow *window) -> bool {
     if (!macos_on_main_thread() || !window)
         return false;
@@ -593,6 +647,20 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
 }
 } // namespace ffi
 
+@implementation VuiMacosFramelessWindow
+- (BOOL)canBecomeKeyWindow {
+    return YES;
+}
+- (BOOL)canBecomeMainWindow {
+    return YES;
+}
+- (void)performClose:(id)sender {
+    id<NSWindowDelegate> delegate = self.delegate;
+    if (![delegate respondsToSelector:@selector(windowShouldClose:)] || [delegate windowShouldClose:self])
+        [self close];
+}
+@end
+
 @implementation VuiMacosApplicationDelegate
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     for (NSWindow *window in sender.windows)
@@ -642,8 +710,10 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
         data_->geometry();
 }
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
-    if (data_)
-        data_->geometry();
+    if (!data_)
+        return;
+    data_->hide_system_title_bar();
+    data_->geometry();
 }
 - (void)windowDidBecomeKey:(NSNotification *)notification {
     if (data_)
@@ -699,7 +769,8 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
         data_->pointer(event, ffi::MacosEventKind::Move);
 }
 - (void)mouseDragged:(NSEvent *)event {
-    [self mouseMoved:event];
+    if (data_ && !data_->window_drag_press)
+        [self mouseMoved:event];
 }
 - (void)rightMouseDragged:(NSEvent *)event {
     [self mouseMoved:event];
@@ -708,7 +779,7 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
     [self mouseMoved:event];
 }
 - (void)mouseDown:(NSEvent *)event {
-    if (data_)
+    if (data_ && !data_->begin_window_move(event))
         data_->pointer(event, ffi::MacosEventKind::Down);
 }
 - (void)rightMouseDown:(NSEvent *)event {
@@ -718,8 +789,13 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
     [self mouseDown:event];
 }
 - (void)mouseUp:(NSEvent *)event {
-    if (data_)
-        data_->pointer(event, ffi::MacosEventKind::Up);
+    if (!data_)
+        return;
+    if (event.type == NSEventTypeLeftMouseUp && data_->window_drag_press) {
+        data_->window_drag_press = false;
+        return;
+    }
+    data_->pointer(event, ffi::MacosEventKind::Up);
 }
 - (void)rightMouseUp:(NSEvent *)event {
     [self mouseUp:event];

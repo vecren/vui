@@ -51,6 +51,7 @@ using ::write;
 using ::close;
 using ::mmap;
 using ::munmap;
+using ::ftruncate;
 
 inline constexpr auto BTN_EXTRA = alias_BTN_EXTRA;
 inline constexpr auto BTN_LEFT = alias_BTN_LEFT;
@@ -77,6 +78,10 @@ inline constexpr auto event_flags = EFD_CLOEXEC | EFD_NONBLOCK;
 inline auto map_failed(void *p) { return p == MAP_FAILED; }
 inline auto error_number() { return errno; }
 inline auto make_pipe(int *fds) { return pipe2(fds, O_CLOEXEC); }
+inline auto create_shared_memory(const char *name) { return memfd_create(name, MFD_CLOEXEC); }
+inline auto map_shared_write(int fd, decltype(sizeof(0)) size) {
+    return mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+}
 inline auto nonblocking(int fd) {
     auto flags = fcntl(fd, F_GETFL);
     return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0;

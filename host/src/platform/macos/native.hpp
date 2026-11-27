@@ -4,6 +4,7 @@
 
 namespace ffi {
 struct MacosWindow;
+enum class MacosDecoration { System, Client, Frameless };
 
 enum class MacosEventKind {
     Move,
@@ -33,7 +34,7 @@ struct MacosEvent {
 struct MacosGeometry {
     double width{}, height{}, x{}, y{}, scale{1};
     uint32_t pixel_width{}, pixel_height{};
-    bool minimized{}, suspended{}, fullscreen{};
+    bool minimized{}, suspended{}, fullscreen{}, maximized{};
 };
 struct MacosBytes {
     const char *data{""};
@@ -54,6 +55,7 @@ struct MacosCallbacks {
     void (*event)(void *, const MacosEvent &){};
     void (*geometry)(void *, const MacosGeometry &){};
     void (*text)(void *, const MacosTextTransaction &){};
+    bool (*can_drag)(void *, double x, double y){};
 };
 struct MacosTextState {
     bool enabled{}, surrounding_present{}, reset{};
@@ -71,7 +73,8 @@ struct MacosDisplay {
 bool macos_on_main_thread();
 bool macos_post_empty_event();
 void macos_drain_retired();
-MacosWindow *macos_open(const char *title, uint32_t width, uint32_t height, void *context, MacosCallbacks callbacks);
+MacosWindow *macos_open(const char *title, uint32_t width, uint32_t height, MacosDecoration decoration, void *context,
+                        MacosCallbacks callbacks);
 // The owner stays alive until its native objects have been released on the main thread.
 void macos_destroy(MacosWindow *window, void *owner, void (*destroy_owner)(void *));
 void macos_deactivate(MacosWindow *window);
@@ -82,6 +85,7 @@ bool macos_resize(MacosWindow *window, uint32_t width, uint32_t height);
 bool macos_set_minimum_size(MacosWindow *window, uint32_t width, uint32_t height);
 bool macos_set_position(MacosWindow *window, double x, double y);
 bool macos_set_fullscreen(MacosWindow *window, bool enabled);
+bool macos_set_maximized(MacosWindow *window, bool enabled);
 bool macos_minimize(MacosWindow *window);
 bool macos_restore(MacosWindow *window);
 bool macos_displays(MacosWindow *window, void *context, void (*emit)(void *, const MacosDisplay &));

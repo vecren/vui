@@ -1,7 +1,9 @@
 module vui.host:platform.wayland.window;
 import :platform.wayland.connection;
 import :platform.wayland.ffi;
+import :platform.wayland.shadow;
 import :display;
+import :window;
 import vui.render;
 import vvk;
 import rstd;
@@ -23,6 +25,11 @@ class WaylandWindow {
     ffi::xdg_toplevel *toplevel_{};
     ffi::zxdg_toplevel_decoration_v1 *decoration_{};
     rstd::uint32_t decoration_mode_{};
+    WindowDecoration decoration_policy_{WindowDecoration::System};
+    ClientShadow shadow_style_{ClientShadow::Default};
+    Scalar client_corner_radius_{default_client_corner_radius};
+    Vec<WindowChromeRegion> chrome_regions_;
+    Serial chrome_generation_{};
     rstd::uint32_t width_{}, height_{};
     rstd::uint32_t minimum_width_{}, minimum_height_{};
     rstd::uint32_t windowed_width_{}, windowed_height_{};
@@ -31,11 +38,32 @@ class WaylandWindow {
     rstd::uint32_t scale_numerator_{120};
     rstd::uint64_t revision_{};
     bool configured_{}, close_requested_{}, fullscreen_{}, mode_known_{}, scale_failed_{}, suspended_{};
-    Option<bool> minimize_capability_;
+    bool maximized_{};
+    rstd::uint32_t tiled_{};
+    Option<bool> minimize_capability_, maximize_capability_, menu_capability_;
+    WaylandShadow shadow_;
+    bool appearance_enabled_{};
+    ffi::wp_viewport *appearance_viewport_{};
+    struct Appearance {
+        rstd::int32_t width{}, height{};
+        Scalar radius{};
+        auto operator==(const Appearance &) const -> bool = default;
+    };
+    Appearance presented_appearance_;
+    bool presented_activated_{}, presented_floating_{};
+    struct ConfigureAck {
+        Serial generation;
+        rstd::uint32_t serial;
+        bool activated, floating;
+    };
+    rstd::sync::Mutex<Option<ConfigureAck>> appearance_ack_;
+    bool configure_redraw_{};
     struct Configure {
         rstd::uint32_t width{}, height{}, decoration_mode{};
-        bool fullscreen{}, suspended{}, resizing{}, mode_known{};
-        Option<bool> minimize_capability;
+        bool fullscreen{}, suspended{}, resizing{}, mode_known{}, maximized{};
+        bool activated{};
+        rstd::uint32_t tiled{};
+        Option<bool> minimize_capability, maximize_capability, menu_capability;
     };
     struct Configuration {
         rstd::uint32_t serial;
@@ -47,6 +75,7 @@ class WaylandWindow {
     static auto pixels(rstd::uint32_t size, rstd::uint32_t numerator) -> rstd::uint64_t {
         return (rstd::uint64_t(size) * numerator + 60) / 120;
     }
+    auto floating() const -> bool { return !fullscreen_ && !maximized_ && !tiled_; }
     auto valid_scale(rstd::uint32_t numerator, rstd::uint32_t width, rstd::uint32_t height) const -> bool {
         return numerator && pixels(width, numerator) && pixels(height, numerator) &&
                pixels(width, numerator) <= ~rstd::uint32_t{} && pixels(height, numerator) <= ~rstd::uint32_t{};
@@ -88,6 +117,8 @@ class WaylandWindow {
     }
     static void bounds(void *, ffi::xdg_toplevel *, rstd::int32_t, rstd::int32_t) {}
     static void capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array *values);
+    auto resize_edges(Point position) const -> unsigned;
+    auto chrome_press(ffi::wl_seat *seat, rstd::uint32_t serial, Point position, PointerButton button) -> bool;
 
     ffi::xdg_surface_listener surface_listener_{configure};
     ffi::xdg_toplevel_listener toplevel_listener_{resize, request_close, bounds, capabilities};
@@ -103,8 +134,9 @@ class WaylandWindow {
     auto operator=(const WaylandWindow &) -> WaylandWindow & = delete;
     ~WaylandWindow() { close(); }
 
-    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr)
-        -> Result<empty, WaylandWindowError>;
+    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr,
+              WindowDecoration decoration = WindowDecoration::System, ClientShadow shadow = ClientShadow::Default,
+              Scalar client_corner_radius = default_client_corner_radius) -> Result<empty, WaylandWindowError>;
     auto roundtrip() -> Result<empty, WaylandWindowError>;
     auto wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
         -> Result<empty, gpu::Error>;
@@ -130,6 +162,16 @@ class WaylandWindow {
     }
     auto resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, WaylandWindowError>;
     auto set_fullscreen(bool enabled) -> Result<empty, WaylandWindowError>;
+    auto decoration() const -> Option<WindowDecoration>;
+    auto uses_client_appearance() const -> bool { return decoration_policy_ != WindowDecoration::System; }
+    auto corners() const -> CornerRadii;
+    void enable_appearance();
+    void prepare_appearance(SurfaceInfo info);
+    auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
+    auto maximized() const -> Option<bool> {
+        return configured_ && mode_known_ ? Some(bool(maximized_)) : None<bool>();
+    }
+    auto set_maximized(bool enabled) -> Result<empty, WindowActionError>;
     auto fullscreen() const -> Option<bool> {
         return configured_ && mode_known_ ? Some(bool(fullscreen_)) : None<bool>();
     }

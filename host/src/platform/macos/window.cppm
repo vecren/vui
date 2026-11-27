@@ -1,6 +1,7 @@
 module vui.host:platform.macos.window;
 import :platform.input;
 import :display;
+import :window;
 import rstd;
 
 namespace vui::host::detail {
@@ -27,7 +28,7 @@ class MacosWindow {
     static auto on_main_thread() -> bool;
     static auto post_empty_event() -> bool;
     static void drain_retired();
-    auto open(const char *title, Index width, Index height) -> bool;
+    auto open(const char *title, Index width, Index height, WindowDecoration decoration) -> bool;
     void deactivate();
     auto alive() const -> bool;
     auto pump(Index milliseconds) -> bool;
@@ -43,6 +44,9 @@ class MacosWindow {
     auto set_position(Point position) -> bool;
     auto fullscreen() const -> bool;
     auto set_fullscreen(bool enabled) -> bool;
+    auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
+    auto maximized() const -> bool;
+    auto set_maximized(bool enabled) -> bool;
     auto minimize() -> bool;
     auto restore() -> bool;
     auto displays() const -> DisplaySnapshot;

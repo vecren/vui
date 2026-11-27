@@ -3,6 +3,7 @@ import :platform.input;
 import :platform.win32.ffi;
 import :platform.win32.text;
 import :display;
+import :window;
 import rstd;
 
 namespace vui::host::detail {
@@ -14,6 +15,8 @@ struct Win32Snapshot {
     Serial revision{}, dropped{};
     rstd::uint32_t width{}, height{}, dpi{96};
     bool redraw{}, close_requested{}, minimized{};
+    bool maximized{};
+    CornerRadii corners;
 };
 
 class Win32Window {
@@ -24,9 +27,12 @@ class Win32Window {
         Serial received_clock{new_session()}, revision{}, dropped{};
         rstd::uint32_t width{}, height{}, dpi{96};
         rstd::uint32_t minimum_width{}, minimum_height{};
+        Vec<WindowChromeRegion> chrome_regions;
+        Serial chrome_generation{};
         unsigned surrogate{};
-        bool ready{}, opened{}, redraw{}, close_requested{}, minimized{}, tracking{}, tracing{}, fullscreen{},
-            active{true};
+        Option<WindowTransparency> transparency;
+        bool ready{}, opened{}, redraw{}, close_requested{}, minimized{}, tracing{}, fullscreen{},
+            maximized{}, active{true};
     };
     struct Command {
         enum class Kind {
@@ -38,7 +44,8 @@ class Win32Window {
             TextInput,
             Capture,
             Minimize,
-            Restore
+            Restore,
+            Maximize
         } kind;
         ffi::HANDLE done{};
         int x{}, y{};
@@ -55,7 +62,12 @@ class Win32Window {
     ffi::HWND window_{};
     ffi::HINSTANCE instance_{};
     ffi::DWORD thread_id_{};
-    bool releasing_capture_{};
+    unsigned client_buttons_{};
+    Point mouse_position_{};
+    bool tracking_mouse_{}, hovering_maximize_{}, input_capture_{}, releasing_capture_{}, maximize_pressed_{};
+    WindowDecoration decoration_{WindowDecoration::System};
+    Scalar client_corner_radius_{};
+    bool request_alpha_{}, alpha_available_{}, alpha_enabled_{};
     ffi::WINDOWPLACEMENT windowed_placement_{};
     ffi::LONG_PTR windowed_style_{};
     rstd::uint32_t initial_width_{}, initial_height_{};
@@ -66,12 +78,25 @@ class Win32Window {
         ffi::SetEvent(changed_);
     }
     void emit(State &state, InputEvent event, bool native_time = false);
+    void mouse_move(ffi::POINT cursor, bool entered);
+    void mouse_leave();
     static auto modifiers() -> Modifiers;
     static auto key(ffi::WPARAM value) -> Key;
-    static auto point(ffi::LPARAM value, rstd::uint32_t dpi) -> Point {
+    static auto point(ffi::POINT cursor, rstd::uint32_t dpi) -> Point {
         auto scale = Scalar(96) / Scalar(dpi ? dpi : 96);
-        return {Scalar(ffi::GET_X_LPARAM(value)) * scale, Scalar(ffi::GET_Y_LPARAM(value)) * scale};
+        return {Scalar(cursor.x) * scale, Scalar(cursor.y) * scale};
     }
+    auto adjust_frame(ffi::RECT &bounds, rstd::uint32_t dpi) const -> bool;
+    auto transparency_for_frame(const State &state) const -> WindowTransparency;
+    auto full_client_area(const State &state) const -> bool;
+    auto full_client_area() const -> bool { return full_client_area(*state_.lock().unwrap()); }
+    auto hit_test(ffi::HWND window, ffi::POINT position) -> ffi::LRESULT;
+    auto corners(const State &state) const -> CornerRadii;
+    void apply_presentation_alpha(bool enabled);
+    auto update_mouse_capture(ffi::HWND window) -> bool;
+    auto clear_mouse_requests() -> bool;
+    void cancel_mouse_sequence();
+    void reconcile_mouse_buttons(ffi::HWND window, ffi::WPARAM held);
     void command(Command &value);
     void text(State &state, unsigned value);
     auto message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wparam, ffi::LPARAM lparam) -> ffi::LRESULT;
@@ -84,7 +109,12 @@ class Win32Window {
     Win32Window(const Win32Window &) = delete;
     auto operator=(const Win32Window &) -> Win32Window & = delete;
     ~Win32Window();
-    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height) -> bool;
+    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, WindowDecoration decoration,
+              Scalar client_corner_radius, bool request_alpha) -> bool;
+    auto decoration() const -> WindowDecoration { return decoration_; }
+    auto alpha_available() const -> bool { return alpha_available_; }
+    auto actual_transparency() -> Option<WindowTransparency> { return state_.lock().unwrap()->transparency; }
+    auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
     auto handle() const -> ffi::HWND { return window_; }
     auto instance() const -> ffi::HINSTANCE { return instance_; }
     auto changed_handle() const -> ffi::HANDLE { return changed_; }
@@ -116,7 +146,11 @@ class Win32Window {
         return {Scalar(state->minimum_width), Scalar(state->minimum_height)};
     }
     auto capture(bool enabled) -> bool { return execute(Command::Kind::Capture, 0, 0, enabled); }
+    void set_presentation_alpha(bool enabled) {
+        (void)ffi::SendMessageW(window_, ffi::msg_presentation_alpha, enabled, 0);
+    }
     auto minimize() -> bool { return execute(Command::Kind::Minimize); }
     auto restore() -> bool { return execute(Command::Kind::Restore); }
+    auto set_maximized(bool enabled) -> bool { return execute(Command::Kind::Maximize, 0, 0, enabled); }
 };
 }

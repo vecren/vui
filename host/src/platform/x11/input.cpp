@@ -82,6 +82,9 @@ void X11Input::pointer(const ffi::XIDeviceEvent &native) {
     if ((native.flags & ffi::XIPointerEmulated) &&
         (native.evtype == ffi::XI_Motion || (native.detail >= 1 && native.detail <= 3)))
         return;
+    if (!native.send_event && (native.evtype == ffi::XI_Motion || native.detail == 1) && chrome_ &&
+        chrome_(sink_, native))
+        return;
     InputEvent event;
     event.position = {native.event_x, native.event_y};
     event.modifiers = modifiers(native.mods.effective);

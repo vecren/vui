@@ -60,25 +60,32 @@ struct Window::Impl {
     Option<rstd::sync::Arc<detail::MacosWindow>> native;
     Option<rstd::sync::Arc<WakeState>> wake;
     Serial observed_revision{};
+    WindowDecoration decoration{WindowDecoration::System};
     bool trace_input{};
 };
 
 Window::Window() : impl_(Box<Impl>::make()) {}
 Window::~Window() { close(); }
 
-auto Window::open(const char *title, Index width, Index height, WindowBackend backend) -> Result<empty, gpu::Error> {
+auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
+                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency)
+    -> Result<empty, gpu::Error> {
     if (!detail::MacosWindow::on_main_thread() || impl_->native.is_some() || !title || !width || !height ||
-        width > 32768 || height > 32768 || (backend != WindowBackend::Automatic && backend != WindowBackend::Cocoa))
+        width > 32768 || height > 32768 || (backend != WindowBackend::Automatic && backend != WindowBackend::Cocoa) ||
+        unsigned(decoration) > unsigned(WindowDecoration::Frameless) ||
+        unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||
+        unsigned(shadow) > unsigned(ClientShadow::None) || !detail::valid_client_corner_radius(client_corner_radius))
         return Err(gpu::Error{gpu::Stage::State});
     detail::MacosWindow::drain_retired();
     auto native = rstd::sync::Arc<detail::MacosWindow>::make();
     auto state = native.get_mut().unwrap();
     state->tracing(impl_->trace_input);
-    if (!state->open(title, width, height))
+    if (!state->open(title, width, height, decoration))
         return Err(gpu::Error{gpu::Stage::Surface});
     impl_->native = Some(rstd::move(native));
     impl_->wake = Some(rstd::sync::Arc<WakeState>::make());
     impl_->observed_revision = 0;
+    impl_->decoration = decoration;
     return Ok(empty{});
 }
 void Window::close() {
@@ -95,6 +102,9 @@ auto Window::backend() const -> WindowBackend {
     return impl_->native.is_some() ? WindowBackend::Cocoa : WindowBackend::Automatic;
 }
 auto Window::configured() const -> bool { return impl_->native.is_some() && (*impl_->native)->alive(); }
+auto Window::actual_transparency() const -> Option<WindowTransparency> {
+    return configured() ? Some(WindowTransparency::Opaque) : None<WindowTransparency>();
+}
 auto Window::synchronize() -> Result<empty, gpu::Error> {
     if (!detail::MacosWindow::on_main_thread())
         return Err(gpu::Error{gpu::Stage::State});
@@ -189,6 +199,26 @@ auto Window::set_mode(WindowMode mode) -> Result<empty, WindowModeError> {
     return (*impl_->native)->set_fullscreen(mode == WindowMode::Fullscreen)
                ? Result<empty, WindowModeError>(Ok(empty{}))
                : Err(WindowModeError::Failed);
+}
+auto Window::decoration() const -> Option<WindowDecoration> {
+    return configured() ? Some(WindowDecoration(impl_->decoration)) : None<WindowDecoration>();
+}
+auto Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation)
+    -> Result<empty, WindowActionError> {
+    if (!configured())
+        return Err(WindowActionError::Unavailable);
+    if (impl_->decoration == WindowDecoration::System)
+        return Err(WindowActionError::Unsupported);
+    return (*impl_->native)->set_chrome_regions(regions, generation);
+}
+auto Window::maximized() const -> Option<bool> {
+    return configured() ? Some((*impl_->native)->maximized()) : None<bool>();
+}
+auto Window::set_maximized(bool enabled) -> Result<empty, WindowActionError> {
+    if (!configured())
+        return Err(WindowActionError::Unavailable);
+    return (*impl_->native)->set_maximized(enabled) ? Result<empty, WindowActionError>(Ok(empty{}))
+                                                    : Err(WindowActionError::Failed);
 }
 auto Window::minimized() const -> Option<bool> {
     return impl_->native.is_some() ? Some(bool((*impl_->native)->view().minimized)) : None<bool>();

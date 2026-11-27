@@ -6,6 +6,16 @@ using namespace rstd::prelude;
 
 export namespace vui::host {
 enum class WindowBackend { Automatic, Wayland, X11, Win32, Cocoa };
+enum class WindowDecoration { System, Client, Frameless };
+enum class WindowTransparency { Default, Opaque, Transparent };
+// Applies to shadows drawn by the host.
+enum class ClientShadow { Default, Subtle, None };
+inline constexpr Scalar default_client_corner_radius = 5;
+enum class WindowChromeRole { Client, Drag, Maximize };
+struct WindowChromeRegion {
+    Rect bounds;
+    WindowChromeRole role{WindowChromeRole::Client};
+};
 enum class WindowPositionResult { Requested, Unsupported, Failed };
 enum class WindowMode { Windowed, Fullscreen };
 enum class WindowModeError { Unavailable, Unsupported, InvalidValue, Failed };
@@ -32,11 +42,15 @@ class Window final : public gpu::SurfaceHost {
     ~Window();
     Window(const Window &) = delete;
     auto operator=(const Window &) -> Window & = delete;
-    auto open(const char *title, Index width, Index height, WindowBackend backend = WindowBackend::Automatic)
-        -> Result<empty, gpu::Error>;
+    // The host-drawn corner radius is in logical pixels, in [0, 128].
+    auto open(const char *title, Index width, Index height, WindowBackend backend = WindowBackend::Automatic,
+              WindowDecoration decoration = WindowDecoration::System, ClientShadow shadow = ClientShadow::Default,
+              Scalar client_corner_radius = default_client_corner_radius,
+              WindowTransparency transparency = WindowTransparency::Default) -> Result<empty, gpu::Error>;
     void close();
     auto backend() const -> WindowBackend;
     auto configured() const -> bool;
+    auto actual_transparency() const -> Option<WindowTransparency>;
     auto synchronize() -> Result<empty, gpu::Error>;
     auto wait(Index milliseconds) -> Result<WindowEvents, gpu::Error>;
     auto poll() -> Result<WindowEvents, gpu::Error> { return wait(0); }
@@ -62,8 +76,15 @@ class Window final : public gpu::SurfaceHost {
     auto minimum_size() const -> Option<Size>;
     auto position() const -> Option<Point>;
     auto set_position(Point position) -> WindowPositionResult;
+    // Empty when the backend cannot confirm the decoration.
+    auto decoration() const -> Option<WindowDecoration>;
+    // Regions use logical window coordinates and the generation from WindowEvents.
+    // Resize edges take precedence; later entries override earlier ones. Stale updates are ignored.
+    auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
     auto mode() const -> Option<WindowMode>;
     auto set_mode(WindowMode mode) -> Result<empty, WindowModeError>;
+    auto maximized() const -> Option<bool>;
+    auto set_maximized(bool maximized) -> Result<empty, WindowActionError>;
     auto minimized() const -> Option<bool>;
     auto suspended() const -> Option<bool>;
     auto minimize() -> Result<empty, WindowActionError>;
@@ -72,5 +93,29 @@ class Window final : public gpu::SurfaceHost {
     auto instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> override;
     auto create_surface(const vvk::Instance &instance) -> Result<gpu::NativeSurface, gpu::Error> override;
     auto pixel_extent() const -> VkExtent2D override;
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+    auto preferred_composite_alpha() const -> VkCompositeAlphaFlagBitsKHR override;
+    auto prepare_presentation(VkCompositeAlphaFlagBitsKHR alpha) -> gpu::SurfacePreparation override;
+#endif
 };
 } // namespace vui::host
+
+namespace vui::host::detail {
+inline auto valid_client_corner_radius(Scalar radius) -> bool { return radius >= 0 && radius <= 128; }
+
+inline auto valid_window_chrome_regions(slice<WindowChromeRegion> regions) -> bool {
+    for (const auto &region : regions)
+        if (!region.bounds.valid() || unsigned(region.role) > unsigned(WindowChromeRole::Maximize))
+            return false;
+    return true;
+}
+
+inline auto window_chrome_role_at(slice<WindowChromeRegion> regions, Point point) -> WindowChromeRole {
+    for (usize end = regions.len(); end != usize(0); --end) {
+        const auto &region = regions[end - usize(1)];
+        if (region.bounds.contains(point))
+            return region.role;
+    }
+    return WindowChromeRole::Client;
+}
+} // namespace vui::host::detail

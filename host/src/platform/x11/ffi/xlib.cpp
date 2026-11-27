@@ -60,6 +60,10 @@ auto XlibDispatch::open() -> Option<XlibDispatch> {
     LOAD(XFlush);
     LOAD(XGrabPointer);
     LOAD(XUngrabPointer);
+    LOAD(XCreateFontCursor);
+    LOAD(XDefineCursor);
+    LOAD(XUndefineCursor);
+    LOAD(XFreeCursor);
     LOAD(XInternAtom);
     LOAD(XMapWindow);
     LOAD(XIconifyWindow);

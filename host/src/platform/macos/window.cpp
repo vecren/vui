@@ -133,10 +133,12 @@ struct MacosWindow::Impl {
     struct Cache {
         Size logical, minimum;
         Point position;
+        Vec<WindowChromeRegion> chrome_regions;
         Index pixel_width{}, pixel_height{};
         Scalar scale{1};
-        Serial revision{}, dropped{};
-        bool ready{}, active{}, redraw{}, close_requested{}, minimized{}, suspended{}, fullscreen{}, tracing{};
+        Serial revision{}, chrome_generation{}, dropped{};
+        bool ready{}, active{}, redraw{}, close_requested{}, minimized{}, suspended{}, fullscreen{}, maximized{},
+            tracing{};
     };
     ffi::MacosWindow *native{};
     mutable rstd::sync::Mutex<Cache> cache;
@@ -205,7 +207,17 @@ struct MacosWindow::Impl {
             if (state->active)
                 state->redraw = true;
         }
+        if (state->maximized != value.maximized) {
+            state->maximized = value.maximized;
+            state->redraw |= state->active;
+        }
         state->ready = true;
+    }
+    static auto can_drag(void *context, double x, double y) -> bool {
+        const auto &self = *static_cast<Impl *>(context);
+        auto state = self.cache.lock().unwrap();
+        return state->active && state->chrome_generation == state->revision + 1 &&
+               window_chrome_role_at(state->chrome_regions.as_slice(), {x, y}) == WindowChromeRole::Drag;
     }
     static void event(void *context, const ffi::MacosEvent &value) {
         auto &self = *static_cast<Impl *>(context);
@@ -324,15 +336,20 @@ MacosWindow::~MacosWindow() {
 auto MacosWindow::on_main_thread() -> bool { return ffi::macos_on_main_thread(); }
 auto MacosWindow::post_empty_event() -> bool { return ffi::macos_post_empty_event(); }
 void MacosWindow::drain_retired() { ffi::macos_drain_retired(); }
-auto MacosWindow::open(const char *title, Index width, Index height) -> bool {
+auto MacosWindow::open(const char *title, Index width, Index height, WindowDecoration decoration) -> bool {
     if (!on_main_thread() || impl_->native || !title || !width || !height || width > 32768 || height > 32768)
         return false;
     {
         auto state = impl_->cache.lock().unwrap();
         state->active = true;
     }
-    impl_.get()->native =
-        ffi::macos_open(title, width, height, impl_.get(), {Impl::event, Impl::geometry, Impl::transaction});
+    auto native_decoration = ffi::MacosDecoration::System;
+    if (decoration == WindowDecoration::Client)
+        native_decoration = ffi::MacosDecoration::Client;
+    else if (decoration == WindowDecoration::Frameless)
+        native_decoration = ffi::MacosDecoration::Frameless;
+    impl_.get()->native = ffi::macos_open(title, width, height, native_decoration, impl_.get(),
+                                          {Impl::event, Impl::geometry, Impl::transaction, Impl::can_drag});
     if (!impl_->native) {
         auto state = impl_->cache.lock().unwrap();
         state->active = false;
@@ -390,6 +407,26 @@ auto MacosWindow::fullscreen() const -> bool {
     return state->fullscreen;
 }
 auto MacosWindow::set_fullscreen(bool enabled) -> bool { return ffi::macos_set_fullscreen(impl_->native, enabled); }
+auto MacosWindow::set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation)
+    -> Result<empty, WindowActionError> {
+    if (!on_main_thread() || !alive())
+        return Err(WindowActionError::Unavailable);
+    if (!valid_window_chrome_regions(regions))
+        return Err(WindowActionError::Failed);
+    auto state = impl_->cache.lock().unwrap();
+    if (!generation || generation > state->revision + 1)
+        return Err(WindowActionError::Failed);
+    if (generation < state->revision + 1)
+        return Ok(empty{});
+    state->chrome_regions = Vec<WindowChromeRegion>::from(regions);
+    state->chrome_generation = generation;
+    return Ok(empty{});
+}
+auto MacosWindow::maximized() const -> bool {
+    auto state = impl_->cache.lock().unwrap();
+    return state->maximized;
+}
+auto MacosWindow::set_maximized(bool enabled) -> bool { return ffi::macos_set_maximized(impl_->native, enabled); }
 auto MacosWindow::minimize() -> bool { return ffi::macos_minimize(impl_->native); }
 auto MacosWindow::restore() -> bool { return ffi::macos_restore(impl_->native); }
 auto MacosWindow::displays() const -> DisplaySnapshot {

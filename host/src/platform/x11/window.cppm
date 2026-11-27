@@ -10,6 +10,7 @@ import :platform.x11.displays;
 import :platform.x11.ffi.xlib;
 import :platform.xkb;
 import :platform.x11.text;
+import :window;
 import vvk;
 import vui.render;
 
@@ -37,6 +38,12 @@ class X11Window {
     Vec<X11InternalConnection> poll_connections_;
     ffi::Window window_{};
     ffi::Atom protocols_{}, delete_window_{}, supported_atom_{}, state_atom_{}, fullscreen_atom_{};
+    ffi::Atom maximized_horizontal_atom_{}, maximized_vertical_atom_{}, move_resize_atom_{};
+    WindowDecoration decoration_policy_{WindowDecoration::System};
+    Vec<WindowChromeRegion> chrome_regions_;
+    Serial chrome_generation_{};
+    Option<int> chrome_pointer_;
+    unsigned chrome_cursor_edges_{};
     rstd::uint32_t width_{}, height_{};
     rstd::uint32_t minimum_width_{}, minimum_height_{};
     rstd::uint64_t revision_{};
@@ -48,6 +55,11 @@ class X11Window {
     Serial dropped_input_{}, sample_clock_{new_session()};
 
     void emit(InputEvent input);
+    auto request_wm_state(bool enabled, ffi::Atom first, ffi::Atom second = 0) -> bool;
+    auto resize_edges(Point position) const -> unsigned;
+    void update_chrome_cursor(unsigned edges);
+    auto send_move_resize(Point root, long direction) -> bool;
+    auto chrome_button(Point position, Point root, int device, bool pressed) -> bool;
     auto native_time(rstd::uint32_t value) -> SampleTime;
     void expire_clipboard() {
         clipboard_.expire();
@@ -69,8 +81,8 @@ class X11Window {
     auto operator=(const X11Window &) -> X11Window & = delete;
     ~X11Window() { close(); }
 
-    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr)
-        -> Result<empty, X11WindowError>;
+    auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr,
+              WindowDecoration decoration = WindowDecoration::System) -> Result<empty, X11WindowError>;
     auto resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto position() const -> Option<Point>;
@@ -81,6 +93,13 @@ class X11Window {
     auto minimize() -> bool;
     auto restore() -> bool;
     auto set_fullscreen(bool enabled) -> bool;
+    auto decoration() const -> Option<WindowDecoration> {
+        return window_ && decoration_policy_ == WindowDecoration::System ? Some(WindowDecoration(decoration_policy_))
+                                                                         : None<WindowDecoration>();
+    }
+    auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
+    auto maximized() const -> Option<bool> { return window_ ? state_.maximized() : None<bool>(); }
+    auto set_maximized(bool enabled) -> Result<empty, WindowActionError>;
     auto capture(bool enabled) -> NativeCaptureResult;
     auto set_text_input(Option<TextInputState> state) -> NativeTextInputResult;
     auto dispatch(bool bounded = false) -> Result<empty, X11WindowError>;

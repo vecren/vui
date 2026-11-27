@@ -27,6 +27,17 @@ void WaylandConnection::global(void *data, ffi::wl_registry *registry, rstd::uin
         if (self.shell_ && ffi::xdg_wm_base_add_listener(self.shell_, &self.shell_listener_, &self) != 0)
             self.listener_failed_ = true;
     }
+    if (*text == "wl_shm"_str && !self.shm_) {
+        auto guard = self.shadow_globals_.lock().unwrap();
+        self.shm_ = static_cast<ffi::wl_shm *>(ffi::wl_registry_bind(registry, name, &ffi::wl_shm_interface, 1));
+        self.shm_name_ = name;
+    }
+    if (*text == "wl_subcompositor"_str && !self.subcompositor_) {
+        auto guard = self.shadow_globals_.lock().unwrap();
+        self.subcompositor_ = static_cast<ffi::wl_subcompositor *>(
+            ffi::wl_registry_bind(registry, name, &ffi::wl_subcompositor_interface, 1));
+        self.subcompositor_name_ = name;
+    }
     if (*text == "zxdg_decoration_manager_v1"_str && !self.decoration_) {
         self.decoration_ = static_cast<ffi::zxdg_decoration_manager_v1 *>(
             ffi::wl_registry_bind(registry, name, &ffi::zxdg_decoration_manager_v1_interface, 1));
@@ -37,6 +48,8 @@ void WaylandConnection::global(void *data, ffi::wl_registry *registry, rstd::uin
     }
     if (*text == "wl_seat"_str)
         self.input_.bind(registry, name, version);
+    if (*text == "wp_cursor_shape_manager_v1"_str)
+        self.input_.bind_cursor(registry, name);
     if (*text == "wl_output"_str)
         self.outputs_.bind(registry, name, version);
     if (*text == "zxdg_output_manager_v1"_str)
@@ -53,6 +66,7 @@ void WaylandConnection::global(void *data, ffi::wl_registry *registry, rstd::uin
         }
     }
     if (*text == "wp_viewporter"_str && !self.viewporter_) {
+        auto guard = self.shadow_globals_.lock().unwrap();
         self.viewporter_ =
             static_cast<ffi::wp_viewporter *>(ffi::wl_registry_bind(registry, name, &ffi::wp_viewporter_interface, 1));
         if (!self.viewporter_)
@@ -74,6 +88,18 @@ void WaylandConnection::removed(void *data, ffi::wl_registry *, rstd::uint32_t n
     self.outputs_.remove_manager(name);
     self.outputs_.remove(name);
     self.input_.remove(name);
+    {
+        auto guard = self.shadow_globals_.lock().unwrap();
+        if (self.shm_ && self.shm_name_ == name)
+            ffi::wl_shm_destroy(rstd::exchange(self.shm_, nullptr));
+        if (self.subcompositor_ && self.subcompositor_name_ == name)
+            ffi::wl_subcompositor_destroy(rstd::exchange(self.subcompositor_, nullptr));
+        if (self.viewporter_ && self.viewporter_name_ == name) {
+            ffi::viewporter_destroy(self.viewporter_);
+            self.viewporter_ = nullptr;
+            self.viewporter_name_ = 0;
+        }
+    }
     if (self.decoration_ && self.decoration_name_ == name) {
         ffi::destroy_manager(self.decoration_);
         self.decoration_ = nullptr;
@@ -83,11 +109,6 @@ void WaylandConnection::removed(void *data, ffi::wl_registry *, rstd::uint32_t n
         ffi::fractional_manager_destroy(self.fractional_);
         self.fractional_ = nullptr;
         self.fractional_name_ = 0;
-    }
-    if (self.viewporter_ && self.viewporter_name_ == name) {
-        ffi::viewporter_destroy(self.viewporter_);
-        self.viewporter_ = nullptr;
-        self.viewporter_name_ = 0;
     }
 }
 
@@ -125,6 +146,10 @@ void WaylandConnection::close() {
         ffi::viewporter_destroy(viewporter_);
     if (decoration_)
         ffi::destroy_manager(decoration_);
+    if (shm_)
+        ffi::wl_shm_destroy(rstd::exchange(shm_, nullptr));
+    if (subcompositor_)
+        ffi::wl_subcompositor_destroy(rstd::exchange(subcompositor_, nullptr));
     if (shell_)
         ffi::xdg_wm_base_destroy(shell_);
     if (compositor_)

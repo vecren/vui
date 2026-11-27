@@ -3,6 +3,24 @@ module;
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/cursorfont.h>
+
+inline constexpr auto alias_XC_top_side = XC_top_side;
+inline constexpr auto alias_XC_bottom_side = XC_bottom_side;
+inline constexpr auto alias_XC_left_side = XC_left_side;
+inline constexpr auto alias_XC_right_side = XC_right_side;
+inline constexpr auto alias_XC_top_left_corner = XC_top_left_corner;
+inline constexpr auto alias_XC_top_right_corner = XC_top_right_corner;
+inline constexpr auto alias_XC_bottom_left_corner = XC_bottom_left_corner;
+inline constexpr auto alias_XC_bottom_right_corner = XC_bottom_right_corner;
+#undef XC_top_side
+#undef XC_bottom_side
+#undef XC_left_side
+#undef XC_right_side
+#undef XC_top_left_corner
+#undef XC_top_right_corner
+#undef XC_bottom_left_corner
+#undef XC_bottom_right_corner
 
 inline constexpr auto alias_AnyPropertyType = AnyPropertyType;
 inline constexpr auto alias_ButtonPress = ButtonPress;
@@ -158,6 +176,14 @@ namespace ffi {
 using ::Atom;
 using ::Display;
 using ::Window;
+inline constexpr auto XC_top_side = alias_XC_top_side;
+inline constexpr auto XC_bottom_side = alias_XC_bottom_side;
+inline constexpr auto XC_left_side = alias_XC_left_side;
+inline constexpr auto XC_right_side = alias_XC_right_side;
+inline constexpr auto XC_top_left_corner = alias_XC_top_left_corner;
+inline constexpr auto XC_top_right_corner = alias_XC_top_right_corner;
+inline constexpr auto XC_bottom_left_corner = alias_XC_bottom_left_corner;
+inline constexpr auto XC_bottom_right_corner = alias_XC_bottom_right_corner;
 using ::XEvent;
 using ::XFontSet;
 using ::XIC;
@@ -309,6 +335,10 @@ class XlibDispatch {
     decltype(&::XFlush) XFlush{};
     decltype(&::XGrabPointer) XGrabPointer{};
     decltype(&::XUngrabPointer) XUngrabPointer{};
+    decltype(&::XCreateFontCursor) XCreateFontCursor{};
+    decltype(&::XDefineCursor) XDefineCursor{};
+    decltype(&::XUndefineCursor) XUndefineCursor{};
+    decltype(&::XFreeCursor) XFreeCursor{};
     decltype(&::XInternAtom) XInternAtom{};
     decltype(&::XMapWindow) XMapWindow{};
     decltype(&::XIconifyWindow) XIconifyWindow{};

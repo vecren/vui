@@ -13,12 +13,14 @@ auto XiDispatch::open() -> Option<XiDispatch> {
     if (query.is_err())
         return None();
     auto select = library.symbol<decltype(&ffi::XISelectEvents)>(rstd::ffi::CStr::from_ptr("XISelectEvents"));
-    if (select.is_err())
+    auto ungrab = library.symbol<decltype(&ffi::XIUngrabDevice)>(rstd::ffi::CStr::from_ptr("XIUngrabDevice"));
+    if (select.is_err() || ungrab.is_err())
         return None();
     auto query_version = rstd::move(query).unwrap();
     auto select_events = rstd::move(select).unwrap();
-    if (!query_version || !select_events)
+    auto ungrab_device = rstd::move(ungrab).unwrap();
+    if (!query_version || !select_events || !ungrab_device)
         return None();
-    return Some(XiDispatch(rstd::move(library), query_version, select_events));
+    return Some(XiDispatch(rstd::move(library), query_version, select_events, ungrab_device));
 }
 }

@@ -62,6 +62,17 @@ static auto vui_wayland_api() -> const WaylandFunctions & {
 #define zxdg_output_v1_interface vui_zxdg_output_v1_interface
 #define zxdg_decoration_manager_v1_interface vui_zxdg_decoration_manager_v1_interface
 #define zxdg_toplevel_decoration_v1_interface vui_zxdg_toplevel_decoration_v1_interface
+#define zwp_tablet_manager_v2_interface vui_zwp_tablet_manager_v2_interface
+#define zwp_tablet_seat_v2_interface vui_zwp_tablet_seat_v2_interface
+#define zwp_tablet_tool_v2_interface vui_zwp_tablet_tool_v2_interface
+#define zwp_tablet_v2_interface vui_zwp_tablet_v2_interface
+#define zwp_tablet_pad_ring_v2_interface vui_zwp_tablet_pad_ring_v2_interface
+#define zwp_tablet_pad_strip_v2_interface vui_zwp_tablet_pad_strip_v2_interface
+#define zwp_tablet_pad_group_v2_interface vui_zwp_tablet_pad_group_v2_interface
+#define zwp_tablet_pad_v2_interface vui_zwp_tablet_pad_v2_interface
+#define zwp_tablet_pad_dial_v2_interface vui_zwp_tablet_pad_dial_v2_interface
+#define wp_cursor_shape_manager_v1_interface vui_wp_cursor_shape_manager_v1_interface
+#define wp_cursor_shape_device_v1_interface vui_wp_cursor_shape_device_v1_interface
 #define wl_proxy_marshal_flags ffi::vui_wayland_api().wl_proxy_marshal_flags
 #define wl_proxy_add_listener ffi::vui_wayland_api().wl_proxy_add_listener
 #define wl_proxy_destroy ffi::vui_wayland_api().wl_proxy_destroy
@@ -102,6 +113,16 @@ extern "C" {
 #include <viewporter-client-protocol.h>
 #define types vui_viewporter_types
 #include <viewporter-protocol.inc>
+#undef types
+
+#include <tablet-v2-client-protocol.h>
+#define types vui_tablet_v2_types
+#include <tablet-v2-protocol.inc>
+#undef types
+
+#include <cursor-shape-v1-client-protocol.h>
+#define types vui_cursor_shape_v1_types
+#include <cursor-shape-v1-protocol.inc>
 #undef types
 }
 
@@ -159,6 +180,17 @@ inline constexpr auto alias_WL_TOUCH_RELEASE_SINCE_VERSION = WL_TOUCH_RELEASE_SI
 #undef zxdg_output_v1_interface
 #undef zxdg_decoration_manager_v1_interface
 #undef zxdg_toplevel_decoration_v1_interface
+#undef zwp_tablet_manager_v2_interface
+#undef zwp_tablet_seat_v2_interface
+#undef zwp_tablet_tool_v2_interface
+#undef zwp_tablet_v2_interface
+#undef zwp_tablet_pad_ring_v2_interface
+#undef zwp_tablet_pad_strip_v2_interface
+#undef zwp_tablet_pad_group_v2_interface
+#undef zwp_tablet_pad_v2_interface
+#undef zwp_tablet_pad_dial_v2_interface
+#undef wp_cursor_shape_manager_v1_interface
+#undef wp_cursor_shape_device_v1_interface
 #undef wl_proxy_marshal_flags
 #undef wl_proxy_add_listener
 #undef wl_proxy_destroy
@@ -188,9 +220,25 @@ using ::wl_callback_listener;
 using ::wl_compositor;
 inline const auto &wl_compositor_interface = ::vui_wl_compositor_interface;
 using ::wl_display;
+using ::wl_buffer;
+using ::wl_region;
+using ::wl_shm;
+using ::wl_shm_pool;
+using ::wl_subcompositor;
+using ::wl_subsurface;
+inline const auto &wl_shm_interface = ::vui_wl_shm_interface;
+inline const auto &wl_subcompositor_interface = ::vui_wl_subcompositor_interface;
 using ::wl_keyboard;
 using ::wl_output;
 using ::wl_pointer;
+using ::wp_cursor_shape_manager_v1;
+using ::wp_cursor_shape_device_v1;
+inline const auto &wp_cursor_shape_manager_v1_interface = ::vui_wp_cursor_shape_manager_v1_interface;
+using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE;
+using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE;
+using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE;
+using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE;
 using ::wl_registry;
 using ::wl_registry_listener;
 using ::wl_seat;
@@ -297,8 +345,47 @@ auto wl_compositor_create_surface(::wl_compositor *c) -> decltype(::wl_composito
     return ::wl_compositor_create_surface(c);
 }
 void wl_compositor_destroy(::wl_compositor *c) { ::wl_compositor_destroy(c); }
+auto cursor_pointer(wp_cursor_shape_manager_v1 *manager, wl_pointer *pointer) -> wp_cursor_shape_device_v1 * {
+    return ::wp_cursor_shape_manager_v1_get_pointer(manager, pointer);
+}
+void cursor_shape(wp_cursor_shape_device_v1 *device, uint32_t serial, uint32_t shape) {
+    ::wp_cursor_shape_device_v1_set_shape(device, serial, shape);
+}
+void cursor_destroy(wp_cursor_shape_device_v1 *device) { ::wp_cursor_shape_device_v1_destroy(device); }
+void cursor_destroy(wp_cursor_shape_manager_v1 *manager) { ::wp_cursor_shape_manager_v1_destroy(manager); }
 void wl_surface_destroy(::wl_surface *s) { ::wl_surface_destroy(s); }
 void wl_surface_commit(::wl_surface *s) { ::wl_surface_commit(s); }
+auto shadow_pool(wl_shm *shm, int fd, int32_t size) -> wl_shm_pool * {
+    return ::wl_shm_create_pool(shm, fd, size);
+}
+auto shadow_buffer(wl_shm_pool *pool, int32_t offset, int32_t width, int32_t height) -> wl_buffer * {
+    return ::wl_shm_pool_create_buffer(pool, offset, width, height, width * 4, ::WL_SHM_FORMAT_ARGB8888);
+}
+void wl_shm_pool_destroy(wl_shm_pool *pool) { ::wl_shm_pool_destroy(pool); }
+void wl_shm_destroy(wl_shm *shm) { ::wl_shm_destroy(shm); }
+void wl_buffer_destroy(wl_buffer *buffer) { ::wl_buffer_destroy(buffer); }
+void wl_subcompositor_destroy(wl_subcompositor *subcompositor) { ::wl_subcompositor_destroy(subcompositor); }
+auto wl_subsurface_create(wl_subcompositor *subcompositor, wl_surface *surface, wl_surface *parent)
+    -> wl_subsurface * {
+    return ::wl_subcompositor_get_subsurface(subcompositor, surface, parent);
+}
+void wl_subsurface_place_below(wl_subsurface *surface, wl_surface *sibling) {
+    ::wl_subsurface_place_below(surface, sibling);
+}
+void wl_subsurface_position(wl_subsurface *surface, int32_t x, int32_t y) {
+    ::wl_subsurface_set_position(surface, x, y);
+}
+void wl_subsurface_destroy(wl_subsurface *surface) { ::wl_subsurface_destroy(surface); }
+auto wl_region_create(wl_compositor *compositor) -> wl_region * { return ::wl_compositor_create_region(compositor); }
+void wl_region_destroy(wl_region *region) { ::wl_region_destroy(region); }
+void wl_region_add(wl_region *region, int32_t x, int32_t y, int32_t width, int32_t height) {
+    ::wl_region_add(region, x, y, width, height);
+}
+void wl_surface_input_region(wl_surface *surface, wl_region *region) { ::wl_surface_set_input_region(surface, region); }
+void wl_surface_attach(wl_surface *surface, wl_buffer *buffer) { ::wl_surface_attach(surface, buffer, 0, 0); }
+void wl_surface_damage(wl_surface *surface, int32_t width, int32_t height) {
+    ::wl_surface_damage(surface, 0, 0, width, height);
+}
 auto wl_surface_frame(::wl_surface *s) -> decltype(::wl_surface_frame(s)) { return ::wl_surface_frame(s); }
 auto wl_callback_add_listener(::wl_callback *c, const ::wl_callback_listener *l, void *p)
     -> decltype(::wl_callback_add_listener(c, l, p)) {
@@ -419,6 +506,19 @@ inline const auto &xdg_wm_base_interface = ::vui_xdg_wm_base_interface;
 using ::XDG_TOPLEVEL_STATE_FULLSCREEN;
 using ::XDG_TOPLEVEL_STATE_RESIZING;
 using ::XDG_TOPLEVEL_STATE_SUSPENDED;
+using ::XDG_TOPLEVEL_STATE_MAXIMIZED;
+using ::XDG_TOPLEVEL_STATE_ACTIVATED;
+using ::XDG_TOPLEVEL_STATE_TILED_LEFT;
+using ::XDG_TOPLEVEL_STATE_TILED_RIGHT;
+using ::XDG_TOPLEVEL_STATE_TILED_TOP;
+using ::XDG_TOPLEVEL_STATE_TILED_BOTTOM;
+using ::XDG_TOPLEVEL_RESIZE_EDGE_NONE;
+using ::XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+using ::XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+using ::XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+using ::XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+using ::XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU;
+using ::XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE;
 using ::XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
 using ::xdg_wm_base_listener;
 
@@ -440,6 +540,9 @@ auto xdg_surface_get_toplevel(::xdg_surface *s) -> decltype(::xdg_surface_get_to
     return ::xdg_surface_get_toplevel(s);
 }
 void xdg_surface_ack_configure(::xdg_surface *s, uint32_t serial) { ::xdg_surface_ack_configure(s, serial); }
+void xdg_surface_geometry(::xdg_surface *surface, int32_t width, int32_t height) {
+    ::xdg_surface_set_window_geometry(surface, 0, 0, width, height);
+}
 auto xdg_toplevel_add_listener(::xdg_toplevel *t, const ::xdg_toplevel_listener *l, void *p)
     -> decltype(::xdg_toplevel_add_listener(t, l, p)) {
     return ::xdg_toplevel_add_listener(t, l, p);
@@ -452,6 +555,15 @@ void xdg_toplevel_set_min_size(::xdg_toplevel *t, int32_t width, int32_t height)
 void xdg_toplevel_set_fullscreen(::xdg_toplevel *t) { ::xdg_toplevel_set_fullscreen(t, nullptr); }
 void xdg_toplevel_unset_fullscreen(::xdg_toplevel *t) { ::xdg_toplevel_unset_fullscreen(t); }
 void xdg_toplevel_set_minimized(::xdg_toplevel *t) { ::xdg_toplevel_set_minimized(t); }
+void xdg_toplevel_set_maximized(::xdg_toplevel *t) { ::xdg_toplevel_set_maximized(t); }
+void xdg_toplevel_unset_maximized(::xdg_toplevel *t) { ::xdg_toplevel_unset_maximized(t); }
+void xdg_toplevel_move(::xdg_toplevel *t, ::wl_seat *seat, uint32_t serial) { ::xdg_toplevel_move(t, seat, serial); }
+void xdg_toplevel_resize(::xdg_toplevel *t, ::wl_seat *seat, uint32_t serial, uint32_t edges) {
+    ::xdg_toplevel_resize(t, seat, serial, edges);
+}
+void xdg_toplevel_show_window_menu(::xdg_toplevel *t, ::wl_seat *seat, uint32_t serial, int32_t x, int32_t y) {
+    ::xdg_toplevel_show_window_menu(t, seat, serial, x, y);
+}
 auto xdg_toplevel_get_version(::xdg_toplevel *t) -> decltype(::xdg_toplevel_get_version(t)) {
     return ::xdg_toplevel_get_version(t);
 }

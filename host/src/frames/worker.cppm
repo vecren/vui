@@ -77,7 +77,7 @@ class ThreadedFrames {
         Option<FramePacket> packet;
         Serial request{}, revision{}, surface_completed{};
         Option<CaptureRequest> capture;
-        bool enqueued{};
+        bool enqueued{}, release_pending{};
         for (;;) {
             Control control;
             bool capacity{};
@@ -115,6 +115,7 @@ class ThreadedFrames {
                         auto detached = frames.detach_surface(0);
                         if (detached.is_err())
                             return detached;
+                        release_pending = false;
                         if (control.replacement)
                             return frames.attach_surface(*control.replacement, control.surface_generation);
                         return Ok(empty{});
@@ -191,7 +192,7 @@ class ThreadedFrames {
                     frames.close();
                 terminal |= detail::is_terminal_frame_event(event.type);
             }
-            auto did_complete = completed != nullptr;
+            release_pending |= completed != nullptr;
             bool expired{};
             if (capture.is_some() && capture->selection.is_some()) {
                 auto lock = channel->mutex.lock().unwrap();
@@ -231,23 +232,25 @@ class ThreadedFrames {
                 snapshot.surface_resize = renderer.surface_resize_stats();
             auto status = frames.status();
             Option<Serial> released;
-            if (packet.is_some() && terminal && status.active.is_none() && status.pending.is_none() &&
+            if (packet.is_some() && (terminal || release_pending) && status.active.is_none() && status.pending.is_none() &&
                 status.fault.is_none() && !status.closing) {
-                bool safe = true;
-                if (did_complete) {
-                    auto release = renderer.release_completed_frame();
-                    if (release.is_err()) {
-                        FrameEvent failed{request, FrameEventType::Failed};
-                        failed.error = Some(release.unwrap_err());
-                        events.push(rstd::move(failed));
-                        frames.close();
-                        safe = false;
-                    }
-                }
-                // The UI lease remains alive after this worker reference is dropped.
-                if (safe) {
+                auto release = release_pending ? renderer.release_completed_frame()
+                                               : Result<empty, gpu::Error>(Ok(empty{}));
+                if (release.is_ok()) {
+                    release_pending = false;
+                    // The UI lease remains alive after this worker reference is dropped.
                     packet = None();
                     released = Some(request);
+                } else {
+                    auto error = release.unwrap_err();
+                    // Acquire completion is independent of GPU submission completion.
+                    if (error.stage != gpu::Stage::Timeout || error.result != VK_TIMEOUT) {
+                        release_pending = false;
+                        FrameEvent failed{request, FrameEventType::Failed};
+                        failed.error = Some(rstd::move(error));
+                        events.push(rstd::move(failed));
+                        frames.close();
+                    }
                 }
             }
             if (status.fault.is_some())
@@ -298,7 +301,7 @@ class ThreadedFrames {
             if (channel->control.revision != revision || channel->control.close != control.close ||
                 channel->packet.is_some() || channel->capture.is_some())
                 continue;
-            auto wait = changing_surface ? Index(1) : frames.wait_milliseconds(false, clock());
+            auto wait = changing_surface || release_pending ? Index(1) : frames.wait_milliseconds(false, clock());
             (void)channel->changed.wait_timeout(lock, rstd::time::Duration::from_millis(rstd::u64(wait ? wait : 1)));
         }
     }
