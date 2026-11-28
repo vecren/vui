@@ -121,8 +121,28 @@ class PanRecognizer {
     };
     Vec<Start> starts_;
 
+    auto delta(PointerKey key, Point position) const -> Option<Point> {
+        for (const auto &start : starts_)
+            if (start.key == key)
+                return Some(Point{position.x - start.position.x, position.y - start.position.y});
+        return None();
+    }
+
   public:
     explicit PanRecognizer(PanOptions options = {}) : options_(options) {}
+    auto over_slop(PointerKey key, Point position) const -> Point {
+        const auto moved = delta(key, position);
+        if (!moved)
+            return {};
+        const auto along = options_.axis == PanAxis::Free ? __builtin_hypot(moved->x, moved->y)
+                         : options_.axis == PanAxis::Horizontal ? __builtin_fabs(moved->x)
+                                                               : __builtin_fabs(moved->y);
+        if (along <= options_.threshold)
+            return {};
+        const auto fraction = 1 - options_.threshold / along;
+        return {options_.axis == PanAxis::Vertical ? 0 : moved->x * fraction,
+                options_.axis == PanAxis::Horizontal ? 0 : moved->y * fraction};
+    }
     auto observe(InputContext &, const InputPacket &packet) -> InputDecision {
         PointerKey key{packet.input.device, packet.input.pointer};
         if (packet.input.type == EventType::PointerDown) {
@@ -132,15 +152,15 @@ class PanRecognizer {
             starts_.push({key, packet.input.position});
             return {};
         }
-        for (const auto &start : starts_)
-            if (start.key == key) {
-                auto dx = __builtin_fabs(packet.input.position.x - start.position.x);
-                auto dy = __builtin_fabs(packet.input.position.y - start.position.y);
-                bool enough = options_.axis == PanAxis::Free
-                                  ? dx * dx + dy * dy >= options_.threshold * options_.threshold
-                              : options_.axis == PanAxis::Horizontal ? dx >= options_.threshold && dx >= dy
-                                                                     : dy >= options_.threshold && dy >= dx;
-                if (packet.input.type == EventType::PointerMove && enough)
+        if (packet.input.type == EventType::PointerMove)
+            if (const auto moved = delta(key, packet.input.position)) {
+                const auto dx = __builtin_fabs(moved->x);
+                const auto dy = __builtin_fabs(moved->y);
+                const auto enough = options_.axis == PanAxis::Free
+                                        ? dx * dx + dy * dy >= options_.threshold * options_.threshold
+                                    : options_.axis == PanAxis::Horizontal ? dx >= options_.threshold && dx >= dy
+                                                                           : dy >= options_.threshold && dy >= dx;
+                if (enough)
                     return InputDecision::accept(options_.priority);
             }
         if (packet.input.type == EventType::PointerUp || packet.input.type == EventType::PointerCancel)

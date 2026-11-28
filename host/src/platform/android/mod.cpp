@@ -545,7 +545,7 @@ void AndroidHost::pointer(int action, int pointer, int tool, int device, int but
             [&](const Impl::Pointer &entry) { return entry.device != device || entry.id != pointer; });
     data_->push(rstd::move(event));
 }
-void AndroidHost::wheel(int device, Point position, Point delta, Serial time, int meta) {
+void AndroidHost::wheel(int device, Point position, Point pixel_delta, Serial time, int meta) {
     if (!data_->focused)
         return;
     InputEvent event;
@@ -553,8 +553,8 @@ void AndroidHost::wheel(int device, Point position, Point delta, Serial time, in
     event.device = Serial(rstd::uint32_t(device)) + 1;
     auto scale = data_->metrics.surface.scale;
     event.position = {position.x / scale, position.y / scale};
-    event.scroll_delta = {-delta.x, -delta.y};
-    event.scroll_unit = ScrollUnit::Lines;
+    event.scroll_delta = {-pixel_delta.x / scale, -pixel_delta.y / scale};
+    event.scroll_discrete = true;
     event.modifiers = modifiers(meta);
     event.sample_time = data_->time(time);
     data_->push(rstd::move(event));

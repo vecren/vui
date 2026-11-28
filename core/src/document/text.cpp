@@ -147,9 +147,31 @@ auto UiDocument::set_text_service(Box<TextService> service) -> Result<empty, UiE
     return text_fonts_changed();
 }
 
+void UiDocument::measure_default_text_line_size() {
+    default_text_line_size_ = None();
+    constexpr auto alphabet = "abcdefghijklmnopqrstuvwxyz"_str;
+    if (auto layout = shape_text({.text = alphabet, .line_metrics = vectext::TextLineMetrics::PrimaryFont,
+                                .line_advance = vectext::TextLineAdvance::FontHeight}); layout.is_ok()) {
+        const auto line = layout->lines()[usize()];
+        if (line.logical.width > 0 && line.logical.height > 0)
+            default_text_line_size_ = Some(Size{line.logical.width / Scalar(alphabet->len().to_primitive()),
+                                               line.logical.height});
+    }
+}
+
+auto UiDocument::default_text_line_size() -> Option<Size> {
+    if (!observes_default_text_line_size_) {
+        observes_default_text_line_size_ = true;
+        measure_default_text_line_size();
+    }
+    return default_text_line_size_;
+}
+
 auto UiDocument::text_fonts_changed() -> Result<empty, UiError> {
     if (routing_ || (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);
+    if (observes_default_text_line_size_)
+        measure_default_text_line_size();
     for (usize index{}; index < slots_.len(); ++index) {
         auto &slot = slots_[index];
         if (slot.node.is_some() && slot.node->text.is_some()) {

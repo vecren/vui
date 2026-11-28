@@ -230,6 +230,14 @@ class ScrollStyleBuilder {
         wheel_direction(rstd::move(value));
         return rstd::move(*this);
     }
+    auto wheel_animation(ScrollWheelAnimation value) & -> ScrollStyleBuilder & {
+        value_.wheel_animation = value;
+        return *this;
+    }
+    auto wheel_animation(ScrollWheelAnimation value) && -> ScrollStyleBuilder {
+        wheel_animation(value);
+        return rstd::move(*this);
+    }
     auto motion(ScrollMotionOptions value) & -> ScrollStyleBuilder & {
         value_.motion = rstd::move(value);
         return *this;

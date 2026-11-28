@@ -3,6 +3,7 @@ import vui;
 using namespace rstd::prelude;
 export namespace vui {
 enum class ScrollWheelMode { Direct, SingleAxis };
+enum class ScrollWheelAnimation { Immediate, Bezier, MassSpringDamper };
 enum class ScrollMovement { Clamped, Elastic };
 enum class ScrollSnapAlignment { None, Start, Center, End };
 struct ScrollSnapRequest {
@@ -38,16 +39,20 @@ struct ScrollMotionOptions {
 };
 struct ScrollStyle {
     friend auto operator==(const ScrollStyle &, const ScrollStyle &) -> bool = default;
+    static constexpr Scalar automatic_line_step = -1;
     ScrollAxes axes;
-    Scalar line_step{40};
+    Scalar line_step{automatic_line_step};
     ScrollWheelMode wheel_mode{ScrollWheelMode::Direct};
     Point wheel_direction{1, 1};
     ScrollMotionOptions motion;
     bool user_scroll_enabled{true}, reverse_semantics{};
     ViewportLayoutOptions viewport_layout;
+    ScrollWheelAnimation wheel_animation{ScrollWheelAnimation::MassSpringDamper};
     auto valid() const -> bool {
-        return finite(line_step) && line_step > 0 &&
+        return finite(line_step) && (line_step == automatic_line_step || line_step > 0) &&
                (wheel_mode == ScrollWheelMode::Direct || wheel_mode == ScrollWheelMode::SingleAxis) &&
+               (wheel_animation == ScrollWheelAnimation::Immediate || wheel_animation == ScrollWheelAnimation::Bezier ||
+                wheel_animation == ScrollWheelAnimation::MassSpringDamper) &&
                (wheel_direction.x == 1 || wheel_direction.x == -1) &&
                (wheel_direction.y == 1 || wheel_direction.y == -1) && motion.valid();
     }

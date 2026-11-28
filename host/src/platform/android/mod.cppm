@@ -55,7 +55,7 @@ class AndroidHost final : public gpu::SurfaceHost {
     void tracing(bool enabled);
     void pointer(int action, int pointer, int tool, int device, int buttons, int modifiers, Serial time, Scalar x,
                  Scalar y, Scalar pressure, slice<Serial> history_times, slice<float> history);
-    void wheel(int device, Point position, Point delta, Serial time, int modifiers);
+    void wheel(int device, Point position, Point pixel_delta, Serial time, int modifiers);
     auto key(int code, bool down, bool repeat, int modifiers, int device, Serial time) -> bool;
     void editing(JNIEnv *, Serial session, Serial revision, jstring text, int anchor, int cursor, int composing_start,
                  int composing_end);

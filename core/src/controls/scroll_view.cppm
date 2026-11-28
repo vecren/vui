@@ -2,6 +2,7 @@ export module vui.controls:scroll_view;
 import vui;
 export import :scroll_types;
 import :types;
+import :wheel_scroll_motion;
 using namespace rstd::prelude;
 namespace vui {
 class ScrollInteraction;
@@ -72,7 +73,7 @@ class ScrollNestedBinding {
 namespace vui {
 class ScrollInteraction {
     friend class ScrollDeltaLease;
-    enum class Mode { Idle, Pending, Drag, NestedDrag, Animate, Programmatic } mode_{Mode::Idle};
+    enum class Mode { Idle, Pending, Drag, NestedDrag, Animate, Programmatic, Wheel } mode_{Mode::Idle};
     enum class Phase { Rest, Decay, Spring };
     struct Axis {
         Phase phase{Phase::Rest};
@@ -109,6 +110,7 @@ class ScrollInteraction {
     bool geometry_known_{}, rebase_{}, boundary_owned_{};
     Option<UiError> error_;
     Option<OffsetAnimation> animation_;
+    Option<detail::WheelScrollMotion> wheel_;
     Option<Box<ScrollDeltaCompletion>> pending_delta_;
     Point decay_position_;
     Point fling_velocity_;
@@ -211,6 +213,10 @@ class ScrollInteraction {
         -> Result<MotionStatus, MotionError>;
     void restart_animation(Point from, Serial time);
     auto sample_animation(MotionContext &context, const ViewportMetrics &metrics) -> Result<MotionStatus, MotionError>;
+    auto sample_wheel(MotionContext &context, const ViewportMetrics &metrics) -> Result<MotionStatus, MotionError>;
+    auto moving() const -> bool {
+        return mode_ == Mode::Animate || mode_ == Mode::Programmatic || mode_ == Mode::Wheel;
+    }
     void press(EventContext &, const RoutedEvent &event);
     void pending_up(EventContext &, const RoutedEvent &event);
 
@@ -224,6 +230,8 @@ class ScrollInteraction {
     }
     ~ScrollInteraction();
     void configure() {
+        if (style_.line_step == ScrollStyle::automatic_line_step)
+            (void)ui().default_text_line_size();
         pan_ = PanRecognizer({style_.motion.threshold, style_.axes.horizontal && style_.axes.vertical ? PanAxis::Free
                                                        : style_.axes.horizontal ? PanAxis::Horizontal
                                                                                 : PanAxis::Vertical});
@@ -236,11 +244,11 @@ class ScrollInteraction {
     void stop(bool clamp = true, bool release = true, bool request = true);
     auto rebase_offset(Point value) -> Result<empty, UiError>;
     auto animate_offset(Point value, Serial duration_ns) -> Result<ScrollAnimation, UiError>;
+    auto animate_wheel(Point delta, const ViewportMetrics &metrics) -> Result<Point, UiError>;
     auto retarget_offset(const ScrollAnimation &animation, Point value) -> Result<empty, UiError>;
     auto describe_semantics() const -> Result<empty, UiError>;
     auto status() const -> ScrollStatus {
-        return {mode_ == Mode::Drag || mode_ == Mode::NestedDrag, mode_ == Mode::Animate || mode_ == Mode::Programmatic,
-                velocity_, error_};
+        return {mode_ == Mode::Drag || mode_ == Mode::NestedDrag, moving(), velocity_, error_};
     }
     auto observe(InputContext &context, const InputPacket &packet) -> InputDecision;
     void cancel(InputContext &context, CancelReason reason) {

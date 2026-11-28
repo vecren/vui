@@ -459,10 +459,12 @@ auto ScrollInteraction::rebase_offset(Point value) -> Result<empty, UiError> {
     batch.viewport_offset(viewport_, value);
     auto result = ui().write_presentation(lease_, batch);
     if (result.is_ok()) {
+        if (wheel_)
+            wheel_->shift(difference(value, written_));
         written_ = value;
         if (mode_ == Mode::Programmatic)
             restart_animation(value, now());
-        else
+        else if (mode_ != Mode::Wheel)
             rebase_ = true;
     }
     return result;
@@ -487,6 +489,30 @@ auto ScrollInteraction::animate_offset(Point value, Serial duration_ns) -> Resul
     rebase_ = false;
     wake();
     return Ok(ScrollAnimation(rstd::move(status)));
+}
+
+auto ScrollInteraction::animate_wheel(Point delta, const ViewportMetrics &metrics) -> Result<Point, UiError> {
+    if (delta == Point{})
+        return Ok(Point{});
+    const auto from = bounded(metrics.offset, metrics.maximum);
+    const auto continuing = mode_ == Mode::Wheel && lease_.active();
+    const auto planned = continuing ? bounded(wheel_->target(), metrics.maximum) : from;
+    const auto target = bounded({planned.x + delta.x, planned.y + delta.y}, metrics.maximum);
+    if (!continuing) {
+        if (target == from)
+            return Ok(Point{});
+        stop();
+        error_ = None();
+        if (!acquire())
+            return Err(*error_);
+        wheel_ = Some(detail::WheelScrollMotion(style_.wheel_animation, from));
+        written_ = from;
+        mode_ = Mode::Wheel;
+        rebase_ = false;
+    }
+    wheel_->retarget(now(), target);
+    wake();
+    return Ok(difference(target, planned));
 }
 
 void ScrollInteraction::restart_animation(Point from, Serial time) {
@@ -542,7 +568,7 @@ auto ScrollInteraction::sample_animation(MotionContext &context, const ViewportM
         const auto gesture = gesture_;
         changed_.emit({value, metrics.maximum}).unwrap();
         if (gesture != gesture_) {
-            if (mode_ != Mode::Animate && mode_ != Mode::Programmatic)
+            if (!moving())
                 return Ok(MotionStatus::Idle);
             context.request_tick(time + rstd::cmp::min(Serial(8'333'333), ~Serial{} - time)).unwrap();
             return Ok(MotionStatus::Running);
@@ -556,6 +582,41 @@ auto ScrollInteraction::sample_animation(MotionContext &context, const ViewportM
     const auto remaining = animation.duration - elapsed;
     const auto step = remaining < Serial(8'333'333) ? remaining : Serial(8'333'333);
     context.request_tick(time + (step <= ~Serial{} - time ? step : ~Serial{} - time)).unwrap();
+    return Ok(MotionStatus::Running);
+}
+
+auto ScrollInteraction::sample_wheel(MotionContext &context, const ViewportMetrics &metrics)
+    -> Result<MotionStatus, MotionError> {
+    const auto time = context.now_ns();
+    const auto target = bounded(wheel_->target(), metrics.maximum);
+    if (target != wheel_->target())
+        wheel_->constrain_target(time, target);
+    const auto sampled = wheel_->sample(time);
+    const auto value = bounded(sampled.offset, metrics.maximum);
+    velocity_ = {value.x == sampled.offset.x ? sampled.velocity.x : 0,
+                 value.y == sampled.offset.y ? sampled.velocity.y : 0};
+    if (value != metrics.offset) {
+        PresentationBatch batch;
+        batch.viewport_offset(viewport_, value);
+        if (context.write(lease_, batch).is_err()) {
+            error_ = Some(UiError::PropertyOwned);
+            stop(true, false, false);
+            return Ok(MotionStatus::Idle);
+        }
+    }
+    written_ = value;
+    const auto gesture = gesture_;
+    if (value != metrics.offset)
+        changed_.emit({value, metrics.maximum}).unwrap();
+    if (gesture == gesture_ && sampled.finished) {
+        stop(true, false, false);
+        return Ok(MotionStatus::Idle);
+    }
+    if (!moving())
+        return Ok(MotionStatus::Idle);
+    const auto step = Serial(8'333'333);
+    const auto delay = gesture == gesture_ && sampled.remaining_ns ? rstd::cmp::min(step, *sampled.remaining_ns) : step;
+    context.request_tick(time + rstd::cmp::min(delay, ~Serial{} - time)).unwrap();
     return Ok(MotionStatus::Running);
 }
 
@@ -954,7 +1015,8 @@ auto ScrollInteraction::sample_scroll_deltas(MotionContext &context, const Viewp
 }
 
 void ScrollInteraction::press(EventContext &, const RoutedEvent &event) {
-    if (!style_.user_scroll_enabled || (!style_.motion.enabled && mode_ != Mode::Programmatic) ||
+    if (!style_.user_scroll_enabled ||
+        (!style_.motion.enabled && mode_ != Mode::Programmatic && mode_ != Mode::Wheel) ||
         (event.input.pointer_kind != PointerKind::Touch && event.input.button != PointerButton::Primary) ||
         pointer_.is_some())
         return;
@@ -1023,7 +1085,17 @@ auto ScrollInteraction::make(UiSession &session, UiId root, UiId viewport, Scrol
                                      if (owner.is_none())
                                          return;
                                      auto &value = *owner->get();
-                                     if (value.mode_ == Mode::Programmatic) {
+                                     if (value.mode_ == Mode::Wheel) {
+                                         if (value.written_ != metrics.offset) {
+                                             value.wheel_->shift(difference(metrics.offset, value.written_));
+                                             value.written_ = metrics.offset;
+                                         }
+                                         const auto target = bounded(value.wheel_->target(), metrics.maximum);
+                                         if (target != value.wheel_->target()) {
+                                             value.wheel_->constrain_target(value.now(), target);
+                                             value.wake();
+                                         }
+                                     } else if (value.mode_ == Mode::Programmatic) {
                                          if (value.written_ != metrics.offset) {
                                              value.restart_animation(metrics.offset, value.now());
                                              value.written_ = metrics.offset;
@@ -1073,13 +1145,15 @@ void ScrollInteraction::stop(bool clamp, bool release, bool request) {
         auto key = *pointer;
         session_.input().release_input(slice<PointerKey>::from_raw_parts(&key, usize(1)));
     }
+    const auto observed_animation = bool(animation_) || bool(wheel_);
     if (animation_) {
         if (*animation_->status == ScrollAnimationStatus::Running)
             *animation_->status.get() = ScrollAnimationStatus::Cancelled;
         animation_ = None();
-        if (ui().valid(viewport_))
-            ui().invalidate_viewport_observation(viewport_);
     }
+    wheel_ = None();
+    if (observed_animation && ui().valid(viewport_))
+        ui().invalidate_viewport_observation(viewport_);
     if (request && owned)
         wake();
 }
@@ -1090,6 +1164,8 @@ auto ScrollInteraction::observe(InputContext &context, const InputPacket &packet
          packet.input.button != PointerButton::Primary) ||
         (pointer_.is_some() && *pointer_ != PointerKey{packet.input.device, packet.input.pointer}))
         return InputDecision::reject();
+    if (mode_ == Mode::Drag && packet.input.type == EventType::PointerMove)
+        return {};
     auto local = local_event(context.snapshot(), packet.input);
     if (local.is_none())
         return InputDecision::reject();
@@ -1110,15 +1186,18 @@ auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) 
         auto local = local_event(*snapshot, event.input);
         if (local.is_none())
             return true;
-        if (mode_ == Mode::Programmatic)
+        if (mode_ == Mode::Programmatic || mode_ == Mode::Wheel)
             stop(false, false);
         if (!acquire())
             return true;
         pointer_ = Some(PointerKey{event.input.device, event.input.pointer});
         nested_scroll_ = has_nested_connection() || ancestor(masked({1, 1}), this, false).is_some();
         mode_ = Mode::Drag;
-        anchor_ = local->position;
-        last_local_ = uses_scroll_deltas() ? map_delta(*inverse_, event.input.position) : local->position;
+        const auto excess = event.input.pointer_kind == PointerKind::Touch
+                                ? pan_.over_slop(*pointer_, local->position)
+                                : Point{};
+        anchor_ = difference(local->position, excess);
+        last_local_ = uses_scroll_deltas() ? difference(map_delta(*inverse_, event.input.position), excess) : anchor_;
         origin_ = metrics->offset;
         rebase_ = false;
         tracked_offset_ = metrics->offset;
@@ -1198,7 +1277,7 @@ auto ScrollInteraction::sample(MotionContext &context, FrameTiming) -> Result<Mo
         stop(true, false, false);
         return Ok(MotionStatus::Idle);
     }
-    if (mode_ != Mode::Animate && mode_ != Mode::Programmatic)
+    if (!moving())
         return Ok(MotionStatus::Idle);
     if (!lease_.active()) {
         error_ = Some(UiError::PropertyOwned);
@@ -1212,6 +1291,8 @@ auto ScrollInteraction::sample(MotionContext &context, FrameTiming) -> Result<Mo
     }
     if (mode_ == Mode::Programmatic)
         return sample_animation(context, *metrics);
+    if (mode_ == Mode::Wheel)
+        return sample_wheel(context, *metrics);
     if (uses_scroll_deltas())
         return sample_scroll_deltas(context, *metrics);
     if (rebase_) {
@@ -1307,7 +1388,11 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
             (event.input.key == Key::PageUp || event.input.key == Key::PageDown)));
     if ((semantic || key_scroll) && context.default_prevented())
         return;
-    if (semantic || event.input.type == EventType::Wheel || key_scroll)
+    const auto wheel = event.input.type == EventType::Wheel;
+    const auto animated_wheel = wheel && (event.input.scroll_unit == ScrollUnit::Lines || event.input.scroll_discrete) &&
+                                style_.wheel_animation != ScrollWheelAnimation::Immediate && interaction_ &&
+                                !resolve_delta_;
+    if (semantic || key_scroll || (wheel && !animated_wheel))
         stop();
     auto visual = context.visual(viewport_);
     if (!visual || visual->viewport.is_none())
@@ -1315,6 +1400,7 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
     auto actual = context.document().viewport_metrics(viewport_);
     auto metrics = actual.is_ok() ? *actual : *visual->viewport;
     auto next = metrics.offset;
+    const auto line_step = style_.line_step > 0 ? style_.line_step : Scalar(40);
     if (focus_on_pointer_ && event.input.type == EventType::PointerDown && event.input.button == PointerButton::Primary) {
         if (context.focus().is_ok())
             context.prevent_default();
@@ -1325,15 +1411,30 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
         bool vertical = style_.wheel_mode == ScrollWheelMode::SingleAxis && style_.axes.vertical &&
                         !style_.axes.horizontal && __builtin_fabs(remaining.x) > __builtin_fabs(remaining.y);
         auto amount = horizontal ? Point{remaining.y, 0} : vertical ? Point{0, remaining.x} : remaining;
-        auto step = event.input.scroll_unit == ScrollUnit::Lines ? style_.line_step : Scalar(1);
+        Point step{1, 1};
+        if (event.input.scroll_unit == ScrollUnit::Lines) {
+            step = {line_step, line_step};
+            if (style_.line_step == ScrollStyle::automatic_line_step)
+                if (auto line = context.document().default_text_line_size())
+                    step = {3 * rstd::cmp::max(Scalar(5), line->width), 3 * rstd::cmp::max(Scalar(5), line->height)};
+        }
         auto direction = style_.wheel_direction;
         auto to_input = [direction, amount, step, horizontal, vertical](Point delta) {
-            Point used{consumed(delta.x * direction.x, step, amount.x),
-                       consumed(delta.y * direction.y, step, amount.y)};
+            Point used{consumed(delta.x * direction.x, step.x, amount.x),
+                       consumed(delta.y * direction.y, step.y, amount.y)};
             return horizontal ? Point{0, used.x} : vertical ? Point{used.y, 0} : used;
         };
-        const Point delta{style_.axes.horizontal ? amount.x * direction.x * step : 0,
-                          style_.axes.vertical ? amount.y * direction.y * step : 0};
+        const Point delta{style_.axes.horizontal ? amount.x * direction.x * step.x : 0,
+                          style_.axes.vertical ? amount.y * direction.y * step.y : 0};
+        if (animated_wheel) {
+            auto moved = interaction_->get()->animate_wheel(delta, metrics);
+            if (moved.is_ok() && *moved != Point{}) {
+                context.consume_scroll(to_input(*moved));
+                if (context.scroll_remaining() == Point{})
+                    context.prevent_default();
+            }
+            return;
+        }
         if (resolve_delta_) {
             auto result = (**resolve_delta_)(delta, metrics, context.can_defer_scroll(), {});
             if (result.is_err())
@@ -1367,8 +1468,8 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
                 }
             }
         }
-        next = {shift(next.x, amount.x * direction.x, step, metrics.maximum.x),
-                shift(next.y, amount.y * direction.y, step, metrics.maximum.y)};
+        next = {shift(next.x, amount.x * direction.x, step.x, metrics.maximum.x),
+                shift(next.y, amount.y * direction.y, step.y, metrics.maximum.y)};
         if (next == metrics.offset)
             return;
         if (context.document().set_viewport_offset(viewport_, next).is_err())
@@ -1392,16 +1493,16 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
         } else
             switch (event.input.key) {
             case Key::Left:
-                next.x = shift(next.x, -1, style_.line_step, metrics.maximum.x);
+                next.x = shift(next.x, -1, line_step, metrics.maximum.x);
                 break;
             case Key::Right:
-                next.x = shift(next.x, 1, style_.line_step, metrics.maximum.x);
+                next.x = shift(next.x, 1, line_step, metrics.maximum.x);
                 break;
             case Key::Up:
-                next.y = shift(next.y, -1, style_.line_step, metrics.maximum.y);
+                next.y = shift(next.y, -1, line_step, metrics.maximum.y);
                 break;
             case Key::Down:
-                next.y = shift(next.y, 1, style_.line_step, metrics.maximum.y);
+                next.y = shift(next.y, 1, line_step, metrics.maximum.y);
                 break;
             case Key::PageUp:
                 page(-1);

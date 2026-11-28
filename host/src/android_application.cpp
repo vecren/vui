@@ -313,8 +313,8 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativePointer(JNIEnv *env, jclass, jl
                                         samples.as_slice(), values.as_slice());
 }
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeWheel(JNIEnv *, jclass, jlong handle, jint device, jfloat x, jfloat y,
-                                                       jfloat dx, jfloat dy, jlong time, jint modifiers) {
-    AndroidBridge::host(handle).wheel(device, {x, y}, {dx, dy}, time, modifiers);
+                                                       jfloat dx_pixels, jfloat dy_pixels, jlong time, jint modifiers) {
+    AndroidBridge::host(handle).wheel(device, {x, y}, {dx_pixels, dy_pixels}, time, modifiers);
 }
 JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativeKey(JNIEnv *, jclass, jlong handle, jint code, jboolean down,
                                                          jboolean repeat, jint modifiers, jint device, jlong time) {

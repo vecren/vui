@@ -18,6 +18,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.accessibility.AccessibilityNodeProvider;
@@ -294,8 +295,16 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         if (handle == 0) return false;
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_SCROLL) {
+            float horizontal = 64 * getResources().getDisplayMetrics().density;
+            float vertical = horizontal;
+            if (Build.VERSION.SDK_INT > 26) {
+                ViewConfiguration configuration = ViewConfiguration.get(getContext());
+                horizontal = configuration.getScaledHorizontalScrollFactor();
+                vertical = configuration.getScaledVerticalScrollFactor();
+            }
             nativeWheel(handle, event.getDeviceId(), event.getX(), event.getY(),
-                event.getAxisValue(MotionEvent.AXIS_HSCROLL), event.getAxisValue(MotionEvent.AXIS_VSCROLL),
+                event.getAxisValue(MotionEvent.AXIS_HSCROLL) * horizontal,
+                event.getAxisValue(MotionEvent.AXIS_VSCROLL) * vertical,
                 event.getEventTime() * 1_000_000, event.getMetaState());
         } else if (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE ||
                    action == MotionEvent.ACTION_HOVER_EXIT || action == MotionEvent.ACTION_BUTTON_PRESS ||
@@ -496,7 +505,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private static native void nativePointer(long handle, int action, int pointer, int tool, int device,
         int buttons, int modifiers, long time, float x, float y, float pressure,
         long[] historyTimes, float[] history);
-    private static native void nativeWheel(long handle, int device, float x, float y, float dx, float dy,
+    private static native void nativeWheel(long handle, int device, float x, float y, float dxPixels, float dyPixels,
         long time, int modifiers);
     private static native boolean nativeKey(long handle, int code, boolean down, boolean repeat,
         int modifiers, int device, long time);
