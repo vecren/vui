@@ -205,7 +205,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                     auto exported = value.clone();
                     if (!enabled)
                         exported.actions = 0;
-                    else if (!input_.eligible(*snapshot, id, false))
+                    else if (!input_.focus_eligible(*snapshot, id))
                         exported.actions &= ~semantics_action_mask(SemanticsAction::Focus);
                     SemanticsId identity{id, visual->mount_generation};
                     merge = value.merge_descendants ? Some(Merge{nodes.len(), value.label.is_empty()}) : None<Merge>();

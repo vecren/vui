@@ -226,7 +226,7 @@ auto configure_placement(rstd::rc::Rc<PopupSlot> &receiver, const Option<PopupPl
     return sync_popup(*slot);
 }
 
-auto options_for(const PopupOptions &options, UiId root, CommittedContext &context)
+auto options_for(const PopupOptions &options, CommittedContext &context)
     -> ComposeResult<vui::PopupOptions> {
     vui::PopupOptions result;
     result.modal = options.modal;
@@ -240,8 +240,7 @@ auto options_for(const PopupOptions &options, UiId root, CommittedContext &conte
         if (target.is_err())
             return Err(target.unwrap_err());
         result.initial_focus = Some(target.unwrap());
-    } else if (options.modal)
-        result.initial_focus = Some(root);
+    }
     return Ok(result);
 }
 }
@@ -278,7 +277,7 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
         auto owner = signal.upgrade();
         if (owner.is_some())
             slot.get()->revision = owner->get()->committed_revision;
-        auto configured = options_for(options, candidate->root, committed);
+        auto configured = options_for(options, committed);
         if (configured.is_err())
             return Err(configured.unwrap_err());
         auto values = configured.unwrap();

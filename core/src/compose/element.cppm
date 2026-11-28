@@ -44,7 +44,17 @@ struct AdapterFunction {
         : type(rstd::any::TypeId::of<T>()), value(Box<rstd::dyn<ElementAdapter>>::make(rstd::move(config))) {}
 };
 enum class ElementKind { Native, Fragment, Component, Custom, Provider, Movable };
-enum class ModifierKind { Style, Gap, Padding, Format, Color, Reference, Behavior };
+struct ElementFocusRoute {
+    Box<FocusRoute> callback;
+};
+struct ElementFocus {
+    Option<FocusProperties> properties;
+    Option<Focusability> target;
+    Option<FocusDestination> restorer;
+    rstd::rc::Rc<ElementFocusRoute> route, restore_route;
+    bool group{};
+};
+enum class ModifierKind { Style, Gap, Padding, Format, Color, Reference, Behavior, Focus };
 struct ElementModifier {
     ModifierKind kind;
     NodeStyle style;
@@ -53,13 +63,14 @@ struct ElementModifier {
     Color color;
     Option<NodeRef> reference;
     Option<BehaviorDeclaration> behavior;
+    rstd::rc::Rc<ElementFocus> focus;
     explicit ElementModifier(ModifierKind value) : kind(value) {}
     ElementModifier(const ElementModifier &other)
         : kind(other.kind), style(other.style), scalar(other.scalar),
           text(other.text.is_some() ? Some(UiTextValue(*other.text)) : None<UiTextValue>()), color(other.color),
           reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
           behavior(other.behavior.is_some() ? Some(BehaviorDeclaration(*other.behavior))
-                                            : None<BehaviorDeclaration>()) {}
+                                            : None<BehaviorDeclaration>()), focus(other.focus) {}
     ElementModifier(ElementModifier &&) = default;
     auto operator=(ElementModifier other) -> ElementModifier & {
         kind = other.kind;
@@ -69,6 +80,7 @@ struct ElementModifier {
         color = other.color;
         reference = rstd::move(other.reference);
         behavior = rstd::move(other.behavior);
+        focus = rstd::move(other.focus);
         return *this;
     }
 };
@@ -106,6 +118,7 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto reference(NodeRef) && -> Element;
     auto behavior(BehaviorDeclaration) const & -> Element;
     auto behavior(BehaviorDeclaration) && -> Element;
+    auto with_focus(ElementFocus) && -> Element;
     template <class T> auto behavior(Key key, T value) const & -> Element {
         return behavior(BehaviorDeclaration(rstd::move(key), rstd::move(value)));
     }
@@ -130,6 +143,7 @@ struct ElementData {
     rstd::rc::Rc<MovableIdentity> movable;
     rstd::rc::Rc<ComponentParameters> parameters;
     rstd::rc::Rc<AdapterFunction> adapter;
+    rstd::rc::Rc<ElementFocus> focus;
     Option<NodeRef> reference;
     Option<LayoutConstraints> premeasure;
     Option<SavedItemSource> saved_item;

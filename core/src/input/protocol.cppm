@@ -117,7 +117,7 @@ enum class CancelReason {
 enum class NativeCaptureResult { Succeeded, Failed, Unsupported };
 enum class NativeTextInputResult { Succeeded, Failed, Unsupported };
 enum class ClipboardError { Unavailable, Failed, Unsupported, InvalidText, Limit };
-enum class InputError { InvalidId, InvalidEvent, InvalidSequence, Unavailable, Reentrant, Limit };
+enum class InputError { InvalidId, InvalidEvent, InvalidSequence, Unavailable, Reentrant, Limit, FocusCaptured, FocusCancelled };
 struct TextInputSelection {
     Index start{};
     Option<Index> end;

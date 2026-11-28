@@ -1,4 +1,5 @@
 export module vui:input.router;
+import :input.focus;
 import :input.hit_test;
 import :input.protocol;
 import :interaction.arena;
@@ -16,7 +17,6 @@ struct InputAvailability {
     Serial mount_generation{};
     auto operator==(const InputAvailability &) const -> bool = default;
 };
-enum class FocusDirection { Next, Previous, Left, Right, Up, Down };
 class EventRouter;
 class EventContext;
 struct Behavior {
@@ -133,6 +133,8 @@ class EventRouter {
         Option<UiId> target;
         InputEvent input;
         DeviceId device{};
+        FocusDirection direction{FocusDirection::Enter};
+        bool force_focus{}, report_focus_refusal{};
     };
     UiDocument &document_;
     Serial owner_{new_session()}, next_handler_{1};
@@ -146,6 +148,7 @@ class EventRouter {
     };
     Vec<AvailabilityObserver<bool>> pointer_observers_;
     Vec<AvailabilityObserver<InputAvailability>> input_observers_;
+    Vec<AvailabilityObserver<FocusState>> focus_observers_;
     bool availability_dirty_{};
     struct NodeRoutes {
         Vec<usize> behaviors, handlers;
@@ -177,6 +180,8 @@ class EventRouter {
     Option<UiDocument::RouteScope> scope_;
     Option<UiId> focus_;
     Serial focus_revision_{};
+    InputMode input_mode_{InputMode::Keyboard};
+    bool focus_captured_{}, focus_dirty_{};
     bool sharing_{};
     Vec<UiId> shared_targets_;
     Vec<UiId> route_nodes_, owner_targets_;
@@ -205,6 +210,18 @@ class EventRouter {
     Option<InputError> failure_;
     InputWork work_;
     Option<Box<rstd::dyn<rstd::FnMut<void(EventRouter &, const InputEvent &)>>>> navigation_;
+    struct FocusHistory {
+        UiId child;
+        Serial group_mount, child_mount, key;
+    };
+    struct FocusPolicy {
+        UiId node;
+        FocusProperties properties;
+        Option<Box<FocusRoute>> route;
+        Option<FocusHistory> history;
+    };
+    Vec<FocusPolicy> focus_policies_;
+    bool resolving_focus_{};
     struct FocusSearchProvider {
         UiId root;
         BindingGuard guard;
@@ -265,6 +282,19 @@ class EventRouter {
     auto dispatch_for_session(InputEvent input) -> Result<empty, InputError>;
     auto resume_wheel() -> Result<empty, InputError>;
     auto allows_semantics(const InputSnapshot &snapshot, UiId target) const -> bool;
+    auto focus_policy_index(UiId id) const -> usize;
+    auto focus_policy(UiId id) const -> const FocusPolicy *;
+    auto focus_area(UiId id) const -> Option<Rect>;
+    auto focus_eligible(const InputSnapshot &snapshot, UiId id) const -> bool;
+    auto focus_request_eligible(const InputSnapshot &snapshot, UiId id) const -> bool;
+    auto focus_branch(UiId id) const -> bool;
+    auto focus_override(const FocusPolicy &, FocusRouteRequest) -> FocusDestination;
+    auto focus_order(FocusDirection direction) -> FocusDestination;
+    auto saved_focus_child(const FocusPolicy &group) const -> Option<UiId>;
+    auto resolve_focus_request(Option<UiId> target, FocusDirection direction) -> FocusDestination;
+    void remember_focus_exit(Option<UiId> from, Option<UiId> to);
+    auto focus_group_descendant(UiId root, FocusDirection direction) -> Option<UiId>;
+    auto navigate_focus(Option<UiId> target, FocusDirection direction) -> Result<empty, InputError>;
     auto focus_accepted(UiId id) -> bool;
     auto focus_neighbor(FocusDirection direction, bool wrap) -> Option<UiId>;
     auto spatial_focus_neighbor(FocusDirection direction) -> Option<UiId>;
@@ -280,6 +310,10 @@ class EventRouter {
     void release(Pointer &pointer, bool shared = true);
     void cancel(Pointer &pointer, CancelReason reason = CancelReason::Explicit);
     void change_focus(Option<UiId> target, CancelReason text_reason = CancelReason::FocusLost);
+    auto apply_focus_request(Option<UiId> target, FocusDirection direction, bool force = false, Option<UiId> scope = {})
+        -> Result<empty, InputError>;
+    auto change_focus_capture(UiId target, bool captured) -> Result<empty, InputError>;
+    void update_input_mode(InputMode mode);
     void cancel_subtree_inputs(UiId root, bool current = false);
     auto current_text_state() const -> Option<TextInputState>;
     void notify_text_input(bool force);
@@ -652,6 +686,9 @@ class EventRouter {
         return Ok(rstd::move(binding));
     }
     auto focus_candidates() const -> Vec<UiId>;
+    auto set_focus_properties(UiId id, FocusProperties properties, Option<Box<FocusRoute>> route = {})
+        -> Result<empty, InputError>;
+    auto clear_focus_properties(UiId id) -> Result<empty, InputError>;
     auto move_focus(bool backwards) -> Result<empty, InputError>;
     auto move_focus(FocusDirection direction) -> Result<empty, InputError>;
     template <class Extend, class Release, class Accepts>
@@ -688,6 +725,25 @@ class EventRouter {
     auto work() const -> InputWork { return work_; }
     auto contacts() const -> slice<PointerContact> { return contacts_.as_slice(); }
     auto focused() const -> Option<UiId> { return focus_; }
+    auto focus_state(UiId target) const -> FocusState;
+    auto input_mode() const -> InputMode { return input_mode_; }
+    auto capture_focus(UiId target) -> Result<empty, InputError> { return change_focus_capture(target, true); }
+    auto free_focus(UiId target) -> Result<empty, InputError> { return change_focus_capture(target, false); }
+    template <class F> auto on_focus_changed(UiId target, F callback) -> Result<Binding, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || document_.routing())
+            return Err(InputError::Reentrant);
+        if (!document_.valid(target))
+            return Err(InputError::InvalidId);
+        focus_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
+        if (focus_observers_.len() >= usize(65536))
+            return Err(InputError::Limit);
+        auto binding = document_.bindings().make();
+        focus_observers_.push({target, binding.guard(), focus_state(target),
+            Box<rstd::dyn<rstd::FnMut<void(const FocusState &)>>>::make(rstd::move(callback))});
+        return Ok(rstd::move(binding));
+    }
     auto cancel_subtree(UiId root) -> Result<empty, InputError>;
     auto cancel_detached() -> Result<empty, InputError>;
     auto focus_revision() const -> Serial { return focus_revision_; }
@@ -715,8 +771,15 @@ class EventRouter {
     auto scope_diagnostics() const -> ScopeDiagnostics { return scopes_.diagnostics(); }
     auto focus_request_result(FocusRequestId id) const -> Option<FocusRequestEvent> { return scopes_.focus_result(id); }
     auto pending_sync() const -> bool { return scopes_.pending() || !commands_.is_empty(); }
-    auto request_focus(Option<UiId> target) -> Result<empty, InputError> {
-        return command({CommandType::Focus, 0, target});
+    auto request_focus(Option<UiId> target, FocusDirection direction = FocusDirection::Enter) -> Result<empty, InputError> {
+        if (!target && direction == FocusDirection::Enter)
+            direction = FocusDirection::Exit;
+        return command({.type = CommandType::Focus, .target = target, .direction = direction,
+                        .report_focus_refusal = true});
+    }
+    auto clear_focus(bool force = false) -> Result<empty, InputError> {
+        return command({.type = CommandType::Focus, .direction = FocusDirection::Exit, .force_focus = force,
+                        .report_focus_refusal = true});
     }
     auto synchronize(InputSnapshot update) -> Result<empty, InputError>;
     auto can_coalesce(const InputEvent &a, const InputEvent &b) -> bool;

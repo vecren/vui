@@ -89,6 +89,7 @@ class ScrollInteraction {
     UiSession &session_;
     UiId root_, viewport_;
     ScrollStyle &style_;
+    bool focus_on_pointer_;
     Signal<void(UserScroll)> &changed_;
     Option<Box<ScrollDeltaResolver>> &resolve_delta_;
     Option<Box<ScrollSnapLayout>> &snap_layout_;
@@ -214,10 +215,10 @@ class ScrollInteraction {
     void pending_up(EventContext &, const RoutedEvent &event);
 
   public:
-    ScrollInteraction(UiSession &session, UiId root, UiId viewport, ScrollStyle &style,
+    ScrollInteraction(UiSession &session, UiId root, UiId viewport, ScrollStyle &style, bool focus_on_pointer,
                       Signal<void(UserScroll)> &changed, Option<Box<ScrollDeltaResolver>> &resolve_delta,
                       Option<Box<ScrollSnapLayout>> &snap_layout)
-        : session_(session), root_(root), viewport_(viewport), style_(style), changed_(changed),
+        : session_(session), root_(root), viewport_(viewport), style_(style), focus_on_pointer_(focus_on_pointer), changed_(changed),
           resolve_delta_(resolve_delta), snap_layout_(snap_layout) {
         configure();
     }
@@ -228,7 +229,7 @@ class ScrollInteraction {
                                                                                 : PanAxis::Vertical});
         inverse_ = None();
     }
-    static auto make(UiSession &session, UiId root, UiId viewport, ScrollStyle &style,
+    static auto make(UiSession &session, UiId root, UiId viewport, ScrollStyle &style, bool focus_on_pointer,
                      Signal<void(UserScroll)> &changed, Option<Box<ScrollDeltaResolver>> &resolve_delta,
                      Option<Box<ScrollSnapLayout>> &snap_layout)
         -> Result<rstd::rc::Rc<ScrollInteraction>, ControlError>;
@@ -259,6 +260,7 @@ class ScrollState {
     friend class ScrollInteraction;
     UiId viewport_;
     ScrollStyle style_;
+    bool focus_on_pointer_;
     Signal<void(UserScroll)> user_scrolled_;
     Option<Box<ScrollDeltaResolver>> resolve_delta_;
     Option<Box<ScrollSnapLayout>> snap_layout_;
@@ -267,7 +269,8 @@ class ScrollState {
     static auto consumed(Scalar change, Scalar step, Scalar amount) -> Scalar;
 
   public:
-    ScrollState(UiId viewport, ScrollStyle style) : viewport_(viewport), style_(style) {}
+    ScrollState(UiId viewport, ScrollStyle style, bool focus_on_pointer = true)
+        : viewport_(viewport), style_(style), focus_on_pointer_(focus_on_pointer) {}
     auto style() const -> ScrollStyle { return style_; }
     void configure_prepared(ScrollStyle style) { style_ = style; }
     auto finish_configuration() -> Result<empty, UiError>;

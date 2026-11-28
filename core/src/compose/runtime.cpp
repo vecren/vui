@@ -621,7 +621,7 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
         if (signal->closed)
             return;
         auto slot = behavior.slot.clone();
-        BehaviorContext attached(context.session(), *draft.instance->id, slot->role);
+        BehaviorContext attached(context.session(), *draft.instance->id, slot->role, signal.downgrade());
         auto report = [&](ComposeError error) {
             error.stage = ComposeStage::Effect;
             error.node = draft.instance->id;

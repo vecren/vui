@@ -1,5 +1,6 @@
 module vui;
 import :input.router;
+import :interaction.navigation;
 using namespace rstd::prelude;
 
 namespace vui {
@@ -12,19 +13,19 @@ auto valid_scroll_amount(Point amount, Point remaining) -> bool {
 }
 
 auto spatial(FocusDirection direction) -> bool {
-    return direction != FocusDirection::Next && direction != FocusDirection::Previous;
+    return direction >= FocusDirection::Left && direction <= FocusDirection::Down;
 }
 
 struct FocusBounds {
     Scalar near, far, cross_start, cross_end;
 };
 
-auto focus_bounds(const InputSnapshot &snapshot, UiId id, FocusDirection direction) -> Option<FocusBounds> {
+auto focus_bounds(const InputSnapshot &snapshot, UiId id, FocusDirection direction, Option<Rect> area) -> Option<FocusBounds> {
     const auto *visual = snapshot.get(id);
     auto transform = snapshot.local_to_surface(id);
     if (!visual || transform.is_err())
         return None();
-    const auto rect = visual->layout_bounds;
+    const auto rect = area ? *area : visual->layout_bounds;
     const Point corners[] = {transform->map({rect.x, rect.y}), transform->map({rect.x + rect.width, rect.y}),
                              transform->map({rect.x, rect.y + rect.height}),
                              transform->map({rect.x + rect.width, rect.y + rect.height})};
@@ -420,11 +421,67 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason) {
     clipboard_pending_.clear();
     cancel_text_input(text_reason);
     auto old = focus_;
+    remember_focus_exit(old, target);
     focus_ = target;
+    focus_captured_ = false;
+    focus_dirty_ = true;
     if (old.is_some())
         route(*update_, *old, {EventType::FocusLost}, true);
     if (target.is_some())
         route(*update_, *target, {EventType::FocusGained}, true);
+}
+
+auto EventRouter::focus_state(UiId target) const -> FocusState {
+    if (!update_ || !focus_)
+        return {};
+    const bool active = *focus_ == target;
+    return {active, active || input_descendant(*update_, target, *focus_), active && focus_captured_};
+}
+
+auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<empty, InputError> {
+    if (closed_ || !controls_ || !window_focused_ || !update_)
+        return Err(InputError::Unavailable);
+    if (resolving_focus_ || (!busy_ && !document_.can_route()))
+        return Err(InputError::Reentrant);
+    if (!focus_ || *focus_ != target || !focus_eligible(*update_, target))
+        return Err(InputError::InvalidSequence);
+    if (focus_captured_ == captured)
+        return Ok(empty{});
+    const bool standalone = !busy_;
+    if (standalone)
+        begin();
+    focus_captured_ = captured;
+    focus_dirty_ = true;
+    if (standalone)
+        return end();
+    return Ok(empty{});
+}
+
+auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direction, bool force, Option<UiId> scope)
+    -> Result<empty, InputError> {
+    if (focus_ == target)
+        return Ok(empty{});
+    if (focus_captured_ && !force)
+        return Err(InputError::FocusCaptured);
+    if (!force) {
+        const auto destination = resolve_focus_request(target, direction);
+        if (destination.kind == FocusDestination::Kind::Cancel)
+            return Err(InputError::FocusCancelled);
+        if (destination.kind == FocusDestination::Kind::Target)
+            target = Some(UiId(destination.target));
+    }
+    if (target && (!focus_eligible(*update_, *target) || (scope && !input_descendant(*update_, *scope, *target))))
+        return Err(InputError::InvalidId);
+    change_focus(target);
+    return Ok(empty{});
+}
+
+void EventRouter::update_input_mode(InputMode mode) {
+    if (input_mode_ != mode) {
+        input_mode_ = mode;
+        if (focus_ && !focus_eligible(*update_, *focus_))
+            change_focus(None());
+    }
 }
 
 void EventRouter::cancel_subtree_inputs(UiId root, bool current) {
@@ -598,7 +655,9 @@ void EventRouter::drain() {
         if (command.type == CommandType::CancelSubtree) {
             cancel_subtree_inputs(*command.target);
         } else if (command.type == CommandType::Focus) {
-            change_focus(command.target);
+            auto result = apply_focus_request(command.target, command.direction, command.force_focus);
+            if (command.report_focus_refusal && result.is_err() && !failure_)
+                failure_ = Some(result.unwrap_err());
         } else if (command.type == CommandType::RestartText) {
             if (command.target == text_client_) {
                 text_request_->session = new_session();
@@ -649,6 +708,15 @@ auto EventRouter::end() -> Result<empty, InputError> {
         dispatch_availability(input_observers_, [this](UiId id) { return input_availability(id); });
     }
     drain();
+    for (unsigned pass{}; focus_dirty_ && pass < 256; ++pass) {
+        focus_dirty_ = false;
+        dispatch_availability(focus_observers_, [this](UiId id) { return focus_state(id); });
+        drain();
+    }
+    if (focus_dirty_) {
+        focus_dirty_ = false;
+        failure_ = Some(InputError::Limit);
+    }
     refresh_text_input();
     scope_ = None();
     busy_ = false;
@@ -665,6 +733,7 @@ auto EventRouter::end() -> Result<empty, InputError> {
             return document_.valid(behavior->target) && (behavior->binding.is_none() || behavior->binding->alive());
         });
         surroundings_.retain([&](const auto &entry) { return document_.valid(entry.client); });
+        focus_policies_.retain([&](const auto &policy) { return document_.valid(policy.node); });
         prune_requested_ = false;
         routes_dirty_ = true;
     }
@@ -672,7 +741,7 @@ auto EventRouter::end() -> Result<empty, InputError> {
 }
 
 auto EventRouter::command(Command value) -> Result<empty, InputError> {
-    if (!busy_ && !document_.can_route() && value.type != CommandType::CancelSubtree)
+    if (resolving_focus_ || (!busy_ && !document_.can_route() && value.type != CommandType::CancelSubtree))
         return Err(InputError::Reentrant);
     if (closed_)
         return Err(InputError::Unavailable);
@@ -680,7 +749,12 @@ auto EventRouter::command(Command value) -> Result<empty, InputError> {
         return Err(InputError::Unavailable);
     if (value.type == CommandType::CancelSubtree && (!value.target || !update_->get(*value.target)))
         return Err(InputError::InvalidId);
-    if (value.type != CommandType::CancelSubtree && value.target.is_some() &&
+    if (value.type == CommandType::Focus) {
+        if (focus_captured_ && focus_ != value.target && !value.force_focus)
+            return Err(InputError::FocusCaptured);
+        if (value.target && !focus_request_eligible(*update_, *value.target))
+            return Err(InputError::InvalidId);
+    } else if (value.type != CommandType::CancelSubtree && value.target.is_some() &&
         !eligible(*update_, *value.target, value.type == CommandType::Capture || value.type == CommandType::Release,
                   true))
         return Err(InputError::InvalidId);
@@ -693,6 +767,7 @@ auto EventRouter::command(Command value) -> Result<empty, InputError> {
         failure_ = Some(InputError::Limit);
         return Err(InputError::Limit);
     }
+    value.report_focus_refusal &= !busy_;
     commands_.push(rstd::move(value));
     if (!busy_ && document_.can_route()) {
         begin();
@@ -716,7 +791,8 @@ auto EventRouter::lost_receiver(UiId target) -> bool {
 
 auto EventRouter::same_mount(const InputSnapshot &next, UiId id, bool pointer) const -> bool {
     auto before = update_->get(id), after = next.get(id);
-    return before && after && before->mount_generation == after->mount_generation && eligible(next, id, pointer);
+    return before && after && before->mount_generation == after->mount_generation &&
+           (pointer ? eligible(next, id, true) : focus_eligible(next, id));
 }
 
 auto EventRouter::retire_behavior(BehaviorEdit &edit, UiId target, NodeStateKey role) -> Result<empty, InputError> {
@@ -1014,7 +1090,7 @@ auto EventRouter::focus_candidates() const -> Vec<UiId> {
     Vec<UiId> candidates;
     if (update_.is_some())
         for (const auto &visual : update_->visuals())
-            if (eligible(*update_, visual.id, false))
+            if (focus_eligible(*update_, visual.id))
                 candidates.push(UiId(visual.id));
     return candidates;
 }
@@ -1030,11 +1106,11 @@ auto EventRouter::focus_accepted(UiId id) -> bool {
 }
 
 auto EventRouter::spatial_focus_neighbor(FocusDirection direction) -> Option<UiId> {
-    const auto root = scopes_.focus_root();
-    auto id = focus_ ? focus_ : root ? root : update_->root();
-    if (!id)
+    const auto root = scopes_.focus_root() ? scopes_.focus_root() : update_->root();
+    if (!root)
         return None();
-    auto source = focus_bounds(*update_, *id, direction);
+    const auto origin = focus_ ? *focus_ : *root;
+    auto source = focus_bounds(*update_, origin, direction, focus_area(origin));
     if (!source)
         return None();
     const bool horizontal = direction == FocusDirection::Left || direction == FocusDirection::Right;
@@ -1044,22 +1120,95 @@ auto EventRouter::spatial_focus_neighbor(FocusDirection direction) -> Option<UiI
         const auto cross = backwards ? source->cross_end : source->cross_start;
         source->cross_start = source->cross_end = cross;
     }
-    Option<UiId> best;
-    FocusBounds bounds{};
+    auto in_region = [&](auto &self, UiId region, Option<UiId> skip, unsigned depth) -> Option<UiId> {
+        Option<UiId> best;
+        FocusBounds bounds{};
+        if (depth >= 256)
+            return best;
+        const auto collect = [&](auto &walk, UiId id, unsigned level) -> void {
+            const auto *node = update_->get(id);
+            if (!node || skip == Some(UiId(id)) || level >= 256 || !node->enabled || !node->properties.visible)
+                return;
+            if (id != region && focus_branch(id)) {
+                const auto next = focus_bounds(*update_, id, direction, focus_area(id));
+                if (!next || !directional_candidate(*source, *next))
+                    return;
+                if (best && !beam_wins(*source, *next, bounds, horizontal) &&
+                    (beam_wins(*source, bounds, *next, horizontal) ||
+                     directional_score(*source, *next) >= directional_score(*source, bounds)))
+                    return;
+                const auto candidate = focus_eligible(*update_, id) && focus_accepted(id) ? Some(UiId(id))
+                                                                                       : self(self, id, {}, level);
+                if (candidate) {
+                    best = candidate;
+                    bounds = *next;
+                }
+                return;
+            }
+            for (const auto child : node->children)
+                walk(walk, child, level + 1);
+        };
+        collect(collect, region, depth);
+        return best;
+    };
+    if (focus_) {
+        auto skip = focus_;
+        const auto *active = update_->get(*focus_);
+        auto parent = active ? active->parent : None<UiId>();
+        while (parent) {
+            if (*parent == *root || focus_branch(*parent)) {
+                if (auto next = in_region(in_region, *parent, skip, 0))
+                    return next;
+                skip = parent;
+                if (*parent == *root)
+                    return None();
+            }
+            const auto *node = update_->get(*parent);
+            parent = node ? node->parent : None<UiId>();
+        }
+        return None();
+    }
+    return in_region(in_region, *root, {}, 0);
+}
+
+auto EventRouter::focus_group_descendant(UiId root, FocusDirection direction) -> Option<UiId> {
+    Option<UiId> first, last;
     for (const auto &visual : update_->visuals()) {
-        if (focus_ == Some(UiId(visual.id)) || !eligible(*update_, visual.id, false) || !focus_accepted(visual.id))
+        if (visual.id == root || !input_descendant(*update_, root, visual.id) || !focus_eligible(*update_, visual.id) ||
+            !focus_accepted(visual.id))
             continue;
-        const auto next = focus_bounds(*update_, visual.id, direction);
-        if (!next || !directional_candidate(*source, *next))
+        if (!first)
+            first = Some(UiId(visual.id));
+        last = Some(UiId(visual.id));
+    }
+    if (!first || first == last || direction == FocusDirection::Next || direction == FocusDirection::Previous)
+        return direction == FocusDirection::Previous ? last : first;
+    if (direction == FocusDirection::Enter || direction == FocusDirection::Exit) {
+        const auto policy = focus_policy(root);
+        direction = policy && policy->properties.right_to_left ? FocusDirection::Left : FocusDirection::Right;
+    }
+    auto source = focus_bounds(*update_, root, direction, focus_area(root));
+    if (!source)
+        return first;
+    source->far = source->near;
+    const bool backwards = direction == FocusDirection::Left || direction == FocusDirection::Up;
+    source->cross_start = source->cross_end = backwards ? source->cross_end : source->cross_start;
+    Option<UiId> best;
+    Scalar score{};
+    for (const auto &visual : update_->visuals()) {
+        if (visual.id == root || !input_descendant(*update_, root, visual.id) || !focus_eligible(*update_, visual.id) ||
+            !focus_accepted(visual.id))
             continue;
-        if (!best || beam_wins(*source, *next, bounds, horizontal) ||
-            (!beam_wins(*source, bounds, *next, horizontal) &&
-             directional_score(*source, *next) < directional_score(*source, bounds))) {
+        const auto bounds = focus_bounds(*update_, visual.id, direction, focus_area(visual.id));
+        if (!bounds || !directional_candidate(*source, *bounds))
+            continue;
+        const auto next = directional_score(*source, *bounds);
+        if (!best || next < score) {
             best = Some(UiId(visual.id));
-            bounds = *next;
+            score = next;
         }
     }
-    return best;
+    return best ? best : first;
 }
 
 auto EventRouter::focus_neighbor(FocusDirection direction, bool wrap) -> Option<UiId> {
@@ -1067,6 +1216,19 @@ auto EventRouter::focus_neighbor(FocusDirection direction, bool wrap) -> Option<
         return None();
     if (spatial(direction))
         return spatial_focus_neighbor(direction);
+    if (direction == FocusDirection::Enter || direction == FocusDirection::Exit) {
+        if (!focus_)
+            return None();
+        if (direction == FocusDirection::Enter)
+            return focus_group_descendant(*focus_, direction);
+        auto cursor = update_->get(*focus_)->parent;
+        while (cursor && cursor != update_->root()) {
+            if (focus_eligible(*update_, *cursor) && focus_accepted(*cursor))
+                return cursor;
+            cursor = update_->get(*cursor)->parent;
+        }
+        return None();
+    }
     const bool backwards = direction == FocusDirection::Previous;
     auto candidates = focus_candidates();
     Option<UiId> first, last;
@@ -1131,14 +1293,31 @@ auto EventRouter::move_focus(bool backwards) -> Result<empty, InputError> {
     return move_focus(backwards ? FocusDirection::Previous : FocusDirection::Next);
 }
 
+auto EventRouter::navigate_focus(Option<UiId> target, FocusDirection direction) -> Result<empty, InputError> {
+    if (!target || focus_ == target)
+        return Ok(empty{});
+    return command({.type = CommandType::Focus, .target = target, .direction = direction});
+}
+
 auto EventRouter::move_focus(FocusDirection direction) -> Result<empty, InputError> {
-    if (!update_)
+    if (closed_ || !controls_ || !window_focused_ || !update_)
         return Err(InputError::Unavailable);
-    if (unsigned(direction) > unsigned(FocusDirection::Down))
+    if (resolving_focus_ || (!busy_ && !document_.can_route()))
+        return Err(InputError::Reentrant);
+    if (unsigned(direction) > unsigned(FocusDirection::Exit))
         return Err(InputError::InvalidEvent);
     release_focus_search();
+    if (focus_captured_)
+        return Ok(empty{});
+    const auto custom = focus_order(direction);
+    if (custom.kind == FocusDestination::Kind::Cancel)
+        return Ok(empty{});
+    if (custom.kind == FocusDestination::Kind::Target) {
+        const auto target = focus_request_eligible(*update_, custom.target) ? Some(UiId(custom.target)) : None<UiId>();
+        return navigate_focus(target, direction);
+    }
     const auto neighbor = focus_neighbor(direction, false);
-    if (focus_) {
+    if (focus_ && direction != FocusDirection::Enter && direction != FocusDirection::Exit) {
         if (auto provider = enclosing_focus_provider(*focus_, neighbor)) {
             const auto *root = update_->get(provider->root);
             focus_search_ =
@@ -1148,7 +1327,7 @@ auto EventRouter::move_focus(FocusDirection direction) -> Result<empty, InputErr
         }
     }
     const auto target = neighbor ? neighbor : focus_neighbor(direction, true);
-    return target ? request_focus(target) : Result<empty, InputError>(Ok(empty{}));
+    return navigate_focus(target, direction);
 }
 
 auto EventRouter::continue_focus_search() -> Result<bool, InputError> {
@@ -1158,13 +1337,13 @@ auto EventRouter::continue_focus_search() -> Result<bool, InputError> {
     auto provider = focus_provider(search.root);
     const auto *root = update_->get(search.root);
     if (!provider || !root || root->mount_generation != search.mount || focus_revision_ != search.revision ||
-        focus_ != Some(search.origin) || !eligible(*update_, search.origin, false) ||
+        focus_ != Some(search.origin) || !focus_eligible(*update_, search.origin) || focus_captured_ ||
         !input_descendant(*update_, search.root, search.origin))
         return Ok(release_focus_search());
     const auto neighbor = focus_neighbor(search.direction, false);
     if (neighbor && *neighbor != search.root && input_descendant(*update_, search.root, *neighbor)) {
         focus_search_->selected = true;
-        auto focused = request_focus(neighbor);
+        auto focused = navigate_focus(neighbor, search.direction);
         if (focused.is_err())
             return Err(focused.unwrap_err());
         return Ok(true);
@@ -1185,7 +1364,7 @@ auto EventRouter::continue_focus_search() -> Result<bool, InputError> {
     const auto fallback = focus_neighbor(search.direction, true);
     if (!fallback || focus_ == fallback)
         return Ok(released);
-    auto focused = request_focus(fallback);
+    auto focused = navigate_focus(fallback, search.direction);
     if (focused.is_err())
         return Err(focused.unwrap_err());
     return Ok(true);
@@ -1313,7 +1492,8 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
         prune_requested_ = true;
     begin();
     controls_ = false;
-    auto restore = scopes_.synchronize(update);
+    auto can_focus = [&](const InputSnapshot &snapshot, UiId id) { return focus_eligible(snapshot, id); };
+    auto restore = scopes_.synchronize(update, can_focus);
     arena_.set_scope_root(scopes_.pointer_root());
     if (update_.is_some()) {
         auto synchronized = arena_.synchronize(*update_, update, contacts_.as_slice());
@@ -1354,13 +1534,18 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
         arena_.prune();
     update_ = Some(rstd::move(update));
     availability_dirty_ = true;
+    focus_dirty_ |= route_changed;
     controls_ = true;
     if (window_focused_) {
         if (restore.is_some())
-            change_focus(scopes_.restore_target(*update_, *restore));
-        scopes_.resolve_focus(*update_, true, [&](Option<UiId> target) { change_focus(target); });
+            change_focus(scopes_.restore_target(*update_, *restore, can_focus));
+        scopes_.resolve_focus(*update_, true, [&](UiId target, Option<UiId> scope) {
+            return apply_focus_request(Some(target), FocusDirection::Enter, false, scope);
+        });
     } else
-        scopes_.resolve_focus(*update_, false, [](Option<UiId>) {});
+        scopes_.resolve_focus(*update_, false, [](UiId, Option<UiId>) -> Result<empty, InputError> {
+            return Err(InputError::Unavailable);
+        });
     if (window_focused_)
         for (auto &state : pointers_) {
             if (state.kind != PointerKind::Touch && state.inside_window) {
@@ -1425,12 +1610,17 @@ auto EventRouter::dispatch_semantics(UiId target, SemanticsAction action, Option
     if (closed_ || !controls_ || !window_focused_ || update_.is_none())
         return Err(InputError::Unavailable);
     bool focus = action == SemanticsAction::Focus;
-    if (!allows_semantics(*update_, target) || !input_eligible(*update_, target, false, focus))
+    if (!allows_semantics(*update_, target) ||
+        !(focus ? focus_eligible(*update_, target) : input_eligible(*update_, target, false, false)))
         return Ok(false);
     if (focus) {
         auto result = request_focus(Some(target));
-        if (result.is_err())
-            return Err(result.unwrap_err());
+        if (result.is_err()) {
+            const auto error = result.unwrap_err();
+            if (error == InputError::FocusCaptured || error == InputError::FocusCancelled)
+                return Ok(false);
+            return Err(error);
+        }
         return Ok(focus_ == Some(target));
     }
     begin();
@@ -1517,6 +1707,10 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         }
     }
     begin();
+    if (input.type == EventType::KeyDown)
+        update_input_mode(InputMode::Keyboard);
+    else if (input.type == EventType::PointerDown)
+        update_input_mode(input.pointer_kind == PointerKind::Touch ? InputMode::Touch : InputMode::Keyboard);
     if (pointer_leave) {
         auto value = pointer(input.pointer, input.device);
         if (value) {
@@ -1586,8 +1780,12 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         bool prevented = target.is_some() && route(*update_, *target, input);
         for (auto i = existing_commands; !prevented && i < commands_.len(); ++i)
             prevented = commands_[i].type == CommandType::Focus;
-        if (!prevented && navigation_.is_some())
-            (*navigation_)->operator()(*this, input);
+        if (!prevented) {
+            if (navigation_)
+                (*navigation_)->operator()(*this, input);
+            else
+                TabNavigation{}(*this, input);
+        }
     } else {
         state->position = input.position;
         state->sample_time = input.sample_time;
@@ -1726,12 +1924,16 @@ auto EventRouter::close() -> Result<empty, InputError> {
     for (auto &provider : focus_providers_)
         provider.guard.disconnect();
     focus_providers_.clear();
+    focus_policies_.clear();
     for (auto &observer : pointer_observers_)
         observer.guard.disconnect();
     pointer_observers_.clear();
     for (auto &observer : input_observers_)
         observer.guard.disconnect();
     input_observers_.clear();
+    for (auto &observer : focus_observers_)
+        observer.guard.disconnect();
+    focus_observers_.clear();
     for (const auto &handler : handlers_)
         if (handler->owns_binding && handler->binding.is_some())
             handler->binding->disconnect();

@@ -7,14 +7,16 @@ class BehaviorContext {
     UiSession &session_;
     UiId target_;
     NodeStateKey role_;
+    rstd::rc::Weak<ComposeSignal> signal_;
 
   public:
-    BehaviorContext(UiSession &session, UiId target, NodeStateKey role)
-        : session_(session), target_(target), role_(role) {}
+    BehaviorContext(UiSession &session, UiId target, NodeStateKey role, rstd::rc::Weak<ComposeSignal> signal = {})
+        : session_(session), target_(target), role_(role), signal_(rstd::move(signal)) {}
     auto session() -> UiSession & { return session_; }
     auto document() -> UiDocument & { return session_.document(); }
     auto target() const -> UiId { return target_; }
     auto role() const -> NodeStateKey { return role_; }
+    auto signal() const -> rstd::rc::Weak<ComposeSignal> { return signal_; }
 };
 struct AttachedBehaviorState {
     virtual ~AttachedBehaviorState() = default;

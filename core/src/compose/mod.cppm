@@ -4,6 +4,7 @@ export import :environment;
 export import :saveable;
 export import :element;
 export import :behavior;
+export import :focus;
 export import :runtime;
 export import :compiler;
 export import :callables;

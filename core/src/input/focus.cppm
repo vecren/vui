@@ -1,0 +1,45 @@
+export module vui:input.focus;
+import :types;
+
+using namespace rstd::prelude;
+
+export namespace vui {
+enum class FocusDirection { Next, Previous, Left, Right, Up, Down, Enter, Exit };
+enum class Focusability { Inherit, Always, SystemDefined, Never };
+enum class InputMode { Keyboard, Touch };
+
+struct FocusState {
+    bool is_focused{}, has_focus{}, is_captured{};
+    auto operator==(const FocusState &) const -> bool = default;
+};
+
+struct FocusDestination {
+    enum class Kind { Default, Cancel, Target };
+    Kind kind{Kind::Default};
+    UiId target;
+
+    static auto cancel() -> FocusDestination { return {Kind::Cancel, {}}; }
+    static auto to(UiId id) -> FocusDestination { return {Kind::Target, id}; }
+    auto operator==(const FocusDestination &) const -> bool = default;
+};
+
+struct FocusProperties {
+    Focusability focusability{Focusability::Inherit};
+    bool group{}, right_to_left{}, restore{};
+    FocusDestination next, previous, left, right, up, down, start, end, enter, exit, fallback;
+    Serial restoration_key{};
+    Option<Rect> focus_rect;
+
+    auto operator==(const FocusProperties &) const -> bool = default;
+};
+
+enum class FocusRoutePhase { Move, Enter, Exit, Restore };
+
+struct FocusRouteRequest {
+    FocusRoutePhase phase;
+    FocusDirection direction;
+    Option<UiId> from, to;
+};
+
+using FocusRoute = rstd::dyn<rstd::Fn<FocusDestination(const FocusRouteRequest &)>>;
+}

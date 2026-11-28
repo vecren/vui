@@ -272,7 +272,7 @@ class InputScopes {
                 return true;
         return false;
     }
-    auto synchronize(const InputSnapshot &next) -> Option<ScopeRestore> {
+    auto synchronize(const InputSnapshot &next, auto can_focus) -> Option<ScopeRestore> {
         Vec<ScopeRestore> restores;
         InputScopeState *top{};
         for (auto &value : scopes_)
@@ -328,21 +328,20 @@ class InputScopes {
         if (top && top->status == ScopeStatus::Active)
             return None();
         for (usize i = restores.len(); i > usize(); --i)
-            if (restore_target(next, restores[i - usize(1)]).is_some())
+            if (restore_target(next, restores[i - usize(1)], can_focus).is_some())
                 return Some(ScopeRestore(restores[i - usize(1)]));
         return restores.is_empty() ? None<ScopeRestore>() : Some(ScopeRestore(restores[usize()]));
     }
-    auto restore_target(const InputSnapshot &snapshot, const ScopeRestore &restore) -> Option<UiId> {
+    auto restore_target(const InputSnapshot &snapshot, const ScopeRestore &restore, auto can_focus) -> Option<UiId> {
         const auto &bookmark = restore.bookmark;
         if (bookmark.target_.is_some()) {
             auto node = snapshot.get(*bookmark.target_);
-            if (node && node->mount_generation == bookmark.mount_ &&
-                input_eligible(snapshot, *bookmark.target_, false) && allows(snapshot, *bookmark.target_, false))
+            if (node && node->mount_generation == bookmark.mount_ && can_focus(snapshot, *bookmark.target_))
                 return bookmark.target_;
         }
         if (restore.fallback)
             for (const auto &node : snapshot.visuals())
-                if (input_eligible(snapshot, node.id, false) && allows(snapshot, node.id, false))
+                if (can_focus(snapshot, node.id))
                     return Some(UiId(node.id));
         return None();
     }
@@ -353,16 +352,19 @@ class InputScopes {
             auto node = snapshot.get(request.target);
             bool alive = request.guard.alive();
             bool valid = available && node && (!request.mount || node->mount_generation == request.mount) &&
-                         input_eligible(snapshot, request.target, false) && allows(snapshot, request.target, false) &&
+                         input_eligible(snapshot, request.target, false, false) && allows(snapshot, request.target, false) &&
                          (request.scope.is_none() || (scope && scope->status == ScopeStatus::Active &&
                                                       input_descendant(snapshot, scope->root, request.target)));
+            Option<InputError> error;
+            if (alive && valid) {
+                auto result = apply(request.target, scope ? Some(UiId(scope->root)) : None<UiId>());
+                if (result.is_err()) error = Some(result.unwrap_err());
+            } else if (alive)
+                error = Some(InputError::InvalidId);
             auto status = !alive  ? FocusRequestStatus::Cancelled
-                          : valid ? FocusRequestStatus::Applied
-                                  : FocusRequestStatus::Rejected;
-            if (alive && valid)
-                apply(Some(UiId(request.target)));
-            FocusRequestEvent event{request.id, status, snapshot.revision(),
-                                    alive && !valid ? Some(InputError::InvalidId) : None<InputError>()};
+                          : error ? FocusRequestStatus::Rejected
+                                  : FocusRequestStatus::Applied;
+            FocusRequestEvent event{request.id, status, snapshot.revision(), error};
             record(focus_events_, FocusRequestEvent(event), diagnostics_.omitted_focus_events);
             record(focus_results_, FocusRequestEvent(event), diagnostics_.evicted_focus_results);
         }

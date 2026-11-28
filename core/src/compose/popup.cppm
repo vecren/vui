@@ -68,7 +68,6 @@ auto popup(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F on_
     auto style = NodeStyleBuilder{}
                      .background(options.backdrop)
                      .visible(false)
-                     .focusable(true)
                      .hit_self(options.modal)
                      .horizontal(Alignment::Stretch)
                      .vertical(Alignment::Stretch)

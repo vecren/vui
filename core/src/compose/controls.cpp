@@ -1,5 +1,6 @@
 module vui.compose;
 import :controls;
+import :focus;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -118,7 +119,7 @@ auto scroll_view(Element content, ScrollStyle scroll, rstd::source_location sour
     auto viewport = native(LayoutKind::Viewport, rstd::move(children));
     Vec<Element> nodes;
     nodes.push(rstd::move(viewport));
-    return element(ScrollElement{scroll}, rstd::move(nodes), source);
+    return focus_group(element(ScrollElement{scroll}, rstd::move(nodes), source));
 }
 
 auto ScrollbarElement::prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style)

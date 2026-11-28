@@ -1,6 +1,7 @@
 module vui.compose;
 import :element;
 import :behavior;
+import :focus;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -33,7 +34,8 @@ ElementData::ElementData(const ElementData &other)
       identity(other.identity.is_some() ? Some(CallIdentity(*other.identity)) : None<CallIdentity>()),
       text(other.text.is_some() ? Some(UiTextValue(*other.text)) : None<UiTextValue>()),
       component_type(other.component_type), view(other.view), movable(other.movable), parameters(other.parameters),
-      adapter(other.adapter), reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
+      adapter(other.adapter), focus(other.focus),
+      reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
       premeasure(other.premeasure),
       saved_item(other.saved_item ? Some(SavedItemSource(*other.saved_item)) : None<SavedItemSource>()),
       retain_native(other.retain_native), recycle_children(other.recycle_children), precompose(other.precompose),
@@ -141,6 +143,39 @@ auto Element::behavior(BehaviorDeclaration value) && -> Element {
     return next;
 }
 
+auto Element::with_focus(ElementFocus value) && -> Element {
+    auto next = rstd::move(*this).owned();
+    auto &data = *next.data_.get();
+    if (forwards_modifiers(data.kind)) {
+        auto modifier = ElementModifier(ModifierKind::Focus);
+        modifier.focus = rstd::rc::make_rc<ElementFocus>(rstd::move(value));
+        data.modifiers.push(rstd::move(modifier));
+        return next;
+    }
+    auto focus = data.focus ? *data.focus : ElementFocus{};
+    if (value.properties) {
+        focus.properties = value.properties;
+        focus.route = rstd::move(value.route);
+    }
+    if (value.target)
+        focus.target = value.target;
+    if (value.restorer) {
+        focus.restorer = value.restorer;
+        focus.restore_route = rstd::move(value.restore_route);
+    }
+    focus.group |= value.group;
+    auto declaration = focus_policy_behavior(focus);
+    data.focus = rstd::rc::make_rc<ElementFocus>(rstd::move(focus));
+    for (auto &behavior : data.behaviors) {
+        if (behavior.key == declaration.key) {
+            behavior = rstd::move(declaration);
+            return next;
+        }
+    }
+    data.behaviors.push(rstd::move(declaration));
+    return next;
+}
+
 auto with_semantics(Element element, SemanticsProperties properties) -> Element {
     return rstd::move(element).behavior(Key{"vui.semantics"_str}, SemanticsModifier{rstd::move(properties)});
 }
@@ -218,6 +253,9 @@ auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> Co
             break;
         case ModifierKind::Behavior:
             value = rstd::move(value).behavior(BehaviorDeclaration(*modifier.behavior));
+            break;
+        case ModifierKind::Focus:
+            value = rstd::move(value).with_focus(*modifier.focus);
             break;
         }
         if (value.data().invalid) {

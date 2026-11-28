@@ -560,7 +560,7 @@ auto ScrollInteraction::sample_animation(MotionContext &context, const ViewportM
 }
 
 auto ScrollInteraction::describe_semantics() const -> Result<empty, UiError> {
-    auto actions = semantics_action_mask(SemanticsAction::Focus);
+    unsigned actions = focus_on_pointer_ ? semantics_action_mask(SemanticsAction::Focus) : 0;
     if (style_.user_scroll_enabled)
         actions |= semantics_action_mask(SemanticsAction::ScrollForward) |
                    semantics_action_mask(SemanticsAction::ScrollBackward);
@@ -977,12 +977,12 @@ void ScrollInteraction::pending_up(EventContext &, const RoutedEvent &event) {
         stop(true, false);
 }
 
-auto ScrollInteraction::make(UiSession &session, UiId root, UiId viewport, ScrollStyle &style,
+auto ScrollInteraction::make(UiSession &session, UiId root, UiId viewport, ScrollStyle &style, bool focus_on_pointer,
                              Signal<void(UserScroll)> &changed, Option<Box<ScrollDeltaResolver>> &resolve_delta,
                              Option<Box<ScrollSnapLayout>> &snap_layout)
     -> Result<rstd::rc::Rc<ScrollInteraction>, ControlError> {
-    auto owner =
-        rstd::rc::make_rc<ScrollInteraction>(session, root, viewport, style, changed, resolve_delta, snap_layout);
+    auto owner = rstd::rc::make_rc<ScrollInteraction>(session, root, viewport, style, focus_on_pointer, changed,
+                                                     resolve_delta, snap_layout);
     auto self = owner.downgrade();
     owner.get()->owner_ = self;
     auto participant = session.input().arena().bind(root, self);
@@ -1127,7 +1127,8 @@ auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) 
             ui().set_viewport_boundary(viewport_, ViewportBoundary::Unclamped).unwrap();
             boundary_owned_ = true;
         }
-        context.focus();
+        if (focus_on_pointer_)
+            context.focus();
         return true;
     }
     auto key = PointerKey{event.input.device, event.input.pointer};
@@ -1282,8 +1283,8 @@ auto ScrollState::finish_configuration() -> Result<empty, UiError> {
 }
 
 auto ScrollState::connect(UiSession &session, UiId root) -> Result<empty, ControlError> {
-    auto value =
-        ScrollInteraction::make(session, root, viewport_, style_, user_scrolled_, resolve_delta_, snap_layout_);
+    auto value = ScrollInteraction::make(session, root, viewport_, style_, focus_on_pointer_, user_scrolled_,
+                                         resolve_delta_, snap_layout_);
     if (value.is_err())
         return Err(value.unwrap_err());
     auto described = (*value)->describe_semantics();
@@ -1301,10 +1302,12 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
     const bool semantic = event.input.type == EventType::SemanticAction && event.target == event.current &&
                           (event.input.semantic_action == SemanticsAction::ScrollForward ||
                            event.input.semantic_action == SemanticsAction::ScrollBackward);
-    if (semantic && context.default_prevented())
+    const bool key_scroll = event.input.type == EventType::KeyDown &&
+        (event.target == event.current || (!event.input.modifiers.control &&
+            (event.input.key == Key::PageUp || event.input.key == Key::PageDown)));
+    if ((semantic || key_scroll) && context.default_prevented())
         return;
-    if (semantic || event.input.type == EventType::Wheel ||
-        (event.input.type == EventType::KeyDown && event.target == event.current))
+    if (semantic || event.input.type == EventType::Wheel || key_scroll)
         stop();
     auto visual = context.visual(viewport_);
     if (!visual || visual->viewport.is_none())
@@ -1312,7 +1315,7 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
     auto actual = context.document().viewport_metrics(viewport_);
     auto metrics = actual.is_ok() ? *actual : *visual->viewport;
     auto next = metrics.offset;
-    if (event.input.type == EventType::PointerDown && event.input.button == PointerButton::Primary) {
+    if (focus_on_pointer_ && event.input.type == EventType::PointerDown && event.input.button == PointerButton::Primary) {
         if (context.focus().is_ok())
             context.prevent_default();
     } else if (event.input.type == EventType::Wheel) {
@@ -1374,7 +1377,7 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
         if (context.scroll_remaining() == Point{})
             context.prevent_default();
         user_scrolled_.emit({next, metrics.maximum}).unwrap();
-    } else if (semantic || (event.input.type == EventType::KeyDown && event.target == event.current)) {
+    } else if (semantic || key_scroll) {
         auto page = [&](Scalar direction) {
             if (style_.axes.horizontal && (!style_.axes.vertical || (semantic && metrics.maximum.y <= 0)))
                 next.x = shift(next.x, direction * metrics.viewport.width, 1, metrics.maximum.x);
@@ -1415,6 +1418,8 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
             default:
                 return;
             }
+        if (event.target != event.current && next == metrics.offset)
+            return;
         if (context.document().set_viewport_offset(viewport_, next).is_ok()) {
             context.prevent_default();
             if (semantic)
@@ -1458,10 +1463,8 @@ auto ScrollView::prepare(UiDocument &ui, UiEditBatch &edit, Option<UiId> previou
     auto state = previous.is_some() ? ui.state<ScrollState>(*previous) : nullptr;
     if (previous.is_some() && !state)
         return Err(UiError::InvalidId);
-    style.focusable = true;
     auto node = previous.is_some() ? edit.existing(*previous) : edit.create(LayoutKind::Stack, style);
     if (before.is_some()) {
-        before->focusable = true;
         edit.style(node, NodeStylePatch::difference(*before, style));
     } else
         edit.style(node, style);
@@ -1487,7 +1490,7 @@ auto ScrollView::prepare_state(UiDocument::PreparedEdit &edit, Prepared prepared
     if (children.len() != usize(1))
         return Err(UiError::MissingChild);
     if (prepared.created) {
-        auto stored = edit.state(prepared.node, ScrollState(children[usize()], scroll));
+        auto stored = edit.state(prepared.node, ScrollState(children[usize()], scroll, false));
         if (stored.is_err())
             return stored;
     }
