@@ -127,11 +127,14 @@ class UiDocument {
 
     void sweep_bindings();
     void track_binding(UiId id);
-    auto resolve(UiId id) -> Node * {
+    auto resolve(UiId id) const -> const Node * {
         if (!id.valid() || id.session != session_ || usize(id.slot) >= slots_.len())
             return nullptr;
-        auto &slot = slots_[usize(id.slot)];
+        const auto &slot = slots_[usize(id.slot)];
         return slot.generation == id.generation && slot.node.is_some() ? &*slot.node : nullptr;
+    }
+    auto resolve(UiId id) -> Node * {
+        return const_cast<Node *>(static_cast<const UiDocument &>(*this).resolve(id));
     }
     void dirty_measure(UiId id);
     void dirty_arrange(UiId id);
@@ -189,7 +192,7 @@ class UiDocument {
     static auto inset(Option<Scalar> value, Scalar padding) -> Option<Scalar> {
         return value.is_some() ? Some(limit(*value - 2 * padding, *value)) : None<Scalar>();
     }
-    auto mounted(UiId id) -> bool;
+    auto mounted(UiId id) const -> bool;
     static auto viewport_offset(const ViewportLayout &view, Point requested) -> Point {
         if (view.metrics.boundary == ViewportBoundary::Clamped)
             return {limit(requested.x, view.metrics.maximum.x), limit(requested.y, view.metrics.maximum.y)};
@@ -649,6 +652,7 @@ class UiDocument {
     auto image_placement(UiId id) -> Result<Option<ImagePlacement>, UiError>;
     auto set_text_service(Box<TextService> service) -> Result<empty, UiError>;
     auto text_fonts_changed() -> Result<empty, UiError>;
+    auto shape_text(TextRequest request) -> Result<TextLayout, UiError>;
     auto set_text(UiId id, ref<str> value) -> Result<empty, UiError>;
     auto set_text(UiId id, const TextBoundaries &value) -> Result<empty, UiError>;
     auto set_text_format(UiId id, TextFormat format) -> Result<empty, UiError>;
@@ -716,6 +720,7 @@ class UiDocument {
     auto invalidate_modifier(UiId, NodeStateKey) -> Result<empty, UiError>;
     auto modifier_geometry(UiId, NodeStateKey) -> Result<ModifierGeometry, UiError>;
     auto content_geometry(UiId) -> Result<ModifierGeometry, UiError>;
+    auto layout_slot(UiId id) const -> Result<Option<Rect>, UiError>;
     template <class F> auto bind_subcomposition(UiId id, F callback) -> Result<SubcompositionLease, UiError> {
         return bind_subcomposition_receiver(id,
             Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>::make(rstd::move(callback)),

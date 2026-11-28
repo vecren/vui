@@ -13,6 +13,7 @@ export import :latest;
 export import :animation;
 export import :controls;
 export import :slider;
+export import :range_slider;
 export import :popup;
 export import :constraints;
 export import :lazy;

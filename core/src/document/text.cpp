@@ -162,6 +162,15 @@ auto UiDocument::text_fonts_changed() -> Result<empty, UiError> {
     return Ok(empty{});
 }
 
+auto UiDocument::shape_text(TextRequest request) -> Result<TextLayout, UiError> {
+    if (!text_service_)
+        return Err(UiError::TextServiceMissing);
+    auto result = (*text_service_)->layout(request);
+    if (result.is_err())
+        return Err(UiError::TextLayoutFailed);
+    return Ok(result.unwrap());
+}
+
 auto UiDocument::set_text(UiId id, ref<str> value) -> Result<empty, UiError> {
     if ((layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);

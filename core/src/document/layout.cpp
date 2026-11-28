@@ -4,6 +4,14 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+auto UiDocument::layout_slot(UiId id) const -> Result<Option<Rect>, UiError> {
+    const auto node = resolve(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (layout_dirty_ || !mounted(id))
+        return Err(UiError::LayoutPending);
+    return Ok(Option<Rect>(node->arranged_slot));
+}
 void UiDocument::dirty_measure(UiId id) {
     auto cursor = Some(id);
     while (cursor.is_some()) {

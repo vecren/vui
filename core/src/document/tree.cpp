@@ -83,7 +83,7 @@ void UiDocument::remount(UiId id, slice<UiId> preserved) {
         remount(child, preserved);
 }
 
-auto UiDocument::mounted(UiId id) -> bool {
+auto UiDocument::mounted(UiId id) const -> bool {
     auto cursor = Some(id);
     while (cursor.is_some()) {
         if (cursor == root_)

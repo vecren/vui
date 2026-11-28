@@ -57,6 +57,7 @@ class SliderState {
     auto connect(UiId id) -> Result<empty, ControlError>;
     auto configure(SliderOptions options, ref<str> label, Scalar value) -> Result<empty, UiError>;
     auto options() const -> SliderOptions { return options_; }
+    auto parts() const -> SliderParts { return parts_; }
     void layout_parts(SliderParts parts) { parts_ = parts; }
     auto parts(UiDocument &ui, SliderParts value) -> Result<empty, UiError>;
     auto set(Scalar value) -> Result<empty, UiError>;
@@ -90,10 +91,19 @@ class Slider {
         return state ? Result<SliderStatus, UiError>(Ok(state->status()))
                      : Result<SliderStatus, UiError>(Err(UiError::InvalidId));
     }
+    static auto parts(UiDocument &ui, UiId id) -> Result<SliderParts, UiError> {
+        auto state = ui.state<SliderState>(id);
+        return state ? Result<SliderParts, UiError>(Ok(state->parts()))
+                     : Result<SliderParts, UiError>(Err(UiError::InvalidId));
+    }
     static auto on_changed(UiDocument &ui, UiId id, auto callback) -> Result<Binding, ControlError> {
         auto state = ui.state<SliderState>(id);
         return state ? state->on_changed(ui, rstd::move(callback))
                      : Result<Binding, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
     }
 };
+}
+
+namespace vui::detail {
+auto slider_key_target(const SliderOptions &options, Scalar value, Key key) -> Option<Scalar>;
 }

@@ -17,6 +17,21 @@ auto SliderOptions::bounded(Scalar value) const -> Scalar {
     return value < minimum ? minimum : value > maximum ? maximum : value;
 }
 
+auto detail::slider_key_target(const SliderOptions &options, Scalar value, Key key) -> Option<Scalar> {
+    if (key == Key::Home)
+        return Some(Scalar(options.minimum));
+    if (key == Key::End)
+        return Some(Scalar(options.maximum));
+    const auto vertical = options.axis == SliderAxis::Vertical;
+    const auto step = options.step > 0 ? options.step : options.keyboard_step;
+    const auto increment = options.reversed ? -step : step;
+    if (key == (vertical ? Key::Up : Key::Left))
+        return Some(value - increment);
+    if (key == (vertical ? Key::Down : Key::Right))
+        return Some(value + increment);
+    return None();
+}
+
 auto SliderState::geometry(UiId id, Point local) const -> Option<Geometry> {
     auto snapshot = session_.input().snapshot();
     if (snapshot.is_none())
@@ -107,6 +122,8 @@ auto SliderState::describe() -> Result<empty, UiError> {
                                                                 semantics_action_mask(SemanticsAction::Decrement) |
                                                                 semantics_action_mask(SemanticsAction::Focus),
                                                      .merge_descendants = true,
+                                                     .progress = Some(SemanticsProgress{options_.minimum,
+                                                         options_.maximum, Some(Scalar(value_))}),
                                                  });
 }
 
@@ -263,19 +280,10 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
     if (input.type == EventType::KeyDown) {
         if (event.target != event.current || input.modifiers.alt || input.modifiers.control || input.modifiers.meta)
             return;
-        auto next = value_;
-        auto vertical = options_.axis == SliderAxis::Vertical;
-        if (input.key == Key::Home)
-            next = options_.minimum;
-        else if (input.key == Key::End)
-            next = options_.maximum;
-        else if (input.key == (vertical ? Key::Up : Key::Left))
-            next += options_.reversed ? increment : -increment;
-        else if (input.key == (vertical ? Key::Down : Key::Right))
-            next += options_.reversed ? -increment : increment;
-        else
+        const auto next = detail::slider_key_target(options_, value_, input.key);
+        if (!next)
             return;
-        write(next);
+        write(*next);
         context.prevent_default();
         context.stop_propagation();
         return;
@@ -302,7 +310,6 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
         if (shape->length <= 0 || context.capture_pointer().is_err())
             return;
         pointer_ = Some(pointer);
-        context.focus();
         grab_ = 0;
         if (shape->handle_length > 0 && shape->handle.contains(shape->point)) {
             auto coordinate = options_.axis == SliderAxis::Horizontal ? shape->point.x : shape->point.y;
