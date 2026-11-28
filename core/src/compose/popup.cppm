@@ -2,9 +2,15 @@ export module vui.compose:popup;
 export import vui.controls;
 import :runtime;
 import :element;
+import :callables;
 using namespace rstd::prelude;
 
 export namespace vui::compose {
+struct PopupPlacement {
+    NodeRef anchor;
+    // Receives anchor bounds, available bounds and measured content size in popup coordinates.
+    Action<Point(Rect, Rect, Size)> position;
+};
 struct PopupOptions {
     bool modal{true};
     Option<NodeRef> initial_focus;
@@ -14,12 +20,14 @@ struct PopupOptions {
     OutsidePressPolicy outside_press{OutsidePressPolicy::RequestClose};
     Color backdrop{0, 0, 0, .28f};
     Insets content_insets;
+    Option<PopupPlacement> placement;
     PopupOptions() = default;
     PopupOptions(const PopupOptions &other)
         : modal(other.modal),
           initial_focus(other.initial_focus.is_some() ? Some(NodeRef(*other.initial_focus)) : None<NodeRef>()),
           parent_scope(other.parent_scope), restore_focus(other.restore_focus), escape(other.escape),
-          outside_press(other.outside_press), backdrop(other.backdrop), content_insets(other.content_insets) {}
+          outside_press(other.outside_press), backdrop(other.backdrop), content_insets(other.content_insets),
+          placement(other.placement.is_some() ? Some(PopupPlacement(*other.placement)) : None<PopupPlacement>()) {}
     PopupOptions(PopupOptions &&) = default;
     auto operator=(PopupOptions other) -> PopupOptions & {
         modal = other.modal;
@@ -30,6 +38,7 @@ struct PopupOptions {
         outside_press = other.outside_press;
         backdrop = other.backdrop;
         content_insets = other.content_insets;
+        placement = rstd::move(other.placement);
         return *this;
     }
 };
@@ -79,5 +88,11 @@ auto popup_host(Element body, Vec<Element> overlays = {},
 inline auto popup_host(Element body, initializer_list<Element> overlays,
                        rstd::source_location source = rstd::source_location::current()) -> Element {
     return popup_host(rstd::move(body), elements(overlays), source);
+}
+auto window_popup_host(Element body, Vec<Element> overlays = {},
+                       rstd::source_location source = rstd::source_location::current()) -> Element;
+inline auto window_popup_host(Element body, initializer_list<Element> overlays,
+                              rstd::source_location source = rstd::source_location::current()) -> Element {
+    return window_popup_host(rstd::move(body), elements(overlays), source);
 }
 }
