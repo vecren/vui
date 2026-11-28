@@ -18,31 +18,12 @@ auto bezier_tangent(Scalar distance, Scalar velocity, Serial duration) -> Point 
     return {velocity_weight / length, velocity_weight * normalized_slope};
 }
 
-auto bezier_position(Scalar t, Scalar control1, Scalar control2) -> Scalar {
-    const auto u = 1 - t;
-    return 3 * u * t * (u * control1 + t * control2) + t * t * t;
-}
-
-auto bezier_derivative(Scalar t, Scalar control1, Scalar control2) -> Scalar {
-    const auto u = 1 - t;
-    return 3 * (u * u * control1 + 2 * u * t * (control2 - control1) + t * t * (1 - control2));
-}
-
 auto bezier_sample(Scalar start, Scalar target, Point tangent, Scalar progress, Scalar seconds) -> ScalarMotion {
     if (start == target)
         return {target, 0};
-    Scalar low{}, high{1};
-    for (unsigned i{}; i < 32; ++i) {
-        const auto t = (low + high) / 2;
-        if (bezier_position(t, tangent.x, stop_control) < progress)
-            low = t;
-        else
-            high = t;
-    }
-    const auto t = (low + high) / 2;
+    const auto sample = CubicBezier{tangent.x, tangent.y, stop_control, 1}.sample_with_derivative(progress);
     const auto distance = target - start;
-    const auto derivative = bezier_derivative(t, tangent.y, 1) / bezier_derivative(t, tangent.x, stop_control);
-    return {start + distance * bezier_position(t, tangent.y, 1), distance / seconds * derivative};
+    return {start + distance * sample.value, distance / seconds * sample.derivative};
 }
 
 auto limited_velocity(Scalar velocity, Scalar distance, Scalar rate) -> Scalar {

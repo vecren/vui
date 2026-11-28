@@ -36,6 +36,30 @@ struct Spring {
                __builtin_fabs(value.velocity) <= velocity_tolerance;
     }
 };
+struct SpringSpec {
+    Scalar stiffness{250}, damping_ratio{1};
+    auto valid() const -> bool;
+    auto make(ScalarMotion initial, Scalar target) const -> Spring;
+    friend auto operator==(const SpringSpec &, const SpringSpec &) -> bool = default;
+};
+class SpringTransition {
+    Spring spring_;
+    SpringSpec spec_;
+    Serial started_{};
+    Scalar position_tolerance_{.001}, velocity_tolerance_{.001};
+
+    auto settled(ScalarMotion value) const -> bool;
+
+  public:
+    SpringTransition() = default;
+    explicit SpringTransition(Scalar value, Scalar position_tolerance = .001, Scalar velocity_tolerance = .001);
+    auto target() const -> Scalar { return spring_.target; }
+    auto sample(Serial now) const -> ScalarMotion;
+    auto running(Serial now) const -> bool;
+    // Invalid values leave the transition alone. Earlier timestamps use the current segment's start time.
+    auto retarget(Scalar target, Serial now, SpringSpec spec) -> bool;
+    void snap(Scalar value, Serial now);
+};
 struct Decay {
     ScalarMotion initial;
     Scalar drag{8};

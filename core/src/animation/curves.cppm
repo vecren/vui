@@ -2,6 +2,28 @@ export module vui:animation.curves;
 import :types;
 using namespace rstd::prelude;
 export namespace vui {
+struct CubicBezierSample {
+    Scalar value{}, derivative{};
+};
+struct CubicBezier {
+    Scalar x1{}, y1{}, x2{1}, y2{1};
+    auto valid() const -> bool;
+    // A valid curve leaves progress outside [0, 1] unchanged.
+    auto sample(Scalar progress) const -> Scalar;
+    // The slope is dy/dx, one-sided at the endpoints and potentially infinite at vertical tangents.
+    auto sample_with_derivative(Scalar progress) const -> CubicBezierSample;
+    friend auto operator==(const CubicBezier &, const CubicBezier &) -> bool = default;
+};
+struct CubicBezierSegment {
+    Point start, control1, control2, end;
+};
+struct CubicBezierPath {
+    // Segments share endpoints from (0, 0) to (1, 1), with x increasing across each segment.
+    slice<CubicBezierSegment> segments;
+    auto valid() const -> bool;
+    // A valid path leaves progress outside [0, 1] unchanged.
+    auto sample(Scalar progress) const -> Scalar;
+};
 enum class ScalarCurveArithmetic { Double, Float32Horner };
 struct ScalarCurveKey {
     Scalar time, a, b, c, d;
