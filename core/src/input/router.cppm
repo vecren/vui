@@ -17,6 +17,7 @@ struct InputAvailability {
     Serial mount_generation{};
     auto operator==(const InputAvailability &) const -> bool = default;
 };
+enum class PointerCaptureMode { Routed, Exclusive };
 class EventRouter;
 class EventContext;
 struct Behavior {
@@ -59,7 +60,7 @@ class EventContext {
     void prevent_default() { prevented_ = true; }
     auto default_prevented() const -> bool { return prevented_; }
     auto hit_within() const -> bool;
-    auto capture_pointer() -> Result<empty, InputError>;
+    auto capture_pointer(PointerCaptureMode mode = PointerCaptureMode::Routed) -> Result<empty, InputError>;
     auto release_pointer() -> Result<empty, InputError>;
     auto focus() -> Result<empty, InputError>;
     auto restart_text_input() -> Result<empty, InputError>;
@@ -135,6 +136,7 @@ class EventRouter {
         DeviceId device{};
         FocusDirection direction{FocusDirection::Enter};
         bool force_focus{}, report_focus_refusal{};
+        PointerCaptureMode capture_mode{PointerCaptureMode::Routed};
     };
     UiDocument &document_;
     Serial owner_{new_session()}, next_handler_{1};

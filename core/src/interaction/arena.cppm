@@ -126,6 +126,7 @@ class InputArena {
         Vec<ParticipantId> owners;
         ClaimMode mode{ClaimMode::Exclusive};
         Serial group{};
+        bool direct_capture{};
     };
     UiDocument &document_;
     Serial owner_{new_session()};
@@ -212,6 +213,29 @@ class InputArena {
     void set_scope_root(Option<UiId> root) { scope_root_ = root; }
     auto work() const -> InputWork { return work_; }
     auto has_stream(PointerKey key) -> bool { return stream(key) != nullptr; }
+    auto can_capture(PointerKey key) -> bool {
+        auto state = stream(key);
+        return !busy_ && state && state->owners.is_empty();
+    }
+    void clear_capture(PointerKey key) {
+        if (auto state = stream(key))
+            state->direct_capture = false;
+    }
+    auto capture(PointerKey key, const InputSnapshot &snapshot, slice<PointerContact> contacts)
+        -> Result<empty, InputError> {
+        if (busy_)
+            return Err(InputError::Reentrant);
+        auto state = stream(key);
+        if (!state || !state->owners.is_empty())
+            return Err(InputError::InvalidSequence);
+        if (!state->direct_capture) {
+            auto cancelled = release(key, snapshot, contacts, CancelReason::Superseded);
+            if (cancelled.is_err())
+                return cancelled;
+            state->direct_capture = true;
+        }
+        return Ok(empty{});
+    }
     template <class T>
         requires rstd::Impled<T, InputParticipant>
     auto bind(UiId target, rstd::rc::Weak<T> receiver, bool global = false)
@@ -393,6 +417,7 @@ class InputArena {
                     cancel_candidate(candidate, context, CancelReason::Superseded);
             state->owners.clear();
             if (receiver->guard.alive()) {
+                state->direct_capture = false;
                 state->mode = ClaimMode::Exclusive;
                 state->group = 0;
                 state->owners.push(ParticipantId(participant));
@@ -409,7 +434,8 @@ class InputArena {
         }
         return Ok(rstd::move(changes));
     }
-    auto release(PointerKey pointer, const InputSnapshot &snapshot, slice<PointerContact> contacts)
+    auto release(PointerKey pointer, const InputSnapshot &snapshot, slice<PointerContact> contacts,
+                 CancelReason reason = CancelReason::Explicit)
         -> Result<empty, InputError> {
         auto state = stream(pointer);
         if (busy_)
@@ -423,8 +449,9 @@ class InputArena {
         } guard{busy_};
         InputContext context(snapshot, contacts, pointer);
         for (auto &candidate : state->candidates)
-            cancel_candidate(candidate, context, CancelReason::Explicit);
+            cancel_candidate(candidate, context, reason);
         state->owners.clear();
+        state->direct_capture = false;
         return Ok(empty{});
     }
     auto process(const InputPacket &packet, const InputSnapshot &snapshot, slice<PointerContact> contacts)
@@ -454,6 +481,8 @@ class InputArena {
             streams_.push(rstd::move(next));
             state = stream(key);
         }
+        if (state->direct_capture)
+            return Ok(Vec<OwnershipChange>{});
         Vec<ClaimRequest> requests;
         for (auto &candidate : state->candidates) {
             auto value = entry(candidate.id);
@@ -475,7 +504,8 @@ class InputArena {
             bool valid{true};
             for (usize i{}; i < decision.pointers.len(); ++i) {
                 auto affected = stream(decision.pointers[i]);
-                valid &= affected && (value->global || ancestor(snapshot, value->target, affected->original));
+                valid &= affected && !affected->direct_capture &&
+                         (value->global || ancestor(snapshot, value->target, affected->original));
                 if (affected && !affected->owners.is_empty())
                     valid &= affected->mode == ClaimMode::Shared && decision.mode == ClaimMode::Shared &&
                              affected->group && affected->group == decision.group;

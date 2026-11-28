@@ -370,8 +370,10 @@ void EventRouter::capture_native(Pointer &pointer, bool enabled) {
 void EventRouter::release(Pointer &pointer, bool shared) {
     auto owners = shared ? arena_.owners({pointer.device, pointer.id}) : Vec<UiId>{};
     auto previous = pointer.capture.take();
-    if (previous.is_some())
+    if (previous.is_some()) {
+        arena_.clear_capture({pointer.device, pointer.id});
         capture_native(pointer, false);
+    }
     if (previous.is_some())
         route(*update_, *previous, event(EventType::CaptureLost, pointer), true);
     if (previous.is_some())
@@ -673,11 +675,22 @@ void EventRouter::drain() {
             if (command.type == CommandType::Release) {
                 if (state->capture == command.target)
                     release(*state);
-            } else if ((state->buttons || state->contact) && state->capture != command.target) {
-                release(*state);
-                state->capture = command.target;
-                capture_native(*state, true);
-                route(*update_, *command.target, event(EventType::CaptureGained, *state), true);
+            } else if (state->buttons || state->contact) {
+                const bool changed = state->capture != command.target;
+                if (changed)
+                    release(*state);
+                if (command.capture_mode == PointerCaptureMode::Exclusive) {
+                    auto reserved = arena_.capture({command.device, command.pointer}, *update_, contacts_.as_slice());
+                    if (reserved.is_err()) {
+                        failure_ = Some(reserved.unwrap_err());
+                        continue;
+                    }
+                }
+                if (changed) {
+                    state->capture = command.target;
+                    capture_native(*state, true);
+                    route(*update_, *command.target, event(EventType::CaptureGained, *state), true);
+                }
             }
         }
     }
@@ -761,6 +774,9 @@ auto EventRouter::command(Command value) -> Result<empty, InputError> {
     if (value.type == CommandType::Capture || value.type == CommandType::Release) {
         auto state = pointer(value.pointer, value.device);
         if (!state || (value.type == CommandType::Capture && !state->buttons && !state->contact))
+            return Err(InputError::InvalidSequence);
+        if (value.type == CommandType::Capture && value.capture_mode == PointerCaptureMode::Exclusive &&
+            !arena_.can_capture({value.device, value.pointer}))
             return Err(InputError::InvalidSequence);
     }
     if (commands_.len() >= usize(256)) {
@@ -1992,9 +2008,9 @@ auto EventContext::hit_within() const -> bool {
     }
     return false;
 }
-auto EventContext::capture_pointer() -> Result<empty, InputError> {
-    return router_.command(
-        {EventRouter::CommandType::Capture, event_.input.pointer, Some(UiId(event_.current)), {}, event_.input.device});
+auto EventContext::capture_pointer(PointerCaptureMode mode) -> Result<empty, InputError> {
+    return router_.command({.type = EventRouter::CommandType::Capture, .pointer = event_.input.pointer,
+                            .target = Some(UiId(event_.current)), .device = event_.input.device, .capture_mode = mode});
 }
 auto EventContext::release_pointer() -> Result<empty, InputError> {
     return router_.command(

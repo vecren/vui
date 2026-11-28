@@ -232,7 +232,9 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
     };
 
     if (down) {
-        if (context.capture_pointer().is_err()) return;
+        const auto capture = input.pointer_kind == PointerKind::Mouse ? PointerCaptureMode::Exclusive
+                                                                     : PointerCaptureMode::Routed;
+        if (context.capture_pointer(capture).is_err()) return;
         pointer_ = Some(PointerKey(pointer));
         const auto start = box(Thumb::Start), end = box(Thumb::End);
         const auto distance_start = __builtin_fabs(current - ratios.start);

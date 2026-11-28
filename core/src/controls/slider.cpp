@@ -307,7 +307,9 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
         return;
     }
     if (input.type == EventType::PointerDown) {
-        if (shape->length <= 0 || context.capture_pointer().is_err())
+        const auto capture = input.pointer_kind == PointerKind::Mouse ? PointerCaptureMode::Exclusive
+                                                                     : PointerCaptureMode::Routed;
+        if (shape->length <= 0 || context.capture_pointer(capture).is_err())
             return;
         pointer_ = Some(pointer);
         grab_ = 0;
