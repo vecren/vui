@@ -15,6 +15,7 @@ struct DocumentTextContent {
     Scalar line_spacing{};
     Option<Scalar> line_height;
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
+    GlyphHinting hinting{GlyphHinting::Default};
     Scalar character_spacing{};
     TextSpacing spacing;
     Index max_lines{};

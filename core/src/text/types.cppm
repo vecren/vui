@@ -39,6 +39,7 @@ using vectext::TextFontStyle;
 using vectext::TextFontSpan;
 using vectext::TextFontSpans;
 using vectext::GlyphBitmap;
+using vectext::GlyphHinting;
 using vectext::FontRasterizer;
 using vectext::FontInstance;
 using vectext::FontSource;

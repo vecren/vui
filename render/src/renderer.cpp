@@ -410,9 +410,9 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
                 return Err(view.unwrap_err());
             original_view = view.unwrap();
         }
-        auto sampler = paint.kind == DrawKind::Glyph || paint.kind == DrawKind::BackdropFilter ||
-                               paint.kind == DrawKind::BackdropComposite ||
-                               ((paint.kind == DrawKind::Image || paint.kind == DrawKind::External) &&
+        auto sampler = paint.kind == DrawKind::BackdropFilter || paint.kind == DrawKind::BackdropComposite ||
+                               ((paint.kind == DrawKind::Glyph || paint.kind == DrawKind::Image ||
+                                 paint.kind == DrawKind::External) &&
                                 paint.sampling == ImageSampling::Linear)
                            ? context.glyph_sampler
                            : context.sampler;
@@ -758,12 +758,8 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                     return Err(Error{Stage::Unsupported});
                 if (value.transform.inverse().is_none())
                     continue;
-                auto scaled = glyph_scale(value.transform, raster_scale);
-                if (scaled.is_err())
-                    return Err(scaled.unwrap_err());
-                Scalar scale = scaled.unwrap();
+                Option<Scalar> legacy_scale;
                 item.kind = DrawKind::Glyph;
-                item.data.params[3] = 2;
                 item.clip = value.clip;
                 transform_values(item.data, value.transform);
                 struct Pass {
@@ -786,20 +782,47 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                         if (!fill.a)
                             continue;
                         color(fill.modulate(value.tint));
-                        auto resolved = cache.resolve(value.layout.fonts()[usize(glyph.font)], glyph.glyph, scale,
-                                                      max_extent, paint.outline * scale);
+                        const auto &font = value.layout.fonts()[usize(glyph.font)];
+                        const auto native = font.supports_raster_options();
+                        Point origin;
+                        auto bitmap_scale = surface.scale;
+                        vectext::GlyphRasterOptions raster_options;
+                        if (native) {
+                            raster_options = font.native_raster_options(value.layout.hinting(), bitmap_scale);
+                            const auto local_x = (value.origin.x + glyph.position.x) * bitmap_scale;
+                            const auto quarter_x = local_x * 4;
+                            const auto y = (value.origin.y + glyph.position.y) * bitmap_scale;
+                            if (!finite(quarter_x) || !finite(y))
+                                return Err(Error{Stage::Unsupported});
+                            const auto anchor_x = f64(local_x).floor().to_primitive();
+                            if (raster_options.supports_x_phase())
+                                raster_options.x_phase = static_cast<unsigned>(f64(quarter_x).floor().to_primitive() -
+                                                                              anchor_x * 4);
+                            origin = {anchor_x / bitmap_scale + paint.offset.x,
+                                      f64(y + .5).floor().to_primitive() / bitmap_scale + paint.offset.y};
+                        } else {
+                            if (!legacy_scale)
+                                legacy_scale = Some(rstd_try(glyph_scale(value.transform, raster_scale)));
+                            bitmap_scale = *legacy_scale;
+                            origin = {value.origin.x + paint.offset.x + glyph.position.x,
+                                      value.origin.y + paint.offset.y + glyph.position.y};
+                        }
+                        auto resolved = cache.resolve(font, glyph.glyph, bitmap_scale, max_extent,
+                                                      paint.outline * bitmap_scale, raster_options);
                         if (resolved.is_err())
                             return Err(resolved.unwrap_err());
                         auto entry = resolved.unwrap();
                         if (!entry.width || !entry.height)
                             continue;
+                        item.data.params[3] = native ? native_glyph_quad : 2;
+                        item.sampling = native ? ImageSampling::Nearest : ImageSampling::Linear;
                         item.resource_index = entry.page;
                         const auto &page = cache.pages[usize(entry.page)];
                         rectangle_values(
                             item.data.rect,
-                            {value.origin.x + paint.offset.x + glyph.position.x + (entry.bearing.x - 1) / scale,
-                             value.origin.y + paint.offset.y + glyph.position.y + (entry.bearing.y - 1) / scale,
-                             (entry.width + 2) / scale, (entry.height + 2) / scale});
+                            {origin.x + (entry.bearing.x - 1) / bitmap_scale,
+                             origin.y + (entry.bearing.y - 1) / bitmap_scale,
+                             (entry.width + 2) / bitmap_scale, (entry.height + 2) / bitmap_scale});
                         item.data.uv[0] = float(entry.x - 1) / page.width;
                         item.data.uv[1] = float(entry.y - 1) / page.height;
                         item.data.uv[2] = float(entry.width + 2) / page.width;

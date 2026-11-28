@@ -9,7 +9,7 @@ auto UiDocument::format_changed(const TextContent &text, TextFormat format) -> b
            text.size != format.size || text.direction != format.direction || text.wrap != format.wrap ||
            text.bold != format.bold || text.italic != format.italic || text.alignment != format.alignment ||
            text.line_spacing != format.line_spacing || text.line_height != format.line_height ||
-           text.line_height_alignment != format.line_height_alignment ||
+           text.line_height_alignment != format.line_height_alignment || text.hinting != format.hinting ||
            text.character_spacing != format.character_spacing || text.spacing != format.spacing ||
            text.max_lines != format.max_lines || text.overflow != format.overflow ||
            text.auto_size != format.auto_size || text.source != format.source ||
@@ -28,6 +28,7 @@ void UiDocument::assign_format(TextContent &text, TextFormat format) {
     text.line_spacing = format.line_spacing;
     text.line_height = format.line_height;
     text.line_height_alignment = format.line_height_alignment;
+    text.hinting = format.hinting;
     text.character_spacing = format.character_spacing;
     text.spacing = format.spacing;
     text.max_lines = format.max_lines;
@@ -51,6 +52,7 @@ auto UiDocument::text_format(const TextContent &text) -> TextFormat {
     result.line_spacing = text.line_spacing;
     result.line_height = text.line_height;
     result.line_height_alignment = text.line_height_alignment;
+    result.hinting = text.hinting;
     result.character_spacing = text.character_spacing;
     result.spacing = text.spacing;
     result.max_lines = text.max_lines;
@@ -85,6 +87,8 @@ auto UiDocument::merge_format(TextFormat current, TextFormat before, TextFormat 
         current.line_height = value.line_height;
     if (before.line_height_alignment != value.line_height_alignment)
         current.line_height_alignment = value.line_height_alignment;
+    if (before.hinting != value.hinting)
+        current.hinting = value.hinting;
     if (before.character_spacing != value.character_spacing)
         current.character_spacing = value.character_spacing;
     if (before.spacing != value.spacing)

@@ -245,6 +245,7 @@ class Renderer {
 
 namespace vui::gpu::detail {
 inline constexpr auto format = VK_FORMAT_R8G8B8A8_SRGB;
+inline constexpr float native_glyph_quad = 3;
 struct DrawData {
     float rect[4], color[4], row0[4], row1[4], params[4], surface[3];
     float image_edges;

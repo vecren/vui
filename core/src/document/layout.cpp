@@ -323,6 +323,7 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth, 
                                 text.line_spacing};
             request.line_height = text.line_height;
             request.line_height_alignment = text.line_height_alignment;
+            request.hinting = text.hinting;
             request.character_spacing = text.character_spacing;
             request.spacing = text.spacing;
             request.max_lines = text.max_lines;
@@ -347,6 +348,7 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth, 
             auto size = result->font_size();
             if (result->inline_objects() != text.inline_images.objects() || result->font_spans() != text.font_spans ||
                 result->line_breaks() != text.line_breaks ||
+                (text.hinting != GlyphHinting::Default && result->hinting() != text.hinting) ||
                 (text.line_height.is_some() && (result->line_height() != text.line_height ||
                                                 result->line_height_alignment() != text.line_height_alignment)) ||
                 (text.auto_size.is_some() &&

@@ -14,10 +14,11 @@ void GlyphCache::clear() {
     ++stats.clears;
 }
 
-auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index max_extent, Scalar outline)
-    -> Result<GlyphEntry, Error> {
+auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index max_extent, Scalar outline,
+                         vectext::GlyphRasterOptions options) -> Result<GlyphEntry, Error> {
     for (const auto &entry : entries)
-        if (entry.font == font.id() && entry.glyph == glyph && entry.scale == scale && entry.outline == outline) {
+        if (entry.font == font.id() && entry.glyph == glyph && entry.scale == scale && entry.outline == outline &&
+            entry.options == options) {
             ++stats.hits;
             return Ok(GlyphEntry(entry));
         }
@@ -26,7 +27,7 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
         return Err(Error{Stage::TextCacheLimit});
     GlyphBitmap bitmap;
     if (outline > 0) {
-        auto base = rstd_try(resolve(font, glyph, scale, max_extent));
+        auto base = rstd_try(resolve(font, glyph, scale, max_extent, 0, options));
         if (entries.len() >= usize(limits.max_entries))
             return Err(Error{Stage::TextCacheLimit});
         if (base.width && base.height) {
@@ -69,10 +70,10 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
         }
     } else {
         ++stats.rasterizations;
-        bitmap =
-            rstd_try(font.rasterize(glyph, scale), Err(Error{Stage::TextRaster, VK_SUCCESS, Some(rstd::move(_e))}));
+        bitmap = rstd_try(font.rasterize(glyph, scale, options),
+                          Err(Error{Stage::TextRaster, VK_SUCCESS, Some(rstd::move(_e))}));
     }
-    GlyphEntry entry{font.id(), glyph, scale, outline};
+    GlyphEntry entry{font.id(), glyph, scale, outline, options};
     entry.width = bitmap.width;
     entry.height = bitmap.height;
     entry.bearing = {bitmap.origin.x, bitmap.origin.y};

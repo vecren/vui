@@ -13,5 +13,10 @@ void main() {
     local = pc.rect.xy - margin + corners[gl_VertexIndex] * (pc.rect.zw + margin * 2);
     vec3 p = vec3(local, 1);
     vec2 position = vec2(dot(pc.row0.xyz,p), dot(pc.row1.xyz,p));
+    const float native_glyph_quad = 3;
+    if (pc.params.w == native_glyph_quad) {
+        vec2 pixel_scale = vec2(pc.row0.w, pc.row1.w);
+        position = floor(position * pixel_scale + 0.5) / pixel_scale;
+    }
     gl_Position = vec4(position / pc.surface.xy * 2 - 1, 0, 1);
 }
