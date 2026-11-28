@@ -53,7 +53,7 @@ auto RangeSliderState::selected(UiId target) const -> Option<Thumb> {
 
 auto RangeSliderState::status() const -> RangeSliderStatus {
     const auto current = session_.input().focused();
-    return {values_, {options_.ratio(values_.start), options_.ratio(values_.end)}, dragging_,
+    return {values_, {options_.ratio(values_.start), options_.ratio(values_.end)}, pointer_ ? thumb_ : None<Thumb>(),
         current ? selected(*current) : None<Thumb>()};
 }
 
@@ -114,9 +114,11 @@ auto RangeSliderState::refresh_presentation(bool position_changed) -> Result<emp
 }
 
 void RangeSliderState::clear_press() {
+    touch_.clear();
+    touch_tap_ = None();
+    thumb_ = None();
     if (!pointer_) return;
     pointer_ = None();
-    dragging_ = None();
     (void)refresh_presentation(false);
 }
 
@@ -130,8 +132,9 @@ auto RangeSliderState::connect(UiId id) -> Result<empty, ControlError> {
                     state->clear_press();
         }), Err(ControlError{{}, Some(_e)}));
     id_ = id;
-    availability_ = rstd::move(availability);
     rstd_try(refresh_semantics(), Err(ControlError{Some(_e), {}}));
+    rstd_try(touch_.connect(session_, id));
+    availability_ = rstd::move(availability);
     return Ok(empty{});
 }
 
@@ -193,14 +196,31 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
     const auto &input = event.input;
     const PointerKey pointer{input.device, input.pointer};
     if (input.type == EventType::CaptureLost || input.type == EventType::PointerCancel) {
+        touch_.cancel(event);
         if (pointer_ == Some(PointerKey(pointer))) clear_press();
+        return;
+    }
+    if (input.type == EventType::CaptureGained && event.target == event.current && touch_.take_capture(pointer)) {
+        pointer_ = Some(PointerKey(pointer));
+        (void)refresh_presentation(false);
         return;
     }
     const bool down = input.type == EventType::PointerDown;
     const bool up = input.type == EventType::PointerUp;
+    const bool touch = input.pointer_kind == PointerKind::Touch;
     if (!down && !up && input.type != EventType::PointerMove) return;
-    if ((down || up) && input.pointer_kind != PointerKind::Touch && input.button != PointerButton::Primary) return;
-    if (down ? bool(pointer_) : pointer_ != Some(PointerKey(pointer))) return;
+    if (up && touch && touch_.matches(pointer)) {
+        const auto thumb = thumb_;
+        const auto value = touch_tap_;
+        clear_press();
+        if (thumb && value)
+            write(*thumb, *value);
+        context.prevent_default();
+        context.stop_propagation();
+        return;
+    }
+    if ((down || up) && !touch && input.button != PointerButton::Primary) return;
+    if (down ? bool(pointer_) || touch_.pending() : pointer_ != Some(PointerKey(pointer))) return;
     const auto position = context.content_position();
     const auto *track_node = context.visual(parts_.track);
     if (!position || !track_node || !track_node->layout_slot || length(options_.axis, *track_node->layout_slot) <= 0) {
@@ -226,16 +246,15 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
         return visual && visual->layout_slot ? *visual->layout_slot : Rect{};
     };
     const auto move_selected = [&] {
-        const auto handle = box(*dragging_);
+        const auto handle = box(*thumb_);
         const auto ratio = ratio_at(along - grab_ * length(axis, handle));
-        write(*dragging_, options_.minimum + ratio * (options_.maximum - options_.minimum));
+        write(*thumb_, options_.minimum + ratio * (options_.maximum - options_.minimum));
     };
 
     if (down) {
         const auto capture = input.pointer_kind == PointerKind::Mouse ? PointerCaptureMode::Exclusive
                                                                      : PointerCaptureMode::Routed;
-        if (context.capture_pointer(capture).is_err()) return;
-        pointer_ = Some(PointerKey(pointer));
+        if (!touch && context.capture_pointer(capture).is_err()) return;
         const auto start = box(Thumb::Start), end = box(Thumb::End);
         const auto distance_start = __builtin_fabs(current - ratios.start);
         const auto distance_end = __builtin_fabs(current - ratios.end);
@@ -251,25 +270,31 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
             grab_ = coordinate(axis, *position) - (beginning + handle_length / 2);
             if (!coincident) grab_ /= handle_length;
         }
-        if (!coincident) {
-            dragging_ = Some(Thumb(thumb));
-            if (!on_thumb) move_selected();
+        thumb_ = coincident ? None<Thumb>() : Some(Thumb(thumb));
+        if (touch) {
+            touch_.begin(input, event.current, axis);
+            touch_tap_ = on_thumb ? None<Scalar>()
+                                  : Some(options_.minimum + current * (options_.maximum - options_.minimum));
+        } else {
+            pointer_ = Some(PointerKey(pointer));
+            if (!on_thumb)
+                move_selected();
+            (void)refresh_presentation(false);
         }
-        (void)refresh_presentation(false);
     } else {
-        if (!dragging_) {
+        if (!thumb_) {
             const auto delta = ratio_at(along - grab_) - ratios.start;
             if (delta < -1e-9)
-                dragging_ = Some(Thumb::Start);
+                thumb_ = Some(Thumb::Start);
             else if (delta > 1e-9)
-                dragging_ = Some(Thumb::End);
-            if (dragging_) {
-                const auto handle_length = length(axis, box(*dragging_));
+                thumb_ = Some(Thumb::End);
+            if (thumb_) {
+                const auto handle_length = length(axis, box(*thumb_));
                 grab_ = handle_length > 0 ? grab_ / handle_length : 0;
                 (void)refresh_presentation(false);
             }
         }
-        if (dragging_) move_selected();
+        if (thumb_) move_selected();
         if (up) {
             clear_press();
             (void)context.release_pointer();

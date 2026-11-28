@@ -33,7 +33,9 @@ class RangeSliderState {
     Signal<void(SliderRange)> changed_;
     Binding availability_;
     Option<PointerKey> pointer_;
-    Option<RangeSliderThumb> dragging_;
+    detail::SliderTouchGesture touch_;
+    Option<RangeSliderThumb> thumb_;
+    Option<Scalar> touch_tap_;
     bool semantics_pending_{};
     Scalar grab_{};
 

@@ -21,6 +21,37 @@ struct SliderStatus {
     Scalar value{}, ratio{};
     bool dragging{};
 };
+}
+
+namespace vui::detail {
+class SliderTouchGesture {
+    struct Recognizer {
+        struct Press {
+            PointerKey pointer;
+            Point origin;
+            UiId coordinates;
+            SliderAxis axis;
+            bool claiming{};
+        };
+        Option<Press> press;
+        auto observe(InputContext &context, const InputPacket &packet) -> InputDecision;
+        void cancel(InputContext &context, CancelReason);
+    };
+    Option<rstd::rc::Rc<Recognizer>> recognizer_;
+    ParticipantRegistration registration_;
+
+  public:
+    auto connect(UiSession &session, UiId id) -> Result<empty, ControlError>;
+    void begin(const InputEvent &input, UiId coordinates, SliderAxis axis);
+    auto pending() const -> bool;
+    auto matches(PointerKey pointer) const -> bool;
+    auto take_capture(PointerKey pointer) -> bool;
+    void cancel(const RoutedEvent &event);
+    void clear();
+};
+}
+
+export namespace vui {
 class SliderState {
     UiSession &session_;
     SliderOptions options_;
@@ -31,6 +62,8 @@ class SliderState {
     String label_;
     bool semantics_pending_{};
     Option<PointerKey> pointer_;
+    detail::SliderTouchGesture touch_;
+    Option<Scalar> touch_tap_;
     Binding availability_;
     Signal<void(Scalar)> changed_;
     struct Geometry {
@@ -44,6 +77,7 @@ class SliderState {
     auto refresh_presentation(bool position_changed) -> Result<empty, UiError>;
     void clear_press();
     auto write(Scalar value) -> bool;
+    auto value_at(const Geometry &geometry) const -> Scalar;
     void drag(const Geometry &geometry);
 
   public:
