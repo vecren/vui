@@ -1732,6 +1732,8 @@ class LazyRuntime {
 struct LazyLayout {
     Rc<LazyRuntime> runtime;
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
+        if (context.measuring_intrinsics())
+            return Err(UiError::InvalidValue);
         return runtime.get()->measure(context, limits);
     }
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {

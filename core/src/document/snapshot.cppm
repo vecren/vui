@@ -35,6 +35,10 @@ struct UiVisual {
     bool hit_self{true};
     Option<Rect> text_input_area;
     ModifierGeometry content_geometry;
+    Vec<UiId> stacked_children;
+    auto stacking_order() const -> slice<UiId> {
+        return stacked_children.is_empty() ? children.as_slice() : stacked_children.as_slice();
+    }
     auto content_position(Point local) const -> Option<Point> {
         auto inverse = content_geometry.local_to_node.inverse();
         if (inverse.is_none())

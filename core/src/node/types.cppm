@@ -21,6 +21,10 @@ struct ScrollAxes {
     bool horizontal{}, vertical{true};
     friend auto operator==(const ScrollAxes &, const ScrollAxes &) -> bool = default;
 };
+struct ViewportLayoutOptions {
+    bool fit_width{}, fit_height{}, clip_when_fits{true};
+    friend auto operator==(const ViewportLayoutOptions &, const ViewportLayoutOptions &) -> bool = default;
+};
 enum class ViewportBoundary { Clamped, Unclamped };
 struct ViewportMetrics {
     Size viewport, extent;
@@ -61,10 +65,11 @@ struct NodeStyle {
     Option<Rect> text_input_area;
     Color content_tint{1, 1, 1, 1};
     Color paint_color{1, 1, 1, 1};
+    Scalar z_index{};
     friend auto operator==(const NodeStyle &, const NodeStyle &) -> bool = default;
     auto valid() const -> bool {
         return layout.valid() && background.valid() && content_tint.valid() && paint_color.valid() && finite(radius) &&
-               radius >= 0 && RenderProperties{transform, {}, clip, opacity, visible}.valid() &&
+               radius >= 0 && finite(z_index) && RenderProperties{transform, {}, clip, opacity, visible}.valid() &&
                (text_input_area.is_none() || text_input_area->valid());
     }
 };

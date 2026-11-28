@@ -18,12 +18,27 @@ struct DocumentSubcomposition {
     BindingGuard guard;
     Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> callback;
     Option<LayoutConstraints> completed;
+    Option<LayoutMeasurements> measured;
+    Option<LayoutMeasurements> published_measurements;
     Option<SubcompositionRequest> request;
     Serial mount{};
     bool dispatched{};
+    bool measurement_driven{};
     DocumentSubcomposition(UiId node, BindingGuard binding,
-                           Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> receiver)
-        : target(node), guard(rstd::move(binding)), callback(rstd::move(receiver)) {}
+                           Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> receiver,
+                           bool measurement_driven)
+        : target(node), guard(rstd::move(binding)), callback(rstd::move(receiver)),
+          measurement_driven(measurement_driven) {}
+    void remount(Serial generation) {
+        if (mount == generation)
+            return;
+        mount = generation;
+        completed = None();
+        measured = None();
+        published_measurements = None();
+        request = None();
+        dispatched = false;
+    }
 };
 }
 

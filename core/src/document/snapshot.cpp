@@ -21,11 +21,14 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
     auto clip = node.style.clip;
     Transform clip_transform;
     if (node.viewport.is_some()) {
-        auto size = (*node.viewport)->metrics.viewport;
-        auto padding = node.modifiers.is_empty() ? node.style.layout.padding : Scalar(0);
-        clip = {true, {padding, padding, size.width, size.height}, 0};
-        if (!node.modifiers.is_empty())
-            clip_transform = node.modifier_content_transform;
+        const auto &viewport = **node.viewport;
+        if (viewport.options.clip_when_fits || viewport.metrics.maximum != Point{} || viewport.metrics.offset != Point{}) {
+            const auto size = viewport.metrics.viewport;
+            const auto padding = node.modifiers.is_empty() ? node.style.layout.padding : Scalar(0);
+            clip = {true, {padding, padding, size.width, size.height}, 0};
+            if (!node.modifiers.is_empty())
+                clip_transform = node.modifier_content_transform;
+        }
     }
     Rect layout_bounds{0, 0, node.measured.width, node.measured.height};
     auto content_bounds = layout_bounds;
@@ -71,8 +74,28 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
             return Err(geometry.unwrap_err());
         visual.content_geometry = geometry.unwrap();
     }
-    for (auto child : node.children)
-        visual.children.push(UiId(child));
+    visual.children = Vec<UiId>::from(node.children.as_slice());
+    if (node.children.len() > usize(1)) {
+        auto z_at = [&](usize index) { return resolve(node.children[index])->style.z_index; };
+        auto previous = z_at(usize());
+        for (usize i(1); i < node.children.len(); ++i) {
+            const auto z = z_at(i);
+            if (previous > z) {
+                auto order = Vec<usize>::with_capacity(node.children.len());
+                for (usize logical{}; logical < node.children.len(); ++logical)
+                    order.push(usize(logical));
+                rstd::slice_::sort_unstable_by(order.as_mut_slice().as_mut_ref(), [&](usize a, usize b) {
+                    const auto left = z_at(a), right = z_at(b);
+                    return left < right || (left == right && a < b);
+                });
+                visual.stacked_children.reserve(node.children.len());
+                for (auto logical : order)
+                    visual.stacked_children.push(UiId(node.children[logical]));
+                break;
+            }
+            previous = z;
+        }
+    }
     return Ok(rstd::move(visual));
 }
 
@@ -265,7 +288,7 @@ auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<Pa
             return Err(UiError::InvalidValue);
         auto index = Index(snapshot.entries_.len().to_primitive());
         snapshot.entries_.push({entry.properties, rstd::move(entry.content), parent});
-        for (auto child : entry.children) {
+        for (auto child : entry.stacking_order()) {
             auto copied = self(self, child, Some(Index(index)));
             if (copied.is_err())
                 return copied;

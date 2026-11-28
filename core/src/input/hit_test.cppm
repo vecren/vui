@@ -33,8 +33,9 @@ class HitTest {
             if (coordinates.is_none() || !node->properties.layout_clip.contains(coordinates->map(local)))
                 return None();
         }
-        for (auto i = node->children.len(); i > usize(); --i) {
-            auto hit = target(update, node->children[i - usize(1)], local, depth + 1);
+        const auto children = node->stacking_order();
+        for (auto i = children.len(); i > usize(); --i) {
+            auto hit = target(update, children[i - usize(1)], local, depth + 1);
             if (hit.is_some())
                 return hit;
         }

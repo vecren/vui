@@ -1671,6 +1671,9 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                                                                                       : state->hover;
                 if (target.is_some())
                     route(*update_, *target, input);
+            } else if (starting && state->inside_window) {
+                if (auto target = scopes_.outside_press_target())
+                    route(*update_, *target, input, true);
             }
             drain();
             if (input.type == EventType::PointerUp) {

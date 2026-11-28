@@ -156,6 +156,10 @@ auto accessibility_class(SemanticsRole role) -> const char * {
         return "android.widget.Switch";
     case SemanticsRole::Image:
         return "android.widget.ImageView";
+    case SemanticsRole::RadioButton:
+        return "android.widget.RadioButton";
+    case SemanticsRole::Checkbox:
+        return "android.widget.CheckBox";
     default:
         return "android.view.View";
     }

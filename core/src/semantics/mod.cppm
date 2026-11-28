@@ -6,7 +6,7 @@ import :document.interface;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class SemanticsRole { Generic, Text, Button, Slider, TextField, ScrollArea, Dialog, Switch, Image };
+enum class SemanticsRole { Generic, Text, Button, Slider, TextField, ScrollArea, Dialog, Switch, Image, RadioButton, Checkbox };
 
 struct SemanticsCollection {
     Option<Index> rows, columns;

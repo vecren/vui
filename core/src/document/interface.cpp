@@ -31,6 +31,11 @@ void UiDocument::style_changed(UiId id, Node &node, const NodeStyle &base) {
         return;
     auto before = effective_style(node, base);
     auto after = effective_style(node);
+    if (before.z_index != after.z_index) {
+        if (node.parent)
+            invalidate_input(*node.parent);
+        before.z_index = after.z_index;
+    }
     if (before == after) {
         changed(false);
         return;
@@ -104,6 +109,12 @@ auto UiDocument::set_opacity(UiId id, Scalar value) -> Result<empty, UiError> {
     NodeStyle style;
     style.opacity = value;
     return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::Opacity}));
+}
+
+auto UiDocument::set_z_index(UiId id, Scalar value) -> Result<empty, UiError> {
+    NodeStyle style;
+    style.z_index = value;
+    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::ZIndex}));
 }
 
 auto UiDocument::set_content_tint(UiId id, Color value) -> Result<empty, UiError> {

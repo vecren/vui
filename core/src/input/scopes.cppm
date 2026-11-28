@@ -46,6 +46,7 @@ struct InputScopeOptions {
     FocusBoundary focus{FocusBoundary::Contained};
     PointerBoundary pointer{PointerBoundary::Unrestricted};
     Option<ScopeId> parent;
+    bool redirect_outside_press{};
     auto operator==(const InputScopeOptions &) const -> bool = default;
 };
 class InputScopes;
@@ -122,7 +123,7 @@ class InputScopes {
     Vec<ScopeEvent> scope_events_;
     Vec<FocusRequestEvent> focus_events_;
     Vec<FocusRequestEvent> focus_results_;
-    Option<UiId> focus_root_, pointer_root_;
+    Option<UiId> focus_root_, pointer_root_, outside_press_target_;
     bool closed_{};
     ScopeDiagnostics diagnostics_;
     auto find(ScopeId id) -> InputScopeState * {
@@ -170,14 +171,17 @@ class InputScopes {
     void roots() {
         focus_root_ = None();
         pointer_root_ = None();
+        outside_press_target_ = None();
         for (auto &value : scopes_) {
             const auto &state = *value.get();
             if (state.status != ScopeStatus::Active)
                 continue;
             if (state.options.focus == FocusBoundary::Contained)
                 focus_root_ = Some(UiId(state.root));
-            if (state.options.pointer == PointerBoundary::BlockOutside)
+            if (state.options.pointer == PointerBoundary::BlockOutside) {
                 pointer_root_ = Some(UiId(state.root));
+                outside_press_target_ = state.options.redirect_outside_press ? pointer_root_ : None<UiId>();
+            }
         }
     }
 
@@ -253,6 +257,7 @@ class InputScopes {
     }
     auto pointer_root() const -> Option<UiId> { return pointer_root_; }
     auto focus_root() const -> Option<UiId> { return focus_root_; }
+    auto outside_press_target() const -> Option<UiId> { return outside_press_target_; }
     auto allows(const InputSnapshot &snapshot, UiId target, bool pointer) const -> bool {
         auto root = pointer ? pointer_root_ : focus_root_;
         return root.is_none() || input_descendant(snapshot, *root, target);

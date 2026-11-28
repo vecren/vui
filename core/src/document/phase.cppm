@@ -5,7 +5,7 @@ import :node.types;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class UiPhase { Measure, Placement, Paint };
+enum class UiPhase { Measure, Placement, Paint, IntrinsicMeasure };
 struct UiPhaseDiagnostic {
     UiId target;
     UiPhase phase;

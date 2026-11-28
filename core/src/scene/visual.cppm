@@ -59,16 +59,18 @@ class VisualBuilder {
     }
     static auto children(const UiVisual &visual, const Published &state) -> Children {
         Vec<RenderId> result;
-        for (auto child : visual.children)
+        for (auto child : visual.stacking_order())
             result.push(id(state, child));
         return Children(rstd::move(result));
     }
     static auto same_children(const UiVisual &a, const Published &a_state, const UiVisual &b, const Published &b_state)
         -> bool {
-        if (a.children.len() != b.children.len())
+        const auto first = a.stacking_order();
+        const auto second = b.stacking_order();
+        if (first.len() != second.len())
             return false;
-        for (usize i{}; i < a.children.len(); ++i)
-            if (id(a_state, a.children[i]) != id(b_state, b.children[i]))
+        for (usize i{}; i < first.len(); ++i)
+            if (id(a_state, first[i]) != id(b_state, second[i]))
                 return false;
         return true;
     }

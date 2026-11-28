@@ -44,6 +44,7 @@ struct ScrollStyle {
     Point wheel_direction{1, 1};
     ScrollMotionOptions motion;
     bool user_scroll_enabled{true}, reverse_semantics{};
+    ViewportLayoutOptions viewport_layout;
     auto valid() const -> bool {
         return finite(line_step) && line_step > 0 &&
                (wheel_mode == ScrollWheelMode::Direct || wheel_mode == ScrollWheelMode::SingleAxis) &&

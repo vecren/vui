@@ -108,7 +108,7 @@ auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults)
     if (document_.routing() || !document_.can_animate())
         return Err(UiError::Routing);
     constexpr auto valid_actions = semantics_action_mask(SemanticsAction::ScrollToPosition) * 2u - 1u;
-    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::Image) ||
+    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::Checkbox) ||
         (properties.actions & ~valid_actions))
         return Err(UiError::InvalidValue);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {

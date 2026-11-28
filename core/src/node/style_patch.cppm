@@ -27,6 +27,7 @@ enum class NodeStyleField {
     TextInputArea,
     ContentTint,
     PaintColor,
+    ZIndex,
     Count
 };
 class NodeStylePatch {
@@ -108,6 +109,8 @@ class NodeStylePatch {
             patch.fields_ |= bit(NodeStyleField::ContentTint);
         if (before.paint_color != value.paint_color)
             patch.fields_ |= bit(NodeStyleField::PaintColor);
+        if (before.z_index != value.z_index)
+            patch.fields_ |= bit(NodeStyleField::ZIndex);
         patch.value_ = rstd::move(value);
         return patch;
     }
@@ -163,6 +166,8 @@ class NodeStylePatch {
             current.content_tint = value_.content_tint;
         if (contains(NodeStyleField::PaintColor))
             current.paint_color = value_.paint_color;
+        if (contains(NodeStyleField::ZIndex))
+            current.z_index = value_.z_index;
         return current;
     }
 };

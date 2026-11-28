@@ -468,6 +468,8 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
             node->children_owner = Some(UiTreePermit(*entry.children_owner));
         if (entry.axes.is_some())
             (*node->viewport)->axes = *entry.axes;
+        if (entry.viewport_layout.is_some())
+            (*node->viewport)->options = *entry.viewport_layout;
         if (entry.relation_changed) {
             ++node->relation_generation;
             node->parent = entry.parent;

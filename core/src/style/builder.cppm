@@ -294,6 +294,14 @@ class NodeStyleBuilder {
         opacity(rstd::move(value));
         return rstd::move(*this);
     }
+    auto z_index(Scalar value) & -> NodeStyleBuilder & {
+        value_.z_index = value;
+        return *this;
+    }
+    auto z_index(Scalar value) && -> NodeStyleBuilder {
+        z_index(value);
+        return rstd::move(*this);
+    }
     auto visible(bool value) & -> NodeStyleBuilder & {
         value_.visible = rstd::move(value);
         return *this;

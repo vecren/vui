@@ -14,7 +14,8 @@ auto valid_popup_options(const PopupOptions &options) -> bool {
 }
 auto popup_scope_options(const PopupOptions &options) -> InputScopeOptions {
     return {options.modal ? FocusBoundary::Contained : FocusBoundary::Unrestricted,
-            options.modal ? PointerBoundary::BlockOutside : PointerBoundary::Unrestricted, options.parent_scope};
+            options.modal ? PointerBoundary::BlockOutside : PointerBoundary::Unrestricted, options.parent_scope,
+            options.modal && options.outside_press == OutsidePressPolicy::RequestClose};
 }
 auto popup_style(UiDocument &ui, UiId root, const PopupOptions &options) -> Result<empty, UiError> {
     NodeStyle style;

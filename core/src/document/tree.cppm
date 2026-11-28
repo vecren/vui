@@ -16,6 +16,10 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+struct DocumentIntrinsicSize {
+    LayoutConstraints constraints;
+    Size size;
+};
 struct DocumentNode {
     LayoutKind kind;
     NodeStyle style;
@@ -23,6 +27,7 @@ struct DocumentNode {
     Vec<UiId> children;
     Size measured, desired;
     Option<LayoutConstraints> measure_constraints;
+    Option<Box<DocumentIntrinsicSize>> intrinsic_size;
     bool measure_dirty{true}, arrange_dirty{true}, subtree_arrange_dirty{true};
     bool pending_layout{}, constraint_conflict{};
     Option<Rect> arranged_slot;
@@ -43,7 +48,7 @@ struct DocumentNode {
     Option<Rect> layout_text_input_area;
     bool paint_dirty{true};
     bool premeasured{};
-    rstd::rc::Rc<DocumentPhaseObservation> phase_observations[3];
+    rstd::rc::Rc<DocumentPhaseObservation> phase_observations[4];
     DisplayList content;
     Option<Box<RenderProperties>> frozen_paint;
     Serial mount_generation{1}, relation_generation{1};

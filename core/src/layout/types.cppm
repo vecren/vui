@@ -18,6 +18,30 @@ struct LayoutConstraints {
                (max_height.is_none() || (finite(*max_height) && *max_height >= min_height));
     }
 };
+class LayoutMeasurements {
+    LayoutConstraints constraints_;
+    rstd::rc::Rc<Vec<Size>> children_;
+
+  public:
+    LayoutMeasurements(LayoutConstraints constraints, Vec<Size> children)
+        : constraints_(constraints), children_(rstd::rc::make_rc<Vec<Size>>(rstd::move(children))) {}
+    LayoutMeasurements(const LayoutMeasurements &) = default;
+    LayoutMeasurements(LayoutMeasurements &&) = default;
+    auto operator=(const LayoutMeasurements &) -> LayoutMeasurements & = default;
+    auto operator=(LayoutMeasurements &&) -> LayoutMeasurements & = default;
+    auto constraints() const -> LayoutConstraints { return constraints_; }
+    auto children() const -> slice<Size> { return children_->as_slice(); }
+    friend auto operator==(const LayoutMeasurements &a, const LayoutMeasurements &b) -> bool {
+        if (a.constraints_ != b.constraints_ || a.children().len() != b.children().len())
+            return false;
+        if (a.children_.get() == b.children_.get())
+            return true;
+        for (usize i{}; i < a.children().len(); ++i)
+            if (a.children()[i] != b.children()[i])
+                return false;
+        return true;
+    }
+};
 struct LayoutStyle {
     Option<Scalar> width, height;
     Scalar gap{}, padding{};

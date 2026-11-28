@@ -8,37 +8,40 @@ struct UiDocument::ModifierMeasure final : ModifierMeasureContext {
     UiId id;
     usize index;
     Index depth;
+    bool intrinsic;
     bool called{};
     Option<UiError> error;
-    ModifierMeasure(UiDocument &owner, UiId target, usize position, Index level)
-        : document(owner), id(target), index(position), depth(level) {}
+    ModifierMeasure(UiDocument &owner, UiId target, usize position, Index level, bool probe)
+        : document(owner), id(target), index(position), depth(level), intrinsic(probe) {}
     auto node_id() const -> UiId override { return id; }
     auto role() const -> NodeStateKey override { return document.resolve(id)->modifiers[index].role; }
+    auto measuring_intrinsics() const -> bool override { return intrinsic; }
     auto measure_content(LayoutConstraints constraints) -> Result<Size, UiError> override {
         if (called || !constraints.valid()) {
             error = Some(UiError::InvalidValue);
             return Err(*error);
         }
         called = true;
-        auto result = document.measure_modifier(id, index + usize(1), constraints, depth);
+        auto result = document.measure_modifier(id, index + usize(1), constraints, depth, intrinsic);
         if (result.is_err()) {
             error = Some(result.unwrap_err());
             return Err(*error);
         }
-        document.resolve(id)->modifiers[index].content_desired = result.unwrap();
+        if (!intrinsic)
+            document.resolve(id)->modifiers[index].content_desired = *result;
         return result;
     }
 };
 
-auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constraints, Index depth)
+auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constraints, Index depth, bool intrinsic)
     -> Result<Size, UiError> {
     auto &node = *resolve(id);
     if (index == node.modifiers.len())
-        return measure_content(id, constraints, depth);
+        return measure_content(id, constraints, depth, intrinsic);
     auto &entry = node.modifiers[index];
     if (!entry.binding.alive())
         return Err(UiError::Cancelled);
-    ModifierMeasure context(*this, id, index, depth);
+    ModifierMeasure context(*this, id, index, depth, intrinsic);
     auto result =
         entry.receiver->layout() ? entry.receiver->measure(context, constraints) : context.measure_content(constraints);
     if (context.error.is_some())
@@ -52,7 +55,8 @@ auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constr
         (constraints.max_width.is_some() && size.width > *constraints.max_width) ||
         (constraints.max_height.is_some() && size.height > *constraints.max_height))
         return Err(UiError::InvalidValue);
-    entry.desired = size;
+    if (!intrinsic)
+        entry.desired = size;
     return result;
 }
 

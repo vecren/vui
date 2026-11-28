@@ -3,6 +3,18 @@ import :document.interface;
 using namespace rstd::prelude;
 
 namespace vui {
+auto UiDocument::bind_subcomposition_receiver(UiId id,
+    Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> receiver, bool measurement_driven)
+    -> Result<SubcompositionLease, UiError> {
+    auto binding = bindings_.make();
+    auto state = rstd::rc::make_rc<DocumentSubcomposition>(
+        id, binding.guard(), rstd::move(receiver), measurement_driven);
+    auto installed = install_subcomposition(id, state.clone());
+    if (installed.is_err())
+        return Err(installed.unwrap_err());
+    return Ok(SubcompositionLease(rstd::move(state), rstd::move(binding)));
+}
+
 auto UiDocument::install_subcomposition(UiId id, rstd::rc::Rc<DocumentSubcomposition> state) -> Result<empty, UiError> {
     if (!can_route())
         return Err(UiError::Routing);
@@ -39,12 +51,9 @@ auto UiDocument::require_subcomposition(UiId id, LayoutConstraints constraints) 
     if (receiver.is_none() || !receiver->get()->guard.alive())
         return None();
     auto &state = *receiver->get();
-    if (state.mount != node.mount_generation) {
-        state.mount = node.mount_generation;
-        state.completed = None();
-        state.request = None();
-        state.dispatched = false;
-    }
+    state.remount(node.mount_generation);
+    if (state.measurement_driven)
+        return None();
     if (state.completed == Some(constraints) && state.request.is_none())
         return None();
     if (state.request.is_none() || state.request->constraints != constraints) {
@@ -52,6 +61,28 @@ auto UiDocument::require_subcomposition(UiId id, LayoutConstraints constraints) 
         state.dispatched = false;
     }
     return Some(UiError::LayoutPending);
+}
+
+auto UiDocument::require_measurement_subcomposition(UiId id, LayoutMeasurements measurements)
+    -> Result<empty, UiError> {
+    auto &node = *resolve(id);
+    auto receiver = node.subcomposition.upgrade();
+    if (!receiver || !receiver->get()->guard.alive() || !receiver->get()->measurement_driven ||
+        !measurements.constraints().valid())
+        return Err(UiError::InvalidValue);
+    for (const auto &size : measurements.children())
+        if (!size.valid())
+            return Err(UiError::InvalidValue);
+    auto &state = *receiver->get();
+    state.remount(node.mount_generation);
+    if (!state.request && state.published_measurements && *state.published_measurements == measurements)
+        return Ok(empty{});
+    if (!state.measured || *state.measured != measurements) {
+        state.request = Some(SubcompositionRequest{id, new_session(), measurements.constraints()});
+        state.measured = Some(rstd::move(measurements));
+        state.dispatched = false;
+    }
+    return Err(UiError::LayoutPending);
 }
 
 auto UiDocument::complete_subcomposition(const SubcompositionLease &lease, SubcompositionRequest request)
@@ -70,7 +101,10 @@ auto UiDocument::complete_subcomposition(const SubcompositionLease &lease, Subco
         return Err(UiError::Cancelled);
     if (state.mount != node->mount_generation || state.request != Some(request))
         return Ok(false);
-    state.completed = Some(request.constraints);
+    if (state.measurement_driven)
+        state.published_measurements = rstd::exchange(state.measured, None());
+    else
+        state.completed = Some(request.constraints);
     state.request = None();
     state.dispatched = false;
     changed(true, Some(request.target));

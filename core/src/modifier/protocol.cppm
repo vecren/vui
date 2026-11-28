@@ -10,6 +10,7 @@ class ModifierMeasureContext {
     virtual ~ModifierMeasureContext() = default;
     virtual auto node_id() const -> UiId = 0;
     virtual auto role() const -> NodeStateKey = 0;
+    virtual auto measuring_intrinsics() const -> bool { return false; }
     virtual auto measure_content(LayoutConstraints) -> Result<Size, UiError> = 0;
 };
 class ModifierArrangeContext {

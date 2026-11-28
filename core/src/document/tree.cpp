@@ -4,22 +4,20 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+void UiDocument::invalidate_input(UiId id) {
+    for (auto changed : input_changes_)
+        if (changed == id)
+            return;
+    input_changes_.push(UiId(id));
+}
+
 void UiDocument::changed(bool layout, Option<UiId> target) {
     if (target.is_some()) {
-        bool known{};
-        for (auto id : input_changes_)
-            known |= id == *target;
-        if (!known)
-            input_changes_.push(UiId(*target));
+        invalidate_input(*target);
         auto node = resolve(*target);
         if (node && node->viewport.is_some())
-            for (auto child : node->children) {
-                bool present{};
-                for (auto changed_id : input_changes_)
-                    present |= changed_id == child;
-                if (!present)
-                    input_changes_.push(UiId(child));
-            }
+            for (auto child : node->children)
+                invalidate_input(child);
     }
     if (revision_ == ~Serial{})
         rstd::panic("vui document revision exhausted");
@@ -31,6 +29,7 @@ void UiDocument::changed(bool layout, Option<UiId> target) {
         else
             for (auto &slot : slots_)
                 if (slot.node.is_some()) {
+                    slot.node->intrinsic_size = None();
                     slot.node->measure_dirty = true;
                     slot.node->arrange_dirty = true;
                     slot.node->subtree_arrange_dirty = true;
@@ -69,6 +68,7 @@ void UiDocument::remount(UiId id, slice<UiId> preserved) {
         observation = {};
     }
     node.paint_dirty = true;
+    node.intrinsic_size = None();
     if (!node.premeasured)
         node.measure_dirty = true;
     node.premeasured = false;

@@ -1262,7 +1262,7 @@ auto ScrollState::set_style(UiDocument &ui, ScrollStyle style) -> Result<empty, 
     if (!style.valid())
         return Err(UiError::InvalidValue);
     stop();
-    auto result = ui.set_viewport_axes(viewport_, style.axes);
+    auto result = ui.set_viewport_layout(viewport_, style.axes, Some(ViewportLayoutOptions(style.viewport_layout)));
     if (result.is_ok()) {
         style_ = style;
         if (interaction_.is_some()) {
@@ -1492,7 +1492,7 @@ auto ScrollView::prepare_state(UiDocument::PreparedEdit &edit, Prepared prepared
             return stored;
     }
     if (prepared.created || prepared.changed)
-        return edit.viewport_axes(children[usize()], scroll.axes);
+        return edit.viewport_layout(children[usize()], scroll.axes, Some(ViewportLayoutOptions(scroll.viewport_layout)));
     return Ok(empty{});
 }
 
@@ -1516,7 +1516,7 @@ auto ScrollView::create(UiSession &session, UiId content, NodeStyle style, Scrol
     if (viewport.is_err())
         return failure(viewport.unwrap_err());
     auto view = viewport.unwrap();
-    ui.set_viewport_axes(view, scroll.axes).unwrap();
+    ui.set_viewport_layout(view, scroll.axes, Some(ViewportLayoutOptions(scroll.viewport_layout))).unwrap();
     auto stored = ui.attach_state(id, ScrollState(view, scroll));
     if (stored.is_err())
         return failure(stored.unwrap_err());

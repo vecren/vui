@@ -140,6 +140,7 @@ class UiDocument {
     void apply_phase_invalidations();
     auto publish_phase_reads(DocumentPhaseTransaction &transaction) -> Option<UiError>;
     void discard_phase_reads(DocumentPhaseTransaction &transaction);
+    void invalidate_input(UiId id);
     void changed(bool layout, Option<UiId> target = {});
     void request_layout(UiId id);
     void apply_layout_requests();
@@ -215,8 +216,8 @@ class UiDocument {
     struct ModifierMeasure;
     struct ModifierArrange;
     struct ModifierDraw;
-    auto measure_content(UiId, LayoutConstraints, Index) -> Result<Size, UiError>;
-    auto measure_modifier(UiId, usize, LayoutConstraints, Index) -> Result<Size, UiError>;
+    auto measure_content(UiId, LayoutConstraints, Index, bool intrinsic) -> Result<Size, UiError>;
+    auto measure_modifier(UiId, usize, LayoutConstraints, Index, bool intrinsic) -> Result<Size, UiError>;
     auto arrange_content(UiId, Size, Index, Scalar) -> Option<UiError>;
     auto arrange_modifier(UiId, usize, Size, Transform, Index) -> Option<UiError>;
     auto paint_content(UiId, Node &, DisplayListRecorder &, bool &) -> Option<UiError>;
@@ -224,9 +225,14 @@ class UiDocument {
     auto register_modifier(UiId, NodeStateKey, BindingGuard, Box<ModifierReceiver>) -> Result<empty, UiError>;
     auto install_subcomposition(UiId, rstd::rc::Rc<DocumentSubcomposition>) -> Result<empty, UiError>;
     auto require_subcomposition(UiId, LayoutConstraints) -> Option<UiError>;
+    auto require_measurement_subcomposition(UiId, LayoutMeasurements) -> Result<empty, UiError>;
+    auto bind_subcomposition_receiver(UiId, Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>,
+                                      bool measurement_driven) -> Result<SubcompositionLease, UiError>;
     void report_subcomposition_limit();
     void close_subcompositions();
     auto measure(UiId id, LayoutConstraints available, Index depth) -> Option<UiError>;
+    auto measure_intrinsic(UiId, LayoutConstraints, Index) -> Result<Size, UiError>;
+    auto measure_node(UiId, LayoutConstraints, Index, bool intrinsic) -> Result<Size, UiError>;
     static auto aligned_offset(Scalar remaining, Alignment align) -> Scalar {
         return align == Alignment::Center ? remaining / 2 : align == Alignment::End ? remaining : 0;
     }
@@ -281,6 +287,7 @@ class UiDocument {
             Option<UiTreePermit> children_owner;
             Option<NodeStyle> previous_style;
             Option<ScrollAxes> axes;
+            Option<ViewportLayoutOptions> viewport_layout;
             Option<Box<rstd::dyn<Layout>>> layout;
             Option<BindingGuard> previous_layout_binding;
             bool layout_changed{};
@@ -320,16 +327,20 @@ class UiDocument {
             return ref.batch == batch_ && ref.index < entries_.len() ? entries_[ref.index].children.as_slice()
                                                                      : slice<UiId>{};
         }
-        auto viewport_axes(UiId id, ScrollAxes value) -> Result<empty, UiError> {
+        auto viewport_layout(UiId id, ScrollAxes axes, Option<ViewportLayoutOptions> options = {})
+            -> Result<empty, UiError> {
             for (auto &entry : entries_)
                 if (entry.id == id) {
                     if (entry.kind != LayoutKind::Viewport)
                         return Err(UiError::InvalidValue);
-                    entry.axes = Some(value);
+                    entry.axes = Some(axes);
+                    if (options)
+                        entry.viewport_layout = options;
                     return Ok(empty{});
                 }
             return Err(UiError::InvalidId);
         }
+        auto viewport_axes(UiId id, ScrollAxes axes) -> Result<empty, UiError> { return viewport_layout(id, axes); }
         template <class T> auto state(UiNodeRef ref, T value, NodeStateKey key = {}) -> Result<empty, UiError> {
             if (!lifetime_.alive())
                 return Err(UiError::Cancelled);
@@ -706,14 +717,23 @@ class UiDocument {
     auto modifier_geometry(UiId, NodeStateKey) -> Result<ModifierGeometry, UiError>;
     auto content_geometry(UiId) -> Result<ModifierGeometry, UiError>;
     template <class F> auto bind_subcomposition(UiId id, F callback) -> Result<SubcompositionLease, UiError> {
-        auto binding = bindings_.make();
-        auto state = rstd::rc::make_rc<DocumentSubcomposition>(
-            id, binding.guard(),
-            Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>::make(rstd::move(callback)));
-        auto installed = install_subcomposition(id, state.clone());
-        if (installed.is_err())
-            return Err(installed.unwrap_err());
-        return Ok(SubcompositionLease(rstd::move(state), rstd::move(binding)));
+        return bind_subcomposition_receiver(id,
+            Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>::make(rstd::move(callback)),
+            false);
+    }
+    template <class F>
+    auto bind_measurement_subcomposition(UiId id, F callback) -> Result<SubcompositionLease, UiError> {
+        auto receiver = [this, callback = rstd::move(callback), id](SubcompositionRequest request) mutable
+            -> Result<empty, UiError> {
+            auto node = resolve(id);
+            auto current = node ? node->subcomposition.upgrade() : None<rstd::rc::Rc<DocumentSubcomposition>>();
+            if (!current || !current->get()->measured || current->get()->request != Some(request))
+                return Err(UiError::Cancelled);
+            return callback(request, *current->get()->measured);
+        };
+        return bind_subcomposition_receiver(id,
+            Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>::make(rstd::move(receiver)),
+            true);
     }
     auto complete_subcomposition(const SubcompositionLease &, SubcompositionRequest) -> Result<bool, UiError>;
     auto dispatch_subcompositions() -> Result<usize, UiError>;
@@ -843,6 +863,7 @@ class UiDocument {
     auto set_background(UiId id, Color value, Scalar radius = 0) -> Result<empty, UiError>;
     auto set_transform(UiId id, Transform value) -> Result<empty, UiError>;
     auto set_opacity(UiId id, Scalar value) -> Result<empty, UiError>;
+    auto set_z_index(UiId id, Scalar value) -> Result<empty, UiError>;
     auto set_content_tint(UiId id, Color value) -> Result<empty, UiError>;
     auto set_paint_color(UiId id, Color value) -> Result<empty, UiError>;
     auto set_clip(UiId id, Clip value) -> Result<empty, UiError>;
@@ -851,6 +872,8 @@ class UiDocument {
     auto set_text_input_area(UiId id, Option<Rect> area) -> Result<empty, UiError>;
     auto set_interaction(UiId id, bool hit_test_visible, bool enabled, bool focusable) -> Result<empty, UiError>;
     auto set_viewport_axes(UiId id, ScrollAxes axes) -> Result<empty, UiError>;
+    auto set_viewport_layout(UiId id, ScrollAxes axes, Option<ViewportLayoutOptions> options = {})
+        -> Result<empty, UiError>;
     auto set_viewport_requires_bounds(UiId id, bool required) -> Result<empty, UiError>;
     auto set_viewport_boundary(UiId id, ViewportBoundary boundary) -> Result<empty, UiError>;
     auto set_viewport_offset(UiId id, Point offset) -> Result<empty, UiError>;

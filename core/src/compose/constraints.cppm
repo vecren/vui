@@ -4,6 +4,21 @@ import :element;
 using namespace rstd::prelude;
 
 export namespace vui::compose {
+class LayoutMeasurementFeedback {
+    Option<LayoutMeasurements> measured_;
+    BehaviorDeclaration binding_;
+    friend auto layout_measurements(CompositionContext &, Key) -> ComposeResult<LayoutMeasurementFeedback>;
+    LayoutMeasurementFeedback(Option<LayoutMeasurements> measured, BehaviorDeclaration binding)
+        : measured_(rstd::move(measured)), binding_(rstd::move(binding)) {}
+
+  public:
+    auto measured() const -> const Option<LayoutMeasurements> & { return measured_; }
+    auto bind(Element target) const -> Element { return rstd::move(target).behavior(BehaviorDeclaration(binding_)); }
+};
+
+// Bind the feedback to the layout node that calls LayoutMeasureContext::subcompose_measurements.
+auto layout_measurements(CompositionContext &, Key) -> ComposeResult<LayoutMeasurementFeedback>;
+
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
 struct ConstraintBody {
     Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &, LayoutConstraints)>>> invoke;

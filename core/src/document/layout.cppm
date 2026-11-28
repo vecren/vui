@@ -26,6 +26,7 @@ struct DocumentViewportObserver {
 
 struct DocumentViewportLayout {
     ScrollAxes axes;
+    ViewportLayoutOptions options;
     Point requested;
     ViewportMetrics metrics;
     Option<rstd::rc::Rc<DocumentViewportObserver>> observer;

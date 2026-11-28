@@ -20,6 +20,14 @@ class LayoutMeasureContext {
     virtual auto child_id(usize) const -> Result<UiId, UiError> = 0;
     virtual auto child_relation(usize) const -> Result<UiRelation, UiError> = 0;
     virtual auto measure_child(usize, LayoutConstraints) -> Result<Size, UiError> = 0;
+    virtual auto measuring_intrinsics() const -> bool { return false; }
+    // Probe the child's size with these constraints independently of its final measurement.
+    virtual auto measure_intrinsic_child(usize, LayoutConstraints = {}) -> Result<Size, UiError> {
+        return Err(UiError::InvalidValue);
+    }
+    virtual auto subcompose_measurements(LayoutMeasurements) -> Result<empty, UiError> {
+        return Err(UiError::InvalidValue);
+    }
     virtual void request_layout() = 0;
 };
 class LayoutArrangeContext {

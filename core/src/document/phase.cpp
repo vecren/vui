@@ -104,7 +104,7 @@ void UiDocument::apply_phase_invalidations() {
         auto node = resolve(value.target);
         if (!value.active || !node || node->mount_generation != value.mount || !mounted(value.target))
             continue;
-        if (value.phase == UiPhase::Measure) {
+        if (value.phase == UiPhase::Measure || value.phase == UiPhase::IntrinsicMeasure) {
             dirty_measure(value.target);
             layout_dirty_ = true;
         } else if (value.phase == UiPhase::Placement) {
@@ -178,7 +178,7 @@ void UiDocument::discard_phase_reads(DocumentPhaseTransaction &transaction) {
         auto node = resolve(entry.observation->target);
         if (!node)
             continue;
-        if (entry.observation->phase == UiPhase::Measure) {
+        if (entry.observation->phase == UiPhase::Measure || entry.observation->phase == UiPhase::IntrinsicMeasure) {
             dirty_measure(entry.observation->target);
             layout_dirty_ = true;
         } else if (entry.observation->phase == UiPhase::Placement) {
