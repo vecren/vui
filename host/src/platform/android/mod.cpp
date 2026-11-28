@@ -160,10 +160,34 @@ auto accessibility_class(SemanticsRole role) -> const char * {
         return "android.widget.RadioButton";
     case SemanticsRole::Checkbox:
         return "android.widget.CheckBox";
+    case SemanticsRole::ProgressBar:
+        return "android.widget.ProgressBar";
     default:
         return "android.view.View";
     }
 }
+struct AccessibilityRange {
+    jfloat minimum{}, maximum{}, value{__builtin_nanf("")};
+};
+
+auto accessibility_range(Option<SemanticsProgress> progress) -> AccessibilityRange {
+    if (!progress || !progress->value)
+        return {};
+    const auto minimum = progress->minimum;
+    const auto maximum = progress->maximum;
+    const auto value = *progress->value;
+    if (minimum >= -__FLT_MAX__ && maximum <= __FLT_MAX__) {
+        const auto low = jfloat(minimum), high = jfloat(maximum);
+        if (low < high && Scalar(high) - low <= __FLT_MAX__)
+            return {low, high, jfloat(value)};
+    }
+    // RangeInfo uses floats. Preserve the completion ratio when the source range cannot fit.
+    const auto span = maximum - minimum;
+    const auto ratio = finite(span) ? (value - minimum) / span
+                                    : (value / 2 - minimum / 2) / (maximum / 2 - minimum / 2);
+    return {0, 1, jfloat(ratio)};
+}
+
 auto utf16_offset(ref<str> value, Index offset) -> int {
     int count{};
     auto chars = value->get(usize(), usize(offset)).unwrap()->chars();
@@ -245,7 +269,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     if (!type)
         return nullptr;
     auto constructor = env->GetMethodID(
-        type, "<init>", "(JIJJJIJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIZZZ)V");
+        type, "<init>", "(JIJJJIJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIZZZFFF)V");
     if (!constructor || nodes.len() > usize(0x7fffffff))
         return nullptr;
     auto array = env->NewObjectArray(jsize(nodes.len().to_primitive()), type, nullptr);
@@ -269,6 +293,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
             return count && *count <= Index(0x7fffffff) ? jint(*count) : -1;
         };
         const auto collection = properties.collection;
+        const auto progress = accessibility_range(properties.progress);
         auto class_name =
             env->NewStringUTF(properties.role == SemanticsRole::ScrollArea && collection && collection->horizontal
                                   ? "android.widget.HorizontalScrollView"
@@ -288,7 +313,8 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
                                     action(SemanticsAction::Focus), checked, action(SemanticsAction::ScrollToPosition),
                                     collection ? collection_count(collection->rows) : -1,
                                     collection ? collection_count(collection->columns) : -1,
-                                    jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused));
+                                    jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused),
+                                    progress.minimum, progress.maximum, progress.value);
         auto written = result != nullptr;
         if (written)
             env->SetObjectArrayElement(array, index++, result);

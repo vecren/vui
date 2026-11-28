@@ -20,6 +20,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
     private static final int NONE = 0;
     private static final Node[] EMPTY = new Node[0];
     private static final String SLIDER = "android.widget.SeekBar";
+    private static final String PROGRESS_BAR = "android.widget.ProgressBar";
     private static final String TEXT_FIELD = "android.widget.EditText";
     private static final int CONTENT_EVENT_INTERVAL_MS = 100;
 
@@ -47,6 +48,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         final Rect bounds;
         final int activate, forward, backward, focus, checked, scrollToPosition, rows, columns;
         final boolean collection, enabled, focused;
+        final float progressMinimum, progressMaximum, progressValue;
         final ArrayList<Integer> children = new ArrayList<>();
         int id, parentId;
 
@@ -54,7 +56,8 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
              long parentSession, int parentSlot, long parentGeneration, long parentMount,
              String className, String label, String value, float left, float top, float right, float bottom,
              int activate, int forward, int backward, int focus, int checked, int scrollToPosition,
-             int rows, int columns, boolean collection, boolean enabled, boolean focused) {
+             int rows, int columns, boolean collection, boolean enabled, boolean focused,
+             float progressMinimum, float progressMaximum, float progressValue) {
             key = new Identity(session, slot, generation, mount);
             parent = parentSession == 0 ? null : new Identity(parentSession, parentSlot, parentGeneration, parentMount);
             this.className = className;
@@ -72,6 +75,9 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             this.collection = collection;
             this.enabled = enabled;
             this.focused = focused;
+            this.progressMinimum = progressMinimum;
+            this.progressMaximum = progressMaximum;
+            this.progressValue = progressValue;
         }
 
         boolean sameContent(Node other) {
@@ -80,12 +86,15 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
                 activate == other.activate && forward == other.forward && backward == other.backward &&
                 focus == other.focus && checked == other.checked && scrollToPosition == other.scrollToPosition &&
                 rows == other.rows && columns == other.columns && collection == other.collection &&
-                enabled == other.enabled && focused == other.focused;
+                enabled == other.enabled && focused == other.focused &&
+                progressMinimum == other.progressMinimum && progressMaximum == other.progressMaximum &&
+                Float.compare(progressValue, other.progressValue) == 0;
         }
 
         boolean screenReaderFocusable() {
             return !label.isEmpty() || !value.isEmpty() || activate != NONE || focus != NONE ||
-                forward != NONE || backward != NONE || scrollToPosition != NONE || checked >= 0;
+                forward != NONE || backward != NONE || scrollToPosition != NONE || checked >= 0 ||
+                PROGRESS_BAR.equals(className);
         }
     }
 
@@ -237,6 +246,9 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         info.setScrollable(!SLIDER.equals(node.className) && (node.forward != NONE || node.backward != NONE));
         if (node.collection)
             info.setCollectionInfo(AccessibilityNodeInfo.CollectionInfo.obtain(node.rows, node.columns, false));
+        if (!Float.isNaN(node.progressValue))
+            info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT,
+                node.progressMinimum, node.progressMaximum, node.progressValue));
         if (node.enabled) {
             if (node.activate != NONE) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
             if (node.forward != NONE) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);

@@ -22,7 +22,13 @@ auto semantics_key() -> NodeStateKey { return NodeStateKey::of<Semantics>(); }
 auto equal_properties(const SemanticsProperties &a, const SemanticsProperties &b) -> bool {
     return a.role == b.role && a.label.as_str() == b.label.as_str() && a.value.as_str() == b.value.as_str() &&
            a.actions == b.actions && a.merge_descendants == b.merge_descendants && a.checked == b.checked &&
-           a.collection == b.collection && a.exclude_subtree == b.exclude_subtree;
+           a.collection == b.collection && a.exclude_subtree == b.exclude_subtree && a.progress == b.progress;
+}
+
+auto valid_progress(const SemanticsProgress &progress) -> bool {
+    return finite(progress.minimum) && finite(progress.maximum) && progress.minimum < progress.maximum &&
+           (!progress.value ||
+            (finite(*progress.value) && *progress.value >= progress.minimum && *progress.value <= progress.maximum));
 }
 
 auto map_bounds(Rect rect, Transform transform) -> Rect {
@@ -108,8 +114,10 @@ auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults)
     if (document_.routing() || !document_.can_animate())
         return Err(UiError::Routing);
     constexpr auto valid_actions = semantics_action_mask(SemanticsAction::ScrollToPosition) * 2u - 1u;
-    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::Checkbox) ||
-        (properties.actions & ~valid_actions))
+    const auto allowed_actions = properties.role == SemanticsRole::ProgressBar
+        ? semantics_action_mask(SemanticsAction::Focus) : valid_actions;
+    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::ProgressBar) ||
+        (properties.actions & ~allowed_actions) || (properties.progress && !valid_progress(*properties.progress)))
         return Err(UiError::InvalidValue);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
         auto &slot = defaults ? stored->defaults : stored->custom;
@@ -188,7 +196,8 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
             if (has_area(bounds) && mount.is_ok() && mount.unwrap().mounted &&
                 mount.unwrap().generation == visual->mount_generation) {
                 const auto &value = *description;
-                auto independent = value.actions || value.role == SemanticsRole::Dialog || value.merge_descendants;
+                auto independent = value.actions || value.role == SemanticsRole::Dialog ||
+                                   value.role == SemanticsRole::ProgressBar || value.merge_descendants;
                 if (merge.is_some() && !independent) {
                     if (merge->collect_label)
                         append_label(nodes[merge->owner].properties.label, value.label.as_str());

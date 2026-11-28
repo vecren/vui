@@ -47,6 +47,9 @@ class RoundedPolygon {
     }
     RoundedPolygon(RoundedPolygon &&) = default;
     auto operator=(RoundedPolygon &&) -> RoundedPolygon & = default;
+    auto same_instance(const RoundedPolygon &other) const -> bool {
+        return rstd::sync::Arc<detail::RoundedPolygonData>::ptr_eq(data_, other.data_);
+    }
 
     static auto create(slice<Point> vertices, CornerRounding rounding = {}, slice<CornerRounding> per_vertex = {},
                        Option<Point> center = {}) -> Result<RoundedPolygon, PolygonError>;

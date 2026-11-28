@@ -6,12 +6,20 @@ import :document.interface;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class SemanticsRole { Generic, Text, Button, Slider, TextField, ScrollArea, Dialog, Switch, Image, RadioButton, Checkbox };
+enum class SemanticsRole {
+    Generic, Text, Button, Slider, TextField, ScrollArea, Dialog, Switch, Image, RadioButton, Checkbox, ProgressBar
+};
 
 struct SemanticsCollection {
     Option<Index> rows, columns;
     bool horizontal{};
     friend auto operator==(const SemanticsCollection &, const SemanticsCollection &) -> bool = default;
+};
+
+struct SemanticsProgress {
+    Scalar minimum{}, maximum{1};
+    Option<Scalar> value;
+    friend auto operator==(const SemanticsProgress &, const SemanticsProgress &) -> bool = default;
 };
 
 struct SemanticsProperties {
@@ -22,9 +30,11 @@ struct SemanticsProperties {
     Option<bool> checked;
     Option<SemanticsCollection> collection;
     bool exclude_subtree{};
+    Option<SemanticsProgress> progress;
 
     auto clone() const -> SemanticsProperties {
-        return {role, label.clone(), value.clone(), actions, merge_descendants, checked, collection, exclude_subtree};
+        return {role, label.clone(), value.clone(), actions, merge_descendants, checked, collection, exclude_subtree,
+                progress};
     }
 };
 
