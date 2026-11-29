@@ -18,11 +18,6 @@ template <class T> class Borrowed {
 template <class T> auto borrow(T &value) -> Borrowed<T> { return Borrowed<T>(value); }
 
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
-template <class T> inline constexpr bool input_borrow = rstd::mtp::is_ptr<T>;
-template <class T> inline constexpr bool input_borrow<rstd::ref<T>> = true;
-template <class T> inline constexpr bool input_borrow<rstd::mut_ref<T>> = true;
-template <class T> inline constexpr bool input_borrow<rstd::ptr<T>> = true;
-template <class T> inline constexpr bool input_borrow<rstd::mut_ptr<T>> = true;
 template <class T> inline constexpr bool input_stable = rstd::mtp::is_arithmetic<T> || rstd::mtp::is_enum<T>;
 template <> inline constexpr bool input_stable<Point> = true;
 template <> inline constexpr bool input_stable<Size> = true;
@@ -51,8 +46,6 @@ template <class P> struct InputTraits {
     using Stored = rstd::mtp::rm_cvf<P>;
     static constexpr bool comparable = compiler::input_stable<Stored>;
     template <class A> static auto capture(A &&value) -> Stored {
-        static_assert(!compiler::input_borrow<Stored>,
-                      "compose borrowed inputs require an owning InputTraits specialization or borrow(value)");
         return compiler::retain<Stored>(rstd::forward<A>(value));
     }
     static auto replay(const Stored &value) -> const Stored & { return value; }
@@ -99,13 +92,6 @@ template <> struct InputTraits<String> {
 template <> struct InputTraits<const String &> : InputTraits<String> {
     static auto replay(const Stored &value) -> const String & { return value; }
 };
-template <> struct InputTraits<ref<str>> {
-    using Stored = String;
-    static constexpr bool comparable = true;
-    static auto capture(ref<str> value) -> Stored { return String::make(value); }
-    static auto replay(const Stored &value) -> ref<str> { return value.as_str(); }
-    static auto equal(const Stored &a, const Stored &b) -> bool { return a.as_str() == b.as_str(); }
-};
 template <class T> struct InputTraits<Vec<T>> {
     using Stored = Vec<T>;
     static constexpr bool comparable = false;
@@ -144,17 +130,5 @@ template <> struct InputTraits<TextFormat> {
         return value;
     }
     static auto replay(const Stored &value) -> TextFormat { return value.format(); }
-};
-template <class T> struct InputTraits<rstd::ref<T[]>> {
-    using Stored = Vec<T>;
-    static constexpr bool comparable = compiler::input_stable<T>;
-    static auto capture(slice<T> value) -> Stored { return Vec<T>::from(value); }
-    static auto replay(const Stored &value) -> slice<T> { return value.as_slice(); }
-    static auto equal(const Stored &a, const Stored &b) -> bool {
-        if constexpr (comparable)
-            return a.as_slice() == b.as_slice();
-        else
-            return false;
-    }
 };
 }

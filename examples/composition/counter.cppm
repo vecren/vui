@@ -14,7 +14,7 @@ auto label(ref<str> value, Scalar size, Color color = theme::ink) -> cx::Element
 }
 
 [[vui::compose]]
-auto Title(ref<str> value) -> cx::Element {
+auto Title(String value) -> cx::Element {
     return theme::label(value, 28, theme::ink, true);
 }
 

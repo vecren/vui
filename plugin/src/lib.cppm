@@ -18,7 +18,7 @@ constexpr llvm::StringLiteral compose_marker = "vui.compose.v2";
 constexpr llvm::StringLiteral content_marker = "vui.compose.content.v2";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
 constexpr llvm::StringLiteral read_local_marker = "vui.compose.read-local.v2";
-constexpr llvm::StringLiteral call_marker = "vui.compose.call.v3";
+constexpr llvm::StringLiteral call_marker = "vui.compose.call.v4";
 
 auto annotation(const clang::Decl &declaration, llvm::StringRef name) -> bool {
     for (const auto *attribute : declaration.specific_attrs<clang::AnnotateAttr>())
@@ -135,33 +135,6 @@ class Consumer final : public clang::ASTConsumer {
             return compatible(*pattern);
         return true;
     }
-    auto owned_captures(const clang::CXXRecordDecl &closure) -> bool {
-        for (const auto &capture : closure.captures()) {
-            if (capture.getCaptureKind() == clang::LCK_ByRef || capture.getCaptureKind() == clang::LCK_This) {
-                diagnose(
-                    compiler_, capture.getLocation(),
-                    "deferred compose callbacks require value captures; capture an owning handle instead of a reference or this");
-                return false;
-            }
-            if (!capture.capturesVariable())
-                continue;
-            auto type = capture.getCapturedVar()->getType().getNonReferenceType();
-            bool borrowed = type->isPointerType();
-            if (auto *record =
-                    llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(type->getAsCXXRecordDecl())) {
-                auto name = record->getSpecializedTemplate()->getQualifiedNameAsString();
-                borrowed |=
-                    name == "rstd::ref" || name == "rstd::mut_ref" || name == "rstd::ptr" || name == "rstd::mut_ptr";
-            }
-            if (borrowed) {
-                diagnose(
-                    compiler_, capture.getLocation(),
-                    "compose captures require owning values or an explicit Borrowed handle instead of a pointer or view");
-                return false;
-            }
-        }
-        return true;
-    }
     auto intrinsic(llvm::StringRef name, llvm::StringRef marker) -> clang::NamedDecl * {
         auto &sema = compiler_.getSema();
         clang::DeclContext *owner = compiler_.getASTContext().getTranslationUnitDecl();
@@ -249,13 +222,11 @@ class Consumer final : public clang::ASTConsumer {
     }
     void lambda_body(clang::LambdaExpr &expression, Region &parent, bool content) {
         auto *function = expression.getCallOperator();
-        bool owns_captures = content || marked(*function, compose_marker);
-        if (owns_captures && !owned_captures(*expression.getLambdaClass()))
-            return;
+        bool declared_composable = content || marked(*function, compose_marker);
         if (content && !marked(*function, compose_marker))
             function->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr, 0,
                                                           function->getSourceRange()));
-        bool composed = owns_captures || explicit_compose_context(*function);
+        bool composed = declared_composable || explicit_compose_context(*function);
         Region nested{site(parent), 0, composed, composed};
         if (!function->isDependentContext() && processed_.insert(function).second) {
             clang::Sema::ContextRAII scope(compiler_.getSema(), function);
@@ -279,7 +250,7 @@ class Consumer final : public clang::ASTConsumer {
         auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(&function);
         bool closure = method && method->getParent()->isLambda();
         if (method && !method->isStatic() && !closure) {
-            diagnose(compiler_, location, "compose methods require a static function or a lambda with owned captures");
+            diagnose(compiler_, location, "compose methods require a static function or a lambda");
             return &original;
         }
         if (!closure && original.getCallee()->HasSideEffects(compiler_.getASTContext())) {
@@ -298,7 +269,7 @@ class Consumer final : public clang::ASTConsumer {
         }
         auto *&helper = closure ? invoke_ : call_;
         if (!helper)
-            helper = bridge(closure ? "invoke" : "call", closure ? "vui.compose.invoke.v2" : call_marker);
+            helper = bridge(closure ? "invoke" : "call", closure ? "vui.compose.invoke.v3" : call_marker);
         if (!helper) {
             diagnose(compiler_, location,
                      "compose call requires the compatible vui.compose compiler bridge; import vui.compose");
@@ -389,12 +360,6 @@ class Consumer final : public clang::ASTConsumer {
                 if (callee && content_parameter(*callee, index - first))
                     if (auto *expression = lambda(call->getArg(index)))
                         lambda_body(*expression, region, true);
-            for (unsigned index = first; callee && index < call->getNumArgs(); ++index)
-                if (parameter_annotation(*callee, index - first, "vui.compose.deferred.v2")) {
-                    auto type = call->getArg(index)->getType().getNonReferenceType();
-                    if (auto *closure = type->getAsCXXRecordDecl(); closure && closure->isLambda())
-                        owned_captures(*closure);
-                }
             for (auto child = statement->child_begin(); child != statement->child_end(); ++child)
                 if (*child && !(*child == call->getCallee() && callee && marked(*callee, compose_marker)))
                     *child = transform(*child, region);
@@ -431,7 +396,7 @@ class Consumer final : public clang::ASTConsumer {
             return;
         if (runtime_owner(function))
             return;
-        if (marked(function, call_marker) || marked(function, "vui.compose.invoke.v2") ||
+        if (marked(function, call_marker) || marked(function, "vui.compose.invoke.v3") ||
             marked(function, hook_marker) || marked(function, read_local_marker) ||
             marked(function, "vui.compose.content.call.v2"))
             return;
@@ -456,8 +421,6 @@ class Consumer final : public clang::ASTConsumer {
                              "compose content requires a concrete lambda type that preserves its composition protocol");
                     return;
                 }
-                if (!owned_captures(*closure))
-                    return;
                 auto *operation = closure->getLambdaCallOperator();
                 if (!marked(*operation, compose_marker))
                     operation->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr,

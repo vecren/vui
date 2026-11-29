@@ -2,6 +2,7 @@ export module vui.compose:callables;
 import :compiler;
 import :runtime;
 import :element;
+import :environment;
 import :types;
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -49,6 +50,12 @@ template <class Signature> struct ActionFunction {
 template <class... A> class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
     using Parameters = compiler::ContentParameters<A...>;
     rstd::rc::Rc<compiler::ContentFunction<A...>> function_;
+    friend class LazyContent;
+
+    auto evaluate(CompositionContext &context, A... args) const -> ComposeResult<Element> {
+        auto function = function_;
+        return (*function.get()->invoke)(context, rstd::forward<A>(args)...);
+    }
 
     template <class Identity>
     auto describe(Identity identity, source_location source, A... args) const -> Element {
@@ -87,6 +94,14 @@ template <class... A> class [[clang::annotate("vui.compose.content.type.v2")]] C
     auto same_instance(const ContentFor &other) const -> bool { return function_.get() == other.function_.get(); }
 };
 using Content = ContentFor<>;
+inline auto provide(Vec<LocalBinding> values, Content content,
+                    source_location source = source_location::current()) -> Element {
+    return provide(rstd::move(values), content.compose(Key{"provided-content"_str}, source), source);
+}
+inline auto provide(initializer_list<LocalBinding> values, Content content,
+                    source_location source = source_location::current()) -> Element {
+    return provide(values, content.compose(Key{"provided-content"_str}, source), source);
+}
 template <class F> auto make_content([[clang::annotate("vui.compose.content.v2")]] F body) -> Content {
     return Content(rstd::move(body));
 }

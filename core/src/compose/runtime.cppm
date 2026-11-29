@@ -115,6 +115,13 @@ struct SavedStateSlot {
     ComposeResult<rstd::rc::Rc<MemoryPayload>> (*capture)(ComposeBuild &, const MemorySlot &);
 };
 using CommitAction = Box<rstd::dyn<rstd::FnMut<ComposeResult<empty>(CommittedContext &)>>>;
+struct ScopeState;
+struct ComposeInstance;
+struct ScopeCall {
+    CallIdentity identity;
+    rstd::any::TypeId type;
+    rstd::rc::Weak<ScopeState> scope;
+};
 struct ScopeState {
     bool dirty{true}, alive{true}, precomposed{};
     Vec<rstd::rc::Rc<MemorySlot>> memories;
@@ -122,6 +129,9 @@ struct ScopeState {
     Vec<rstd::rc::Rc<EffectSlot>> effects;
     Vec<rstd::rc::Rc<DependencyWatch>> reads;
     Vec<LocalRead> local_reads;
+    Vec<ScopeCall> calls;
+    rstd::rc::Weak<ComposeInstance> instance;
+    rstd::rc::Rc<ViewFunction> restart;
     Vec<rstd::rc::Rc<CommitAction>> deferred_actions;
 };
 struct ScopeDraft {
@@ -131,6 +141,9 @@ struct ScopeDraft {
     Vec<rstd::rc::Rc<EffectSlot>> effects;
     Vec<rstd::rc::Rc<DependencyWatch>> reads;
     Vec<LocalRead> local_reads;
+    Vec<ScopeCall> calls;
+    rstd::rc::Rc<ViewFunction> restart;
+    Vec<CommitAction> actions;
     Vec<rstd::rc::Rc<CommitAction>> deferred_actions;
     bool precompose{};
     explicit ScopeDraft(rstd::rc::Rc<ScopeState> value) : scope(rstd::move(value)) {}
@@ -160,6 +173,12 @@ struct ScopeDraft {
         memories.push(slot.clone());
         return Ok(rstd::move(slot));
     }
+};
+struct EvaluatedCall {
+    Option<Box<ScopeDraft>> scope;
+    rstd::rc::Rc<ScopeState> skipped;
+    const ScopeState *adopted{};
+    bool placed{};
 };
 struct NativePayload {
     virtual ~NativePayload() = default;
@@ -227,6 +246,7 @@ struct ComposeDraft {
     Option<Element> output;
     rstd::rc::Rc<ComposeInstance> instance;
     Option<Box<ScopeDraft>> scope;
+    rstd::rc::Rc<ScopeState> transferred_scope;
     rstd::rc::Rc<SavedItemValues> saved_preview;
     Vec<rstd::rc::Rc<NativePayload>> native;
     Vec<rstd::rc::Rc<ComposeDraft>> children;
@@ -272,6 +292,8 @@ class ComposeBuild {
                                                             const UiDocument::PreparedEdit &)>>>>
         behaviors;
     Serial evaluations{}, comparisons{}, skipped{};
+    Serial evaluation{new_session()};
+    Vec<EvaluatedCall> evaluated_calls;
     usize nodes{};
     usize &precompose_budget;
     bool speculative{};
@@ -286,6 +308,7 @@ class ComposeBuild {
     auto claim_movable(rstd::rc::Rc<MovableIdentity>, rstd::rc::Rc<ComposeInstance>) -> ComposeResult<usize>;
     auto claim_reused(const rstd::rc::Rc<ComposeInstance> &, bool root_claimed = false) -> ComposeResult<empty>;
     auto retains(const rstd::rc::Rc<ComposeInstance> &) const -> bool;
+    auto retains_call_scope(const ScopeState *) const -> bool;
     auto preserve_moves() -> ComposeResult<empty>;
     auto retired_roots() const -> Vec<UiId>;
     auto stage_saved_items(const ComposeDraft &draft) -> ComposeResult<empty>;
@@ -311,6 +334,7 @@ class CompositionContext {
     ScopeDraft &draft_;
     CompositionEnvironment environment_;
     SavedScopeCursor saved_;
+    Index call_depth_{};
     Vec<Key> groups_;
     struct Occurrence {
         CallIdentity identity;
@@ -389,8 +413,8 @@ class CompositionContext {
         }
     };
     CompositionContext(ComposeBuild &build, ScopeDraft &draft, CompositionEnvironment environment = {},
-                       SavedScopeCursor saved = {})
-        : build_(build), draft_(draft), environment_(rstd::move(environment)), saved_(saved) {}
+                       SavedScopeCursor saved = {}, Index call_depth = {})
+        : build_(build), draft_(draft), environment_(rstd::move(environment)), saved_(saved), call_depth_(call_depth) {}
     CompositionContext(const CompositionContext &) = delete;
     auto session() -> UiSession & { return build_.session; }
     template <class F> void on_commit(F action) {
@@ -398,13 +422,27 @@ class CompositionContext {
         if (draft_.precompose)
             draft_.deferred_actions.push(rstd::rc::make_rc<CommitAction>(rstd::move(callback)));
         else
-            build_.actions.push(rstd::move(callback));
+            draft_.actions.push(rstd::move(callback));
     }
+    struct Invocation {
+        void *arguments;
+        ComposeResult<Element> (*evaluate)(void *);
+        rstd::rc::Rc<ComponentParameters> (*parameters)(void *);
+        rstd::rc::Rc<ViewFunction> (*restart)(void *, rstd::rc::Rc<ComponentParameters>);
+        bool comparable{};
+    };
+    auto synchronous() const -> bool { return !draft_.precompose; }
+    auto invoke(CallIdentity identity, rstd::any::TypeId type, rstd::source_location source,
+                Invocation invocation) -> ComposeResult<Element>;
     auto identity(Serial site) -> CallIdentity;
     auto slot(Serial site) -> Key { return identity(site).memory_key(); }
     auto slot(Key key) -> Key;
     auto group(Key key, Serial site, rstd::source_location source = {}) -> GroupGuard;
     auto failure() const -> const Option<ComposeError> & { return failure_; }
+    void fail(ComposeError error) {
+        if (!failure_)
+            failure_ = Some(rstd::move(error));
+    }
     template <class T, class F> auto remember(Key key, F make) -> ComposeResult<Remembered<T>> {
         return remember<T>(rstd::move(key), {}, rstd::move(make));
     }

@@ -142,6 +142,8 @@ struct ElementData {
     rstd::rc::Rc<ViewFunction> view;
     rstd::rc::Rc<MovableIdentity> movable;
     rstd::rc::Rc<ComponentParameters> parameters;
+    Serial evaluation{};
+    usize evaluated_call{};
     rstd::rc::Rc<AdapterFunction> adapter;
     rstd::rc::Rc<ElementFocus> focus;
     Option<NodeRef> reference;

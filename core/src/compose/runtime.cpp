@@ -101,6 +101,13 @@ auto ComposeBuild::retains(const rstd::rc::Rc<ComposeInstance> &instance) const 
     return false;
 }
 
+auto ComposeBuild::retains_call_scope(const ScopeState *scope) const -> bool {
+    for (const auto &call : evaluated_calls)
+        if (call.adopted == scope)
+            return true;
+    return false;
+}
+
 auto ComposeBuild::preserve_moves() -> ComposeResult<empty> {
     for (const auto &claim : claims)
         for (const auto &root : claim.after) {
@@ -337,6 +344,68 @@ auto CompositionContext::node(Key key) -> ComposeResult<NodeRef> {
     return Ok(NodeRef(static_cast<MemoryValue<rstd::rc::Rc<NodeLink>> &>(*owned.get()->payload.get()).value.clone()));
 }
 
+auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, source_location source,
+                                Invocation invocation) -> ComposeResult<Element> {
+    if (call_depth_ >= 128 || build_.evaluated_calls.len() >= usize(65536))
+        return Err(ComposeError(ComposeStage::Limit));
+    rstd::rc::Rc<ScopeState> scope;
+    for (const auto &entry : draft_.scope->calls)
+        if (entry.type == type && entry.identity.occurrence == identity.occurrence && entry.identity.same_group(identity)) {
+            if (auto candidate = entry.scope.upgrade(); candidate && candidate->get()->alive)
+                scope = candidate.unwrap();
+            break;
+        }
+    if (!scope)
+        scope = rstd::rc::make_rc<ScopeState>();
+    draft_.calls.push({CallIdentity(identity), type, scope.downgrade()});
+
+    auto data = rstd::rc::make_rc<ElementData>();
+    data.get()->kind = ElementKind::Component;
+    data.get()->identity = Some(rstd::move(identity));
+    data.get()->component_type = type;
+    data.get()->source = source;
+    data.get()->evaluation = build_.evaluation;
+    if (invocation.comparable) {
+        data.get()->parameters = invocation.parameters(invocation.arguments);
+        if (auto previous = scope->instance.upgrade(); previous && previous->get()->output &&
+                (*previous)->element.data().parameters && !scope->dirty &&
+                !environment_.changed(scope->local_reads.as_slice())) {
+            ++build_.comparisons;
+            const auto &old = (*previous)->element.data();
+            if (data->parameters->type() == old.parameters->type() && data->parameters->equal(*old.parameters)) {
+                ++build_.skipped;
+                data.get()->children.push(Element(*(*previous)->output));
+                data.get()->evaluated_call = build_.evaluated_calls.len();
+                build_.evaluated_calls.push({None(), rstd::move(scope)});
+                return Ok(Element(rstd::move(data)));
+            }
+        }
+    }
+    auto staged = Box<ScopeDraft>::make(scope);
+    const SavedPathFrame frame{saved_.path, data.get(), usize()};
+    auto saved = saved_;
+    if (saved.item)
+        saved.path = &frame;
+    CompositionContext context(build_, *staged, environment_, saved, call_depth_ + 1);
+    compiler::Activation activation(context);
+    ++build_.evaluations;
+    auto output = invocation.evaluate(invocation.arguments);
+    if (context.failure() || output.is_err()) {
+        auto error = context.failure() ? ComposeError(*context.failure()) : output.unwrap_err();
+        if (!error.source.line())
+            error.source = source;
+        return Err(rstd::move(error));
+    }
+    if (!staged->reads.is_empty() || !staged->local_reads.is_empty()) {
+        auto parameters = data->parameters ? data->parameters.clone() : invocation.parameters(invocation.arguments);
+        staged->restart = invocation.restart(invocation.arguments, rstd::move(parameters));
+    }
+    data.get()->evaluated_call = build_.evaluated_calls.len();
+    data.get()->children.push(output.unwrap());
+    build_.evaluated_calls.push({Some(rstd::move(staged))});
+    return Ok(Element(rstd::move(data)));
+}
+
 void CompositionRuntime::cleanup(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild *retained) {
     if (retained && retained->retains(instance))
         return;
@@ -346,7 +415,7 @@ void CompositionRuntime::cleanup(const rstd::rc::Rc<ComposeInstance> &instance, 
     for (usize i = value->attached.len(); i > usize(); --i)
         value.get()->attached[i - usize(1)].get()->close();
     value.get()->attached.clear();
-    if (value->scope) {
+    if (value->scope && (!retained || !retained->retains_call_scope(value->scope.get()))) {
         auto &scope = *value.get()->scope.get();
         scope.alive = false;
         for (usize i = scope.effects.len(); i > usize(); --i)
@@ -358,6 +427,8 @@ void CompositionRuntime::cleanup(const rstd::rc::Rc<ComposeInstance> &instance, 
         scope.local_reads.clear();
         scope.saved_slots.clear();
         scope.memories.clear();
+        scope.calls.clear();
+        scope.restart.reset();
     }
     for (usize i = value->mounts.len(); i > usize(); --i)
         value.get()->mounts[i - usize(1)].get()->lease = None();
@@ -375,8 +446,10 @@ void CompositionRuntime::invalidate_links(const rstd::rc::Rc<ComposeInstance> &i
     value.get()->link.get()->alive = false;
     if (value->element.data().reference.is_some()) {
         auto link = value->element.data().reference->link();
-        link.get()->active = false;
-        link.get()->alive = false;
+        if (!link->active || value->id == Some(link->id)) {
+            link.get()->active = false;
+            link.get()->alive = false;
+        }
     }
     for (const auto &child : value->children)
         invalidate_links(child, retained);
@@ -417,7 +490,11 @@ auto CompositionRuntime::resolve(ComposeDraft &draft, UiDocument &document, cons
             if (previous == link.get())
                 return Err(ComposeError(ComposeStage::Key));
         references.push(link.get());
-        if (!link->alive || (link->active && (draft.fresh || draft.instance->id != Some(link->id))))
+        bool relocating = false;
+        if (link->active && draft.instance->id != Some(link->id))
+            for (auto id : prepared.retired())
+                relocating |= id == link->id;
+        if (!link->alive || (link->active && draft.instance->id != Some(link->id) && !relocating))
             return Err(ComposeError(ComposeStage::Closed));
     }
     for (auto &child : draft.children) {
@@ -447,8 +524,14 @@ void CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, bool sp
         scope.get()->reads = rstd::move((**draft.scope).reads);
         scope.get()->dirty = false;
         scope.get()->local_reads = rstd::move((**draft.scope).local_reads);
+        scope.get()->calls = rstd::move((**draft.scope).calls);
+        scope.get()->instance = draft.instance.downgrade();
+        scope.get()->restart = rstd::move((**draft.scope).restart);
         scope.get()->deferred_actions = rstd::move((**draft.scope).deferred_actions);
         instance.scope = scope.clone();
+    } else if (draft.transferred_scope) {
+        draft.transferred_scope.get()->instance = draft.instance.downgrade();
+        instance.scope = rstd::move(draft.transferred_scope);
     }
     instance.detached = speculative;
     instance.native_active |= !speculative;
@@ -516,15 +599,15 @@ void CompositionRuntime::park(const rstd::rc::Rc<ComposeInstance> &instance, con
     for (usize i = value.attached.len(); i > usize(); --i)
         value.attached[i - usize(1)].get()->close();
     value.attached.clear();
-    if (value.scope) {
+    if (value.scope && !retained.retains_call_scope(value.scope.get())) {
         auto &scope = *value.scope.get();
         scope.alive = false;
         for (usize i = scope.effects.len(); i > usize(); --i)
             scope.effects[i - usize(1)].get()->lease = None();
         for (auto &memory : scope.memories)
             memory.get()->alive = false;
-        value.scope.reset();
     }
+    value.scope.reset();
     for (usize i = value.mounts.len(); i > usize(); --i) {
         auto &mount = *value.mounts[i - usize(1)].get();
         mount.lease = None();
@@ -756,6 +839,8 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         return Err(rstd::move(error));
     }
     auto draft = built.unwrap();
+    for (auto &call : build.evaluated_calls)
+        call.scope = None();
     auto moves = build.preserve_moves();
     if (moves.is_err())
         return Err(moves.unwrap_err());
@@ -1113,7 +1198,14 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
         auto refresh_modifiers = force;
         auto scope = draft.instance->scope ? draft.instance->scope.clone() : rstd::rc::make_rc<ScopeState>();
         auto scope_dirty = scope->dirty || environment.changed(scope->local_reads.as_slice());
-        if (force && !draft.fresh && (!scope_dirty || (data.precompose && draft.instance->element.data().precompose)) &&
+        auto *evaluated = data.evaluation == evaluation ? &evaluated_calls[data.evaluated_call] : nullptr;
+        if (evaluated) {
+            if (evaluated->placed)
+                return Err(ComposeError(ComposeStage::Key));
+            evaluated->placed = true;
+        }
+        if (!evaluated && force && !draft.fresh &&
+            (!scope_dirty || (data.precompose && draft.instance->element.data().precompose)) &&
             data.parameters) {
             const auto &previous_parameters = draft.instance->element.data().parameters;
             ++comparisons;
@@ -1123,8 +1215,24 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
                 ++skipped;
             }
         }
-        const bool needs_evaluation = force || (scope_dirty && !data.precompose) || draft.fresh;
-        if (needs_evaluation && data.precompose && precompose_budget == usize()) {
+        auto evaluate = data.evaluation ? scope->restart.clone() : data.view.clone();
+        const bool needs_evaluation = evaluate && (force || (scope_dirty && !data.precompose) || draft.fresh);
+        if (evaluated) {
+            draft.output = Some(Element(data.children[usize()]));
+            if (evaluated->scope) {
+                scope = (**evaluated->scope).scope.clone();
+                evaluated->adopted = scope.get();
+                draft.scope = Some(evaluated->scope.unwrap());
+                evaluated->scope = None();
+                force = true;
+            } else {
+                evaluated->adopted = evaluated->skipped.get();
+                if (evaluated->skipped.get() == draft.instance->scope.get())
+                    force = false;
+                else
+                    draft.transferred_scope = rstd::move(evaluated->skipped);
+            }
+        } else if (needs_evaluation && data.precompose && precompose_budget == usize()) {
             draft.precompose_failed = true;
         } else if (needs_evaluation) {
             if (data.precompose) {
@@ -1135,7 +1243,6 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             draft.scope = Some(Box<ScopeDraft>::make(scope));
             (**draft.scope).precompose = data.precompose || speculative;
             CompositionContext context(*this, **draft.scope, environment, saved);
-            auto evaluate = data.view.clone();
             auto evaluated = [&]() -> ComposeResult<Element> {
                 compiler::Activation activation(context);
                 auto read = session.document().acquire_read();
@@ -1151,12 +1258,19 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
                 draft.scope = None();
             } else {
                 draft.output = Some(evaluated.unwrap());
+                if (data.evaluation && (!(**draft.scope).reads.is_empty() || !(**draft.scope).local_reads.is_empty()))
+                    (**draft.scope).restart = rstd::move(evaluate);
                 force = true;
             }
         } else if (draft.instance->output.is_some())
             draft.output = Some(Element(*draft.instance->output));
+        else if (data.evaluation && !data.children.is_empty())
+            draft.output = Some(Element(data.children[usize()]));
         else if (!data.precompose)
             return Err(ComposeError(ComposeStage::Type));
+        if (draft.scope)
+            for (auto &action : (**draft.scope).actions)
+                actions.push(rstd::move(action));
         if (data.precompose) {
             for (const auto &child : draft.instance->children) {
                 if (draft.scope.is_none() && !draft.precompose_failed) {

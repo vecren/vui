@@ -1,5 +1,6 @@
 export module vui.compose:lazy_content;
 import :element;
+import :callables;
 import :lifecycle;
 
 export namespace vui::compose {
@@ -28,23 +29,18 @@ struct LazyGridSpanScope {
 };
 
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
-using LazyItemBuilder = rstd::dyn<rstd::FnMut<ComposeResult<Element>(Index)>>;
+using LazyItemBuilder = ContentFor<Index>;
 
-template <class F> auto lazy_item_builder(F make) -> Box<LazyItemBuilder> {
-    return Box<LazyItemBuilder>::make([make = rstd::move(make)](Index index) mutable -> ComposeResult<Element> {
-        if constexpr (rstd::mtp::same_as<decltype(make(index)), Element>)
-            return Ok(make(index));
-        else
-            return make(index);
-    });
+template <class F> auto lazy_item_builder(F make) -> LazyItemBuilder {
+    return LazyItemBuilder{rstd::move(make)};
 }
 
-template <class T, class F> auto lazy_item_builder(state::ValueSnapshot<Vec<T>> data, F make) -> Box<LazyItemBuilder> {
+template <class T, class F> auto lazy_item_builder(state::ValueSnapshot<Vec<T>> data, F make) -> LazyItemBuilder {
     return lazy_item_builder(
         [data, make = rstd::move(make)](Index index) mutable { return make(data.value()[usize(index)]); });
 }
 
-template <class F> auto lazy_single_item_builder(F make, Index index) -> Box<LazyItemBuilder> {
+template <class F> auto lazy_single_item_builder(F make, Index index) -> LazyItemBuilder {
     return lazy_item_builder([make = rstd::move(make), index](Index) mutable {
         if constexpr (requires { make(index); })
             return make(index);
@@ -60,7 +56,7 @@ class LazyContent {
     using Span = rstd::dyn<rstd::FnMut<Index(Index, LazyGridSpanScope)>>;
 
     struct Provider {
-        Box<Builder> build;
+        Builder build;
         Option<Box<Metadata>> describe;
         Option<Box<Span>> span;
     };
@@ -76,9 +72,9 @@ class LazyContent {
     };
     rstd::rc::Rc<Data> data_{rstd::rc::make_rc<Data>()};
 
-    auto append(Index count, Box<Builder>, Option<Box<Metadata>>, Option<Box<Span>> = {}, bool sticky = false)
+    auto append(Index count, Builder, Option<Box<Metadata>>, Option<Box<Span>> = {}, bool sticky = false)
         -> ComposeResult<empty>;
-    auto append_item(Box<Builder>, Option<Key>, Option<Key>, Index span, bool sticky, Option<LazyItemAnimationOptions>)
+    auto append_item(Builder, Option<Key>, Option<Key>, Index span, bool sticky, Option<LazyItemAnimationOptions>)
         -> ComposeResult<empty>;
     auto interval(Index index) const -> const Interval *;
 
@@ -89,13 +85,13 @@ class LazyContent {
     auto describe(Index index) const -> LazyItemInfo;
     // A span of zero occupies the entire line.
     auto span(Index index, LazyGridSpanScope scope) const -> Index;
-    auto build(Index index) const -> ComposeResult<Element>;
+    auto build(Index index, CompositionContext &context) const -> ComposeResult<Element>;
     auto header_before(Index index) const -> Option<Index>;
     auto header_after(Index index) const -> Option<Index>;
 
-    auto item(Element element, Option<Key> key = {}, Option<Key> content_type = {}, Index span = 1,
+    auto item(Content content, Option<Key> key = {}, Option<Key> content_type = {}, Index span = 1,
               Option<LazyItemAnimationOptions> animation = {}) -> ComposeResult<empty>;
-    auto sticky_header(Element element, Option<Key> key = {}, Option<Key> content_type = {},
+    auto sticky_header(Content content, Option<Key> key = {}, Option<Key> content_type = {},
                        Option<LazyItemAnimationOptions> animation = {}) -> ComposeResult<empty>;
 
     template <class F>

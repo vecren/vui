@@ -1844,7 +1844,7 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                 } else {
                     const auto index = slot.index;
                     auto item = component<LazyItemTag>(
-                        Key(slot.key), [content, index](CompositionContext &) { return content.build(index); }, source,
+                        Key(slot.key), [content, index](CompositionContext &context) { return content.build(index, context); }, source,
                         Rc<ComponentParameters>(new LazyItemParameters(content, index)),
                         slot.kind == LazySlot::Kind::Prefetched);
                     if (slot.kind == LazySlot::Kind::Prefetched) {

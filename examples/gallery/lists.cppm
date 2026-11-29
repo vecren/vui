@@ -115,10 +115,12 @@ auto level_content(cx::Borrowed<LevelRows> rows, state::ValueSnapshot<Vec<Level>
         const auto count = rstd::min(usize(levels_per_section), levels.value().len() - section);
         auto title = rstd::format("Levels {:04}-{:04}", (section + usize(1)).to_primitive(),
             (section + count).to_primitive());
-        auto header = cx::stack({label(title.as_str(), 13, foreground, true)})
-            .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).min_height(34)
-                .padding(8).background(field_surface).radius(6).build());
-        auto added = content.sticky_header(rstd::move(header), Some(cx::Key{title.as_str()}));
+        auto key = cx::Key{title.as_str()};
+        auto added = content.sticky_header(cx::Content{[title = rstd::move(title)] {
+            return cx::stack({label(title.as_str(), 13, foreground, true)})
+                .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).min_height(34)
+                    .padding(8).background(field_surface).radius(6).build());
+        }}, Some(rstd::move(key)));
         if (added.is_err()) return Err(added.unwrap_err());
         added = content.items(Index(count.to_primitive()),
             [rows, levels, section](Index index) { return level_item(rows, levels.value()[section + usize(index)]); },

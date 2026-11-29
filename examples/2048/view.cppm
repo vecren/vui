@@ -284,7 +284,12 @@ class View {
             });
         if (focused.is_err()) return Err(focused.unwrap_err());
         Vec<cx::Element> cells;
-        for (const auto &value : model.tiles) cells.push(tile(value).key(cx::Key{value.id}));
+        for (const auto &value : model.tiles) {
+            auto entered = cx::group(cx::Key{value.id});
+            if (entered.is_err()) return Err(entered.unwrap_err());
+            auto group = entered.unwrap();
+            cells.push(tile(value));
+        }
         auto score = rstd::format("{}", model.score);
         auto message = model.over ? "没有可移动的方块了，再来一局吧。"_str
             : model.won ? "合成了 2048！还想挑战更大的数字吗？"_str : "合并相同数字，向 2048 前进。"_str;

@@ -23,7 +23,7 @@ auto nearby_lazy_index(const LazyContent &content, Index index, const Option<Key
     return None();
 }
 
-auto LazyContent::append(Index count, Box<Builder> build, Option<Box<Metadata>> describe, Option<Box<Span>> span,
+auto LazyContent::append(Index count, Builder build, Option<Box<Metadata>> describe, Option<Box<Span>> span,
                          bool sticky) -> ComposeResult<empty> {
     if (count > ~Index{} - data_->count)
         return Err(ComposeError(ComposeStage::Limit, Some(UiError::Limit)));
@@ -76,12 +76,12 @@ auto LazyContent::span(Index index, LazyGridSpanScope scope) const -> Index {
     return (**provider.get()->span)(index - entry->start, scope);
 }
 
-auto LazyContent::build(Index index) const -> ComposeResult<Element> {
+auto LazyContent::build(Index index, CompositionContext &context) const -> ComposeResult<Element> {
     const auto *entry = interval(index);
     if (!entry)
         return Err(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
     auto provider = entry->provider.clone();
-    return (*provider.get()->build)(index - entry->start);
+    return provider->build.evaluate(context, index - entry->start);
 }
 
 auto LazyContent::header_after(Index index) const -> Option<Index> {
@@ -110,7 +110,7 @@ auto LazyContent::header_before(Index index) const -> Option<Index> {
     return first != usize() ? Some(Index(headers[first - usize(1)])) : None<Index>();
 }
 
-auto LazyContent::append_item(Box<Builder> build, Option<Key> key, Option<Key> content_type, Index span, bool sticky,
+auto LazyContent::append_item(Builder build, Option<Key> key, Option<Key> content_type, Index span, bool sticky,
                               Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
     if (animation && !animation->valid())
         return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
@@ -124,15 +124,19 @@ auto LazyContent::append_item(Box<Builder> build, Option<Key> key, Option<Key> c
     return append(1, rstd::move(build), Some(rstd::move(describe)), rstd::move(grid_span), sticky);
 }
 
-auto LazyContent::item(Element element, Option<Key> key, Option<Key> content_type, Index span,
+auto LazyContent::item(Content content, Option<Key> key, Option<Key> content_type, Index span,
                        Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
-    auto build = compiler::lazy_item_builder([element = rstd::move(element)](Index) { return Element(element); });
+    auto build = Builder{[content = rstd::move(content)](CompositionContext &context, Index) {
+        return content.evaluate(context);
+    }};
     return append_item(rstd::move(build), rstd::move(key), rstd::move(content_type), span, false, animation);
 }
 
-auto LazyContent::sticky_header(Element element, Option<Key> key, Option<Key> content_type,
+auto LazyContent::sticky_header(Content content, Option<Key> key, Option<Key> content_type,
                                 Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
-    auto build = compiler::lazy_item_builder([element = rstd::move(element)](Index) { return Element(element); });
+    auto build = Builder{[content = rstd::move(content)](CompositionContext &context, Index) {
+        return content.evaluate(context);
+    }};
     return append_item(rstd::move(build), rstd::move(key), rstd::move(content_type), 0, true, animation);
 }
 } // namespace vui::compose

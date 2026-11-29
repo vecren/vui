@@ -34,7 +34,7 @@ ElementData::ElementData(const ElementData &other)
       identity(other.identity.is_some() ? Some(CallIdentity(*other.identity)) : None<CallIdentity>()),
       text(other.text.is_some() ? Some(UiTextValue(*other.text)) : None<UiTextValue>()),
       component_type(other.component_type), view(other.view), movable(other.movable), parameters(other.parameters),
-      adapter(other.adapter), focus(other.focus),
+      evaluation(other.evaluation), evaluated_call(other.evaluated_call), adapter(other.adapter), focus(other.focus),
       reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
       premeasure(other.premeasure),
       saved_item(other.saved_item ? Some(SavedItemSource(*other.saved_item)) : None<SavedItemSource>()),
