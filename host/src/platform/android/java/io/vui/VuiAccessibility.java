@@ -12,6 +12,7 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -23,6 +24,31 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
     private static final String PROGRESS_BAR = "android.widget.ProgressBar";
     private static final String TEXT_FIELD = "android.widget.EditText";
     private static final int CONTENT_EVENT_INTERVAL_MS = 100;
+    private static final int CHECKED = 1, PARTIALLY_CHECKED = 2;
+    private static final String PARTIAL_DESCRIPTION = "Partially checked";
+
+    private static final class Api36 {
+        // This public overload is unavailable when compiling against older SDKs.
+        private static final Method SET_CHECKED = checkedMethod();
+
+        private static Method checkedMethod() {
+            try {
+                return AccessibilityNodeInfo.class.getMethod("setChecked", int.class);
+            } catch (NoSuchMethodException | SecurityException unavailable) {
+                return null;
+            }
+        }
+
+        static boolean setPartial(AccessibilityNodeInfo info) {
+            if (SET_CHECKED == null) return false;
+            try {
+                SET_CHECKED.invoke(info, PARTIALLY_CHECKED);
+                return true;
+            } catch (ReflectiveOperationException unavailable) {
+                return false;
+            }
+        }
+    }
 
     private static final class Identity {
         final long session, generation, mount;
@@ -95,6 +121,10 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             return !label.isEmpty() || !value.isEmpty() || activate != NONE || focus != NONE ||
                 forward != NONE || backward != NONE || scrollToPosition != NONE || checked >= 0 ||
                 PROGRESS_BAR.equals(className);
+        }
+
+        String stateDescription(boolean nativePartial) {
+            return value.isEmpty() && checked == PARTIALLY_CHECKED && !nativePartial ? PARTIAL_DESCRIPTION : value;
         }
     }
 
@@ -222,20 +252,23 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         for (int child : node.children) info.addChild(view, child);
         info.setPackageName(view.getContext().getPackageName());
         info.setClassName(node.className);
+        boolean nativePartial = false;
+        if (node.checked >= 0) {
+            info.setCheckable(true);
+            nativePartial = node.checked == PARTIALLY_CHECKED && Build.VERSION.SDK_INT >= 36 && Api36.setPartial(info);
+            if (!nativePartial) info.setChecked(node.checked == CHECKED);
+        }
         if (TEXT_FIELD.equals(node.className)) {
             info.setText(node.value);
             if (!node.label.isEmpty()) info.setContentDescription(node.label);
             info.setEditable(true);
         } else {
             if (!node.label.isEmpty()) info.setText(node.label);
-            if (!node.value.isEmpty()) {
-                if (Build.VERSION.SDK_INT >= 30) info.setStateDescription(node.value);
-                else info.setContentDescription(node.label.isEmpty() ? node.value : node.label + ", " + node.value);
+            String description = node.stateDescription(nativePartial);
+            if (!description.isEmpty()) {
+                if (Build.VERSION.SDK_INT >= 30) info.setStateDescription(description);
+                else info.setContentDescription(node.label.isEmpty() ? description : node.label + ", " + description);
             }
-        }
-        if (node.checked >= 0) {
-            info.setCheckable(true);
-            info.setChecked(node.checked != 0);
         }
         info.setEnabled(node.enabled);
         info.setScreenReaderFocusable(node.screenReaderFocusable());
@@ -395,9 +428,10 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         if (node != null) {
             event.setClassName(node.className);
             event.setEnabled(node.enabled);
-            event.setChecked(node.checked > 0);
+            event.setChecked(node.checked == CHECKED);
             if (!node.label.isEmpty()) event.setContentDescription(node.label);
-            if (!node.value.isEmpty()) event.getText().add(node.value);
+            String description = node.stateDescription(false);
+            if (!description.isEmpty()) event.getText().add(description);
         } else {
             event.setClassName(view.getAccessibilityClassName());
             event.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);

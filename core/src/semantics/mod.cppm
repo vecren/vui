@@ -31,10 +31,11 @@ struct SemanticsProperties {
     Option<SemanticsCollection> collection;
     bool exclude_subtree{};
     Option<SemanticsProgress> progress;
+    bool indeterminate{};
 
     auto clone() const -> SemanticsProperties {
         return {role, label.clone(), value.clone(), actions, merge_descendants, checked, collection, exclude_subtree,
-                progress};
+                progress, indeterminate};
     }
 };
 

@@ -22,7 +22,8 @@ auto semantics_key() -> NodeStateKey { return NodeStateKey::of<Semantics>(); }
 auto equal_properties(const SemanticsProperties &a, const SemanticsProperties &b) -> bool {
     return a.role == b.role && a.label.as_str() == b.label.as_str() && a.value.as_str() == b.value.as_str() &&
            a.actions == b.actions && a.merge_descendants == b.merge_descendants && a.checked == b.checked &&
-           a.collection == b.collection && a.exclude_subtree == b.exclude_subtree && a.progress == b.progress;
+           a.collection == b.collection && a.exclude_subtree == b.exclude_subtree && a.progress == b.progress &&
+           a.indeterminate == b.indeterminate;
 }
 
 auto valid_progress(const SemanticsProgress &progress) -> bool {

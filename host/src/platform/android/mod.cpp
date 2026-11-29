@@ -287,7 +287,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
         auto forward = action(SemanticsAction::Increment);
         auto backward = action(SemanticsAction::Decrement);
         const auto parent = node.parent ? *node.parent : SemanticsId{};
-        auto checked = properties.checked.is_some() ? jint(*properties.checked) : -1;
+        auto checked = properties.indeterminate ? 2 : properties.checked.is_some() ? jint(*properties.checked) : -1;
         auto bounds = node.bounds;
         auto collection_count = [](Option<Index> count) -> jint {
             return count && *count <= Index(0x7fffffff) ? jint(*count) : -1;
