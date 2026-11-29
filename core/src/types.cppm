@@ -10,6 +10,8 @@ struct FrameTiming {
     Serial now_ns{};
     rstd::Option<Serial> expected_present_ns;
     rstd::Option<Serial> sample_ns;
+    rstd::Option<Serial> deadline_ns;
+    rstd::Option<Serial> platform_frame_id;
 
     auto sample_time_ns() const -> Serial { return sample_ns.is_some() ? *sample_ns : now_ns; }
 };

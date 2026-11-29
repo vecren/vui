@@ -39,9 +39,11 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         posted.set(false);
         pump();
     };
+    private final Runnable timedAdvance = this::pump;
     private final VuiAccessibility accessibility;
     private long handle;
     private long period = 16_666_667;
+    private long frameSequence;
     private boolean framePending, surfaceAvailable;
     private long textSession, textRevision;
     private EditorConnection editor;
@@ -84,14 +86,13 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
 
     private void pump() {
         long now = System.nanoTime();
-        pump(now, now, 0);
+        pump(now, now, 0, 0, -1, 0);
     }
 
-    private void pump(long now, long sample, long expected) {
+    private void pump(long now, long sample, long expected, long deadline, long vsyncId, long sequence) {
         if (handle == 0) return;
-        handler.removeCallbacks(advance);
-        posted.set(false);
-        int wait = nativePump(handle, now, sample, expected);
+        handler.removeCallbacks(timedAdvance);
+        int wait = nativePump(handle, now, sample, expected, deadline, vsyncId, sequence);
         if (getContext() instanceof VuiActivity) ((VuiActivity)getContext()).setBackEnabled(nativeCanBack(handle));
         if (wait < 0 || !surfaceAvailable) accessibility.reset();
         else if (accessibility.enabled()) accessibility.publish(nativeSemantics(handle));
@@ -103,21 +104,23 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
                 else Choreographer.getInstance().postFrameCallback(this);
             }
         } else if (wait < 1000) {
-            if (posted.compareAndSet(false, true)) handler.postDelayed(advance, Math.max(1, wait));
+            handler.postDelayed(timedAdvance, Math.max(1, wait));
         }
     }
 
     @Override
     public void doFrame(long time) {
-        pumpFrame(time, time + period);
+        pumpFrame(time, time + period, 0, -1);
     }
 
-    private void pumpFrame(long sample, long expected) {
+    private void pumpFrame(long sample, long expected, long deadline, long vsyncId) {
+        if (!framePending) return;
         framePending = false;
-        pump(System.nanoTime(), sample, expected);
+        if (surfaceAvailable) pump(System.nanoTime(), sample, expected, deadline, vsyncId, ++frameSequence);
     }
 
     private void cancelFrame() {
+        handler.removeCallbacks(timedAdvance);
         if (timeline != null) timeline.remove();
         else Choreographer.getInstance().removeFrameCallback(this);
         framePending = false;
@@ -133,7 +136,9 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
 
         @Override
         public void onVsync(Choreographer.FrameData frame) {
-            view.pumpFrame(frame.getFrameTimeNanos(), frame.getPreferredFrameTimeline().getExpectedPresentationTimeNanos());
+            Choreographer.FrameTimeline preferred = frame.getPreferredFrameTimeline();
+            view.pumpFrame(frame.getFrameTimeNanos(), preferred.getExpectedPresentationTimeNanos(),
+                preferred.getDeadlineNanos(), preferred.getVsyncId());
         }
     }
 
@@ -206,9 +211,9 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceAvailable = false;
+        cancelFrame();
         accessibility.reset();
         if (handle != 0) nativeSurface(handle, null);
-        cancelFrame();
     }
 
     @Override
@@ -489,7 +494,8 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private static native void nativeDestroy(long handle);
     private static native boolean nativeSurface(long handle, Surface surface);
     private static native void nativeResize(long handle, int width, int height);
-    private static native int nativePump(long handle, long now, long sample, long expected);
+    private static native int nativePump(long handle, long now, long sample, long expected, long deadline, long vsyncId,
+        long sequence);
     private static native VuiAccessibility.Node[] nativeSemantics(long handle);
     private static native boolean nativePerformSemantics(long handle, long session, int slot, long generation,
         long mount, int action, int row, int column);

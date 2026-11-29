@@ -9,6 +9,7 @@ export namespace vui {
 constexpr Index no_clip = ~Index{};
 struct FrameIdentity {
     Serial id{}, scene_session{}, scene_revision{}, ui_revision{}, surface_generation{};
+    friend auto operator==(const FrameIdentity &, const FrameIdentity &) -> bool = default;
 };
 struct PixelSize {
     Index width{}, height{};

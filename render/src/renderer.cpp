@@ -6,6 +6,7 @@ import :atlas;
 import :images;
 import :frame_resources;
 import :path;
+import :presentation_timing;
 import :timestamps;
 import :visibility;
 import :effects.backdrop_blur;
@@ -1434,6 +1435,8 @@ struct Renderer::Impl {
     PFN_vkReleaseSwapchainImagesEXT release_images{};
     PFN_vkCmdWriteTimestamp write_timestamp{};
     bool windowed{}, initialized{}, readback_enabled{true};
+    bool presentation_timing_enabled{};
+    PresentationTiming presentation_timing;
     VkCompositeAlphaFlagBitsKHR preferred_composite_alpha{VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR};
     SurfacePreparation surface_preparation;
     auto maintenance() const -> bool { return session.is_some() && device().capabilities().swapchain_maintenance1; }
@@ -1444,6 +1447,7 @@ struct Renderer::Impl {
                                          (readback_enabled ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u),
                                      presentation};
         options.preferred_composite_alpha = preferred_composite_alpha;
+        options.enable_present_timing = presentation_timing_enabled;
 #if __is_target_environment(android)
         // Vui draws in window coordinates. The compositor applies the display rotation.
         options.pre_transform = Some(VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR);
@@ -1480,6 +1484,7 @@ struct Renderer::Impl {
         }
         presents = rstd::move(next);
         presentation_pass = rstd::move(pass);
+        presentation_timing.configure(device(), presentation_timing_enabled);
         return Ok(empty{});
     }
     void record_presentation(VkCommandBuffer command, const OwnedFrame &frame) const {
@@ -1639,6 +1644,7 @@ struct Renderer::Impl {
         scopes = vk::GraphicsScopeCache{};
         frame_resources->clear();
         presents.clear();
+        presentation_timing.reset();
         presentation_pass = None();
         glyph_cache.clear();
         image_cache.clear();
@@ -1691,8 +1697,10 @@ auto Renderer::initialize_impl(SurfaceHost *host, bool validation, bool readback
     self.state = Impl::State::Unavailable;
     self.windowed = host != nullptr;
     self.readback_enabled = readback;
-    if (host)
+    if (host) {
         self.preferred_composite_alpha = host->preferred_composite_alpha();
+        self.presentation_timing_enabled = host->presentation_timing_enabled();
+    }
     Vec<vk::Extension> instance_extensions;
     if (host) {
         auto extensions = host->instance_extensions();
@@ -2635,12 +2643,12 @@ auto Renderer::readback_impl() -> Result<Pixels, Error> {
             rstd::swap(pixels.rgba[i], pixels.rgba[i + usize(2)]);
     return Ok(rstd::move(pixels));
 }
-auto Renderer::present() -> Result<PresentResult, Error> {
+auto Renderer::present(Option<Serial> target_present_ns) -> Result<PresentResult, Error> {
     if (impl_->is_lost())
         return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
-    return impl_->observe_result(present_impl());
+    return impl_->observe_result(present_impl(target_present_ns));
 }
-auto Renderer::present_impl() -> Result<PresentResult, Error> {
+auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentResult, Error> {
     auto &self = *impl_;
     if (!self.windowed || (self.state != Impl::State::Submitted && self.state != Impl::State::Complete))
         return Err(Error{Stage::State});
@@ -2668,6 +2676,13 @@ auto Renderer::present_impl() -> Result<PresentResult, Error> {
     info.swapchainCount = 1;
     info.pSwapchains = &swapchain;
     info.pImageIndices = &frame.output.image_index;
+    if (target_present_ns && self.presentation_timing.available()) {
+        const auto now = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
+        if (*target_present_ns <= now)
+            target_present_ns = None();
+    }
+    PresentationRequest request;
+    self.presentation_timing.prepare(info, request, target_present_ns);
     {
         CpuSample present(frame.metric(&FrameTimings::present));
         auto access = self.session->queue_access();
@@ -2675,6 +2690,12 @@ auto Renderer::present_impl() -> Result<PresentResult, Error> {
             (**self.surface_preparation.before_present)(frame.plan.surface());
         result = device.Dispatch().vkQueuePresentKHR(*self.device().present_queue().handle, &info);
     }
+    const bool timing_queue_full = result == VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT;
+    const bool rejected = result == VK_ERROR_OUT_OF_DATE_KHR || timing_queue_full;
+    if (timing_queue_full)
+        self.presentation_timing.stop_requests();
+    if (rejected && self.surface_preparation.present_rejected)
+        (**self.surface_preparation.present_rejected)(frame.plan.surface());
     if (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY)
         return Err(Error{Stage::Present, result});
     frame.output.presented = true;
@@ -2683,12 +2704,27 @@ auto Renderer::present_impl() -> Result<PresentResult, Error> {
         self.state = Impl::State::Lost;
         frame.fail_timestamps(result);
     }
-    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR && result != VK_ERROR_OUT_OF_DATE_KHR)
+    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR && !rejected)
         return Err(Error{Stage::Present, result});
-    return Ok(PresentResult{frame.plan.identity(), result == VK_ERROR_OUT_OF_DATE_KHR ? PresentStatus::OutOfDate
-                                                   : result == VK_SUBOPTIMAL_KHR || frame.output.suboptimal
-                                                       ? PresentStatus::Suboptimal
-                                                       : PresentStatus::Queued});
+    auto status = frame.output.suboptimal || result == VK_SUBOPTIMAL_KHR ? PresentStatus::Suboptimal
+                                                                        : PresentStatus::Queued;
+    if (rejected)
+        status = timing_queue_full ? PresentStatus::Rejected : PresentStatus::OutOfDate;
+    const auto identity = frame.plan.identity();
+    const bool timing_pending = request.id && !rejected;
+    if (timing_pending)
+        self.presentation_timing.queued(request.id, identity);
+    return Ok(PresentResult{identity, status, timing_pending});
+}
+auto Renderer::presentation_timing_available() const -> bool {
+    return impl_->windowed && impl_->session && impl_->state != Impl::State::Unavailable &&
+           impl_->state != Impl::State::Closed && !device_lost() && impl_->presentation_timing.available();
+}
+auto Renderer::poll_presentations() -> Vec<PresentationSample> {
+    if (!impl_->windowed || !impl_->session || impl_->state == Impl::State::Unavailable ||
+        impl_->state == Impl::State::Closed || impl_->is_lost())
+        return {};
+    return impl_->presentation_timing.poll(impl_->device());
 }
 auto Renderer::discard_prepared(Serial timeout_nanoseconds) -> Result<empty, Error> {
     if (impl_->is_lost())
@@ -2755,6 +2791,7 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
     if (!extent.width || !extent.height) {
         self.frame = None();
         self.frame_resources->set_window_extent({});
+        self.presentation_timing.reset();
         self.state = Impl::State::Unavailable;
         return Ok(empty{});
     }
@@ -2765,6 +2802,7 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
     self.frame = None();
     self.frame_resources->set_window_extent(effective);
     self.presents.clear();
+    self.presentation_timing.reset();
     self.state = Impl::State::Unavailable;
     const auto previous_alpha = self.device().swapchain().composite_alpha();
     const auto create_start = rstd::time::Instant::now();
@@ -2802,6 +2840,7 @@ auto Renderer::detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, 
     self.frame = None();
     self.frame_resources->set_window_extent({});
     self.presents.clear();
+    self.presentation_timing.reset();
     self.scopes = vk::GraphicsScopeCache{};
     self.graph_shape = None();
     self.session->detach_surface();
@@ -2838,6 +2877,7 @@ auto Renderer::attach_surface_impl(SurfaceHost &host, Serial timeout_nanoseconds
         return detached;
     SurfaceAdapter adapter(host);
     self.preferred_composite_alpha = host.preferred_composite_alpha();
+    self.presentation_timing_enabled = host.presentation_timing_enabled();
     auto attached = self.session->attach_surface(dyn<vk::SessionSurfaceFactory>::from_ref(adapter).as_mut_ref(), extent,
                                                  self.swapchain_options());
     if (attached.is_err()) {

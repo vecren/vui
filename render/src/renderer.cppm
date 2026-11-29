@@ -72,6 +72,7 @@ using NativeSurface = vrento::vulkan::SessionSurface;
 struct SurfacePreparation {
     Option<Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>> before_present;
     Option<Box<dyn<rstd::FnMut<void(VkCompositeAlphaFlagBitsKHR)>>>> alpha_changed;
+    Option<Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>> present_rejected;
 };
 class SurfaceHost {
   public:
@@ -82,9 +83,10 @@ class SurfaceHost {
     virtual auto preferred_composite_alpha() const -> VkCompositeAlphaFlagBitsKHR {
         return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     }
+    virtual auto presentation_timing_enabled() const -> bool { return false; }
     virtual auto prepare_presentation(VkCompositeAlphaFlagBitsKHR) -> SurfacePreparation { return {}; }
 };
-enum class PresentStatus { Queued, Suboptimal, OutOfDate };
+enum class PresentStatus { Queued, Suboptimal, OutOfDate, Rejected };
 enum class PresentationPath { Maintenance, Basic };
 enum class PresentationRetirement { PresentFence, CompatibilityIdle };
 struct PresentationCapabilities {
@@ -95,6 +97,13 @@ using PresentMode = vrento::vulkan::PresentationMode;
 struct PresentResult {
     FrameIdentity frame;
     PresentStatus status{};
+    bool timing_pending{};
+};
+struct PresentationSample {
+    FrameIdentity frame;
+    bool presented{};
+    // Set only when the presentation timestamp shares the platform monotonic clock.
+    Option<Serial> presented_ns;
 };
 struct TextCacheLimits {
     Index page_extent{1024}, max_pages{16}, max_entries{65536};
@@ -179,7 +188,7 @@ class Renderer {
     auto poll_impl() -> Result<Option<Completion>, Error>;
     auto wait_impl(Serial timeout_nanoseconds) -> Result<Completion, Error>;
     auto readback_impl() -> Result<Pixels, Error>;
-    auto present_impl() -> Result<PresentResult, Error>;
+    auto present_impl(Option<Serial>) -> Result<PresentResult, Error>;
     auto discard_prepared_impl(Serial timeout_nanoseconds) -> Result<empty, Error>;
     auto resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option<PresentMode> mode = {},
                      bool reuse_existing = false) -> Result<empty, Error>;
@@ -218,7 +227,9 @@ class Renderer {
     auto poll() -> Result<Option<Completion>, Error>;
     auto wait(Serial timeout_nanoseconds = 1'000'000'000) -> Result<Completion, Error>;
     auto readback() -> Result<Pixels, Error>;
-    auto present() -> Result<PresentResult, Error>;
+    auto present(Option<Serial> target_present_ns = {}) -> Result<PresentResult, Error>;
+    auto poll_presentations() -> Vec<PresentationSample>;
+    auto presentation_timing_available() const -> bool;
     auto discard_prepared(Serial timeout_nanoseconds = 0) -> Result<empty, Error>;
     // Resolves the physical surface extent and reuses a compatible swapchain.
     auto configure_surface(VkExtent2D, PresentMode, Serial timeout_nanoseconds = 1'000'000'000) -> Result<empty, Error>;

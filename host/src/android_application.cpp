@@ -70,6 +70,9 @@ using namespace rstd::prelude;
 struct AndroidBridge {
     static auto get(jlong handle) -> AndroidApplication & { return *reinterpret_cast<AndroidApplication *>(handle); }
     static auto host(jlong handle) -> AndroidHost & { return **get(handle).data_->host; }
+    static auto now_ns() -> Serial {
+        return Serial(rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive());
+    }
     static void failure(AndroidApplication &app, const char *operation, const gpu::Error &error) {
         app.data_->failed = true;
         __android_log_print(ANDROID_LOG_ERROR, "Vui", "%s failed: stage=%u vk=%d", operation, unsigned(error.stage),
@@ -169,7 +172,7 @@ struct AndroidBridge {
         (*data.runner)->request_redraw();
         return true;
     }
-    static auto pump(jlong handle, FrameTiming timing) -> int {
+    static auto pump(jlong handle, FrameTiming timing, Serial frame_sequence) -> int {
         auto &app = get(handle);
         auto &data = *app.data_;
         auto &host = **data.host;
@@ -183,7 +186,13 @@ struct AndroidBridge {
                                         return app.on_frame_event(event);
                                     },
                                     [&app] { return app.on_close_requested(); });
-        auto result = (*data.runner)->pump(host.events(), timing, hooks);
+        auto events = host.events();
+        events.frame_opportunity = Some(frame_sequence);
+        auto clock = [timing]() mutable {
+            timing.now_ns = now_ns();
+            return timing;
+        };
+        auto result = (*data.runner)->pump_with_clock(events, clock, hooks);
         if (result.is_err()) {
             data.failed = true;
             const auto &error = result.unwrap_err();
@@ -207,8 +216,11 @@ struct AndroidBridge {
         }
         if (host.suspended())
             return 1000;
+        const auto now = now_ns();
+        if ((*data.frames)->needs_frame_opportunity({now}))
+            return 0;
         // Choreographer schedules the next frame independently of this frame's prediction.
-        return int((*data.runner)->next_wait({timing.now_ns}));
+        return int((*data.runner)->next_wait({now}));
     }
     static auto semantics(JNIEnv *env, jlong handle) -> jobjectArray {
         auto &data = *get(handle).data_;
@@ -247,11 +259,14 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeResize(JNIEnv *, jclass, jlong 
         AndroidBridge::host(handle).resize(width, height);
 }
 JNIEXPORT jint JNICALL Java_io_vui_VuiView_nativePump(JNIEnv *, jclass, jlong handle, jlong time, jlong sample,
-                                                      jlong expected) {
+                                                      jlong expected, jlong deadline, jlong vsync_id, jlong sequence) {
     using vui::Serial;
     using namespace rstd::prelude;
     auto present = expected > time ? Some(Serial(expected)) : None<Serial>();
-    return AndroidBridge::pump(handle, {Serial(time), present, Some(Serial(sample))});
+    auto cutoff = deadline > 0 ? Some(Serial(deadline)) : None<Serial>();
+    auto frame_id = vsync_id >= 0 ? Some(Serial(vsync_id)) : None<Serial>();
+    return AndroidBridge::pump(handle, {Serial(time), present, Some(Serial(sample)), cutoff, frame_id},
+                               Serial(sequence));
 }
 JNIEXPORT jobjectArray JNICALL Java_io_vui_VuiView_nativeSemantics(JNIEnv *env, jclass, jlong handle) {
     return AndroidBridge::semantics(env, handle);

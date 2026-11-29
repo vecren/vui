@@ -11,6 +11,8 @@ struct HostEvents {
     Serial dropped_input{};
     Option<gpu::Error> error;
     Option<bool> minimized, suspended;
+    // None uses renderer readiness, zero waits for a platform frame, and other values are one-time credits.
+    Option<Serial> frame_opportunity;
 };
 struct HostDriver {
     template <class Self, class Delegate = void> struct Api {
@@ -147,7 +149,8 @@ template <class Frames> class SessionRunner {
             auto before = callbacks.before_advance(events);
             if (before.is_err())
                 return Err(RunError{RunStage::Callback, {}, {}, Some(before.unwrap_err())});
-            auto advanced = session_.advance(events.input.as_slice(), clock(), events.surface);
+            auto timing = clock();
+            auto advanced = session_.advance(events.input.as_slice(), timing, events.surface);
             if (advanced.is_err())
                 return Err(RunError{RunStage::Session, Some(advanced.unwrap_err())});
             auto result = advanced.unwrap();
@@ -160,6 +163,8 @@ template <class Frames> class SessionRunner {
                     return Err(RunError{RunStage::Callback, {}, {}, mutation.error});
             frames_.set_suspended(events.suspended.is_some() && *events.suspended);
             frames_.set_surface(events.extent, events.surface.generation);
+            if constexpr (requires { frames_.set_frame_opportunity(events.frame_opportunity, timing); })
+                frames_.set_frame_opportunity(events.frame_opportunity, timing);
             dirty_ |= events.redraw || result.frame_needed;
             if (dirty_) {
                 auto requested = frames_.request();

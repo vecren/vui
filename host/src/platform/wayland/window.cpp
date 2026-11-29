@@ -91,6 +91,42 @@ void WaylandWindow::frame_done(void *data, ffi::wl_callback *callback, rstd::uin
     self.frame_signal_ready_ = true;
 }
 
+void WaylandWindow::clear_paced_frame(FramePacing &pacing) {
+    if (pacing.callback)
+        ffi::wl_callback_destroy(rstd::exchange(pacing.callback, nullptr));
+    pacing.opportunity = 0;
+    pacing.rejected = false;
+}
+
+void WaylandWindow::reset_frame_pacing() {
+    auto pacing = frame_pacing_.lock().unwrap();
+    clear_paced_frame(*pacing);
+    *pacing = {};
+}
+
+void WaylandWindow::paced_frame_done(void *data, ffi::wl_callback *callback, rstd::uint32_t) {
+    auto &self = *static_cast<WaylandWindow *>(data);
+    auto pacing = self.frame_pacing_.lock().unwrap();
+    if (pacing->callback == callback) {
+        clear_paced_frame(*pacing);
+        pacing->opportunity = new_session();
+    }
+}
+
+auto WaylandWindow::frame_opportunity() const -> Option<Serial> {
+    auto pacing = frame_pacing_.lock().unwrap();
+    const Serial generation = configured_ && !suspended_ ? revision_ + 1 : 0;
+    if (pacing->generation != generation || pacing->rejected) {
+        if (pacing->generation != generation)
+            pacing->failed = false;
+        clear_paced_frame(*pacing);
+        pacing->generation = generation;
+        if (generation)
+            pacing->opportunity = new_session();
+    }
+    return pacing->failed ? None<Serial>() : Some(Serial(pacing->opportunity));
+}
+
 void WaylandWindow::resize_frame_done(void *data, ffi::wl_callback *, rstd::uint32_t) {
     static_cast<WaylandWindow *>(data)->clear_resize_frame();
 }
@@ -323,6 +359,26 @@ void WaylandWindow::enable_appearance() {
     presented_floating_ = floating();
     appearance_enabled_ = true;
     mark_geometry_changed();
+}
+
+void WaylandWindow::prepare_frame(SurfaceInfo info) {
+    if (appearance_enabled_)
+        prepare_appearance(info);
+    auto pacing = frame_pacing_.lock().unwrap();
+    if (!pacing->generation || pacing->generation != info.generation || pacing->callback || pacing->failed)
+        return;
+    pacing->opportunity = 0;
+    pacing->callback = ffi::wl_surface_frame(surface_);
+    if (!pacing->callback || ffi::wl_callback_add_listener(pacing->callback, &paced_frame_listener_, this)) {
+        clear_paced_frame(*pacing);
+        pacing->failed = true;
+    }
+}
+
+void WaylandWindow::reject_frame(SurfaceInfo info) {
+    auto pacing = frame_pacing_.lock().unwrap();
+    if (pacing->generation && pacing->generation == info.generation && pacing->callback)
+        pacing->rejected = true;
 }
 
 void WaylandWindow::prepare_appearance(SurfaceInfo info) {
@@ -582,8 +638,14 @@ auto WaylandWindow::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height
     if (width > 32768 || height > 32768)
         return Err(WaylandWindowError::InvalidSize);
     ffi::xdg_toplevel_set_min_size(toplevel_, rstd::int32_t(width), rstd::int32_t(height));
-    if (!appearance_enabled_)
-        ffi::wl_surface_commit(surface_);
+    if (!appearance_enabled_) {
+        auto pacing = frame_pacing_.lock().unwrap();
+        // Leave pending frame callbacks for the WSI buffer commit.
+        if (!pacing->callback)
+            ffi::wl_surface_commit(surface_);
+        else
+            configure_redraw_ = true;
+    }
     minimum_width_ = width;
     minimum_height_ = height;
     return Ok(empty{});
@@ -592,6 +654,7 @@ auto WaylandWindow::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height
 void WaylandWindow::deactivate() {
     clear_frame_signal();
     clear_resize_frame();
+    reset_frame_pacing();
     connection_.input().set_chrome_handler(nullptr, nullptr);
     (void)connection_.input().set_text_input(None());
     connection_.input().clipboard().close();
@@ -601,6 +664,7 @@ void WaylandWindow::close() {
     connection_.input().close();
     clear_frame_signal();
     clear_resize_frame();
+    reset_frame_pacing();
     shadow_.close();
     appearance_enabled_ = false;
     appearance_viewport_ = nullptr;

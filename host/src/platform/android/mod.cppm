@@ -68,5 +68,6 @@ class AndroidHost final : public gpu::SurfaceHost {
     auto instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> override;
     auto create_surface(const vvk::Instance &) -> Result<gpu::NativeSurface, gpu::Error> override;
     auto pixel_extent() const -> VkExtent2D override;
+    auto presentation_timing_enabled() const -> bool override { return true; }
 };
 } // namespace vui::host::detail

@@ -27,6 +27,7 @@ struct WindowEvents {
     bool redraw{}, close_requested{};
     Serial dropped_input{};
     Option<bool> minimized, suspended;
+    Option<Serial> frame_opportunity;
 };
 struct WakeStats {
     Serial queued{}, coalesced{}, failed{};
@@ -55,6 +56,7 @@ class Window final : public gpu::SurfaceHost {
     auto wait(Index milliseconds) -> Result<WindowEvents, gpu::Error>;
     auto poll() -> Result<WindowEvents, gpu::Error> { return wait(0); }
     auto timing() const -> FrameTiming;
+    auto presentation_timing_enabled() const -> bool override;
     auto frame_waker() const -> Option<FrameWaker>;
     // Wakes event processing without requesting another drawing frame.
     auto event_waker() const -> Option<FrameWaker>;

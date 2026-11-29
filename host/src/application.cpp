@@ -46,7 +46,7 @@ auto WindowDriver::wait(Index milliseconds) -> HostEvents {
                       : VkExtent2D{};
     return {rstd::move(events.input), events.surface,       extent, events.redraw,
             events.close_requested,   events.dropped_input, {},     events.minimized,
-            events.suspended};
+            events.suspended, events.frame_opportunity};
 }
 
 struct Application::Execution {

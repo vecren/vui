@@ -12,9 +12,10 @@ enum class FrameEventType {
     Failed,
     Cancelled,
     CaptureReady,
-    CaptureCancelled
+    CaptureCancelled,
+    PresentationComplete
 };
-enum class PresentationFeedback { Unsupported };
+enum class PresentationFeedback { Unsupported, Presented, Unavailable };
 enum class FrameRequestError { Busy, Closing, Faulted, Limit };
 struct CaptureSelection {
     Serial surface_generation;
@@ -46,8 +47,11 @@ struct FrameEvent {
     Serial capture{};
     Option<gpu::Pixels> pixels;
     Option<UiFrame> view;
+    Option<Serial> presented_ns;
+    Option<Serial> platform_frame_id;
     auto completed_view() const -> Option<UiFrame> {
-        if (type != FrameEventType::GpuComplete || !view || present == Some(gpu::PresentStatus::OutOfDate))
+        if (type != FrameEventType::GpuComplete || !view || present == Some(gpu::PresentStatus::OutOfDate) ||
+            present == Some(gpu::PresentStatus::Rejected))
             return None();
         return Some(UiFrame(*view));
     }
@@ -65,6 +69,7 @@ struct FramePacket {
     Option<InputTimings> inputs;
     bool frozen{};
     Option<UiFrame> view;
+    FrameTiming timing;
 };
 } // namespace vui::host
 
@@ -99,6 +104,12 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         Serial earlier_unselected_input_batches{};
         Option<UiFrame> view;
         Option<gpu::PresentStatus> present;
+        FrameTiming timing;
+    };
+    struct PendingPresentation {
+        FrameIdentity frame;
+        Serial request, submission, queued_ns;
+        Option<Serial> platform_frame_id;
     };
     Backend &renderer_;
     bool windowed_;
@@ -106,6 +117,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     Option<Active> active_;
     Option<Serial> pending_;
     Vec<FrameEvent> events_;
+    Vec<PendingPresentation> presentations_;
     Serial frame_period_ns_{16'666'667};
     Serial frame_interval_ns_{};
     Option<Serial> last_submission_ns_;
@@ -114,6 +126,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     Serial next_request_{}, generation_{}, submitted_input_sequence_{};
     VkExtent2D extent_{}, configured_extent_{};
     bool surface_invalid_{}, surface_check_{}, closing_{}, closed_{}, waiting_{}, externally_suspended_{};
+    bool paced_{}, feedback_delayed_{};
     Option<gpu::Error> fault_;
 
     static auto waiting(const gpu::Error &error) -> bool {
@@ -130,6 +143,40 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     auto obsolete(FrameIdentity frame) const -> bool {
         return windowed_ && generation_ && frame.surface_generation != generation_;
     }
+    auto presentation_limited() const -> bool {
+        return paced_ && !feedback_delayed_ && presentation_ == gpu::PresentMode::Fifo &&
+               presentations_.len() >= usize(2);
+    }
+    void observe_presentation(const PendingPresentation &pending, bool presented, Option<Serial> presented_ns) {
+        FrameEvent event{pending.request, FrameEventType::PresentationComplete, Some(FrameIdentity(pending.frame)),
+                         pending.submission};
+        event.presentation = presented ? PresentationFeedback::Presented : PresentationFeedback::Unavailable;
+        event.presented_ns = presented_ns;
+        event.platform_frame_id = pending.platform_frame_id;
+        events_.push(rstd::move(event));
+    }
+    void collect_presentations(Serial now) {
+        if constexpr (requires { renderer_.poll_presentations(); }) {
+            for (const auto &sample : renderer_.poll_presentations()) {
+                presentations_.retain([&](const PendingPresentation &pending) {
+                    if (pending.frame != sample.frame)
+                        return true;
+                    observe_presentation(pending, sample.presented, sample.presented_ns);
+                    feedback_delayed_ = !sample.presented;
+                    return false;
+                });
+            }
+            // A compositor can withhold feedback while a surface is hidden.
+            constexpr Serial feedback_timeout_ns = 100'000'000;
+            presentations_.retain([&](const PendingPresentation &pending) {
+                if (now < pending.queued_ns || now - pending.queued_ns < feedback_timeout_ns)
+                    return true;
+                observe_presentation(pending, false, {});
+                feedback_delayed_ = true;
+                return false;
+            });
+        }
+    }
     auto configure_surface() -> Result<empty, gpu::Error> {
         auto configured = [&]() {
             if constexpr (requires { renderer_.configure_surface(extent_, presentation_, Serial{}); }) {
@@ -139,6 +186,11 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
             return renderer_.resize(extent_, presentation_, 0);
         }();
         if (configured.is_ok()) {
+            if (surface_invalid_ || configured_extent_.width != extent_.width ||
+                configured_extent_.height != extent_.height || configured_presentation_ != presentation_) {
+                presentations_.clear();
+                feedback_delayed_ = false;
+            }
             configured_extent_ = extent_;
             configured_presentation_ = presentation_;
             surface_invalid_ = surface_check_ = false;
@@ -153,6 +205,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     }
     void notify(FrameEventType type, Option<gpu::Error> error = None(), Option<gpu::PresentStatus> present = None()) {
         FrameEvent event{active_->request, type, Some(active_->frame), active_->submission, present, rstd::move(error)};
+        event.platform_frame_id = active_->timing.platform_frame_id;
         if (active_->view)
             event.view = Some(UiFrame(*active_->view));
         if (type == FrameEventType::GpuComplete)
@@ -202,16 +255,26 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         }
         notify(FrameEventType::Submitted);
         if (windowed_) {
-            auto presented = renderer_.present();
+            auto presented = [&] {
+                if constexpr (requires { renderer_.present(active_->timing.expected_present_ns); })
+                    return renderer_.present(active_->timing.expected_present_ns);
+                else
+                    return renderer_.present();
+            }();
             if (presented.is_err())
                 return fail(presented.unwrap_err());
-            auto result = presented.unwrap().status;
-            active_->present = Some(result);
-            notify(result == gpu::PresentStatus::OutOfDate ? FrameEventType::PresentRejected
-                                                           : FrameEventType::PresentQueued,
-                   None(), Some(result));
-            surface_invalid_ |= result == gpu::PresentStatus::OutOfDate;
-            surface_check_ |= result == gpu::PresentStatus::Suboptimal;
+            auto result = presented.unwrap();
+            auto status = result.status;
+            bool rejected = status == gpu::PresentStatus::OutOfDate || status == gpu::PresentStatus::Rejected;
+            active_->present = Some(status);
+            notify(rejected ? FrameEventType::PresentRejected : FrameEventType::PresentQueued, None(), Some(status));
+            surface_invalid_ |= status == gpu::PresentStatus::OutOfDate;
+            surface_check_ |= status == gpu::PresentStatus::Suboptimal;
+            if constexpr (requires { result.timing_pending; }) {
+                if (result.timing_pending)
+                    presentations_.push({active_->frame, active_->request, active_->submission, *last_submission_ns_,
+                                         active_->timing.platform_frame_id});
+            }
         }
         return Ok(empty{});
     }
@@ -244,12 +307,20 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     void set_surface(VkExtent2D extent, Serial generation) {
         if (!windowed_ || closing_ || closed_)
             return;
+        if (generation_ != generation || extent_.width != extent.width || extent_.height != extent.height) {
+            presentations_.clear();
+            feedback_delayed_ = false;
+        }
         extent_ = extent;
         generation_ = generation;
     }
     void set_suspended(bool value) {
         if (closing_ || closed_)
             return;
+        if (value && !externally_suspended_) {
+            presentations_.clear();
+            feedback_delayed_ = false;
+        }
         surface_check_ |= externally_suspended_ && !value;
         externally_suspended_ = value;
     }
@@ -282,11 +353,18 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     }
     // Uses the same monotonic clock as pump and wait_milliseconds; zero removes the limit.
     void set_frame_interval(Serial nanoseconds) { frame_interval_ns_ = nanoseconds; }
-    auto production_wait(Serial now) const -> Index { return Index((interval_remaining(now) + 999'999) / 1'000'000); }
+    auto production_wait(Serial now) const -> Index {
+        return presentation_limited() ? 1 : Index((interval_remaining(now) + 999'999) / 1'000'000);
+    }
+    void set_paced(bool value) { paced_ = value; }
     auto requested_present_mode() const -> gpu::PresentMode { return presentation_; }
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
         if (!windowed_ || closing_ || closed_ || unsigned(mode) > unsigned(gpu::PresentMode::FifoRelaxed))
             return Err(gpu::Error{gpu::Stage::State});
+        if (presentation_ != mode) {
+            presentations_.clear();
+            feedback_delayed_ = false;
+        }
         presentation_ = mode;
         return Ok(empty{});
     }
@@ -302,6 +380,8 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
             active_ = None();
         }
         detail::finish_pending_request(pending_, events_, FrameEventType::Cancelled);
+        presentations_.clear();
+        feedback_delayed_ = false;
         extent_ = configured_extent_ = {};
         surface_invalid_ = surface_check_ = false;
         return Ok(empty{});
@@ -341,6 +421,8 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         };
         if (closing_ || (active_.is_some() && active_->submission))
             return 1;
+        if (!presentations_.is_empty())
+            return 2;
         if ((active_.is_some() || pending_.is_some()) && !suspended())
             return waiting_ ? 1 : interval_wait();
         return animation_wait();
@@ -359,6 +441,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
             return Ok(empty{});
         synchronize();
         waiting_ = false;
+        collect_presentations(timing.now_ns);
         if (active_.is_some() && active_->submission) {
             auto completed = renderer_.poll();
             if (completed.is_err())
@@ -401,7 +484,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         }
         if (suspended())
             return Ok(empty{});
-        if (interval_remaining(timing.now_ns))
+        if (production_wait(timing.now_ns))
             return Ok(empty{});
         if (active_.is_some())
             return submit_active(clock);
@@ -468,7 +551,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
                 return fail(error);
             return Ok(empty{});
         }
-        active_ = Some(Active{id, identity, 0, rstd::move(inputs), 0, rstd::move(packet.view)});
+        active_ = Some(Active{id, identity, 0, rstd::move(inputs), 0, rstd::move(packet.view), {}, packet.timing});
         pending_ = None();
         synchronize();
         if (closing_ || suspended() || configure_needed() || obsolete(identity))

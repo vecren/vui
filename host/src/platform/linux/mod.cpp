@@ -452,15 +452,15 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     auto scale = impl_->wayland.is_some() ? Scalar((*impl_->wayland)->scale()) : Scalar(1);
     auto extent = pixel_extent();
     auto corners = impl_->wayland.is_some() ? (*impl_->wayland)->corners() : CornerRadii{};
-    return Ok(
-        WindowEvents{rstd::move(input),
-                     {logical.unwrap_or(Size{}), scale, revision + 1, Some(PixelSize{extent.width, extent.height}),
-                      corners},
-                     redraw,
-                     close_requested,
-                     dropped,
-                     minimized(),
-                     suspended()});
+    return Ok(WindowEvents{
+        rstd::move(input),
+        {logical.unwrap_or(Size{}), scale, revision + 1, Some(PixelSize{extent.width, extent.height}), corners},
+        redraw,
+        close_requested,
+        dropped,
+        minimized(),
+        suspended(),
+        impl_->wayland.is_some() ? (*impl_->wayland)->frame_opportunity() : None<Serial>()});
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (impl_->selected == WindowBackend::Automatic)
@@ -495,13 +495,16 @@ auto Window::prepare_presentation(VkCompositeAlphaFlagBitsKHR alpha) -> gpu::Sur
     const bool transparent = preferred_composite_alpha() == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR &&
                              alpha == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
     impl_->actual_transparency = Some(transparent ? WindowTransparency::Transparent : WindowTransparency::Opaque);
-    if (!transparent || !(*impl_->wayland)->uses_client_appearance())
+    if (impl_->wayland.is_none())
         return {};
-    auto native = impl_->wayland->clone();
-    native.as_ptr().as_raw_ptr()->enable_appearance();
-    return {.before_present =
-                Some(Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>::make([native = rstd::move(native)](SurfaceInfo info) {
-                    native.as_ptr().as_raw_ptr()->prepare_appearance(info);
-                }))};
+    auto &native = *impl_->wayland;
+    if (transparent && native->uses_client_appearance())
+        native.as_ptr().as_raw_ptr()->enable_appearance();
+    return {
+        .before_present = Some(Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>::make(
+            [window = native.clone()](SurfaceInfo info) { window.as_ptr().as_raw_ptr()->prepare_frame(info); })),
+        .present_rejected = Some(Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>::make(
+            [window = native.clone()](SurfaceInfo info) { window.as_ptr().as_raw_ptr()->reject_frame(info); })),
+    };
 }
 } // namespace vui::host

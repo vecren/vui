@@ -21,6 +21,12 @@ class WaylandWindow {
     ffi::wl_callback *resize_frame_{};
     Serial frame_signal_token_{};
     bool frame_signal_ready_{};
+    struct FramePacing {
+        ffi::wl_callback *callback{};
+        Serial generation{}, opportunity{};
+        bool rejected{}, failed{};
+    };
+    mutable rstd::sync::Mutex<FramePacing> frame_pacing_;
     ffi::xdg_surface *xdg_{};
     ffi::xdg_toplevel *toplevel_{};
     ffi::zxdg_toplevel_decoration_v1 *decoration_{};
@@ -97,6 +103,10 @@ class WaylandWindow {
     ffi::wl_surface_listener surface_output_listener_{enter_output, leave_output};
     static void frame_done(void *data, ffi::wl_callback *callback, rstd::uint32_t);
     ffi::wl_callback_listener frame_listener_{frame_done};
+    static void paced_frame_done(void *data, ffi::wl_callback *callback, rstd::uint32_t);
+    ffi::wl_callback_listener paced_frame_listener_{paced_frame_done};
+    static void clear_paced_frame(FramePacing &pacing);
+    void reset_frame_pacing();
     static void resize_frame_done(void *data, ffi::wl_callback *callback, rstd::uint32_t);
     ffi::wl_callback_listener resize_frame_listener_{resize_frame_done};
     void clear_resize_frame();
@@ -109,6 +119,7 @@ class WaylandWindow {
 
     void apply_configure(bool pace = true);
     void apply_geometry(const Configure &);
+    void prepare_appearance(SurfaceInfo info);
     static void configure(void *data, ffi::xdg_surface *, rstd::uint32_t serial);
     static void resize(void *data, ffi::xdg_toplevel *, rstd::int32_t width, rstd::int32_t height,
                        ffi::wl_array *states);
@@ -166,7 +177,9 @@ class WaylandWindow {
     auto uses_client_appearance() const -> bool { return decoration_policy_ != WindowDecoration::System; }
     auto corners() const -> CornerRadii;
     void enable_appearance();
-    void prepare_appearance(SurfaceInfo info);
+    void prepare_frame(SurfaceInfo info);
+    void reject_frame(SurfaceInfo info);
+    auto frame_opportunity() const -> Option<Serial>;
     auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
     auto maximized() const -> Option<bool> {
         return configured_ && mode_known_ ? Some(bool(maximized_)) : None<bool>();
@@ -199,7 +212,9 @@ class WaylandWindow {
     auto scale() const -> Scalar { return Scalar(scale_numerator_) / 120; }
     auto pixel_width() const -> rstd::uint32_t { return rstd::uint32_t(pixels(width_, scale_numerator_)); }
     auto pixel_height() const -> rstd::uint32_t { return rstd::uint32_t(pixels(height_, scale_numerator_)); }
-    auto failed() const -> bool { return scale_failed_ || connection_.failed(); }
+    auto failed() const -> bool {
+        return scale_failed_ || connection_.failed() || frame_pacing_.lock().unwrap()->failed;
+    }
     auto displays() const -> DisplaySnapshot { return connection_.outputs().snapshot(); }
     auto display_revision() const -> Serial { return connection_.outputs().revision(); }
     auto minimum_size() const -> Size { return {Scalar(minimum_width_), Scalar(minimum_height_)}; }

@@ -12,7 +12,7 @@ class ThreadedFrames {
         gpu::SurfaceHost *replacement{};
         Serial surface_request{}, surface_generation{};
         gpu::PresentMode mode{gpu::PresentMode::Fifo};
-        bool suspended{}, close{};
+        bool suspended{}, close{}, paced{};
     };
     struct CaptureRequest {
         Serial id;
@@ -57,6 +57,15 @@ class ThreadedFrames {
     bool closing_{}, windowed_;
     gpu::DrawOptions draw_;
     Serial capture_pending_{};
+    Serial opportunity_{}, consumed_opportunity_{};
+    FrameTiming opportunity_timing_;
+    bool paced_{};
+    auto opportunity_ready(Serial now) const -> bool {
+        auto cutoff = opportunity_timing_.deadline_ns;
+        if (!cutoff)
+            cutoff = opportunity_timing_.expected_present_ns;
+        return !paced_ || (opportunity_ > consumed_opportunity_ && (!cutoff || now < *cutoff));
+    }
     auto change_surface(gpu::SurfaceHost *, Serial generation) -> Result<empty, gpu::Error>;
     auto enqueue_capture(Option<CaptureSelection>) -> Result<Serial, FrameRequestError>;
 
@@ -101,6 +110,7 @@ class ThreadedFrames {
                 frames.set_surface(control.extent, control.generation);
                 frames.set_suspended(control.suspended);
                 frames.set_frame_interval(control.interval);
+                frames.set_paced(control.paced);
                 if (windowed)
                     (void)frames.set_present_mode(control.mode);
             }
@@ -154,7 +164,8 @@ class ThreadedFrames {
                         if (packet.is_none())
                             return Err(FrameError::Busy);
                         return Ok(FramePacket{FramePlan(packet->plan), packet->inputs.clone(), packet->frozen,
-                                              packet->view ? Some(UiFrame(*packet->view)) : Option<UiFrame>{}});
+                                              packet->view ? Some(UiFrame(*packet->view)) : Option<UiFrame>{},
+                                              packet->timing});
                     },
                     [&] {
                         Control latest;
@@ -165,6 +176,7 @@ class ThreadedFrames {
                         frames.set_surface(latest.extent, latest.generation);
                         frames.set_suspended(latest.suspended);
                         frames.set_frame_interval(latest.interval);
+                        frames.set_paced(latest.paced);
                         if (windowed)
                             (void)frames.set_present_mode(latest.mode);
                         if (latest.close)
@@ -208,7 +220,8 @@ class ThreadedFrames {
                        (capture->selection.is_none() ||
                         (completed->frame->surface_generation == capture->selection->surface_generation &&
                          completed->frame->ui_revision >= capture->selection->min_ui_revision &&
-                         completed->present != Some(gpu::PresentStatus::OutOfDate)))) {
+                         completed->present != Some(gpu::PresentStatus::OutOfDate) &&
+                         completed->present != Some(gpu::PresentStatus::Rejected)))) {
                 FrameEvent result;
                 result.type = FrameEventType::CaptureReady;
                 result.capture = capture->id;
@@ -306,7 +319,7 @@ class ThreadedFrames {
         }
     }
     void collect();
-    auto pump_pending() -> Result<empty, gpu::Error>;
+    auto pump_pending(FrameTiming timing) -> Result<empty, gpu::Error>;
 
   public:
     // Renderer is exclusively borrowed until join; it must outlive this object.
@@ -332,6 +345,10 @@ class ThreadedFrames {
     auto request() -> Result<Serial, FrameRequestError>;
     void set_surface(VkExtent2D extent, Serial generation);
     void set_suspended(bool value);
+    void set_frame_opportunity(Option<Serial> sequence, FrameTiming timing);
+    auto needs_frame_opportunity(FrameTiming timing) const -> bool {
+        return pending_.is_some() && !opportunity_ready(timing.now_ns);
+    }
     auto detach_surface() -> Result<empty, gpu::Error> { return change_surface(nullptr, 0); }
     auto attach_surface(gpu::SurfaceHost &host, Serial generation) -> Result<empty, gpu::Error> {
         return change_surface(&host, generation);
@@ -348,7 +365,7 @@ class ThreadedFrames {
     auto request_capture(CaptureSelection selection) -> Result<Serial, FrameRequestError> {
         return enqueue_capture(Some(selection));
     }
-    auto pump_with_clock(auto) -> Result<empty, gpu::Error> { return pump_pending(); }
+    auto pump_with_clock(auto clock) -> Result<empty, gpu::Error> { return pump_pending(clock()); }
     auto pump(FrameTiming timing = {}) -> Result<empty, gpu::Error> {
         return pump_with_clock([timing] { return timing; });
     }
