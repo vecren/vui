@@ -190,11 +190,10 @@ auto workload_button(ref<str> title, Scalar width, bool active, auto action) -> 
 } // namespace
 
 [[vui::compose]]
-auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings,
-                     cx::Borrowed<CanvasRecording> recording, Scalar width) -> cx::ComposeResult<cx::Element> {
+auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borrowed<CanvasRecording> recording,
+                     Scalar width) -> cx::Element {
     auto read = cx::read(settings->value());
-    if (read.is_err()) return Err(read.unwrap_err());
-    const auto options = read->value();
+    const auto options = read.value();
     constexpr auto gap = CanvasLayout::toolbar_gap;
     const auto compact = width < 510;
     const auto columns = compact ? 3 : 6;
@@ -314,7 +313,7 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings,
     }
     }
     auto toolbar = cx::column({rstd::move(selector), rstd::move(controls)}).gap(gap);
-    return Ok(layout_part(CanvasLayout{}, cx::elements({rstd::move(toolbar), rstd::move(scene)}))
-        .style(fill().hit_self(false).build()));
+    return layout_part(CanvasLayout{}, cx::elements({rstd::move(toolbar), rstd::move(scene)}))
+        .style(fill().hit_self(false).build());
 }
 } // namespace examples::gallery::detail

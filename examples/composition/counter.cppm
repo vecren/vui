@@ -19,19 +19,17 @@ auto Title(String value) -> cx::Element {
 }
 
 auto MakeMovingBadge() -> cx::MovableContent {
-    return cx::MovableContent([] [[vui::compose]] () -> cx::ComposeResult<cx::Element> {
+    return cx::MovableContent([] [[vui::compose]] () -> cx::Element {
         auto saved = cx::state(0);
-        if (saved.is_err()) return Err(saved.unwrap_err());
-        auto count = saved.unwrap();
+        auto count = saved;
         auto value = cx::read(count.value());
-        if (value.is_err()) return Err(value.unwrap_err());
         auto accent = cx::read(theme::local_accent);
-        if (accent.is_err()) return Err(accent.unwrap_err());
-        auto title = rstd::format("Count {}", value.unwrap().value());
-        return Ok(cx::button(theme::button_label(title.as_str(), theme::surface, 12), [count] {
-            return count.update([](int value) { return value + 1; });
-        }, ButtonStyleBuilder{theme::button_style(true)}.normal(accent.unwrap().value()).build())
-            .style(NodeStyleBuilder{}.width(112).height(36).horizontal(Alignment::Center).build()));
+        auto title = rstd::format("Count {}", value.value());
+        return cx::button(
+                   theme::button_label(title.as_str(), theme::surface, 12),
+                   [count] { return count.update([](int value) { return value + 1; }); },
+                   ButtonStyleBuilder{theme::button_style(true)}.normal(accent.value()).build())
+            .style(NodeStyleBuilder{}.width(112).height(36).horizontal(Alignment::Center).build());
     });
 }
 
@@ -42,20 +40,19 @@ auto MakeIncrement(cx::State<int> count) -> cx::Action<cx::ComposeResult<empty>(
 }
 
 [[vui::compose]]
-auto Counter(int id, cx::NodeRef target) -> cx::ComposeResult<cx::Element> {
+auto Counter(int id, cx::NodeRef target) -> cx::Element {
     auto accent = cx::read(theme::local_accent);
-    if (accent.is_err()) return Err(accent.unwrap_err());
     auto saved = cx::state(0);
-    if (saved.is_err()) return Err(saved.unwrap_err());
-    auto count = saved.unwrap();
+    auto count = saved;
     auto value = cx::read(count.value());
-    if (value.is_err()) return Err(value.unwrap_err());
-    auto mounted = cx::effect({}, [id, target](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
+    cx::effect({}, [id, target](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
         auto resolved = context.resolve(target);
-        if (resolved.is_err()) return Err(resolved.unwrap_err());
+        if (resolved.is_err())
+            return Err(resolved.unwrap_err());
         auto node = resolved.unwrap();
         auto configured = context.session().document().base_style(node);
-        if (configured.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(configured.unwrap_err())));
+        if (configured.is_err())
+            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(configured.unwrap_err())));
         auto style = configured.unwrap();
         rstd::io::eprintln("composition mounted id={} slot={} generation={} padding={} gap={} width={} height={}",
             id, node.slot, node.generation, style.layout.padding, style.layout.gap,
@@ -64,19 +61,18 @@ auto Counter(int id, cx::NodeRef target) -> cx::ComposeResult<cx::Element> {
             rstd::io::eprintln("composition released id={} slot={} generation={}", id, node.slot, node.generation);
         }));
     });
-    if (mounted.is_err()) return Err(mounted.unwrap_err());
     auto title = rstd::format("Counter {:02}", id);
-    auto number = rstd::format("{}", value.unwrap().value());
+    auto number = rstd::format("{}", value.value());
     auto minus = cx::button(theme::button_label("-"_str, theme::ink, 20), [count] {
         return count.update([](int current) { return current - 1; });
     }, theme::button_style()).style(NodeStyleBuilder{}.width(80).height(34).build());
     auto plus = cx::button(theme::button_label("+"_str, theme::surface, 20), MakeIncrement(count),
-        ButtonStyleBuilder{theme::button_style(true)}.normal(accent.unwrap().value()).build())
-        .style(NodeStyleBuilder{}.width(80).height(34).build());
-    return Ok(cx::column({
+                           ButtonStyleBuilder{theme::button_style(true)}.normal(accent.value()).build())
+                    .style(NodeStyleBuilder{}.width(80).height(34).build());
+    return cx::column({
         label(title.as_str(), 12, theme::muted),
         theme::label(number.as_str(), 32, theme::ink, true),
         cx::row({rstd::move(minus), rstd::move(plus)}).gap(12),
-    }));
+    });
 }
 } // namespace composition_example

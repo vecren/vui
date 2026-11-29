@@ -21,17 +21,14 @@ auto layout_measurements(CompositionContext &, Key) -> ComposeResult<LayoutMeasu
 
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
 struct ConstraintBody {
-    Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &, LayoutConstraints)>>> invoke;
+    using Function = Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &, LayoutConstraints)>>>;
+    Function invoke;
     template <class F>
     explicit ConstraintBody(F body)
-        : invoke(Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &, LayoutConstraints)>>>::make(
-              [body = rstd::move(body)](CompositionContext &context,
-                                        LayoutConstraints constraints) mutable -> ComposeResult<Element> {
-                  if constexpr (rstd::mtp::same_as<decltype(body(context, constraints)), Element>)
-                      return Ok(body(context, constraints));
-                  else
-                      return body(context, constraints);
-              })) {}
+        : invoke(Function::make([body = rstd::move(body)](CompositionContext &context,
+                                                         LayoutConstraints constraints) mutable -> Element {
+              return body(context, constraints);
+          })) {}
 };
 auto constraint_element(Key, rstd::rc::Rc<ConstraintBody>, rstd::source_location) -> Element;
 }

@@ -76,10 +76,10 @@ auto LazyContent::span(Index index, LazyGridSpanScope scope) const -> Index {
     return (**provider.get()->span)(index - entry->start, scope);
 }
 
-auto LazyContent::build(Index index, CompositionContext &context) const -> ComposeResult<Element> {
+auto LazyContent::build(Index index, CompositionContext &context) const -> Element {
     const auto *entry = interval(index);
     if (!entry)
-        return Err(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
+        fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
     auto provider = entry->provider.clone();
     return provider->build.evaluate(context, index - entry->start);
 }

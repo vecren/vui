@@ -250,96 +250,103 @@ class View {
             .reference(value.node);
     }
     [[vui::compose]]
-    static auto content(cx::Borrowed<View> owner, state::Value<rstd::rc::Rc<Model>> source, bool wide)
-        -> cx::ComposeResult<cx::Element> {
+    static auto content(cx::Borrowed<View> owner, state::Value<rstd::rc::Rc<Model>> source, bool wide) -> cx::Element {
         auto observed = cx::read(source);
-        if (observed.is_err()) return Err(observed.unwrap_err());
-        auto snapshot = observed.unwrap();
+        auto snapshot = observed;
         const auto &model = *snapshot.value();
         auto animated = cx::animation_scope();
-        if (animated.is_err()) return Err(animated.unwrap_err());
-        auto animations = animated.unwrap();
-        auto installed = cx::effect({}, [owner, animations](cx::CommittedContext &) -> cx::EffectLease {
+        auto animations = animated;
+        cx::effect({}, [owner, animations](cx::CommittedContext &) -> cx::EffectLease {
             owner->animations_ = Some(rstd::rc::Rc<AnimationScope>(animations));
             return {};
         });
-        if (installed.is_err()) return Err(installed.unwrap_err());
         auto enabled = cx::latest(!model.busy && !model.over && !model.won);
-        if (enabled.is_err()) return Err(enabled.unwrap_err());
         auto on_move = cx::latest(cx::Action<void(Direction)>([owner](Direction direction) { owner->move(direction); }));
-        if (on_move.is_err()) return Err(on_move.unwrap_err());
-        MoveAction move{enabled.unwrap(), on_move.unwrap(), owner->lifetime_.guard()};
-        auto focused = cx::effect(cx::EffectKeys{cx::Key{Serial(model.result_visible)}},
-            [owner, visible = model.result_visible](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
-                if (visible) return Ok(cx::EffectLease{});
-                auto target = context.resolve(owner->input_);
-                if (target.is_err()) return Err(target.unwrap_err());
-                auto binding = context.session().document().bindings().make();
-                auto requested = context.session().input().focus_when_ready(target.unwrap(), None<ScopeId>(), binding.guard());
-                if (requested.is_err()) {
-                    cx::ComposeError error(cx::ComposeStage::Input); error.input = Some(requested.unwrap_err());
-                    return Err(rstd::move(error));
-                }
-                return Ok(cx::EffectLease([binding = rstd::move(binding)]() mutable { binding.disconnect(); }));
-            });
-        if (focused.is_err()) return Err(focused.unwrap_err());
+        MoveAction move{enabled, on_move, owner->lifetime_.guard()};
+        cx::effect(cx::EffectKeys{cx::Key{Serial(model.result_visible)}},
+                   [owner, visible = model.result_visible](
+                       cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
+                       if (visible)
+                           return Ok(cx::EffectLease{});
+                       auto target = context.resolve(owner->input_);
+                       if (target.is_err())
+                           return Err(target.unwrap_err());
+                       auto binding = context.session().document().bindings().make();
+                       auto requested = context.session().input().focus_when_ready(target.unwrap(), None<ScopeId>(),
+                                                                                   binding.guard());
+                       if (requested.is_err()) {
+                           cx::ComposeError error(cx::ComposeStage::Input);
+                           error.input = Some(requested.unwrap_err());
+                           return Err(rstd::move(error));
+                       }
+                       return Ok(cx::EffectLease([binding = rstd::move(binding)]() mutable { binding.disconnect(); }));
+                   });
         Vec<cx::Element> cells;
         for (const auto &value : model.tiles) {
-            auto entered = cx::group(cx::Key{value.id});
-            if (entered.is_err()) return Err(entered.unwrap_err());
-            auto group = entered.unwrap();
+            auto group = cx::group(cx::Key{value.id});
             cells.push(tile(value));
         }
         auto score = rstd::format("{}", model.score);
         auto message = model.over ? "没有可移动的方块了，再来一局吧。"_str
             : model.won ? "合成了 2048！还想挑战更大的数字吗？"_str : "合并相同数字，向 2048 前进。"_str;
-        auto effect = cx::effect(cx::EffectKeys{cx::Key{model.ready.is_some() ? model.ready->id() : 0}},
-            [ready = model.ready.is_some() ? Some(AnimationGate(*model.ready)) : None<AnimationGate>()]
-            (cx::CommittedContext &) -> cx::ComposeResult<cx::EffectLease> {
-                if (ready.is_some()) {
-                    auto signaled = ready->signal();
-                    if (signaled.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, signaled.unwrap_err().ui));
-                }
-                return Ok(cx::EffectLease{});
-            });
-        if (effect.is_err()) return Err(effect.unwrap_err());
+        cx::effect(cx::EffectKeys{cx::Key{model.ready.is_some() ? model.ready->id() : 0}},
+                   [ready = model.ready.is_some() ? Some(AnimationGate(*model.ready)) : None<AnimationGate>()](
+                       cx::CommittedContext &) -> cx::ComposeResult<cx::EffectLease> {
+                       if (ready.is_some()) {
+                           auto signaled = ready->signal();
+                           if (signaled.is_err())
+                               return Err(cx::ComposeError(cx::ComposeStage::Effect, signaled.unwrap_err().ui));
+                       }
+                       return Ok(cx::EffectLease{});
+                   });
         const auto hint = owner->input_hint_ == InputHint::Swipe ? "在棋盘上滑动以移动方块"_str
             : "方向键移动 · Tab 切换按钮 · Esc 退出"_str;
         constexpr Scalar panel_x = 506;
         const Point board = wide ? Point{24, 24} : Point{0, 86};
         const auto action_height = wide ? 68 : 48;
-        return Ok(cx::stack({
-            label("2048"_str, 54, wide ? Point{panel_x, 24} : Point{}, true),
-            label("得分"_str, 14, wide ? Point{panel_x, 121} : Point{330, 8}),
-            label(score.as_str(), 28, wide ? Point{panel_x, 143} : Point{330, 28}, true),
-            cx::stack(rstd::move(cells)).style(NodeStyleBuilder{
-                examples::block(board_size, board_size, {0, 0, 0, 0})}
-                .transform({1, 0, 0, 1, board.x, board.y}).build())
-                .behavior(cx::Key{1}, BoardDecorationDescriptor{}).behavior(cx::Key{2}, BoardSwipeDescriptor{move}),
-            label(message, 16, wide ? Point{panel_x, 238} : Point{0, 538}),
-            button("重新开始"_str, wide ? Point{panel_x, 275} : Point{0, 562},
-                [owner] { owner->restart(); }, true, action_height),
-            button("继续挑战"_str, wide ? Point{panel_x, 359} : Point{234, 562}, [owner] {
-                owner->continue_game();
-                owner->session_.input().focus_when_ready(owner->input_.id().unwrap(), None<ScopeId>(), owner->lifetime_.guard()).unwrap();
-            }, model.won, action_height),
-            label(hint, 14, wide ? Point{panel_x, 449} : Point{0, 628}),
-        }).style(NodeStyleBuilder{examples::block(wide ? BoardLayout::landscape.width : board_size,
-            wide ? BoardLayout::landscape.height : 650, {0, 0, 0, 0})}.focusable(true).build())
-            .reference(owner->input_).behavior(cx::Key{1}, GameInputDescriptor{move}));
+        return cx::stack({
+                             label("2048"_str, 54, wide ? Point{panel_x, 24} : Point{}, true),
+                             label("得分"_str, 14, wide ? Point{panel_x, 121} : Point{330, 8}),
+                             label(score.as_str(), 28, wide ? Point{panel_x, 143} : Point{330, 28}, true),
+                             cx::stack(rstd::move(cells))
+                                 .style(NodeStyleBuilder{examples::block(board_size, board_size, {0, 0, 0, 0})}
+                                            .transform({1, 0, 0, 1, board.x, board.y})
+                                            .build())
+                                 .behavior(cx::Key{1}, BoardDecorationDescriptor{})
+                                 .behavior(cx::Key{2}, BoardSwipeDescriptor{move}),
+                             label(message, 16, wide ? Point{panel_x, 238} : Point{0, 538}),
+                             button(
+                                 "重新开始"_str, wide ? Point{panel_x, 275} : Point{0, 562},
+                                 [owner] { owner->restart(); }, true, action_height),
+                             button(
+                                 "继续挑战"_str, wide ? Point{panel_x, 359} : Point{234, 562},
+                                 [owner] {
+                                     owner->continue_game();
+                                     owner->session_.input()
+                                         .focus_when_ready(owner->input_.id().unwrap(), None<ScopeId>(),
+                                                           owner->lifetime_.guard())
+                                         .unwrap();
+                                 },
+                                 model.won, action_height),
+                             label(hint, 14, wide ? Point{panel_x, 449} : Point{0, 628}),
+                         })
+            .style(NodeStyleBuilder{examples::block(wide ? BoardLayout::landscape.width : board_size,
+                                                    wide ? BoardLayout::landscape.height : 650, {0, 0, 0, 0})}
+                       .focusable(true)
+                       .build())
+            .reference(owner->input_)
+            .behavior(cx::Key{1}, GameInputDescriptor{move});
     }
     [[vui::compose]]
     static auto result_dialog(cx::Borrowed<View> owner, state::Value<rstd::rc::Rc<Model>> source,
-                              state::Value<Insets> insets) -> cx::ComposeResult<cx::Element> {
+                              state::Value<Insets> insets) -> cx::Element {
         auto observed = cx::read(source);
-        if (observed.is_err()) return Err(observed.unwrap_err());
-        const auto &model = *observed->value();
-        if (!model.result_visible) return Ok(cx::stack({}).style(NodeStyleBuilder{}.hit_self(false).build()));
+        const auto &model = *observed.value();
+        if (!model.result_visible)
+            return cx::stack({}).style(NodeStyleBuilder{}.hit_self(false).build());
         auto area = cx::read(insets);
-        if (area.is_err()) return Err(area.unwrap_err());
         auto saved_focus = cx::node();
-        if (saved_focus.is_err()) return Err(saved_focus.unwrap_err());
-        auto result_focus = saved_focus.unwrap();
+        auto result_focus = saved_focus;
         auto restart = button("重新开始"_str, {}, [owner] { owner->restart(); })
             .style(NodeStyleBuilder{}.width(176).height(48).build());
         Vec<cx::Element> actions;
@@ -359,8 +366,9 @@ class View {
             .style(NodeStyleBuilder{}.width(panel_size.width).height(panel_size.height).hit_self(false).build());
         cx::PopupOptions options;
         options.initial_focus = Some(cx::NodeRef(result_focus));
-        options.content_insets = area->value();
-        return Ok(cx::dialog(rstd::move(panel), [owner](PopupCloseReason) { owner->dismiss_result(); }, rstd::move(options)));
+        options.content_insets = area.value();
+        return cx::dialog(
+            rstd::move(panel), [owner](PopupCloseReason) { owner->dismiss_result(); }, rstd::move(options));
     }
     void reset_tiles() {
         tiles_.clear();
@@ -454,15 +462,17 @@ class View {
         root_ = ui().append<Stack>(background_, NodeStyleBuilder{}.width(520).height(720).build()).unwrap();
         ui().mount(background_).unwrap(); reset_tiles(); update_status();
         composition_ = Some(cx::Composition::create(session_, root_).unwrap());
-        composition_->set_content(cx::with_constraints(cx::Key{1},
-            [owner = cx::borrow(*this), source = model_.value()](cx::CompositionContext &, LayoutConstraints constraints)
-                -> cx::ComposeResult<cx::Element> {
-                const auto size = BoardLayout::viewport(constraints);
-                auto board = content(owner, source, BoardLayout::wide(size));
-                if (board.is_err()) return Err(board.unwrap_err());
-                return Ok(cx::element(Canvas{BoardLayout{}}, cx::elements({board.unwrap()}))
-                    .style(NodeStyleBuilder{}.width(size.width).height(size.height).build()));
-            })).unwrap();
+        composition_
+            ->set_content(
+                cx::with_constraints(cx::Key{1},
+                                     [owner = cx::borrow(*this), source = model_.value()](
+                                         cx::CompositionContext &, LayoutConstraints constraints) -> cx::Element {
+                                         const auto size = BoardLayout::viewport(constraints);
+                                         auto board = content(owner, source, BoardLayout::wide(size));
+                                         return cx::element(Canvas{BoardLayout{}}, cx::elements({board}))
+                                             .style(NodeStyleBuilder{}.width(size.width).height(size.height).build());
+                                     }))
+            .unwrap();
         auto overlay = ui().append<Stack>(background_, NodeStyleBuilder{}.hit_self(false)
             .horizontal(Alignment::Stretch).vertical(Alignment::Stretch).build()).unwrap();
         dialogs_ = Some(cx::Composition::create(session_, overlay).unwrap());

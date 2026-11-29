@@ -57,6 +57,39 @@ using vectext::TextInlineBox;
 using vectext::TextQueries;
 using vectext::TextLayoutData;
 using vectext::TextLayout;
+class TextFormatValue {
+    static constexpr TextFormat defaults_{};
+    TextFormat format_;
+    Option<String> family_, language_;
+
+    static auto store(ref<str> value, ref<str> fallback) -> Option<String> {
+        return value == fallback ? None<String>() : Some(String::make(value));
+    }
+
+  public:
+    TextFormatValue() = default;
+    TextFormatValue(TextFormat format)
+        : format_(format), family_(store(format.family, defaults_.family)),
+          language_(store(format.language, defaults_.language)) {
+        format_.family = defaults_.family;
+        format_.language = defaults_.language;
+    }
+    TextFormatValue(const TextFormatValue &other)
+        : format_(other.format_), family_(other.family_.clone()), language_(other.language_.clone()) {}
+    TextFormatValue(TextFormatValue &&) = default;
+    auto operator=(TextFormatValue other) -> TextFormatValue & {
+        format_ = other.format_;
+        family_ = rstd::move(other.family_);
+        language_ = rstd::move(other.language_);
+        return *this;
+    }
+    auto view() const [[clang::lifetimebound]] -> TextFormat {
+        auto format = format_;
+        if (family_) format.family = family_->as_str();
+        if (language_) format.language = language_->as_str();
+        return format;
+    }
+};
 struct TextColorSpan {
     TextRange range;
     Color color;

@@ -56,25 +56,14 @@ auto constraint_element(Key key, rstd::rc::Rc<ConstraintBody> body, rstd::source
     auto parameters = rstd::rc::Rc<ComponentParameters>(new ConstraintParameters(body));
     return component<ConstraintsTag>(
         rstd::move(key),
-        [body = rstd::move(body), source](CompositionContext &context) mutable -> ComposeResult<Element> {
-            auto requested = context.state<Option<SubcompositionRequest>>(Key{1}, None());
-            if (requested.is_err())
-                return Err(requested.unwrap_err());
-            auto state = requested.unwrap();
-            auto boundary = context.remember<rstd::rc::Rc<ConstraintBoundary>>(
+        [body = rstd::move(body), source](CompositionContext &context) mutable -> Element {
+            auto state = require(context.state<Option<SubcompositionRequest>>(Key{1}, None()));
+            auto boundary = require(context.remember<rstd::rc::Rc<ConstraintBoundary>>(
                 Key{2}, []() -> ComposeResult<rstd::rc::Rc<ConstraintBoundary>> {
                     return Ok(rstd::rc::make_rc<ConstraintBoundary>());
-                });
-            if (boundary.is_err())
-                return Err(boundary.unwrap_err());
-            auto opened = boundary.unwrap().get();
-            if (opened.is_err())
-                return Err(opened.unwrap_err());
-            auto owner = opened.unwrap()->clone();
-            auto observed = context.read(state.value());
-            if (observed.is_err())
-                return Err(observed.unwrap_err());
-            auto request = observed.unwrap().value();
+                }));
+            auto owner = require(boundary.get())->clone();
+            auto request = require(context.read(state.value())).value();
             Vec<Element> children;
             if (request.is_some()) {
                 children.push(component<ConstraintContentTag>(
@@ -93,7 +82,7 @@ auto constraint_element(Key key, rstd::rc::Rc<ConstraintBody> body, rstd::source
                     return Ok(empty{});
                 });
             }
-            return Ok(element(ConstraintBoundaryElement{owner, state}, rstd::move(children), source));
+            return element(ConstraintBoundaryElement{owner, state}, rstd::move(children), source);
         },
         source, rstd::move(parameters));
 }

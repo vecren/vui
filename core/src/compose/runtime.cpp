@@ -323,10 +323,9 @@ auto CompositionContext::group(Key key, Serial site, rstd::source_location sourc
     visit.groups.push(Key(key));
     for (const auto &previous : groups_seen_)
         if (previous.same_group(visit)) {
-            failure_ = Some(ComposeError(ComposeStage::Key));
-            failure_->operation = String::make("duplicate composition group"_str);
-            failure_->source = source;
-            break;
+            auto error = ComposeError(ComposeStage::Key);
+            error.operation = String::make("duplicate composition group"_str);
+            fail(rstd::move(error), source);
         }
     groups_seen_.push(rstd::move(visit));
     groups_.push(Key{site});
@@ -345,9 +344,9 @@ auto CompositionContext::node(Key key) -> ComposeResult<NodeRef> {
 }
 
 auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, source_location source,
-                                Invocation invocation) -> ComposeResult<Element> {
+                                Invocation invocation) -> Element {
     if (call_depth_ >= 128 || build_.evaluated_calls.len() >= usize(65536))
-        return Err(ComposeError(ComposeStage::Limit));
+        fail(ComposeError(ComposeStage::Limit), source);
     rstd::rc::Rc<ScopeState> scope;
     for (const auto &entry : draft_.scope->calls)
         if (entry.type == type && entry.identity.occurrence == identity.occurrence && entry.identity.same_group(identity)) {
@@ -377,7 +376,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
                 data.get()->children.push(Element(*(*previous)->output));
                 data.get()->evaluated_call = build_.evaluated_calls.len();
                 build_.evaluated_calls.push({None(), rstd::move(scope)});
-                return Ok(Element(rstd::move(data)));
+                return Element(rstd::move(data));
             }
         }
     }
@@ -389,21 +388,23 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     CompositionContext context(build_, *staged, environment_, saved, call_depth_ + 1);
     compiler::Activation activation(context);
     ++build_.evaluations;
-    auto output = invocation.evaluate(invocation.arguments);
-    if (context.failure() || output.is_err()) {
-        auto error = context.failure() ? ComposeError(*context.failure()) : output.unwrap_err();
-        if (!error.source.line())
-            error.source = source;
-        return Err(rstd::move(error));
-    }
+    auto output = [&] {
+        try {
+            return invocation.evaluate(invocation.arguments);
+        } catch (ComposeError &error) {
+            if (!error.source.line())
+                error.source = source;
+            throw;
+        }
+    }();
     if (!staged->reads.is_empty() || !staged->local_reads.is_empty()) {
         auto parameters = data->parameters ? data->parameters.clone() : invocation.parameters(invocation.arguments);
         staged->restart = invocation.restart(invocation.arguments, rstd::move(parameters));
     }
     data.get()->evaluated_call = build_.evaluated_calls.len();
-    data.get()->children.push(output.unwrap());
+    data.get()->children.push(rstd::move(output));
     build_.evaluated_calls.push({Some(rstd::move(staged))});
-    return Ok(Element(rstd::move(data)));
+    return Element(rstd::move(data));
 }
 
 void CompositionRuntime::cleanup(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild *retained) {
@@ -1073,9 +1074,7 @@ auto Composition::create(UiSession &session, UiId mount) -> ComposeResult<Compos
 }
 
 auto Composition::set_content(Element value, rstd::source_location source) -> ComposeResult<empty> {
-    return set_content(
-        [value = rstd::move(value)](CompositionContext &) -> ComposeResult<Element> { return Ok(Element(value)); },
-        source);
+    return set_content([value = rstd::move(value)](CompositionContext &) { return Element(value); }, source);
 }
 
 auto compatible(const ElementData &a, const ElementData &b) -> bool {
@@ -1249,11 +1248,17 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
                 if (read.is_err())
                     return Err(ComposeError(ComposeStage::Evaluation, Some(read.unwrap_err())));
                 auto guard = read.unwrap();
-                return evaluate.get()->invoke->operator()(context);
+                try {
+                    return Ok(evaluate.get()->invoke->operator()(context));
+                } catch (ComposeError &error) {
+                    if (!error.source.line())
+                        error.source = data.source;
+                    return Err(rstd::move(error));
+                }
             }();
-            if (context.failure().is_some() || evaluated.is_err()) {
+            if (evaluated.is_err()) {
                 if (!data.precompose)
-                    return Err(context.failure() ? ComposeError(*context.failure()) : evaluated.unwrap_err());
+                    return Err(evaluated.unwrap_err());
                 draft.precompose_failed = true;
                 draft.scope = None();
             } else {

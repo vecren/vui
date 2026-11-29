@@ -11,19 +11,19 @@ export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
 template <class... A> struct ContentTag {};
 template <class... A> struct ContentFunction {
-    Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &, A...)>>> invoke;
+    Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &, A...)>>> invoke;
     template <class F>
     explicit ContentFunction(F body)
-        : invoke(Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &, A...)>>>::make(
-              [body = rstd::move(body)](CompositionContext &context, A... args) mutable -> ComposeResult<Element> {
+        : invoke(Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &, A...)>>>::make(
+              [body = rstd::move(body)](CompositionContext &context, A... args) mutable -> Element {
                   if constexpr (requires { body(context, rstd::forward<A>(args)...); })
-                      return evaluated(body(context, rstd::forward<A>(args)...));
+                      return body(context, rstd::forward<A>(args)...);
                   else
-                      return evaluated(body(rstd::forward<A>(args)...));
+                      return body(rstd::forward<A>(args)...);
               })) {}
 };
 template <class... A> struct ContentParameters final : ComponentParameters {
-    using Signature = compiler::Signature<ComposeResult<Element> (*)(A...)>;
+    using Signature = compiler::Signature<Element (*)(A...)>;
     rstd::rc::Rc<ContentFunction<A...>> function;
     typename Signature::Parameters arguments;
 
@@ -35,7 +35,7 @@ template <class... A> struct ContentParameters final : ComponentParameters {
         const auto &parameters = static_cast<const ContentParameters &>(other);
         return function.get() == parameters.function.get() && Signature::equal(arguments, parameters.arguments);
     }
-    auto evaluate(CompositionContext &context) -> ComposeResult<Element> {
+    auto evaluate(CompositionContext &context) -> Element {
         auto call = [&](A... args) { return (*function.get()->invoke)(context, rstd::forward<A>(args)...); };
         return Signature::evaluate(call, arguments);
     }
@@ -52,7 +52,7 @@ template <class... A> class [[clang::annotate("vui.compose.content.type.v2")]] C
     rstd::rc::Rc<compiler::ContentFunction<A...>> function_;
     friend class LazyContent;
 
-    auto evaluate(CompositionContext &context, A... args) const -> ComposeResult<Element> {
+    auto evaluate(CompositionContext &context, A... args) const -> Element {
         auto function = function_;
         return (*function.get()->invoke)(context, rstd::forward<A>(args)...);
     }
@@ -82,14 +82,9 @@ template <class... A> class [[clang::annotate("vui.compose.content.type.v2")]] C
     }
 
     [[clang::annotate("vui.compose.content.call.v2")]]
-    auto operator()(A... args, CallSite site = {}) const -> ComposeResult<Element> {
-        if (!site.id) {
-            auto error = ComposeError(ComposeStage::Evaluation);
-            error.source = site.source;
-            error.operation = String::make("Content invocation requires a compose compiler site"_str);
-            return Err(rstd::move(error));
-        }
-        return Ok(describe(compiler::identity(site), site.source, rstd::forward<A>(args)...));
+    auto operator()(A... args, CallSite site = {}) const -> Element {
+        require(site.id != 0, "Content invocation requires a compose compiler site"_str, site.source);
+        return describe(compiler::identity(site), site.source, rstd::forward<A>(args)...);
     }
     auto same_instance(const ContentFor &other) const -> bool { return function_.get() == other.function_.get(); }
 };
@@ -125,18 +120,6 @@ template <class R, class... A> class [[clang::annotate("vui.compose.action.v2")]
     }
     auto same_instance(const Action &other) const -> bool { return function_.get() == other.function_.get(); }
 };
-template <class... A> struct InputTraits<ContentFor<A...>> {
-    using Stored = ContentFor<A...>;
-    static constexpr bool comparable = true;
-    static auto capture(Stored value) -> Stored { return value; }
-    static auto replay(const Stored &value) -> const Stored & { return value; }
-    static auto equal(const Stored &a, const Stored &b) -> bool { return a.same_instance(b); }
-};
-template <class S> struct InputTraits<Action<S>> {
-    using Stored = Action<S>;
-    static constexpr bool comparable = true;
-    static auto capture(Action<S> value) -> Stored { return value; }
-    static auto replay(const Stored &value) -> const Action<S> & { return value; }
-    static auto equal(const Stored &a, const Stored &b) -> bool { return a.same_instance(b); }
-};
+template <class... A> struct ParameterEquality<ContentFor<A...>> : compiler::InstanceEquality<ContentFor<A...>> {};
+template <class S> struct ParameterEquality<Action<S>> : compiler::InstanceEquality<Action<S>> {};
 }

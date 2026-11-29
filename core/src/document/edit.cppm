@@ -43,43 +43,23 @@ inline auto ui_edit_operation_name(UiEditOperation operation) -> ref<str> {
     return "edit"_str;
 }
 class UiTextValue {
-    String text_, family_{String::make("sans"_str)}, language_{String::make("und"_str)};
-    TextFormat format_;
+    String text_;
+    TextFormatValue format_;
 
   public:
     Color color{0, 0, 0, 1};
     explicit UiTextValue(ref<str> text = ""_str) : text_(String::make(text)) {}
-    UiTextValue(const UiTextValue &other)
-        : text_(String::make(other.text())), family_(String::make(other.family_.as_str())),
-          language_(String::make(other.language_.as_str())), format_(other.format_), color(other.color) {}
+    UiTextValue(const UiTextValue &other) : text_(other.text_.clone()), format_(other.format_), color(other.color) {}
     UiTextValue(UiTextValue &&) = default;
     auto operator=(UiTextValue other) -> UiTextValue & {
         text_ = rstd::move(other.text_);
-        family_ = rstd::move(other.family_);
-        language_ = rstd::move(other.language_);
-        format_ = other.format_;
+        format_ = rstd::move(other.format_);
         color = other.color;
         return *this;
     }
     auto text() const -> ref<str> { return text_.as_str(); }
-    void set_format(TextFormat value) {
-        Option<String> family, language;
-        if (family_.as_str() != value.family)
-            family = Some(String::make(value.family));
-        if (language_.as_str() != value.language)
-            language = Some(String::make(value.language));
-        if (family.is_some())
-            family_ = family.unwrap();
-        if (language.is_some())
-            language_ = language.unwrap();
-        format_ = rstd::move(value);
-    }
-    auto format() const -> TextFormat {
-        auto value = format_;
-        value.family = family_.as_str();
-        value.language = language_.as_str();
-        return value;
-    }
+    void set_format(TextFormat value) { format_ = TextFormatValue(value); }
+    auto format() const [[clang::lifetimebound]] -> TextFormat { return format_.view(); }
 };
 struct UiImageValue {
     Option<ImageData> data;

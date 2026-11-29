@@ -62,28 +62,15 @@ template <class T> auto latest_value(CompositionContext &scope, Key key, T value
 }
 template <class T>
 [[clang::annotate("vui.compose.hook.v2")]]
-auto latest([[clang::annotate("vui.compose.deferred.v2")]] T value, CallSite site = {}) -> ComposeResult<Latest<T>> {
-    auto opened = compiler::context(site);
-    if (opened.is_err())
-        return Err(opened.unwrap_err());
-    auto *scope = opened.unwrap();
-    return compiler::located(compiler::latest_value(*scope, scope->slot(site.id), rstd::move(value)), site);
+auto latest([[clang::annotate("vui.compose.deferred.v2")]] T value, CallSite site = {}) -> Latest<T> {
+    auto *scope = compiler::context(site);
+    return require(compiler::latest_value(*scope, scope->slot(site.id), rstd::move(value)), site.source);
 }
 template <class T>
 [[clang::annotate("vui.compose.hook.v2")]]
-auto latest(Key key, [[clang::annotate("vui.compose.deferred.v2")]] T value, CallSite site = {})
-    -> ComposeResult<Latest<T>> {
-    auto opened = compiler::context(site);
-    if (opened.is_err())
-        return Err(opened.unwrap_err());
-    auto *scope = opened.unwrap();
-    return compiler::located(compiler::latest_value(*scope, scope->slot(rstd::move(key)), rstd::move(value)), site);
+auto latest(Key key, [[clang::annotate("vui.compose.deferred.v2")]] T value, CallSite site = {}) -> Latest<T> {
+    auto *scope = compiler::context(site);
+    return require(compiler::latest_value(*scope, scope->slot(rstd::move(key)), rstd::move(value)), site.source);
 }
-template <class T> struct InputTraits<Latest<T>> {
-    using Stored = Latest<T>;
-    static constexpr bool comparable = true;
-    static auto capture(Latest<T> value) -> Stored { return value; }
-    static auto replay(const Stored &value) -> const Stored & { return value; }
-    static auto equal(const Stored &a, const Stored &b) -> bool { return a.same_instance(b); }
-};
+template <class T> struct ParameterEquality<Latest<T>> : compiler::InstanceEquality<Latest<T>> {};
 } // namespace vui::compose

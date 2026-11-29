@@ -45,70 +45,54 @@ auto card(cx::Element value, cx::NodeRef target) -> cx::Element {
 }
 
 [[vui::compose]]
-auto Screen() -> cx::ComposeResult<cx::Element> {
+auto Screen() -> cx::Element {
     auto phase_state = cx::state(false);
-    if (phase_state.is_err()) return Err(phase_state.unwrap_err());
-    auto phase = phase_state.unwrap();
+    auto phase = phase_state;
     auto theme_state = cx::state(false);
-    if (theme_state.is_err()) return Err(theme_state.unwrap_err());
-    auto theme_choice = theme_state.unwrap();
+    auto theme_choice = theme_state;
     auto theme_value = cx::read(theme_choice.value());
-    if (theme_value.is_err()) return Err(theme_value.unwrap_err());
-    auto accent = theme_value.unwrap().value() ? Color::from_srgba8(117, 76, 157).unwrap() : theme::accent;
+    auto accent = theme_value.value() ? Color::from_srgba8(117, 76, 157).unwrap() : theme::accent;
     auto dialog_state = cx::state(false);
-    if (dialog_state.is_err()) return Err(dialog_state.unwrap_err());
-    auto dialog_shown = dialog_state.unwrap();
+    auto dialog_shown = dialog_state;
     auto dialog_value = cx::read(dialog_shown.value());
-    if (dialog_value.is_err()) return Err(dialog_value.unwrap_err());
     auto moving_saved = cx::remember<cx::MovableContent>([] { return MakeMovingBadge(); });
-    if (moving_saved.is_err()) return Err(moving_saved.unwrap_err());
-    auto moving = moving_saved.unwrap().get();
-    if (moving.is_err()) return Err(moving.unwrap_err());
+    auto moving = moving_saved.get();
+    if (moving.is_err())
+        vui::compose::fail(moving.unwrap_err());
     auto move_state = cx::state(false);
-    if (move_state.is_err()) return Err(move_state.unwrap_err());
-    auto moved = move_state.unwrap();
+    auto moved = move_state;
     auto move_value = cx::read(moved.value());
-    if (move_value.is_err()) return Err(move_value.unwrap_err());
-    bool is_moved = move_value.unwrap().value();
+    bool is_moved = move_value.value();
     auto saved_order = cx::state(false);
-    if (saved_order.is_err()) return Err(saved_order.unwrap_err());
-    auto order = saved_order.unwrap();
+    auto order = saved_order;
     auto saved_shown = cx::state(true);
-    if (saved_shown.is_err()) return Err(saved_shown.unwrap_err());
-    auto shown = saved_shown.unwrap();
+    auto shown = saved_shown;
     auto reverse = cx::read(order.value());
-    if (reverse.is_err()) return Err(reverse.unwrap_err());
-    bool reversed = reverse.unwrap().value();
+    bool reversed = reverse.value();
     auto visible = cx::read(shown.value());
-    if (visible.is_err()) return Err(visible.unwrap_err());
-    bool is_visible = visible.unwrap().value();
+    bool is_visible = visible.value();
 
-    auto content = cx::Content{[phase, theme_choice, accent, dialog_shown, moved, order, shown, is_moved,
-                               reversed, is_visible, moving = *moving.unwrap(),
-                               is_dialog_shown = dialog_value.unwrap().value()]() -> cx::ComposeResult<cx::Element> {
+    auto content = cx::Content{[phase, theme_choice, accent, dialog_shown, moved, order, shown, is_moved, reversed,
+                                is_visible, moving = *moving.unwrap(),
+                                is_dialog_shown = dialog_value.value()]() -> cx::Element {
         Vec<cx::Element> repeated;
         for (int id = 1; id <= 2; ++id) {
             auto saved = cx::node(cx::Key{Serial(id)});
-            if (saved.is_err()) return Err(saved.unwrap_err());
-            auto target = saved.unwrap();
+            auto target = saved;
             auto item = Counter(id, target);
-            if (item.is_err()) return Err(item.unwrap_err());
-            repeated.push(cx::stack({card(item.unwrap(), target)})
-                .behavior(cx::Key{90}, PhaseDecorationDescriptor{phase.value()}));
+            repeated.push(
+                cx::stack({card(item, target)}).behavior(cx::Key{90}, PhaseDecorationDescriptor{phase.value()}));
         }
         Vec<cx::Element> keyed;
         for (int position = 0; position < 3; ++position) {
             auto id = reversed ? 5 - position : 3 + position;
-            if (id == 5 && !is_visible) continue;
-            auto entered = cx::group(cx::Key{Serial(id)});
-            if (entered.is_err()) return Err(entered.unwrap_err());
-            auto group = entered.unwrap();
+            if (id == 5 && !is_visible)
+                continue;
+            auto group = cx::group(cx::Key{Serial(id)});
             auto saved = cx::node();
-            if (saved.is_err()) return Err(saved.unwrap_err());
-            auto target = saved.unwrap();
+            auto target = saved;
             auto item = Counter(id, target);
-            if (item.is_err()) return Err(item.unwrap_err());
-            keyed.push(card(item.unwrap().key(cx::Key{Serial(id)}), target));
+            keyed.push(card(item.key(cx::Key{Serial(id)}), target));
         }
         auto reverse_button = cx::button(theme::button_label("Reverse"_str, theme::surface), [order] {
             return order.update([](bool current) { return !current; });
@@ -159,8 +143,8 @@ auto Screen() -> cx::ComposeResult<cx::Element> {
                     rstd::move(move_button)}).gap(12), rstd::move(destinations)})
                 .style(examples::block(734, 140, theme::surface, 12)).padding(20).gap(12),
         }).style(NodeStyleBuilder{}.width(800).height(720).build()).gap(24).padding(32);
-        return Ok(cx::popup_host(rstd::move(body), rstd::move(overlays)));
+        return cx::popup_host(rstd::move(body), rstd::move(overlays));
     }};
-    return Ok(cx::provide({theme::local_accent.provides(accent)}, rstd::move(content)));
+    return cx::provide({theme::local_accent.provides(accent)}, rstd::move(content));
 }
 } // namespace composition_example

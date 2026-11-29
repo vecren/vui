@@ -342,7 +342,6 @@ class CompositionContext {
     };
     Vec<Occurrence> occurrences_;
     Vec<CallIdentity> groups_seen_;
-    Option<ComposeError> failure_;
 
     template <bool Save, class T> auto open_state(Key key, T initial) -> ComposeResult<State<T>> {
         Option<SavedAddress> address;
@@ -426,23 +425,18 @@ class CompositionContext {
     }
     struct Invocation {
         void *arguments;
-        ComposeResult<Element> (*evaluate)(void *);
+        Element (*evaluate)(void *);
         rstd::rc::Rc<ComponentParameters> (*parameters)(void *);
         rstd::rc::Rc<ViewFunction> (*restart)(void *, rstd::rc::Rc<ComponentParameters>);
         bool comparable{};
     };
     auto synchronous() const -> bool { return !draft_.precompose; }
-    auto invoke(CallIdentity identity, rstd::any::TypeId type, rstd::source_location source,
-                Invocation invocation) -> ComposeResult<Element>;
+    auto invoke(CallIdentity identity, rstd::any::TypeId type, rstd::source_location source, Invocation invocation)
+        -> Element;
     auto identity(Serial site) -> CallIdentity;
     auto slot(Serial site) -> Key { return identity(site).memory_key(); }
     auto slot(Key key) -> Key;
     auto group(Key key, Serial site, rstd::source_location source = {}) -> GroupGuard;
-    auto failure() const -> const Option<ComposeError> & { return failure_; }
-    void fail(ComposeError error) {
-        if (!failure_)
-            failure_ = Some(rstd::move(error));
-    }
     template <class T, class F> auto remember(Key key, F make) -> ComposeResult<Remembered<T>> {
         return remember<T>(rstd::move(key), {}, rstd::move(make));
     }
@@ -718,12 +712,6 @@ class Composition {
     }
     auto set_content(Element value, rstd::source_location source = rstd::source_location::current())
         -> ComposeResult<empty>;
-    auto set_content(ComposeResult<Element> value, rstd::source_location source = rstd::source_location::current())
-        -> ComposeResult<empty> {
-        if (value.is_err())
-            return Err(value.unwrap_err());
-        return set_content(value.unwrap(), source);
-    }
     void invalidate() {
         if (runtime_)
             runtime_.get()->invalidate();

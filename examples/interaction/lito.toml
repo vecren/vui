@@ -14,4 +14,10 @@ vui-compose-plugin = { path = "../../plugin" }
 vui = { workspace = true }
 rstd-std = { workspace = true }
 vui-examples = { workspace = true }
-rstd-nostd = { workspace = true, usage = "link" }
+rstd-nostd = { workspace = true, usage = "link", condition = 'target.os == "linux" || target.os == "windows"' }
+
+[[when]]
+condition = 'target.os == "macos"'
+
+[when.usage]
+system-libraries = ["c++"]

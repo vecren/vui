@@ -8,6 +8,9 @@ name = "vui"
 module = "vui"
 archive = "vui"
 
+[usage]
+exceptions = true
+
 [dependencies]
 ligraph = { workspace = true }
 vectext = { workspace = true, pub = true }

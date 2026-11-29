@@ -78,14 +78,16 @@ struct LevelLayout {
 struct LevelItem {};
 
 auto level_item(cx::Borrowed<LevelRows> rows, Level level) -> cx::Element {
-    return cx::component<LevelItem>(cx::Key{level.id}, [rows, level](cx::CompositionContext &context)
-            -> cx::ComposeResult<cx::Element> {
+    return cx::component<LevelItem>(cx::Key{level.id}, [rows, level](cx::CompositionContext &context) -> cx::Element {
         auto selected = context.read(rows->selected.value());
-        if (selected.is_err()) return Err(selected.unwrap_err());
+        if (selected.is_err())
+            vui::compose::fail(selected.unwrap_err());
         auto expanded = context.saved_state(cx::Key{"expanded"_str}, bool(level.bonus));
-        if (expanded.is_err()) return Err(expanded.unwrap_err());
+        if (expanded.is_err())
+            vui::compose::fail(expanded.unwrap_err());
         auto details = context.read(expanded->value());
-        if (details.is_err()) return Err(details.unwrap_err());
+        if (details.is_err())
+            vui::compose::fail(details.unwrap_err());
         const auto active = selected->value() == level.id;
         auto name = rstd::format("Level {:04}", level.id);
         auto title = label(name.as_str(), 15, foreground, true);
@@ -104,7 +106,7 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level) -> cx::Element {
         auto semantics = Button::default_semantics();
         semantics.label = rstd::move(name);
         semantics.checked = Some(bool(active));
-        return Ok(cx::with_semantics(rstd::move(button), rstd::move(semantics)));
+        return cx::with_semantics(rstd::move(button), rstd::move(semantics));
     });
 }
 
@@ -151,31 +153,30 @@ auto list_action(ref<str> title, auto callback) -> cx::Element {
 } // namespace
 
 [[vui::compose]]
-auto lists(cx::Borrowed<LevelRows> rows) -> cx::ComposeResult<cx::Element> {
+auto lists(cx::Borrowed<LevelRows> rows) -> cx::Element {
     auto current = cx::read(rows->mode.value());
-    if (current.is_err()) return Err(current.unwrap_err());
-    const auto mode = current->value();
+    const auto mode = current.value();
     auto levels = cx::read(rows->levels.value());
-    if (levels.is_err()) return Err(levels.unwrap_err());
-    auto items = level_content(rows, levels.unwrap());
-    if (items.is_err()) return Err(items.unwrap_err());
+    auto items = level_content(rows, levels);
+    if (items.is_err())
+        vui::compose::fail(items.unwrap_err());
     auto view_ref = cx::node(cx::Key{Serial(mode)});
-    if (view_ref.is_err()) return Err(view_ref.unwrap_err());
     auto rail_ref = cx::node();
-    if (rail_ref.is_err()) return Err(rail_ref.unwrap_err());
-    auto view = view_ref.unwrap();
-    auto rail = rail_ref.unwrap();
-    auto bound = cx::effect({cx::Key{Serial(mode)}}, [view, rail](cx::CommittedContext &committed)
-            -> cx::ComposeResult<cx::EffectLease> {
-        auto target = committed.resolve(view);
-        if (target.is_err()) return Err(target.unwrap_err());
-        auto scrollbar = committed.resolve(rail);
-        if (scrollbar.is_err()) return Err(scrollbar.unwrap_err());
-        auto result = Scrollbar::bind_scroll_view(committed.session().document(), *scrollbar, *target);
-        if (result.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(result.unwrap_err())));
-        return Ok(cx::EffectLease{});
-    });
-    if (bound.is_err()) return Err(bound.unwrap_err());
+    auto view = view_ref;
+    auto rail = rail_ref;
+    cx::effect({cx::Key{Serial(mode)}},
+               [view, rail](cx::CommittedContext &committed) -> cx::ComposeResult<cx::EffectLease> {
+                   auto target = committed.resolve(view);
+                   if (target.is_err())
+                       return Err(target.unwrap_err());
+                   auto scrollbar = committed.resolve(rail);
+                   if (scrollbar.is_err())
+                       return Err(scrollbar.unwrap_err());
+                   auto result = Scrollbar::bind_scroll_view(committed.session().document(), *scrollbar, *target);
+                   if (result.is_err())
+                       return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(result.unwrap_err())));
+                   return Ok(cx::EffectLease{});
+               });
 
     auto state = mode == LevelMode::Grid ? rows->grid : rows->list;
     auto jump = list_action("Jump"_str, [state]() mutable {
@@ -216,7 +217,7 @@ auto lists(cx::Borrowed<LevelRows> rows) -> cx::ComposeResult<cx::Element> {
         .style(fill().background(white(.02f)).radius(10).build()).reference(rail), false);
     auto body = layout_part(LevelLayout{}, cx::elements({rstd::move(toolbar), rstd::move(viewport), rstd::move(scrollbar)}))
         .style(fill().hit_self(false).build());
-    return Ok(glass(LayoutKind::Stack, cx::elements({rstd::move(body)}), {.opacity = .74f})
-        .style(fill().padding(5).radius(panel_radius).hit_self(false).build()));
+    return glass(LayoutKind::Stack, cx::elements({rstd::move(body)}), {.opacity = .74f})
+        .style(fill().padding(5).radius(panel_radius).hit_self(false).build());
 }
 } // namespace examples::gallery::detail

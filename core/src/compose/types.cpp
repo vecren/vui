@@ -4,6 +4,20 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::compose {
+[[noreturn]] void fail(ComposeError error, rstd::source_location source) {
+    if (!error.source.line())
+        error.source = source;
+    throw rstd::move(error);
+}
+
+void require(bool condition, ref<str> message, rstd::source_location source) {
+    if (!condition) {
+        auto error = ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue));
+        error.operation = String::make(message);
+        fail(rstd::move(error), source);
+    }
+}
+
 auto CallIdentity::same_group(const CallIdentity &other) const -> bool {
     if (site != other.site || groups.len() != other.groups.len())
         return false;

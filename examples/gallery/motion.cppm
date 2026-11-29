@@ -192,17 +192,15 @@ struct MotionDemo {
 } // namespace
 
 [[vui::compose]]
-auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width)
-    -> cx::ComposeResult<cx::Element> {
+auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) -> cx::Element {
     auto made = cx::node();
-    if (made.is_err()) return Err(made.unwrap_err());
-    auto canvas = made.unwrap();
+    auto canvas = made;
     auto remembered = cx::remember<rstd::rc::Rc<MotionDemo>>([session, canvas] {
         return rstd::rc::make_rc<MotionDemo>(session, canvas);
     });
-    if (remembered.is_err()) return Err(remembered.unwrap_err());
-    auto model = remembered.unwrap().get();
-    if (model.is_err()) return Err(model.unwrap_err());
+    auto model = remembered.get();
+    if (model.is_err())
+        vui::compose::fail(model.unwrap_err());
     auto demo = model.unwrap()->clone();
     auto tile = demo->tile.clone();
     auto reset = control_finish(cx::button(button_label("Reset"_str),
@@ -238,12 +236,11 @@ auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width)
         cx::image(demo->picture).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(120)
             .hit_test_visible(false).build()).reference(image),
     })).style(panel().build()).gap(12);
-    return Ok(cx::scroll_view(
-        cx::column({rstd::move(drag_card), rstd::move(image_card)})
-            .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()).gap(12),
-        touch_scroll())
-            .style(fill().build()));
+    return cx::scroll_view(cx::column({rstd::move(drag_card), rstd::move(image_card)})
+                               .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build())
+                               .gap(12),
+                           touch_scroll())
+        .style(fill().build());
 }
-
 
 } // namespace examples::gallery::detail

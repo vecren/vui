@@ -64,19 +64,7 @@ auto explicit_compose_context(const clang::FunctionDecl &function) -> bool {
     return type->isLValueReferenceType() &&
            type_marker(type.getNonReferenceType(), "vui.compose.context.v2");
 }
-auto element_result(clang::QualType type) -> bool {
-    if (type_marker(type, "vui.compose.element.v1"))
-        return true;
-    auto *result =
-        llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(type.getCanonicalType()->getAsCXXRecordDecl());
-    if (!result || result->getTemplateArgs().size() != 2)
-        return false;
-    auto &value = result->getTemplateArgs().get(0);
-    auto &error = result->getTemplateArgs().get(1);
-    return value.getKind() == clang::TemplateArgument::Type && error.getKind() == clang::TemplateArgument::Type &&
-           type_marker(value.getAsType(), "vui.compose.element.v1") &&
-           type_marker(error.getAsType(), "vui.compose.error.v1");
-}
+auto element_result(clang::QualType type) -> bool { return type_marker(type, "vui.compose.element.v1"); }
 void diagnose(clang::CompilerInstance &compiler, clang::SourceLocation location, llvm::StringRef message) {
     auto id = compiler.getDiagnostics().getCustomDiagID(clang::DiagnosticsEngine::Error, "%0");
     compiler.getDiagnostics().Report(location, id) << message;
@@ -239,7 +227,7 @@ class Consumer final : public clang::ASTConsumer {
     auto lower(clang::CallExpr &original, clang::FunctionDecl &function, Region &region) -> clang::Expr * {
         auto location = original.getExprLoc();
         if (!element_result(function.getReturnType())) {
-            diagnose(compiler_, location, "compose function must return Element or ComposeResult<Element>");
+            diagnose(compiler_, location, "compose function must return Element");
             return &original;
         }
         if (!region.compose) {
@@ -450,8 +438,7 @@ class Consumer final : public clang::ASTConsumer {
         }
         if (compose && !function.getReturnType()->isDependentType() && !function.getReturnType()->isUndeducedType() &&
             !element_result(function.getReturnType())) {
-            diagnose(compiler_, function.getLocation(),
-                     "compose function must return Element or ComposeResult<Element>");
+            diagnose(compiler_, function.getLocation(), "compose function must return Element");
             return;
         }
         auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(&function);

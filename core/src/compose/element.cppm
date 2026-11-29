@@ -8,11 +8,10 @@ using namespace rstd::literals;
 
 export namespace vui::compose {
 struct ViewFunction {
-    Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &)>>> invoke;
+    Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &)>>> invoke;
     template <class F>
     explicit ViewFunction(F callback)
-        : invoke(
-              Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &)>>>::make(rstd::move(callback))) {}
+        : invoke(Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &)>>>::make(rstd::move(callback))) {}
 };
 struct MovableIdentity {
     Serial identity{new_session()};

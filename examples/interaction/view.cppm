@@ -17,7 +17,7 @@ class Panel {
     state::Graph geometry_;
     state::Cell<Size> size_{geometry_.cell(Size{640, 520}).unwrap()};
     [[vui::compose]]
-    static auto content(rstd::rc::Weak<Panel>) -> cx::ComposeResult<cx::Element>;
+    static auto content(rstd::rc::Weak<Panel>) -> cx::Element;
     void stop();
     Scalar pending_delta_{};
     Scalar height_{340};
@@ -291,34 +291,39 @@ void Panel::stop() {
     if (lease_.active() && ui().valid(shade_)) ui().release_presentation(lease_);
 }
 
-auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::ComposeResult<cx::Element> {
+auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
     auto remembered = cx::remember<rstd::rc::Rc<Panel>>([weak]() -> cx::ComposeResult<rstd::rc::Rc<Panel>> {
         auto value = weak.upgrade();
         if (value.is_none()) return Err(cx::ComposeError(cx::ComposeStage::Closed));
         return Ok(rstd::move(*value));
     });
-    if (remembered.is_err()) return Err(remembered.unwrap_err());
-    auto owner = remembered.unwrap().get();
-    if (owner.is_err()) return Err(owner.unwrap_err());
+    auto owner = remembered.get();
+    if (owner.is_err())
+        vui::compose::fail(owner.unwrap_err());
     auto panel = owner.unwrap()->clone();
     auto dimensions = cx::read(panel->size_.value());
-    if (dimensions.is_err()) return Err(dimensions.unwrap_err());
-    auto size = dimensions.unwrap().value();
+    auto size = dimensions.value();
     auto height = panel_height(size);
     auto child = cx::remember<rstd::rc::Rc<Content>>([panel, weak] {
         return rstd::rc::make_rc<Content>(panel->session_, weak, UiId{});
     });
-    if (child.is_err()) return Err(child.unwrap_err());
-    auto child_owner = child.unwrap().get();
-    if (child_owner.is_err()) return Err(child_owner.unwrap_err());
+    auto child_owner = child.get();
+    if (child_owner.is_err())
+        vui::compose::fail(child_owner.unwrap_err());
     auto content = child_owner.unwrap()->clone();
     auto receiver = content.downgrade();
-    auto installed = cx::effect({}, [weak, receiver](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
-        auto panel = weak.upgrade(); auto content = receiver.upgrade();
-        if (panel.is_none() || content.is_none()) return Err(cx::ComposeError(cx::ComposeStage::Closed));
-        auto target = panel->get(); auto body = content->get(); auto &session = context.session();
-        target->shade_ = target->shade_ref_.id().unwrap(); target->curtain_ = target->curtain_ref_.id().unwrap();
-        target->content_root_ = target->content_ref_.id().unwrap(); target->handle_ = target->handle_ref_.id().unwrap();
+    cx::effect({}, [weak, receiver](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
+        auto panel = weak.upgrade();
+        auto content = receiver.upgrade();
+        if (panel.is_none() || content.is_none())
+            return Err(cx::ComposeError(cx::ComposeStage::Closed));
+        auto target = panel->get();
+        auto body = content->get();
+        auto &session = context.session();
+        target->shade_ = target->shade_ref_.id().unwrap();
+        target->curtain_ = target->curtain_ref_.id().unwrap();
+        target->content_root_ = target->content_ref_.id().unwrap();
+        target->handle_ = target->handle_ref_.id().unwrap();
         body->root = target->content_root_;
         cx::EffectLease cleanup([weak, receiver] {
             auto panel = weak.upgrade(); auto content = receiver.upgrade();
@@ -326,33 +331,54 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::ComposeResult<cx::Element
             if (content.is_some()) { content->get()->behavior.disconnect(); content->get()->participant.binding.disconnect(); }
         });
         auto behavior = session.input().bind_behavior(target->root_, weak);
-        if (behavior.is_err()) { cx::ComposeError error(cx::ComposeStage::Input); error.input = Some(behavior.unwrap_err()); return Err(rstd::move(error)); }
+        if (behavior.is_err()) {
+            cx::ComposeError error(cx::ComposeStage::Input);
+            error.input = Some(behavior.unwrap_err());
+            return Err(rstd::move(error));
+        }
         target->behavior_ = behavior.unwrap();
         auto participant = session.input().arena().bind(target->root_, weak);
-        if (participant.is_err()) { cx::ComposeError error(cx::ComposeStage::Input); error.input = Some(participant.unwrap_err()); return Err(rstd::move(error)); }
+        if (participant.is_err()) {
+            cx::ComposeError error(cx::ComposeStage::Input);
+            error.input = Some(participant.unwrap_err());
+            return Err(rstd::move(error));
+        }
         target->participant_ = participant.unwrap();
         auto motion = session.motion().bind(weak);
-        if (motion.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect));
+        if (motion.is_err())
+            return Err(cx::ComposeError(cx::ComposeStage::Effect));
         target->motion_ = motion.unwrap();
         auto child_behavior = session.input().bind_behavior(body->root, receiver);
-        if (child_behavior.is_err()) { cx::ComposeError error(cx::ComposeStage::Input); error.input = Some(child_behavior.unwrap_err()); return Err(rstd::move(error)); }
+        if (child_behavior.is_err()) {
+            cx::ComposeError error(cx::ComposeStage::Input);
+            error.input = Some(child_behavior.unwrap_err());
+            return Err(rstd::move(error));
+        }
         body->behavior = child_behavior.unwrap();
         auto child_participant = session.input().arena().bind(body->root, receiver);
-        if (child_participant.is_err()) { cx::ComposeError error(cx::ComposeStage::Input); error.input = Some(child_participant.unwrap_err()); return Err(rstd::move(error)); }
+        if (child_participant.is_err()) {
+            cx::ComposeError error(cx::ComposeStage::Input);
+            error.input = Some(child_participant.unwrap_err());
+            return Err(rstd::move(error));
+        }
         body->participant = child_participant.unwrap();
         return Ok(rstd::move(cleanup));
     });
-    if (installed.is_err()) return Err(installed.unwrap_err());
     auto size_key = rstd::format("{}x{}", size.width, size.height);
-    auto remapped = cx::effect(cx::EffectKeys{cx::Key{size_key.as_str()}},
+    cx::effect(
+        cx::EffectKeys{cx::Key{size_key.as_str()}},
         [weak](cx::CommittedContext &) -> cx::ComposeResult<cx::EffectLease> {
-            auto panel = weak.upgrade(); if (panel.is_none()) return Err(cx::ComposeError(cx::ComposeStage::Closed));
-            auto target = panel->get(); auto batch = target->presentation(target->state_.value);
-            if (target->lease_.active()) target->ui().write_presentation(target->lease_, batch).unwrap();
-            else target->ui().set_transform(target->shade_, batch.writes()[usize()].value.as_Matrix().value).unwrap();
+            auto panel = weak.upgrade();
+            if (panel.is_none())
+                return Err(cx::ComposeError(cx::ComposeStage::Closed));
+            auto target = panel->get();
+            auto batch = target->presentation(target->state_.value);
+            if (target->lease_.active())
+                target->ui().write_presentation(target->lease_, batch).unwrap();
+            else
+                target->ui().set_transform(target->shade_, batch.writes()[usize()].value.as_Matrix().value).unwrap();
             return Ok(cx::EffectLease{});
         });
-    if (remapped.is_err()) return Err(remapped.unwrap_err());
     Vec<cx::Element> rows;
     for (unsigned i{}; i < 8; ++i) {
         auto title = rstd::format("Item {:02}", i + 1);
@@ -385,7 +411,7 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::ComposeResult<cx::Element
     page.push(cx::native(LayoutKind::Leaf).style(NodeStyleBuilder{examples::block(size.width, size.height, {0, 0, 0, 1})}
         .opacity(0).hit_test_visible(false).build()).key(cx::Key{"curtain"_str}).reference(panel->curtain_ref_));
     page.push(rstd::move(shade));
-    return Ok(cx::fragment(rstd::move(page)));
+    return cx::fragment(rstd::move(page));
 }
 
 auto Panel::make(UiSession &session) -> rstd::rc::Rc<Panel> {

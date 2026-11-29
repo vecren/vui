@@ -137,11 +137,11 @@ auto tab(cx::Borrowed<Tabs> tabs, const TabButtons &buttons, Page page, bool sel
 }
 
 [[vui::compose]]
-auto tab_list(cx::Borrowed<Tabs> tabs, Page current, Scalar width, bool desktop) -> cx::ComposeResult<cx::Element> {
+auto tab_list(cx::Borrowed<Tabs> tabs, Page current, Scalar width, bool desktop) -> cx::Element {
     auto remembered = cx::remember<TabButtons>([] { return TabButtons{}; });
-    if (remembered.is_err()) return Err(remembered.unwrap_err());
-    auto buttons = remembered.unwrap().get();
-    if (buttons.is_err()) return Err(buttons.unwrap_err());
+    auto buttons = remembered.get();
+    if (buttons.is_err())
+        vui::compose::fail(buttons.unwrap_err());
     constexpr Scalar padding = 12;
     constexpr Scalar spacing = 6;
     const auto tab_width = rstd::cmp::max(Scalar(0), (width - 2 * padding - (tab_count - 1) * spacing) / tab_count);
@@ -154,9 +154,10 @@ auto tab_list(cx::Borrowed<Tabs> tabs, Page current, Scalar width, bool desktop)
         tab(tabs, **buttons, Page::Canvas, current == Page::Canvas, desktop, tab_width),
     });
     auto group = desktop ? cx::column(rstd::move(items)) : cx::row(rstd::move(items));
-    return Ok(cx::column({rstd::move(wordmark), rstd::move(group)
-        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()).gap(spacing)})
-        .style(fill().padding(padding).background(navigation_surface).build()).gap(desktop ? 26 : 10));
+    return cx::column({rstd::move(wordmark),
+                       rstd::move(group).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()).gap(spacing)})
+        .style(fill().padding(padding).background(navigation_surface).build())
+        .gap(desktop ? 26 : 10);
 }
 
 auto tab_panel(Page page, Page current, cx::Element content) -> cx::Element {
@@ -164,66 +165,59 @@ auto tab_panel(Page page, Page current, cx::Element content) -> cx::Element {
 }
 
 [[vui::compose]]
-auto dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets> insets) -> cx::ComposeResult<cx::Element> {
+auto dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets> insets) -> cx::Element {
     auto open = cx::read(shown->value());
-    if (open.is_err()) return Err(open.unwrap_err());
-    if (!open->value()) return Ok(cx::stack({}).style(NodeStyleBuilder{}.hit_self(false).build()));
+    if (!open.value())
+        return cx::stack({}).style(NodeStyleBuilder{}.hit_self(false).build());
     auto area = cx::read(insets);
-    if (area.is_err()) return Err(area.unwrap_err());
     auto close = cx::node();
-    if (close.is_err()) return Err(close.unwrap_err());
-    auto button = control_finish(cx::button(button_label("Close"_str), [shown] { shown->set(false).unwrap(); },
-        button_style()).style(block(112, 44, {0, 0, 0, 0})).reference(*close));
+    auto button = control_finish(cx::button(
+                                     button_label("Close"_str), [shown] { shown->set(false).unwrap(); }, button_style())
+                                     .style(block(112, 44, {0, 0, 0, 0}))
+                                     .reference(close));
     auto panel = cx::with_semantics(glass(LayoutKind::Column, cx::elements({label("Dialog"_str, 20, foreground, true), rstd::move(button)}),
         {.blur = 12, .tint = Color::from_srgba8(16, 16, 16, 168).unwrap()})
         .style(block(320, 146, white(0), panel_radius)).padding(20).gap(18),
         {.role = SemanticsRole::Dialog, .label = String::make("Dialog"_str), .merge_descendants = true});
     cx::PopupOptions options;
-    options.initial_focus = Some(close.unwrap());
+    options.initial_focus = Some(rstd::move(close));
     options.backdrop = {0, 0, 0, .32f};
-    options.content_insets = area->value();
-    return Ok(cx::dialog(rstd::move(panel), [shown](PopupCloseReason) { shown->set(false).unwrap(); }, rstd::move(options)));
+    options.content_insets = area.value();
+    return cx::dialog(
+        rstd::move(panel), [shown](PopupCloseReason) { shown->set(false).unwrap(); }, rstd::move(options));
 }
 [[vui::compose]]
 auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::NodeRef picture,
-             cx::Borrowed<state::Cell<bool>> dialog_open, state::Value<Insets> insets,
-             state::Value<Scalar> width, cx::Borrowed<state::Cell<CanvasOptions>> canvas_options,
-             cx::Borrowed<CanvasRecording> canvas_recording) -> cx::ComposeResult<cx::Element> {
+                     cx::Borrowed<state::Cell<bool>> dialog_open, state::Value<Insets> insets,
+                     state::Value<Scalar> width, cx::Borrowed<state::Cell<CanvasOptions>> canvas_options,
+                     cx::Borrowed<CanvasRecording> canvas_recording) -> cx::Element {
     auto selected = cx::read(tabs->selected.value());
-    if (selected.is_err()) return Err(selected.unwrap_err());
     auto available = cx::read(width);
-    if (available.is_err()) return Err(available.unwrap_err());
-    auto current = selected->value();
-    auto content_width = GalleryLayout::content_width(available->value());
+    auto current = selected.value();
+    auto content_width = GalleryLayout::content_width(available.value());
 
     auto controls_page = controls(dialog_open, content_width);
-    if (controls_page.is_err()) return Err(controls_page.unwrap_err());
     auto lists_page = lists(rows);
-    if (lists_page.is_err()) return Err(lists_page.unwrap_err());
     auto motion_page = motion(cx::borrow(tabs->session), picture, content_width);
-    if (motion_page.is_err()) return Err(motion_page.unwrap_err());
     auto canvas_page = cx::stack({});
     if (current == Page::Canvas) {
         auto workload = canvas_workload(canvas_options, canvas_recording, content_width);
-        if (workload.is_err()) return Err(workload.unwrap_err());
-        canvas_page = workload.unwrap();
+        canvas_page = workload;
     }
     auto panels = cx::stack({
-        tab_panel(Page::Controls, current, controls_page.unwrap()),
-        tab_panel(Page::Lists, current, lists_page.unwrap()),
-        tab_panel(Page::Motion, current, motion_page.unwrap()),
-        tab_panel(Page::Canvas, current, rstd::move(canvas_page)),
-    }).style(fill().hit_self(false).build());
-    auto navigation = GalleryLayout::wide(available->value())
-        ? tab_list(tabs, current, available->value(), true)
-        : tab_list(tabs, current, available->value(), false);
-    if (navigation.is_err()) return Err(navigation.unwrap_err());
+                                tab_panel(Page::Controls, current, controls_page),
+                                tab_panel(Page::Lists, current, lists_page),
+                                tab_panel(Page::Motion, current, motion_page),
+                                tab_panel(Page::Canvas, current, rstd::move(canvas_page)),
+                            })
+                      .style(fill().hit_self(false).build());
+    auto navigation = GalleryLayout::wide(available.value()) ? tab_list(tabs, current, available.value(), true)
+                                                             : tab_list(tabs, current, available.value(), false);
     auto body = layout_part(GalleryLayout{}, cx::elements({
-        navigation.unwrap(), label(page_title(current), 30, foreground, true), rstd::move(panels),
+        rstd::move(navigation), label(page_title(current), 30, foreground, true), rstd::move(panels),
     })).style(fill().hit_self(false).build());
     auto overlay = dialog(dialog_open, insets);
-    if (overlay.is_err()) return Err(overlay.unwrap_err());
-    return Ok(cx::popup_host(rstd::move(body), {overlay.unwrap()}).style(fill().hit_self(false).build()));
+    return cx::popup_host(rstd::move(body), {overlay}).style(fill().hit_self(false).build());
 }
 } // namespace
 
@@ -286,8 +280,7 @@ class View {
         auto composition = made.unwrap();
         auto content = gallery_content(cx::borrow(tabs_), cx::borrow(rows_), picture_, cx::borrow(dialog_open_),
             dialog_insets_.value(), width_.value(), cx::borrow(canvas_options_), cx::borrow(canvas_recording_));
-        if (content.is_err()) return Err(UiError::InvalidValue);
-        auto applied = composition.set_content(content.unwrap());
+        auto applied = composition.set_content(rstd::move(content));
         if (applied.is_err()) return Err(UiError::PaintFailed);
         composition_ = Some(rstd::move(composition));
         return Ok(empty{});

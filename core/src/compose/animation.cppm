@@ -4,21 +4,14 @@ using namespace rstd::prelude;
 
 export namespace vui::compose {
 [[clang::annotate("vui.compose.hook.v2")]]
-inline auto animation_scope(CallSite site = {}) -> ComposeResult<rstd::rc::Rc<AnimationScope>> {
-    auto opened = compiler::context(site);
-    if (opened.is_err())
-        return Err(opened.unwrap_err());
-    auto *scope = opened.unwrap();
+inline auto animation_scope(CallSite site = {}) -> rstd::rc::Rc<AnimationScope> {
+    auto *scope = compiler::context(site);
     auto saved = scope->remember<rstd::rc::Rc<AnimationScope>>(
         scope->slot(site.id), [&]() -> ComposeResult<rstd::rc::Rc<AnimationScope>> {
             return Ok(AnimationScope::create(scope->session().document(), false));
         });
-    if (saved.is_err())
-        return Err(saved.unwrap_err());
-    auto state = saved.unwrap().get();
-    if (state.is_err())
-        return Err(state.unwrap_err());
-    auto owner = state.unwrap()->clone();
+    auto memory = require(rstd::move(saved), site.source);
+    auto owner = require(memory.get(), site.source)->clone();
     auto registered = scope->effect(
         scope->slot(site.id), {},
         [owner](CommittedContext &) mutable -> ComposeResult<EffectLease> {
@@ -28,8 +21,7 @@ inline auto animation_scope(CallSite site = {}) -> ComposeResult<rstd::rc::Rc<An
             return Ok(EffectLease([owner]() mutable { owner.get()->close(); }));
         },
         site.source);
-    if (registered.is_err())
-        return Err(registered.unwrap_err());
-    return Ok(rstd::move(owner));
+    require(rstd::move(registered), site.source);
+    return owner;
 }
 } // namespace vui::compose

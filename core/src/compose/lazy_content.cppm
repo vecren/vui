@@ -85,7 +85,7 @@ class LazyContent {
     auto describe(Index index) const -> LazyItemInfo;
     // A span of zero occupies the entire line.
     auto span(Index index, LazyGridSpanScope scope) const -> Index;
-    auto build(Index index, CompositionContext &context) const -> ComposeResult<Element>;
+    auto build(Index index, CompositionContext &context) const -> Element;
     auto header_before(Index index) const -> Option<Index>;
     auto header_after(Index index) const -> Option<Index>;
 

@@ -17,8 +17,8 @@ template <class T> struct LocalStored final : LocalValue {
     auto equal(const LocalValue &other) const -> bool override {
         if (other.type() != type())
             return false;
-        if constexpr (Traits::comparable)
-            return Traits::equal(value, static_cast<const LocalStored &>(other).value);
+        if constexpr (ParameterEquality<T>::comparable && rstd::mtp::same_as<typename Traits::Stored, T>)
+            return ParameterEquality<T>::equal(value, static_cast<const LocalStored &>(other).value);
         else
             return false;
     }
@@ -90,11 +90,5 @@ class CompositionEnvironment {
     auto extended(slice<LocalBinding>) const -> ComposeResult<CompositionEnvironment>;
     auto changed(slice<LocalRead>) const -> bool;
 };
-template <class T> struct InputTraits<CompositionLocal<T>> {
-    using Stored = CompositionLocal<T>;
-    static constexpr bool comparable = true;
-    static auto capture(CompositionLocal<T> value) -> Stored { return value; }
-    static auto replay(const Stored &value) -> const Stored & { return value; }
-    static auto equal(const Stored &a, const Stored &b) -> bool { return a.same_instance(b); }
-};
+template <class T> struct ParameterEquality<CompositionLocal<T>> : compiler::InstanceEquality<CompositionLocal<T>> {};
 }

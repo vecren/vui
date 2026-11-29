@@ -19,9 +19,7 @@ int main(int argc, char **argv) {
         {.5, .5}, true, Some(vui::Scalar(1.2))}).unwrap();
     ui.mount(root).unwrap();
     auto composition = vui::compose::Composition::create(app.session, root).unwrap();
-    auto content = composition_example::Screen();
-    if (content.is_err()) return 1;
-    composition.set_content(content.unwrap()).unwrap();
+    composition.set_content(composition_example::Screen()).unwrap();
     vui::Serial reported{};
     auto result = app.run(limit, [&](const vui::SurfaceInfo &surface) {
         ui.set_layout(root, vui::LayoutStyleBuilder{}.width(surface.logical_size.width)

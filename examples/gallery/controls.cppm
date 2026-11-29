@@ -155,34 +155,30 @@ auto effects_switch(bool checked, auto on_change) -> cx::Element {
 } // namespace
 
 [[vui::compose]]
-auto counter() -> cx::ComposeResult<cx::Element> {
+auto counter() -> cx::Element {
     auto state = cx::state(0);
-    if (state.is_err()) return Err(state.unwrap_err());
-    auto count = state.unwrap();
+    auto count = state;
     auto value = cx::read(count.value());
-    if (value.is_err()) return Err(value.unwrap_err());
-    auto title = rstd::format("Count {}", value->value());
-    return Ok(control_finish(cx::button(button_label(title.as_str()),
-        [count] { return count.update([](int previous) { return previous + 1; }); }, button_style())
-        .style(fill().height(44).build())));
+    auto title = rstd::format("Count {}", value.value());
+    return control_finish(cx::button(
+                              button_label(title.as_str()),
+                              [count] { return count.update([](int previous) { return previous + 1; }); },
+                              button_style())
+                              .style(fill().height(44).build()));
 }
 
 [[vui::compose]]
-auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, Scalar width) -> cx::ComposeResult<cx::Element> {
+auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, Scalar width) -> cx::Element {
     const auto interior = rstd::cmp::max(Scalar(0), width - 2 * panel_padding);
     const auto compact = interior < 390;
 
     auto effects_state = cx::state(true);
-    if (effects_state.is_err()) return Err(effects_state.unwrap_err());
-    auto effects = effects_state.unwrap();
+    auto effects = effects_state;
     auto effects_value = cx::read(effects.value());
-    if (effects_value.is_err()) return Err(effects_value.unwrap_err());
 
     auto difficulty_state = cx::state(1u);
-    if (difficulty_state.is_err()) return Err(difficulty_state.unwrap_err());
-    auto difficulty = difficulty_state.unwrap();
+    auto difficulty = difficulty_state;
     auto difficulty_value = cx::read(difficulty.value());
-    if (difficulty_value.is_err()) return Err(difficulty_value.unwrap_err());
 
     const auto action_width = rstd::cmp::max(Scalar(0), (interior - 8) / 2);
     auto actions = cx::row({
@@ -194,7 +190,7 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, Scalar width) -> cx::
             .style(NodeStyleBuilder{}.width(rstd::min(Scalar(126), action_width)).height(44).enabled(false).build()),
     }).gap(8);
 
-    auto toggle = effects_switch(effects_value->value(), [effects](bool next) { return effects.set(next); });
+    auto toggle = effects_switch(effects_value.value(), [effects](bool next) { return effects.set(next); });
     auto effects_label = cx::text("Effects"_str).format(text_format(16, true)).color(foreground).style(label_style().build());
     auto switch_row = cx::stack({rstd::move(effects_label), rstd::move(toggle)})
         .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).build());
@@ -203,7 +199,7 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, Scalar width) -> cx::
     const auto segment = rstd::min(Scalar(84), rstd::cmp::max(Scalar(0), interior - 8) / 3);
     Vec<cx::Element> modes;
     for (unsigned i{}; i < 3; ++i) {
-        auto active = difficulty_value->value() == i;
+        auto active = difficulty_value.value() == i;
         modes.push(control_finish(cx::button(button_label(choices[i]),
             [difficulty, i] { return difficulty.set(i); }, button_style(active))
             .style(NodeStyleBuilder{}.height(44).width(segment).build())).key(cx::Key{i + 1}));
@@ -216,17 +212,16 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, Scalar width) -> cx::
         : cx::stack({rstd::move(difficulty_label), rstd::move(selector)})
             .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).build());
     auto count = counter();
-    if (count.is_err()) return Err(count.unwrap_err());
     auto outline = native_part(mount_text_field).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch)
         .radius(8).padding(1).build());
-    auto input = layout_part(InputLayout{}, cx::elements({rstd::move(outline), count.unwrap()}))
-        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build());
+    auto input = layout_part(InputLayout{}, cx::elements({rstd::move(outline), count}))
+                     .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build());
     auto settings = glass(LayoutKind::Column, cx::elements({rstd::move(input), divider(), rstd::move(actions), divider(),
         rstd::move(switch_row), divider(), rstd::move(options)})).style(panel().build()).gap(12);
     auto content = cx::column({native_part(mount_power).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch)
         .hit_self(false).build()), rstd::move(settings)})
         .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build()).gap(12);
-    return Ok(cx::scroll_view(rstd::move(content), touch_scroll()).style(fill().build()));
+    return cx::scroll_view(rstd::move(content), touch_scroll()).style(fill().build());
 }
 
 } // namespace examples::gallery::detail

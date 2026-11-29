@@ -10,30 +10,39 @@ namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
 template <auto Function> struct FunctionTag {};
 template <class Callable> struct CallableTag {};
 template <class T> struct TypeIdentity { using type = T; };
+template <class P> using ParameterValue = rstd::mtp::rm_cvf<P>;
+template <class P> auto replay_parameter(const ParameterValue<P> &value) -> decltype(auto) {
+    if constexpr (rstd::mtp::is_ref_lv<P>)
+        return value;
+    else if constexpr (rstd::mtp::init<P, const ParameterValue<P> &>)
+        return ParameterValue<P>(value);
+    else
+        return rstd::as<rstd::clone::Clone>(value).clone();
+}
 template <class T> struct Signature;
 template <class R, class... P> struct Signature<R (*)(P...)> {
     using Result = R;
-    using Parameters = rstd::tuple<typename InputTraits<P>::Stored...>;
+    using Parameters = rstd::tuple<ParameterValue<P>...>;
     static constexpr bool replayable =
-        ((!rstd::mtp::is_ref_rv<P> && (!rstd::mtp::is_ref_lv<P> || rstd::mtp::is_const<rstd::mtp::rm_ref<P>>) &&
-          rstd::mtp::init<P, decltype(InputTraits<P>::replay(
-                                 rstd::mtp::declval<const typename InputTraits<P>::Stored &>()))>) &&
-         ...);
-    static constexpr bool comparable = (InputTraits<P>::comparable && ...);
+        ((!rstd::mtp::is_ref_rv<P> &&
+          (rstd::mtp::is_ref_lv<P> ? rstd::mtp::is_const<rstd::mtp::rm_ref<P>>
+                                  : rstd::mtp::init<P, const ParameterValue<P> &> ||
+                                        rstd::Impled<ParameterValue<P>, rstd::clone::Clone>)) && ...);
+    static constexpr bool comparable = (ParameterEquality<ParameterValue<P>>::comparable && ...);
+
     template <class... A> static auto capture(A &&...args) -> Parameters {
-        static_assert(sizeof...(P) == sizeof...(A), "compose arguments must match the selected function signature");
-        return Parameters(InputTraits<P>::capture(rstd::forward<A>(args))...);
+        return Parameters(compiler::retain<ParameterValue<P>>(rstd::forward<A>(args))...);
     }
     template <class F, rstd::size_t... I>
     static auto evaluate(F &callable, const Parameters &parameters, rstd::mtp::index_sequence<I...>) -> R {
-        return callable(InputTraits<P>::replay(parameters.template get<I>())...);
+        return callable(replay_parameter<P>(parameters.template get<I>())...);
     }
     template <class F> static auto evaluate(F &callable, const Parameters &parameters) -> R {
         return evaluate(callable, parameters, rstd::mtp::make_index_sequence<sizeof...(P)>{});
     }
     template <rstd::size_t... I>
     static auto equal(const Parameters &a, const Parameters &b, rstd::mtp::index_sequence<I...>) -> bool {
-        return (InputTraits<P>::equal(a.template get<I>(), b.template get<I>()) && ...);
+        return (ParameterEquality<ParameterValue<P>>::equal(a.template get<I>(), b.template get<I>()) && ...);
     }
     static auto equal(const Parameters &a, const Parameters &b) -> bool {
         if constexpr (comparable)
@@ -64,20 +73,6 @@ template <class Tag, class Signature> struct Arguments final : ComponentParamete
         return other.type() == type() && Signature::equal(values, static_cast<const Arguments &>(other).values);
     }
 };
-template <class R> auto evaluated(R result) -> ComposeResult<Element> {
-    if constexpr (rstd::mtp::same_as<R, Element>)
-        return Ok(rstd::move(result));
-    else
-        return result;
-}
-template <class R> auto described(Element value) -> R {
-    static_assert(rstd::mtp::same_as<R, Element> || rstd::mtp::same_as<R, ComposeResult<Element>>,
-                  "compose functions must return Element or ComposeResult<Element>");
-    if constexpr (rstd::mtp::same_as<R, Element>)
-        return value;
-    else
-        return Ok(rstd::move(value));
-}
 [[clang::annotate("vui.compose.source.v2")]]
 consteval auto source(Serial id, const char *file, const char *function, unsigned line, unsigned column) -> CallSite {
     return {id, rstd::source_location::current(file, function, line, column)};
@@ -97,47 +92,35 @@ template <class Tag, class Signature, class F> struct Invocation {
             call.retained = rstd::rc::Rc<ComponentParameters>(new Storage(rstd::move(call.values)));
         return call.retained.clone();
     }
-    static auto evaluate(void *address) -> ComposeResult<Element> {
+    static auto evaluate(void *address) -> Element {
         auto &call = *static_cast<Invocation *>(address);
         const auto &parameters = call.retained
             ? static_cast<const Storage &>(*call.retained.get()).values : call.values;
-        return evaluated(Signature::evaluate(call.function, parameters));
+        return Signature::evaluate(call.function, parameters);
     }
     static auto restart(void *address, rstd::rc::Rc<ComponentParameters> parameters) -> rstd::rc::Rc<ViewFunction> {
         auto &call = *static_cast<Invocation *>(address);
-        return rstd::rc::make_rc<ViewFunction>([function = rstd::move(call.function), parameters = rstd::move(parameters)]
-            (CompositionContext &) mutable -> ComposeResult<Element> {
+        return rstd::rc::make_rc<ViewFunction>(
+            [function = rstd::move(call.function),
+             parameters = rstd::move(parameters)](CompositionContext &) mutable -> Element {
                 const auto &values = static_cast<const Storage &>(*parameters.get()).values;
-                return evaluated(Signature::evaluate(function, values));
+                return Signature::evaluate(function, values);
             });
     }
-    auto compose(CallSite site) -> typename Signature::Result {
-        using R = typename Signature::Result;
+    auto compose(CallSite site) -> Element {
+        require(site.id != 0, "compose invocation requires a compiler site"_str, site.source);
         auto *context = current();
-        if (site.id && context && context->synchronous()) {
-            auto result = context->invoke(context->identity(site.id), rstd::any::TypeId::of<Tag>(), site.source,
-                {this, evaluate, retain, restart, Signature::comparable});
-            if constexpr (rstd::mtp::same_as<R, ComposeResult<Element>>)
-                return result;
-            else {
-                if (result.is_ok())
-                    return result.unwrap();
-                context->fail(result.unwrap_err());
-            }
-        } else if (site.id) {
-            auto data = rstd::rc::make_rc<ElementData>();
-            data.get()->kind = ElementKind::Component;
-            data.get()->identity = Some(identity(site));
-            data.get()->component_type = rstd::any::TypeId::of<Tag>();
-            data.get()->source = site.source;
-            data.get()->parameters = retain(this);
-            data.get()->view = restart(this, data->parameters.clone());
-            return described<R>(Element(rstd::move(data)));
-        }
+        if (context && context->synchronous())
+            return context->invoke(context->identity(site.id), rstd::any::TypeId::of<Tag>(), site.source,
+                                   {this, evaluate, retain, restart, Signature::comparable});
         auto data = rstd::rc::make_rc<ElementData>();
+        data.get()->kind = ElementKind::Component;
+        data.get()->identity = Some(identity(site));
+        data.get()->component_type = rstd::any::TypeId::of<Tag>();
         data.get()->source = site.source;
-        data.get()->invalid = true;
-        return described<R>(Element(rstd::move(data)));
+        data.get()->parameters = retain(this);
+        data.get()->view = restart(this, data->parameters.clone());
+        return Element(rstd::move(data));
     }
 };
 

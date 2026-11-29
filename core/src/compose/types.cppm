@@ -65,7 +65,7 @@ enum class ComposeStage {
     External
 };
 auto compose_operation_name(ComposeStage stage) -> ref<str>;
-struct [[clang::annotate("vui.compose.error.v1")]] ComposeError {
+struct ComposeError {
     ComposeStage stage{ComposeStage::Evaluation};
     Option<UiError> ui;
     Option<state::StateError> state;
@@ -85,6 +85,24 @@ struct [[clang::annotate("vui.compose.error.v1")]] ComposeError {
     auto operator=(ComposeError other) -> ComposeError &;
 };
 template <class T> using ComposeResult = Result<T, ComposeError>;
+[[noreturn]] void fail(ComposeError error, rstd::source_location source = rstd::source_location::current());
+void require(bool condition, ref<str> message, rstd::source_location source = rstd::source_location::current());
+
+template <class T>
+auto require(ComposeResult<T> result, rstd::source_location source = rstd::source_location::current()) -> T {
+    if (result.is_err())
+        fail(result.unwrap_err(), source);
+    return result.unwrap();
+}
+
+template <class T, class E, class Convert>
+auto require(Result<T, E> result, Convert convert, rstd::source_location source = rstd::source_location::current())
+    -> T {
+    if (result.is_err())
+        fail(convert(result.unwrap_err()), source);
+    return result.unwrap();
+}
+
 inline auto state_error(state::StateError error) -> ComposeError {
     ComposeError result(ComposeStage::State);
     result.state = Some(error);

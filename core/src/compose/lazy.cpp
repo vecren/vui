@@ -1802,42 +1802,28 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
         Key(site.as_str()),
         [content = rstd::move(content), options, horizontal, grid,
          supplied = state ? LazyStateAccess::share(*state) : Rc<LazyStateData>{},
-         source](CompositionContext &context) -> ComposeResult<Element> {
+         source](CompositionContext &context) -> Element {
             if (!options.padding.valid() || (options.cache_window && !options.cache_window->valid()) ||
                 !finite(options.spacing) || !finite(options.cross_spacing) || !finite(options.estimated_extent) ||
                 options.estimated_extent <= 0 || !options.max_materialized ||
                 !valid_alignment(options.cross_alignment) || !valid_arrangement(options.main_arrangement) ||
                 !valid_arrangement(options.cross_arrangement))
-                return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
-            auto remembered = context.remember<Rc<LazyRuntime>>(
-                Key{1}, []() -> ComposeResult<Rc<LazyRuntime>> { return Ok(rstd::rc::make_rc<LazyRuntime>()); });
-            if (remembered.is_err())
-                return Err(remembered.unwrap_err());
-            auto stored = remembered.unwrap().get();
-            if (stored.is_err())
-                return Err(stored.unwrap_err());
-            auto runtime = (*stored)->clone();
-            auto epoch = context.state<Serial>(Key{2}, 0);
-            if (epoch.is_err())
-                return Err(epoch.unwrap_err());
-            auto observed = context.read(epoch->value());
-            if (observed.is_err())
-                return Err(observed.unwrap_err());
-            auto enclosing_pin = context.read(lazy_parent_pin);
-            if (enclosing_pin.is_err())
-                return Err(enclosing_pin.unwrap_err());
-            const auto &pin_target = enclosing_pin->value().value;
+                fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
+            auto remembered = require(context.remember<Rc<LazyRuntime>>(
+                Key{1}, []() -> ComposeResult<Rc<LazyRuntime>> { return Ok(rstd::rc::make_rc<LazyRuntime>()); }));
+            auto runtime = require(remembered.get())->clone();
+            auto epoch = require(context.state<Serial>(Key{2}, 0));
+            auto observed = require(context.read(epoch.value()));
+            auto enclosing_pin = require(context.read(lazy_parent_pin));
+            const auto &pin_target = enclosing_pin.value().value;
             auto parent_pin = pin_target ? Some(LazyPinTarget(*pin_target)) : None<LazyPinTarget>();
             Vec<Element> children;
-            auto slots = runtime->compose_slots(content, options, parent_pin.is_some());
-            if (slots.is_err())
-                return Err(slots.unwrap_err());
-            for (const auto &slot : *slots) {
+            auto slots = require(runtime->compose_slots(content, options, parent_pin.is_some()));
+            for (const auto &slot : slots) {
                 Vec<Element> contents;
                 if (slot.kind == LazySlot::Kind::Spare) {
                     auto item = component<LazyItemTag>(
-                        Key(slot.key), [](CompositionContext &) -> ComposeResult<Element> { return Ok(Element{}); },
-                        source, {}, true);
+                        Key(slot.key), [](CompositionContext &) -> Element { return Element{}; }, source, {}, true);
                     auto data = rstd::rc::make_rc<ElementData>(item.data());
                     data.get()->retain_native = true;
                     contents.push(Element(rstd::move(data)));
@@ -1874,10 +1860,10 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
             }
             auto &animator = runtime.get()->item_animator();
             children.push(animator.layer(source));
-            auto ghosts = runtime->capture_item_changes(context.session().document(), content, *slots);
+            auto ghosts = runtime->capture_item_changes(context.session().document(), content, slots);
             context.on_commit([runtime, content, options, horizontal, grid, state = runtime.get()->state_for(supplied),
-                               epoch = *epoch, slot_revision = observed->value(), parent_pin = rstd::move(parent_pin),
-                               slots = slots.unwrap(),
+                               epoch = epoch, slot_revision = observed.value(), parent_pin = rstd::move(parent_pin),
+                               slots = rstd::move(slots),
                                ghosts = rstd::move(ghosts)](CommittedContext &) mutable -> ComposeResult<empty> {
                 auto result = runtime.get()->configure(runtime, content, options, horizontal, grid, rstd::move(state),
                                                        epoch, slot_revision, rstd::move(slots));
@@ -1911,9 +1897,9 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                 collection.rows = Some(horizontal ? Index(1) : content.count());
                 collection.columns = Some(horizontal ? content.count() : Index(1));
             }
-            return Ok(with_semantics(
+            return with_semantics(
                 scroll_view(rstd::move(body).style(style.build()), scroll, source),
-                {.role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection)}));
+                {.role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection)});
         },
         source);
 }
