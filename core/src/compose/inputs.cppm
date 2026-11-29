@@ -65,6 +65,28 @@ template <class P> struct InputTraits {
 };
 template <class T> struct InputTraits<const T &> : InputTraits<T> {};
 
+template <class T, auto... Field> struct AggregateInputs {
+    template <auto Member>
+    using Value = rstd::mtp::rm_ref<decltype(rstd::mtp::declval<T &>().*Member)>;
+    template <auto Member> using Traits = compose::InputTraits<Value<Member>>;
+    using Stored = rstd::tuple<typename Traits<Field>::Stored...>;
+
+    static constexpr bool comparable = false;
+    static auto capture(T &&value) -> Stored {
+        return Stored(Traits<Field>::capture(rstd::move(value.*Field))...);
+    }
+    static auto capture(const T &value) -> Stored {
+        return Stored(Traits<Field>::capture(value.*Field)...);
+    }
+    template <rstd::size_t... I>
+    static auto replay(const Stored &stored, rstd::mtp::index_sequence<I...>) -> T {
+        return {Traits<Field>::replay(stored.template get<I>())...};
+    }
+    static auto replay(const Stored &stored) -> T {
+        return replay(stored, rstd::mtp::make_index_sequence<sizeof...(Field)>{});
+    }
+};
+
 template <> struct InputTraits<String> {
     using Stored = String;
     static constexpr bool comparable = true;
@@ -83,6 +105,45 @@ template <> struct InputTraits<ref<str>> {
     static auto capture(ref<str> value) -> Stored { return String::make(value); }
     static auto replay(const Stored &value) -> ref<str> { return value.as_str(); }
     static auto equal(const Stored &a, const Stored &b) -> bool { return a.as_str() == b.as_str(); }
+};
+template <class T> struct InputTraits<Vec<T>> {
+    using Stored = Vec<T>;
+    static constexpr bool comparable = false;
+    static auto capture(Stored &&value) -> Stored { return rstd::move(value); }
+    static auto capture(const Stored &value) -> Stored { return value.clone(); }
+    static auto replay(const Stored &value) -> Stored { return value.clone(); }
+};
+template <class T> struct InputTraits<const Vec<T> &> : InputTraits<Vec<T>> {
+    static auto replay(const Vec<T> &value) -> const Vec<T> & { return value; }
+};
+template <class T> struct InputTraits<Option<T>> {
+    using Value = InputTraits<T>;
+    using Stored = Option<typename Value::Stored>;
+    static constexpr bool comparable = Value::comparable;
+    static auto capture(Option<T> &&value) -> Stored {
+        return value ? Some(Value::capture(value.unwrap())) : None();
+    }
+    static auto capture(const Option<T> &value) -> Stored {
+        return value ? Some(Value::capture(*value)) : None();
+    }
+    static auto replay(const Stored &value) -> Option<T> {
+        return value ? Some(T(Value::replay(*value))) : None();
+    }
+    static auto equal(const Stored &a, const Stored &b) -> bool {
+        if constexpr (comparable)
+            return bool(a) == bool(b) && (!a || Value::equal(*a, *b));
+        return false;
+    }
+};
+template <> struct InputTraits<TextFormat> {
+    using Stored = UiTextValue;
+    static constexpr bool comparable = false;
+    static auto capture(TextFormat format) -> Stored {
+        Stored value;
+        value.set_format(format);
+        return value;
+    }
+    static auto replay(const Stored &value) -> TextFormat { return value.format(); }
 };
 template <class T> struct InputTraits<rstd::ref<T[]>> {
     using Stored = Vec<T>;

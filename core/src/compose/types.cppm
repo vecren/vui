@@ -189,7 +189,7 @@ class CommittedContext {
     auto session() -> UiSession & { return session_; }
     auto resolve(const NodeRef &node) -> ComposeResult<UiId>;
 };
-class CompositionContext;
+class [[clang::annotate("vui.compose.context.v2")]] CompositionContext;
 class PrepareContext;
 class Element;
 } // namespace vui::compose

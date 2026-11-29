@@ -145,6 +145,15 @@ inline auto group(Key key, CallSite site = {}) -> ComposeResult<CompositionConte
 }
 template <class F>
 [[clang::annotate("vui.compose.hook.v2")]]
+auto on_commit([[clang::annotate("vui.compose.deferred.v2")]] F action, CallSite site = {}) -> ComposeResult<empty> {
+    auto opened = compiler::context(site);
+    if (opened.is_err())
+        return Err(opened.unwrap_err());
+    opened.unwrap()->on_commit(rstd::move(action));
+    return Ok(empty{});
+}
+template <class F>
+[[clang::annotate("vui.compose.hook.v2")]]
 auto effect(EffectKeys keys, [[clang::annotate("vui.compose.deferred.v2")]] F start, CallSite site = {})
     -> ComposeResult<empty> {
     auto opened = compiler::context(site);

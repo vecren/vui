@@ -9,6 +9,7 @@ export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
 template <auto Function> struct FunctionTag {};
 template <class Callable> struct CallableTag {};
+template <class T> struct TypeIdentity { using type = T; };
 template <class T> struct Signature;
 template <class R, class... P> struct Signature<R (*)(P...)> {
     using Result = R;
@@ -95,8 +96,9 @@ inline auto identity(CallSite site) -> CallIdentity {
     return current() ? current()->identity(site.id) : CallIdentity{site.id, 0};
 }
 template <auto Function, class... A>
-[[clang::annotate("vui.compose.call.v2")]]
-auto call(CallSite site, A &&...args) -> typename Signature<decltype(Function)>::Result {
+[[clang::annotate("vui.compose.call.v3")]]
+auto call(CallSite site, typename TypeIdentity<A>::type... args)
+    -> typename Signature<decltype(Function)>::Result {
     using FunctionSignature = Signature<decltype(Function)>;
     using R = typename FunctionSignature::Result;
     static_assert(

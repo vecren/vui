@@ -18,6 +18,7 @@ constexpr llvm::StringLiteral compose_marker = "vui.compose.v2";
 constexpr llvm::StringLiteral content_marker = "vui.compose.content.v2";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
 constexpr llvm::StringLiteral read_local_marker = "vui.compose.read-local.v2";
+constexpr llvm::StringLiteral call_marker = "vui.compose.call.v3";
 
 auto annotation(const clang::Decl &declaration, llvm::StringRef name) -> bool {
     for (const auto *attribute : declaration.specific_attrs<clang::AnnotateAttr>())
@@ -55,6 +56,13 @@ auto type_marker(clang::QualType type, llvm::StringRef marker) -> bool {
     if (auto *specialization = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(record))
         return annotation(*specialization->getSpecializedTemplate()->getTemplatedDecl(), marker);
     return false;
+}
+auto explicit_compose_context(const clang::FunctionDecl &function) -> bool {
+    if (!function.getNumParams())
+        return false;
+    auto type = function.getParamDecl(0)->getType();
+    return type->isLValueReferenceType() &&
+           type_marker(type.getNonReferenceType(), "vui.compose.context.v2");
 }
 auto element_result(clang::QualType type) -> bool {
     if (type_marker(type, "vui.compose.element.v1"))
@@ -241,12 +249,13 @@ class Consumer final : public clang::ASTConsumer {
     }
     void lambda_body(clang::LambdaExpr &expression, Region &parent, bool content) {
         auto *function = expression.getCallOperator();
-        bool composed = content || marked(*function, compose_marker);
-        if (composed && !owned_captures(*expression.getLambdaClass()))
+        bool owns_captures = content || marked(*function, compose_marker);
+        if (owns_captures && !owned_captures(*expression.getLambdaClass()))
             return;
         if (content && !marked(*function, compose_marker))
             function->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr, 0,
                                                           function->getSourceRange()));
+        bool composed = owns_captures || explicit_compose_context(*function);
         Region nested{site(parent), 0, composed, composed};
         if (!function->isDependentContext() && processed_.insert(function).second) {
             clang::Sema::ContextRAII scope(compiler_.getSema(), function);
@@ -289,7 +298,7 @@ class Consumer final : public clang::ASTConsumer {
         }
         auto *&helper = closure ? invoke_ : call_;
         if (!helper)
-            helper = bridge(closure ? "invoke" : "call", closure ? "vui.compose.invoke.v2" : "vui.compose.call.v2");
+            helper = bridge(closure ? "invoke" : "call", closure ? "vui.compose.invoke.v2" : call_marker);
         if (!helper) {
             diagnose(compiler_, location,
                      "compose call requires the compatible vui.compose compiler bridge; import vui.compose");
@@ -306,6 +315,11 @@ class Consumer final : public clang::ASTConsumer {
                 return &original;
             templates.addArgument(clang::TemplateArgumentLoc(
                 clang::TemplateArgument(&function, address.get()->getType()), address.get()));
+            for (auto *parameter : function.parameters()) {
+                const auto type = parameter->getType();
+                templates.addArgument(clang::TemplateArgumentLoc(
+                    clang::TemplateArgument(type), context.getTrivialTypeSourceInfo(type, location)));
+            }
         }
         clang::LookupResult lookup(sema, helper->getDeclName(), location, clang::Sema::LookupOrdinaryName);
         lookup.addDecl(helper);
@@ -417,7 +431,7 @@ class Consumer final : public clang::ASTConsumer {
             return;
         if (runtime_owner(function))
             return;
-        if (marked(function, "vui.compose.call.v2") || marked(function, "vui.compose.invoke.v2") ||
+        if (marked(function, call_marker) || marked(function, "vui.compose.invoke.v2") ||
             marked(function, hook_marker) || marked(function, read_local_marker) ||
             marked(function, "vui.compose.content.call.v2"))
             return;
@@ -479,7 +493,8 @@ class Consumer final : public clang::ASTConsumer {
         }
         auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(&function);
         bool closure = method && method->getParent()->isLambda();
-        Region region{hash(identity), 0, !closure || compose, compose};
+        bool context = compose || explicit_compose_context(function);
+        Region region{hash(identity), 0, !closure || context, context};
         clang::Sema::ContextRAII scope(compiler_.getSema(), &function);
         function.setBody(transform(function.getBody(), region));
     }
