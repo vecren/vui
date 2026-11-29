@@ -97,6 +97,11 @@ struct AndroidBridge {
             diagnostic(error.graph_error->diagnostic);
     }
     static auto create(JNIEnv *env, jobject view) -> jlong {
+        JavaVM *vm{};
+        if (env->GetJavaVM(&vm) != JNI_OK || !vectext::initialize_android_text(vm)) {
+            __android_log_print(ANDROID_LOG_ERROR, "Vui", "initialize Android fonts failed");
+            return 0;
+        }
         auto app = vui_android_create_application();
         if (!app)
             return 0;

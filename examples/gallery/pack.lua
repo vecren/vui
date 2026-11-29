@@ -6,7 +6,7 @@ local function package(options)
     options.native = "cdylib:vui-gallery-android"
     options.manifest = "AndroidManifest.xml"
     options.java_sources = { "../../host/src/platform/android/java" }
-    options.min_api = 29
+    options.min_api = 31
     options.version_code = 1
     options.version_name = "0.1.0"
     options.debug_keystore = lito.env("VUI_ANDROID_DEBUG_KEYSTORE") or "~/.android/vui-debug.keystore"

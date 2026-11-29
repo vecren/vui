@@ -265,10 +265,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         } else {
             if (!node.label.isEmpty()) info.setText(node.label);
             String description = node.stateDescription(nativePartial);
-            if (!description.isEmpty()) {
-                if (Build.VERSION.SDK_INT >= 30) info.setStateDescription(description);
-                else info.setContentDescription(node.label.isEmpty() ? description : node.label + ", " + description);
-            }
+            if (!description.isEmpty()) info.setStateDescription(description);
         }
         info.setEnabled(node.enabled);
         info.setScreenReaderFocusable(node.screenReaderFocusable());

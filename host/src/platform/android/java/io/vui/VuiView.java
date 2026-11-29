@@ -68,15 +68,13 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
             schedulePump();
             return insets;
         });
-        if (Build.VERSION.SDK_INT >= 30) {
-            setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-                @Override public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> animations) {
-                    updateMetrics(insets);
-                    schedulePump();
-                    return insets;
-                }
-            });
-        }
+        setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            @Override public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> animations) {
+                updateMetrics(insets);
+                schedulePump();
+                return insets;
+            }
+        });
         requestFocus();
     }
 
@@ -163,7 +161,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
             nativeDestroy(previous);
         }
         getHolder().removeCallback(this);
-        if (Build.VERSION.SDK_INT >= 30) setWindowInsetsAnimationCallback(null);
+        setWindowInsetsAnimationCallback(null);
     }
 
     @Override protected void onAttachedToWindow() {
@@ -236,27 +234,16 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         if (handle == 0) return false;
         android.graphics.Insets safe = android.graphics.Insets.NONE;
         android.graphics.Insets ime = android.graphics.Insets.NONE;
-        if (insets != null && Build.VERSION.SDK_INT >= 30) {
+        if (insets != null) {
             safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             ime = insets.getInsets(WindowInsets.Type.ime());
-        } else if (insets != null) {
-            safe = android.graphics.Insets.of(insets.getStableInsetLeft(), insets.getStableInsetTop(),
-                insets.getStableInsetRight(), insets.getStableInsetBottom());
-            android.view.DisplayCutout cutout = insets.getDisplayCutout();
-            if (cutout != null)
-                safe = android.graphics.Insets.max(safe, android.graphics.Insets.of(cutout.getSafeInsetLeft(),
-                    cutout.getSafeInsetTop(), cutout.getSafeInsetRight(), cutout.getSafeInsetBottom()));
-            android.graphics.Rect visible = new android.graphics.Rect();
-            getWindowVisibleDisplayFrame(visible);
-            int keyboard = Math.max(0, getRootView().getHeight() - visible.bottom - safe.bottom);
-            ime = android.graphics.Insets.of(0, 0, 0, keyboard);
         }
         float refresh = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
         period = (long)(1_000_000_000.0 / Math.max(1, refresh));
         nativeMetrics(handle, getResources().getDisplayMetrics().density,
             getResources().getConfiguration().fontScale, refresh,
             safe.left, safe.top, safe.right, safe.bottom, ime.left, ime.top, ime.right, ime.bottom);
-        return insets != null && Build.VERSION.SDK_INT >= 30 ? insets.isVisible(WindowInsets.Type.ime()) : ime.bottom > 0;
+        return insets != null && insets.isVisible(WindowInsets.Type.ime());
     }
 
     private void pointer(MotionEvent event, int index, int action, boolean history) {
@@ -300,13 +287,9 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         if (handle == 0) return false;
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_SCROLL) {
-            float horizontal = 64 * getResources().getDisplayMetrics().density;
-            float vertical = horizontal;
-            if (Build.VERSION.SDK_INT > 26) {
-                ViewConfiguration configuration = ViewConfiguration.get(getContext());
-                horizontal = configuration.getScaledHorizontalScrollFactor();
-                vertical = configuration.getScaledVerticalScrollFactor();
-            }
+            ViewConfiguration configuration = ViewConfiguration.get(getContext());
+            float horizontal = configuration.getScaledHorizontalScrollFactor();
+            float vertical = configuration.getScaledVerticalScrollFactor();
             nativeWheel(handle, event.getDeviceId(), event.getX(), event.getY(),
                 event.getAxisValue(MotionEvent.AXIS_HSCROLL) * horizontal,
                 event.getAxisValue(MotionEvent.AXIS_VSCROLL) * vertical,

@@ -44,6 +44,22 @@ const auto units = [] {
     return result;
 }();
 
+auto fourier_preset() -> Vec<Vec<Point>> {
+    auto contours = canvas_word_outline();
+    if (!contours.is_empty())
+        return contours;
+
+    Vec<Point> flower;
+    flower.reserve(usize(sample_count));
+    for (Index i{}; i < sample_count; ++i) {
+        const auto angle = tau * i / sample_count;
+        const auto radius = .82 + .23 * __builtin_cos(5 * angle) + .06 * __builtin_sin(9 * angle);
+        flower.push({radius * units.samples[i].x, radius * units.samples[i].y});
+    }
+    contours.push(rstd::move(flower));
+    return contours;
+}
+
 struct Term {
     Point vector;
     Scalar radius;
@@ -349,7 +365,7 @@ struct FourierPainter {
         -> cx::ComposeResult<cx::EffectLease> {
         state.session = &context.session();
         state.node = context.target();
-        state.preset = canvas_word_outline();
+        state.preset = fourier_preset();
         state.reset();
         auto registered = context.session().motion().bind(rstd::move(receiver));
         if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
