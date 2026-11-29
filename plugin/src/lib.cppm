@@ -17,6 +17,7 @@ namespace vui_compose {
 constexpr llvm::StringLiteral compose_marker = "vui.compose.v2";
 constexpr llvm::StringLiteral content_marker = "vui.compose.content.v2";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
+constexpr llvm::StringLiteral read_local_marker = "vui.compose.read-local.v2";
 
 auto annotation(const clang::Decl &declaration, llvm::StringRef name) -> bool {
     for (const auto *attribute : declaration.specific_attrs<clang::AnnotateAttr>())
@@ -386,8 +387,9 @@ class Consumer final : public clang::ASTConsumer {
             if (!callee || call->isTypeDependent() || call->isValueDependent())
                 return statement;
             bool content_call = marked(*callee, "vui.compose.content.call.v2");
-            if (marked(*callee, hook_marker) || content_call) {
-                if (!content_call && !region.context) {
+            const bool hook = marked(*callee, hook_marker);
+            if (hook || content_call || marked(*callee, read_local_marker)) {
+                if (hook && !region.context) {
                     diagnose(compiler_, call->getExprLoc(),
                              "compose hooks require a compose function or content lambda");
                     return statement;
@@ -416,7 +418,8 @@ class Consumer final : public clang::ASTConsumer {
         if (runtime_owner(function))
             return;
         if (marked(function, "vui.compose.call.v2") || marked(function, "vui.compose.invoke.v2") ||
-            marked(function, hook_marker) || marked(function, "vui.compose.content.call.v2"))
+            marked(function, hook_marker) || marked(function, read_local_marker) ||
+            marked(function, "vui.compose.content.call.v2"))
             return;
         if (compiler_.getSourceManager().isInSystemHeader(function.getLocation()))
             return;

@@ -113,7 +113,7 @@ auto read(vui::state::Value<T> value, CallSite site = {}) -> ComposeResult<vui::
     return compiler::located(opened.unwrap()->read(value), site);
 }
 template <class T>
-[[clang::annotate("vui.compose.hook.v2")]]
+[[clang::annotate("vui.compose.read-local.v2")]]
 auto read(const CompositionLocal<T> &local, CallSite site = {}) -> ComposeResult<LocalSnapshot<T>> {
     auto opened = compiler::context(site, false);
     if (opened.is_err())

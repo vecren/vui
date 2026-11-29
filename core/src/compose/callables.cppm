@@ -8,25 +8,35 @@ using namespace rstd::literals;
 
 export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
-struct ContentTag {};
-struct ContentFunction {
-    Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>()>>> invoke;
+template <class... A> struct ContentTag {};
+template <class... A> struct ContentFunction {
+    Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &, A...)>>> invoke;
     template <class F>
     explicit ContentFunction(F body)
-        : invoke(Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>()>>>::make(
-              [body = rstd::move(body)]() mutable -> ComposeResult<Element> {
-                  using R = decltype(body());
-                  static_assert(rstd::mtp::same_as<R, Element> || rstd::mtp::same_as<R, ComposeResult<Element>>,
-                                "Content must return Element or ComposeResult<Element>");
-                  return evaluated(body());
+        : invoke(Box<rstd::dyn<rstd::FnMut<ComposeResult<Element>(CompositionContext &, A...)>>>::make(
+              [body = rstd::move(body)](CompositionContext &context, A... args) mutable -> ComposeResult<Element> {
+                  if constexpr (requires { body(context, rstd::forward<A>(args)...); })
+                      return evaluated(body(context, rstd::forward<A>(args)...));
+                  else
+                      return evaluated(body(rstd::forward<A>(args)...));
               })) {}
 };
-struct ContentParameters final : ComponentParameters {
-    rstd::rc::Rc<ContentFunction> function;
-    explicit ContentParameters(rstd::rc::Rc<ContentFunction> value) : function(rstd::move(value)) {}
+template <class... A> struct ContentParameters final : ComponentParameters {
+    using Signature = compiler::Signature<ComposeResult<Element> (*)(A...)>;
+    rstd::rc::Rc<ContentFunction<A...>> function;
+    typename Signature::Parameters arguments;
+
+    explicit ContentParameters(rstd::rc::Rc<ContentFunction<A...>> value, A... args)
+        : function(rstd::move(value)), arguments(Signature::capture(rstd::forward<A>(args)...)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<ContentParameters>(); }
     auto equal(const ComponentParameters &other) const -> bool override {
-        return other.type() == type() && function.get() == static_cast<const ContentParameters &>(other).function.get();
+        if (other.type() != type()) return false;
+        const auto &parameters = static_cast<const ContentParameters &>(other);
+        return function.get() == parameters.function.get() && Signature::equal(arguments, parameters.arguments);
+    }
+    auto evaluate(CompositionContext &context) -> ComposeResult<Element> {
+        auto call = [&](A... args) { return (*function.get()->invoke)(context, rstd::forward<A>(args)...); };
+        return Signature::evaluate(call, arguments);
     }
 };
 template <class Signature> struct ActionFunction {
@@ -36,36 +46,47 @@ template <class Signature> struct ActionFunction {
 };
 }
 
-class [[clang::annotate("vui.compose.content.type.v2")]] Content {
-    rstd::rc::Rc<compiler::ContentFunction> function_;
+template <class... A> class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
+    using Parameters = compiler::ContentParameters<A...>;
+    rstd::rc::Rc<compiler::ContentFunction<A...>> function_;
+
+    template <class Identity>
+    auto describe(Identity identity, source_location source, A... args) const -> Element {
+        auto parameters = rstd::rc::Rc<ComponentParameters>(new Parameters(function_, rstd::forward<A>(args)...));
+        auto evaluate = [parameters](CompositionContext &context) mutable {
+            return static_cast<Parameters &>(*parameters.get()).evaluate(context);
+        };
+        return component<compiler::ContentTag<A...>>(rstd::move(identity), rstd::move(evaluate), source,
+                                                     rstd::move(parameters));
+    }
 
   public:
     template <class F>
-        requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, Content>)
-    explicit Content([[clang::annotate("vui.compose.content.v2")]] F body)
-        : function_(rstd::rc::make_rc<compiler::ContentFunction>(rstd::move(body))) {}
-    Content(const Content &) = default;
-    Content(Content &&) = default;
-    auto operator=(const Content &) -> Content & = default;
-    auto operator=(Content &&) -> Content & = default;
+        requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, ContentFor>)
+    explicit ContentFor([[clang::annotate("vui.compose.content.v2")]] F body)
+        : function_(rstd::rc::make_rc<compiler::ContentFunction<A...>>(rstd::move(body))) {}
+    ContentFor(const ContentFor &) = default;
+    ContentFor(ContentFor &&) = default;
+    auto operator=(const ContentFor &) -> ContentFor & = default;
+    auto operator=(ContentFor &&) -> ContentFor & = default;
+
+    auto compose(Key key, A... args, source_location source = source_location::current()) const -> Element {
+        return describe(rstd::move(key), source, rstd::forward<A>(args)...);
+    }
+
     [[clang::annotate("vui.compose.content.call.v2")]]
-    auto operator()(CallSite site = {}) const -> ComposeResult<Element> {
+    auto operator()(A... args, CallSite site = {}) const -> ComposeResult<Element> {
         if (!site.id) {
             auto error = ComposeError(ComposeStage::Evaluation);
             error.source = site.source;
             error.operation = String::make("Content invocation requires a compose compiler site"_str);
             return Err(rstd::move(error));
         }
-        auto parameters = rstd::rc::Rc<ComponentParameters>(new compiler::ContentParameters(function_));
-        auto evaluate = [parameters](CompositionContext &) mutable -> ComposeResult<Element> {
-            auto &value = static_cast<compiler::ContentParameters &>(*parameters.get());
-            return value.function.get()->invoke->operator()();
-        };
-        return Ok(component<compiler::ContentTag>(compiler::identity(site), rstd::move(evaluate), site.source,
-                                                  rstd::move(parameters)));
+        return Ok(describe(compiler::identity(site), site.source, rstd::forward<A>(args)...));
     }
-    auto same_instance(const Content &other) const -> bool { return function_.get() == other.function_.get(); }
+    auto same_instance(const ContentFor &other) const -> bool { return function_.get() == other.function_.get(); }
 };
+using Content = ContentFor<>;
 template <class F> auto make_content([[clang::annotate("vui.compose.content.v2")]] F body) -> Content {
     return Content(rstd::move(body));
 }
@@ -89,11 +110,11 @@ template <class R, class... A> class [[clang::annotate("vui.compose.action.v2")]
     }
     auto same_instance(const Action &other) const -> bool { return function_.get() == other.function_.get(); }
 };
-template <> struct InputTraits<Content> {
-    using Stored = Content;
+template <class... A> struct InputTraits<ContentFor<A...>> {
+    using Stored = ContentFor<A...>;
     static constexpr bool comparable = true;
-    static auto capture(Content value) -> Stored { return value; }
-    static auto replay(const Stored &value) -> const Content & { return value; }
+    static auto capture(Stored value) -> Stored { return value; }
+    static auto replay(const Stored &value) -> const Stored & { return value; }
     static auto equal(const Stored &a, const Stored &b) -> bool { return a.same_instance(b); }
 };
 template <class S> struct InputTraits<Action<S>> {
