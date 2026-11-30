@@ -65,6 +65,7 @@ template <class T> class ValueSnapshot {
     friend class ReadBatch;
     friend class ObservationBatch;
     friend class GraphUpdate;
+    template <class T_> friend class Cell;
     ValueSnapshot(SharedValue value, Version version, Version epoch)
         : value_(rstd::move(value)), version_(version), epoch_(epoch) {}
 
@@ -78,6 +79,7 @@ struct GraphData;
 template <class T> class Value;
 template <class T> class Cell;
 template <class T> class Computed;
+template <class K, class V, class Hash, class KeyEqual, class Equal> class KeyedStore;
 class GraphView;
 class ReadBatch;
 class GraphUpdate;
@@ -630,7 +632,18 @@ template <class T> class Cell {
     friend class Graph;
     friend class ObservationBatch;
     template <class U> friend class Computed;
+    template <class K, class V, class Hash, class KeyEqual, class Equal> friend class KeyedStore;
     explicit Cell(Value<T> value) : value_(rstd::move(value)) {}
+    auto source_snapshot() const -> Result<ValueSnapshot<T>, StateError> {
+        auto opened = value_.graph().open();
+        if (opened.is_err())
+            return Err(opened.unwrap_err());
+        auto data = opened.unwrap();
+        auto node = data->resolve(value_.id());
+        if (!owner_ || !node)
+            return Err(StateError::SourceGone);
+        return Ok(ValueSnapshot<T>(node->current, node->version, data->epoch));
+    }
 
   public:
     Cell(const Cell &) = delete;
@@ -689,16 +702,10 @@ class GraphUpdate {
     rstd::rc::Rc<GraphData> data_;
     Vec<Write> writes_;
     friend auto begin_update(GraphView) -> Result<GraphUpdate, StateError>;
+    template <class K, class V, class Hash, class KeyEqual, class Equal> friend class KeyedStore;
     explicit GraphUpdate(rstd::rc::Rc<GraphData> data) : data_(rstd::move(data)) { data_.get()->transaction = true; }
 
-  public:
-    GraphUpdate(const GraphUpdate &) = delete;
-    GraphUpdate(GraphUpdate &&) = default;
-    ~GraphUpdate() {
-        if (data_)
-            data_.get()->transaction = false;
-    }
-    template <class T> auto set(const Cell<T> &cell, T value) -> Result<empty, StateError> {
+    template <class T> auto writable(const Cell<T> &cell) const -> Result<NodeId, StateError> {
         if (ReadTracking::current())
             return Err(StateError::Reentrant);
         if (!data_)
@@ -714,12 +721,34 @@ class GraphUpdate {
         auto node = data_.get()->resolve(cell.value().id());
         if (!node.get()->source)
             return Err(StateError::TypeMismatch);
+        return Ok(node.get()->id);
+    }
+    void put(Write prepared) {
         for (auto &write : writes_)
-            if (write.id == node.get()->id) {
-                write.value = store(rstd::move(value));
-                return Ok(empty{});
+            if (write.id == prepared.id) {
+                write.value = rstd::move(prepared.value);
+                return;
             }
-        writes_.push({node.get()->id, store(rstd::move(value))});
+        writes_.push(rstd::move(prepared));
+    }
+    void put_all(Vec<Write> prepared) {
+        writes_.reserve(prepared.len());
+        for (auto &write : prepared)
+            put(rstd::move(write));
+    }
+
+  public:
+    GraphUpdate(const GraphUpdate &) = delete;
+    GraphUpdate(GraphUpdate &&) = default;
+    ~GraphUpdate() {
+        if (data_)
+            data_.get()->transaction = false;
+    }
+    template <class T> auto set(const Cell<T> &cell, T value) -> Result<empty, StateError> {
+        auto id = writable(cell);
+        if (id.is_err())
+            return Err(id.unwrap_err());
+        put({id.unwrap(), store(rstd::move(value))});
         return Ok(empty{});
     }
     template <class T> auto read(const Cell<T> &cell) -> Result<ValueSnapshot<T>, StateError> {
