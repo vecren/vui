@@ -11,8 +11,9 @@ struct HitResult {
 };
 class HitTest {
     template <class Snapshot>
-    static auto target(const Snapshot &update, UiId id, Point parent_point, Index depth) -> Option<UiId> {
-        if (depth >= 256)
+    static auto target(const Snapshot &update, UiId id, Point parent_point, Index depth, const auto &include)
+        -> Option<UiId> {
+        if (depth >= 256 || !include(id))
             return None();
         const auto *node = update.get(id);
         if (!node || !node->properties.visible || !node->enabled || !node->hit_test_visible)
@@ -35,7 +36,7 @@ class HitTest {
         }
         const auto children = node->stacking_order();
         for (auto i = children.len(); i > usize(); --i) {
-            auto hit = target(update, children[i - usize(1)], local, depth + 1);
+            auto hit = target(update, children[i - usize(1)], local, depth + 1, include);
             if (hit.is_some())
                 return hit;
         }
@@ -44,9 +45,13 @@ class HitTest {
 
   public:
     template <class Snapshot> static auto target_at(const Snapshot &update, Point point) -> Option<UiId> {
+        return target_at(update, point, [](UiId) { return true; });
+    }
+    template <class Snapshot>
+    static auto target_at(const Snapshot &update, Point point, const auto &include) -> Option<UiId> {
         if (!finite(point.x) || !finite(point.y) || update.root().is_none())
             return None();
-        return target(update, *update.root(), point, 0);
+        return target(update, *update.root(), point, 0, include);
     }
     template <class Snapshot> static auto at(const Snapshot &update, Point point) -> Option<HitResult> {
         if (!finite(point.x) || !finite(point.y) || update.root().is_none())

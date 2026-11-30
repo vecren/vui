@@ -266,15 +266,17 @@ class EventRouter {
         bool write{};
     };
     Vec<ClipboardPending> clipboard_pending_;
+    struct WheelPassThrough {
+        UiId target;
+        BindingGuard guard;
+    };
+    Vec<WheelPassThrough> wheel_pass_through_;
     static void path(const InputSnapshot &update, UiId id, Vec<UiId> &result);
     static auto path(const InputSnapshot &update, UiId id) -> Vec<UiId>;
     auto eligible(const InputSnapshot &update, UiId id, bool pointer, bool require_focus = true) const -> bool {
         return input_eligible(update, id, pointer, require_focus) && scopes_.allows(update, id, pointer);
     }
-    auto hit_at(const InputSnapshot &snapshot, Point position) const -> Option<UiId> {
-        auto target = HitTest::target_at(snapshot, position);
-        return target.is_some() && scopes_.allows(snapshot, *target, true) ? target : None<UiId>();
-    }
+    auto hit_at(const InputSnapshot &snapshot, Point position, bool wheel = false) const -> Option<UiId>;
     static auto local(const InputSnapshot &update, slice<UiId> route, usize index, Point point) -> Point;
     void refresh_contacts();
     auto pointer(Index id, DeviceId device = 0) -> Pointer *;
@@ -653,6 +655,8 @@ class EventRouter {
         navigation_ =
             Some(Box<rstd::dyn<rstd::FnMut<void(EventRouter &, const InputEvent &)>>>::make(rstd::move(policy)));
     }
+    // Skip this subtree during wheel hit testing while the binding is alive.
+    auto pass_wheel_through(UiId target) -> Result<Binding, InputError>;
     auto pointer_available(UiId id) const -> bool;
     auto input_availability(UiId id) -> InputAvailability;
     template <class F> auto on_input_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {

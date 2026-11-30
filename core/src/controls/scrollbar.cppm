@@ -6,6 +6,7 @@ using namespace rstd::prelude;
 export namespace vui {
 enum class ScrollbarAxis { Horizontal, Vertical };
 enum class ScrollbarPageStep { Viewport, HandleFraction };
+enum class ScrollbarTrackPress { Page, Jump };
 struct ScrollbarOptions {
     ScrollbarAxis axis{ScrollbarAxis::Horizontal};
     Scalar minimum_handle{8}, line_step{.1};
@@ -14,6 +15,10 @@ struct ScrollbarOptions {
     bool repeat_track{};
     Scalar track_quantum{};
     bool reverse_scroll{};
+    // The absolute minimum wins when the available track cannot satisfy both limits.
+    Scalar maximum_handle_fraction{1};
+    ScrollbarTrackPress track_press{ScrollbarTrackPress::Page};
+    bool focus_on_press{true};
     auto valid() const -> bool;
     auto operator==(const ScrollbarOptions &) const -> bool = default;
 };
@@ -27,14 +32,17 @@ struct ScrollbarValue {
 struct ScrollbarStatus {
     ScrollbarValue value;
     bool dragging{}, repeating{};
+    // The track includes the thumb. Only a press originating on the thumb sets thumb_pressed.
+    bool thumb_hovered{}, thumb_pressed{}, track_hovered{}, pressed{}, drag_moved{};
+    auto operator==(const ScrollbarStatus &) const -> bool = default;
 };
 struct ScrollbarLayout {
     ScrollbarOptions options;
     ScrollbarValue value;
     auto length(Scalar track) const -> Scalar {
-        auto desired = track * value.size;
-        return desired < options.minimum_handle ? (options.minimum_handle < track ? options.minimum_handle : track)
-                                                : desired;
+        auto maximum = track * options.maximum_handle_fraction;
+        auto desired = rstd::cmp::max(options.minimum_handle, rstd::cmp::min(track * value.size, maximum));
+        return rstd::cmp::min(desired, track);
     }
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
         return context.measure_child(usize(), constraints);
@@ -55,6 +63,10 @@ class ScrollbarState {
                          : Result<MotionStatus, MotionError>(Ok(MotionStatus::Finished));
         }
     };
+    struct Hover {
+        PointerKey pointer;
+        Point position;
+    };
     UiSession &session_;
     UiId handle_, scroll_;
     ScrollbarOptions options_;
@@ -62,12 +74,17 @@ class ScrollbarState {
     Option<PointerKey> pointer_;
     Scalar grab_{};
     bool layout_pending_{};
-    bool repeating_{};
+    bool repeating_{}, thumb_pressed_{}, drag_moved_{};
+    Vec<Hover> hover_;
+    Size hover_size_;
     Point track_position_;
     Serial press_generation_{}, repeat_sampled_{};
     rstd::rc::Rc<Repeat> repeat_;
     MotionRegistration motion_;
     Signal<void(Scalar)> changed_;
+    using StatusSignal = Signal<void(ScrollbarStatus)>;
+    rstd::rc::Rc<StatusSignal> status_changed_;
+    ScrollbarStatus published_;
     Binding lifetime_, metrics_, availability_;
     Option<ViewportMetrics> last_metrics_;
     Serial generation_{};
@@ -85,11 +102,15 @@ class ScrollbarState {
     void clear_press(bool request = true) {
         pointer_ = None();
         repeating_ = false;
+        thumb_pressed_ = false;
+        drag_moved_ = false;
         ++press_generation_;
         if (request)
             wake();
     }
-    void write(UiDocument &ui, UiId id, Scalar value);
+    void publish_status(UiId id);
+    auto update_value(UiDocument &ui, UiId id, ScrollbarValue value) -> Result<empty, UiError>;
+    void write(UiDocument &ui, UiId id, Scalar value, bool dragging = false);
     void page_at(UiId id, Point local, Size size);
     auto sample_repeat(UiId id, MotionContext &context) -> Result<MotionStatus, MotionError>;
     auto connect_repeat(UiId id, bool enabled) -> Result<empty, ControlError>;
@@ -100,13 +121,28 @@ class ScrollbarState {
     auto connect(UiId id) -> Result<empty, ControlError>;
     auto configure(UiId id, UiId handle, ScrollbarOptions options) -> Result<empty, ControlError>;
     auto thumb() const -> UiId { return handle_; }
-    auto status() const -> ScrollbarStatus { return {value_, pointer_.is_some() && !repeating_, repeating_}; }
+    auto status() const -> ScrollbarStatus;
     auto set_value(UiDocument &ui, UiId id, ScrollbarValue value) -> Result<empty, UiError> {
         return scroll_.valid() ? Result<empty, UiError>(Err(UiError::InvalidValue)) : set(ui, id, value);
     }
     auto set(UiDocument &ui, UiId id, ScrollbarValue value) -> Result<empty, UiError>;
     auto on_changed(UiDocument &ui, auto callback) -> Result<Binding, ControlError> {
         auto binding = changed_.connect(ui.bindings(), rstd::move(callback));
+        if (binding.is_err())
+            return Err(ControlError{Some(UiError::Limit), {}});
+        return Ok(rstd::move(binding).unwrap());
+    }
+    auto on_status_changed(UiDocument &ui, auto callback) -> Result<Binding, ControlError> {
+        if (!status_changed_) {
+            status_changed_ = rstd::rc::make_rc<StatusSignal>();
+            published_ = status();
+        }
+        auto binding = status_changed_.get()->connect(
+            ui.bindings(),
+            [guard = lifetime_.guard(), callback = rstd::move(callback)](ScrollbarStatus status) mutable {
+                if (guard.alive())
+                    callback(rstd::move(status));
+            });
         if (binding.is_err())
             return Err(ControlError{Some(UiError::Limit), {}});
         return Ok(rstd::move(binding).unwrap());
@@ -142,6 +178,11 @@ class Scrollbar {
     static auto on_changed(UiDocument &ui, UiId id, auto callback) -> Result<Binding, ControlError> {
         auto state = ui.state<ScrollbarState>(id);
         return state ? state->on_changed(ui, rstd::move(callback))
+                     : Result<Binding, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
+    }
+    static auto on_status_changed(UiDocument &ui, UiId id, auto callback) -> Result<Binding, ControlError> {
+        auto state = ui.state<ScrollbarState>(id);
+        return state ? state->on_status_changed(ui, rstd::move(callback))
                      : Result<Binding, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
     }
     static auto bind_scroll_view(UiDocument &ui, UiId id, UiId scroll) -> Result<empty, UiError> {

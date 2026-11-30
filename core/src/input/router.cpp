@@ -774,6 +774,11 @@ auto EventRouter::end() -> Result<empty, InputError> {
         });
         surroundings_.retain([&](const auto &entry) { return document_.valid(entry.client); });
         focus_policies_.retain([&](const auto &policy) { return document_.valid(policy.node); });
+        wheel_pass_through_.retain([&](const auto &entry) {
+            if (!document_.valid(entry.target))
+                entry.guard.disconnect();
+            return entry.guard.alive();
+        });
         prune_requested_ = false;
         routes_dirty_ = true;
     }
@@ -1082,6 +1087,33 @@ auto EventRouter::native_capture(Index id, DeviceId device) const -> NativeCaptu
         if (pointer.id == id && pointer.device == device)
             return pointer.native_capture;
     return NativeCaptureResult::Unsupported;
+}
+
+auto EventRouter::pass_wheel_through(UiId target) -> Result<Binding, InputError> {
+    if (closed_)
+        return Err(InputError::Unavailable);
+    if (busy_ || document_.routing())
+        return Err(InputError::Reentrant);
+    if (!document_.valid(target))
+        return Err(InputError::InvalidId);
+    wheel_pass_through_.retain([](const auto &entry) { return entry.guard.alive(); });
+    if (wheel_pass_through_.len() >= usize(65536))
+        return Err(InputError::Limit);
+    auto binding = document_.bindings().make();
+    wheel_pass_through_.push({target, binding.guard()});
+    return Ok(rstd::move(binding));
+}
+
+auto EventRouter::hit_at(const InputSnapshot &snapshot, Point position, bool wheel) const -> Option<UiId> {
+    auto include = [&](UiId node) {
+        for (const auto &entry : wheel_pass_through_)
+            if (entry.target == node && entry.guard.alive())
+                return false;
+        return true;
+    };
+    auto target = wheel && !wheel_pass_through_.is_empty() ? HitTest::target_at(snapshot, position, include)
+                                                           : HitTest::target_at(snapshot, position);
+    return target.is_some() && scopes_.allows(snapshot, *target, true) ? target : None<UiId>();
 }
 
 auto EventRouter::pointer_available(UiId id) const -> bool {
@@ -1797,7 +1829,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         pointers_.retain([&](const Pointer &value) { return value.device != input.device; });
         controls_ = true;
     } else if (wheel_event) {
-        auto hit = hit_at(*update_, input.position);
+        auto hit = hit_at(*update_, input.position, true);
         if (hit.is_some())
             route(*update_, *hit, input);
     } else if (clipboard_event || clipboard_write_event) {
@@ -1981,6 +2013,9 @@ auto EventRouter::close() -> Result<empty, InputError> {
     for (auto &observer : focus_observers_)
         observer.guard.disconnect();
     focus_observers_.clear();
+    for (const auto &entry : wheel_pass_through_)
+        entry.guard.disconnect();
+    wheel_pass_through_.clear();
     for (const auto &handler : handlers_)
         if (handler->owns_binding && handler->binding.is_some())
             handler->binding->disconnect();
