@@ -5,6 +5,106 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::compose {
+namespace {
+struct BasicTextFieldConfig {
+    TextEdit model;
+    BasicTextFieldOptions options;
+    TextFormatValue format;
+
+    BasicTextFieldConfig(const TextEdit &edit, BasicTextFieldOptions value)
+        : model(edit.clone()), options(rstd::move(value)), format(options.appearance.format) {}
+
+    auto appearance() const -> TextFieldStyle {
+        auto value = options.appearance;
+        value.format = format.view();
+        return value;
+    }
+    auto behavior() const -> TextFieldOptions {
+        return {.read_only = options.read_only, .min_lines = options.min_lines, .max_lines = options.max_lines};
+    }
+};
+
+struct BasicTextFieldElement {
+    rstd::rc::Rc<BasicTextFieldConfig> config;
+
+    auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
+        const auto appearance = config->appearance();
+        const auto behavior = config->behavior();
+        if (!appearance.valid() || !behavior.valid() ||
+            (config->model.options().single_line && appearance.format.wrap != TextWrap::None))
+            return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+        context.owns_children();
+        style.focusable = true;
+        style.hit_self = true;
+        const auto node =
+            previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
+        if (auto before = context.previous_style()) {
+            before->focusable = true;
+            before->hit_self = true;
+            context.edit().style(node, NodeStylePatch::difference(*before, style));
+        }
+        if (!previous) {
+            NodeStyle child_style;
+            child_style.hit_test_visible = false;
+            const auto label = context.edit().create(LayoutKind::Text, child_style);
+            const auto hint = context.edit().create(LayoutKind::Text, child_style);
+            Vec<UiNodeRef> children;
+            children.push(UiNodeRef(label));
+            children.push(UiNodeRef(hint));
+            context.edit().children(node, rstd::move(children));
+            context.on_prepared(
+                [node, label, hint, config = config.clone()](UiDocument::PreparedEdit &edit) -> ComposeResult<empty> {
+                    auto state = edit.state(node, TextFieldState(config->model.clone(), config->appearance(),
+                                                                 edit.id(label), edit.id(hint), config->behavior(),
+                                                                 config->options.semantic_label.as_str()));
+                    if (state.is_err())
+                        return Err(ComposeError(ComposeStage::Prepare, Some(state.unwrap_err())));
+                    return Ok(empty{});
+                });
+        }
+        context.behavior<TextFieldState>(node);
+        context.on_commit([target = context.target(), first = context.first_activation(),
+                           config = config.clone()](CommittedContext &committed) -> ComposeResult<empty> {
+            auto id = committed.resolve(target);
+            if (id.is_err())
+                return Err(id.unwrap_err());
+            auto &ui = committed.session().document();
+            auto *field = ui.state<TextFieldState>(*id);
+            if (!field)
+                return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidId)));
+            auto effect_error = [](TextFieldError failure) {
+                ComposeError error(ComposeStage::Effect, failure.ui);
+                error.input = failure.input;
+                error.state = failure.state;
+                return error;
+            };
+            if (first) {
+                auto layout = ui.attach_layout<TextFieldState>(*id);
+                if (layout.is_err())
+                    return Err(ComposeError(ComposeStage::Effect, Some(layout.unwrap_err())));
+                auto paint = ui.attach_paint<TextFieldState>(*id);
+                if (paint.is_err())
+                    return Err(ComposeError(ComposeStage::Effect, Some(paint.unwrap_err())));
+                auto bound = field->bind(committed.session(), *id);
+                if (bound.is_err())
+                    return Err(effect_error(bound.unwrap_err()));
+            }
+            auto updated = field->configure(config->model, config->appearance(), config->options.placeholder.as_str(),
+                                            config->behavior(), config->options.semantic_label.as_str());
+            if (updated.is_err())
+                return Err(effect_error(updated.unwrap_err()));
+            return Ok(empty{});
+        });
+        return Ok(node);
+    }
+};
+} // namespace
+
+auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options, rstd::source_location source) -> Element {
+    return focusable(element(BasicTextFieldElement{rstd::rc::make_rc<BasicTextFieldConfig>(model, rstd::move(options))},
+                             {}, source));
+}
+
 auto ButtonElement::prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style)
     -> ComposeResult<UiNodeRef> {
     auto runtime = context.runtime<ButtonClickSlot>(

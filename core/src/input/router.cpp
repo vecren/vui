@@ -1951,7 +1951,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             drain();
             if (starting && state->inside_window && input.pointer_kind == PointerKind::Mouse && focus_ &&
                 auto_clear_focus_ == AutoClearFocusBehavior::CursorBased &&
-                cursor_outside_layout_bounds(*update_, *focus_, input.position))
+                cursor_outside_layout_bounds(*update_, focus_retention_boundary(*update_, *focus_), input.position))
                 (void)apply_focus_request(None<UiId>(), FocusDirection::Exit, false);
             if (input.type == EventType::PointerUp) {
                 state->buttons &= ~mask;

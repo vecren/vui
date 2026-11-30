@@ -5,15 +5,15 @@ using namespace rstd::literals;
 
 namespace vui {
 auto TextFieldStyle::valid() const -> bool {
-    return format.valid() && format.wrap == TextWrap::None && text.valid() && placeholder.valid() &&
-           selection.valid() && caret.valid() && composition.valid() && effects.valid() && finite(caret_width) &&
-           caret_width > 0 && finite(caret_blink_rate) && caret_blink_rate >= 0 &&
+    return format.valid() && text.valid() && placeholder.valid() && selection.valid() && caret.valid() &&
+           composition.valid() && effects.valid() && finite(caret_width) && caret_width > 0 &&
+           finite(caret_blink_rate) && caret_blink_rate >= 0 &&
            (caret_blink_rate == 0 ||
             (.5e9 / caret_blink_rate >= 1 && .5e9 / caret_blink_rate <= Scalar(~Serial{} / 2)));
 }
 
 auto TextFieldState::caret_visible() const -> bool {
-    return focused_ && caret_visible_ &&
+    return focused_ && !options_.read_only && caret_visible_ &&
            (!displayed_.composing || displayed_.preedit_cursor.is_none() || displayed_.preedit_cursor->visible) &&
            (caret_with_selection_ || displayed_.composing ||
             displayed_.selection.anchor == displayed_.selection.cursor);
@@ -37,7 +37,7 @@ void TextFieldState::finish_focus(bool blur) {
 }
 
 auto TextFieldState::sample_blink(UiId id, MotionContext &context) -> Result<MotionStatus, MotionError> {
-    if (!focused_ || session_->input().focused() != Some(id) || caret_blink_rate_ == 0 ||
+    if (!focused_ || options_.read_only || session_->input().focused() != Some(id) || caret_blink_rate_ == 0 ||
         (!caret_with_selection_ && !displayed_.composing && displayed_.selection.anchor != displayed_.selection.cursor))
         return Ok(MotionStatus::Idle);
     auto now = context.now_ns();
@@ -68,25 +68,65 @@ void TextFieldState::reset_native(EventContext &context, bool composing) {
         reset_requested_ = true;
 }
 
-auto TextFieldState::hit(Point point) const -> Option<Index> {
+auto TextFieldState::hit(Point point) -> Option<Index> {
     if (placement_.is_none())
         return None();
     auto found = placement_->layout.hit_grapheme({point.x - origin_.x, point.y - origin_.y});
     if (found.is_err())
         return None();
+    caret_affinity_ = found->affinity;
     auto committed = displayed_.committed_index(found->byte_index);
     return committed.is_ok() ? Some(committed.unwrap()) : None<Index>();
 }
 
-auto TextFieldState::range_rect(TextRange range) const -> Rect {
-    if (range.start == range.end || placement_.is_none())
+auto TextFieldState::range_boxes(TextRange range) const -> Vec<TextRangeBox> {
+    if (range.start == range.end || !placement_)
         return {};
     const auto &layout = placement_->layout;
     auto start = layout.boundaries().snap(range.start, TextBoundaryBias::Before).unwrap();
     auto end = layout.boundaries().snap(range.end, TextBoundaryBias::After).unwrap();
-    auto left = layout.caret_grapheme(start).unwrap().bounds, right = layout.caret_grapheme(end).unwrap().bounds;
-    return {origin_.x + rstd::cmp::min(left.x, right.x), origin_.y + left.y, __builtin_fabs(right.x - left.x),
-            left.height};
+    auto boxes = layout.range_boxes({start, end});
+    if (boxes.is_err())
+        return {};
+    return rstd::move(boxes).unwrap();
+}
+
+auto TextFieldState::move_in_lines(Key key, const TextEditState &value, bool extend) -> bool {
+    if (!placement_)
+        return false;
+    const auto &layout = placement_->layout;
+    const auto lines = layout.lines();
+    const auto caret = layout.caret_grapheme(value.caret, caret_affinity_);
+    if (caret.is_err())
+        return false;
+    const auto y = caret->bounds.y + caret->bounds.height / 2;
+    usize current{};
+    while (current + usize(1) < lines.len() && y >= lines[current + usize(1)].logical.y)
+        ++current;
+    Index cursor{};
+    if (key == Key::Home || key == Key::End) {
+        vertical_cursor_x_ = None();
+        const auto &line = lines[current];
+        const auto index = key == Key::Home ? line.byte_start : line.byte_end;
+        cursor = layout.boundaries()
+                     .snap(index, key == Key::Home ? TextBoundaryBias::After : TextBoundaryBias::Before)
+                     .unwrap();
+        caret_affinity_ = key == Key::Home ? TextAffinity::Downstream : TextAffinity::Upstream;
+    } else {
+        if (!vertical_cursor_x_)
+            vertical_cursor_x_ = Some(Scalar(caret->bounds.x));
+        if ((key == Key::Up && current == usize()) || (key == Key::Down && current + usize(1) == lines.len()))
+            return false;
+        const auto &line = lines[key == Key::Up ? current - usize(1) : current + usize(1)];
+        const auto found = layout.hit_grapheme({*vertical_cursor_x_, line.logical.y + line.logical.height / 2});
+        if (found.is_err())
+            return false;
+        cursor = found->byte_index;
+        caret_affinity_ = found->affinity;
+    }
+    // A visual affinity change can move the caret at the same byte offset.
+    session_->document().invalidate_layout(id_).unwrap();
+    return accept(edit_.select({extend ? value.selection.anchor : cursor, cursor}));
 }
 
 auto TextFieldState::describe(ref<str> text) -> Result<empty, UiError> {
@@ -99,12 +139,27 @@ auto TextFieldState::describe(ref<str> text) -> Result<empty, UiError> {
                                                   });
 }
 
+auto TextFieldState::show_text() -> Result<empty, UiError> {
+    auto &ui = session_->document();
+    auto written = ui.set_text(label_, displayed_.display);
+    if (written.is_err())
+        return written;
+    return ui.set_visible(placeholder_, displayed_.display.text()->is_empty());
+}
+
 auto TextFieldState::bind(UiSession &session, UiId id) -> Result<empty, TextFieldError> {
+    auto initial = edit_.state();
+    if (initial.is_err())
+        return Err(TextFieldError{.edit = Some(initial.unwrap_err())});
+    displayed_ = initial.unwrap();
     session_ = &session;
     id_ = id;
     auto described = describe(displayed_.text.text());
     if (described.is_err())
         return Err(TextFieldError{.ui = Some(described.unwrap_err())});
+    auto shown = show_text();
+    if (shown.is_err())
+        return Err(TextFieldError{.ui = Some(shown.unwrap_err())});
     if (caret_blink_rate_ > 0) {
         blink_ = rstd::rc::make_rc<Blink>(session, id);
         auto bound = session.motion().bind(blink_.downgrade());
@@ -112,15 +167,20 @@ auto TextFieldState::bind(UiSession &session, UiId id) -> Result<empty, TextFiel
             return Err(TextFieldError{.ui = Some(UiError::Limit)});
         motion_ = rstd::move(bound).unwrap();
     }
-    auto router = &session.input();
-    auto result = session.state_bindings().watch(
+    return observe();
+}
+
+auto TextFieldState::observe() -> Result<empty, TextFieldError> {
+    auto router = &session_->input();
+    auto id = id_;
+    auto result = session_->state_bindings().watch(
         edit_.value(), [id, router](StateUpdateContext &context, const TextEditState &value) -> Result<empty, UiError> {
             auto &ui = context.document();
             auto field = ui.state<TextFieldState>(id);
             if (!field)
                 return Ok(empty{});
             if (field->displayed_.composing && !value.composing && !field->native_commit_ && !field->reset_requested_ &&
-                router->text_input_client() == Some(id)) {
+                !field->options_.read_only && router->text_input_client() == Some(id)) {
                 auto reset = router->restart_text_input(id);
                 if (reset.is_err())
                     field->error_ = Some(TextFieldError{.input = Some(reset.unwrap_err())});
@@ -132,18 +192,17 @@ auto TextFieldState::bind(UiSession &session, UiId id) -> Result<empty, TextFiel
                 field->error_ = Some(TextFieldError{.input = Some(surrounding.unwrap_err())});
             field->native_commit_ = field->reset_requested_ = false;
             if (field->displayed_.text != value.text) {
+                field->vertical_cursor_x_ = None();
+                field->caret_affinity_ = TextAffinity::Downstream;
                 auto described = field->describe(value.text.text());
                 if (described.is_err())
                     return described;
             }
             field->displayed_ = value;
             field->reset_blink();
-            auto written = ui.set_text(field->label_, value.display);
-            if (written.is_err())
-                return written;
-            auto visible = ui.set_visible(field->placeholder_, value.display.text()->is_empty());
-            if (visible.is_err())
-                return visible;
+            auto shown = field->show_text();
+            if (shown.is_err())
+                return shown;
             return ui.invalidate_layout(id);
         });
     if (result.is_err())
@@ -152,16 +211,127 @@ auto TextFieldState::bind(UiSession &session, UiId id) -> Result<empty, TextFiel
     return Ok(empty{});
 }
 
+auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options,
+                                     ref<str> semantic_label) -> Result<empty, TextFieldError> {
+    auto &ui = session_->document();
+    auto checked = [](Result<empty, UiError> result) -> Result<empty, TextFieldError> {
+        return result.is_err() ? Result<empty, TextFieldError>(Err(TextFieldError{.ui = Some(result.unwrap_err())}))
+                               : Result<empty, TextFieldError>(Ok(empty{}));
+    };
+    for (auto node : {label_, placeholder_}) {
+        auto formatted = checked(ui.set_text_format(node, appearance.format));
+        if (formatted.is_err())
+            return formatted;
+        auto effects = checked(ui.set_text_effects(node, appearance.effects));
+        if (effects.is_err())
+            return effects;
+    }
+    for (auto result :
+         {ui.set_text_color(label_, appearance.text), ui.set_text_color(placeholder_, appearance.placeholder),
+          ui.set_text(placeholder_, placeholder)})
+        if (result.is_err())
+            return checked(result);
+    const bool layout_changed = options_.read_only != options.read_only || options_.min_lines != options.min_lines ||
+                                options_.max_lines != options.max_lines || caret_width_ != appearance.caret_width;
+    const bool paint_changed = selection_color_ != appearance.selection || caret_color_ != appearance.caret ||
+                               composition_color_ != appearance.composition ||
+                               caret_with_selection_ != appearance.caret_with_selection;
+    if (appearance.caret_blink_rate > 0 && !motion_.binding.alive()) {
+        blink_ = rstd::rc::make_rc<Blink>(*session_, id_);
+        auto motion = session_->motion().bind(blink_.downgrade());
+        if (motion.is_err())
+            return Err(TextFieldError{.ui = Some(UiError::Limit)});
+        motion_ = motion.unwrap();
+    }
+    const bool restart_blink =
+        caret_blink_rate_ != appearance.caret_blink_rate || options_.read_only != options.read_only;
+    if (!options_.read_only && options.read_only) {
+        paste_request_ = None();
+        paste_version_ = None();
+        if (write_cut_) {
+            write_request_ = None();
+            write_version_ = None();
+        }
+        auto cancelled = edit_.cancel_composition();
+        if (cancelled.is_err())
+            return Err(TextFieldError{.edit = Some(cancelled.unwrap_err())});
+    }
+    selection_color_ = appearance.selection;
+    caret_color_ = appearance.caret;
+    composition_color_ = appearance.composition;
+    caret_width_ = appearance.caret_width;
+    caret_blink_rate_ = appearance.caret_blink_rate;
+    caret_with_selection_ = appearance.caret_with_selection;
+    alignment_ = appearance.format.alignment;
+    options_ = options;
+    line_height_ = appearance.format.line_height.unwrap_or(appearance.format.size);
+    if (semantic_label_ != semantic_label) {
+        semantic_label_ = String::make(semantic_label);
+        auto described = checked(describe(displayed_.text.text()));
+        if (described.is_err())
+            return described;
+    }
+    if (restart_blink)
+        reset_blink();
+    if (layout_changed)
+        return checked(ui.invalidate_layout(id_));
+    if (paint_changed)
+        return checked(ui.invalidate_paint(id_));
+    return Ok(empty{});
+}
+
+auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, ref<str> placeholder,
+                               TextFieldOptions options, ref<str> semantic_label) -> Result<empty, TextFieldError> {
+    if (!appearance.valid() || !options.valid() ||
+        (edit.options().single_line && appearance.format.wrap != TextWrap::None))
+        return Err(TextFieldError{.ui = Some(UiError::InvalidValue)});
+    auto configured = configure_style(appearance, placeholder, options, semantic_label);
+    if (configured.is_err() || edit_.same_instance(edit))
+        return configured;
+    auto cancelled = edit_.cancel_composition();
+    if (cancelled.is_err())
+        return Err(TextFieldError{.edit = Some(cancelled.unwrap_err())});
+    if (session_->input().text_input_client() == Some(id_)) {
+        auto restarted = session_->input().restart_text_input(id_);
+        if (restarted.is_err())
+            return Err(TextFieldError{.input = Some(restarted.unwrap_err())});
+    }
+    binding_ = None();
+    edit_ = edit.clone();
+    displayed_ = edit_.state().unwrap();
+    original_ = focused_ ? Some(TextBoundaries(displayed_.text)) : None<TextBoundaries>();
+    paste_request_ = None();
+    paste_version_ = None();
+    write_request_ = None();
+    write_version_ = None();
+    offset_ = {};
+    vertical_cursor_x_ = None();
+    caret_affinity_ = TextAffinity::Downstream;
+    auto described = describe(displayed_.text.text());
+    if (described.is_err())
+        return Err(TextFieldError{.ui = Some(described.unwrap_err())});
+    auto shown = show_text();
+    if (shown.is_err())
+        return Err(TextFieldError{.ui = Some(shown.unwrap_err())});
+    reset_blink();
+    return observe();
+}
+
 auto TextFieldState::measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
     Size desired;
+    const auto single_line = edit_.options().single_line;
     for (usize i{}; i < context.child_count(); ++i) {
         auto result = context.measure_child(
-            i, {alignment_ == TextAlignment::Natural ? None<Scalar>() : constraints.max_width, None<Scalar>()});
+            i, {single_line && alignment_ == TextAlignment::Natural ? None<Scalar>() : constraints.max_width,
+                None<Scalar>()});
         if (result.is_err())
             return Err(result.unwrap_err());
         desired.width = rstd::cmp::max(desired.width, result->width);
         desired.height = rstd::cmp::max(desired.height, result->height);
     }
+    desired.height = rstd::cmp::max(desired.height, line_height_ * (single_line ? Index(1) : options_.min_lines));
+    if (!single_line && options_.max_lines)
+        desired.height = rstd::cmp::min(desired.height, line_height_ * options_.max_lines);
     return Ok(desired);
 }
 
@@ -170,37 +340,48 @@ auto TextFieldState::arrange(LayoutArrangeContext &context, Size size) -> Result
     if (text.is_err())
         return Err(text.unwrap_err());
     placement_ = Some(rstd::move(text).unwrap());
-    auto caret = placement_->layout.caret_grapheme(displayed_.caret);
+    auto caret = placement_->layout.caret_grapheme(displayed_.caret, caret_affinity_);
     if (caret.is_err())
         return Err(UiError::TextLayoutFailed);
     auto desired = context.desired_child(usize()).unwrap();
-    auto x = caret->bounds.x + placement_->origin.x;
-    auto available = rstd::cmp::max(Scalar(0), size.width - caret_width_);
-    if (x < offset_)
-        offset_ = x;
-    if (x > offset_ + available)
-        offset_ = x - available;
-    auto logical = placement_->layout.logical_bounds();
-    auto lower = rstd::cmp::min(Scalar(0), logical.x + placement_->origin.x);
-    auto upper = rstd::cmp::max(lower, logical.x + logical.width + placement_->origin.x - available);
-    offset_ = rstd::cmp::max(lower, rstd::cmp::min(offset_, upper));
-    auto y = rstd::cmp::max(Scalar(0), (size.height - desired.height) / 2);
+    const auto single_line = edit_.options().single_line;
+    const auto logical = placement_->layout.logical_bounds();
+    const auto available = rstd::cmp::max(Scalar(0), size.width - caret_width_);
+    const auto scroll_caret = [](Scalar offset, Scalar viewport, Scalar start, Scalar end, Scalar minimum,
+                                 Scalar maximum) {
+        if (end > offset + viewport)
+            offset = end - viewport;
+        if (start < offset)
+            offset = start;
+        return rstd::cmp::max(minimum, rstd::cmp::min(offset, maximum));
+    };
+    const auto x = caret->bounds.x + placement_->origin.x;
+    const auto left = rstd::cmp::min(Scalar(0), logical.x + placement_->origin.x);
+    const auto right = rstd::cmp::max(left, logical.x + logical.width + placement_->origin.x - available);
+    offset_.x = scroll_caret(offset_.x, available, x, x, left, right);
+    const auto y = caret->bounds.y + placement_->origin.y;
+    offset_.y = single_line ? Scalar(0)
+                            : scroll_caret(offset_.y, size.height, y, y + caret->bounds.height, 0,
+                                           rstd::cmp::max(Scalar(0), desired.height - size.height));
+    const auto inset_y = single_line ? rstd::cmp::max(Scalar(0), (size.height - desired.height) / 2) : Scalar(0);
     auto padding = context.style().padding;
     content_clip_ = {padding, padding, size.width, size.height};
-    origin_ = {padding - offset_ + placement_->origin.x, padding + y + placement_->origin.y};
+    origin_ = {padding - offset_.x + placement_->origin.x, padding + inset_y - offset_.y + placement_->origin.y};
     caret_ = {origin_.x + caret->bounds.x, origin_.y + caret->bounds.y, caret_width_, caret->bounds.height};
-    selection_ = displayed_.composing ? Rect{} : range_rect(displayed_.selection.range());
-    underline_ = displayed_.composing ? range_rect(displayed_.composition) : Rect{};
-    if (displayed_.display_selection.is_some())
-        selection_ = range_rect(displayed_.display_selection->range());
-    if (displayed_.composing && displayed_.preedit_selection.is_some() && displayed_.preedit_selection->end.is_some())
-        selection_ = range_rect({displayed_.composition.start + displayed_.preedit_selection->start,
-                                 displayed_.composition.start + *displayed_.preedit_selection->end});
+    auto selection = displayed_.composing ? TextRange{} : displayed_.selection.range();
+    if (displayed_.display_selection)
+        selection = displayed_.display_selection->range();
+    if (displayed_.composing && displayed_.preedit_selection && displayed_.preedit_selection->end)
+        selection = {displayed_.composition.start + displayed_.preedit_selection->start,
+                     displayed_.composition.start + *displayed_.preedit_selection->end};
+    selection_ = range_boxes(selection);
+    underline_ = range_boxes(displayed_.composing ? displayed_.composition : TextRange{});
     for (usize i{}; i < context.child_count(); ++i) {
-        auto child = context.desired_child(i).unwrap();
-        auto placed =
-            context.arrange_child(i, {i == usize() ? -offset_ : Scalar(0), y, rstd::cmp::max(size.width, child.width),
-                                      rstd::cmp::max(desired.height, child.height)});
+        const auto child = context.desired_child(i).unwrap();
+        const auto x = i == usize() ? -offset_.x : Scalar(0);
+        const auto y = i == usize() ? inset_y - offset_.y : inset_y;
+        const auto width = single_line ? rstd::cmp::max(size.width, child.width) : size.width;
+        auto placed = context.arrange_child(i, {x, y, width, rstd::cmp::max(desired.height, child.height)});
         if (placed.is_err())
             return placed;
     }
@@ -211,7 +392,7 @@ auto TextFieldState::arrange(LayoutArrangeContext &context, Size size) -> Result
     area.height = rstd::min(area.height, padding + size.height - area.y);
     area.x -= padding;
     area.y -= padding;
-    auto input = context.set_text_input_area(Some(area));
+    auto input = context.set_text_input_area(options_.read_only ? None<Rect>() : Some(area));
     if (input.is_err())
         return input;
     context.request_paint();
@@ -222,11 +403,16 @@ auto TextFieldState::paint(PaintContext &context) -> Result<empty, UiError> {
     auto &canvas = context.canvas();
     canvas.save();
     canvas.clip(Shape::rectangle(content_clip_));
-    if (focused_ && selection_.width > 0)
-        canvas.rect(selection_, selection_color_);
+    if (focused_)
+        for (const auto &box : selection_)
+            canvas.rect({origin_.x + box.bounds.x, origin_.y + box.bounds.y, box.bounds.width, box.bounds.height},
+                        selection_color_);
     context.children();
-    if (focused_ && underline_.width > 0)
-        canvas.rect({underline_.x, underline_.y + underline_.height - 1, underline_.width, 1}, composition_color_);
+    if (focused_)
+        for (const auto &box : underline_)
+            canvas.rect(
+                {origin_.x + box.bounds.x, origin_.y + box.bounds.y + box.bounds.height - 1, box.bounds.width, 1},
+                composition_color_);
     if (caret_visible())
         canvas.rect(caret_, caret_color_);
     canvas.restore();
@@ -244,6 +430,7 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         } else {
             accept(edit_.cancel_composition());
             pointer_ = None();
+            vertical_cursor_x_ = None();
             original_ = None();
             paste_request_ = None();
             paste_version_ = None();
@@ -293,7 +480,7 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         return;
     }
     if (input.type == EventType::ClipboardResult) {
-        if (paste_request_ != Some(input.clipboard_request))
+        if (options_.read_only || paste_request_ != Some(input.clipboard_request))
             return;
         paste_request_ = None();
         auto version = rstd::exchange(paste_version_, None<state::Version>());
@@ -310,6 +497,11 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
             reset_native(context, value.composing);
             reset_blink();
         }
+        consume(context);
+        return;
+    }
+    if (options_.read_only && (input.type == EventType::TextInput || input.type == EventType::TextEditing ||
+                               input.type == EventType::TextTransaction)) {
         consume(context);
         return;
     }
@@ -344,6 +536,7 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
             return;
         auto select_all = options_.select_all_on_focus && !focused_;
         pointer_ = Some(pointer);
+        vertical_cursor_x_ = None();
         context.focus();
         if (auto at = hit(*position); !select_all && at.is_some() &&
                                       accept(edit_.select({input.modifiers.shift ? value.selection.anchor : *at, *at})))
@@ -370,11 +563,29 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
     if (input.type != EventType::KeyDown || event.target != event.current)
         return;
     bool command = (input.modifiers.control || input.modifiers.meta) && !input.modifiers.alt;
+    const bool single_line = edit_.options().single_line;
     if (value.composing && !command &&
         (input.key == Key::Left || input.key == Key::Right || input.key == Key::Home || input.key == Key::End ||
-         input.key == Key::Backspace || input.key == Key::Delete || input.key == Key::Enter)) {
+         (!single_line && (input.key == Key::Up || input.key == Key::Down)) || input.key == Key::Backspace ||
+         input.key == Key::Delete || input.key == Key::Enter)) {
         consume(context);
         return;
+    }
+    if (options_.read_only &&
+        (input.key == Key::Backspace || input.key == Key::Delete || input.key == Key::Enter ||
+         (command && (input.key == Key::X || input.key == Key::V || input.key == Key::Z || input.key == Key::Y)))) {
+        consume(context);
+        return;
+    }
+    const bool line_navigation =
+        !single_line && !command &&
+        (input.key == Key::Up || input.key == Key::Down || input.key == Key::Home || input.key == Key::End);
+    if (!line_navigation) {
+        vertical_cursor_x_ = None();
+        if (caret_affinity_ != TextAffinity::Downstream) {
+            caret_affinity_ = TextAffinity::Downstream;
+            context.document().invalidate_layout(event.current).unwrap();
+        }
     }
     bool changed{};
     if (command && (input.key == Key::C || input.key == Key::X)) {
@@ -433,6 +644,8 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
             accept(edit_.move(input.key == Key::Left ? (command ? TextEditMove::PreviousWord : TextEditMove::Previous)
                                                      : (command ? TextEditMove::NextWord : TextEditMove::Next),
                               input.modifiers.shift));
+    else if (line_navigation)
+        changed = move_in_lines(input.key, value, input.modifiers.shift);
     else if (input.key == Key::Home || input.key == Key::End)
         changed =
             accept(edit_.move(input.key == Key::Home ? TextEditMove::Start : TextEditMove::End, input.modifiers.shift));
@@ -441,7 +654,9 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
     else if (input.key == Key::Delete)
         changed = accept(edit_.erase_forwards());
     else if (input.key == Key::Enter) {
-        if (!value.composing && !input.repeat) {
+        if (!single_line && !value.composing)
+            changed = accept(edit_.insert("\n"_str));
+        else if (!value.composing && !input.repeat) {
             submitted_.emit(context, value).unwrap();
             finish_focus(options_.blur_on_submit);
         }
@@ -449,7 +664,7 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         if (value.composing)
             changed = accept(edit_.cancel_composition());
         else if (!input.repeat) {
-            if (options_.restore_text_on_escape && original_.is_some())
+            if (!options_.read_only && options_.restore_text_on_escape && original_.is_some())
                 changed = accept(edit_.set_text(original_->text()));
             cancelled_.emit(context, edit_.state().unwrap()).unwrap();
             finish_focus(options_.blur_on_cancel);
@@ -467,7 +682,7 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
 auto TextField::create(UiSession &session, NodeStyle style, ref<str> text, TextFieldStyle appearance,
                        TextEditOptions options, ref<str> placeholder, TextFieldOptions behavior)
     -> Result<UiId, TextFieldError> {
-    if (!appearance.valid() || !options.single_line)
+    if (!appearance.valid() || !behavior.valid() || (options.single_line && appearance.format.wrap != TextWrap::None))
         return Err(TextFieldError{.ui = Some(UiError::InvalidValue)});
     auto model = TextEdit::create(text, options);
     if (model.is_err())

@@ -49,8 +49,10 @@ struct TextEditState {
 };
 class TextEdit {
     struct Impl;
-    Box<Impl> data_;
-    explicit TextEdit(Box<Impl>);
+    rstd::rc::Rc<Box<Impl>> data_;
+    explicit TextEdit(rstd::rc::Rc<Box<Impl>>);
+    auto impl() -> Impl &;
+    auto impl() const -> const Impl &;
 
   public:
     ~TextEdit();
@@ -59,6 +61,9 @@ class TextEdit {
     TextEdit(TextEdit &&);
     auto operator=(TextEdit &&) -> TextEdit &;
     static auto create(ref<str> text, TextEditOptions options = {}) -> Result<TextEdit, TextEditError>;
+    auto clone() const -> TextEdit;
+    auto same_instance(const TextEdit &other) const -> bool;
+    auto options() const -> TextEditOptions;
     auto value() const -> state::Value<TextEditState>;
     auto state() const -> Result<TextEditState, TextEditError>;
     auto set_text(ref<str>) -> Result<bool, TextEditError>;
@@ -75,3 +80,8 @@ class TextEdit {
     auto redo() -> Result<bool, TextEditError>;
 };
 } // namespace vui
+
+export template <>
+struct rstd::Impl<rstd::clone::Clone, vui::TextEdit> : rstd::DefaultInImpl<rstd::clone::Clone, vui::TextEdit> {
+    auto clone() const -> vui::TextEdit { return this->self().clone(); }
+};

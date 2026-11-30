@@ -87,6 +87,15 @@ auto pressable(Element content, F clicked, ButtonOptions options = {.focus_on_pr
     options.appearance = ButtonAppearance::Custom;
     return button(rstd::move(content), rstd::move(clicked), {}, options, source);
 }
+struct BasicTextFieldOptions {
+    TextFieldStyle appearance;
+    String placeholder, semantic_label;
+    bool read_only{};
+    Index min_lines{1}, max_lines{};
+};
+auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options = {},
+                      rstd::source_location source = rstd::source_location::current()) -> Element;
+
 struct ScrollElement {
     ScrollStyle scroll;
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef>;

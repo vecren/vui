@@ -22,12 +22,16 @@ struct TextFieldStyle {
 };
 struct TextFieldOptions {
     bool select_all_on_focus{}, restore_text_on_escape{}, blur_on_submit{}, blur_on_cancel{};
+    bool read_only{};
+    Index min_lines{1}, max_lines{};
+    auto valid() const -> bool { return min_lines > 0 && (!max_lines || max_lines >= min_lines); }
 };
 struct TextFieldMetrics {
     Rect caret;
     Scalar offset{};
     Serial layout{};
     bool focused{}, caret_visible{};
+    Scalar vertical_offset{};
 };
 class TextFieldState {
     struct Blink {
@@ -45,14 +49,18 @@ class TextFieldState {
     bool caret_with_selection_;
     TextAlignment alignment_;
     TextFieldOptions options_;
+    Scalar line_height_;
     Option<TextBoundaries> original_;
     UiId label_, placeholder_;
     String semantic_label_;
     TextEditState displayed_;
     Option<TextPlacement> placement_;
     Point origin_;
-    Rect content_clip_, caret_, selection_, underline_;
-    Scalar offset_{};
+    Rect content_clip_, caret_;
+    Vec<TextRangeBox> selection_, underline_;
+    Point offset_;
+    Option<Scalar> vertical_cursor_x_;
+    TextAffinity caret_affinity_{TextAffinity::Downstream};
     bool focused_{}, native_commit_{}, reset_requested_{};
     bool caret_visible_{true};
     UiSession *session_{};
@@ -71,6 +79,10 @@ class TextFieldState {
     Option<StateBinding<TextEditState>> binding_;
 
     auto describe(ref<str> text) -> Result<empty, UiError>;
+    auto show_text() -> Result<empty, UiError>;
+    auto observe() -> Result<empty, TextFieldError>;
+    auto configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options,
+                         ref<str> semantic_label) -> Result<empty, TextFieldError>;
     auto caret_visible() const -> bool;
     void reset_blink();
     void finish_focus(bool blur);
@@ -89,8 +101,9 @@ class TextFieldState {
         return true;
     }
     void reset_native(EventContext &context, bool composing);
-    auto hit(Point point) const -> Option<Index>;
-    auto range_rect(TextRange range) const -> Rect;
+    auto hit(Point point) -> Option<Index>;
+    auto range_boxes(TextRange range) const -> Vec<TextRangeBox>;
+    auto move_in_lines(Key key, const TextEditState &value, bool extend) -> bool;
 
   public:
     TextFieldState(TextEdit edit, TextFieldStyle appearance, UiId label, UiId placeholder,
@@ -98,12 +111,14 @@ class TextFieldState {
         : edit_(rstd::move(edit)), selection_color_(appearance.selection), caret_color_(appearance.caret),
           composition_color_(appearance.composition), caret_width_(appearance.caret_width),
           caret_blink_rate_(appearance.caret_blink_rate), caret_with_selection_(appearance.caret_with_selection),
-          alignment_(appearance.format.alignment), options_(options), label_(label), placeholder_(placeholder),
-          semantic_label_(String::make(semantic_label)), displayed_(edit_.state().unwrap()) {}
+          alignment_(appearance.format.alignment), options_(options),
+          line_height_(appearance.format.line_height.unwrap_or(appearance.format.size)), label_(label),
+          placeholder_(placeholder), semantic_label_(String::make(semantic_label)) {}
     auto model() -> TextEdit & { return edit_; }
     auto last_error() const -> Option<TextFieldError> { return error_; }
     auto metrics() const -> TextFieldMetrics {
-        return {caret_, offset_, placement_.is_some() ? placement_->layout.id() : 0, focused_, caret_visible()};
+        return {caret_,   offset_.x,       placement_.is_some() ? placement_->layout.id() : 0,
+                focused_, caret_visible(), offset_.y};
     }
     template <class F> auto on_submitted(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return submitted_.connect(registry, rstd::move(callback));
@@ -112,6 +127,8 @@ class TextFieldState {
         return cancelled_.connect(registry, rstd::move(callback));
     }
     auto bind(UiSession &session, UiId id) -> Result<empty, TextFieldError>;
+    auto configure(const TextEdit &edit, TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options,
+                   ref<str> semantic_label) -> Result<empty, TextFieldError>;
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError>;
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError>;
     auto paint(PaintContext &context) -> Result<empty, UiError>;

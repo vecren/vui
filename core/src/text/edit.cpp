@@ -140,7 +140,7 @@ struct TextEdit::Impl {
         return publish(rstd::move(next), changed ? History::Insert : History::None);
     }
 };
-TextEdit::TextEdit(Box<Impl> data) : data_(rstd::move(data)) {}
+TextEdit::TextEdit(rstd::rc::Rc<Box<Impl>> data) : data_(rstd::move(data)) {}
 TextEdit::~TextEdit() = default;
 TextEdit::TextEdit(TextEdit &&) = default;
 auto TextEdit::operator=(TextEdit &&) -> TextEdit & = default;
@@ -160,12 +160,17 @@ auto TextEdit::create(ref<str> text, TextEditOptions options) -> Result<TextEdit
     if (cell.is_err())
         return Err(edit_error(cell.unwrap_err()));
     data->cell = Some(rstd::move(cell).unwrap());
-    return Ok(TextEdit(rstd::move(data)));
+    return Ok(TextEdit(rstd::rc::make_rc<Box<Impl>>(rstd::move(data))));
 }
-auto TextEdit::value() const -> state::Value<TextEditState> { return data_->cell->value(); }
-auto TextEdit::state() const -> Result<TextEditState, TextEditError> { return data_->current(); }
+auto TextEdit::impl() -> Impl & { return *data_.get()->get(); }
+auto TextEdit::impl() const -> const Impl & { return *data_.get()->as_ptr().as_raw_ptr(); }
+auto TextEdit::clone() const -> TextEdit { return TextEdit(data_.clone()); }
+auto TextEdit::same_instance(const TextEdit &other) const -> bool { return data_.get() == other.data_.get(); }
+auto TextEdit::options() const -> TextEditOptions { return impl().options; }
+auto TextEdit::value() const -> state::Value<TextEditState> { return impl().cell->value(); }
+auto TextEdit::state() const -> Result<TextEditState, TextEditError> { return impl().current(); }
 auto TextEdit::set_text(ref<str> text) -> Result<bool, TextEditError> {
-    auto clean = normalized(text, data_->options);
+    auto clean = normalized(text, impl().options);
     if (clean.is_err())
         return Err(clean.unwrap_err());
     auto read = state();
@@ -174,14 +179,14 @@ auto TextEdit::set_text(ref<str> text) -> Result<bool, TextEditError> {
     auto next = rstd::move(read).unwrap();
     if (clean->as_str() == next.text.text())
         return Ok(false);
-    auto result = analyze(clean->as_str(), data_->options);
+    auto result = analyze(clean->as_str(), impl().options);
     if (result.is_err())
         return Err(result.unwrap_err());
     next.text = rstd::move(result).unwrap();
     auto end = Index(next.text.text()->len().to_primitive());
     next.selection = {end, end};
     clear_composition(next);
-    return data_->publish(rstd::move(next), Impl::History::Reset);
+    return impl().publish(rstd::move(next), Impl::History::Reset);
 }
 auto TextEdit::select(TextSelection selection) -> Result<bool, TextEditError> {
     auto read = state();
@@ -192,7 +197,7 @@ auto TextEdit::select(TextSelection selection) -> Result<bool, TextEditError> {
         return Err(edit_error(TextError::InvalidIndex));
     next.selection = selection;
     clear_composition(next);
-    return data_->publish(rstd::move(next));
+    return impl().publish(rstd::move(next));
 }
 auto TextEdit::select_all() -> Result<bool, TextEditError> {
     auto read = state();
@@ -238,13 +243,13 @@ auto TextEdit::move(TextEditMove direction, bool extend) -> Result<bool, TextEdi
             .unwrap();
     next.selection = {extend ? next.selection.anchor : cursor, cursor};
     clear_composition(next);
-    return data_->publish(rstd::move(next));
+    return impl().publish(rstd::move(next));
 }
 auto TextEdit::insert(ref<str> text) -> Result<bool, TextEditError> {
     auto read = state();
     if (read.is_err())
         return Err(read.unwrap_err());
-    return data_->replace(read->selection.range(), text);
+    return impl().replace(read->selection.range(), text);
 }
 auto TextEdit::erase_backwards() -> Result<bool, TextEditError> {
     auto read = state();
@@ -256,7 +261,7 @@ auto TextEdit::erase_backwards() -> Result<bool, TextEditError> {
     auto range = next.selection.range();
     if (range.start == range.end)
         range.start = next.text.previous(range.start).unwrap();
-    return data_->replace(range, ""_str);
+    return impl().replace(range, ""_str);
 }
 auto TextEdit::erase_forwards() -> Result<bool, TextEditError> {
     auto read = state();
@@ -268,7 +273,7 @@ auto TextEdit::erase_forwards() -> Result<bool, TextEditError> {
     auto range = next.selection.range();
     if (range.start == range.end)
         range.end = next.text.next(range.end).unwrap();
-    return data_->replace(range, ""_str);
+    return impl().replace(range, ""_str);
 }
 auto TextEdit::preedit(const TextInput &input) -> Result<bool, TextEditError> {
     if (!input.present())
@@ -296,14 +301,14 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         return Err(edit_error(TextError::InvalidValue));
     if (transaction.editing.present()) {
         const auto &editing = transaction.editing;
-        auto clean = normalized(editing.text.text(), data_->options);
+        auto clean = normalized(editing.text.text(), impl().options);
         if (clean.is_err())
             return Err(clean.unwrap_err());
         if (clean->as_str() != editing.text.text())
             return Err(edit_error(TextError::InvalidValue));
         auto display = clean->as_str() == next.display.text()
                            ? Result<TextBoundaries, TextEditError>(Ok(TextBoundaries(next.display)))
-                           : analyze(clean->as_str(), data_->options, editing.composition.is_none());
+                           : analyze(clean->as_str(), impl().options, editing.composition.is_none());
         if (display.is_err())
             return Err(display.unwrap_err());
         auto previous = next.text.text();
@@ -314,7 +319,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
             next.selection = {editing.anchor, editing.cursor};
             clear_composition(next);
             next.caret = next.display.snap(editing.cursor, TextBoundaryBias::After).unwrap();
-            return data_->publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
+            return impl().publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
         }
         auto region = *editing.composition;
         auto end = *region.end;
@@ -333,7 +338,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         committed.push_str(suffix);
         bool changed = committed.as_str() != previous;
         if (changed) {
-            auto value = analyze(committed.as_str(), data_->options);
+            auto value = analyze(committed.as_str(), impl().options);
             if (value.is_err())
                 return Err(value.unwrap_err());
             next.text = rstd::move(value).unwrap();
@@ -346,7 +351,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         next.preedit_selection = None();
         next.display_selection = Some(TextSelection{editing.anchor, editing.cursor});
         next.caret = next.display.snap(editing.cursor, TextBoundaryBias::After).unwrap();
-        return data_->publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
+        return impl().publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
     }
     if (!transaction.commit.present() && !transaction.delete_before && !transaction.delete_after &&
         transaction.preedit.present() && next.composing && next.display_selection.is_none() &&
@@ -369,7 +374,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
     next.selection.cursor -= transaction.delete_before;
     range = next.selection.range();
     if (transaction.commit.present()) {
-        auto clean = normalized(transaction.commit.text(), data_->options);
+        auto clean = normalized(transaction.commit.text(), impl().options);
         if (clean.is_err())
             return Err(clean.unwrap_err());
         value.replace_range(usize(range.start), usize(range.end), clean->as_str());
@@ -378,7 +383,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
     }
     bool changed = value.as_str() != text;
     if (changed) {
-        auto analyzed = analyze(value.as_str(), data_->options);
+        auto analyzed = analyze(value.as_str(), impl().options);
         if (analyzed.is_err())
             return Err(analyzed.unwrap_err());
         next.text = rstd::move(analyzed).unwrap();
@@ -389,7 +394,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         transaction.preedit.present())
         clear_composition(next);
     if (transaction.preedit.present() && !transaction.preedit.text()->is_empty()) {
-        auto clean = normalized(transaction.preedit.text(), data_->options);
+        auto clean = normalized(transaction.preedit.text(), impl().options);
         if (clean.is_err())
             return Err(clean.unwrap_err());
         if (clean->as_str() != transaction.preedit.text())
@@ -397,7 +402,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         auto selected = next.selection.range();
         String display = String::make(next.text.text());
         display.replace_range(usize(selected.start), usize(selected.end), transaction.preedit.text());
-        auto analyzed = analyze(display.as_str(), data_->options, false);
+        auto analyzed = analyze(display.as_str(), impl().options, false);
         if (analyzed.is_err())
             return Err(analyzed.unwrap_err());
         next.display = rstd::move(analyzed).unwrap();
@@ -414,7 +419,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         } else
             next.caret = next.composition.end;
     }
-    return data_->publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
+    return impl().publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
 }
 auto TextEdit::cancel_composition() -> Result<bool, TextEditError> {
     auto read = state();
@@ -422,7 +427,7 @@ auto TextEdit::cancel_composition() -> Result<bool, TextEditError> {
         return Err(read.unwrap_err());
     auto next = rstd::move(read).unwrap();
     clear_composition(next);
-    return data_->publish(rstd::move(next));
+    return impl().publish(rstd::move(next));
 }
 auto TextEdit::undo() -> Result<bool, TextEditError> {
     auto read = state();
@@ -431,13 +436,13 @@ auto TextEdit::undo() -> Result<bool, TextEditError> {
     auto next = rstd::move(read).unwrap();
     if (next.composing)
         return cancel_composition();
-    if (data_->undo.is_empty())
+    if (impl().undo.is_empty())
         return Ok(false);
-    const auto &saved = data_->undo[data_->undo.len() - usize(1)];
+    const auto &saved = impl().undo[impl().undo.len() - usize(1)];
     next.text = saved.text;
     next.selection = saved.selection;
     clear_composition(next);
-    return data_->publish(rstd::move(next), Impl::History::Undo);
+    return impl().publish(rstd::move(next), Impl::History::Undo);
 }
 auto TextEdit::redo() -> Result<bool, TextEditError> {
     auto read = state();
@@ -446,12 +451,12 @@ auto TextEdit::redo() -> Result<bool, TextEditError> {
     auto next = rstd::move(read).unwrap();
     if (next.composing)
         return cancel_composition();
-    if (data_->redo.is_empty())
+    if (impl().redo.is_empty())
         return Ok(false);
-    const auto &saved = data_->redo[data_->redo.len() - usize(1)];
+    const auto &saved = impl().redo[impl().redo.len() - usize(1)];
     next.text = saved.text;
     next.selection = saved.selection;
     clear_composition(next);
-    return data_->publish(rstd::move(next), Impl::History::Redo);
+    return impl().publish(rstd::move(next), Impl::History::Redo);
 }
 } // namespace vui

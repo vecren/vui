@@ -48,6 +48,19 @@ auto EventRouter::focus_area(UiId id) const -> Option<Rect> {
     return policy ? policy->properties.focus_rect : None<Rect>();
 }
 
+auto EventRouter::focus_retention_boundary(const InputSnapshot &snapshot, UiId target) const -> UiId {
+    auto current = target;
+    for (unsigned depth{}; depth < 256; ++depth) {
+        if (const auto policy = focus_policy(current); policy && policy->properties.retain_on_pointer_press_inside)
+            return current;
+        const auto *node = snapshot.get(current);
+        if (!node || !node->parent)
+            break;
+        current = *node->parent;
+    }
+    return target;
+}
+
 auto EventRouter::set_focus_properties(UiId id, FocusProperties properties, Option<Box<FocusRoute>> route)
     -> Result<empty, InputError> {
     if (closed_)

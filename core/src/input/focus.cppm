@@ -30,6 +30,7 @@ struct FocusProperties {
     FocusDestination next, previous, left, right, up, down, start, end, enter, exit, fallback;
     Serial restoration_key{};
     Option<Rect> focus_rect;
+    bool retain_on_pointer_press_inside{};
 
     auto operator==(const FocusProperties &) const -> bool = default;
 };

@@ -301,6 +301,7 @@ class EventRouter {
     auto focus_group_descendant(UiId root, FocusDirection direction) -> Option<UiId>;
     auto navigate_focus(Option<UiId> target, FocusDirection direction) -> Result<empty, InputError>;
     auto focus_accepted(UiId id) -> bool;
+    auto focus_retention_boundary(const InputSnapshot &snapshot, UiId target) const -> UiId;
     auto focus_neighbor(FocusDirection direction, bool wrap) -> Option<UiId>;
     auto spatial_focus_neighbor(FocusDirection direction) -> Option<UiId>;
     auto focus_provider(UiId root) -> FocusSearchProvider *;
