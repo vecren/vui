@@ -125,6 +125,25 @@ class KeyedStore {
             return Err(snapshot.unwrap_err());
         return Ok(lookup(snapshot.unwrap().value().shards[shard(key)].get(), key));
     }
+    auto find(GraphUpdate &update, const K &key) const -> Result<Record, StateError> {
+        auto snapshot = update.read(root_);
+        if (snapshot.is_err())
+            return Err(snapshot.unwrap_err());
+        return Ok(lookup(snapshot.unwrap().value().shards[shard(key)].get(), key));
+    }
+    template <class F> auto for_each(GraphUpdate &update, F visit) const -> Result<empty, StateError> {
+        auto snapshot = update.read(root_);
+        if (snapshot.is_err())
+            return Err(snapshot.unwrap_err());
+        for (const auto &shard : snapshot.unwrap().value().shards) {
+            if (!shard)
+                continue;
+            auto entries = shard->iter();
+            while (auto entry = entries.next())
+                visit(*entry->template get<0>(), **entry->template get<1>());
+        }
+        return Ok(empty{});
+    }
     auto observe(const K &key) -> Result<Observation, StateError> {
         auto record = find(key);
         if (record.is_err())
