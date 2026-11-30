@@ -23,7 +23,8 @@ auto equal_properties(const SemanticsProperties &a, const SemanticsProperties &b
     return a.role == b.role && a.label.as_str() == b.label.as_str() && a.value.as_str() == b.value.as_str() &&
            a.actions == b.actions && a.merge_descendants == b.merge_descendants && a.checked == b.checked &&
            a.collection == b.collection && a.exclude_subtree == b.exclude_subtree && a.progress == b.progress &&
-           a.indeterminate == b.indeterminate;
+           a.indeterminate == b.indeterminate && a.selected == b.selected &&
+           a.collection_position == b.collection_position;
 }
 
 auto valid_progress(const SemanticsProgress &progress) -> bool {
@@ -117,7 +118,7 @@ auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults)
     constexpr auto valid_actions = semantics_action_mask(SemanticsAction::ScrollToPosition) * 2u - 1u;
     const auto allowed_actions = properties.role == SemanticsRole::ProgressBar
         ? semantics_action_mask(SemanticsAction::Focus) : valid_actions;
-    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::ProgressBar) ||
+    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::TabList) ||
         (properties.actions & ~allowed_actions) || (properties.progress && !valid_progress(*properties.progress)))
         return Err(UiError::InvalidValue);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
@@ -198,7 +199,8 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                 mount.unwrap().generation == visual->mount_generation) {
                 const auto &value = *description;
                 auto independent = value.actions || value.role == SemanticsRole::Dialog ||
-                                   value.role == SemanticsRole::ProgressBar || value.merge_descendants;
+                                   value.role == SemanticsRole::ProgressBar || value.role == SemanticsRole::Tab ||
+                                   value.role == SemanticsRole::TabList || value.merge_descendants;
                 if (merge.is_some() && !independent) {
                     if (merge->collect_label)
                         append_label(nodes[merge->owner].properties.label, value.label.as_str());

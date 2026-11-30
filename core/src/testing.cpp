@@ -45,7 +45,8 @@ auto same_semantics(const UiUpdate &live, const SemanticsNode &a, const UiUpdate
            a.enabled == b.enabled && a.focused == b.focused && x.role == y.role &&
            x.label.as_str() == y.label.as_str() && x.value.as_str() == y.value.as_str() && x.actions == y.actions &&
            x.checked == y.checked && x.collection == y.collection && x.merge_descendants == y.merge_descendants &&
-           x.exclude_subtree == y.exclude_subtree && x.progress == y.progress && x.indeterminate == y.indeterminate;
+           x.exclude_subtree == y.exclude_subtree && x.progress == y.progress && x.indeterminate == y.indeterminate &&
+           x.selected == y.selected && x.collection_position == y.collection_position;
 }
 
 auto same_hit(const UiUpdate &live, const Option<HitResult> &a, const UiUpdate &replay, const Option<HitResult> &b)

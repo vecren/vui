@@ -162,6 +162,8 @@ auto accessibility_class(SemanticsRole role) -> const char * {
         return "android.widget.CheckBox";
     case SemanticsRole::ProgressBar:
         return "android.widget.ProgressBar";
+    case SemanticsRole::TabList:
+        return "android.widget.TabWidget";
     default:
         return "android.view.View";
     }
@@ -269,7 +271,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     if (!type)
         return nullptr;
     auto constructor = env->GetMethodID(
-        type, "<init>", "(JIJJJIJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIZZZFFF)V");
+        type, "<init>", "(JIJJJIJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIZZZZZFFF)V");
     if (!constructor || nodes.len() > usize(0x7fffffff))
         return nullptr;
     auto array = env->NewObjectArray(jsize(nodes.len().to_primitive()), type, nullptr);
@@ -293,6 +295,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
             return count && *count <= Index(0x7fffffff) ? jint(*count) : -1;
         };
         const auto collection = properties.collection;
+        const auto position = properties.collection_position;
         const auto progress = accessibility_range(properties.progress);
         auto class_name =
             env->NewStringUTF(properties.role == SemanticsRole::ScrollArea && collection && collection->horizontal
@@ -313,7 +316,11 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
                                     action(SemanticsAction::Focus), checked, action(SemanticsAction::ScrollToPosition),
                                     collection ? collection_count(collection->rows) : -1,
                                     collection ? collection_count(collection->columns) : -1,
+                                    position ? collection_count(Some(Index(position->row))) : -1,
+                                    position ? collection_count(Some(Index(position->column))) : -1,
                                     jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused),
+                                    jboolean(properties.role == SemanticsRole::Tab),
+                                    jboolean(properties.selected && *properties.selected),
                                     progress.minimum, progress.maximum, progress.value);
         auto written = result != nullptr;
         if (written)

@@ -37,6 +37,7 @@ enum class EventType {
 enum class SemanticsAction { Activate, Increment, Decrement, ScrollForward, ScrollBackward, Focus, ScrollToPosition };
 struct SemanticsPosition {
     Index row{}, column{};
+    friend auto operator==(const SemanticsPosition &, const SemanticsPosition &) -> bool = default;
 };
 constexpr auto semantics_action_mask(SemanticsAction action) -> unsigned {
     auto index = static_cast<unsigned>(action);

@@ -7,7 +7,8 @@ using namespace rstd::prelude;
 
 export namespace vui {
 enum class SemanticsRole {
-    Generic, Text, Button, Slider, TextField, ScrollArea, Dialog, Switch, Image, RadioButton, Checkbox, ProgressBar
+    Generic, Text, Button, Slider, TextField, ScrollArea, Dialog, Switch, Image, RadioButton, Checkbox, ProgressBar,
+    Tab, TabList
 };
 
 struct SemanticsCollection {
@@ -32,10 +33,12 @@ struct SemanticsProperties {
     bool exclude_subtree{};
     Option<SemanticsProgress> progress;
     bool indeterminate{};
+    Option<bool> selected;
+    Option<SemanticsPosition> collection_position;
 
     auto clone() const -> SemanticsProperties {
         return {role, label.clone(), value.clone(), actions, merge_descendants, checked, collection, exclude_subtree,
-                progress, indeterminate};
+                progress, indeterminate, selected, collection_position};
     }
 };
 

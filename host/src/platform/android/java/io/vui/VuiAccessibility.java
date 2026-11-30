@@ -23,6 +23,8 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
     private static final String SLIDER = "android.widget.SeekBar";
     private static final String PROGRESS_BAR = "android.widget.ProgressBar";
     private static final String TEXT_FIELD = "android.widget.EditText";
+    private static final String TAB_LIST = "android.widget.TabWidget";
+    private static final String ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription";
     private static final int CONTENT_EVENT_INTERVAL_MS = 100;
     private static final int CHECKED = 1, PARTIALLY_CHECKED = 2;
     private static final String PARTIAL_DESCRIPTION = "Partially checked";
@@ -72,8 +74,8 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         private final Identity key, parent;
         final String className, label, value;
         final Rect bounds;
-        final int activate, forward, backward, focus, checked, scrollToPosition, rows, columns;
-        final boolean collection, enabled, focused;
+        final int activate, forward, backward, focus, checked, scrollToPosition, rows, columns, itemRow, itemColumn;
+        final boolean collection, enabled, focused, tab, selected;
         final float progressMinimum, progressMaximum, progressValue;
         final ArrayList<Integer> children = new ArrayList<>();
         int id, parentId;
@@ -82,7 +84,8 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
              long parentSession, int parentSlot, long parentGeneration, long parentMount,
              String className, String label, String value, float left, float top, float right, float bottom,
              int activate, int forward, int backward, int focus, int checked, int scrollToPosition,
-             int rows, int columns, boolean collection, boolean enabled, boolean focused,
+             int rows, int columns, int itemRow, int itemColumn,
+             boolean collection, boolean enabled, boolean focused, boolean tab, boolean selected,
              float progressMinimum, float progressMaximum, float progressValue) {
             key = new Identity(session, slot, generation, mount);
             parent = parentSession == 0 ? null : new Identity(parentSession, parentSlot, parentGeneration, parentMount);
@@ -98,9 +101,13 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             this.scrollToPosition = scrollToPosition;
             this.rows = rows;
             this.columns = columns;
+            this.itemRow = itemRow;
+            this.itemColumn = itemColumn;
             this.collection = collection;
             this.enabled = enabled;
             this.focused = focused;
+            this.tab = tab;
+            this.selected = selected;
             this.progressMinimum = progressMinimum;
             this.progressMaximum = progressMaximum;
             this.progressValue = progressValue;
@@ -112,15 +119,18 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
                 activate == other.activate && forward == other.forward && backward == other.backward &&
                 focus == other.focus && checked == other.checked && scrollToPosition == other.scrollToPosition &&
                 rows == other.rows && columns == other.columns && collection == other.collection &&
-                enabled == other.enabled && focused == other.focused &&
+                itemRow == other.itemRow && itemColumn == other.itemColumn &&
+                enabled == other.enabled && focused == other.focused && tab == other.tab && selected == other.selected &&
                 progressMinimum == other.progressMinimum && progressMaximum == other.progressMaximum &&
                 Float.compare(progressValue, other.progressValue) == 0;
         }
 
+        boolean clickable() { return activate != NONE && !(tab && selected); }
+
         boolean screenReaderFocusable() {
             return !label.isEmpty() || !value.isEmpty() || activate != NONE || focus != NONE ||
                 forward != NONE || backward != NONE || scrollToPosition != NONE || checked >= 0 ||
-                PROGRESS_BAR.equals(className);
+                tab || PROGRESS_BAR.equals(className);
         }
 
         String stateDescription(boolean nativePartial) {
@@ -213,6 +223,12 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             if (!changed && !node.sameContent(old.order[index])) changed = true;
         }
         state = next;
+        for (Node node : nodes) {
+            if (!node.tab || !node.selected) continue;
+            Node previous = old.nodes.get(node.id);
+            if (previous != null && !previous.selected)
+                send(node.id, node, AccessibilityEvent.TYPE_VIEW_SELECTED);
+        }
         if (accessibilityFocus != NONE && next.nodes.get(accessibilityFocus) == null) {
             int previous = accessibilityFocus;
             accessibilityFocus = NONE;
@@ -252,6 +268,8 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         for (int child : node.children) info.addChild(view, child);
         info.setPackageName(view.getContext().getPackageName());
         info.setClassName(node.className);
+        info.setSelected(node.selected);
+        if (node.tab) info.getExtras().putCharSequence(ROLE_DESCRIPTION, "Tab");
         boolean nativePartial = false;
         if (node.checked >= 0) {
             info.setCheckable(true);
@@ -272,15 +290,21 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         info.setFocusable(node.focus != NONE || node.focused);
         info.setFocused(node.focused);
         info.setAccessibilityFocused(id == accessibilityFocus);
-        info.setClickable(node.activate != NONE);
+        info.setClickable(node.clickable());
         info.setScrollable(!SLIDER.equals(node.className) && (node.forward != NONE || node.backward != NONE));
-        if (node.collection)
-            info.setCollectionInfo(AccessibilityNodeInfo.CollectionInfo.obtain(node.rows, node.columns, false));
+        if (node.collection) {
+            int mode = TAB_LIST.equals(node.className) ? AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE
+                : AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE;
+            info.setCollectionInfo(AccessibilityNodeInfo.CollectionInfo.obtain(node.rows, node.columns, false, mode));
+        }
+        if (node.itemRow >= 0 && node.itemColumn >= 0)
+            info.setCollectionItemInfo(AccessibilityNodeInfo.CollectionItemInfo.obtain(
+                node.itemRow, 1, node.itemColumn, 1, false, node.selected));
         if (!Float.isNaN(node.progressValue))
             info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT,
                 node.progressMinimum, node.progressMaximum, node.progressValue));
         if (node.enabled) {
-            if (node.activate != NONE) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+            if (node.clickable()) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
             if (node.forward != NONE) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
             if (node.backward != NONE) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
             if (node.scrollToPosition != NONE)
@@ -357,7 +381,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             if (row < 0 || column < 0) return false;
             nativeAction = node.scrollToPosition;
         } else switch (action) {
-            case AccessibilityNodeInfo.ACTION_CLICK: nativeAction = node.activate; break;
+            case AccessibilityNodeInfo.ACTION_CLICK: nativeAction = node.clickable() ? node.activate : NONE; break;
             case AccessibilityNodeInfo.ACTION_SCROLL_FORWARD: nativeAction = node.forward; break;
             case AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD: nativeAction = node.backward; break;
             case AccessibilityNodeInfo.ACTION_FOCUS:
