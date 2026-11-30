@@ -245,6 +245,8 @@ inline auto provide(initializer_list<LocalBinding> values, Element content,
 }
 auto text(ref<str> value, rstd::source_location source = rstd::source_location::current()) -> Element;
 auto image(ImageData value, rstd::source_location source = rstd::source_location::current()) -> Element;
+auto image(ImageData value, ImageFit fit, rstd::source_location source = rstd::source_location::current())
+    -> Element;
 template <class Tag, class F>
 auto component(Key key, F evaluate, rstd::source_location source = rstd::source_location::current(),
                rstd::rc::Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {

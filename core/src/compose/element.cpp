@@ -199,11 +199,15 @@ auto text(ref<str> value, rstd::source_location source) -> Element {
 }
 
 auto image(ImageData value, rstd::source_location source) -> Element {
+    return image(rstd::move(value), ImageFit::Contain, source);
+}
+
+auto image(ImageData value, ImageFit fit, rstd::source_location source) -> Element {
     auto data = rstd::rc::make_rc<ElementData>();
     data.get()->kind = ElementKind::Native;
     data.get()->source = source;
     data.get()->layout = LayoutKind::Image;
-    data.get()->image = Some(UiImageValue{Some(rstd::move(value))});
+    data.get()->image = Some(UiImageValue{Some(rstd::move(value)), fit});
     return Element(rstd::move(data));
 }
 
