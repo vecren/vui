@@ -207,6 +207,7 @@ class LazyRuntime {
     Option<LayoutConstraints> parent_bounds_;
     bool geometry_ready_{}, pending_{}, rebase_{true};
     Option<LazyAnchor> anchor_;
+    Option<Scalar> last_logical_offset_;
     Option<ScrollAnimation> scroll_animation_;
     Serial animation_request_{};
     Scalar extent_{}, arranged_extent_{};
@@ -473,7 +474,7 @@ class LazyRuntime {
         return true;
     }
 
-    auto request_window(Index first, Scalar logical, Scalar viewport, Option<Index> measure = {})
+    auto request_window(Index first_item, Scalar logical, Scalar viewport, Option<Index> measure = {})
         -> Result<empty, UiError> {
         Vec<Index> wanted;
         const auto visible_begin = geometry_.line_at(larger(0, logical - start_padding()), line_count());
@@ -497,10 +498,7 @@ class LazyRuntime {
         demand_begin_ = begin;
         demand_end_ = Index(smaller(Scalar(keep_end), Scalar(line_count() ? line_count() - 1 : 0)));
         const auto limit = usize(options_.max_materialized);
-        auto first_item = first_in(first);
-        if (first_item.is_err())
-            return Err(first_item.unwrap_err());
-        auto active_header = *first_item < content_.count() ? content_.header_before(*first_item) : None<Index>();
+        auto active_header = first_item < content_.count() ? content_.header_before(first_item) : None<Index>();
         auto previous_header = sticky_;
         sticky_ = active_header;
         next_sticky_line_ = None();
@@ -570,11 +568,6 @@ class LazyRuntime {
             if (dirty.is_err())
                 return Err(dirty.unwrap_err());
         }
-        const auto visible_index = *first_item < content_.count() ? *first_item : Index();
-        const auto line_offset = content_.count() ? larger(0, logical - geometry_.position(first)) : 0;
-        anchor_ = content_.count() ? Some(LazyAnchor{visible_index, content_.describe(visible_index).key, line_offset})
-                                   : None<LazyAnchor>();
-        state_.get()->anchor_key = anchor_ ? copy_key(anchor_->key) : None<Key>();
         return Ok(empty{});
     }
 
@@ -734,7 +727,8 @@ class LazyRuntime {
                            : Rect{across, along, place.cross, place.extent};
     }
 
-    auto publish_geometry(Size viewport, Scalar physical, Scalar stretch, Scalar maximum) -> Result<empty, UiError> {
+    auto publish_geometry(LazyScrollPosition first, Size viewport, Scalar physical, Scalar stretch, Scalar maximum)
+        -> Result<empty, UiError> {
         if (item_window_revision_)
             return Ok(empty{});
         auto visible = rstd::rc::make_rc<Vec<LazyVisibleItemInfo>>();
@@ -767,8 +761,11 @@ class LazyRuntime {
             const auto cell = placement.cell;
             visible.get()->push({index, cell.line, cell.lane, cell.span, rstd::move(metadata.key), bounds});
         }
+        state_.get()->anchor_key = anchor_ && anchor_->index == first.index
+                                       ? copy_key(anchor_->key)
+                                       : content_.count() ? content_.describe(first.index).key : None<Key>();
         auto layout = state_.get()->publish_layout(
-            {anchor_ ? anchor_->index : Index(), anchor_ ? anchor_->offset : 0, content_.count(),
+            {first.index, first.offset, content_.count(),
              Index(rendered_.len().to_primitive()), viewport, start_padding(), end_padding(), options_.reverse_layout,
              visible.to_const(), options_.reverse_layout ? physical > 0 : physical < maximum,
              options_.reverse_layout ? physical < maximum : physical > 0, prefetched_count_, retained_count_});
@@ -1009,6 +1006,16 @@ class LazyRuntime {
         return Ok(empty{});
     }
 
+    auto measured_anchor_offset(Index index, Scalar offset) const -> Option<Scalar> {
+        for (usize child{}; child < placements_.len(); ++child) {
+            if (rendered_[child] != index || slots_in_use_[child].kind == LazySlot::Kind::Moving)
+                continue;
+            const auto end = start_padding() + placements_[child].extent;
+            return Some(offset < end ? offset : larger(0, end - 1));
+        }
+        return None();
+    }
+
     auto refresh() -> Result<empty, UiError> {
         if (!document_ || !state_ || !geometry_ready_)
             return Ok(empty{});
@@ -1028,6 +1035,8 @@ class LazyRuntime {
         Scalar rebase_delta{};
         const auto old_line_count = line_count();
         const auto requested = state_->requested;
+        Option<Index> rebased_index;
+        Option<Scalar> rebased_offset;
         if (requested && content_.count()) {
             const auto index = *requested < content_.count() ? *requested : content_.count() - 1;
             auto line = line_for(index);
@@ -1042,12 +1051,16 @@ class LazyRuntime {
         } else if (rebase_) {
             auto adjusted = logical;
             if (anchor_ && content_.count()) {
-                auto line = line_for(anchor_index(content_));
+                const auto index = anchor_index(content_);
+                auto line = line_for(index);
                 if (line.is_err())
                     return Err(line.unwrap_err());
                 if (old_line_count != line_count())
                     return document_->invalidate_layout(node_);
-                adjusted = smaller(larger(0, geometry_.position(*line) + anchor_->offset), maximum);
+                rebased_index = Some(Index(index));
+                rebased_offset = measured_anchor_offset(index, anchor_->offset);
+                // Start at the line until the anchor item has been measured.
+                adjusted = smaller(larger(0, geometry_.position(*line) + rebased_offset.unwrap_or(0)), maximum);
             } else if (options_.reverse_layout && !anchor_) {
                 adjusted = 0;
             }
@@ -1061,6 +1074,7 @@ class LazyRuntime {
             logical = adjusted;
         }
         rebase_ = false;
+        const auto before_consuming = logical;
         auto consumed = consume_pending_scroll(logical, viewport, *metrics);
         if (consumed.is_err())
             return consumed;
@@ -1071,9 +1085,29 @@ class LazyRuntime {
                 stretch = axis(settled->offset) - scroll_offset(*settled);
         }
         const auto first = geometry_.line_at(larger(0, logical), line_count());
-        auto window = request_window(first, logical, viewport, scroll_delta_ ? scroll_delta_->measure : None<Index>());
+        auto first_item = first_in(first);
+        if (first_item.is_err())
+            return Err(first_item.unwrap_err());
+        const LazyScrollPosition position =
+            *first_item < content_.count() ? LazyScrollPosition{*first_item, larger(0, logical - geometry_.position(first))}
+                                           : LazyScrollPosition{};
+        auto window =
+            request_window(*first_item, logical, viewport, scroll_delta_ ? scroll_delta_->measure : None<Index>());
         if (window.is_err())
             return window;
+        if (rebased_index && before_consuming == logical && (item_window_revision_ || rebased_offset)) {
+            // A regrouped line can start with a different key than the reflow anchor.
+            if (item_window_revision_)
+                rebase_ = true;
+            else
+                anchor_ = Some(LazyAnchor{*rebased_index, content_.describe(*rebased_index).key, *rebased_offset});
+        } else if (!content_.count()) {
+            anchor_ = None();
+        } else if (!anchor_ || requested || rebased_index || !last_logical_offset_ ||
+                   __builtin_fabs(logical - *last_logical_offset_) > 1e-6) {
+            anchor_ = Some(LazyAnchor{position.index, content_.describe(position.index).key, position.offset});
+        }
+        last_logical_offset_ = Some(logical);
         if (scroll_delta_ && !item_window_revision_)
             finish_scroll_delta();
         item_rebase_delta_ += rebase_delta;
@@ -1085,7 +1119,7 @@ class LazyRuntime {
             if (placed.is_err())
                 return placed;
         }
-        auto published = publish_geometry(metrics->viewport, physical, stretch, maximum);
+        auto published = publish_geometry(position, metrics->viewport, physical, stretch, maximum);
         if (published.is_err())
             return published;
         auto prefetch = update_prefetch(logical, viewport);
@@ -1423,6 +1457,7 @@ class LazyRuntime {
             state_ = rstd::move(state);
             state_.get()->owner = this;
             anchor_ = None();
+            last_logical_offset_ = None();
             if (state_->info.item_count)
                 anchor_ = Some(LazyAnchor{state_->info.first_visible_index, copy_key(state_->anchor_key),
                                           state_->info.first_visible_offset});
