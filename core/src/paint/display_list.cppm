@@ -35,7 +35,8 @@ class DrawOp {
                           ImageSampling sampling; Color placeholder;
                           ImageBlend blend{ImageBlend::SourceOver};)),
               (Children, (Transform parent_coordinates{};)),
-              (Path, (vui::Path path; Color color; PathFillRule rule; DrawColorSource color_source;)))
+              (Path, (vui::Path path; Color color; PathFillRule rule; DrawColorSource color_source;
+                      Option<PathStroke> stroke{};)))
 };
 
 enum class RecordingError { Unbalanced, InvalidValue, ChildrenScope, DuplicateChildren, Closed, Limit };
@@ -202,7 +203,21 @@ class Canvas {
         if (bounds.width == 0 || bounds.height == 0)
             return;
         include(bounds);
-        operations_.push(DrawOp::Path(rstd::move(path), color, rule, color_source));
+        operations_.push(DrawOp::Path(rstd::move(path), color, rule, color_source, None()));
+    }
+    void stroke_path(Path path, Color color, PathStroke stroke = {},
+                     DrawColorSource color_source = DrawColorSource::Fixed) {
+        if (!active())
+            return;
+        const auto bounds = stroke.bounds(path.bounds());
+        if (!color.valid() || !valid(color_source) || !stroke.valid() || !bounds.valid()) {
+            reject(RecordingError::InvalidValue);
+            return;
+        }
+        if (stroke.width == 0 || path.commands().is_empty())
+            return;
+        include(bounds);
+        operations_.push(DrawOp::Path(rstd::move(path), color, PathFillRule::NonZero, color_source, Some(stroke)));
     }
     void border(Shape shape, Scalar width, Color color, DrawColorSource color_source = DrawColorSource::Fixed) {
         draw_shape(shape, color, width, color_source, true);

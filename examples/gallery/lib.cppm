@@ -6,6 +6,7 @@ import :controls;
 import :lists;
 import :motion;
 import :canvas_recording;
+import :canvas_svg;
 import :canvas_workload;
 import vui.compose;
 import vui.examples;
@@ -239,9 +240,11 @@ class View {
   public:
     static constexpr Serial canvas_warmup_frames = detail::canvas_warmup;
     using CanvasScene = detail::CanvasScene;
+    using SvgSample = detail::SvgSample;
     struct CanvasLaunch {
         Index particles{detail::canvas_loads[1]};
         CanvasScene scene{CanvasScene::Particles};
+        SvgSample svg_sample{SvgSample::Fill};
     };
 
     static auto supports_canvas_load(Index count) -> bool {
@@ -253,7 +256,8 @@ class View {
     explicit View(UiSession &session, Option<CanvasLaunch> canvas = {})
         : session_(session), tabs_{session_, graph_.cell(canvas ? Page::Canvas : Page::Controls).unwrap()},
           canvas_options_(graph_.cell(CanvasOptions{.particles = canvas ? canvas->particles : detail::canvas_loads[1],
-                                                    .scene = canvas ? canvas->scene : CanvasScene::Particles}).unwrap()) {}
+                                                    .scene = canvas ? canvas->scene : CanvasScene::Particles,
+                                                    .svg = {.sample = canvas ? canvas->svg_sample : SvgSample::Fill}}).unwrap()) {}
 
     auto mount() -> Result<empty, UiError> {
         auto &ui = session_.document();

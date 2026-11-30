@@ -187,6 +187,10 @@ struct FrameOutput {
     bool acquired{}, presented{}, suboptimal{};
     explicit FrameOutput(vk::DeviceSession session) : fence(rstd::sync::Arc<FrameFence>::make(rstd::move(session))) {}
 };
+struct FramePath {
+    Path path;
+    Option<PathStroke> stroke;
+};
 struct OwnedFrame {
     bool recyclable{true};
     VkResult uncertain_submission{VK_SUCCESS};
@@ -233,7 +237,7 @@ struct OwnedFrame {
     }
     Vec<SampleBinding> samples;
     Vec<ExternalBinding> externals;
-    Vec<Path> paths;
+    Vec<FramePath> paths;
     Vec<rg::ResourceId> textures;
     FrameOutput output;
     VkExtent2D extent{};
@@ -637,12 +641,12 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 item.clip = value.clip;
             } else if (draw.is_Path()) {
                 const auto &value = draw.as_Path();
-                const auto bounds = value.path.bounds();
+                const auto bounds = value.stroke ? value.stroke->bounds(value.path.bounds()) : value.path.bounds();
                 if (bounds.width == 0 || bounds.height == 0 || value.transform.inverse().is_none())
                     continue;
                 item.kind = DrawKind::Path;
                 item.resource_index = static_cast<Index>(frame.paths.len().to_primitive());
-                frame.paths.push(Path(value.path));
+                frame.paths.push(FramePath{Path(value.path), value.stroke});
                 rectangle_values(item.data.rect, bounds);
                 transform_values(item.data, value.transform);
                 color(value.color);
@@ -916,7 +920,8 @@ auto prepare_paths(OwnedFrame &frame, slice<visibility::ClipCoverage> clips, flo
                                 Scalar(data.row0[1]) * scale_x, Scalar(data.row1[1]) * scale_y,
                                 Scalar(data.row0[2]) * scale_x, Scalar(data.row1[2]) * scale_y};
             const auto first = edges.len();
-            rstd_try(append_path_edges(edges, frame.paths[usize(item.resource_index)], to_pixels));
+            const auto &path = frame.paths[usize(item.resource_index)];
+            rstd_try(append_path_edges(edges, path.path, to_pixels, path.stroke));
             const auto count = edges.len() - first;
             if (count == usize())
                 continue;

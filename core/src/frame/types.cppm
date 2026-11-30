@@ -65,7 +65,7 @@ class FrameDraw {
                           ImageBlend blend{ImageBlend::SourceOver};)),
               (Composite, (Index source_pass; Scalar opacity; Index clip; RenderId node;)),
               (Path, (vui::Path path; Color color; PathFillRule rule; Transform transform;
-                      Index clip; RenderId node;)))
+                      Index clip; RenderId node; Option<PathStroke> stroke{};)))
 };
 struct FramePass {
     Vec<FrameDraw> draws;
@@ -256,9 +256,9 @@ class FramePlanner {
                 const auto &value = op.as_Path();
                 auto color =
                     value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.color;
-                output_.passes[usize(target)].draws.push(FrameDraw::Path(Path(value.path),
-                                                                         color.modulate(node->properties.content_tint),
-                                                                         value.rule, state.transform, state.clip, id));
+                output_.passes[usize(target)].draws.push(
+                    FrameDraw::Path(Path(value.path), color.modulate(node->properties.content_tint), value.rule,
+                                    state.transform, state.clip, id, Option<PathStroke>(value.stroke)));
             } else if (op.is_ShapeShadow()) {
                 const auto &value = op.as_ShapeShadow();
                 output_.passes[usize(target)].draws.push(FrameDraw::ShapeShadow(

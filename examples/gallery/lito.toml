@@ -31,6 +31,7 @@ options = ["-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Werror=retur
 lito-apk = { version = "0.1.0", condition = 'target.os == "android"' }
 vui-compose-plugin = { path = "../../plugin" }
 vui = { workspace = true }
+vui-svg = { path = "../../svg" }
 rstd-std = { workspace = true }
 vui-examples = { workspace = true }
 rstd-nostd = { workspace = true, usage = "link", condition = 'target.os == "linux" || target.os == "windows"' }

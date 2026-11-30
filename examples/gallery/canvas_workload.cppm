@@ -5,6 +5,7 @@ import :canvas_fourier;
 import :canvas_gradient;
 import :canvas_painting;
 import :canvas_recording;
+import :canvas_svg;
 import :style;
 import :parts;
 import vui.compose;
@@ -13,7 +14,7 @@ import rstd;
 
 namespace examples::gallery::detail {
 constexpr Index canvas_loads[]{256, 1024, 4096};
-enum class CanvasScene { Particles, Fourier, Cube, Animation, Gradient, Painting };
+enum class CanvasScene { Particles, Fourier, Cube, Animation, Gradient, Painting, Svg };
 
 struct CanvasOptions {
     Index particles{canvas_loads[1]};
@@ -24,6 +25,7 @@ struct CanvasOptions {
     CanvasAnimationOptions animation;
     CanvasGradientOptions gradient;
     CanvasPaintingOptions painting;
+    CanvasSvgOptions svg;
     friend auto operator==(CanvasOptions, CanvasOptions) -> bool = default;
 };
 
@@ -195,9 +197,9 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
     auto read = cx::read(settings->value());
     const auto options = read.value();
     constexpr auto gap = CanvasLayout::toolbar_gap;
-    const auto compact = width < 510;
-    const auto columns = compact ? 3 : 6;
-    const auto selector_width = rstd::min(Scalar(540), width);
+    const auto compact = width < 555;
+    const auto columns = compact ? 4 : 7;
+    const auto selector_width = rstd::min(Scalar(620), width);
     const auto scene_width = rstd::cmp::max(Scalar(0), (selector_width - (columns - 1) * gap) / columns);
     auto button_width = [width](unsigned count) {
         return rstd::cmp::max(Scalar(0), rstd::min(Scalar(84), (width - (count - 1) * gap) / count));
@@ -219,13 +221,14 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
     auto animation = select("Animation"_str, CanvasScene::Animation);
     auto gradient = select("Gradient"_str, CanvasScene::Gradient);
     auto painting = select("Painting"_str, CanvasScene::Painting);
+    auto svg = select("SVG"_str, CanvasScene::Svg);
     auto selector = compact
         ? cx::column({
             cx::row({rstd::move(particles), rstd::move(fourier), rstd::move(cube)}).gap(gap),
-            cx::row({rstd::move(animation), rstd::move(gradient), rstd::move(painting)}).gap(gap),
+            cx::row({rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg)}).gap(gap),
           }).gap(gap)
         : cx::row({rstd::move(particles), rstd::move(fourier), rstd::move(cube),
-                   rstd::move(animation), rstd::move(gradient), rstd::move(painting)}).gap(gap);
+                   rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg)}).gap(gap);
     auto playback = [&](bool playing, Scalar width, auto toggle) {
         return change(playing ? "Pause"_str : "Run"_str, width, false, toggle);
     };
@@ -309,6 +312,27 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         if (width >= 560) actions.push(label("Shift locks axis"_str, 13, muted));
         controls = cx::row(rstd::move(actions)).gap(gap);
         scene = painting_canvas(options.painting);
+        break;
+    }
+    case CanvasScene::Svg: {
+        const auto button = button_width(4);
+        auto sample = [&](ref<str> title, SvgSample value) {
+            return change(title, button, options.svg.sample == value, [value](auto &state) { state.svg.sample = value; });
+        };
+        auto actions = cx::elements({
+            sample("Fill"_str, SvgSample::Fill), sample("Caps"_str, SvgSample::Caps), sample("Joins"_str, SvgSample::Joins),
+            change("Accent"_str, button, options.svg.alternate_ink, [](auto &state) {
+                state.svg.alternate_ink = !state.svg.alternate_ink;
+            }),
+        });
+        auto row = cx::row(rstd::move(actions)).gap(gap);
+        if (options.svg.sample == SvgSample::Caps)
+            controls = cx::column({rstd::move(row), label("Butt   ·   Round   ·   Square"_str, 13, muted)}).gap(gap);
+        else if (options.svg.sample == SvgSample::Joins)
+            controls = cx::column({rstd::move(row), label("Miter   ·   Round   ·   Bevel"_str, 13, muted)}).gap(gap);
+        else
+            controls = rstd::move(row);
+        scene = svg_canvas(options.svg);
         break;
     }
     }
