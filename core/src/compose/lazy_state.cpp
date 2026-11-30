@@ -10,7 +10,8 @@ auto same_layout(const LazyLayoutInfo &a, const LazyLayoutInfo &b) -> bool {
         a.viewport_size != b.viewport_size || a.before_content_padding != b.before_content_padding ||
         a.after_content_padding != b.after_content_padding || a.reverse_layout != b.reverse_layout ||
         a.can_scroll_forward != b.can_scroll_forward || a.can_scroll_backward != b.can_scroll_backward ||
-        a.prefetched_count != b.prefetched_count || a.retained_slot_count != b.retained_slot_count)
+        a.prefetched_count != b.prefetched_count || a.retained_slot_count != b.retained_slot_count ||
+        a.line_count_hint != b.line_count_hint)
         return false;
     if (a.visible.get() == b.visible.get())
         return true;
@@ -50,6 +51,21 @@ auto prepare_observation(LazyStateData &data) -> Result<empty, state::StateError
 }
 }
 
+auto LazyLayoutInfo::near_end(Index remaining_lines) const -> bool {
+    if (!visible || viewport_size.width <= 0 || viewport_size.height <= 0)
+        return false;
+    if (!item_count)
+        return true;
+    if (visible->is_empty())
+        return false;
+    if (!can_scroll_forward)
+        return true;
+    Index last_line{};
+    for (const auto &item : *visible)
+        last_line = rstd::cmp::max(last_line, item.line);
+    return line_count_hint && (last_line >= line_count_hint - 1 || line_count_hint - 1 - last_line <= remaining_lines);
+}
+
 auto LazyState::layout_info_value() const -> Result<state::Value<LazyLayoutInfo>, state::StateError> {
     auto data = data_.clone();
     auto prepared = prepare_observation(*data.get());
@@ -69,10 +85,13 @@ auto LazyState::first_visible_index_value() const -> Result<state::Value<Index>,
 auto LazyStateData::publish_layout(LazyLayoutInfo next) -> Result<empty, UiError> {
     if (!observation) {
         info = rstd::move(next);
+        layout_current = true;
         return Ok(empty{});
     }
-    if (same_layout(info, next))
+    if (same_layout(info, next)) {
+        layout_current = true;
         return Ok(empty{});
+    }
     auto started = state::begin_update(observation->graph.view());
     if (started.is_err())
         return Err(ui_error(started.unwrap_err()));
@@ -91,6 +110,7 @@ auto LazyStateData::publish_layout(LazyLayoutInfo next) -> Result<empty, UiError
         info = rstd::move(previous);
         return Err(ui_error(committed.unwrap_err()));
     }
+    layout_current = true;
     return Ok(empty{});
 }
 

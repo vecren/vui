@@ -555,6 +555,7 @@ class LazyRuntime {
             if (notified.is_err())
                 return Err(UiError::InvalidValue);
             item_window_revision_ = Some(Serial(revision_));
+            state_.get()->layout_current = false;
         }
         if ((active_header && sticky_offset_ != logical) || previous_header != active_header) {
             sticky_offset_ = logical;
@@ -755,13 +756,14 @@ class LazyRuntime {
             const auto cell = placement.cell;
             visible.get()->push({index, cell.line, cell.lane, cell.span, rstd::move(metadata.key), bounds});
         }
-        state_.get()->anchor = anchor_ ? Some(LazyAnchor{anchor_->index, copy_key(anchor_->key), anchor_->offset})
-                                       : None<LazyAnchor>();
-        auto layout = state_.get()->publish_layout(
-            {first.index, first.offset, content_.count(),
-             Index(rendered_.len().to_primitive()), viewport, start_padding(), end_padding(), options_.reverse_layout,
-             visible.to_const(), options_.reverse_layout ? physical > 0 : physical < maximum,
-             options_.reverse_layout ? physical < maximum : physical > 0, prefetched_count_, retained_count_});
+        state_.get()->anchor =
+            anchor_ ? Some(LazyAnchor{anchor_->index, copy_key(anchor_->key), anchor_->offset}) : None<LazyAnchor>();
+        auto layout = state_.get()->publish_layout({first.index, first.offset, content_.count(),
+                                                    Index(rendered_.len().to_primitive()), viewport, start_padding(),
+                                                    end_padding(), options_.reverse_layout, visible.to_const(),
+                                                    options_.reverse_layout ? physical > 0 : physical < maximum,
+                                                    options_.reverse_layout ? physical < maximum : physical > 0,
+                                                    prefetched_count_, retained_count_, line_count()});
         if (layout.is_err())
             return layout;
         return item_animator_.update(*document_, content_, rstd::move(animated), *visible, animation_viewport,
@@ -1010,7 +1012,10 @@ class LazyRuntime {
     }
 
     auto refresh() -> Result<empty, UiError> {
-        if (!document_ || !state_ || !geometry_ready_)
+        if (!document_ || !state_)
+            return Ok(empty{});
+        state_.get()->layout_current = false;
+        if (!geometry_ready_)
             return Ok(empty{});
         auto metrics = ScrollView::metrics(*document_, scroll_);
         if (metrics.is_err()) {
@@ -1471,6 +1476,8 @@ class LazyRuntime {
         const bool slot_counts_changed = prefetched_count_ != prefetched || retained_count_ != spares;
         prefetched_count_ = prefetched;
         retained_count_ = spares;
+        if (changed || placed_changed || rebase_)
+            state_.get()->layout_current = false;
         if (changed) {
             geometry_.reset(options.estimated_extent, options.spacing);
             geometry_ready_ = false;
@@ -1595,6 +1602,7 @@ class LazyRuntime {
                 scroll_animation_ = None();
             }
             state_.get()->owner = nullptr;
+            state_.get()->layout_current = false;
             state_.get()->wake = None();
             state_.get()->pin = None();
             state_.get()->forget_item_state = None();

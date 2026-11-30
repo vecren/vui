@@ -25,6 +25,9 @@ struct LazyLayoutInfo {
     auto visible_items() const && -> slice<LazyVisibleItemInfo> = delete;
     bool can_scroll_forward{}, can_scroll_backward{};
     Index prefetched_count{}, retained_slot_count{};
+    // Exact for lists and uniform grids; estimated for grids with custom spans.
+    Index line_count_hint{};
+    auto near_end(Index remaining_lines) const -> bool;
 };
 
 struct LazyScrollPosition {
@@ -65,6 +68,7 @@ struct LazyStateData {
     rstd::rc::Rc<LazyStateObservation> observation;
     Option<LazyAnchor> anchor;
     const void *owner{};
+    bool layout_current{};
     Option<Index> requested;
     Scalar request_offset{};
     Serial request_duration{};
@@ -101,6 +105,12 @@ class LazyState {
 
   public:
     auto layout_info() const -> LazyLayoutInfo { return data_->info; }
+    // Unlike layout_info(), excludes geometry retained after detach or awaiting replacement.
+    auto current_layout_info() const -> Option<LazyLayoutInfo> {
+        if (!data_->layout_current)
+            return None();
+        return Some(LazyLayoutInfo(data_->info));
+    }
     auto layout_info_value() const -> Result<state::Value<LazyLayoutInfo>, state::StateError>;
     auto first_visible_index_value() const -> Result<state::Value<Index>, state::StateError>;
     auto scroll_position() const -> LazyScrollPosition {
