@@ -315,17 +315,21 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         break;
     }
     case CanvasScene::Svg: {
-        const auto button = button_width(4);
+        const auto narrow = width < 385;
+        const auto button = button_width(narrow ? 4 : 5);
         auto sample = [&](ref<str> title, SvgSample value) {
             return change(title, button, options.svg.sample == value, [value](auto &state) { state.svg.sample = value; });
         };
         auto actions = cx::elements({
             sample("Fill"_str, SvgSample::Fill), sample("Caps"_str, SvgSample::Caps), sample("Joins"_str, SvgSample::Joins),
-            change("Accent"_str, button, options.svg.alternate_ink, [](auto &state) {
-                state.svg.alternate_ink = !state.svg.alternate_ink;
-            }),
+            sample("Gradients"_str, SvgSample::Gradients),
         });
+        auto accent = change("Accent"_str, button, options.svg.alternate_ink, [](auto &state) {
+            state.svg.alternate_ink = !state.svg.alternate_ink;
+        });
+        if (!narrow) actions.push(rstd::move(accent));
         auto row = cx::row(rstd::move(actions)).gap(gap);
+        if (narrow) row = cx::column({rstd::move(row), rstd::move(accent)}).gap(gap);
         if (options.svg.sample == SvgSample::Caps)
             controls = cx::column({rstd::move(row), label("Butt   ·   Round   ·   Square"_str, 13, muted)}).gap(gap);
         else if (options.svg.sample == SvgSample::Joins)

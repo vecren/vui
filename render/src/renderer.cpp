@@ -5,6 +5,7 @@ import vrento;
 import :atlas;
 import :images;
 import :frame_resources;
+import :gradient;
 import :path;
 import :presentation_timing;
 import :timestamps;
@@ -74,7 +75,8 @@ namespace {
 using CpuSample = vui::CpuTimer;
 enum class DrawKind { Shape, Composite, Glyph, Image, External, Path, BackdropFilter, BackdropComposite };
 auto pipeline_kind(DrawKind kind) -> DrawKind { return kind == DrawKind::External ? DrawKind::Image : kind; }
-auto samples_texture(DrawKind kind) -> bool { return kind != DrawKind::Shape && kind != DrawKind::Path; }
+auto paints_geometry(DrawKind kind) -> bool { return kind == DrawKind::Shape || kind == DrawKind::Path; }
+auto samples_texture(DrawKind kind) -> bool { return !paints_geometry(kind); }
 struct PaintItem {
     DrawData data{};
     DrawKind kind{DrawKind::Shape};
@@ -140,7 +142,7 @@ struct FrameGpu {
     bool recyclable{true};
     Vec<Target> targets;
     Vec<tex::SamplerRef> image_samplers;
-    FrameBuffer clips, instances, path_edges, readback;
+    FrameBuffer clips, instances, path_edges, gradient_data, readback;
     VkDescriptorPool pool{};
     FrameGpu(vk::DeviceSession owner, rstd::sync::Arc<FrameResources> cache)
         : session(rstd::move(owner)), resources(rstd::move(cache)) {}
@@ -153,6 +155,7 @@ struct FrameGpu {
         resources->release(rstd::move(clips), recyclable);
         resources->release(rstd::move(instances), recyclable);
         resources->release(rstd::move(path_edges), recyclable);
+        resources->release(rstd::move(gradient_data), recyclable);
         resources->release(rstd::move(readback), recyclable);
     }
 };
@@ -190,6 +193,10 @@ struct FrameOutput {
 struct FramePath {
     Path path;
     Option<PathStroke> stroke;
+};
+struct FrameGradient {
+    Gradient gradient;
+    Transform to_world;
 };
 struct OwnedFrame {
     bool recyclable{true};
@@ -238,6 +245,7 @@ struct OwnedFrame {
     Vec<SampleBinding> samples;
     Vec<ExternalBinding> externals;
     Vec<FramePath> paths;
+    Vec<FrameGradient> gradients;
     Vec<rg::ResourceId> textures;
     FrameOutput output;
     VkExtent2D extent{};
@@ -335,7 +343,8 @@ auto build_clip_scissors(slice<visibility::ClipCoverage> coverage, VkExtent2D ex
     return scissors;
 }
 auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, VkDescriptorSetLayout layout,
-                     VkDescriptorSet &descriptor, VkImageView source, VkSampler sampler, bool path = false,
+                     VkDescriptorSet &descriptor, VkImageView source, VkSampler sampler,
+                     DrawKind kind = DrawKind::Composite,
                      VkImageView original = {}, VkSampler original_sampler = {}) -> VkResult {
     const auto &d = device.Dispatch();
     VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -348,9 +357,11 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, VkDescripto
     VkDescriptorBufferInfo clips{gpu.clips.handle(), 0, VK_WHOLE_SIZE};
     VkDescriptorBufferInfo instances{gpu.instances.handle(), 0, VK_WHOLE_SIZE};
     VkDescriptorBufferInfo path_edges{gpu.path_edges.handle(), 0, VK_WHOLE_SIZE};
+    VkDescriptorBufferInfo gradients{gpu.gradient_data.capacity ? gpu.gradient_data.handle() : gpu.instances.handle(), 0,
+                                     VK_WHOLE_SIZE};
     VkDescriptorImageInfo images[]{{sampler, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
                                    {original_sampler, original, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-    VkWriteDescriptorSet writes[5];
+    VkWriteDescriptorSet writes[6];
     unsigned count{};
     auto write = [&](unsigned binding, VkDescriptorType type, const VkDescriptorBufferInfo *buffer,
                      const VkDescriptorImageInfo *image) {
@@ -363,8 +374,10 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, VkDescripto
         write(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[0]);
     if (original)
         write(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[1]);
-    if (path)
+    if (kind == DrawKind::Path)
         write(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &path_edges, nullptr);
+    if (paints_geometry(kind))
+        write(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &gradients, nullptr);
     d.vkUpdateDescriptorSets(*device, count, writes, 0, nullptr);
     return VK_SUCCESS;
 }
@@ -449,7 +462,7 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
         ++frame.stats->batches;
         auto allocation_result =
             draw_descriptor(context.device.handle(), *frame.gpu, context.layout, item.descriptor, source_view, sampler,
-                            item.kind == DrawKind::Path, original_view, context.sampler);
+                            item.kind, original_view, context.sampler);
         if (allocation_result != VK_SUCCESS)
             return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare,
                                                {},
@@ -625,6 +638,11 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 item.data.color[2] = c.b;
                 item.data.color[3] = c.a;
             };
+            auto gradient = [&](const GradientPaint &paint, Transform to_world) {
+                item.data.uv[3] = float(frame.gradients.len().to_primitive() + 1);
+                frame.gradients.push({Gradient(paint.gradient), to_world * paint.transform});
+                color(paint.modulation);
+            };
             if (draw.is_Shape()) {
                 const auto &value = draw.as_Shape();
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.shape);
@@ -639,6 +657,8 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                     }
                 }
                 item.clip = value.clip;
+                if (value.gradient)
+                    gradient(*value.gradient, value.transform);
             } else if (draw.is_Path()) {
                 const auto &value = draw.as_Path();
                 const auto bounds = value.stroke ? value.stroke->bounds(value.path.bounds()) : value.path.bounds();
@@ -652,6 +672,8 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 color(value.color);
                 item.data.image_edges = value.rule == PathFillRule::EvenOdd ? 1 : 0;
                 item.clip = value.clip;
+                if (value.gradient)
+                    gradient(*value.gradient, value.transform);
             } else if (draw.is_ShapeShadow()) {
                 const auto &value = draw.as_ShapeShadow();
                 shape_values(item.data.uv, item.data.radial, item.data.params[0], value.shape);
@@ -962,6 +984,27 @@ auto prepare_paths(OwnedFrame &frame, slice<visibility::ClipCoverage> clips, flo
     return Ok(rstd::move(edges));
 }
 
+auto prepare_gradients(OwnedFrame &frame, VkDeviceSize max_buffer_bytes) -> Result<Vec<GradientWord>, Error> {
+    Vec<GradientWord> words;
+    if (frame.gradients.is_empty())
+        return Ok(rstd::move(words));
+    // Instance references are exact integers stored in a float slot.
+    const auto max_words = rstd::cmp::min(usize(max_buffer_bytes / sizeof(GradientWord)), usize(1 << 24));
+    for (auto &items : frame.items)
+        for (auto &item : items) {
+            if (!paints_geometry(item.kind) || item.data.uv[3] == 0 ||
+                (item.kind == DrawKind::Shape && item.data.params[1] != -1))
+                continue;
+            const auto &paint = frame.gradients[usize(static_cast<unsigned>(item.data.uv[3]) - 1)];
+            item.data.uv[3] = rstd_try(append_gradient(words, paint.gradient, paint.to_world, max_words));
+            if (item.data.uv[3] == 0)
+                for (auto &component : item.data.color)
+                    component = 0;
+        }
+    frame.gradients.clear();
+    return Ok(rstd::move(words));
+}
+
 auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, slice<GpuClip> clips,
                    slice<visibility::ClipCoverage> coverage, rg::AttachmentLoad root_load) -> Result<empty, Error> {
     auto logical_items = rstd::move(frame.items);
@@ -1249,6 +1292,7 @@ auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Err
         {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     set.bindings.push({3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     set.bindings.push({4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
+    set.bindings.push({5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     request.descriptor_sets.push(rstd::move(set));
     auto created = layouts.Ensure(session.device(), request, descriptors);
     if (created.is_err())
@@ -1936,6 +1980,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         return culled;
     resolve.resume();
     auto paths = rstd_try(prepare_paths(frame, coverage.as_slice(), raster_x, raster_y));
+    auto gradients = rstd_try(prepare_gradients(frame, self.device().limits().maxStorageBufferRange));
     resolve.pause();
     rstd_try(prepare_atlas(frame, self.glyph_cache, *self.textures));
     rstd_try(prepare_images(frame, self.image_cache, *self.textures));
@@ -2034,6 +2079,15 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         rstd::mem::memcpy(mapping.data(), paths.as_slice().as_raw_ptr(), usize(buffer_bytes));
         rstd_try(memory.flush(), Err(Error{Stage::Allocation, _e.api_result}));
     }
+    if (!gradients.is_empty()) {
+        buffer_bytes = gradients.len().to_primitive() * sizeof(GradientWord);
+        frame.gpu->gradient_data =
+            rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
+        auto memory = frame.gpu->gradient_data.allocation();
+        auto mapping = rstd_try(memory.map(), Err(Error{Stage::Allocation, _e.api_result}));
+        rstd::mem::memcpy(mapping.data(), gradients.as_slice().as_raw_ptr(), usize(buffer_bytes));
+        rstd_try(memory.flush(), Err(Error{Stage::Allocation, _e.api_result}));
+    }
     if (self.readback_enabled) {
         buffer_bytes = VkDeviceSize(frame.extent.width) * frame.extent.height * 4;
         frame.gpu->readback =
@@ -2045,7 +2099,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     count += bool(frame.output.presentation_pipeline);
     if (!count)
         count = 1;
-    VkDescriptorPoolSize pool_sizes[]{{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 3},
+    VkDescriptorPoolSize pool_sizes[]{{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 4},
                                       {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2}};
     VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool_info.maxSets = count;
@@ -2116,6 +2170,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     auto clips = host_buffer(frame.gpu->clips);
     auto instances = host_buffer(frame.gpu->instances);
     const auto path_edges = frame.gpu->path_edges.capacity ? host_buffer(frame.gpu->path_edges) : rg::ResourceId{};
+    const auto gradient_data = frame.gpu->gradient_data.capacity ? host_buffer(frame.gpu->gradient_data) : rg::ResourceId{};
     for (auto &page : frame.samples)
         page.texture = texture(page.gpu->view, true);
     for (usize index{}; index < frame.segments.len(); ++index) {
@@ -2139,6 +2194,14 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                                        rg::PassStages::Fragment));
             break;
         }
+        if (gradient_data.valid())
+            for (const auto &item : frame.items[index]) {
+                if (!paints_geometry(item.kind))
+                    continue;
+                pass.uses.push(buffer_read(gradient_data, frame.gpu->gradient_data.capacity, rg::PassUsage::Storage,
+                                           rg::PassStages::Fragment));
+                break;
+            }
         auto sample = [&](rg::ResourceId id, rg::GraphIndex version) {
             for (const auto &use : pass.uses)
                 if (use.resource == id && use.version == version && use.usage == rg::PassUsage::Sampled)

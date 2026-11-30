@@ -5,7 +5,7 @@ import vui.compose;
 import rstd;
 
 namespace examples::gallery::detail {
-enum class SvgSample { Fill, Caps, Joins };
+enum class SvgSample { Fill, Caps, Joins, Gradients };
 
 struct CanvasSvgOptions {
     SvgSample sample{SvgSample::Fill};
@@ -59,6 +59,34 @@ constexpr auto joins_svg = R"svg(
 </svg>
 )svg"_str;
 
+constexpr auto gradients_svg = R"svg(
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 508 210">
+  <defs>
+    <linearGradient id="spectrum" x2="64%" y2="100%">
+      <stop offset="0" stop-color="currentColor"/>
+      <stop offset=".54" stop-color="#9565E8"/>
+      <stop offset="1" stop-color="#EA8F77"/>
+    </linearGradient>
+    <linearGradient id="ribbon" href="#spectrum" gradientTransform="rotate(-14 .5 .5)"/>
+    <linearGradient id="trace" gradientUnits="userSpaceOnUse" x1="36" x2="106" spreadMethod="reflect">
+      <stop offset="0" stop-color="#FFE5CD"/>
+      <stop offset="1" stop-color="#502B94" stop-opacity=".45"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="54%" cy="57%" r="64%" fx="33%" fy="29%" fr="7%">
+      <stop offset="0" stop-color="#D4FFF2"/>
+      <stop offset=".32" stop-color="#7DE5CF"/>
+      <stop offset=".68" stop-color="#3972BF"/>
+      <stop offset="1" stop-color="#1A2444"/>
+    </radialGradient>
+  </defs>
+  <rect x="8" y="12" width="238" height="186" rx="24" fill="url(#ribbon)"/>
+  <path d="M36 135C74 135 81 67 124 67S174 135 218 135" fill="none" stroke="url(#trace)"
+        stroke-width="9" stroke-linecap="round"/>
+  <rect x="262" y="12" width="238" height="186" rx="24" fill="#151C32"/>
+  <ellipse cx="381" cy="105" rx="92" ry="80" fill="url(#aura)"/>
+</svg>
+)svg"_str;
+
 auto load_svg(ref<str> xml) -> Option<svg::Picture> {
     auto doc = vecsvg::read(xml.as_bytes());
     if (doc.is_err()) {
@@ -84,6 +112,10 @@ auto svg_picture(SvgSample sample) -> const Option<svg::Picture> & {
     }
     case SvgSample::Joins: {
         static const auto picture = load_svg(joins_svg);
+        return picture;
+    }
+    case SvgSample::Gradients: {
+        static const auto picture = load_svg(gradients_svg);
         return picture;
     }
     }

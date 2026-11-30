@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 #include "clip.glsl"
+#include "gradient.glsl"
 layout(location=0) in vec2 local;
 layout(location=0) out vec4 result;
 
@@ -42,5 +43,6 @@ void main() {
             alpha = max(0, alpha - shape_coverage(local, inner, pc.params.x, pc.uv));
         }
     }
-    result = pc.color * (alpha * clip_coverage());
+    vec4 color = pc.params.y == -1 ? gradient_color() : pc.color;
+    result = color * (alpha * clip_coverage());
 }

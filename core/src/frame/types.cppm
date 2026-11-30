@@ -1,6 +1,7 @@
 module;
 #include <rstd/enum.hpp>
 export module vui:frame.types;
+import :paint.gradient;
 import :paint.path;
 import :scene.composition;
 using namespace rstd::prelude;
@@ -50,7 +51,7 @@ using FrameClipPolicy = FrameClipCulling (*)(const SurfaceInfo &);
 class FrameDraw {
     RSTD_ENUM(FrameDraw,
               (Shape, (vui::Shape shape; Color color; Scalar border_width; Transform transform;
-                       Index clip; RenderId node;)),
+                       Index clip; RenderId node; Option<GradientPaint> gradient{};)),
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;
                              Transform transform; Index clip; RenderId node;)),
               (BackdropBlur, (vui::Shape mask; Scalar sigma; Transform transform; Index clip; RenderId node;)),
@@ -65,7 +66,7 @@ class FrameDraw {
                           ImageBlend blend{ImageBlend::SourceOver};)),
               (Composite, (Index source_pass; Scalar opacity; Index clip; RenderId node;)),
               (Path, (vui::Path path; Color color; PathFillRule rule; Transform transform;
-                      Index clip; RenderId node; Option<PathStroke> stroke{};)))
+                      Index clip; RenderId node; Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)))
 };
 struct FramePass {
     Vec<FrameDraw> draws;
@@ -233,6 +234,12 @@ class FramePlanner {
             scope = culling_.surface;
         State state{world, base_clip};
         Vec<State> stack;
+        auto tint_gradient = [tint = node->properties.content_tint](const Option<GradientPaint> &paint)
+            -> Option<GradientPaint> {
+            if (!paint)
+                return None();
+            return Some(GradientPaint(paint->gradient, paint->transform, paint->modulation.modulate(tint)));
+        };
         output_.contents.push(DisplayList(node->content));
         for (const auto &op : node->content.operations()) {
             if (op.is_Save())
@@ -251,14 +258,15 @@ class FramePlanner {
                     value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.color;
                 output_.passes[usize(target)].draws.push(
                     FrameDraw::Shape(value.shape, color.modulate(node->properties.content_tint), value.border_width,
-                                     state.transform, state.clip, id));
+                                     state.transform, state.clip, id, tint_gradient(value.gradient)));
             } else if (op.is_Path()) {
                 const auto &value = op.as_Path();
                 auto color =
                     value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.color;
                 output_.passes[usize(target)].draws.push(
                     FrameDraw::Path(Path(value.path), color.modulate(node->properties.content_tint), value.rule,
-                                    state.transform, state.clip, id, Option<PathStroke>(value.stroke)));
+                                    state.transform, state.clip, id, Option<PathStroke>(value.stroke),
+                                    tint_gradient(value.gradient)));
             } else if (op.is_ShapeShadow()) {
                 const auto &value = op.as_ShapeShadow();
                 output_.passes[usize(target)].draws.push(FrameDraw::ShapeShadow(

@@ -14,13 +14,20 @@ class Picture {
         Color color;
         float opacity;
         vecsvg::PaintKind kind;
+        usize gradient;
 
-        auto resolve(Color current) const -> Color;
+        auto base_color(Color current) const -> Color;
+    };
+
+    struct Stop {
+        GradientStop value;
+        bool current_color;
     };
 
     struct Shape {
         Path path;
         Transform transform;
+        vecsvg::Rect bounds;
         Paint fill;
         PathFillRule rule;
         Paint stroke;
@@ -28,8 +35,12 @@ class Picture {
     };
 
     struct Data {
-        vecsvg::Viewport viewport;
+        vecsvg::Document document;
         Vec<Shape> shapes;
+        Vec<Vec<Stop>> stops;
+
+        auto brush(const Paint &, vecsvg::Rect, vecsvg::Size, Color current) const
+            -> Result<Option<GradientPaint>, UiError>;
     };
 
     rstd::sync::Arc<Data> data_;

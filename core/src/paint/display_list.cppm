@@ -1,6 +1,7 @@
 module;
 #include <rstd/enum.hpp>
 export module vui:paint.display_list;
+import :paint.gradient;
 import :paint.path;
 import :text.types;
 import :text.images;
@@ -23,7 +24,8 @@ struct ShapeShadow {
 class DrawOp {
     RSTD_ENUM(DrawOp, (Save), (Restore), (Transform, (vui::Transform value;)),
               (Clip, (vui::Shape value;)),
-              (Shape, (vui::Shape shape; Color color; Scalar border_width; DrawColorSource color_source;)),
+              (Shape, (vui::Shape shape; Color color; Scalar border_width; DrawColorSource color_source;
+                       Option<GradientPaint> gradient{};)),
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;)),
               (BackdropBlur, (vui::Shape mask; Scalar sigma;)),
               (Text, (TextLayout layout; Point origin; Color color; TextEffects effects{}; TextColors colors{};)),
@@ -36,7 +38,7 @@ class DrawOp {
                           ImageBlend blend{ImageBlend::SourceOver};)),
               (Children, (Transform parent_coordinates{};)),
               (Path, (vui::Path path; Color color; PathFillRule rule; DrawColorSource color_source;
-                      Option<PathStroke> stroke{};)))
+                      Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)))
 };
 
 enum class RecordingError { Unbalanced, InvalidValue, ChildrenScope, DuplicateChildren, Closed, Limit };
@@ -126,17 +128,35 @@ class Canvas {
             reject(RecordingError::Closed);
         return error_.is_none();
     }
-    void draw_shape(Shape shape, Color color, Scalar width, DrawColorSource color_source, bool border) {
+    void draw_shape(Shape shape, Color color, Scalar width, DrawColorSource color_source, bool border,
+                    Option<GradientPaint> gradient = None()) {
         if (!active())
             return;
-        if (!shape.valid() || !color.valid() || !valid(color_source) || !finite(width) || width < 0) {
+        if (!shape.valid() || !color.valid() || !valid(color_source) || !finite(width) || width < 0 ||
+            (gradient && !gradient->valid())) {
             reject(RecordingError::InvalidValue);
             return;
         }
         if (shape.empty() || (border && width == 0))
             return;
         include(shape.bounds);
-        operations_.push(DrawOp::Shape(shape.normalized(), color, width, color_source));
+        operations_.push(DrawOp::Shape(shape.normalized(), color, width, color_source, rstd::move(gradient)));
+    }
+    void draw_path(Path path, Color color, PathFillRule rule, DrawColorSource color_source, Option<PathStroke> stroke,
+                   Option<GradientPaint> gradient = None()) {
+        if (!active())
+            return;
+        const auto bounds = stroke ? stroke->bounds(path.bounds()) : path.bounds();
+        if (!color.valid() || !valid(color_source) ||
+            (rule != PathFillRule::NonZero && rule != PathFillRule::EvenOdd) || (stroke && !stroke->valid()) ||
+            !bounds.valid() || (gradient && !gradient->valid())) {
+            reject(RecordingError::InvalidValue);
+            return;
+        }
+        if (stroke ? stroke->width == 0 || path.commands().is_empty() : bounds.width == 0 || bounds.height == 0)
+            return;
+        include(bounds);
+        operations_.push(DrawOp::Path(rstd::move(path), color, rule, color_source, stroke, rstd::move(gradient)));
     }
 
   public:
@@ -190,34 +210,23 @@ class Canvas {
     void fill(Shape shape, Color color, DrawColorSource color_source = DrawColorSource::Fixed) {
         draw_shape(shape, color, 0, color_source, false);
     }
+    void fill(Shape shape, GradientPaint gradient) {
+        draw_shape(shape, {1, 1, 1, 1}, 0, DrawColorSource::Fixed, false, Some(rstd::move(gradient)));
+    }
     void fill_path(Path path, Color color, PathFillRule rule = PathFillRule::NonZero,
                    DrawColorSource color_source = DrawColorSource::Fixed) {
-        if (!active())
-            return;
-        if (!color.valid() || !valid(color_source) ||
-            (rule != PathFillRule::NonZero && rule != PathFillRule::EvenOdd)) {
-            reject(RecordingError::InvalidValue);
-            return;
-        }
-        const auto bounds = path.bounds();
-        if (bounds.width == 0 || bounds.height == 0)
-            return;
-        include(bounds);
-        operations_.push(DrawOp::Path(rstd::move(path), color, rule, color_source, None()));
+        draw_path(rstd::move(path), color, rule, color_source, None());
+    }
+    void fill_path(Path path, GradientPaint gradient, PathFillRule rule = PathFillRule::NonZero) {
+        draw_path(rstd::move(path), {1, 1, 1, 1}, rule, DrawColorSource::Fixed, None(), Some(rstd::move(gradient)));
     }
     void stroke_path(Path path, Color color, PathStroke stroke = {},
                      DrawColorSource color_source = DrawColorSource::Fixed) {
-        if (!active())
-            return;
-        const auto bounds = stroke.bounds(path.bounds());
-        if (!color.valid() || !valid(color_source) || !stroke.valid() || !bounds.valid()) {
-            reject(RecordingError::InvalidValue);
-            return;
-        }
-        if (stroke.width == 0 || path.commands().is_empty())
-            return;
-        include(bounds);
-        operations_.push(DrawOp::Path(rstd::move(path), color, PathFillRule::NonZero, color_source, Some(stroke)));
+        draw_path(rstd::move(path), color, PathFillRule::NonZero, color_source, Some(stroke));
+    }
+    void stroke_path(Path path, GradientPaint gradient, PathStroke stroke = {}) {
+        draw_path(rstd::move(path), {1, 1, 1, 1}, PathFillRule::NonZero, DrawColorSource::Fixed, Some(stroke),
+                  Some(rstd::move(gradient)));
     }
     void border(Shape shape, Scalar width, Color color, DrawColorSource color_source = DrawColorSource::Fixed) {
         draw_shape(shape, color, width, color_source, true);

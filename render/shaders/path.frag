@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 #include "clip.glsl"
+#include "gradient.glsl"
 
 layout(std430,set=0,binding=4) readonly buffer PathEdges { vec4 edges[]; };
 layout(location=0) out vec4 result;
@@ -34,5 +35,5 @@ float path_coverage() {
 
 void main() {
     const float clip = clip_coverage();
-    result = clip > 0 ? pc.color * (clip * path_coverage()) : vec4(0);
+    result = clip > 0 ? gradient_color() * (clip * path_coverage()) : vec4(0);
 }

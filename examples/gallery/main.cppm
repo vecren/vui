@@ -26,6 +26,10 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
             canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Svg, .svg_sample = Gallery::SvgSample::Caps});
         else if (name == "svg-joins"_str)
             canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Svg, .svg_sample = Gallery::SvgSample::Joins});
+        else if (name == "svg-gradients"_str)
+            canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Svg, .svg_sample = Gallery::SvgSample::Gradients});
+        else if (name == "gradient"_str)
+            canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Gradient});
         else {
             auto count = rstd::from_str<u32>(name);
             if (count.is_ok() && Gallery::supports_canvas_load(count->to_primitive()))
@@ -36,7 +40,7 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
             return examples::frame_limit(argc - 2, frames, limit);
         }
     }
-    rstd::io::eprintln("usage: vui-gallery --canvas <256|1024|4096|fourier|cube|svg|svg-caps|svg-joins> [frame-count] [--clip-elision]");
+    rstd::io::eprintln("usage: vui-gallery --canvas <256|1024|4096|fourier|cube|gradient|svg|svg-caps|svg-joins|svg-gradients> [frame-count] [--clip-elision]");
     return false;
 }
 
@@ -71,6 +75,7 @@ struct CanvasProfile {
             switch (launch.scene) {
             case Gallery::CanvasScene::Fourier: return String::make("scene=fourier"_str);
             case Gallery::CanvasScene::Cube: return String::make("scene=cube"_str);
+            case Gallery::CanvasScene::Gradient: return String::make("scene=gradient"_str);
             case Gallery::CanvasScene::Svg: return String::make("scene=svg"_str);
             case Gallery::CanvasScene::Particles: return rstd::format("particles={}", launch.particles);
             default: return String{};
