@@ -54,10 +54,16 @@ struct LazyStateObservation {
     Option<state::Cell<Index>> first_index;
 };
 
+struct LazyAnchor {
+    Index index;
+    Option<Key> key;
+    Scalar offset;
+};
+
 struct LazyStateData {
     LazyLayoutInfo info;
     rstd::rc::Rc<LazyStateObservation> observation;
-    Option<Key> anchor_key;
+    Option<LazyAnchor> anchor;
     const void *owner{};
     Option<Index> requested;
     Scalar request_offset{};

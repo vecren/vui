@@ -155,12 +155,6 @@ struct GridMeasureCursor {
     Vec<Index> lanes;
 };
 
-struct LazyAnchor {
-    Index index;
-    Option<Key> key;
-    Scalar offset;
-};
-
 struct LazySlot {
     enum class Kind { Active, Probe, Pinned, Moving, Prefetched, Spare };
     Key key;
@@ -761,9 +755,8 @@ class LazyRuntime {
             const auto cell = placement.cell;
             visible.get()->push({index, cell.line, cell.lane, cell.span, rstd::move(metadata.key), bounds});
         }
-        state_.get()->anchor_key = anchor_ && anchor_->index == first.index
-                                       ? copy_key(anchor_->key)
-                                       : content_.count() ? content_.describe(first.index).key : None<Key>();
+        state_.get()->anchor = anchor_ ? Some(LazyAnchor{anchor_->index, copy_key(anchor_->key), anchor_->offset})
+                                       : None<LazyAnchor>();
         auto layout = state_.get()->publish_layout(
             {first.index, first.offset, content_.count(),
              Index(rendered_.len().to_primitive()), viewport, start_padding(), end_padding(), options_.reverse_layout,
@@ -1458,9 +1451,8 @@ class LazyRuntime {
             state_.get()->owner = this;
             anchor_ = None();
             last_logical_offset_ = None();
-            if (state_->info.item_count)
-                anchor_ = Some(LazyAnchor{state_->info.first_visible_index, copy_key(state_->anchor_key),
-                                          state_->info.first_visible_offset});
+            if (state_->anchor)
+                anchor_ = Some(LazyAnchor{state_->anchor->index, copy_key(state_->anchor->key), state_->anchor->offset});
             rebase_ = true;
             state_.get()->wake = Some(Box<rstd::dyn<rstd::FnMut<void()>>>::make([weak = owner.downgrade()] {
                 if (auto live = weak.upgrade(); live)
