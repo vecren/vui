@@ -1,6 +1,7 @@
 export module vui:node.types;
 import :scene.composition;
 import :layout.types;
+import :input.protocol;
 using namespace rstd::prelude;
 export namespace vui {
 enum class LayoutKind { Leaf, Row, Column, Stack, Viewport, Text, Image, Custom, Scene, Item };
@@ -66,11 +67,12 @@ struct NodeStyle {
     Color content_tint{1, 1, 1, 1};
     Color paint_color{1, 1, 1, 1};
     Scalar z_index{};
+    TextInputAction text_input_action{};
     friend auto operator==(const NodeStyle &, const NodeStyle &) -> bool = default;
     auto valid() const -> bool {
         return layout.valid() && background.valid() && content_tint.valid() && paint_color.valid() && finite(radius) &&
                radius >= 0 && finite(z_index) && RenderProperties{transform, {}, clip, opacity, visible}.valid() &&
-               (text_input_area.is_none() || text_input_area->valid());
+               (text_input_area.is_none() || text_input_area->valid()) && valid_text_input_action(text_input_action);
     }
 };
 } // namespace vui

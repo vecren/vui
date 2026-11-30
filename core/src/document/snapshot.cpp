@@ -68,6 +68,7 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
                     node.arranged_slot,
                     node.style.hit_self,
                     node.layout_has_text_input_area ? node.layout_text_input_area : node.style.text_input_area};
+    visual.text_input_action = node.style.text_input_action;
     if (include_geometry) {
         auto geometry = content_geometry(id);
         if (geometry.is_err())

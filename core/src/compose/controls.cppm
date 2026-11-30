@@ -1,5 +1,6 @@
 export module vui.compose:controls;
 export import vui.controls;
+import :callables;
 import :runtime;
 import :element;
 import :focus;
@@ -87,11 +88,15 @@ auto pressable(Element content, F clicked, ButtonOptions options = {.focus_on_pr
     options.appearance = ButtonAppearance::Custom;
     return button(rstd::move(content), rstd::move(clicked), {}, options, source);
 }
+using TextFieldSubmitAction = Action<void(const TextEditState &)>;
 struct BasicTextFieldOptions {
     TextFieldStyle appearance;
     String placeholder, semantic_label;
     bool read_only{};
     Index min_lines{1}, max_lines{};
+    bool select_all_on_focus{}, blur_on_submit{}, propagate_escape{};
+    TextInputAction input_action{};
+    Option<TextFieldSubmitAction> submitted;
 };
 auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options = {},
                       rstd::source_location source = rstd::source_location::current()) -> Element;

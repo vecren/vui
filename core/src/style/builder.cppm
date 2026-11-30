@@ -350,6 +350,14 @@ class NodeStyleBuilder {
         text_input_area(rstd::move(value));
         return rstd::move(*this);
     }
+    auto text_input_action(TextInputAction value) & -> NodeStyleBuilder & {
+        value_.text_input_action = value;
+        return *this;
+    }
+    auto text_input_action(TextInputAction value) && -> NodeStyleBuilder {
+        text_input_action(value);
+        return rstd::move(*this);
+    }
     auto content_tint(Color value) & -> NodeStyleBuilder & {
         value_.content_tint = rstd::move(value);
         return *this;

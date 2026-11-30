@@ -24,7 +24,11 @@ struct TextFieldOptions {
     bool select_all_on_focus{}, restore_text_on_escape{}, blur_on_submit{}, blur_on_cancel{};
     bool read_only{};
     Index min_lines{1}, max_lines{};
-    auto valid() const -> bool { return min_lines > 0 && (!max_lines || max_lines >= min_lines); }
+    bool propagate_escape{};
+    TextInputAction input_action{};
+    auto valid() const -> bool {
+        return min_lines > 0 && (!max_lines || max_lines >= min_lines) && valid_text_input_action(input_action);
+    }
 };
 struct TextFieldMetrics {
     Rect caret;

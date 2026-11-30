@@ -36,6 +36,7 @@ struct UiVisual {
     Option<Rect> text_input_area;
     ModifierGeometry content_geometry;
     Vec<UiId> stacked_children;
+    TextInputAction text_input_action{};
     auto stacking_order() const -> slice<UiId> {
         return stacked_children.is_empty() ? children.as_slice() : stacked_children.as_slice();
     }

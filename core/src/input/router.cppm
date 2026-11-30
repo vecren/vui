@@ -315,6 +315,7 @@ class EventRouter {
     void capture_native(Pointer &pointer, bool enabled);
     void release(Pointer &pointer, bool shared = true);
     void cancel(Pointer &pointer, CancelReason reason = CancelReason::Explicit);
+    void dispatch_text_cancelled(UiId client, CancelReason reason);
     void change_focus(Option<UiId> target, CancelReason text_reason = CancelReason::FocusLost);
     auto apply_focus_request(Option<UiId> target, FocusDirection direction, bool force = false, Option<UiId> scope = {})
         -> Result<empty, InputError>;

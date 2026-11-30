@@ -561,6 +561,15 @@ void EventRouter::notify_text_input(bool force) {
     }
 }
 
+void EventRouter::dispatch_text_cancelled(UiId client, CancelReason reason) {
+    auto controls = rstd::exchange(controls_, false);
+    InputEvent event;
+    event.type = EventType::TextInputCancelled;
+    event.cancel_reason = reason;
+    route(*update_, client, event, true);
+    controls_ = controls;
+}
+
 void EventRouter::cancel_text_input(CancelReason reason) {
     if (text_client_.is_none())
         return;
@@ -568,12 +577,7 @@ void EventRouter::cancel_text_input(CancelReason reason) {
     text_client_ = None();
     text_request_ = None();
     notify_text_input(true);
-    auto controls = rstd::exchange(controls_, false);
-    InputEvent event;
-    event.type = EventType::TextInputCancelled;
-    event.cancel_reason = reason;
-    route(*update_, client, event, true);
-    controls_ = controls;
+    dispatch_text_cancelled(client, reason);
 }
 
 void EventRouter::refresh_text_input(bool force) {
@@ -605,12 +609,16 @@ void EventRouter::refresh_text_input(bool force) {
         cancel_text_input(CancelReason::Explicit);
     if (client.is_none())
         return;
-    TextInputRequest request{text_request_.is_some() ? text_request_->session : new_session(), *area};
+    const auto action = node->text_input_action;
+    const bool restart = text_request_ && text_request_->action != action;
+    TextInputRequest request{text_request_ && !restart ? text_request_->session : new_session(), *area, action};
     if (!force && text_request_ == Some(request) && native_text_state_.is_none())
         return;
     text_client_ = client;
     text_request_ = Some(request);
     notify_text_input(force);
+    if (restart)
+        dispatch_text_cancelled(*client, CancelReason::Explicit);
 }
 
 void EventRouter::apply_transfer(const OwnershipChange &change) {
@@ -691,12 +699,7 @@ void EventRouter::drain() {
             if (command.target == text_client_) {
                 text_request_->session = new_session();
                 notify_text_input(true);
-                auto controls = rstd::exchange(controls_, false);
-                InputEvent event;
-                event.type = EventType::TextInputCancelled;
-                event.cancel_reason = CancelReason::Explicit;
-                route(*update_, *text_client_, event, true);
-                controls_ = controls;
+                dispatch_text_cancelled(*text_client_, CancelReason::Explicit);
             }
         } else if (auto *state = pointer(command.pointer, command.device)) {
             if (command.type == CommandType::Release) {

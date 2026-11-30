@@ -154,6 +154,9 @@ auto TextFieldState::bind(UiSession &session, UiId id) -> Result<empty, TextFiel
     displayed_ = initial.unwrap();
     session_ = &session;
     id_ = id;
+    auto input_action = session.document().set_text_input_action(id, options_.input_action);
+    if (input_action.is_err())
+        return Err(TextFieldError{.ui = Some(input_action.unwrap_err())});
     auto described = describe(displayed_.text.text());
     if (described.is_err())
         return Err(TextFieldError{.ui = Some(described.unwrap_err())});
@@ -245,6 +248,8 @@ auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeho
     }
     const bool restart_blink =
         caret_blink_rate_ != appearance.caret_blink_rate || options_.read_only != options.read_only;
+    if (auto changed = checked(ui.set_text_input_action(id_, options.input_action)); changed.is_err())
+        return changed;
     if (!options_.read_only && options.read_only) {
         paste_request_ = None();
         paste_version_ = None();
@@ -661,6 +666,8 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
             finish_focus(options_.blur_on_submit);
         }
     } else if (input.key == Key::Escape) {
+        if (!value.composing && options_.propagate_escape)
+            return;
         if (value.composing)
             changed = accept(edit_.cancel_composition());
         else if (!input.repeat) {

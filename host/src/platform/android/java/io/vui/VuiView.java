@@ -46,6 +46,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private long frameSequence;
     private boolean framePending, surfaceAvailable;
     private long textSession, textRevision;
+    private boolean textSearchAction;
     private EditorConnection editor;
     private boolean applyingText, imeVisible;
 
@@ -353,7 +354,8 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     public InputConnection onCreateInputConnection(EditorInfo attrs) {
         if (textSession == 0) return null;
         attrs.inputType = InputType.TYPE_CLASS_TEXT;
-        attrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_ACTION_DONE;
+        attrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN |
+            (textSearchAction ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE);
         if (editor == null) editor = new EditorConnection();
         attrs.initialSelStart = Selection.getSelectionStart(editor.editable);
         attrs.initialSelEnd = Selection.getSelectionEnd(editor.editable);
@@ -363,11 +365,13 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         return editor;
     }
 
-    public void updateText(long session, long revision, String text, int anchor, int cursor) {
+    public void updateText(long session, long revision, String text, int anchor, int cursor, boolean searchAction) {
         InputMethodManager imm = (InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         boolean changed = textSession != session;
+        boolean actionChanged = textSearchAction != searchAction;
         textSession = session;
         textRevision = revision;
+        textSearchAction = searchAction;
         if (session == 0) {
             editor = null;
             imm.hideSoftInputFromWindow(getWindowToken(), 0);
@@ -381,7 +385,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         Selection.setSelection(editor.editable, Math.max(0, Math.min(anchor, text.length())),
             Math.max(0, Math.min(cursor, text.length())));
         applyingText = false;
-        if (changed) imm.restartInput(this);
+        if (changed || actionChanged) imm.restartInput(this);
         imm.updateSelection(this, anchor, cursor, BaseInputConnection.getComposingSpanStart(editor.editable),
             BaseInputConnection.getComposingSpanEnd(editor.editable));
         if (changed) imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);

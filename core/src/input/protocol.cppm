@@ -284,10 +284,15 @@ struct TextSurrounding {
     }
     auto operator==(const TextSurrounding &) const -> bool = default;
 };
+enum class TextInputAction { Default, Search };
+constexpr auto valid_text_input_action(TextInputAction action) -> bool {
+    return action == TextInputAction::Default || action == TextInputAction::Search;
+}
 struct TextInputRequest {
     Serial session{};
     Rect area;
-    auto valid() const -> bool { return session != 0 && area.valid(); }
+    TextInputAction action{};
+    auto valid() const -> bool { return session != 0 && area.valid() && valid_text_input_action(action); }
     auto operator==(const TextInputRequest &) const -> bool = default;
 };
 struct TextInputState {

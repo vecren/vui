@@ -153,6 +153,12 @@ auto UiDocument::set_text_input_area(UiId id, Option<Rect> area) -> Result<empty
     return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::TextInputArea}));
 }
 
+auto UiDocument::set_text_input_action(UiId id, TextInputAction action) -> Result<empty, UiError> {
+    NodeStyle style;
+    style.text_input_action = action;
+    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::TextInputAction}));
+}
+
 auto UiDocument::set_interaction(UiId id, bool hit_test_visible, bool enabled, bool focusable)
     -> Result<empty, UiError> {
     NodeStyle style;

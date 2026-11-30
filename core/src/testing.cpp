@@ -25,7 +25,7 @@ auto ordinal(const UiUpdate &view, Option<UiId> id) -> Option<usize> {
 auto same_node(const UiUpdate &live, const UiVisual &a, const UiUpdate &replay, const UiVisual &b) -> bool {
     if (a.properties != b.properties || a.layout_rect != b.layout_rect || a.layout_bounds != b.layout_bounds ||
         a.layout_slot != b.layout_slot || a.viewport != b.viewport || a.text_input_area != b.text_input_area ||
-        a.content_geometry.size != b.content_geometry.size ||
+        a.text_input_action != b.text_input_action || a.content_geometry.size != b.content_geometry.size ||
         a.content_geometry.local_to_node != b.content_geometry.local_to_node ||
         a.hit_test_visible != b.hit_test_visible || a.hit_self != b.hit_self || a.enabled != b.enabled ||
         a.focusable != b.focusable || ordinal(live, a.parent) != ordinal(replay, b.parent))

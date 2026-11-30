@@ -6,6 +6,10 @@ using namespace rstd::literals;
 
 namespace vui::compose {
 namespace {
+struct TextFieldSubmitSlot {
+    Option<TextFieldSubmitAction> action;
+};
+
 struct BasicTextFieldConfig {
     TextEdit model;
     BasicTextFieldOptions options;
@@ -20,7 +24,13 @@ struct BasicTextFieldConfig {
         return value;
     }
     auto behavior() const -> TextFieldOptions {
-        return {.read_only = options.read_only, .min_lines = options.min_lines, .max_lines = options.max_lines};
+        return {.select_all_on_focus = options.select_all_on_focus,
+                .blur_on_submit = options.blur_on_submit,
+                .read_only = options.read_only,
+                .min_lines = options.min_lines,
+                .max_lines = options.max_lines,
+                .propagate_escape = options.propagate_escape,
+                .input_action = options.input_action};
     }
 };
 
@@ -33,6 +43,12 @@ struct BasicTextFieldElement {
         if (!appearance.valid() || !behavior.valid() ||
             (config->model.options().single_line && appearance.format.wrap != TextWrap::None))
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+        auto runtime = context.runtime<TextFieldSubmitSlot>([]() -> ComposeResult<rstd::rc::Rc<TextFieldSubmitSlot>> {
+            return Ok(rstd::rc::make_rc<TextFieldSubmitSlot>());
+        });
+        if (runtime.is_err())
+            return Err(runtime.unwrap_err());
+        auto slot = runtime.unwrap();
         context.owns_children();
         style.focusable = true;
         style.hit_self = true;
@@ -63,8 +79,9 @@ struct BasicTextFieldElement {
                 });
         }
         context.behavior<TextFieldState>(node);
-        context.on_commit([target = context.target(), first = context.first_activation(),
-                           config = config.clone()](CommittedContext &committed) -> ComposeResult<empty> {
+        auto target = context.target();
+        context.on_commit([target, first = context.first_activation(), slot,
+                           config = config.clone()](CommittedContext &committed) mutable -> ComposeResult<empty> {
             auto id = committed.resolve(target);
             if (id.is_err())
                 return Err(id.unwrap_err());
@@ -93,7 +110,22 @@ struct BasicTextFieldElement {
                                             config->behavior(), config->options.semantic_label.as_str());
             if (updated.is_err())
                 return Err(effect_error(updated.unwrap_err()));
+            slot.get()->action = config->options.submitted.clone();
             return Ok(empty{});
+        });
+        context.on_mount([target, weak = slot.downgrade()](CommittedContext &committed) -> ComposeResult<EffectLease> {
+            auto id = committed.resolve(target);
+            if (id.is_err())
+                return Err(id.unwrap_err());
+            auto binding = TextField::on_submitted(committed.session().document(), *id,
+                                                   [weak](EventContext &, const TextEditState &value) {
+                                                       if (auto slot = weak.upgrade())
+                                                           if (auto action = slot->get()->action.clone())
+                                                               (*action)(value);
+                                                   });
+            if (binding.is_err())
+                return Err(ComposeError(ComposeStage::Effect, binding.unwrap_err().ui));
+            return Ok(EffectLease([lease = binding.unwrap()]() mutable { lease.disconnect(); }));
         });
         return Ok(node);
     }

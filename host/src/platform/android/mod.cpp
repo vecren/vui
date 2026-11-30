@@ -37,7 +37,7 @@ struct ViewState {
         view = env->NewGlobalRef(value);
         auto type = env->GetObjectClass(value);
         schedule = env->GetMethodID(type, "schedulePump", "()V");
-        update_text = env->GetMethodID(type, "updateText", "(JJLjava/lang/String;II)V");
+        update_text = env->GetMethodID(type, "updateText", "(JJLjava/lang/String;IIZ)V");
         revision = env->GetMethodID(type, "updateTextRevision", "(J)V");
         read = env->GetMethodID(type, "readClipboard", "()Ljava/lang/String;");
         write = env->GetMethodID(type, "writeClipboard", "(Ljava/lang/String;)V");
@@ -667,9 +667,9 @@ auto AndroidHost::text_input(Option<TextInputState> state) -> NativeTextInputRes
         return NativeTextInputResult::Failed;
     if (state.is_some() && !state->valid())
         return NativeTextInputResult::Failed;
-    bool unchanged = state.is_some() && data_->text.is_some() &&
-                     state->request.session == data_->text->request.session &&
-                     state->change_cause == TextChangeCause::InputMethod;
+    bool unchanged =
+        state.is_some() && data_->text.is_some() && state->request.session == data_->text->request.session &&
+        state->request.action == data_->text->request.action && state->change_cause == TextChangeCause::InputMethod;
     data_->text = rstd::move(state);
     if (unchanged) {
         current.env->CallVoidMethod(data_->view->view, data_->view->revision,
@@ -682,8 +682,9 @@ auto AndroidHost::text_input(Option<TextInputState> state) -> NativeTextInputRes
         auto revision = data_->text.is_some() ? data_->text->surrounding.text.identity() : 0;
         auto anchor = data_->text.is_some() ? utf16_offset(text, data_->text->surrounding.anchor) : 0;
         auto cursor = data_->text.is_some() ? utf16_offset(text, data_->text->surrounding.cursor) : 0;
+        const bool searching = data_->text && data_->text->request.action == TextInputAction::Search;
         current.env->CallVoidMethod(data_->view->view, data_->view->update_text, jlong(session), jlong(revision),
-                                    encoded, anchor, cursor);
+                                    encoded, anchor, cursor, jboolean(searching));
         current.env->DeleteLocalRef(encoded);
     }
     if (!current.env->ExceptionCheck())

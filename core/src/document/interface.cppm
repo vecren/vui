@@ -879,6 +879,7 @@ class UiDocument {
     auto set_visible(UiId id, bool value) -> Result<empty, UiError>;
     auto set_hit_self(UiId id, bool value) -> Result<empty, UiError>;
     auto set_text_input_area(UiId id, Option<Rect> area) -> Result<empty, UiError>;
+    auto set_text_input_action(UiId id, TextInputAction action) -> Result<empty, UiError>;
     auto set_interaction(UiId id, bool hit_test_visible, bool enabled, bool focusable) -> Result<empty, UiError>;
     auto set_viewport_axes(UiId id, ScrollAxes axes) -> Result<empty, UiError>;
     auto set_viewport_layout(UiId id, ScrollAxes axes, Option<ViewportLayoutOptions> options = {})
