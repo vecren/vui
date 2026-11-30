@@ -758,12 +758,13 @@ class LazyRuntime {
         }
         state_.get()->anchor =
             anchor_ ? Some(LazyAnchor{anchor_->index, copy_key(anchor_->key), anchor_->offset}) : None<LazyAnchor>();
-        auto layout = state_.get()->publish_layout({first.index, first.offset, content_.count(),
-                                                    Index(rendered_.len().to_primitive()), viewport, start_padding(),
-                                                    end_padding(), options_.reverse_layout, visible.to_const(),
-                                                    options_.reverse_layout ? physical > 0 : physical < maximum,
-                                                    options_.reverse_layout ? physical < maximum : physical > 0,
-                                                    prefetched_count_, retained_count_, line_count()});
+        const auto lines = line_count();
+        auto layout = state_.get()->publish_layout(
+            {first.index, first.offset, content_.count(), Index(rendered_.len().to_primitive()), viewport,
+             start_padding(), end_padding(), options_.reverse_layout, visible.to_const(),
+             options_.reverse_layout ? physical > 0 : physical < maximum,
+             options_.reverse_layout ? physical < maximum : physical > 0, prefetched_count_, retained_count_, lines,
+             grid_ ? lines_.line_count_upper_bound() : lines});
         if (layout.is_err())
             return layout;
         return item_animator_.update(*document_, content_, rstd::move(animated), *visible, animation_viewport,
@@ -1001,12 +1002,16 @@ class LazyRuntime {
         return Ok(empty{});
     }
 
-    auto measured_anchor_offset(Index index, Scalar offset) const -> Option<Scalar> {
-        for (usize child{}; child < placements_.len(); ++child) {
-            if (rendered_[child] != index || slots_in_use_[child].kind == LazySlot::Kind::Moving)
+    auto measured_anchor_offset(Index line_index, Scalar offset) const -> Option<Scalar> {
+        for (const auto &line : measured_lines_) {
+            if (line.index != line_index)
                 continue;
-            const auto end = start_padding() + placements_[child].extent;
-            return Some(offset < end ? offset : larger(0, end - 1));
+            const auto end = start_padding() + line.extent;
+            if (offset < end)
+                return Some(offset);
+            if (line.complete())
+                return Some(larger(0, end - 1));
+            break;
         }
         return None();
     }
@@ -1056,8 +1061,8 @@ class LazyRuntime {
                 if (old_line_count != line_count())
                     return document_->invalidate_layout(node_);
                 rebased_index = Some(Index(index));
-                rebased_offset = measured_anchor_offset(index, anchor_->offset);
-                // Start at the line until the anchor item has been measured.
+                rebased_offset = measured_anchor_offset(*line, anchor_->offset);
+                // Start at the line when its measured extent cannot yet locate the anchor.
                 adjusted = smaller(larger(0, geometry_.position(*line) + rebased_offset.unwrap_or(0)), maximum);
             } else if (options_.reverse_layout && !anchor_) {
                 adjusted = 0;

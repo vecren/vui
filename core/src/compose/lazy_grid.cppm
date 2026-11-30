@@ -76,6 +76,7 @@ class LazyGridLines {
   public:
     void reset(Index count, Index slots, bool has_custom_spans);
     auto line_count_hint() const -> Index;
+    auto line_count_upper_bound() const -> Index;
 
     template <class F> auto line_at(Index line, F &&span) -> Result<LazyGridLine, UiError> {
         auto callback = [&](Index item, Index remaining) { return Index(span(item, remaining)); };

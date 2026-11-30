@@ -27,6 +27,8 @@ struct LazyLayoutInfo {
     Index prefetched_count{}, retained_slot_count{};
     // Exact for lists and uniform grids; estimated for grids with custom spans.
     Index line_count_hint{};
+    Index line_count_upper_bound{};
+    // Unmeasured spans are conservatively counted as one item per line.
     auto near_end(Index remaining_lines) const -> bool;
 };
 

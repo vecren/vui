@@ -234,7 +234,7 @@ class KeyedStore {
             auto id = update.writable((*slot)->cell);
             if (id.is_err())
                 return Err(id.unwrap_err());
-            writes.push({id.unwrap(), store(rstd::move(record))});
+            writes.push({.id = id.unwrap(), .value = store(rstd::move(record)), .observation = true});
         }
         writes.push({root_id.unwrap(), store(rstd::move(next))});
         update.put_all(rstd::move(writes));

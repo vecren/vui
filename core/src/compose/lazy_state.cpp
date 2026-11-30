@@ -11,7 +11,7 @@ auto same_layout(const LazyLayoutInfo &a, const LazyLayoutInfo &b) -> bool {
         a.after_content_padding != b.after_content_padding || a.reverse_layout != b.reverse_layout ||
         a.can_scroll_forward != b.can_scroll_forward || a.can_scroll_backward != b.can_scroll_backward ||
         a.prefetched_count != b.prefetched_count || a.retained_slot_count != b.retained_slot_count ||
-        a.line_count_hint != b.line_count_hint)
+        a.line_count_hint != b.line_count_hint || a.line_count_upper_bound != b.line_count_upper_bound)
         return false;
     if (a.visible.get() == b.visible.get())
         return true;
@@ -56,14 +56,15 @@ auto LazyLayoutInfo::near_end(Index remaining_lines) const -> bool {
         return false;
     if (!item_count)
         return true;
-    if (visible->is_empty())
-        return false;
-    if (!can_scroll_forward)
+    if (!can_scroll_forward && line_count_hint == line_count_upper_bound)
         return true;
+    if (visible->is_empty() || !line_count_upper_bound)
+        return false;
     Index last_line{};
     for (const auto &item : *visible)
         last_line = rstd::cmp::max(last_line, item.line);
-    return line_count_hint && (last_line >= line_count_hint - 1 || line_count_hint - 1 - last_line <= remaining_lines);
+    const auto last_possible_line = line_count_upper_bound - 1;
+    return last_line >= last_possible_line || last_possible_line - last_line <= remaining_lines;
 }
 
 auto LazyState::layout_info_value() const -> Result<state::Value<LazyLayoutInfo>, state::StateError> {
@@ -105,12 +106,13 @@ auto LazyStateData::publish_layout(LazyLayoutInfo next) -> Result<empty, UiError
             return Err(ui_error(written.unwrap_err()));
     }
     auto previous = rstd::exchange(info, rstd::move(next));
+    const auto was_current = rstd::exchange(layout_current, true);
     auto committed = update.commit();
     if (committed.is_err()) {
         info = rstd::move(previous);
+        layout_current = was_current;
         return Err(ui_error(committed.unwrap_err()));
     }
-    layout_current = true;
     return Ok(empty{});
 }
 

@@ -698,6 +698,7 @@ class GraphUpdate {
     struct Write {
         NodeId id;
         SharedValue value;
+        bool observation{};
     };
     rstd::rc::Rc<GraphData> data_;
     Vec<Write> writes_;
@@ -727,6 +728,7 @@ class GraphUpdate {
         for (auto &write : writes_)
             if (write.id == prepared.id) {
                 write.value = rstd::move(prepared.value);
+                write.observation &= prepared.observation;
                 return;
             }
         writes_.push(rstd::move(prepared));
@@ -775,7 +777,8 @@ class GraphUpdate {
         if (data.get()->busy() || data.get()->write_blocks)
             return Err(StateError::Reentrant);
         for (auto &write : writes_)
-            if (auto error = data.get()->validate(write.id); error.is_some()) {
+            if (auto error = data.get()->validate(write.id);
+                error && !(write.observation && *error == StateError::SourceGone)) {
                 data.get()->transaction = false;
                 data_ = {};
                 return Err(*error);
@@ -784,6 +787,8 @@ class GraphUpdate {
         Vec<Write> changed;
         for (auto &write : writes_) {
             auto node = data.get()->resolve(write.id);
+            if (write.observation && (!node || node->retire))
+                continue;
             if (!node.get()->equal->operator()(node.get()->current, write.value))
                 changed.push(rstd::move(write));
         }

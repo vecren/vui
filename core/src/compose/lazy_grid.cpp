@@ -96,6 +96,12 @@ auto LazyGridLines::line_count_hint() const -> Index {
     return farthest_.line + Index(additional);
 }
 
+auto LazyGridLines::line_count_upper_bound() const -> Index {
+    if (!custom_ || !slots_)
+        return line_count_hint();
+    return farthest_.line + (count_ - farthest_.item);
+}
+
 void LazyGridLines::remember(Cursor cursor) {
     if (cursor.line > farthest_.line)
         farthest_ = cursor;
