@@ -183,6 +183,7 @@ class EventRouter {
     Option<UiId> focus_;
     Serial focus_revision_{};
     InputMode input_mode_{InputMode::Keyboard};
+    AutoClearFocusBehavior auto_clear_focus_{AutoClearFocusBehavior::Default};
     bool focus_captured_{}, focus_dirty_{};
     bool sharing_{};
     Vec<UiId> shared_targets_;
@@ -729,6 +730,8 @@ class EventRouter {
     auto focused() const -> Option<UiId> { return focus_; }
     auto focus_state(UiId target) const -> FocusState;
     auto input_mode() const -> InputMode { return input_mode_; }
+    auto auto_clear_focus_behavior() const -> AutoClearFocusBehavior { return auto_clear_focus_; }
+    void set_auto_clear_focus_behavior(AutoClearFocusBehavior behavior) { auto_clear_focus_ = behavior; }
     auto capture_focus(UiId target) -> Result<empty, InputError> { return change_focus_capture(target, true); }
     auto free_focus(UiId target) -> Result<empty, InputError> { return change_focus_capture(target, false); }
     template <class F> auto on_focus_changed(UiId target, F callback) -> Result<Binding, InputError> {

@@ -1,6 +1,7 @@
 module vui;
 import :input.router;
 import :interaction.navigation;
+import :document.reveal;
 using namespace rstd::prelude;
 
 namespace vui {
@@ -14,6 +15,32 @@ auto valid_scroll_amount(Point amount, Point remaining) -> bool {
 
 auto spatial(FocusDirection direction) -> bool {
     return direction >= FocusDirection::Left && direction <= FocusDirection::Down;
+}
+
+auto cursor_outside_layout_bounds(const InputSnapshot &snapshot, UiId target, Point position) -> bool {
+    const auto *node = snapshot.get(target);
+    if (!node)
+        return false;
+    DocumentRevealRegion region(node->layout_bounds);
+    for (unsigned depth{}; node && depth < 256; ++depth) {
+        const auto &props = node->properties;
+        auto clip_bounds = [&](const Clip &clip, Transform transform) {
+            if (!clip.enabled)
+                return true;
+            const auto inverse = transform.inverse();
+            return inverse && region.map(*inverse).is_ok() && region.clip(clip.bounds()).is_ok() &&
+                   region.map(transform).is_ok();
+        };
+        if (!clip_bounds(props.clip, props.clip_transform) ||
+            !clip_bounds(props.layout_clip, props.layout_clip_transform) || region.map(props.transform).is_err())
+            return false;
+        if (!node->parent) {
+            const auto bounds = region.bounds();
+            return bounds.is_ok() && !bounds->contains(position);
+        }
+        node = snapshot.get(*node->parent);
+    }
+    return false;
 }
 
 struct FocusBounds {
@@ -1890,6 +1917,10 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                     route(*update_, *target, input, true);
             }
             drain();
+            if (starting && state->inside_window && input.pointer_kind == PointerKind::Mouse && focus_ &&
+                auto_clear_focus_ == AutoClearFocusBehavior::CursorBased &&
+                cursor_outside_layout_bounds(*update_, *focus_, input.position))
+                (void)apply_focus_request(None<UiId>(), FocusDirection::Exit, false);
             if (input.type == EventType::PointerUp) {
                 state->buttons &= ~mask;
                 if (state->kind == PointerKind::Touch)
