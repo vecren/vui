@@ -37,7 +37,7 @@ struct ViewState {
         view = env->NewGlobalRef(value);
         auto type = env->GetObjectClass(value);
         schedule = env->GetMethodID(type, "schedulePump", "()V");
-        update_text = env->GetMethodID(type, "updateText", "(JJLjava/lang/String;IIZ)V");
+        update_text = env->GetMethodID(type, "updateText", "(JJLjava/lang/String;IIZZ)V");
         revision = env->GetMethodID(type, "updateTextRevision", "(J)V");
         read = env->GetMethodID(type, "readClipboard", "()Ljava/lang/String;");
         write = env->GetMethodID(type, "writeClipboard", "(Ljava/lang/String;)V");
@@ -229,6 +229,9 @@ struct AndroidHost::Impl {
         dropped += rstd::cmp::min(lost, ~Serial{} - dropped);
     }
     auto time(Serial value) const -> SampleTime { return {clock, value, 1'000'000, TimeOrigin::Native}; }
+    auto secure_input(Serial session) const -> bool {
+        return focused && text && text->request.secure && text->request.session == session;
+    }
     void synchronize_focus() {
         bool effective = active && view_focused && window_focused && window.is_some();
         if (effective == focused)
@@ -566,8 +569,9 @@ void AndroidHost::wheel(int device, Point position, Point pixel_delta, Serial ti
     event.sample_time = data_->time(time);
     data_->push(rstd::move(event));
 }
-auto AndroidHost::key(int code, bool down, bool repeat, int meta, int device, Serial time) -> bool {
-    if (!data_->focused)
+auto AndroidHost::key(int code, bool down, bool repeat, int meta, int device, Serial time, Serial secure_session)
+    -> bool {
+    if (!data_->focused || (secure_session && !data_->secure_input(secure_session)))
         return false;
     Key key{Key::Unknown};
     if (code >= AKEYCODE_A && code <= AKEYCODE_Z)
@@ -626,6 +630,7 @@ auto AndroidHost::key(int code, bool down, bool repeat, int meta, int device, Se
     event.modifiers = modifiers(meta);
     event.device = Serial(rstd::uint32_t(device)) + 1;
     event.sample_time = data_->time(time);
+    event.text_session = secure_session;
     data_->push(rstd::move(event));
     return true;
 }
@@ -633,7 +638,8 @@ auto AndroidHost::key(int code, bool down, bool repeat, int meta, int device, Se
 void AndroidHost::editing(JNIEnv *env, Serial session, Serial revision, jstring text, int anchor, int cursor, int start,
                           int end) {
     if (!data_->focused || data_->text.is_none() || session != data_->text->request.session ||
-        !data_->text->surrounding.present() || revision != data_->text->surrounding.text.identity())
+        data_->text->request.secure || !data_->text->surrounding.present() ||
+        revision != data_->text->surrounding.text.identity())
         return;
     auto decoded = decode(env, text);
     if (decoded.is_none())
@@ -661,41 +667,63 @@ void AndroidHost::editing(JNIEnv *env, Serial session, Serial revision, jstring 
     event.transaction = rstd::move(value).unwrap();
     data_->push(rstd::move(event));
 }
+
+auto AndroidHost::secure_editing(JNIEnv *env, Serial session, jstring text, bool composing, int cursor) -> bool {
+    if (!data_->secure_input(session))
+        return false;
+    auto decoded = decode(env, text);
+    if (!decoded)
+        return false;
+    Option<TextInputSelection> selection;
+    if (composing) {
+        auto offset = decoded->offset(cursor);
+        if (!offset)
+            return false;
+        selection = Some(TextInputSelection{*offset, None<Index>()});
+    }
+    auto content = TextInput::create(decoded->text.as_str(), selection);
+    if (!content)
+        return false;
+    InputEvent event;
+    event.type = composing ? EventType::TextEditing : EventType::TextInput;
+    event.text_session = session;
+    event.text = rstd::move(content).unwrap();
+    data_->push(rstd::move(event));
+    return true;
+}
+
 auto AndroidHost::text_input(Option<TextInputState> state) -> NativeTextInputResult {
     Environment current(data_->view->vm);
     if (!current.env)
         return NativeTextInputResult::Failed;
     if (state.is_some() && !state->valid())
         return NativeTextInputResult::Failed;
-    // The Android editor mirrors the whole buffer in a queryable InputConnection.
     const bool secure = state.is_some() && state->request.secure;
-    if (secure) {
-        if (data_->text.is_none())
-            return NativeTextInputResult::Unsupported;
-        state = None();
-    }
-    bool unchanged =
-        state.is_some() && data_->text.is_some() && state->request.session == data_->text->request.session &&
-        state->request.action == data_->text->request.action && state->change_cause == TextChangeCause::InputMethod;
+    const bool same_editor = state && data_->text && state->request.session == data_->text->request.session &&
+                             state->request.action == data_->text->request.action &&
+                             secure == data_->text->request.secure;
+    const bool revision_only = same_editor && state->change_cause == TextChangeCause::InputMethod;
     data_->text = rstd::move(state);
-    if (unchanged) {
+    if (same_editor && secure)
+        return NativeTextInputResult::Succeeded;
+    if (revision_only) {
         current.env->CallVoidMethod(data_->view->view, data_->view->revision,
                                     jlong(data_->text->surrounding.text.identity()));
     } else {
         auto text =
             data_->text.is_some() && data_->text->surrounding.present() ? data_->text->surrounding.text.text() : ""_str;
-        auto encoded = encode(current.env, text);
+        auto encoded = secure ? nullptr : encode(current.env, text);
         auto session = data_->text.is_some() ? data_->text->request.session : 0;
         auto revision = data_->text.is_some() ? data_->text->surrounding.text.identity() : 0;
         auto anchor = data_->text.is_some() ? utf16_offset(text, data_->text->surrounding.anchor) : 0;
         auto cursor = data_->text.is_some() ? utf16_offset(text, data_->text->surrounding.cursor) : 0;
         const bool searching = data_->text && data_->text->request.action == TextInputAction::Search;
         current.env->CallVoidMethod(data_->view->view, data_->view->update_text, jlong(session), jlong(revision),
-                                    encoded, anchor, cursor, jboolean(searching));
+                                    encoded, anchor, cursor, jboolean(searching), jboolean(secure));
         current.env->DeleteLocalRef(encoded);
     }
     if (!current.env->ExceptionCheck())
-        return secure ? NativeTextInputResult::Unsupported : NativeTextInputResult::Succeeded;
+        return NativeTextInputResult::Succeeded;
     current.env->ExceptionClear();
     return NativeTextInputResult::Failed;
 }

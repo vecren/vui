@@ -56,9 +56,11 @@ class AndroidHost final : public gpu::SurfaceHost {
     void pointer(int action, int pointer, int tool, int device, int buttons, int modifiers, Serial time, Scalar x,
                  Scalar y, Scalar pressure, slice<Serial> history_times, slice<float> history);
     void wheel(int device, Point position, Point pixel_delta, Serial time, int modifiers);
-    auto key(int code, bool down, bool repeat, int modifiers, int device, Serial time) -> bool;
+    auto key(int code, bool down, bool repeat, int modifiers, int device, Serial time, Serial secure_session = 0)
+        -> bool;
     void editing(JNIEnv *, Serial session, Serial revision, jstring text, int anchor, int cursor, int composing_start,
                  int composing_end);
+    auto secure_editing(JNIEnv *, Serial session, jstring text, bool composing, int cursor) -> bool;
     auto text_input(Option<TextInputState> state) -> NativeTextInputResult;
     auto read_clipboard() -> Result<String, ClipboardError>;
     auto accessibility_nodes(JNIEnv *, const SemanticsSnapshot &) const -> jobjectArray;

@@ -206,6 +206,8 @@ void TextFieldState::update_surrounding(const TextEditState &value) {
 }
 
 auto TextFieldState::bind(UiSession &session, UiId id) -> Result<empty, TextFieldError> {
+    if (!options_.valid_for(edit_.options()))
+        return Err(TextFieldError{.ui = Some(UiError::InvalidValue)});
     auto initial = edit_.state();
     if (initial.is_err())
         return Err(TextFieldError{.edit = Some(initial.unwrap_err())});
@@ -356,8 +358,9 @@ auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeho
 
 auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, ref<str> placeholder,
                                TextFieldOptions options, ref<str> semantic_label) -> Result<empty, TextFieldError> {
-    if (!appearance.valid() || !options.valid() ||
-        (edit.options().single_line && appearance.format.wrap != TextWrap::None))
+    const auto edit_options = edit.options();
+    if (!appearance.valid() || !options.valid_for(edit_options) ||
+        (edit_options.single_line && appearance.format.wrap != TextWrap::None))
         return Err(TextFieldError{.ui = Some(UiError::InvalidValue)});
     const bool secure_changed = options_.secure != options.secure;
     const bool label_changed = semantic_label_ != semantic_label;
@@ -784,7 +787,8 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
 auto TextField::create(UiSession &session, NodeStyle style, ref<str> text, TextFieldStyle appearance,
                        TextEditOptions options, ref<str> placeholder, TextFieldOptions behavior)
     -> Result<UiId, TextFieldError> {
-    if (!appearance.valid() || !behavior.valid() || (options.single_line && appearance.format.wrap != TextWrap::None))
+    if (!appearance.valid() || !behavior.valid_for(options) ||
+        (options.single_line && appearance.format.wrap != TextWrap::None))
         return Err(TextFieldError{.ui = Some(UiError::InvalidValue)});
     auto model = TextEdit::create(text, options);
     if (model.is_err())

@@ -344,6 +344,15 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeText(JNIEnv *env, jclass, jlong
                                                       jstring text, jint anchor, jint cursor, jint start, jint end) {
     AndroidBridge::host(handle).editing(env, session, revision, text, anchor, cursor, start, end);
 }
+JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativeSecureText(JNIEnv *env, jclass, jlong handle, jlong session,
+                                                                jstring text, jboolean composing, jint cursor) {
+    return session && AndroidBridge::host(handle).secure_editing(env, session, text, composing, cursor);
+}
+JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativeSecureKey(JNIEnv *, jclass, jlong handle, jlong session, jint code,
+                                                               jboolean down, jboolean repeat, jint modifiers,
+                                                               jint device, jlong time) {
+    return session && AndroidBridge::host(handle).key(code, down, repeat, modifiers, device, time, session);
+}
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeImeDismissed(JNIEnv *, jclass, jlong handle, jlong session) {
     auto &input = AndroidBridge::get(handle).session().input();
     auto request = input.text_input_request();

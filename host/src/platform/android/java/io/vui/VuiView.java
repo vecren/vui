@@ -40,14 +40,16 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         pump();
     };
     private final Runnable timedAdvance = this::pump;
+    private final Runnable hideTextInput = this::hideTextInputIfIdle;
     private final VuiAccessibility accessibility;
     private long handle;
     private long period = 16_666_667;
     private long frameSequence;
     private boolean framePending, surfaceAvailable;
     private long textSession, textRevision;
-    private boolean textSearchAction;
+    private boolean textSearchAction, textSecure;
     private EditorConnection editor;
+    private SecureEditorConnection secureEditor;
     private boolean applyingText, imeVisible;
 
     public VuiView(Context context) {
@@ -156,6 +158,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         handler.removeCallbacksAndMessages(null);
         cancelFrame();
         posted.set(false);
+        clearEditors();
         if (handle != 0) {
             long previous = handle;
             handle = 0;
@@ -310,14 +313,19 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         boolean accepted = nativeKey(handle, code, true, event.getRepeatCount() != 0,
             event.getMetaState(), event.getDeviceId(), event.getEventTime() * 1_000_000);
         int character = event.getUnicodeChar();
-        if (textSession != 0 && character >= 32 && character <= Character.MAX_CODE_POINT &&
-            !event.isCtrlPressed() && !event.isAltPressed()) {
-            if (editor == null) onCreateInputConnection(new EditorInfo());
-            editor.commitText(new String(Character.toChars(character)), 1);
-            accepted = true;
+        if (textSession != 0 && isTextKey(event, character)) {
+            InputConnection connection = textSecure ? currentSecureEditor() : editor;
+            if (connection == null) connection = onCreateInputConnection(new EditorInfo());
+            if (connection != null)
+                accepted |= connection.commitText(new String(Character.toChars(character)), 1);
         }
         pump();
         return accepted || super.onKeyDown(code, event);
+    }
+
+    private static boolean isTextKey(KeyEvent event, int character) {
+        return character >= 32 && character <= Character.MAX_CODE_POINT &&
+            !event.isCtrlPressed() && !event.isAltPressed();
     }
 
     @Override
@@ -356,6 +364,13 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         attrs.inputType = InputType.TYPE_CLASS_TEXT;
         attrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN |
             (textSearchAction ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE);
+        if (textSecure) {
+            attrs.inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
+            attrs.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+            attrs.initialSelStart = attrs.initialSelEnd = 0;
+            if (secureEditor != null) secureEditor.closeConnection();
+            return currentSecureEditor();
+        }
         if (editor == null) editor = new EditorConnection();
         attrs.initialSelStart = Selection.getSelectionStart(editor.editable);
         attrs.initialSelEnd = Selection.getSelectionEnd(editor.editable);
@@ -365,29 +380,58 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         return editor;
     }
 
-    public void updateText(long session, long revision, String text, int anchor, int cursor, boolean searchAction) {
-        InputMethodManager imm = (InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-        boolean changed = textSession != session;
+    private SecureEditorConnection currentSecureEditor() {
+        if (secureEditor == null || !secureEditor.valid()) secureEditor = new SecureEditorConnection();
+        return secureEditor;
+    }
+
+    private void clearEditors() {
+        if (secureEditor != null) secureEditor.discard();
+        secureEditor = null;
+        editor = null;
+    }
+
+    private InputMethodManager inputMethod() {
+        return (InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+    }
+
+    private void hideTextInputIfIdle() {
+        if (handle == 0 || textSession != 0) return;
+        InputMethodManager imm = inputMethod();
+        imm.hideSoftInputFromWindow(getWindowToken(), 0);
+        imm.restartInput(this);
+    }
+
+    public void updateText(long session, long revision, String text, int anchor, int cursor, boolean searchAction,
+                           boolean secure) {
+        if (handle == 0) return;
+        boolean changed = textSession != session || textSecure != secure;
         boolean actionChanged = textSearchAction != searchAction;
+        if (changed) clearEditors();
         textSession = session;
         textRevision = revision;
         textSearchAction = searchAction;
+        textSecure = secure;
+        handler.removeCallbacks(hideTextInput);
         if (session == 0) {
-            editor = null;
-            imm.hideSoftInputFromWindow(getWindowToken(), 0);
-            imm.restartInput(this);
+            // Focus handoff may replace this session in the same native pump.
+            handler.post(hideTextInput);
             return;
         }
-        if (editor == null || changed) editor = new EditorConnection();
-        applyingText = true;
-        BaseInputConnection.removeComposingSpans(editor.editable);
-        editor.editable.replace(0, editor.editable.length(), text);
-        Selection.setSelection(editor.editable, Math.max(0, Math.min(anchor, text.length())),
-            Math.max(0, Math.min(cursor, text.length())));
-        applyingText = false;
+        InputMethodManager imm = inputMethod();
+        if (!secure) {
+            if (editor == null) editor = new EditorConnection();
+            applyingText = true;
+            BaseInputConnection.removeComposingSpans(editor.editable);
+            editor.editable.replace(0, editor.editable.length(), text);
+            Selection.setSelection(editor.editable, Math.max(0, Math.min(anchor, text.length())),
+                Math.max(0, Math.min(cursor, text.length())));
+            applyingText = false;
+        }
         if (changed || actionChanged) imm.restartInput(this);
-        imm.updateSelection(this, anchor, cursor, BaseInputConnection.getComposingSpanStart(editor.editable),
-            BaseInputConnection.getComposingSpanEnd(editor.editable));
+        if (!secure)
+            imm.updateSelection(this, anchor, cursor, BaseInputConnection.getComposingSpanStart(editor.editable),
+                BaseInputConnection.getComposingSpanEnd(editor.editable));
         if (changed) imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
     }
 
@@ -477,6 +521,98 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         }
     }
 
+    private final class SecureEditorConnection extends BaseInputConnection {
+        private final long session = textSession;
+        private String composing;
+        private int batch;
+        private boolean closed;
+
+        SecureEditorConnection() { super(VuiView.this, true); }
+
+        private boolean valid() {
+            return !closed && secureEditor == this && session == textSession && textSecure && handle != 0;
+        }
+
+        // BaseInputConnection reads surrounding text through getEditable().
+        @Override public Editable getEditable() { return null; }
+        @Override public boolean setComposingRegion(int start, int end) { return false; }
+        @Override public boolean setSelection(int start, int end) { return false; }
+        private void discard() { closed = true; composing = null; }
+        @Override public void closeConnection() {
+            boolean cancel = composing != null && valid();
+            discard();
+            if (cancel && nativeSecureText(handle, session, "", true, 0)) schedulePump();
+        }
+        @Override public boolean beginBatchEdit() {
+            if (!valid()) return false;
+            ++batch;
+            return true;
+        }
+        @Override public boolean endBatchEdit() {
+            if (!valid()) return false;
+            if (batch > 0 && --batch == 0) pump();
+            return batch > 0;
+        }
+
+        private void changed() {
+            if (batch == 0) pump();
+        }
+        @Override public boolean commitText(CharSequence text, int cursor) {
+            if (!valid() || text == null || !nativeSecureText(handle, session, text.toString(), false, 0))
+                return false;
+            composing = null;
+            changed();
+            return true;
+        }
+        @Override public boolean setComposingText(CharSequence text, int cursor) {
+            if (!valid() || text == null) return false;
+            String pending = text.toString();
+            if (!nativeSecureText(handle, session, pending, true, cursor > 0 ? pending.length() : 0)) return false;
+            composing = pending.isEmpty() ? null : pending;
+            changed();
+            return true;
+        }
+        @Override public boolean finishComposingText() {
+            return valid() && (composing == null || commitText(composing, 1));
+        }
+
+        private boolean key(int code, boolean down, boolean repeat, int modifiers, int device, long time) {
+            return valid() && nativeSecureKey(handle, session, code, down, repeat, modifiers, device, time);
+        }
+        private boolean tapKey(int code) {
+            long now = System.nanoTime();
+            if (!key(code, true, false, 0, 0, now)) return false;
+            key(code, false, false, 0, 0, now);
+            changed();
+            return true;
+        }
+        @Override public boolean deleteSurroundingText(int before, int after) {
+            if (!valid() || composing != null) return false;
+            if (before == 1 && after == 0) return tapKey(KeyEvent.KEYCODE_DEL);
+            if (before == 0 && after == 1) return tapKey(KeyEvent.KEYCODE_FORWARD_DEL);
+            return before == 0 && after == 0;
+        }
+        @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+            return deleteSurroundingText(before, after);
+        }
+        @Override public boolean sendKeyEvent(KeyEvent event) {
+            if (!valid()) return false;
+            int action = event.getAction();
+            int character = event.getUnicodeChar();
+            if (action == KeyEvent.ACTION_DOWN && isTextKey(event, character))
+                return commitText(new String(Character.toChars(character)), 1);
+            if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
+            if (!key(event.getKeyCode(), action == KeyEvent.ACTION_DOWN, event.getRepeatCount() != 0,
+                     event.getMetaState(), event.getDeviceId(), event.getEventTime() * 1_000_000))
+                return false;
+            changed();
+            return true;
+        }
+        @Override public boolean performEditorAction(int action) {
+            return finishComposingText() && tapKey(KeyEvent.KEYCODE_ENTER);
+        }
+    }
+
     private static native long nativeCreate(VuiView view);
     private static native void nativeDestroy(long handle);
     private static native boolean nativeSurface(long handle, Surface surface);
@@ -504,5 +640,9 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         int modifiers, int device, long time);
     private static native void nativeText(long handle, long session, long revision, String text,
         int anchor, int cursor, int composingStart, int composingEnd);
+    private static native boolean nativeSecureText(long handle, long session, String text, boolean composing,
+        int cursor);
+    private static native boolean nativeSecureKey(long handle, long session, int code, boolean down, boolean repeat,
+        int modifiers, int device, long time);
     private static native void nativeImeDismissed(long handle, long session);
 }

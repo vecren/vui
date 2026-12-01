@@ -1756,6 +1756,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                          input.type == EventType::PointerDown || input.type == EventType::PointerUp ||
                          input.type == EventType::PointerCancel;
     bool key_event = input.type == EventType::KeyDown || input.type == EventType::KeyUp;
+    bool text_key = key_event && input.text_session;
     bool transaction_event = input.type == EventType::TextTransaction;
     bool clipboard_event = input.type == EventType::ClipboardResult;
     bool clipboard_write_event = input.type == EventType::ClipboardWriteResult;
@@ -1778,7 +1779,8 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
          (!input.clipboard_request || input.text.present() || input.text_session ||
           (input.clipboard_error.is_some() && unsigned(*input.clipboard_error) > unsigned(ClipboardError::Limit)))) ||
         (!clipboard_event && !clipboard_write_event && (input.clipboard_request || input.clipboard_error.is_some())) ||
-        (!text_event && !clipboard_event && (input.text.present() || input.text_session != 0)) ||
+        (!text_event && !clipboard_event && input.text.present()) ||
+        (!key_event && !text_event && input.text_session) ||
         ((pointer_event || wheel_event) && (!finite(input.position.x) || !finite(input.position.y))) ||
         (wheel_event && (!finite(input.scroll_delta.x) || !finite(input.scroll_delta.y) ||
                          static_cast<unsigned>(input.scroll_unit) > static_cast<unsigned>(ScrollUnit::Lines))))
@@ -1817,7 +1819,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         }
     }
     begin();
-    if (input.type == EventType::KeyDown)
+    if (input.type == EventType::KeyDown && !text_key)
         update_input_mode(InputMode::Keyboard);
     else if (input.type == EventType::PointerDown)
         update_input_mode(input.pointer_kind == PointerKind::Touch ? InputMode::Touch : InputMode::Keyboard);
@@ -1880,7 +1882,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                 [&](const ClipboardPending &pending) { return pending.id != input.clipboard_request; });
         if (target.is_some())
             route(*update_, *target, input, true);
-    } else if (text_event) {
+    } else if (text_event || text_key) {
         if (text_client_.is_some() && text_request_.is_some() &&
             (input.text_session == 0 || input.text_session == text_request_->session))
             route(*update_, *text_client_, input);

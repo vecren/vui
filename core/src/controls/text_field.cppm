@@ -26,10 +26,12 @@ struct TextFieldOptions {
     Index min_lines{1}, max_lines{};
     bool propagate_escape{};
     TextInputAction input_action{};
+    // Secure input requires a single-line TextEdit.
     bool secure{};
     auto valid() const -> bool {
         return min_lines > 0 && (!max_lines || max_lines >= min_lines) && valid_text_input_action(input_action);
     }
+    auto valid_for(const TextEditOptions &edit) const -> bool { return valid() && (!secure || edit.single_line); }
 };
 struct TextFieldMetrics {
     Rect caret;

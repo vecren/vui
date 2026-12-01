@@ -41,8 +41,9 @@ struct BasicTextFieldElement {
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
         const auto appearance = config->appearance();
         const auto behavior = config->behavior();
-        if (!appearance.valid() || !behavior.valid() ||
-            (config->model.options().single_line && appearance.format.wrap != TextWrap::None))
+        const auto edit_options = config->model.options();
+        if (!appearance.valid() || !behavior.valid_for(edit_options) ||
+            (edit_options.single_line && appearance.format.wrap != TextWrap::None))
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
         auto runtime = context.runtime<TextFieldSubmitSlot>([]() -> ComposeResult<rstd::rc::Rc<TextFieldSubmitSlot>> {
             return Ok(rstd::rc::make_rc<TextFieldSubmitSlot>());
