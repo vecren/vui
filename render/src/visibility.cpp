@@ -223,6 +223,8 @@ auto coverage_margin(RasterBounds local, ClipTolerance tolerance) -> Option<doub
 auto clipped(RasterBounds pixels, const GpuClip &clip, ClipTolerance tolerance, float scale_x, float scale_y) -> bool {
     if (clip.params[2] == 0)
         return true;
+    if (clip.params[0] == path_clip_extension)
+        return outside(pixels, {clip.rect[0], clip.rect[1], clip.rect[2], clip.rect[3]});
     const auto local = local_bounds(pixels, clip, scale_x, scale_y);
     const auto margin = coverage_margin(local, tolerance);
     if (!margin)
@@ -333,7 +335,13 @@ void project_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, fl
 
 void prepare_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, float scale_y, bool restrict_outer) {
     coverage.empty |= clip.params[2] == 0;
-    if (!coverage.empty) {
+    if (clip.params[0] == path_clip_extension) {
+        const RasterBounds path{clip.rect[0], clip.rect[1], clip.rect[2], clip.rect[3]};
+        coverage.empty |= outside(coverage.outer, path);
+        coverage.outer = intersect(coverage.outer, path);
+        coverage.keep = None();
+        coverage.inner = None();
+    } else if (!coverage.empty) {
         coverage.tolerance = clip_tolerance(clip, scale_x, scale_y);
         project_clip(coverage, clip, scale_x, scale_y, restrict_outer);
     }

@@ -270,4 +270,5 @@ struct GpuClip {
     float radii[4];
 };
 static_assert(sizeof(GpuClip) == 80);
+inline constexpr float path_clip_extension = 3;
 } // namespace vui::gpu::detail

@@ -331,4 +331,70 @@ auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixe
     EdgeList list{edges, rstd::cmp::min(edges.len() + max_path_edges, max_frame_edges)};
     return stroke ? append_stroke(list, path, to_pixels, *stroke) : append_fill(list, path, to_pixels);
 }
+
+auto append_path_clip(Vec<PathEdge> &edges, const PathClip &clip, Transform to_world, float scale_x, float scale_y)
+    -> Result<PathClipProgram, Error> {
+    static_assert(PathClip::max_depth <= 16);
+    static_assert(static_cast<unsigned>(PathClipKind::Empty) == 0 && static_cast<unsigned>(PathClipKind::Path) == 1 &&
+                  static_cast<unsigned>(PathClipKind::Union) == 2 &&
+                  static_cast<unsigned>(PathClipKind::Intersect) == 3);
+
+    // Postfix operators refer to the same buffer as the prepared leaf edges.
+    PathEdge ops[PathClip::max_nodes];
+    Index count{};
+    auto encode = [&](auto &&self, const PathClip &node) -> Result<empty, Error> {
+        PathEdge op{static_cast<float>(node.kind()), 0, 0, 0};
+        if (node.kind() == PathClipKind::Path) {
+            const auto first = edges.len();
+            const auto world = to_world * node.transform();
+            // Use the same transform precision as a painted path before raster scaling.
+            const Transform pixels{Scalar(float(world.a)) * scale_x,  Scalar(float(world.b)) * scale_y,
+                                   Scalar(float(world.c)) * scale_x,  Scalar(float(world.d)) * scale_y,
+                                   Scalar(float(world.tx)) * scale_x, Scalar(float(world.ty)) * scale_y};
+            auto prepared = append_path_edges(edges, node.geometry(), pixels, None());
+            if (prepared.is_err())
+                return prepared;
+            op.start_y = static_cast<float>(first.to_primitive());
+            op.end_x = static_cast<float>((edges.len() - first).to_primitive());
+            op.end_y = node.rule() == PathFillRule::EvenOdd ? 1 : 0;
+        } else if (node.kind() != PathClipKind::Empty) {
+            auto left = self(self, node.left());
+            if (left.is_err())
+                return left;
+            auto right = self(self, node.right());
+            if (right.is_err())
+                return right;
+        }
+        if (count == PathClip::max_nodes)
+            return Err(Error{Stage::DrawLimit});
+        ops[count++] = op;
+        return Ok(empty{});
+    };
+    const auto begin = edges.len();
+    auto program = encode(encode, clip);
+    if (program.is_err())
+        return Err(program.unwrap_err());
+    const auto first = edges.len();
+    if (first == begin)
+        return Ok(PathClipProgram{.empty = true});
+    const auto &edge = edges[begin];
+    FrameClipBounds bounds{edge.start_x, edge.start_y, edge.start_x, edge.start_y};
+    auto include = [&](float x, float y) {
+        bounds.left = rstd::cmp::min(bounds.left, double(x));
+        bounds.top = rstd::cmp::min(bounds.top, double(y));
+        bounds.right = rstd::cmp::max(bounds.right, double(x));
+        bounds.bottom = rstd::cmp::max(bounds.bottom, double(y));
+    };
+    for (auto i = begin; i < first; ++i) {
+        const auto &item = edges[i];
+        include(item.start_x, item.start_y);
+        include(item.end_x, item.end_y);
+    }
+    if (usize(count) > max_frame_edges - first)
+        return Err(Error{Stage::DrawLimit});
+    for (Index index{}; index < count; ++index)
+        edges.push(PathEdge(ops[index]));
+    return Ok(PathClipProgram{static_cast<Index>(first.to_primitive()), count,
+                              static_cast<Index>((edges.len() - begin).to_primitive()), bounds});
+}
 } // namespace vui::gpu::detail

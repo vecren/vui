@@ -315,8 +315,8 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         break;
     }
     case CanvasScene::Svg: {
-        const auto narrow = width < 385;
-        const auto button = button_width(narrow ? 4 : 5);
+        const auto narrow = width < 550;
+        const auto button = button_width(narrow ? 4 : 7);
         auto sample = [&](ref<str> title, SvgSample value) {
             return change(title, button, options.svg.sample == value, [value](auto &state) { state.svg.sample = value; });
         };
@@ -324,12 +324,21 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
             sample("Fill"_str, SvgSample::Fill), sample("Caps"_str, SvgSample::Caps), sample("Joins"_str, SvgSample::Joins),
             sample("Gradients"_str, SvgSample::Gradients),
         });
+        auto use = sample("Use"_str, SvgSample::Use);
+        auto clips = sample("Clips"_str, SvgSample::Clips);
         auto accent = change("Accent"_str, button, options.svg.alternate_ink, [](auto &state) {
             state.svg.alternate_ink = !state.svg.alternate_ink;
         });
-        if (!narrow) actions.push(rstd::move(accent));
+        if (!narrow) {
+            actions.push(rstd::move(use));
+            actions.push(rstd::move(clips));
+            actions.push(rstd::move(accent));
+        }
         auto row = cx::row(rstd::move(actions)).gap(gap);
-        if (narrow) row = cx::column({rstd::move(row), rstd::move(accent)}).gap(gap);
+        if (narrow) {
+            auto end = cx::row({rstd::move(use), rstd::move(clips), rstd::move(accent)}).gap(gap);
+            row = cx::column({rstd::move(row), rstd::move(end)}).gap(gap);
+        }
         if (options.svg.sample == SvgSample::Caps)
             controls = cx::column({rstd::move(row), label("Butt   ·   Round   ·   Square"_str, 13, muted)}).gap(gap);
         else if (options.svg.sample == SvgSample::Joins)

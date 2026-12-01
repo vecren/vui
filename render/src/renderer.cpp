@@ -294,6 +294,12 @@ auto surface_pixels(const SurfaceInfo &surface) -> Size {
 }
 auto gpu_clip(const ClipInstance &source) -> Option<GpuClip> {
     GpuClip clip{};
+    clip.params[1] = source.parent == no_clip ? -1 : static_cast<float>(source.parent);
+    if (source.path) {
+        clip.params[0] = path_clip_extension;
+        clip.params[2] = source.path->kind() != PathClipKind::Empty ? 1 : 0;
+        return Some(GpuClip(clip));
+    }
     shape_values(clip.rect, clip.radii, clip.params[0], source.shape);
     auto inverse = source.transform.inverse();
     if (inverse) {
@@ -304,7 +310,6 @@ auto gpu_clip(const ClipInstance &source) -> Option<GpuClip> {
         clip.row1[1] = static_cast<float>(inverse->d);
         clip.row1[2] = static_cast<float>(inverse->ty);
     }
-    clip.params[1] = source.parent == no_clip ? -1 : static_cast<float>(source.parent);
     clip.params[2] = inverse && !source.shape.empty() ? 1 : 0;
     float values[sizeof(GpuClip) / sizeof(float)];
     rstd::mem::memcpy(values, &clip, usize(sizeof(GpuClip)));
@@ -356,7 +361,8 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, VkDescripto
         return result;
     VkDescriptorBufferInfo clips{gpu.clips.handle(), 0, VK_WHOLE_SIZE};
     VkDescriptorBufferInfo instances{gpu.instances.handle(), 0, VK_WHOLE_SIZE};
-    VkDescriptorBufferInfo path_edges{gpu.path_edges.handle(), 0, VK_WHOLE_SIZE};
+    VkDescriptorBufferInfo path_edges{gpu.path_edges.capacity ? gpu.path_edges.handle() : gpu.instances.handle(), 0,
+                                     VK_WHOLE_SIZE};
     VkDescriptorBufferInfo gradients{gpu.gradient_data.capacity ? gpu.gradient_data.handle() : gpu.instances.handle(), 0,
                                      VK_WHOLE_SIZE};
     VkDescriptorImageInfo images[]{{sampler, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -374,8 +380,7 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, VkDescripto
         write(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[0]);
     if (original)
         write(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[1]);
-    if (kind == DrawKind::Path)
-        write(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &path_edges, nullptr);
+    write(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &path_edges, nullptr);
     if (paints_geometry(kind))
         write(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &gradients, nullptr);
     d.vkUpdateDescriptorSets(*device, count, writes, 0, nullptr);
@@ -921,18 +926,91 @@ auto cull_items(OwnedFrame &frame, slice<GpuClip> clips, slice<visibility::ClipC
     return Ok(empty{});
 }
 
-auto prepare_paths(OwnedFrame &frame, slice<visibility::ClipCoverage> clips, float scale_x, float scale_y)
+auto prepare_path_clips(const OwnedFrame &frame, Vec<GpuClip> &clips, float scale_x, float scale_y)
     -> Result<Vec<PathEdge>, Error> {
     Vec<PathEdge> edges;
-    if (frame.paths.is_empty())
+    const auto sources = frame.plan.clips();
+    bool has_paths{};
+    for (const auto &clip : sources)
+        has_paths |= clip.path.is_some();
+    if (!has_paths)
         return Ok(rstd::move(edges));
+    Vec<Index> prepared;
+    for (const auto &items : frame.items) {
+        for (const auto &item : items) {
+            for (auto index = item.clip; index != no_clip; index = sources[usize(index)].parent) {
+                const auto &source = sources[usize(index)];
+                auto &clip = clips[usize(index)];
+                if (!source.path || clip.params[2] == 0)
+                    continue;
+                if (clip.row0[3] != 0)
+                    break;
+                constexpr usize recent_clips{32};
+                const auto begin = prepared.len() > recent_clips ? prepared.len() - recent_clips : usize();
+                for (auto i = begin; i < prepared.len(); ++i) {
+                    const auto previous = prepared[i];
+                    const auto &candidate = sources[usize(previous)];
+                    if (candidate.transform != source.transform || !candidate.path->same_content(*source.path))
+                        continue;
+                    const auto parent = clip.params[1];
+                    clip = clips[usize(previous)];
+                    clip.params[1] = parent;
+                    break;
+                }
+                if (clip.row0[3] != 0 || clip.params[2] == 0)
+                    continue;
+                const auto program = rstd_try(append_path_clip(edges, *source.path, source.transform, scale_x, scale_y));
+                clip.params[2] = program.empty ? 0 : 1;
+                clip.params[3] = static_cast<float>(program.first);
+                clip.row0[3] = static_cast<float>(program.count);
+                clip.row1[3] = static_cast<float>(program.work);
+                // Pixel-space bounds include the subpixel coverage footprint.
+                clip.rect[0] = static_cast<float>(program.bounds.left - 1);
+                clip.rect[1] = static_cast<float>(program.bounds.top - 1);
+                clip.rect[2] = static_cast<float>(program.bounds.right + 1);
+                clip.rect[3] = static_cast<float>(program.bounds.bottom + 1);
+                prepared.push(Index(index));
+            }
+        }
+    }
+    return Ok(rstd::move(edges));
+}
+
+auto prepare_paths(OwnedFrame &frame, Vec<PathEdge> &edges, slice<GpuClip> clips,
+                   slice<visibility::ClipCoverage> coverage, float scale_x, float scale_y) -> Result<empty, Error> {
+    const bool path_clips = !edges.is_empty();
+    if (frame.paths.is_empty() && !path_clips)
+        return Ok(empty{});
     const RasterBounds surface{0, 0, double(frame.extent.width), double(frame.extent.height)};
     constexpr Scalar max_pixel_edges = 128 * 1024 * 1024;
     Scalar pixel_edges{};
+    auto charge = [&](RasterBounds visible, Scalar units) {
+        const auto width = (f64(visible.right).ceil() - f64(visible.left).floor()).to_primitive();
+        const auto height = (f64(visible.bottom).ceil() - f64(visible.top).floor()).to_primitive();
+        pixel_edges += rstd::cmp::max(0., width) * rstd::cmp::max(0., height) * units;
+        return pixel_edges <= max_pixel_edges;
+    };
     for (auto &items : frame.items) {
         Vec<PaintItem> prepared;
         prepared.reserve(items.len());
         for (auto &item : items) {
+            if (path_clips) {
+                Option<RasterBounds> affected;
+                for (auto index = item.clip; index != no_clip; index = frame.plan.clips()[usize(index)].parent) {
+                    const auto &clip = clips[usize(index)];
+                    if (clip.params[2] == 0)
+                        break;
+                    if (clip.params[0] != path_clip_extension)
+                        continue;
+                    if (!affected) {
+                        auto draw = visibility::QuadMapping(item.data).quad(item.data, frame.extent).unwrap_or(surface);
+                        affected = Some(visibility::intersect(surface, draw));
+                    }
+                    const RasterBounds bounds{clip.rect[0], clip.rect[1], clip.rect[2], clip.rect[3]};
+                    if (!charge(visibility::intersect(*affected, bounds), clip.row1[3]))
+                        return Err(Error{Stage::DrawLimit});
+                }
+            }
             if (item.kind != DrawKind::Path) {
                 prepared.push(rstd::move(item));
                 continue;
@@ -963,12 +1041,9 @@ auto prepare_paths(OwnedFrame &frame, slice<visibility::ClipCoverage> clips, flo
             // The quad includes the antialiasing footprint of the subpixel samples.
             const RasterBounds quad{area.left - 1, area.top - 1, area.right + 1, area.bottom + 1};
             auto visible = visibility::intersect(quad, surface);
-            if (!clips.is_empty() && item.clip != no_clip)
-                visible = visibility::intersect(visible, clips[usize(item.clip)].outer);
-            const auto width = (f64(visible.right).ceil() - f64(visible.left).floor()).to_primitive();
-            const auto height = (f64(visible.bottom).ceil() - f64(visible.top).floor()).to_primitive();
-            pixel_edges += rstd::cmp::max(0., width) * rstd::cmp::max(0., height) * count.to_primitive();
-            if (pixel_edges > max_pixel_edges)
+            if (!coverage.is_empty() && item.clip != no_clip)
+                visible = visibility::intersect(visible, coverage[usize(item.clip)].outer);
+            if (!charge(visible, count.to_primitive()))
                 return Err(Error{Stage::DrawLimit});
             rectangle_values(data.rect, {quad.left / scale_x, quad.top / scale_y, (quad.right - quad.left) / scale_x,
                                          (quad.bottom - quad.top) / scale_y});
@@ -981,7 +1056,7 @@ auto prepare_paths(OwnedFrame &frame, slice<visibility::ClipCoverage> clips, flo
         items = rstd::move(prepared);
     }
     frame.paths.clear();
-    return Ok(rstd::move(edges));
+    return Ok(empty{});
 }
 
 auto prepare_gradients(OwnedFrame &frame, VkDeviceSize max_buffer_bytes) -> Result<Vec<GradientWord>, Error> {
@@ -1965,9 +2040,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     rstd_try(self.image_cache.reserve_frame(frame.plan, self.device().limits().maxImageDimension2D));
     auto resolved = resolve_items(frame, self.glyph_cache, self.image_cache, self.device().limits().maxImageDimension2D,
                                   *self.session, raster_x, raster_y, first_pass);
-    resolve.pause();
     if (resolved.is_err())
         return resolved;
+    auto paths = rstd_try(prepare_path_clips(frame, clip_data, raster_x, raster_y));
+    resolve.pause();
     CpuSample visibility(frame.metric(&FrameTimings::visibility));
     const RasterBounds raster{0, 0, double(frame.extent.width), double(frame.extent.height)};
     const auto coverage = options.culling || options.scissor || options.clip_elision
@@ -1979,7 +2055,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (culled.is_err())
         return culled;
     resolve.resume();
-    auto paths = rstd_try(prepare_paths(frame, coverage.as_slice(), raster_x, raster_y));
+    rstd_try(prepare_paths(frame, paths, clip_data.as_slice(), coverage.as_slice(), raster_x, raster_y));
     auto gradients = rstd_try(prepare_gradients(frame, self.device().limits().maxStorageBufferRange));
     resolve.pause();
     rstd_try(prepare_atlas(frame, self.glyph_cache, *self.textures));
@@ -2187,12 +2263,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         pass.uses.push(buffer_read(clips, frame.gpu->clips.capacity, rg::PassUsage::Storage, rg::PassStages::Fragment));
         pass.uses.push(buffer_read(instances, frame.gpu->instances.capacity, rg::PassUsage::Storage,
                                    rg::PassStages::Vertex | rg::PassStages::Fragment));
-        for (const auto &item : frame.items[index]) {
-            if (item.kind != DrawKind::Path)
-                continue;
+        if (path_edges.valid()) {
             pass.uses.push(buffer_read(path_edges, frame.gpu->path_edges.capacity, rg::PassUsage::Storage,
                                        rg::PassStages::Fragment));
-            break;
         }
         if (gradient_data.valid())
             for (const auto &item : frame.items[index]) {

@@ -3,6 +3,7 @@ module;
 export module vui:frame.types;
 import :paint.gradient;
 import :paint.path;
+import :paint.path_clip;
 import :scene.composition;
 using namespace rstd::prelude;
 
@@ -40,6 +41,7 @@ struct ClipInstance {
     Transform transform;
     Index parent{no_clip};
     Option<FrameClipCoverage> coverage;
+    Option<PathClip> path;
 };
 // Only a proven zero coverage region can be excluded from replay. Bounds are in target pixels.
 struct FrameClipCulling {
@@ -189,6 +191,11 @@ class FramePlanner {
         output_.clips.push({value, transform, parent});
         return id;
     }
+    auto clip(const PathClip &value, Transform transform, Index parent) -> Index {
+        const auto id = static_cast<Index>(output_.clips.len().to_primitive());
+        output_.clips.push({Shape::rectangle(value.bounds()), transform, parent, None(), Some(PathClip(value))});
+        return id;
+    }
     auto clip(Clip value, Transform transform, Index parent, FrameClipCoverage &scope) -> Index {
         if (!value.enabled)
             return parent;
@@ -252,6 +259,8 @@ class FramePlanner {
                     return Some(FrameError::InvalidTransform);
             } else if (op.is_Clip()) {
                 state.clip = clip(op.as_Clip().value, state.transform, state.clip);
+            } else if (op.is_PathClip()) {
+                state.clip = clip(op.as_PathClip().value, state.transform, state.clip);
             } else if (op.is_Shape()) {
                 const auto &value = op.as_Shape();
                 auto color =

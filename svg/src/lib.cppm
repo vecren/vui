@@ -28,6 +28,8 @@ class Picture {
         Path path;
         Transform transform;
         vecsvg::Rect bounds;
+        Option<usize> clip;
+        Option<vecsvg::Size> user_viewport;
         Paint fill;
         PathFillRule rule;
         Paint stroke;
@@ -38,6 +40,7 @@ class Picture {
         vecsvg::Document document;
         Vec<Shape> shapes;
         Vec<Vec<Stop>> stops;
+        Vec<PathClip> clips;
 
         auto brush(const Paint &, vecsvg::Rect, vecsvg::Size, Color current) const
             -> Result<Option<GradientPaint>, UiError>;

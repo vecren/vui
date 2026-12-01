@@ -3,6 +3,7 @@ module;
 export module vui:paint.display_list;
 import :paint.gradient;
 import :paint.path;
+import :paint.path_clip;
 import :text.types;
 import :text.images;
 import :image.types;
@@ -23,7 +24,7 @@ struct ShapeShadow {
 };
 class DrawOp {
     RSTD_ENUM(DrawOp, (Save), (Restore), (Transform, (vui::Transform value;)),
-              (Clip, (vui::Shape value;)),
+              (Clip, (vui::Shape value;)), (PathClip, (vui::PathClip value;)),
               (Shape, (vui::Shape shape; Color color; Scalar border_width; DrawColorSource color_source;
                        Option<GradientPaint> gradient{};)),
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;)),
@@ -206,6 +207,23 @@ class Canvas {
         if (depth_ == usize())
             base_modified_ = true;
         operations_.push(DrawOp::Clip(value.normalized()));
+    }
+    void clip_path(Path path, PathFillRule rule = PathFillRule::NonZero) {
+        if (!active())
+            return;
+        auto clip = PathClip::path(rstd::move(path), rule);
+        if (clip.is_err()) {
+            reject(RecordingError::InvalidValue);
+            return;
+        }
+        clip_path(clip.unwrap());
+    }
+    void clip_path(PathClip value) {
+        if (!active())
+            return;
+        if (depth_ == usize())
+            base_modified_ = true;
+        operations_.push(DrawOp::PathClip(rstd::move(value)));
     }
     void fill(Shape shape, Color color, DrawColorSource color_source = DrawColorSource::Fixed) {
         draw_shape(shape, color, 0, color_source, false);

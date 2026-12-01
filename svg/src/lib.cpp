@@ -7,6 +7,9 @@ namespace {
 auto point(vecsvg::Point value) -> Point { return {value.x, value.y}; }
 auto transform(vecsvg::Transform value) -> Transform { return {value.a, value.b, value.c, value.d, value.e, value.f}; }
 auto opacity_tint(float value) -> Color { return {value, value, value, value}; }
+auto rule(vecsvg::FillRule value) -> PathFillRule {
+    return value == vecsvg::FillRule::EvenOdd ? PathFillRule::EvenOdd : PathFillRule::NonZero;
+}
 
 auto spread(vecsvg::GradientSpread value) -> GradientSpread {
     switch (value) {
@@ -131,28 +134,57 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
         }
         stops.push(rstd::move(prepared));
     }
-    auto source = document.shapes();
-    Vec<Picture::Shape> shapes;
-    shapes.reserve(source.len());
     Vec<PathCommand> commands;
-    for (const auto &shape : source) {
+    auto make_path = [&](slice<vecsvg::PathCommand> source) -> Result<Path, UiError> {
         commands.clear();
-        commands.reserve(shape.path.len());
-        for (const auto &command : shape.path)
+        commands.reserve(source.len());
+        for (const auto &command : source)
             commands.push({verb(command.verb), point(command.end), point(command.control1), point(command.control2)});
         auto path = Path::create(commands.as_slice());
         if (path.is_err())
             return Err(path.unwrap_err() == PathError::Limit ? UiError::Limit : UiError::InvalidValue);
+        return Ok(path.unwrap());
+    };
+    Vec<PathClip> clips;
+    clips.reserve(document.clips().len());
+    auto prepare_clip = [&](const vecsvg::ClipNode &clip) -> Result<PathClip, UiError> {
+        switch (clip.kind) {
+        case vecsvg::ClipKind::Empty:
+            return Ok(PathClip::empty());
+        case vecsvg::ClipKind::Path: {
+            auto path = make_path(clip.path.as_slice());
+            if (path.is_err())
+                return Err(path.unwrap_err());
+            return PathClip::path(path.unwrap(), rule(clip.rule), transform(clip.transform));
+        }
+        case vecsvg::ClipKind::Union:
+            return PathClip::unite(clips[clip.left], clips[clip.right]);
+        case vecsvg::ClipKind::Intersect:
+            return PathClip::intersect(clips[clip.left], clips[clip.right]);
+        }
+    };
+    for (const auto &source : document.clips()) {
+        auto clip = prepare_clip(source);
+        if (clip.is_err())
+            return Err(clip.unwrap_err());
+        clips.push(clip.unwrap());
+    }
+    auto source = document.shapes();
+    Vec<Picture::Shape> shapes;
+    shapes.reserve(source.len());
+    for (const auto &shape : source) {
+        auto path = make_path(shape.path.as_slice());
+        if (path.is_err())
+            return Err(path.unwrap_err());
         auto fill = paint(shape.fill);
         auto stroke = paint(shape.stroke.paint);
         if (fill.is_err() || stroke.is_err())
             return Err(UiError::InvalidValue);
-        auto rule = shape.fill_rule == vecsvg::FillRule::EvenOdd ? PathFillRule::EvenOdd : PathFillRule::NonZero;
-        shapes.push({path.unwrap(), transform(shape.transform), shape.bounds, fill.unwrap(), rule, stroke.unwrap(),
-                     stroke_style(shape.stroke)});
+        shapes.push({path.unwrap(), transform(shape.transform), shape.bounds, shape.clip, shape.user_viewport,
+                     fill.unwrap(), rule(shape.fill_rule), stroke.unwrap(), stroke_style(shape.stroke)});
     }
-    return Ok(
-        Picture(rstd::sync::Arc<Picture::Data>::make(Picture::Data{document, rstd::move(shapes), rstd::move(stops)})));
+    return Ok(Picture(rstd::sync::Arc<Picture::Data>::make(
+        Picture::Data{document, rstd::move(shapes), rstd::move(stops), rstd::move(clips)})));
 }
 
 auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions options) -> Result<empty, UiError> {
@@ -171,14 +203,25 @@ auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions optio
     canvas.save();
     canvas.clip(Shape::rectangle(target));
     canvas.transform(mapping);
+    Option<usize> active_clip;
     for (const auto &shape : picture.data_->shapes) {
+        if (shape.clip != active_clip) {
+            if (active_clip)
+                canvas.restore();
+            active_clip = shape.clip;
+            if (active_clip) {
+                canvas.save();
+                canvas.clip_path(picture.data_->clips[*active_clip]);
+            }
+        }
         canvas.save();
         canvas.transform(shape.transform);
         auto apply = [&](const Picture::Paint &paint, auto record) -> Result<empty, UiError> {
             if (paint.kind == vecsvg::PaintKind::None || paint.opacity == 0)
                 return Ok(empty{});
             if (paint.kind == vecsvg::PaintKind::Gradient) {
-                auto gradient = picture.data_->brush(paint, shape.bounds, user_size, options.current_color);
+                const auto viewport_size = shape.user_viewport ? *shape.user_viewport : user_size;
+                auto gradient = picture.data_->brush(paint, shape.bounds, viewport_size, options.current_color);
                 if (gradient.is_err())
                     return Err(gradient.unwrap_err());
                 if (auto value = gradient.unwrap())
@@ -197,10 +240,14 @@ auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions optio
                             [&](auto brush) { canvas.stroke_path(shape.path, rstd::move(brush), shape.style); });
         canvas.restore();
         if (painted.is_err()) {
+            if (active_clip)
+                canvas.restore();
             canvas.restore();
             return painted;
         }
     }
+    if (active_clip)
+        canvas.restore();
     canvas.restore();
     return Ok(empty{});
 }

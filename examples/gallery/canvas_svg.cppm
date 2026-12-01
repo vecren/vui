@@ -5,7 +5,7 @@ import vui.compose;
 import rstd;
 
 namespace examples::gallery::detail {
-enum class SvgSample { Fill, Caps, Joins, Gradients };
+enum class SvgSample { Fill, Caps, Joins, Gradients, Use, Clips };
 
 struct CanvasSvgOptions {
     SvgSample sample{SvgSample::Fill};
@@ -87,6 +87,72 @@ constexpr auto gradients_svg = R"svg(
 </svg>
 )svg"_str;
 
+constexpr auto use_svg = R"svg(
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 508 210">
+  <g fill="currentColor">
+    <use href="#rosette" x="86" y="108"/>
+    <use xlink:href="#rosette" x="254" y="108" color="#6CDECC"/>
+    <use href="#rosette" x="422" y="108" color="#F4B08B"/>
+  </g>
+  <use href="#sparkle" x="18" y="41" width="24" height="24" fill="#E5E1FF"/>
+  <use href="#sparkle" x="466" y="147" width="24" height="24" fill="#FFE9D8"/>
+  <defs>
+    <g id="rosette">
+      <circle r="66" fill="#151C32"/>
+      <circle r="56" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1.5"/>
+      <use href="#petal"/>
+      <use href="#petal" transform="rotate(60)"/>
+      <use href="#petal" transform="rotate(120)"/>
+      <use href="#petal" transform="rotate(180)"/>
+      <use href="#petal" transform="rotate(240)"/>
+      <use href="#petal" transform="rotate(300)"/>
+      <circle r="7" fill="#F4F3FF"/>
+    </g>
+    <path id="petal" d="M0-15C-17-21-15-39 0-48C15-39 17-21 0-15Z"/>
+    <symbol id="sparkle" viewBox="0 0 24 24">
+      <path d="M12 0Q14 10 24 12Q14 14 12 24Q10 14 0 12Q10 10 12 0Z"/>
+    </symbol>
+  </defs>
+</svg>
+)svg"_str;
+
+constexpr auto clips_svg = R"svg(
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 508 210">
+  <defs>
+    <path id="ring" d="M121 30a75 75 0 1 0 0 150a75 75 0 1 0 0-150Z
+                        M121 64a41 41 0 1 0 0 82a41 41 0 1 0 0-82Z"/>
+    <clipPath id="orbit">
+      <use href="#ring" clip-rule="evenodd"/>
+      <circle cx="172" cy="128" r="27"/>
+    </clipPath>
+    <clipPath id="leaf" clipPathUnits="objectBoundingBox">
+      <path d="M.09.64C.18.22.52.03.94.10C.90.57.59.88.17.91Z"/>
+    </clipPath>
+    <clipPath id="window" transform="rotate(-10 117 95)">
+      <rect x="30" y="27" width="175" height="134" rx="30"/>
+    </clipPath>
+    <linearGradient id="night" x2="90%" y2="100%">
+      <stop stop-color="currentColor"/>
+      <stop offset="1" stop-color="#6555DF"/>
+    </linearGradient>
+    <linearGradient id="tide" x2="100%" y2="100%">
+      <stop stop-color="#B6F7D7"/>
+      <stop offset="1" stop-color="#287CB2"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="12" width="228" height="186" rx="24" fill="#151C32"/>
+  <g clip-path="url(#orbit)">
+    <rect x="31" y="22" width="180" height="164" fill="url(#night)"/>
+    <path d="M25 136Q104 67 210 131" fill="none" stroke="#EBC3FF" stroke-width="12"/>
+    <path d="M20 163Q105 90 220 151" fill="none" stroke="#F5AE9F" stroke-width="8"/>
+  </g>
+  <rect x="262" y="12" width="238" height="186" rx="24" fill="#151C32"/>
+  <g transform="translate(262 12)" clip-path="url(#window)">
+    <rect x="13" y="10" width="210" height="164" fill="url(#tide)" clip-path="url(#leaf)"/>
+  </g>
+</svg>
+)svg"_str;
+
 auto load_svg(ref<str> xml) -> Option<svg::Picture> {
     auto doc = vecsvg::read(xml.as_bytes());
     if (doc.is_err()) {
@@ -95,8 +161,10 @@ auto load_svg(ref<str> xml) -> Option<svg::Picture> {
         return None();
     }
     auto prepared = svg::prepare(*doc);
-    if (prepared.is_err())
+    if (prepared.is_err()) {
+        rstd::io::eprintln("SVG preparation failed with UI error {}", unsigned(prepared.unwrap_err()));
         return None();
+    }
     return Some(prepared.unwrap());
 }
 
@@ -116,6 +184,14 @@ auto svg_picture(SvgSample sample) -> const Option<svg::Picture> & {
     }
     case SvgSample::Gradients: {
         static const auto picture = load_svg(gradients_svg);
+        return picture;
+    }
+    case SvgSample::Use: {
+        static const auto picture = load_svg(use_svg);
+        return picture;
+    }
+    case SvgSample::Clips: {
+        static const auto picture = load_svg(clips_svg);
         return picture;
     }
     }
