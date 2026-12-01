@@ -38,6 +38,8 @@ struct LazyScrollPosition {
 };
 
 enum class LazyScrollStatus { Idle, Requested, Animating, Finished, Cancelled };
+// Center offsets are relative to the line's midpoint alignment, in logical scroll direction.
+enum class LazyScrollAlignment { Start, Center };
 
 class LazyItemPin;
 }
@@ -74,12 +76,13 @@ struct LazyStateData {
     Option<Index> requested;
     Scalar request_offset{};
     Serial request_duration{};
+    LazyScrollAlignment request_alignment{};
     Serial request_revision{};
     LazyScrollStatus scroll_status{};
     Option<Box<rstd::dyn<rstd::FnMut<void()>>>> wake;
     Option<Box<rstd::dyn<rstd::FnMut<Result<LazyItemPin, UiError>(Index)>>>> pin;
     Option<Box<rstd::dyn<rstd::FnMut<void(const Key &)>>>> forget_item_state;
-    auto request(Index index, Scalar offset, Serial duration) -> Result<empty, UiError>;
+    auto request(Index index, Scalar offset, Serial duration, LazyScrollAlignment alignment) -> Result<empty, UiError>;
     auto publish_layout(LazyLayoutInfo next) -> Result<empty, UiError>;
 };
 
@@ -122,12 +125,13 @@ class LazyState {
     auto pin_item(Index index) -> Result<LazyItemPin, UiError>;
     auto forget_item_state(const Key &key) -> Result<empty, UiError>;
     static auto restore(LazyScrollPosition position) -> Result<LazyState, UiError>;
-    auto request_scroll_to_item(Index index, Scalar offset = 0) -> Result<empty, UiError> {
-        return data_.get()->request(index, offset, 0);
+    auto request_scroll_to_item(Index index, Scalar offset = 0,
+                                LazyScrollAlignment alignment = LazyScrollAlignment::Start) -> Result<empty, UiError> {
+        return data_.get()->request(index, offset, 0, alignment);
     }
-    auto animate_scroll_to_item(Index index, Scalar offset = 0, Serial duration_ns = 250'000'000)
-        -> Result<empty, UiError> {
-        return data_.get()->request(index, offset, duration_ns);
+    auto animate_scroll_to_item(Index index, Scalar offset = 0, Serial duration_ns = 250'000'000,
+                                LazyScrollAlignment alignment = LazyScrollAlignment::Start) -> Result<empty, UiError> {
+        return data_.get()->request(index, offset, duration_ns, alignment);
     }
 };
 

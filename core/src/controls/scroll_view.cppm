@@ -9,6 +9,7 @@ class ScrollInteraction;
 }
 
 export namespace vui {
+class ScrollState;
 enum class ScrollAnimationStatus { Running, Finished, Cancelled };
 
 class ScrollAnimation {
@@ -73,7 +74,9 @@ class ScrollNestedBinding {
 namespace vui {
 class ScrollInteraction {
     friend class ScrollDeltaLease;
-    enum class Mode { Idle, Pending, Drag, NestedDrag, Animate, Programmatic, Wheel } mode_{Mode::Idle};
+    friend class ScrollState;
+    enum class Mode { Idle, Pending, Drag, NestedDrag, Animate, Programmatic, Wheel, WheelDelta } mode_{Mode::Idle};
+    enum class UserActivity { None, Drag, Wheel, Discrete } user_activity_{UserActivity::None};
     enum class Phase { Rest, Decay, Spring };
     struct Axis {
         Phase phase{Phase::Rest};
@@ -92,6 +95,7 @@ class ScrollInteraction {
     ScrollStyle &style_;
     bool focus_on_pointer_;
     Signal<void(UserScroll)> &changed_;
+    Signal<void(bool)> &activity_changed_;
     Option<Box<ScrollDeltaResolver>> &resolve_delta_;
     Option<Box<ScrollSnapLayout>> &snap_layout_;
     rstd::rc::Weak<ScrollInteraction> owner_;
@@ -111,6 +115,18 @@ class ScrollInteraction {
     Option<UiError> error_;
     Option<OffsetAnimation> animation_;
     Option<detail::WheelScrollMotion> wheel_;
+    struct WheelDelta {
+        rstd::rc::Weak<ScrollInteraction> owner;
+        Serial gesture;
+        Box<ScrollDeltaCompletion> complete;
+        WheelDelta(rstd::rc::Weak<ScrollInteraction> owner, Serial gesture, Box<ScrollDeltaCompletion> complete)
+            : owner(rstd::move(owner)), gesture(gesture), complete(rstd::move(complete)) {}
+        ~WheelDelta();
+        auto finish() const -> Option<rstd::rc::Rc<ScrollInteraction>>;
+    };
+    Option<Serial> wheel_deadline_;
+    DeviceId wheel_device_{};
+    bool publishing_activity_{};
     Option<Box<ScrollDeltaCompletion>> pending_delta_;
     Point decay_position_;
     Point fling_velocity_;
@@ -160,7 +176,14 @@ class ScrollInteraction {
         if (motion_.binding.alive())
             session_.motion().request(motion_.id);
     }
-    auto acquire() -> bool;
+    void set_user_activity(UserActivity activity);
+    auto reset_motion(bool clamp, bool release, bool request) -> bool;
+    auto interrupt_for_wheel() -> bool;
+    auto reserve_wheel_delta() -> ScrollDeltaLease { return ScrollDeltaLease(owner_, gesture_); }
+    auto begin_wheel_delta(Serial gesture) -> bool;
+    void wheel_moved(DeviceId device);
+    void wheel_ended(DeviceId device, ScrollPhase phase, Option<bool> momentum);
+    auto acquire(TakeoverPolicy policy = TakeoverPolicy::PreserveCurrent) -> bool;
     auto owns_delta(Serial gesture) -> bool;
     auto local_event(const InputSnapshot &snapshot, const InputEvent &input) -> Option<InputEvent>;
     auto drag_value(Point position, const ViewportMetrics &metrics) const -> Point;
@@ -214,6 +237,7 @@ class ScrollInteraction {
     void restart_animation(Point from, Serial time);
     auto sample_animation(MotionContext &context, const ViewportMetrics &metrics) -> Result<MotionStatus, MotionError>;
     auto sample_wheel(MotionContext &context, const ViewportMetrics &metrics) -> Result<MotionStatus, MotionError>;
+    auto sample_motion(MotionContext &context) -> Result<MotionStatus, MotionError>;
     auto moving() const -> bool {
         return mode_ == Mode::Animate || mode_ == Mode::Programmatic || mode_ == Mode::Wheel;
     }
@@ -222,10 +246,11 @@ class ScrollInteraction {
 
   public:
     ScrollInteraction(UiSession &session, UiId root, UiId viewport, ScrollStyle &style, bool focus_on_pointer,
-                      Signal<void(UserScroll)> &changed, Option<Box<ScrollDeltaResolver>> &resolve_delta,
-                      Option<Box<ScrollSnapLayout>> &snap_layout)
-        : session_(session), root_(root), viewport_(viewport), style_(style), focus_on_pointer_(focus_on_pointer), changed_(changed),
-          resolve_delta_(resolve_delta), snap_layout_(snap_layout) {
+                      Signal<void(UserScroll)> &changed, Signal<void(bool)> &activity_changed,
+                      Option<Box<ScrollDeltaResolver>> &resolve_delta, Option<Box<ScrollSnapLayout>> &snap_layout)
+        : session_(session), root_(root), viewport_(viewport), style_(style), focus_on_pointer_(focus_on_pointer),
+          changed_(changed), activity_changed_(activity_changed), resolve_delta_(resolve_delta),
+          snap_layout_(snap_layout) {
         configure();
     }
     ~ScrollInteraction();
@@ -238,8 +263,8 @@ class ScrollInteraction {
         inverse_ = None();
     }
     static auto make(UiSession &session, UiId root, UiId viewport, ScrollStyle &style, bool focus_on_pointer,
-                     Signal<void(UserScroll)> &changed, Option<Box<ScrollDeltaResolver>> &resolve_delta,
-                     Option<Box<ScrollSnapLayout>> &snap_layout)
+                     Signal<void(UserScroll)> &changed, Signal<void(bool)> &activity_changed,
+                     Option<Box<ScrollDeltaResolver>> &resolve_delta, Option<Box<ScrollSnapLayout>> &snap_layout)
         -> Result<rstd::rc::Rc<ScrollInteraction>, ControlError>;
     void stop(bool clamp = true, bool release = true, bool request = true);
     auto rebase_offset(Point value) -> Result<empty, UiError>;
@@ -270,11 +295,19 @@ class ScrollState {
     ScrollStyle style_;
     bool focus_on_pointer_;
     Signal<void(UserScroll)> user_scrolled_;
+    Signal<void(bool)> user_scroll_activity_;
     Option<Box<ScrollDeltaResolver>> resolve_delta_;
     Option<Box<ScrollSnapLayout>> snap_layout_;
     Option<rstd::rc::Rc<ScrollInteraction>> interaction_;
     static auto shift(Scalar value, Scalar amount, Scalar step, Scalar maximum) -> Scalar;
     static auto consumed(Scalar change, Scalar step, Scalar amount) -> Scalar;
+    auto handle_wheel(EventContext &context, const RoutedEvent &event, ViewportMetrics metrics) -> bool;
+
+    auto on_user_scroll_activity(UiDocument &ui, auto callback) -> Result<Binding, UiError> {
+        auto connected = user_scroll_activity_.connect(ui.bindings(), rstd::move(callback));
+        return connected.is_ok() ? Result<Binding, UiError>(Ok(rstd::move(connected).unwrap()))
+                                 : Result<Binding, UiError>(Err(UiError::Limit));
+    }
 
   public:
     ScrollState(UiId viewport, ScrollStyle style, bool focus_on_pointer = true)
@@ -338,6 +371,12 @@ class ScrollView {
     static auto on_user_scrolled(UiDocument &ui, UiId id, auto callback) -> Result<Binding, UiError> {
         auto state = ui.state<ScrollState>(id);
         return state ? state->on_user_scrolled(ui, rstd::move(callback))
+                     : Result<Binding, UiError>(Err(UiError::InvalidId));
+    }
+    // Notifies changes only; connecting does not replay the current activity.
+    static auto on_user_scroll_activity(UiDocument &ui, UiId id, auto callback) -> Result<Binding, UiError> {
+        auto state = ui.state<ScrollState>(id);
+        return state ? state->on_user_scroll_activity(ui, rstd::move(callback))
                      : Result<Binding, UiError>(Err(UiError::InvalidId));
     }
     static auto create(UiSession &session, UiId content, NodeStyle style, ScrollStyle scroll = {})

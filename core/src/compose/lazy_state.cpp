@@ -129,12 +129,14 @@ auto LazyState::forget_item_state(const Key &key) -> Result<empty, UiError> {
     return Ok(empty{});
 }
 
-auto LazyStateData::request(Index index, Scalar offset, Serial duration) -> Result<empty, UiError> {
-    if (!finite(offset))
+auto LazyStateData::request(Index index, Scalar offset, Serial duration, LazyScrollAlignment alignment)
+    -> Result<empty, UiError> {
+    if (!finite(offset) || (alignment != LazyScrollAlignment::Start && alignment != LazyScrollAlignment::Center))
         return Err(UiError::InvalidValue);
     requested = Some(index);
     request_offset = offset;
     request_duration = duration;
+    request_alignment = alignment;
     ++request_revision;
     scroll_status = LazyScrollStatus::Requested;
     if (wake)

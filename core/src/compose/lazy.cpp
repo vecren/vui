@@ -268,6 +268,7 @@ class LazyRuntime {
     UiDocument *document_{};
     UiId node_, viewport_, scroll_;
     Option<Binding> metrics_;
+    Option<Binding> user_scroll_activity_;
 
     auto main(Size value) const -> Scalar { return horizontal_ ? value.width : value.height; }
     auto cross(Size value) const -> Scalar { return horizontal_ ? value.height : value.width; }
@@ -460,8 +461,8 @@ class LazyRuntime {
         return true;
     }
 
-    auto request_window(Index first_item, Scalar logical, Scalar viewport, Option<Index> measure = {})
-        -> Result<empty, UiError> {
+    auto request_window(Index first_item, Scalar logical, Scalar viewport, Option<Index> measure,
+                        Option<Index> center_line) -> Result<empty, UiError> {
         Vec<Index> wanted;
         const auto visible_begin = geometry_.line_at(larger(0, logical - start_padding()), line_count());
         auto begin = visible_begin > options_.overscan ? visible_begin - options_.overscan : 0;
@@ -486,22 +487,36 @@ class LazyRuntime {
         const auto limit = usize(options_.max_materialized);
         auto active_header = first_item < content_.count() ? content_.header_before(first_item) : None<Index>();
         auto previous_header = sticky_;
-        sticky_ = active_header;
         next_sticky_line_ = None();
-        const auto regular_limit = active_header && limit != usize() ? limit - usize(1) : limit;
-        const auto add_line = [&](Index line) -> Result<empty, UiError> {
+        const auto append_line = [&](Index line, usize line_limit,
+                                     bool include_header = false) -> Result<empty, UiError> {
             if (!grid_) {
-                if (active_header != Some(line))
+                if (include_header || active_header != Some(line))
                     wanted.push(Index(line));
                 return Ok(empty{});
             }
             const auto row = rstd_try(lines_.line_at(line, span()));
-            for (usize i{}; i < row.spans.len() && wanted.len() < regular_limit; ++i) {
+            for (usize i{}; i < row.spans.len() && wanted.len() < line_limit; ++i) {
                 const auto item = row.first + Index(i.to_primitive());
-                if (active_header != Some(item))
+                if (include_header || active_header != Some(item))
                     wanted.push(Index(item));
             }
             return Ok(empty{});
+        };
+        bool header_in_target{};
+        if (center_line) {
+            rstd_try(append_line(*center_line, limit, true));
+            for (auto item : wanted)
+                header_in_target |= active_header == Some(Index(item));
+            if (!header_in_target && wanted.len() == limit)
+                active_header = None();
+        }
+        sticky_ = active_header;
+        // Pins are composed first and may truncate the requested window.
+        const auto priority = pins_.is_empty() ? usize() : wanted.len();
+        const auto regular_limit = active_header && !header_in_target && limit != usize() ? limit - usize(1) : limit;
+        const auto add_line = [&](Index line) -> Result<empty, UiError> {
+            return center_line == Some(line) ? Result<empty, UiError>(Ok(empty{})) : append_line(line, regular_limit);
         };
         for (auto line = visible_begin;
              line < line_count() && Serial(line) <= overscan_end && wanted.len() < regular_limit; ++line)
@@ -513,12 +528,19 @@ class LazyRuntime {
         for (auto line = overscan_end + 1; line < line_count() && line <= keep_end && wanted.len() < regular_limit;
              ++line)
             rstd_try(add_line(Index(line)));
-        rstd::slice_::sort_unstable_by(wanted.as_mut_slice().as_mut_ref(), [](Index a, Index b) { return a < b; });
+        if (priority < wanted.len()) {
+            auto [reserved, window] = rstd::slice_::split_at_mut(wanted.as_mut_slice().as_mut_ref(), priority);
+            rstd::slice_::sort_unstable_by(window, [](Index a, Index b) { return a < b; });
+        }
         if (active_header) {
             auto next = content_.header_after(*active_header);
-            if (next && (!grid_ || (!wanted.is_empty() && *next <= wanted[wanted.len() - usize(1)])))
+            auto last = wanted.is_empty() ? 0 : wanted[wanted.len() - usize(1)];
+            if (priority != usize())
+                last = rstd::cmp::max(last, wanted[priority - usize(1)]);
+            if (next && (!grid_ || (!wanted.is_empty() && *next <= last)))
                 next_sticky_line_ = Some(rstd_try(line_for(*next)));
-            wanted.push(Index(*active_header));
+            if (!header_in_target)
+                wanted.push(Index(*active_header));
         }
         bool changed = wanted.len() != requested_.len();
         for (usize i{}; !changed && i < wanted.len(); ++i)
@@ -667,6 +689,14 @@ class LazyRuntime {
         return Ok(empty{});
     }
 
+    auto line_start(Index line, Scalar logical, Scalar line_extent) const -> Scalar {
+        const auto count = line_count();
+        const auto rank = options_.reverse_layout ? count - 1 - line : line;
+        const auto start = options_.reverse_layout ? extent_ - logical - line_extent : logical;
+        return start + arrangement_offset(options_.main_arrangement, arranged_extent_ - extent_, rank, count,
+                                          options_.reverse_layout);
+    }
+
     auto item_bounds(usize child) const -> Rect {
         const auto &place = placements_[child];
         auto logical = start_padding() + geometry_.position(place.cell.line);
@@ -675,11 +705,7 @@ class LazyRuntime {
             if (next_sticky_line_)
                 logical = smaller(logical, start_padding() + geometry_.position(*next_sticky_line_) - place.extent);
         }
-        auto along = options_.reverse_layout ? extent_ - logical - place.extent : logical;
-        const auto count = line_count();
-        const auto rank = options_.reverse_layout ? count - 1 - place.cell.line : place.cell.line;
-        along += arrangement_offset(options_.main_arrangement, arranged_extent_ - extent_, rank, count,
-                                    options_.reverse_layout);
+        auto along = line_start(place.cell.line, logical, place.extent);
         const auto &slot = slots_in_use_[child];
         if (slot.moving_before)
             along = moving_origin_ + (*slot.moving_before ? -place.extent : moving_extent_);
@@ -781,12 +807,7 @@ class LazyRuntime {
         for (const auto &line : measured_lines_) {
             if (!line.complete())
                 continue;
-            const auto logical = start_padding() + geometry_.position(line.index);
-            auto start = options_.reverse_layout ? extent_ - logical - line.extent : logical;
-            const auto rank = options_.reverse_layout ? line_count() - 1 - line.index : line.index;
-            start += arrangement_offset(options_.main_arrangement, arranged_extent_ - extent_, rank, line_count(),
-                                        options_.reverse_layout);
-            auto target = start;
+            auto target = line_start(line.index, start_padding() + geometry_.position(line.index), line.extent);
             const auto free = viewport - line.extent;
             if (request.alignment == ScrollSnapAlignment::Center)
                 target -= free * .5;
@@ -839,11 +860,15 @@ class LazyRuntime {
 
     auto resolve_delta(const Rc<LazyRuntime> &owner, Point delta, ViewportMetrics metrics, bool can_defer,
                        Option<ScrollDeltaLease> lease) -> Result<Option<ScrollDeltaResolution>, UiError> {
-        if (!document_ || !geometry_ready_ || item_window_revision_)
+        if (!document_)
             return Ok(None<ScrollDeltaResolution>());
         const auto amount = oriented(axis(delta));
         const auto viewport = main(metrics.viewport);
         if (!finite(amount) || viewport <= 0)
+            return Ok(None<ScrollDeltaResolution>());
+        if (amount && cancel_center_scroll())
+            schedule(owner);
+        if (!geometry_ready_ || item_window_revision_)
             return Ok(None<ScrollDeltaResolution>());
         const auto maximum = axis(metrics.maximum);
         const auto position = scroll_offset(metrics);
@@ -918,26 +943,59 @@ class LazyRuntime {
         return Ok(empty{});
     }
 
-    auto scroll_to(Scalar target, Scalar maximum, Scalar viewport, Scalar &logical) -> Result<empty, UiError> {
+    void finish_index_scroll(LazyScrollStatus status) {
+        state_.get()->scroll_status = status;
+        state_.get()->requested = None();
+        scroll_animation_ = None();
+    }
+
+    auto center_scroll_requested() const -> bool {
+        return state_ && state_->requested && state_->request_alignment == LazyScrollAlignment::Center;
+    }
+
+    auto cancel_center_scroll() -> bool {
+        if (!center_scroll_requested())
+            return false;
+        finish_index_scroll(LazyScrollStatus::Cancelled);
+        return true;
+    }
+
+    auto prepare_center_scroll() -> Result<empty, UiError> {
+        const auto status = rstd_try(ScrollView::status(*document_, scroll_));
+        if (status.dragging) {
+            finish_index_scroll(LazyScrollStatus::Cancelled);
+            return Ok(empty{});
+        }
+        if (scroll_delta_)
+            finish_scroll_delta();
+        if (scroll_animation_ && animation_request_ != state_->request_revision) {
+            if (scroll_animation_->status() == ScrollAnimationStatus::Running)
+                rstd_try(ScrollView::stop(*document_, scroll_));
+            scroll_animation_ = None();
+        }
+        if (scroll_animation_ && scroll_animation_->status() == ScrollAnimationStatus::Cancelled)
+            finish_index_scroll(LazyScrollStatus::Cancelled);
+        return Ok(empty{});
+    }
+
+    auto scroll_to(Scalar target, Scalar maximum, Scalar viewport, Scalar &logical) -> Result<bool, UiError> {
         auto &state = *state_.get();
         if (state.request_duration) {
             if (scroll_animation_ && animation_request_ == state.request_revision) {
                 switch (scroll_animation_->status()) {
                 case ScrollAnimationStatus::Cancelled:
-                    state.scroll_status = LazyScrollStatus::Cancelled;
-                    state.requested = None();
-                    scroll_animation_ = None();
-                    return Ok(empty{});
+                    finish_index_scroll(LazyScrollStatus::Cancelled);
+                    return Ok(false);
                 case ScrollAnimationStatus::Running: {
                     auto retargeted = ScrollView::retarget_offset(*document_, scroll_, *scroll_animation_,
                                                                   physical_offset(target, maximum));
-                    if (retargeted.is_err() && retargeted.unwrap_err() == UiError::Cancelled) {
-                        state.scroll_status = LazyScrollStatus::Cancelled;
-                        state.requested = None();
-                        scroll_animation_ = None();
-                        return Ok(empty{});
+                    if (retargeted.is_err()) {
+                        const auto error = retargeted.unwrap_err();
+                        if (error != UiError::Cancelled)
+                            return Err(error);
+                        finish_index_scroll(LazyScrollStatus::Cancelled);
                     }
-                    return retargeted;
+                    return Ok(false);
                 }
                 case ScrollAnimationStatus::Finished:
                     break;
@@ -952,15 +1010,23 @@ class LazyRuntime {
                     *document_, scroll_, physical_offset(target, maximum), state.request_duration)));
                 animation_request_ = state.request_revision;
                 state.scroll_status = LazyScrollStatus::Animating;
-                return Ok(empty{});
+                return Ok(false);
             }
         }
         rstd_try(ScrollView::set_offset(*document_, scroll_, physical_offset(target, maximum)));
         logical = target;
-        state.scroll_status = LazyScrollStatus::Finished;
-        state.requested = None();
-        scroll_animation_ = None();
-        return Ok(empty{});
+        return Ok(true);
+    }
+
+    auto measured_center_offset(Index target, Scalar maximum, Scalar viewport) const -> Option<Scalar> {
+        for (const auto &line : measured_lines_) {
+            if (line.index != target || !line.complete())
+                continue;
+            const auto start = line_start(line.index, start_padding() + geometry_.position(line.index), line.extent);
+            const auto physical = start + (line.extent - viewport) * .5;
+            return Some(options_.reverse_layout ? maximum - physical : physical);
+        }
+        return None();
     }
 
     auto measured_anchor_offset(Index line_index, Scalar offset) const -> Option<Scalar> {
@@ -1001,13 +1067,30 @@ class LazyRuntime {
         const auto requested = state_->requested;
         Option<Index> rebased_index;
         Option<Scalar> rebased_offset;
-        if (requested && content_.count()) {
+        Option<Index> center_line;
+        Option<Scalar> center_offset;
+        bool center_arrived{};
+        const auto centered = center_scroll_requested();
+        if (centered)
+            rstd_try(prepare_center_scroll());
+        if (state_->requested && content_.count()) {
             const auto index = *requested < content_.count() ? *requested : content_.count() - 1;
             const auto line = rstd_try(line_for(index));
             if (old_line_count != line_count())
                 return document_->invalidate_layout(node_);
-            auto target = smaller(larger(0, geometry_.position(line) + state_->request_offset), maximum);
-            rstd_try(scroll_to(target, maximum, viewport, logical));
+            if (centered) {
+                center_offset = measured_center_offset(line, maximum, viewport);
+                if (center_offset) {
+                    const auto target = smaller(larger(0, *center_offset + state_->request_offset), maximum);
+                    center_arrived = rstd_try(scroll_to(target, maximum, viewport, logical));
+                }
+                if (state_->requested)
+                    center_line = Some(Index(line));
+            } else {
+                const auto target = smaller(larger(0, geometry_.position(line) + state_->request_offset), maximum);
+                if (rstd_try(scroll_to(target, maximum, viewport, logical)))
+                    finish_index_scroll(LazyScrollStatus::Finished);
+            }
         } else if (rebase_) {
             auto adjusted = logical;
             if (anchor_ && content_.count()) {
@@ -1043,7 +1126,8 @@ class LazyRuntime {
         const LazyScrollPosition position =
             first_item < content_.count() ? LazyScrollPosition{first_item, larger(0, logical - geometry_.position(first))}
                                           : LazyScrollPosition{};
-        rstd_try(request_window(first_item, logical, viewport, scroll_delta_ ? scroll_delta_->measure : None<Index>()));
+        rstd_try(request_window(first_item, logical, viewport, scroll_delta_ ? scroll_delta_->measure : None<Index>(),
+                                center_line));
         if (rebased_index && before_consuming == logical && (item_window_revision_ || rebased_offset)) {
             // A regrouped line can start with a different key than the reflow anchor.
             if (item_window_revision_)
@@ -1062,6 +1146,16 @@ class LazyRuntime {
         item_rebase_delta_ += rebase_delta;
         if (old_line_count != line_count())
             return document_->invalidate_layout(node_);
+        if (center_line && !item_window_revision_) {
+            if (center_arrived) {
+                finish_index_scroll(LazyScrollStatus::Finished);
+            } else if (!center_offset) {
+                // Pins can leave too little room for a complete target line.
+                if (scroll_animation_ && scroll_animation_->status() == ScrollAnimationStatus::Running)
+                    rstd_try(ScrollView::stop(*document_, scroll_));
+                finish_index_scroll(LazyScrollStatus::Cancelled);
+            }
+        }
         const auto physical = axis(physical_offset(logical, maximum));
         if (!item_window_revision_)
             rstd_try(place_moving_items(first, physical + stretch, viewport));
@@ -1144,7 +1238,7 @@ class LazyRuntime {
         }
         if (index >= content_.count())
             return;
-        if (state_.get()->request(index, 0, 0).is_ok())
+        if (state_.get()->request(index, 0, 0, LazyScrollAlignment::Start).is_ok())
             context.prevent_default();
     }
 
@@ -1447,6 +1541,11 @@ class LazyRuntime {
                     live->get()->schedule(*live);
             }));
         const auto weak = owner.downgrade();
+        auto activity = rstd_try(ScrollView::on_user_scroll_activity(document, scroll, [weak](bool active) {
+            if (active)
+                if (auto live = weak.upgrade(); live && live->get()->cancel_center_scroll())
+                    live->get()->schedule(*live);
+        }));
         auto focus = session.input().on_focus_search(
             scroll,
             [weak](const InputSnapshot &snapshot, FocusDirection direction) {
@@ -1489,6 +1588,7 @@ class LazyRuntime {
         viewport_ = viewport;
         scroll_ = scroll;
         metrics_ = Some(rstd::move(observed));
+        user_scroll_activity_ = Some(rstd::move(activity));
         focus_search_ = Some(focus.unwrap());
         return Ok(empty{});
     }
@@ -1500,6 +1600,7 @@ class LazyRuntime {
         focus_invalidated_ = false;
         session_ = nullptr;
         metrics_ = None();
+        user_scroll_activity_ = None();
         if (scroll_delta_)
             finish_scroll_delta();
         if (document_) {
