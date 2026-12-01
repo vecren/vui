@@ -26,6 +26,7 @@ struct TextFieldOptions {
     Index min_lines{1}, max_lines{};
     bool propagate_escape{};
     TextInputAction input_action{};
+    bool secure{};
     auto valid() const -> bool {
         return min_lines > 0 && (!max_lines || max_lines >= min_lines) && valid_text_input_action(input_action);
     }
@@ -82,11 +83,12 @@ class TextFieldState {
     Signal<void(EventContext &, const TextEditState &)> submitted_, cancelled_;
     Option<StateBinding<TextEditState>> binding_;
 
-    auto describe(ref<str> text) -> Result<empty, UiError>;
+    auto describe() -> Result<empty, UiError>;
     auto show_text() -> Result<empty, UiError>;
+    void update_surrounding(const TextEditState &value);
     auto observe() -> Result<empty, TextFieldError>;
-    auto configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options,
-                         ref<str> semantic_label) -> Result<empty, TextFieldError>;
+    auto configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options)
+        -> Result<empty, TextFieldError>;
     auto caret_visible() const -> bool;
     void reset_blink();
     void finish_focus(bool blur);
@@ -105,6 +107,8 @@ class TextFieldState {
         return true;
     }
     void reset_native(EventContext &context, bool composing);
+    auto layout_index(Index index, TextBoundaryBias bias = TextBoundaryBias::After) const -> Index;
+    auto committed_index(Index index) const -> Result<Index, TextError>;
     auto hit(Point point) -> Option<Index>;
     auto range_boxes(TextRange range) const -> Vec<TextRangeBox>;
     auto move_in_lines(Key key, const TextEditState &value, bool extend) -> bool;

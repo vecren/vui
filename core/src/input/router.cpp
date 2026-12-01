@@ -537,12 +537,23 @@ void EventRouter::cancel_subtree_inputs(UiId root, bool current) {
         failure_ = Some(cancelled.unwrap_err());
 }
 
+auto EventRouter::text_client_entry(UiId client) const -> const TextClientEntry * {
+    for (const auto &entry : text_clients_)
+        if (entry.client == client)
+            return &entry;
+    return nullptr;
+}
+
+auto EventRouter::text_client_entry(UiId client) -> TextClientEntry * {
+    return const_cast<TextClientEntry *>(static_cast<const EventRouter &>(*this).text_client_entry(client));
+}
+
 auto EventRouter::current_text_state() const -> Option<TextInputState> {
     if (text_request_.is_none() || text_client_.is_none())
         return None();
-    for (const auto &entry : surroundings_)
-        if (entry.client == *text_client_)
-            return Some(TextInputState{*text_request_, TextSurrounding(entry.value), entry.cause});
+    const auto *entry = text_client_entry(*text_client_);
+    if (entry && !entry->secure && !text_request_->secure)
+        return Some(TextInputState{*text_request_, TextSurrounding(entry->surrounding), entry->cause});
     return Some(TextInputState{*text_request_});
 }
 
@@ -610,8 +621,10 @@ void EventRouter::refresh_text_input(bool force) {
     if (client.is_none())
         return;
     const auto action = node->text_input_action;
-    const bool restart = text_request_ && text_request_->action != action;
-    TextInputRequest request{text_request_ && !restart ? text_request_->session : new_session(), *area, action};
+    const auto *entry = text_client_entry(*client);
+    const bool secure = entry && entry->secure;
+    const bool restart = text_request_ && (text_request_->action != action || text_request_->secure != secure);
+    TextInputRequest request{text_request_ && !restart ? text_request_->session : new_session(), *area, action, secure};
     if (!force && text_request_ == Some(request) && native_text_state_.is_none())
         return;
     text_client_ = client;
@@ -775,7 +788,7 @@ auto EventRouter::end() -> Result<empty, InputError> {
                 behavior->binding->disconnect();
             return document_.valid(behavior->target) && (behavior->binding.is_none() || behavior->binding->alive());
         });
-        surroundings_.retain([&](const auto &entry) { return document_.valid(entry.client); });
+        text_clients_.retain([&](const auto &entry) { return document_.valid(entry.client); });
         focus_policies_.retain([&](const auto &policy) { return document_.valid(policy.node); });
         wheel_pass_through_.retain([&](const auto &entry) {
             if (!document_.valid(entry.target))
@@ -992,6 +1005,36 @@ auto EventRouter::clear_native_text_input() -> Result<empty, InputError> {
     return Ok(empty{});
 }
 
+auto EventRouter::text_client_changed(UiId client) -> Result<empty, InputError> {
+    const auto *entry = text_client_entry(client);
+    if (entry && !entry->secure && !entry->surrounding.present())
+        text_clients_.retain([&](const auto &value) { return value.client != client; });
+    if (!busy_ && document_.can_route()) {
+        begin();
+        return end();
+    }
+    document_.bindings().wake();
+    return Ok(empty{});
+}
+
+auto EventRouter::set_text_input_secure(UiId client, bool secure) -> Result<empty, InputError> {
+    if (closed_)
+        return Err(InputError::Unavailable);
+    if (!document_.valid(client))
+        return Err(InputError::InvalidId);
+    if (auto *entry = text_client_entry(client)) {
+        if (entry->secure == secure)
+            return Ok(empty{});
+        entry->secure = secure;
+        entry->surrounding = {};
+        entry->cause = TextChangeCause::Other;
+    } else if (secure)
+        text_clients_.push({.client = client, .secure = true});
+    else
+        return Ok(empty{});
+    return text_client_changed(client);
+}
+
 auto EventRouter::set_text_input_surrounding(UiId client, TextSurrounding surrounding, TextChangeCause cause)
     -> Result<empty, InputError> {
     if (closed_)
@@ -1000,27 +1043,16 @@ auto EventRouter::set_text_input_surrounding(UiId client, TextSurrounding surrou
         return Err(InputError::InvalidId);
     if (!surrounding.valid() || unsigned(cause) > unsigned(TextChangeCause::Other))
         return Err(InputError::InvalidEvent);
-    SurroundingEntry *found{};
-    for (auto &entry : surroundings_)
-        if (entry.client == client) {
-            found = &entry;
-            break;
-        }
-    if (found && found->value == surrounding)
+    if (auto *entry = text_client_entry(client)) {
+        if (entry->secure || entry->surrounding == surrounding)
+            return Ok(empty{});
+        entry->surrounding = rstd::move(surrounding);
+        entry->cause = cause;
+    } else if (surrounding.present())
+        text_clients_.push({client, rstd::move(surrounding), cause});
+    else
         return Ok(empty{});
-    if (!surrounding.present())
-        surroundings_.retain([&](const auto &entry) { return entry.client != client; });
-    else if (found) {
-        found->value = rstd::move(surrounding);
-        found->cause = cause;
-    } else
-        surroundings_.push({client, rstd::move(surrounding), cause});
-    if (!busy_ && document_.can_route()) {
-        begin();
-        return end();
-    }
-    document_.bindings().wake();
-    return Ok(empty{});
+    return text_client_changed(client);
 }
 
 auto EventRouter::clear_clipboard() -> Result<empty, InputError> {
@@ -2031,7 +2063,7 @@ auto EventRouter::close() -> Result<empty, InputError> {
     arena_.close();
     contacts_.clear();
     pointers_.clear();
-    surroundings_.clear();
+    text_clients_.clear();
     clipboard_pending_.clear();
     delivered_text_state_ = None();
     update_ = None();

@@ -78,7 +78,7 @@ void WaylandText::apply_state() {
     auto window = surrounding(state);
     bool supports_surrounding = window.is_some();
     bool fresh = !enabled_ || sent_state_.is_none() || sent_state_->request.session != state.request.session ||
-                 (sent_surrounding_ && !supports_surrounding);
+                 sent_state_->request.secure != state.request.secure || (sent_surrounding_ && !supports_surrounding);
     if (fresh && enabled_) {
         ffi::disable(input_);
         record_commit(nullptr, false);
@@ -92,6 +92,8 @@ void WaylandText::apply_state() {
         }
         ++epoch_;
         ffi::enable(input_);
+        if (state.request.secure)
+            ffi::password_content(input_);
         enabled_ = true;
         sent_surrounding_ = false;
     }

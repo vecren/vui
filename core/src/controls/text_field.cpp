@@ -4,6 +4,11 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+namespace {
+constexpr auto secure_mask = "\u2022"_str;
+constexpr auto secure_mask_width = Index(secure_mask->len().to_primitive());
+}
+
 auto TextFieldStyle::valid() const -> bool {
     return format.valid() && text.valid() && placeholder.valid() && selection.valid() && caret.valid() &&
            composition.valid() && effects.valid() && finite(caret_width) && caret_width > 0 &&
@@ -68,6 +73,34 @@ void TextFieldState::reset_native(EventContext &context, bool composing) {
         reset_requested_ = true;
 }
 
+auto TextFieldState::layout_index(Index index, TextBoundaryBias bias) const -> Index {
+    if (!options_.secure)
+        return index;
+    const auto boundaries = displayed_.display.graphemes();
+    usize low{}, high = boundaries.len();
+    while (low < high) {
+        const auto mid = (low + high) / usize(2);
+        if (boundaries[mid] < index)
+            low = mid + usize(1);
+        else
+            high = mid;
+    }
+    if (bias == TextBoundaryBias::Before && boundaries[low] != index)
+        --low;
+    return Index(low.to_primitive()) * secure_mask_width;
+}
+
+auto TextFieldState::committed_index(Index index) const -> Result<Index, TextError> {
+    if (options_.secure) {
+        const auto ordinal = usize(index / secure_mask_width);
+        const auto boundaries = displayed_.display.graphemes();
+        if (index % secure_mask_width || ordinal >= boundaries.len())
+            return Err(TextError::InvalidIndex);
+        index = boundaries[ordinal];
+    }
+    return displayed_.committed_index(index);
+}
+
 auto TextFieldState::hit(Point point) -> Option<Index> {
     if (placement_.is_none())
         return None();
@@ -75,7 +108,7 @@ auto TextFieldState::hit(Point point) -> Option<Index> {
     if (found.is_err())
         return None();
     caret_affinity_ = found->affinity;
-    auto committed = displayed_.committed_index(found->byte_index);
+    auto committed = committed_index(found->byte_index);
     return committed.is_ok() ? Some(committed.unwrap()) : None<Index>();
 }
 
@@ -83,8 +116,12 @@ auto TextFieldState::range_boxes(TextRange range) const -> Vec<TextRangeBox> {
     if (range.start == range.end || !placement_)
         return {};
     const auto &layout = placement_->layout;
-    auto start = layout.boundaries().snap(range.start, TextBoundaryBias::Before).unwrap();
-    auto end = layout.boundaries().snap(range.end, TextBoundaryBias::After).unwrap();
+    auto start = layout_index(range.start, TextBoundaryBias::Before);
+    auto end = layout_index(range.end, TextBoundaryBias::After);
+    if (!options_.secure) {
+        start = layout.boundaries().snap(start, TextBoundaryBias::Before).unwrap();
+        end = layout.boundaries().snap(end, TextBoundaryBias::After).unwrap();
+    }
     auto boxes = layout.range_boxes({start, end});
     if (boxes.is_err())
         return {};
@@ -96,7 +133,7 @@ auto TextFieldState::move_in_lines(Key key, const TextEditState &value, bool ext
         return false;
     const auto &layout = placement_->layout;
     const auto lines = layout.lines();
-    const auto caret = layout.caret_grapheme(value.caret, caret_affinity_);
+    const auto caret = layout.caret_grapheme(layout_index(displayed_.caret), caret_affinity_);
     if (caret.is_err())
         return false;
     const auto y = caret->bounds.y + caret->bounds.height / 2;
@@ -124,27 +161,48 @@ auto TextFieldState::move_in_lines(Key key, const TextEditState &value, bool ext
         cursor = found->byte_index;
         caret_affinity_ = found->affinity;
     }
+    auto committed = committed_index(cursor);
+    if (committed.is_err())
+        return false;
     // A visual affinity change can move the caret at the same byte offset.
     session_->document().invalidate_layout(id_).unwrap();
-    return accept(edit_.select({extend ? value.selection.anchor : cursor, cursor}));
+    return accept(edit_.select({extend ? value.selection.anchor : *committed, *committed}));
 }
 
-auto TextFieldState::describe(ref<str> text) -> Result<empty, UiError> {
-    return session_->semantics().set_default(id_, {
-                                                      .role = SemanticsRole::TextField,
-                                                      .label = semantic_label_.clone(),
-                                                      .value = String::make(text),
-                                                      .actions = semantics_action_mask(SemanticsAction::Focus),
-                                                      .merge_descendants = true,
-                                                  });
+auto TextFieldState::describe() -> Result<empty, UiError> {
+    return session_->semantics().set_default(
+        id_, {.role = SemanticsRole::TextField,
+              .label = semantic_label_.clone(),
+              .value = options_.secure ? String{} : String::make(displayed_.text.text()),
+              .actions = semantics_action_mask(SemanticsAction::Focus),
+              .merge_descendants = true});
 }
 
 auto TextFieldState::show_text() -> Result<empty, UiError> {
     auto &ui = session_->document();
-    auto written = ui.set_text(label_, displayed_.display);
+    const auto write = [&]() -> Result<empty, UiError> {
+        if (!options_.secure)
+            return ui.set_text(label_, displayed_.display);
+        const auto count = displayed_.display.graphemes().len() - usize(1);
+        auto masked = String::with_capacity(count * usize(secure_mask_width));
+        for (usize i{}; i < count; ++i)
+            masked.push_str(secure_mask);
+        return ui.set_text(label_, masked.as_str());
+    };
+    auto written = write();
     if (written.is_err())
         return written;
     return ui.set_visible(placeholder_, displayed_.display.text()->is_empty());
+}
+
+void TextFieldState::update_surrounding(const TextEditState &value) {
+    if (options_.secure)
+        return;
+    auto surrounding = session_->input().set_text_input_surrounding(
+        id_, {TextBoundaries(value.text), value.selection.anchor, value.selection.cursor},
+        native_commit_ ? TextChangeCause::InputMethod : TextChangeCause::Other);
+    if (surrounding.is_err())
+        error_ = Some(TextFieldError{.input = Some(surrounding.unwrap_err())});
 }
 
 auto TextFieldState::bind(UiSession &session, UiId id) -> Result<empty, TextFieldError> {
@@ -157,7 +215,12 @@ auto TextFieldState::bind(UiSession &session, UiId id) -> Result<empty, TextFiel
     auto input_action = session.document().set_text_input_action(id, options_.input_action);
     if (input_action.is_err())
         return Err(TextFieldError{.ui = Some(input_action.unwrap_err())});
-    auto described = describe(displayed_.text.text());
+    if (options_.secure) {
+        auto privacy = session.input().set_text_input_secure(id, true);
+        if (privacy.is_err())
+            return Err(TextFieldError{.input = Some(privacy.unwrap_err())});
+    }
+    auto described = describe();
     if (described.is_err())
         return Err(TextFieldError{.ui = Some(described.unwrap_err())});
     auto shown = show_text();
@@ -188,24 +251,26 @@ auto TextFieldState::observe() -> Result<empty, TextFieldError> {
                 if (reset.is_err())
                     field->error_ = Some(TextFieldError{.input = Some(reset.unwrap_err())});
             }
-            auto surrounding = router->set_text_input_surrounding(
-                id, {TextBoundaries(value.text), value.selection.anchor, value.selection.cursor},
-                field->native_commit_ ? TextChangeCause::InputMethod : TextChangeCause::Other);
-            if (surrounding.is_err())
-                field->error_ = Some(TextFieldError{.input = Some(surrounding.unwrap_err())});
+            field->update_surrounding(value);
             field->native_commit_ = field->reset_requested_ = false;
-            if (field->displayed_.text != value.text) {
+            const bool text_changed = field->displayed_.text != value.text;
+            const bool display_changed = field->displayed_.display != value.display;
+            field->displayed_ = value;
+            if (text_changed) {
                 field->vertical_cursor_x_ = None();
                 field->caret_affinity_ = TextAffinity::Downstream;
-                auto described = field->describe(value.text.text());
+            }
+            if (text_changed && !field->options_.secure) {
+                auto described = field->describe();
                 if (described.is_err())
                     return described;
             }
-            field->displayed_ = value;
             field->reset_blink();
-            auto shown = field->show_text();
-            if (shown.is_err())
-                return shown;
+            if (display_changed) {
+                auto shown = field->show_text();
+                if (shown.is_err())
+                    return shown;
+            }
             return ui.invalidate_layout(id);
         });
     if (result.is_err())
@@ -214,8 +279,8 @@ auto TextFieldState::observe() -> Result<empty, TextFieldError> {
     return Ok(empty{});
 }
 
-auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options,
-                                     ref<str> semantic_label) -> Result<empty, TextFieldError> {
+auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options)
+    -> Result<empty, TextFieldError> {
     auto &ui = session_->document();
     auto checked = [](Result<empty, UiError> result) -> Result<empty, TextFieldError> {
         return result.is_err() ? Result<empty, TextFieldError>(Err(TextFieldError{.ui = Some(result.unwrap_err())}))
@@ -250,6 +315,16 @@ auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeho
         caret_blink_rate_ != appearance.caret_blink_rate || options_.read_only != options.read_only;
     if (auto changed = checked(ui.set_text_input_action(id_, options.input_action)); changed.is_err())
         return changed;
+    if (options_.secure != options.secure) {
+        auto privacy = session_->input().set_text_input_secure(id_, options.secure);
+        if (privacy.is_err())
+            return Err(TextFieldError{.input = Some(privacy.unwrap_err())});
+        write_request_ = None();
+        write_version_ = None();
+        placement_ = None();
+        vertical_cursor_x_ = None();
+        caret_affinity_ = TextAffinity::Downstream;
+    }
     if (!options_.read_only && options.read_only) {
         paste_request_ = None();
         paste_version_ = None();
@@ -270,12 +345,6 @@ auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeho
     alignment_ = appearance.format.alignment;
     options_ = options;
     line_height_ = appearance.format.line_height.unwrap_or(appearance.format.size);
-    if (semantic_label_ != semantic_label) {
-        semantic_label_ = String::make(semantic_label);
-        auto described = checked(describe(displayed_.text.text()));
-        if (described.is_err())
-            return described;
-    }
     if (restart_blink)
         reset_blink();
     if (layout_changed)
@@ -290,9 +359,30 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
     if (!appearance.valid() || !options.valid() ||
         (edit.options().single_line && appearance.format.wrap != TextWrap::None))
         return Err(TextFieldError{.ui = Some(UiError::InvalidValue)});
-    auto configured = configure_style(appearance, placeholder, options, semantic_label);
-    if (configured.is_err() || edit_.same_instance(edit))
+    const bool secure_changed = options_.secure != options.secure;
+    const bool label_changed = semantic_label_ != semantic_label;
+    auto configured = configure_style(appearance, placeholder, options);
+    if (configured.is_err())
         return configured;
+    if (label_changed)
+        semantic_label_ = String::make(semantic_label);
+    if (edit_.same_instance(edit)) {
+        if (label_changed || secure_changed) {
+            auto described = describe();
+            if (described.is_err())
+                return Err(TextFieldError{.ui = Some(described.unwrap_err())});
+        }
+        if (secure_changed) {
+            auto shown = show_text();
+            if (shown.is_err())
+                return Err(TextFieldError{.ui = Some(shown.unwrap_err())});
+            auto invalidated = session_->document().invalidate_layout(id_);
+            if (invalidated.is_err())
+                return Err(TextFieldError{.ui = Some(invalidated.unwrap_err())});
+            update_surrounding(displayed_);
+        }
+        return Ok(empty{});
+    }
     auto cancelled = edit_.cancel_composition();
     if (cancelled.is_err())
         return Err(TextFieldError{.edit = Some(cancelled.unwrap_err())});
@@ -312,7 +402,7 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
     offset_ = {};
     vertical_cursor_x_ = None();
     caret_affinity_ = TextAffinity::Downstream;
-    auto described = describe(displayed_.text.text());
+    auto described = describe();
     if (described.is_err())
         return Err(TextFieldError{.ui = Some(described.unwrap_err())});
     auto shown = show_text();
@@ -345,7 +435,7 @@ auto TextFieldState::arrange(LayoutArrangeContext &context, Size size) -> Result
     if (text.is_err())
         return Err(text.unwrap_err());
     placement_ = Some(rstd::move(text).unwrap());
-    auto caret = placement_->layout.caret_grapheme(displayed_.caret, caret_affinity_);
+    auto caret = placement_->layout.caret_grapheme(layout_index(displayed_.caret), caret_affinity_);
     if (caret.is_err())
         return Err(UiError::TextLayoutFailed);
     auto desired = context.desired_child(usize()).unwrap();
@@ -521,7 +611,12 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         return;
     }
     if (input.type == EventType::TextTransaction) {
-        auto result = edit_.apply_input_transaction(*input.transaction.get());
+        const auto &transaction = *input.transaction.get();
+        if (options_.secure && (transaction.delete_before || transaction.delete_after || transaction.editing.present())) {
+            consume(context);
+            return;
+        }
+        auto result = edit_.apply_input_transaction(transaction);
         if (result.is_err())
             error_ = Some(TextFieldError{.edit = Some(result.unwrap_err())});
         else {
@@ -594,7 +689,7 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
     }
     bool changed{};
     if (command && (input.key == Key::C || input.key == Key::X)) {
-        if (!value.selected_text()->is_empty()) {
+        if (!options_.secure && !value.selected_text()->is_empty()) {
             write_request_ = None();
             write_version_ = None();
             auto version = state::read(edit_.value());
@@ -644,12 +739,12 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         changed = accept(input.modifiers.shift ? edit_.redo() : edit_.undo());
     else if (command && input.key == Key::Y)
         changed = accept(edit_.redo());
-    else if (input.key == Key::Left || input.key == Key::Right)
-        changed =
-            accept(edit_.move(input.key == Key::Left ? (command ? TextEditMove::PreviousWord : TextEditMove::Previous)
-                                                     : (command ? TextEditMove::NextWord : TextEditMove::Next),
-                              input.modifiers.shift));
-    else if (line_navigation)
+    else if (input.key == Key::Left || input.key == Key::Right) {
+        const bool word = command && !options_.secure;
+        const auto move = input.key == Key::Left ? (word ? TextEditMove::PreviousWord : TextEditMove::Previous)
+                                                 : (word ? TextEditMove::NextWord : TextEditMove::Next);
+        changed = accept(edit_.move(move, input.modifiers.shift));
+    } else if (line_navigation)
         changed = move_in_lines(input.key, value, input.modifiers.shift);
     else if (input.key == Key::Home || input.key == Key::End)
         changed =

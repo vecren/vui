@@ -97,6 +97,7 @@ struct BasicTextFieldOptions {
     bool select_all_on_focus{}, blur_on_submit{}, propagate_escape{};
     TextInputAction input_action{};
     Option<TextFieldSubmitAction> submitted;
+    bool secure{};
 };
 auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options = {},
                       rstd::source_location source = rstd::source_location::current()) -> Element;

@@ -667,6 +667,13 @@ auto AndroidHost::text_input(Option<TextInputState> state) -> NativeTextInputRes
         return NativeTextInputResult::Failed;
     if (state.is_some() && !state->valid())
         return NativeTextInputResult::Failed;
+    // The Android editor mirrors the whole buffer in a queryable InputConnection.
+    const bool secure = state.is_some() && state->request.secure;
+    if (secure) {
+        if (data_->text.is_none())
+            return NativeTextInputResult::Unsupported;
+        state = None();
+    }
     bool unchanged =
         state.is_some() && data_->text.is_some() && state->request.session == data_->text->request.session &&
         state->request.action == data_->text->request.action && state->change_cause == TextChangeCause::InputMethod;
@@ -688,7 +695,7 @@ auto AndroidHost::text_input(Option<TextInputState> state) -> NativeTextInputRes
         current.env->DeleteLocalRef(encoded);
     }
     if (!current.env->ExceptionCheck())
-        return NativeTextInputResult::Succeeded;
+        return secure ? NativeTextInputResult::Unsupported : NativeTextInputResult::Succeeded;
     current.env->ExceptionClear();
     return NativeTextInputResult::Failed;
 }

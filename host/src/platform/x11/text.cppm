@@ -64,6 +64,7 @@ class X11Text {
     static void ic_destroyed(ffi::XIM, char *data, char *);
     static void instantiate(ffi::Display *, char *data, char *) { reinterpret_cast<X11Text *>(data)->open_im(); }
     void update_focus();
+    auto secure() const -> bool { return state_.is_some() && state_->request.secure; }
     void reset();
     void open_im();
 
@@ -86,7 +87,11 @@ class X11Text {
     auto session() const -> Option<Serial> {
         return state_.is_some() ? Some(Serial(state_->request.session)) : None<Serial>();
     }
-    auto filter(ffi::XEvent &event) -> bool { return display_ && xlib_->XFilterEvent(&event, 0) != 0; }
+    auto filter(ffi::XEvent &event) -> bool {
+        if (secure() && (event.type == ffi::KeyPress || event.type == ffi::KeyRelease))
+            return false;
+        return display_ && xlib_->XFilterEvent(&event, 0) != 0;
+    }
     auto lookup(ffi::XKeyEvent &event, rstd::uint32_t symbol, bool shortcut, bool &invalid) -> TextInput;
 };
 }

@@ -247,12 +247,13 @@ class EventRouter {
     Option<TextInputRequest> text_request_;
     Option<UiId> text_client_;
     NativeTextInputResult text_result_{NativeTextInputResult::Unsupported};
-    struct SurroundingEntry {
+    struct TextClientEntry {
         UiId client;
-        TextSurrounding value;
-        TextChangeCause cause;
+        TextSurrounding surrounding;
+        TextChangeCause cause{TextChangeCause::Other};
+        bool secure{};
     };
-    Vec<SurroundingEntry> surroundings_;
+    Vec<TextClientEntry> text_clients_;
     Option<TextInputState> delivered_text_state_;
     Option<Box<rstd::dyn<rstd::FnMut<Result<String, ClipboardError>()>>>> clipboard_read_;
     Option<Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(ref<str>)>>>> clipboard_write_;
@@ -322,7 +323,10 @@ class EventRouter {
     auto change_focus_capture(UiId target, bool captured) -> Result<empty, InputError>;
     void update_input_mode(InputMode mode);
     void cancel_subtree_inputs(UiId root, bool current = false);
+    auto text_client_entry(UiId client) -> TextClientEntry *;
+    auto text_client_entry(UiId client) const -> const TextClientEntry *;
     auto current_text_state() const -> Option<TextInputState>;
+    auto text_client_changed(UiId client) -> Result<empty, InputError>;
     void notify_text_input(bool force);
     void cancel_text_input(CancelReason reason);
     void refresh_text_input(bool force = false);
@@ -606,6 +610,7 @@ class EventRouter {
     auto text_input_state() const -> Option<TextInputState> { return current_text_state(); }
     auto text_input_client() const -> Option<UiId> { return text_client_; }
     auto text_input_result() const -> NativeTextInputResult { return text_result_; }
+    auto set_text_input_secure(UiId client, bool secure) -> Result<empty, InputError>;
     auto set_text_input_surrounding(UiId client, TextSurrounding surrounding,
                                     TextChangeCause cause = TextChangeCause::Other) -> Result<empty, InputError>;
     auto restart_text_input(UiId client) -> Result<empty, InputError> {

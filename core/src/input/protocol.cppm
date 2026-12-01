@@ -292,6 +292,7 @@ struct TextInputRequest {
     Serial session{};
     Rect area;
     TextInputAction action{};
+    bool secure{};
     auto valid() const -> bool { return session != 0 && area.valid() && valid_text_input_action(action); }
     auto operator==(const TextInputRequest &) const -> bool = default;
 };
@@ -300,7 +301,8 @@ struct TextInputState {
     TextSurrounding surrounding;
     TextChangeCause change_cause{TextChangeCause::Other};
     auto valid() const -> bool {
-        return request.valid() && surrounding.valid() && unsigned(change_cause) <= unsigned(TextChangeCause::Other);
+        return request.valid() && surrounding.valid() && (!request.secure || !surrounding.present()) &&
+               unsigned(change_cause) <= unsigned(TextChangeCause::Other);
     }
     auto operator==(const TextInputState &) const -> bool = default;
 };

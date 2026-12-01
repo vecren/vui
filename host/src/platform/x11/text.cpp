@@ -120,7 +120,7 @@ void X11Text::ic_destroyed(ffi::XIM, char *data, char *) {
 }
 
 void X11Text::update_focus() {
-    bool active = ic_ && focused_ && state_.is_some();
+    bool active = ic_ && focused_ && state_.is_some() && !secure();
     if (active == ic_focused_)
         return;
     if (active)
@@ -133,7 +133,7 @@ void X11Text::update_focus() {
 void X11Text::reset() {
     compose_.reset();
     clear_preedit(true);
-    if (!ic_)
+    if (!ic_ || secure())
         return;
     suppress_ = true;
     auto discarded = xlib_->Xutf8ResetIC(ic_);
@@ -280,7 +280,7 @@ void X11Text::close() {
 auto X11Text::set_state(Option<TextInputState> state) -> NativeTextInputResult {
     if (state.is_some() && !state->valid())
         return NativeTextInputResult::Failed;
-    if (positioned_ && state.is_some()) {
+    if (positioned_ && state.is_some() && !state->request.secure) {
         ffi::XPoint point{};
         if (!spot(state->request.area, point))
             return NativeTextInputResult::Failed;
@@ -293,20 +293,18 @@ auto X11Text::set_state(Option<TextInputState> state) -> NativeTextInputResult {
     }
     auto old = session();
     auto next = state.is_some() ? Some(state->request.session) : None<Serial>();
-    if (old != next)
+    if (old != next || secure() != (state.is_some() && state->request.secure))
         reset();
     state_ = rstd::move(state);
     update_focus();
-    return state_.is_none() ? NativeTextInputResult::Succeeded
-           : ic_            ? NativeTextInputResult::Succeeded
-                            : NativeTextInputResult::Unsupported;
+    return state_.is_none() || ic_ || secure() ? NativeTextInputResult::Succeeded : NativeTextInputResult::Unsupported;
 }
 
 auto X11Text::lookup(ffi::XKeyEvent &event, rstd::uint32_t symbol, bool shortcut, bool &invalid) -> TextInput {
     invalid = false;
     if (!focused_ || state_.is_none())
         return {};
-    if (!ic_) {
+    if (!ic_ || secure()) {
         if (shortcut) {
             compose_.reset();
             return {};

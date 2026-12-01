@@ -30,7 +30,8 @@ struct BasicTextFieldConfig {
                 .min_lines = options.min_lines,
                 .max_lines = options.max_lines,
                 .propagate_escape = options.propagate_escape,
-                .input_action = options.input_action};
+                .input_action = options.input_action,
+                .secure = options.secure};
     }
 };
 

@@ -628,6 +628,11 @@ auto add_listener(::zwp_text_input_v3 *t, const ::zwp_text_input_v3_listener *l,
 void destroy(::zwp_text_input_v3 *t) { ::zwp_text_input_v3_destroy(t); }
 void enable(::zwp_text_input_v3 *t) { ::zwp_text_input_v3_enable(t); }
 void disable(::zwp_text_input_v3 *t) { ::zwp_text_input_v3_disable(t); }
+void password_content(::zwp_text_input_v3 *t) {
+    ::zwp_text_input_v3_set_content_type(t, ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT |
+                                               ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA,
+                                        ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD);
+}
 void surrounding(::zwp_text_input_v3 *t, const char *s, int32_t cursor, int32_t anchor) {
     ::zwp_text_input_v3_set_surrounding_text(t, s, cursor, anchor);
 }
