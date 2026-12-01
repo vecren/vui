@@ -6,15 +6,22 @@ namespace vui::gpu::detail {
 struct ImageEntry {
     ImageData data;
     Option<rstd::sync::Arc<SampledImage>> gpu;
-    bool resident{};
+    bool resident{}, visible{};
 };
 struct ImageCache {
     ImageCacheLimits limits;
     ImageCacheStats stats;
     Vec<ImageEntry> entries;
+    Option<Serial> retained_limit;
+    void reset_visibility();
+    void mark_visible(Index index, const rstd::sync::Arc<SampledImage> &image);
+    void trim_retained();
     auto reserve_frame(const FramePlan &plan, Index max_extent) -> Result<empty, Error>;
     void clear();
     auto resolve(const ImageData &data, Index max_extent) -> Result<Index, Error>;
+
+  private:
+    auto evict(const ImageEntry &entry) -> Serial;
 };
 
 auto premultiply_srgb(slice<unsigned char> pixels) -> Vec<unsigned char>;

@@ -18,8 +18,48 @@ struct SrgbPremultiplication {
     }
 };
 
+auto ImageCache::evict(const ImageEntry &entry) -> Serial {
+    const auto bytes = entry.data.byte_size();
+    --stats.entries;
+    stats.cpu_bytes -= bytes;
+    if (entry.gpu.is_some())
+        stats.gpu_bytes -= bytes;
+    ++stats.evictions;
+    return bytes;
+}
+
+void ImageCache::reset_visibility() {
+    for (auto &entry : entries)
+        entry.visible = false;
+}
+
+void ImageCache::mark_visible(Index index, const rstd::sync::Arc<SampledImage> &image) {
+    if (usize(index) < entries.len()) {
+        auto &entry = entries[usize(index)];
+        if (entry.gpu && rstd::sync::Arc<SampledImage>::ptr_eq(*entry.gpu, image))
+            entry.visible = true;
+    }
+}
+
+void ImageCache::trim_retained() {
+    if (!retained_limit)
+        return;
+    Serial bytes{};
+    for (const auto &entry : entries)
+        if (!entry.visible && entry.gpu)
+            bytes += entry.data.byte_size();
+    if (bytes <= *retained_limit)
+        return;
+    entries.retain([&](const ImageEntry &entry) {
+        if (bytes <= *retained_limit || entry.visible || !entry.gpu)
+            return true;
+        bytes -= evict(entry);
+        return false;
+    });
+}
+
 auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Result<empty, Error> {
-    if (!limits.evict_unused)
+    if (!limits.evict_unused && retained_limit.is_none())
         return Ok(empty{});
     Vec<ImageData> required;
     Serial bytes{};
@@ -60,14 +100,8 @@ auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Resul
         for (const auto &image : required)
             if (image.id() == entry.data.id())
                 return true;
-        auto size = entry.data.byte_size();
         --total_entries;
-        total_bytes -= size;
-        --stats.entries;
-        stats.cpu_bytes -= size;
-        if (entry.gpu.is_some())
-            stats.gpu_bytes -= size;
-        ++stats.evictions;
+        total_bytes -= evict(entry);
         return false;
     });
     return Ok(empty{});

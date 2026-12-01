@@ -248,6 +248,8 @@ class Renderer {
     auto image_cache_stats() const -> ImageCacheStats;
     auto clear_image_cache() -> Result<empty, Error>;
     auto set_image_cache_limits(ImageCacheLimits) -> Result<empty, Error>;
+    // Caps unused texture bytes independently of ImageCacheLimits; zero disables retention.
+    auto set_retained_image_cache_bytes(Serial bytes) -> Result<empty, Error>;
     auto text_cache_stats() const -> TextCacheStats;
     auto clear_text_cache() -> Result<empty, Error>;
     auto set_text_cache_limits(TextCacheLimits) -> Result<empty, Error>;

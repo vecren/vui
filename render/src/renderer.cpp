@@ -1995,6 +1995,18 @@ struct Renderer::Impl {
         return Ok(empty{});
     }
     enum class State { Empty, Ready, Prepared, Submitted, Complete, Unavailable, Closed, Lost } state{State::Empty};
+    void accept_visible_images(const OwnedFrame &visible) {
+        image_cache.reset_visibility();
+        for (const auto &sample : visible.samples)
+            if (sample.kind == DrawKind::Image)
+                image_cache.mark_visible(sample.cache_index, sample.gpu);
+    }
+    void trim_retained_images() {
+        // A prepared frame still uses cache indices, and a window frame may present after wait().
+        if (state == State::Ready || state == State::Unavailable ||
+            (state == State::Complete && !(windowed && !(**frame).output.presented)))
+            image_cache.trim_retained();
+    }
     Serial submission{};
     bool reported{};
     ~Impl() {
@@ -2178,7 +2190,10 @@ auto Renderer::finish_initialize() -> Result<empty, Error> {
 auto Renderer::prepare(FramePlan plan, DrawOptions options) -> Result<empty, Error> {
     if (impl_->is_lost())
         return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
-    return impl_->observe_result(prepare_impl(rstd::move(plan), options));
+    auto prepared = impl_->observe_result(prepare_impl(rstd::move(plan), options));
+    if (prepared.is_err())
+        impl_->trim_retained_images();
+    return prepared;
 }
 auto Renderer::record(tex::Submission &work, FramePlan plan, tex::TextureViewRef target, rg::AttachmentLoad load,
                       DrawOptions options) -> Result<empty, Error> {
@@ -2188,14 +2203,20 @@ auto Renderer::record(tex::Submission &work, FramePlan plan, tex::TextureViewRef
     if (self.windowed)
         return Err(Error{Stage::Unsupported});
     auto prepared = prepare_impl(rstd::move(plan), options, Some(rstd::move(target)), load, &work);
-    if (prepared.is_err())
-        return self.observe_result(rstd::move(prepared));
+    if (prepared.is_err()) {
+        auto failed = self.observe_result(rstd::move(prepared));
+        self.trim_retained_images();
+        return failed;
+    }
     auto frame = self.frame->clone();
     frame->gpu->receipt = Some(work.receipt());
     work.retain(frame.clone());
     auto recorded = frame->execution.program->record(work);
+    if (recorded.is_ok())
+        self.accept_visible_images(*frame);
     self.frame = None();
     self.state = Impl::State::Ready;
+    self.trim_retained_images();
     if (recorded.is_err()) {
         auto error = recorded.unwrap_err();
         auto result = Error::graph(rstd::move(error));
@@ -2902,6 +2923,8 @@ auto Renderer::submit_impl() -> Result<Serial, Error> {
             self.image_cache.stats.uploaded_bytes += page.gpu->bytes;
         }
     }
+    if (!self.windowed)
+        self.accept_visible_images(frame);
     ++self.submission;
     frame.timings.submission = self.submission;
     if (frame.queries)
@@ -2944,6 +2967,7 @@ auto Renderer::poll_impl() -> Result<Option<Completion>, Error> {
         (**self.frame).release_uploads();
         (**self.frame).recyclable = true;
         self.state = Impl::State::Complete;
+        self.trim_retained_images();
     }
     if (self.state == Impl::State::Lost)
         return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
@@ -2988,6 +3012,7 @@ auto Renderer::wait_impl(Serial timeout_nanoseconds) -> Result<Completion, Error
         (**self.frame).release_uploads();
         (**self.frame).recyclable = true;
         self.state = Impl::State::Complete;
+        self.trim_retained_images();
     }
     self.reported = true;
     return Ok(Completion{self.submission, (**self.frame).plan.identity()});
@@ -3090,6 +3115,9 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
                                                                         : PresentStatus::Queued;
     if (rejected)
         status = timing_queue_full ? PresentStatus::Rejected : PresentStatus::OutOfDate;
+    else
+        self.accept_visible_images(frame);
+    self.trim_retained_images();
     const auto identity = frame.plan.identity();
     const bool timing_pending = request.id && !rejected;
     if (timing_pending)
@@ -3122,6 +3150,7 @@ auto Renderer::discard_prepared_impl(Serial timeout_nanoseconds) -> Result<empty
         return released;
     self.frame = None();
     self.state = Impl::State::Ready;
+    self.trim_retained_images();
     return Ok(empty{});
 }
 auto Renderer::resize(VkExtent2D extent, Serial timeout_nanoseconds) -> Result<empty, Error> {
@@ -3173,6 +3202,8 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
         self.frame_resources->set_window_extent({});
         self.presentation_timing.reset();
         self.state = Impl::State::Unavailable;
+        self.image_cache.reset_visibility();
+        self.trim_retained_images();
         return Ok(empty{});
     }
     auto idle = self.session->wait_idle();
@@ -3184,6 +3215,7 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
     self.presents.clear();
     self.presentation_timing.reset();
     self.state = Impl::State::Unavailable;
+    self.trim_retained_images();
     const auto previous_alpha = self.device().swapchain().composite_alpha();
     const auto create_start = rstd::time::Instant::now();
     auto resized = self.session->resize_surface(extent, self.swapchain_options());
@@ -3226,6 +3258,8 @@ auto Renderer::detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, 
     self.session->detach_surface();
     self.surface_preparation = {};
     self.state = self.is_lost() ? Impl::State::Lost : Impl::State::Unavailable;
+    self.image_cache.reset_visibility();
+    self.trim_retained_images();
     return Ok(empty{});
 }
 auto Renderer::attach_surface(SurfaceHost &host, Serial timeout_nanoseconds) -> Result<empty, Error> {
@@ -3450,6 +3484,16 @@ auto Renderer::set_image_cache_limits_impl(ImageCacheLimits limits) -> Result<em
     if (cleared.is_err())
         return cleared;
     impl_->image_cache.limits = limits;
+    return Ok(empty{});
+}
+auto Renderer::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, Error> {
+    auto &self = *impl_;
+    if (self.is_lost())
+        return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
+    if (!self.initialized || self.state == Impl::State::Closed)
+        return Err(Error{Stage::State});
+    self.image_cache.retained_limit = Some(bytes);
+    self.trim_retained_images();
     return Ok(empty{});
 }
 auto Renderer::text_cache_stats() const -> TextCacheStats {

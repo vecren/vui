@@ -12,6 +12,7 @@ class ThreadedFrames {
         gpu::SurfaceHost *replacement{};
         Serial surface_request{}, surface_generation{};
         gpu::PresentMode mode{gpu::PresentMode::Fifo};
+        Option<Serial> retained_image_cache_bytes;
         bool suspended{}, close{}, paced{};
     };
     struct CaptureRequest {
@@ -85,6 +86,7 @@ class ThreadedFrames {
         FrameExecutor frames(renderer, windowed, draw);
         Option<FramePacket> packet;
         Serial request{}, revision{}, surface_completed{};
+        Option<Serial> retained_image_cache_bytes;
         Option<CaptureRequest> capture;
         bool enqueued{}, release_pending{};
         for (;;) {
@@ -113,6 +115,12 @@ class ThreadedFrames {
                 frames.set_paced(control.paced);
                 if (windowed)
                     (void)frames.set_present_mode(control.mode);
+                if (control.retained_image_cache_bytes &&
+                    retained_image_cache_bytes != control.retained_image_cache_bytes) {
+                    retained_image_cache_bytes = control.retained_image_cache_bytes;
+                    if constexpr (requires { renderer.set_retained_image_cache_bytes(Serial{}); })
+                        (void)renderer.set_retained_image_cache_bytes(*retained_image_cache_bytes);
+                }
             }
             bool changing_surface = control.surface_request != surface_completed;
             bool changed_surface{};
@@ -359,6 +367,7 @@ class ThreadedFrames {
         return channel_->control.mode;
     }
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error>;
+    auto set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error>;
     // Captures the next GPU completion observed after the render thread accepts this request.
     auto request_capture() -> Result<Serial, FrameRequestError> { return enqueue_capture({}); }
     // A superseded surface generation finishes the request with CaptureCancelled.

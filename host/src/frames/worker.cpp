@@ -141,6 +141,21 @@ auto ThreadedFrames::set_present_mode(gpu::PresentMode mode) -> Result<empty, gp
     return Ok(empty{});
 }
 
+auto ThreadedFrames::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error> {
+    auto lock = channel_->mutex.lock().unwrap();
+    if (closing_ || channel_->stopped || channel_->status.closing)
+        return Err(gpu::Error{gpu::Stage::State});
+    if (channel_->status.fault.is_some())
+        return Err(*channel_->status.fault);
+    auto &control = channel_->control;
+    if (control.retained_image_cache_bytes != Some(bytes)) {
+        control.retained_image_cache_bytes = Some(bytes);
+        ++control.revision;
+        channel_->changed.notify_one();
+    }
+    return Ok(empty{});
+}
+
 auto ThreadedFrames::enqueue_capture(Option<CaptureSelection> selection) -> Result<Serial, FrameRequestError> {
     collect();
     if (closing_ || status_.closing || status_.closed)

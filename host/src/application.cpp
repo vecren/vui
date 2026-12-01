@@ -103,6 +103,12 @@ void Application::set_frame_interval(Serial value) {
     session_.document().bindings().wake();
 }
 
+auto Application::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error> {
+    if (!opened_ || finished_)
+        return Err(gpu::Error{gpu::Stage::State});
+    return (*execution_)->frames.set_retained_image_cache_bytes(bytes);
+}
+
 auto Application::set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
     if (finished_ || unsigned(mode) > unsigned(gpu::PresentMode::FifoRelaxed))
         return Err(gpu::Error{gpu::Stage::State});
