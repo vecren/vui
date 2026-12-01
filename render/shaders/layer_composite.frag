@@ -20,12 +20,24 @@ void main() {
         vec4 mask = texelFetch(mask_image, pixel, 0);
         float alpha = mask.a;
         if (mask_mode == 2 && alpha > 0) {
-            alpha *= dot(linear_to_srgb(straight_rgb(mask)), vec3(.2125, .7154, .0721));
+            vec3 rgb = straight_rgb(mask);
+            if (pc.uv.y != 0) rgb = linear_to_srgb(rgb);
+            alpha *= dot(rgb, vec3(.2125, .7154, .0721));
         }
         layer *= alpha;
     }
     layer *= pc.params.y * coverage;
     if (layer.a == 0) discard;
     uint mode = uint(pc.params.x);
-    result = mode == 0 ? layer : blend_over(texelFetch(backdrop_image, pixel, 0), layer, mode);
+    if (mode == 0) {
+        result = layer;
+        return;
+    }
+    vec4 backdrop = texelFetch(backdrop_image, pixel, 0);
+    if (pc.uv.z != 0) {
+        backdrop.rgb = linear_to_srgb(straight_rgb(backdrop)) * backdrop.a;
+        layer.rgb = linear_to_srgb(straight_rgb(layer)) * layer.a;
+    }
+    result = blend_over(backdrop, layer, mode);
+    if (pc.uv.z != 0) result.rgb = srgb_to_linear(straight_rgb(result)) * result.a;
 }

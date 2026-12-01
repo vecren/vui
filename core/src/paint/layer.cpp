@@ -35,11 +35,14 @@ auto LayerFilter::create(slice<FilterStep> steps) -> Result<LayerFilter, UiError
 
 auto LayerPaint::valid() const -> bool {
     return finite(opacity) && opacity >= 0 && opacity <= 1 && valid_blend(blend) &&
-           unsigned(mask) <= unsigned(MaskMode::Luminance) && (!region || region->valid()) && effect_transform.valid();
+           unsigned(mask) <= unsigned(MaskMode::Luminance) && (!region || region->valid()) &&
+           effect_transform.valid() && unsigned(blend_space) <= unsigned(LayerColorSpace::Srgb) &&
+           unsigned(mask_space) <= unsigned(LayerColorSpace::Srgb);
 }
 
 auto LayerPaint::clone() const -> LayerPaint {
-    return {opacity, blend,           mask, filter ? Some(LayerFilter(*filter)) : Option<LayerFilter>{},
-            region,  effect_transform};
+    return {
+        opacity,          blend,       mask,      filter ? Some(LayerFilter(*filter)) : Option<LayerFilter>{}, region,
+        effect_transform, blend_space, mask_space};
 }
 } // namespace vui

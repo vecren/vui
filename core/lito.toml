@@ -12,6 +12,7 @@ archive = "vui"
 exceptions = true
 
 [dependencies]
+licolor = { workspace = true }
 ligraph = { workspace = true }
 vectext = { workspace = true, pub = true }
 rstd-std = { workspace = true, pub = true }

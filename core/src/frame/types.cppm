@@ -70,7 +70,9 @@ class FrameDraw {
               (Composite, (Index source_pass; Scalar opacity; Index clip; RenderId node;
                            LayerBlend blend{LayerBlend::Normal}; MaskMode mask{MaskMode::None};
                            Index mask_pass{no_clip}; Option<LayerFilter> filter{};
-                           Option<Rect> region{}; Transform effect_transform{};)),
+                           Option<Rect> region{}; Transform effect_transform{};
+                           LayerColorSpace blend_space{LayerColorSpace::LinearRgb};
+                           LayerColorSpace mask_space{LayerColorSpace::Srgb};)),
               (Path, (vui::Path path; Color color; PathFillRule rule; Transform transform;
                       Index clip; RenderId node; Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)))
 };
@@ -298,7 +300,7 @@ class FramePlanner {
                                                     : state.clip;
                     output_.passes[usize(target)].draws.push(FrameDraw::Composite(
                         saved.source, paint->opacity, limit, id, paint->blend, paint->mask, saved.mask,
-                        rstd::move(paint->filter), paint->region, transform));
+                        rstd::move(paint->filter), paint->region, transform, paint->blend_space, paint->mask_space));
                 }
             } else if (op.is_Transform()) {
                 state.transform = state.transform * op.as_Transform().value;

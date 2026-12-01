@@ -771,6 +771,8 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 item.data.params[1] = static_cast<float>(value.opacity);
                 item.data.params[0] = static_cast<float>(value.blend);
                 item.data.uv[0] = static_cast<float>(value.mask);
+                item.data.uv[1] = value.mask_space == LayerColorSpace::Srgb;
+                item.data.uv[2] = value.blend_space == LayerColorSpace::Srgb;
                 rectangle_values(item.data.rect, {0, 0, surface.logical_size.width, surface.logical_size.height});
                 transform_values(item.data, {});
                 item.clip = value.clip;

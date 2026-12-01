@@ -1,20 +1,19 @@
 module vui.render;
 import :images;
+import licolor;
 using namespace rstd::prelude;
 
 namespace vui::gpu::detail {
 struct SrgbPremultiplication {
     unsigned char values[256 * 256];
     SrgbPremultiplication() {
+        licolor::LinearSrgb decoded[256];
+        for (unsigned channel{}; channel < 256; ++channel)
+            decoded[channel] = licolor::to_linear(licolor::decode_srgba8({u8(channel)}).color);
         for (unsigned alpha{}; alpha < 256; ++alpha)
             for (unsigned channel{}; channel < 256; ++channel) {
-                auto value = channel / 255.0;
-                auto linear =
-                    (value <= 0.04045 ? value / 12.92 : f64((value + 0.055) / 1.055).powf(f64(2.4)).to_primitive()) *
-                    alpha / 255.0;
-                auto encoded = linear <= 0.0031308 ? linear * 12.92
-                                                   : 1.055 * f64(linear).powf(f64(1 / 2.4)).to_primitive() - 0.055;
-                values[alpha * 256 + channel] = static_cast<unsigned char>(f64(encoded * 255).round().to_primitive());
+                const auto encoded = licolor::to_encoded(licolor::LinearSrgb{decoded[channel].r * f64(alpha / 255.0)});
+                values[alpha * 256 + channel] = licolor::encode_srgba8({encoded}).r.to_primitive();
             }
     }
 };

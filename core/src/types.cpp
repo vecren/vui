@@ -1,6 +1,30 @@
 module vui;
+import licolor;
+
+using namespace rstd::prelude;
 
 namespace vui {
+namespace {
+auto from_encoded(licolor::Alpha<licolor::Srgb> encoded) -> Color {
+    const auto [color, alpha] = licolor::premultiply(licolor::Alpha{licolor::to_linear(encoded.color), encoded.alpha});
+    return {float(color.r.to_primitive()), float(color.g.to_primitive()), float(color.b.to_primitive()),
+            float(alpha.to_primitive())};
+}
+}
+
+auto Color::from_srgba(float r, float g, float b, float a) -> Result<Color, UiError> {
+    const licolor::Srgb color{f64(r), f64(g), f64(b)};
+    if (!licolor::in_gamut(color) || !finite(a) || a < 0 || a > 1)
+        return Err(UiError::InvalidValue);
+    return Ok(from_encoded({color, f64(a)}));
+}
+
+auto Color::from_srgba8(Index r, Index g, Index b, Index a) -> Result<Color, UiError> {
+    if (r > 255 || g > 255 || b > 255 || a > 255)
+        return Err(UiError::InvalidValue);
+    return Ok(from_encoded(licolor::decode_srgba8({u8(r), u8(g), u8(b), u8(a)})));
+}
+
 auto Shape::valid() const -> bool {
     return bounds.valid() && radii.valid() &&
            (kind == ShapeKind::Rectangle || kind == ShapeKind::RoundedRectangle || kind == ShapeKind::Ellipse);

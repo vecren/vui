@@ -9,6 +9,7 @@ module = "vui.render"
 archive = "vui-render"
 
 [dependencies]
+licolor = { workspace = true }
 lito-spirv = { version = "0.1.0" }
 vui = { workspace = true, pub = true }
 vrento = { workspace = true, pub = true }

@@ -11,6 +11,9 @@ auto rect(vecsvg::Rect value) -> Rect { return {value.x, value.y, value.width, v
 auto rule(vecsvg::FillRule value) -> PathFillRule {
     return value == vecsvg::FillRule::EvenOdd ? PathFillRule::EvenOdd : PathFillRule::NonZero;
 }
+auto layer_space(vecsvg::GradientInterpolation value) -> LayerColorSpace {
+    return value == vecsvg::GradientInterpolation::Srgb ? LayerColorSpace::Srgb : LayerColorSpace::LinearRgb;
+}
 
 auto spread(vecsvg::GradientSpread value) -> GradientSpread {
     switch (value) {
@@ -53,7 +56,8 @@ auto prepare_filter(const vecsvg::FilterGraph &graph) -> Result<LayerFilter, UiE
                         .color = color.unwrap(),
                         .blend = blend(source.blend),
                         .composite = operators[unsigned(source.composite)],
-                        .srgb = graph.interpolation == vecsvg::GradientInterpolation::Srgb};
+                        .srgb = source.kind != vecsvg::FilterKind::Offset &&
+                                source.interpolation == vecsvg::GradientInterpolation::Srgb};
         for (unsigned i = 0; i < 20; ++i)
             step.matrix[i] = float(source.matrix[i]);
         for (unsigned i = 0; i < 4; ++i)
@@ -246,7 +250,9 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
                      .filter = source.filter && filters[*source.filter] ? Some(LayerFilter(*filters[*source.filter]))
                                                                         : Option<LayerFilter>{},
                      .region = source.region ? Some(rect(*source.region)) : Option<Rect>{},
-                     .effect_transform = transform(source.transform)});
+                     .effect_transform = transform(source.transform),
+                     .blend_space = layer_space(source.blend_space),
+                     .mask_space = layer_space(source.mask_space)});
     }
     auto source = document.shapes();
     Vec<Picture::Shape> shapes;

@@ -24,6 +24,7 @@ enum class LayerBlend {
     PlusLighter,
 };
 enum class MaskMode { None, Alpha, Luminance };
+enum class LayerColorSpace { LinearRgb, Srgb };
 enum class FilterKind { Blur, Offset, ColorMatrix, Flood, Composite, Blend, Merge };
 enum class FilterComposite { Over, In, Out, Atop, Xor, Arithmetic };
 
@@ -68,6 +69,8 @@ struct LayerPaint {
     Option<LayerFilter> filter;
     Option<Rect> region;
     Transform effect_transform;
+    LayerColorSpace blend_space{LayerColorSpace::LinearRgb};
+    LayerColorSpace mask_space{LayerColorSpace::Srgb};
 
     auto valid() const -> bool;
     auto clone() const -> LayerPaint;

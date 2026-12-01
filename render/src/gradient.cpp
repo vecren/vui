@@ -1,23 +1,23 @@
 module vui.render;
 import :gradient;
+import licolor;
 
 using namespace rstd::prelude;
 
 namespace vui::gpu::detail {
 namespace {
-auto encoded(float value) -> float {
-    if (value <= .0031308f)
-        return value * 12.92f;
-    return static_cast<float>(1.055 * f64(value).powf(f64(1 / 2.4)).to_primitive() - .055);
-}
-
 auto stop_color(const GradientStop &stop, bool srgb) -> GradientWord {
     const auto color = stop.color;
-    const auto component = [&](float value) {
-        const auto straight = color.a == 0 ? 0.f : value / color.a;
-        return srgb ? encoded(straight) : straight;
-    };
-    return {{component(color.r), component(color.g), component(color.b), color.a * stop.opacity}};
+    const auto straight = licolor::unpremultiply(licolor::Premultiplied<licolor::SrgbPrimaries>{
+                                                     {f64(color.r), f64(color.g), f64(color.b)}, f64(color.a)})
+                              .color;
+    const auto alpha = color.a * stop.opacity;
+    if (srgb) {
+        const auto [r, g, b] = licolor::to_encoded(straight);
+        return {{float(r.to_primitive()), float(g.to_primitive()), float(b.to_primitive()), alpha}};
+    }
+    return {
+        {float(straight.r.to_primitive()), float(straight.g.to_primitive()), float(straight.b.to_primitive()), alpha}};
 }
 }
 
