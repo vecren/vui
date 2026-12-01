@@ -2,6 +2,7 @@ module;
 #include <rstd/enum.hpp>
 export module vui:frame.types;
 import :paint.gradient;
+import :paint.layer;
 import :paint.path;
 import :paint.path_clip;
 import :scene.composition;
@@ -66,7 +67,10 @@ class FrameDraw {
               (External, (TextureFrame frame; Serial source_id; Rect destination; Rect source;
                           ImageSampling sampling; Transform transform; Index clip; RenderId node; Color tint{1, 1, 1, 1};
                           ImageBlend blend{ImageBlend::SourceOver};)),
-              (Composite, (Index source_pass; Scalar opacity; Index clip; RenderId node;)),
+              (Composite, (Index source_pass; Scalar opacity; Index clip; RenderId node;
+                           LayerBlend blend{LayerBlend::Normal}; MaskMode mask{MaskMode::None};
+                           Index mask_pass{no_clip}; Option<LayerFilter> filter{};
+                           Option<Rect> region{}; Transform effect_transform{};)),
               (Path, (vui::Path path; Color color; PathFillRule rule; Transform transform;
                       Index clip; RenderId node; Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)))
 };
@@ -173,10 +177,25 @@ class FramePlanner {
     struct State {
         Transform transform;
         Index clip;
+        bool masking{};
+    };
+    struct Saved {
+        State state;
+        FrameClipCoverage coverage;
+        Index target;
+        Option<LayerPaint> paint;
+        Index source{no_clip};
+        Index mask{no_clip};
     };
     FramePlan::Data output_;
     Index depth_limit_;
     FrameClipCulling culling_;
+
+    auto push_pass() -> Index {
+        const auto id = static_cast<Index>(output_.passes.len().to_primitive());
+        output_.passes.push(FramePass{});
+        return id;
+    }
 
     auto select(const ContentSource &source) -> const ContentSelection & {
         for (const auto &selected : output_.sources)
@@ -231,17 +250,15 @@ class FramePlanner {
         }
         auto target = destination;
         bool isolated = node->properties.opacity < 1;
-        if (isolated) {
-            target = static_cast<Index>(output_.passes.len().to_primitive());
-            output_.passes.push(FramePass{});
-        }
+        if (isolated)
+            target = push_pass();
         // An isolated group applies its inherited mask once at composition.
         auto base_clip = isolated ? no_clip : node_clip;
         if (isolated)
             scope = culling_.surface;
         State state{world, base_clip};
-        Vec<State> stack;
-        auto tint_gradient = [tint = node->properties.content_tint](const Option<GradientPaint> &paint)
+        Vec<Saved> stack;
+        auto tint_gradient = [](const Option<GradientPaint> &paint, Color tint)
             -> Option<GradientPaint> {
             if (!paint)
                 return None();
@@ -249,11 +266,41 @@ class FramePlanner {
         };
         output_.contents.push(DisplayList(node->content));
         for (const auto &op : node->content.operations()) {
-            if (op.is_Save())
-                stack.push(State(state));
-            else if (op.is_Restore())
-                state = stack.pop().unwrap();
-            else if (op.is_Transform()) {
+            const auto tint = state.masking ? Color{1, 1, 1, 1} : node->properties.content_tint;
+            if (op.is_Save()) {
+                stack.push({state, scope, target});
+            } else if (op.is_SaveLayer()) {
+                if (output_.passes.len() >= usize(4096))
+                    return Some(FrameError::Limit);
+                const auto source = push_pass();
+                stack.push({state, scope, target, Some(op.as_SaveLayer().paint.clone()), source});
+                target = source;
+                state.clip = no_clip;
+                scope = culling_.surface;
+            } else if (op.is_BeginMask()) {
+                if (output_.passes.len() >= usize(4096))
+                    return Some(FrameError::Limit);
+                auto &layer = stack[stack.len() - usize(1)];
+                layer.mask = push_pass();
+                target = layer.mask;
+                state = {layer.state.transform, no_clip, true};
+                scope = culling_.surface;
+            } else if (op.is_Restore()) {
+                auto saved = stack.pop().unwrap();
+                state = saved.state;
+                scope = saved.coverage;
+                target = saved.target;
+                if (auto paint = rstd::move(saved.paint)) {
+                    const auto transform = state.transform * paint->effect_transform;
+                    if (!transform.valid())
+                        return Some(FrameError::InvalidTransform);
+                    const auto limit = paint->region ? clip(Shape::rectangle(*paint->region), transform, state.clip)
+                                                    : state.clip;
+                    output_.passes[usize(target)].draws.push(FrameDraw::Composite(
+                        saved.source, paint->opacity, limit, id, paint->blend, paint->mask, saved.mask,
+                        rstd::move(paint->filter), paint->region, transform));
+                }
+            } else if (op.is_Transform()) {
                 state.transform = state.transform * op.as_Transform().value;
                 if (!state.transform.valid())
                     return Some(FrameError::InvalidTransform);
@@ -266,20 +313,21 @@ class FramePlanner {
                 auto color =
                     value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.color;
                 output_.passes[usize(target)].draws.push(
-                    FrameDraw::Shape(value.shape, color.modulate(node->properties.content_tint), value.border_width,
-                                     state.transform, state.clip, id, tint_gradient(value.gradient)));
+                    FrameDraw::Shape(value.shape, color.modulate(tint), value.border_width,
+                                     state.transform, state.clip, id, tint_gradient(value.gradient, tint)));
             } else if (op.is_Path()) {
                 const auto &value = op.as_Path();
                 auto color =
                     value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.color;
                 output_.passes[usize(target)].draws.push(
-                    FrameDraw::Path(Path(value.path), color.modulate(node->properties.content_tint), value.rule,
-                                    state.transform, state.clip, id, Option<PathStroke>(value.stroke),
-                                    tint_gradient(value.gradient)));
+                    FrameDraw::Path(Path(value.path), color.modulate(tint), value.rule,
+                                    state.transform, state.clip, id,
+                                    value.stroke ? Some(value.stroke->clone()) : Option<PathStroke>{},
+                                    tint_gradient(value.gradient, tint)));
             } else if (op.is_ShapeShadow()) {
                 const auto &value = op.as_ShapeShadow();
                 output_.passes[usize(target)].draws.push(FrameDraw::ShapeShadow(
-                    value.shape, value.bounds, value.sigma, value.color.modulate(node->properties.content_tint),
+                    value.shape, value.bounds, value.sigma, value.color.modulate(tint),
                     state.transform, state.clip, id));
             } else if (op.is_BackdropBlur()) {
                 const auto &value = op.as_BackdropBlur();
@@ -289,13 +337,13 @@ class FramePlanner {
                 const auto &value = op.as_Text();
                 output_.passes[usize(target)].draws.push(
                     FrameDraw::Text(TextLayout(value.layout), value.origin, value.color, state.transform, state.clip,
-                                    id, value.effects, TextColors(value.colors), node->properties.content_tint));
+                                    id, value.effects, TextColors(value.colors), tint));
             } else if (op.is_Image()) {
                 const auto &value = op.as_Image();
                 output_.passes[usize(target)].draws.push(FrameDraw::Image(
                     ImageData(value.data), value.destination, value.source, value.sampling,
                     (value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.tint)
-                        .modulate(node->properties.content_tint),
+                        .modulate(tint),
                     value.edges, value.clamp_source, state.transform, state.clip, id, value.blend, value.radial,
                     world));
             } else if (op.is_External()) {
@@ -310,10 +358,10 @@ class FramePlanner {
                     auto placement = placed.unwrap();
                     output_.passes[usize(target)].draws.push(FrameDraw::External(
                         TextureFrame(*selected.frame), selected.source_id, placement.destination, placement.source,
-                        value.sampling, state.transform, state.clip, id, node->properties.content_tint, value.blend));
+                        value.sampling, state.transform, state.clip, id, tint, value.blend));
                 } else {
                     output_.passes[usize(target)].draws.push(FrameDraw::Shape(
-                        Shape::rectangle(value.destination), value.placeholder.modulate(node->properties.content_tint),
+                        Shape::rectangle(value.destination), value.placeholder.modulate(tint),
                         0, state.transform, state.clip, id));
                 }
             } else if (op.is_Children()) {

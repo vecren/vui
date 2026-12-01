@@ -7,6 +7,7 @@ namespace {
 auto point(vecsvg::Point value) -> Point { return {value.x, value.y}; }
 auto transform(vecsvg::Transform value) -> Transform { return {value.a, value.b, value.c, value.d, value.e, value.f}; }
 auto opacity_tint(float value) -> Color { return {value, value, value, value}; }
+auto rect(vecsvg::Rect value) -> Rect { return {value.x, value.y, value.width, value.height}; }
 auto rule(vecsvg::FillRule value) -> PathFillRule {
     return value == vecsvg::FillRule::EvenOdd ? PathFillRule::EvenOdd : PathFillRule::NonZero;
 }
@@ -20,6 +21,46 @@ auto spread(vecsvg::GradientSpread value) -> GradientSpread {
     case vecsvg::GradientSpread::Reflect:
         return GradientSpread::Reflect;
     }
+}
+
+auto blend(vecsvg::BlendMode value) -> LayerBlend {
+    constexpr LayerBlend modes[]{LayerBlend::Normal,     LayerBlend::Multiply,   LayerBlend::Screen,
+                                 LayerBlend::Overlay,    LayerBlend::Darken,     LayerBlend::Lighten,
+                                 LayerBlend::ColorDodge, LayerBlend::ColorBurn,  LayerBlend::HardLight,
+                                 LayerBlend::SoftLight,  LayerBlend::Difference, LayerBlend::Exclusion,
+                                 LayerBlend::Hue,        LayerBlend::Saturation, LayerBlend::Color,
+                                 LayerBlend::Luminosity, LayerBlend::PlusLighter};
+    return modes[unsigned(value)];
+}
+
+auto prepare_filter(const vecsvg::FilterGraph &graph) -> Result<LayerFilter, UiError> {
+    Vec<FilterStep> steps;
+    steps.reserve(graph.steps.len());
+    constexpr FilterKind kinds[]{FilterKind::Blur,  FilterKind::Offset,    FilterKind::ColorMatrix,
+                                 FilterKind::Flood, FilterKind::Composite, FilterKind::Blend};
+    constexpr FilterComposite operators[]{FilterComposite::Over, FilterComposite::In,  FilterComposite::Out,
+                                          FilterComposite::Atop, FilterComposite::Xor, FilterComposite::Arithmetic};
+    for (const auto &source : graph.steps) {
+        auto color = Color::from_srgba(float(source.color.r), float(source.color.g), float(source.color.b),
+                                       float(source.color.a));
+        if (color.is_err())
+            return Err(color.unwrap_err());
+        FilterStep step{.kind = kinds[unsigned(source.kind)],
+                        .input = Index(source.input.to_primitive()),
+                        .input2 = Index(source.input2.to_primitive()),
+                        .x = source.x,
+                        .y = source.y,
+                        .color = color.unwrap(),
+                        .blend = blend(source.blend),
+                        .composite = operators[unsigned(source.composite)],
+                        .srgb = graph.interpolation == vecsvg::GradientInterpolation::Srgb};
+        for (unsigned i = 0; i < 20; ++i)
+            step.matrix[i] = float(source.matrix[i]);
+        for (unsigned i = 0; i < 4; ++i)
+            step.arithmetic[i] = float(source.coefficients[i]);
+        steps.push(rstd::move(step));
+    }
+    return LayerFilter::create(steps.as_slice());
 }
 
 auto verb(vecsvg::PathVerb value) -> PathVerb {
@@ -38,7 +79,7 @@ auto verb(vecsvg::PathVerb value) -> PathVerb {
 }
 
 auto stroke_style(const vecsvg::Stroke &value) -> PathStroke {
-    PathStroke style{.width = value.width, .miter_limit = value.miter_limit};
+    PathStroke style{.width = value.width, .miter_limit = value.miter_limit, .non_scaling = value.non_scaling};
     switch (value.cap) {
     case vecsvg::LineCap::Butt:
         style.cap = StrokeCap::Butt;
@@ -62,6 +103,18 @@ auto stroke_style(const vecsvg::Stroke &value) -> PathStroke {
         break;
     }
     return style;
+}
+
+auto stroke_dash(slice<vecsvg::GradientLength> values, vecsvg::GradientLength offset, vecsvg::Size viewport)
+    -> Result<StrokeDash, UiError> {
+    Vec<StrokeDashValue> intervals;
+    intervals.reserve(values.len());
+    for (auto length : values)
+        intervals.push({length.resolve_diagonal(viewport), !length.percentage});
+    auto dash = StrokeDash::create(intervals.as_slice(), {offset.resolve_diagonal(viewport), !offset.percentage});
+    if (dash.is_err())
+        return Err(dash.unwrap_err() == PathError::Limit ? UiError::Limit : UiError::InvalidValue);
+    return Ok(dash.unwrap());
 }
 }
 
@@ -118,7 +171,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
         if (value.is_err())
             return Err(value.unwrap_err());
         const auto opacity = source.kind == vecsvg::PaintKind::Color ? source.opacity * color.a : source.opacity;
-        return Ok(Picture::Paint{value.unwrap(), float(opacity), source.kind, source.gradient});
+        return Ok(Picture::Paint{value.unwrap(), float(opacity), source.kind, source.gradient, source.pattern});
     };
     Vec<Vec<Picture::Stop>> stops;
     stops.reserve(document.gradients().len());
@@ -169,6 +222,32 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
             return Err(clip.unwrap_err());
         clips.push(clip.unwrap());
     }
+    Vec<Option<LayerFilter>> filters;
+    filters.reserve(document.filters().len());
+    for (const auto &source : document.filters()) {
+        if (source.steps.is_empty()) {
+            filters.push(Option<LayerFilter>{});
+            continue;
+        }
+        auto filter = prepare_filter(source);
+        if (filter.is_err())
+            return Err(filter.unwrap_err());
+        filters.push(Some(filter.unwrap()));
+    }
+    Vec<LayerPaint> layers;
+    layers.reserve(document.layers().len());
+    for (const auto &source : document.layers()) {
+        auto mask = source.mask == vecsvg::MaskMode::Luminance ? MaskMode::Luminance
+                    : source.mask == vecsvg::MaskMode::Alpha   ? MaskMode::Alpha
+                                                               : MaskMode::None;
+        layers.push({.opacity = source.opacity,
+                     .blend = blend(source.blend),
+                     .mask = mask,
+                     .filter = source.filter && filters[*source.filter] ? Some(LayerFilter(*filters[*source.filter]))
+                                                                        : Option<LayerFilter>{},
+                     .region = source.region ? Some(rect(*source.region)) : Option<Rect>{},
+                     .effect_transform = transform(source.transform)});
+    }
     auto source = document.shapes();
     Vec<Picture::Shape> shapes;
     shapes.reserve(source.len());
@@ -180,11 +259,183 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
         auto stroke = paint(shape.stroke.paint);
         if (fill.is_err() || stroke.is_err())
             return Err(UiError::InvalidValue);
-        shapes.push({path.unwrap(), transform(shape.transform), shape.bounds, shape.clip, shape.user_viewport,
-                     fill.unwrap(), rule(shape.fill_rule), stroke.unwrap(), stroke_style(shape.stroke)});
+        auto style = stroke_style(shape.stroke);
+        style.path_length = shape.path_length;
+        auto pending_dash = shape.stroke.dash;
+        if (pending_dash) {
+            const auto intervals = document.dashes()[*pending_dash].intervals.as_slice();
+            bool relative = shape.stroke.dash_offset.percentage;
+            for (const auto value : intervals)
+                relative |= value.percentage;
+            if (shape.user_viewport || !relative) {
+                auto dash = stroke_dash(intervals, shape.stroke.dash_offset,
+                                        shape.user_viewport ? *shape.user_viewport : vecsvg::Size{});
+                if (dash.is_err())
+                    return Err(dash.unwrap_err());
+                style.dashes = Some(dash.unwrap());
+                pending_dash = None();
+            }
+        }
+        shapes.push({path.unwrap(), transform(shape.transform), shape.bounds, shape.user_viewport, fill.unwrap(),
+                     rule(shape.fill_rule), stroke.unwrap(), rstd::move(style), pending_dash,
+                     shape.stroke.dash_offset});
     }
     return Ok(Picture(rstd::sync::Arc<Picture::Data>::make(
-        Picture::Data{document, rstd::move(shapes), rstd::move(stops), rstd::move(clips)})));
+        Picture::Data{document, rstd::move(shapes), rstd::move(stops), rstd::move(clips), rstd::move(layers)})));
+}
+
+auto Picture::Data::stroke(const Shape &shape, vecsvg::Size viewport) const -> Result<PathStroke, UiError> {
+    auto result = shape.style.clone();
+    if (!shape.dash)
+        return Ok(rstd::move(result));
+    auto dash = stroke_dash(document.dashes()[*shape.dash].intervals.as_slice(), shape.dash_offset, viewport);
+    if (dash.is_err())
+        return Err(dash.unwrap_err());
+    result.dashes = Some(dash.unwrap());
+    return Ok(rstd::move(result));
+}
+
+auto Picture::Data::tile(Canvas &canvas, const Paint &paint, const Shape &shape, const PathStroke *stroke_style,
+                         vecsvg::Size viewport, Color current, Index depth, Index &tiles) const
+    -> Result<empty, UiError> {
+    if (depth >= 16)
+        return Err(UiError::Limit);
+    const auto &pattern = document.patterns()[paint.pattern];
+    const auto map_to_shape = transform(pattern.transform);
+    const auto inverse = map_to_shape.inverse();
+    const auto width = pattern.size.width, height = pattern.size.height;
+    if (!inverse || width <= 0 || height <= 0 || pattern.draws.is_empty())
+        return Ok(empty{});
+
+    auto bounds = rect(shape.bounds);
+    if (stroke_style)
+        bounds = stroke_style->bounds(bounds, canvas.local_transform());
+    const Point corners[]{inverse->map({bounds.x, bounds.y}), inverse->map({bounds.x + bounds.width, bounds.y}),
+                          inverse->map({bounds.x, bounds.y + bounds.height}),
+                          inverse->map({bounds.x + bounds.width, bounds.y + bounds.height})};
+    auto left = corners[0].x, top = corners[0].y, right = left, bottom = top;
+    for (const auto corner : corners) {
+        left = rstd::cmp::min(left, corner.x);
+        top = rstd::cmp::min(top, corner.y);
+        right = rstd::cmp::max(right, corner.x);
+        bottom = rstd::cmp::max(bottom, corner.y);
+    }
+    const auto first_x = f64(left / width).floor().to_primitive(), first_y = f64(top / height).floor().to_primitive();
+    const auto columns = f64(right / width).ceil().to_primitive() - first_x;
+    const auto rows = f64(bottom / height).ceil().to_primitive() - first_y;
+    constexpr Index max_tiles = 4096;
+    if (!finite(first_x) || !finite(first_y) || !finite(columns) || !finite(rows) || rows < 0 || columns < 0 ||
+        rows * columns > max_tiles - tiles)
+        return Err(UiError::Limit);
+    if (rows == 0 || columns == 0)
+        return Ok(empty{});
+    tiles += Index(rows * columns);
+
+    canvas.save();
+    if (!stroke_style)
+        canvas.clip_path(shape.path, shape.rule);
+    canvas.save_layer({.opacity = paint.opacity, .mask = stroke_style ? MaskMode::Alpha : MaskMode::None});
+    auto drawn = Result<empty, UiError>(Ok(empty{}));
+    for (Index row{}; row < Index(rows) && drawn.is_ok(); ++row) {
+        for (Index column{}; column < Index(columns) && drawn.is_ok(); ++column) {
+            canvas.save();
+            canvas.transform(map_to_shape *
+                             Transform{1, 0, 0, 1, (first_x + column) * width, (first_y + row) * height});
+            canvas.clip(vui::Shape::rectangle({0, 0, width, height}));
+            const auto tile_viewport = pattern.user_viewport ? *pattern.user_viewport : viewport;
+            drawn = draw_ops(canvas, pattern.draws.as_slice(), tile_viewport, current, depth + 1, tiles);
+            canvas.restore();
+        }
+    }
+    if (stroke_style) {
+        canvas.begin_layer_mask();
+        canvas.stroke_path(shape.path, Color{1, 1, 1, 1}, *stroke_style);
+    }
+    canvas.restore();
+    canvas.restore();
+    return drawn;
+}
+
+auto Picture::Data::draw_ops(Canvas &canvas, slice<vecsvg::DrawCommand> commands, vecsvg::Size viewport, Color current,
+                             Index depth, Index &tiles) const -> Result<empty, UiError> {
+    Vec<bool> pending_masks;
+    for (const auto &command : commands) {
+        switch (command.kind) {
+        case vecsvg::DrawKind::BeginLayer: {
+            const auto &source = document.layers()[command.index];
+            const auto &layer = layers[command.index];
+            canvas.save();
+            if (source.clip)
+                canvas.clip_path(clips[*source.clip]);
+            canvas.save_layer(layer);
+            pending_masks.push(layer.mask != MaskMode::None);
+            continue;
+        }
+        case vecsvg::DrawKind::BeginMask:
+            canvas.begin_layer_mask();
+            pending_masks[pending_masks.len() - usize(1)] = false;
+            continue;
+        case vecsvg::DrawKind::EndLayer:
+            canvas.restore();
+            canvas.restore();
+            (void)pending_masks.pop();
+            continue;
+        case vecsvg::DrawKind::Shape:
+        case vecsvg::DrawKind::Fill:
+        case vecsvg::DrawKind::Stroke:
+            break;
+        }
+
+        const auto &shape = shapes[command.index];
+        const auto size = shape.user_viewport ? *shape.user_viewport : viewport;
+        canvas.save();
+        canvas.transform(shape.transform);
+        auto apply = [&](const Paint &paint, const PathStroke *style) -> Result<empty, UiError> {
+            if (paint.kind == vecsvg::PaintKind::None || paint.opacity == 0)
+                return Ok(empty{});
+            if (paint.kind == vecsvg::PaintKind::Pattern)
+                return tile(canvas, paint, shape, style, size, current, depth, tiles);
+            auto record = [&](auto brush) {
+                if (style)
+                    canvas.stroke_path(shape.path, rstd::move(brush), *style);
+                else
+                    canvas.fill_path(shape.path, rstd::move(brush), shape.rule);
+            };
+            if (paint.kind == vecsvg::PaintKind::Gradient) {
+                auto gradient = brush(paint, shape.bounds, size, current);
+                if (gradient.is_err())
+                    return Err(gradient.unwrap_err());
+                if (auto value = gradient.unwrap())
+                    record(rstd::move(value).unwrap());
+            } else {
+                const auto color = paint.base_color(current).modulate(opacity_tint(paint.opacity));
+                if (color.a > 0)
+                    record(color);
+            }
+            return Ok(empty{});
+        };
+        auto painted =
+            command.kind != vecsvg::DrawKind::Stroke ? apply(shape.fill, nullptr) : Result<empty, UiError>(Ok(empty{}));
+        if (painted.is_ok() && command.kind != vecsvg::DrawKind::Fill && shape.style.width > 0 &&
+            shape.stroke.kind != vecsvg::PaintKind::None) {
+            auto style = stroke(shape, size);
+            if (style.is_err())
+                painted = Err(style.unwrap_err());
+            else
+                painted = apply(shape.stroke, &*style);
+        }
+        canvas.restore();
+        if (painted.is_err()) {
+            while (auto pending = pending_masks.pop()) {
+                if (*pending)
+                    canvas.begin_layer_mask();
+                canvas.restore();
+                canvas.restore();
+            }
+            return painted;
+        }
+    }
+    return Ok(empty{});
 }
 
 auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions options) -> Result<empty, UiError> {
@@ -203,52 +454,10 @@ auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions optio
     canvas.save();
     canvas.clip(Shape::rectangle(target));
     canvas.transform(mapping);
-    Option<usize> active_clip;
-    for (const auto &shape : picture.data_->shapes) {
-        if (shape.clip != active_clip) {
-            if (active_clip)
-                canvas.restore();
-            active_clip = shape.clip;
-            if (active_clip) {
-                canvas.save();
-                canvas.clip_path(picture.data_->clips[*active_clip]);
-            }
-        }
-        canvas.save();
-        canvas.transform(shape.transform);
-        auto apply = [&](const Picture::Paint &paint, auto record) -> Result<empty, UiError> {
-            if (paint.kind == vecsvg::PaintKind::None || paint.opacity == 0)
-                return Ok(empty{});
-            if (paint.kind == vecsvg::PaintKind::Gradient) {
-                const auto viewport_size = shape.user_viewport ? *shape.user_viewport : user_size;
-                auto gradient = picture.data_->brush(paint, shape.bounds, viewport_size, options.current_color);
-                if (gradient.is_err())
-                    return Err(gradient.unwrap_err());
-                if (auto value = gradient.unwrap())
-                    record(rstd::move(value).unwrap());
-            } else {
-                const auto color = paint.base_color(options.current_color).modulate(opacity_tint(paint.opacity));
-                if (color.a > 0)
-                    record(color);
-            }
-            return Ok(empty{});
-        };
-        auto painted =
-            apply(shape.fill, [&](auto brush) { canvas.fill_path(shape.path, rstd::move(brush), shape.rule); });
-        if (painted.is_ok() && shape.style.width > 0)
-            painted = apply(shape.stroke,
-                            [&](auto brush) { canvas.stroke_path(shape.path, rstd::move(brush), shape.style); });
-        canvas.restore();
-        if (painted.is_err()) {
-            if (active_clip)
-                canvas.restore();
-            canvas.restore();
-            return painted;
-        }
-    }
-    if (active_clip)
-        canvas.restore();
+    Index tiles{};
+    auto painted =
+        picture.data_->draw_ops(canvas, picture.data_->document.draws(), user_size, options.current_color, 0, tiles);
     canvas.restore();
-    return Ok(empty{});
+    return painted;
 }
 }

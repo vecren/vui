@@ -17,6 +17,8 @@ for _, shader in ipairs({
   { name = "image", source = "image.frag", stage = "fragment" },
   { name = "backdrop_filter", source = "backdrop_filter.frag", stage = "fragment" },
   { name = "backdrop_composite", source = "backdrop_composite.frag", stage = "fragment" },
+  { name = "layer_composite", source = "layer_composite.frag", stage = "fragment" },
+  { name = "layer_filter", source = "layer_filter.frag", stage = "fragment" },
   { name = "path", source = "path.frag", stage = "fragment" },
 }) do
   local result = spirv.compile({

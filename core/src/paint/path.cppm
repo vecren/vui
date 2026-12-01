@@ -15,25 +15,51 @@ enum class PathError { InvalidCommand, InvalidValue, Limit };
 enum class StrokeCap { Butt, Round, Square };
 enum class StrokeJoin { Miter, Round, Bevel };
 
+struct StrokeDashValue {
+    Scalar length{};
+    // Viewport-relative lengths can bypass the path's author length calibration.
+    bool calibrate{true};
+};
+
+class StrokeDash {
+    struct Data {
+        Vec<StrokeDashValue> intervals;
+        StrokeDashValue offset;
+    };
+    rstd::sync::Arc<Data> data_;
+    explicit StrokeDash(rstd::sync::Arc<Data> data) : data_(rstd::move(data)) {}
+
+  public:
+    static constexpr Index max_intervals = 256;
+
+    StrokeDash(const StrokeDash &other) : data_(other.data_.clone()) {}
+    auto operator=(const StrokeDash &other) -> StrokeDash &;
+    StrokeDash(StrokeDash &&) = default;
+    auto operator=(StrokeDash &&) -> StrokeDash & = default;
+
+    static auto create(slice<Scalar> intervals, Scalar offset = 0) -> Result<StrokeDash, PathError>;
+    static auto create(slice<StrokeDashValue> intervals, StrokeDashValue offset = {}) -> Result<StrokeDash, PathError>;
+    auto intervals() const -> slice<StrokeDashValue> { return data_->intervals.as_slice(); }
+    auto offset() const -> StrokeDashValue { return data_->offset; }
+};
+
 struct PathStroke {
     Scalar width{1};
     StrokeCap cap{StrokeCap::Butt};
     StrokeJoin join{StrokeJoin::Miter};
     Scalar miter_limit{4};
+    Option<StrokeDash> dashes;
+    Option<Scalar> path_length;
+    bool non_scaling{};
 
+    auto clone() const -> PathStroke;
     auto valid() const -> bool {
         return finite(width) && width >= 0 && finite(miter_limit) && miter_limit >= 1 &&
+               (!path_length || (finite(*path_length) && *path_length >= 0)) &&
                (cap == StrokeCap::Butt || cap == StrokeCap::Round || cap == StrokeCap::Square) &&
                (join == StrokeJoin::Miter || join == StrokeJoin::Round || join == StrokeJoin::Bevel);
     }
-    auto bounds(Rect path_bounds) const -> Rect {
-        constexpr Scalar square_extent = 1.4142135623730951;
-        const auto cap_extent = cap == StrokeCap::Square ? square_extent : 1;
-        const auto extent = join == StrokeJoin::Miter ? rstd::cmp::max(miter_limit, cap_extent) : cap_extent;
-        const auto spread = (width / 2) * extent;
-        return {path_bounds.x - spread, path_bounds.y - spread, path_bounds.width + 2 * spread,
-                path_bounds.height + 2 * spread};
-    }
+    auto bounds(Rect path_bounds, Transform to_world = {}) const -> Rect;
 };
 
 class Path {

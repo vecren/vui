@@ -5,7 +5,7 @@ import vui.compose;
 import rstd;
 
 namespace examples::gallery::detail {
-enum class SvgSample { Fill, Caps, Joins, Gradients, Use, Clips };
+enum class SvgSample { Fill, Caps, Joins, Gradients, Use, Clips, Composite, Stroke, Effects };
 
 struct CanvasSvgOptions {
     SvgSample sample{SvgSample::Fill};
@@ -153,6 +153,75 @@ constexpr auto clips_svg = R"svg(
 </svg>
 )svg"_str;
 
+constexpr auto composite_svg = R"svg(
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 508 210">
+  <defs><clipPath id="shell"><rect x="8" y="12" width="238" height="186" rx="24"/></clipPath></defs>
+  <rect x="8" y="12" width="238" height="186" rx="24" fill="#151C32"/>
+  <g opacity=".58" clip-path="url(#shell)">
+    <circle cx="101" cy="102" r="64" fill="currentColor"/>
+    <circle cx="151" cy="119" r="68" fill="#55DDBD"/>
+    <circle cx="221" cy="119" r="42" fill="#F1B7A1"/>
+  </g>
+  <rect x="262" y="12" width="238" height="186" rx="24" fill="#151C32"/>
+  <g style="isolation:isolate">
+    <circle cx="352" cy="104" r="61" fill="#BCA9FF"/>
+    <circle cx="407" cy="104" r="61" fill="#F5C19B" style="mix-blend-mode:multiply"/>
+    <circle cx="379" cy="131" r="40" fill="#2C8784" style="mix-blend-mode:screen"/>
+  </g>
+</svg>
+)svg"_str;
+
+constexpr auto stroke_svg = R"svg(
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 508 210">
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" markerWidth="4" markerHeight="4" refX="8" refY="5" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#F5BC9E"/>
+    </marker>
+  </defs>
+  <rect x="8" y="12" width="238" height="186" rx="24" fill="#151C32"/>
+  <path d="M31 135C73 37 120 41 151 104S194 161 224 75" fill="none" stroke="currentColor"
+        stroke-width="7" stroke-linecap="round" stroke-dasharray="7 4" stroke-dashoffset="2"
+        pathLength="100" marker-end="url(#tip)"/>
+  <rect x="262" y="12" width="238" height="186" rx="24" fill="#151C32"/>
+  <g transform="translate(283 52) scale(1.8 .6)" fill="#243152" stroke="#74E0CB" stroke-width="6">
+    <rect width="100" height="54" x="4" y="4" rx="13"/>
+    <rect width="100" height="54" x="4" y="124" rx="13" vector-effect="non-scaling-stroke"
+          stroke="#F0B898" paint-order="stroke fill"/>
+  </g>
+</svg>
+)svg"_str;
+
+constexpr auto effects_svg = R"svg(
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 508 210">
+  <defs>
+    <linearGradient id="fade">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#000"/>
+    </linearGradient>
+    <mask id="veil" maskUnits="userSpaceOnUse" x="16" y="20" width="144" height="172" mask-type="luminance">
+      <rect x="20" y="25" width="136" height="160" fill="url(#fade)"/>
+    </mask>
+    <pattern id="tiles" patternUnits="userSpaceOnUse" width="20" height="20" patternTransform="rotate(15)">
+      <circle cx="10" cy="10" r="4" fill="#8CE5CA"/>
+    </pattern>
+    <filter id="shadow" filterUnits="userSpaceOnUse" x="339" y="22" width="148" height="166"
+            color-interpolation-filters="sRGB">
+      <feDropShadow dx="3" dy="12" stdDeviation="8" flood-color="#9A6FFE" flood-opacity=".85"/>
+    </filter>
+  </defs>
+  <rect x="8" y="12" width="155" height="186" rx="24" fill="#151C32"/>
+  <rect x="173" y="12" width="162" height="186" rx="24" fill="#151C32"/>
+  <rect x="345" y="12" width="155" height="186" rx="24" fill="#151C32"/>
+  <g mask="url(#veil)">
+    <circle cx="73" cy="96" r="50" fill="currentColor"/>
+    <circle cx="96" cy="124" r="47" fill="#EFA48E"/>
+  </g>
+  <circle cx="254" cy="105" r="63" fill="#29365F"/>
+  <circle cx="254" cy="105" r="60" fill="url(#tiles)"/>
+  <rect x="376" y="57" width="94" height="83" rx="20" fill="#D3BBFA" filter="url(#shadow)"/>
+</svg>
+)svg"_str;
+
 auto load_svg(ref<str> xml) -> Option<svg::Picture> {
     auto doc = vecsvg::read(xml.as_bytes());
     if (doc.is_err()) {
@@ -192,6 +261,18 @@ auto svg_picture(SvgSample sample) -> const Option<svg::Picture> & {
     }
     case SvgSample::Clips: {
         static const auto picture = load_svg(clips_svg);
+        return picture;
+    }
+    case SvgSample::Composite: {
+        static const auto picture = load_svg(composite_svg);
+        return picture;
+    }
+    case SvgSample::Stroke: {
+        static const auto picture = load_svg(stroke_svg);
+        return picture;
+    }
+    case SvgSample::Effects: {
+        static const auto picture = load_svg(effects_svg);
         return picture;
     }
     }

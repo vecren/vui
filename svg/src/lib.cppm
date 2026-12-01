@@ -15,6 +15,7 @@ class Picture {
         float opacity;
         vecsvg::PaintKind kind;
         usize gradient;
+        usize pattern;
 
         auto base_color(Color current) const -> Color;
     };
@@ -28,12 +29,13 @@ class Picture {
         Path path;
         Transform transform;
         vecsvg::Rect bounds;
-        Option<usize> clip;
         Option<vecsvg::Size> user_viewport;
         Paint fill;
         PathFillRule rule;
         Paint stroke;
         PathStroke style;
+        Option<usize> dash;
+        vecsvg::GradientLength dash_offset;
     };
 
     struct Data {
@@ -41,9 +43,15 @@ class Picture {
         Vec<Shape> shapes;
         Vec<Vec<Stop>> stops;
         Vec<PathClip> clips;
+        Vec<LayerPaint> layers;
 
         auto brush(const Paint &, vecsvg::Rect, vecsvg::Size, Color current) const
             -> Result<Option<GradientPaint>, UiError>;
+        auto stroke(const Shape &, vecsvg::Size viewport) const -> Result<PathStroke, UiError>;
+        auto draw_ops(Canvas &, slice<vecsvg::DrawCommand>, vecsvg::Size viewport, Color current, Index depth,
+                      Index &tiles) const -> Result<empty, UiError>;
+        auto tile(Canvas &, const Paint &, const Shape &, const PathStroke *, vecsvg::Size viewport, Color current,
+                  Index depth, Index &tiles) const -> Result<empty, UiError>;
     };
 
     rstd::sync::Arc<Data> data_;

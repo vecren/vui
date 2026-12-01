@@ -2,6 +2,7 @@ module;
 #include <rstd/enum.hpp>
 export module vui:paint.display_list;
 import :paint.gradient;
+import :paint.layer;
 import :paint.path;
 import :paint.path_clip;
 import :text.types;
@@ -23,7 +24,8 @@ struct ShapeShadow {
     Scalar sigma{};
 };
 class DrawOp {
-    RSTD_ENUM(DrawOp, (Save), (Restore), (Transform, (vui::Transform value;)),
+    RSTD_ENUM(DrawOp, (Save), (SaveLayer, (LayerPaint paint;)), (BeginMask), (Restore),
+              (Transform, (vui::Transform value;)),
               (Clip, (vui::Shape value;)), (PathClip, (vui::PathClip value;)),
               (Shape, (vui::Shape shape; Color color; Scalar border_width; DrawColorSource color_source;
                        Option<GradientPaint> gradient{};)),
@@ -89,12 +91,17 @@ class Canvas {
     bool children_{}, frame_queries_{}, base_modified_{}, closed_{};
     Option<RecordingError> error_;
     Transform coordinates_;
-    Vec<Transform> coordinates_stack_;
+    struct Saved {
+        Transform coordinates;
+        MaskMode mask{MaskMode::None};
+        bool mask_started{};
+    };
+    Vec<Saved> coordinates_stack_;
     Option<Rect> bounds_;
-    void include(Rect rect) {
-        Point points[] = {coordinates_.map({rect.x, rect.y}), coordinates_.map({rect.x + rect.width, rect.y}),
-                          coordinates_.map({rect.x, rect.y + rect.height}),
-                          coordinates_.map({rect.x + rect.width, rect.y + rect.height})};
+    void include(Rect rect, Transform coordinates) {
+        Point points[] = {coordinates.map({rect.x, rect.y}), coordinates.map({rect.x + rect.width, rect.y}),
+                          coordinates.map({rect.x, rect.y + rect.height}),
+                          coordinates.map({rect.x + rect.width, rect.y + rect.height})};
         auto left = points[0].x, right = left, top = points[0].y, bottom = top;
         for (auto point : points) {
             if (!finite(point.x) || !finite(point.y)) {
@@ -119,6 +126,7 @@ class Canvas {
         }
         bounds_ = Some(bounds);
     }
+    void include(Rect rect) { include(rect, coordinates_); }
 
     void reject(RecordingError error) {
         if (error_.is_none())
@@ -128,6 +136,17 @@ class Canvas {
         if (closed_)
             reject(RecordingError::Closed);
         return error_.is_none();
+    }
+    auto save_scope(MaskMode mask = MaskMode::None) -> bool {
+        if (!active())
+            return false;
+        if (depth_ == usize(256)) {
+            reject(RecordingError::Limit);
+            return false;
+        }
+        ++depth_;
+        coordinates_stack_.push({coordinates_, mask});
+        return true;
     }
     void draw_shape(Shape shape, Color color, Scalar width, DrawColorSource color_source, bool border,
                     Option<GradientPaint> gradient = None()) {
@@ -147,7 +166,7 @@ class Canvas {
                    Option<GradientPaint> gradient = None()) {
         if (!active())
             return;
-        const auto bounds = stroke ? stroke->bounds(path.bounds()) : path.bounds();
+        const auto bounds = stroke ? stroke->bounds(path.bounds(), coordinates_) : path.bounds();
         if (!color.valid() || !valid(color_source) ||
             (rule != PathFillRule::NonZero && rule != PathFillRule::EvenOdd) || (stroke && !stroke->valid()) ||
             !bounds.valid() || (gradient && !gradient->valid())) {
@@ -157,21 +176,41 @@ class Canvas {
         if (stroke ? stroke->width == 0 || path.commands().is_empty() : bounds.width == 0 || bounds.height == 0)
             return;
         include(bounds);
-        operations_.push(DrawOp::Path(rstd::move(path), color, rule, color_source, stroke, rstd::move(gradient)));
+        operations_.push(DrawOp::Path(rstd::move(path), color, rule, color_source, rstd::move(stroke), rstd::move(gradient)));
     }
 
   public:
     auto local_transform() const -> Transform { return coordinates_; }
     void save() {
-        if (!active())
-            return;
-        if (depth_ == usize(256)) {
-            reject(RecordingError::Limit);
+        if (save_scope())
+            operations_.push(DrawOp::Save());
+    }
+    void save_layer(const LayerPaint &paint = {}) {
+        if (!paint.valid()) {
+            reject(RecordingError::InvalidValue);
             return;
         }
-        ++depth_;
-        coordinates_stack_.push(Transform(coordinates_));
-        operations_.push(DrawOp::Save());
+        if (save_scope(paint.mask)) {
+            if (paint.region)
+                include(*paint.region, coordinates_ * paint.effect_transform);
+            operations_.push(DrawOp::SaveLayer(paint.clone()));
+        }
+    }
+    void begin_layer_mask() {
+        if (!active())
+            return;
+        if (depth_ == usize()) {
+            reject(RecordingError::Unbalanced);
+            return;
+        }
+        auto &scope = coordinates_stack_[depth_ - usize(1)];
+        if (scope.mask == MaskMode::None || scope.mask_started) {
+            reject(RecordingError::Unbalanced);
+            return;
+        }
+        scope.mask_started = true;
+        coordinates_ = scope.coordinates;
+        operations_.push(DrawOp::BeginMask());
     }
     void restore() {
         if (!active())
@@ -181,7 +220,12 @@ class Canvas {
             return;
         }
         --depth_;
-        coordinates_ = coordinates_stack_.pop().unwrap();
+        auto scope = coordinates_stack_.pop().unwrap();
+        if (scope.mask != MaskMode::None && !scope.mask_started) {
+            reject(RecordingError::Unbalanced);
+            return;
+        }
+        coordinates_ = scope.coordinates;
         operations_.push(DrawOp::Restore());
     }
     void transform(Transform value) {
@@ -238,12 +282,12 @@ class Canvas {
     void fill_path(Path path, GradientPaint gradient, PathFillRule rule = PathFillRule::NonZero) {
         draw_path(rstd::move(path), {1, 1, 1, 1}, rule, DrawColorSource::Fixed, None(), Some(rstd::move(gradient)));
     }
-    void stroke_path(Path path, Color color, PathStroke stroke = {},
+    void stroke_path(Path path, Color color, const PathStroke &stroke = {},
                      DrawColorSource color_source = DrawColorSource::Fixed) {
-        draw_path(rstd::move(path), color, PathFillRule::NonZero, color_source, Some(stroke));
+        draw_path(rstd::move(path), color, PathFillRule::NonZero, color_source, Some(stroke.clone()));
     }
-    void stroke_path(Path path, GradientPaint gradient, PathStroke stroke = {}) {
-        draw_path(rstd::move(path), {1, 1, 1, 1}, PathFillRule::NonZero, DrawColorSource::Fixed, Some(stroke),
+    void stroke_path(Path path, GradientPaint gradient, const PathStroke &stroke = {}) {
+        draw_path(rstd::move(path), {1, 1, 1, 1}, PathFillRule::NonZero, DrawColorSource::Fixed, Some(stroke.clone()),
                   Some(rstd::move(gradient)));
     }
     void border(Shape shape, Scalar width, Color color, DrawColorSource color_source = DrawColorSource::Fixed) {

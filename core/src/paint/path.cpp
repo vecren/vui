@@ -6,6 +6,58 @@ using rstd::cmp::max;
 using rstd::cmp::min;
 
 namespace vui {
+auto StrokeDash::operator=(const StrokeDash &other) -> StrokeDash & {
+    if (this != &other)
+        data_ = other.data_.clone();
+    return *this;
+}
+
+auto StrokeDash::create(slice<Scalar> intervals, Scalar offset) -> Result<StrokeDash, PathError> {
+    if (intervals.len() > usize(max_intervals))
+        return Err(PathError::Limit);
+    Vec<StrokeDashValue> values;
+    values.reserve(intervals.len());
+    for (const auto length : intervals)
+        values.push({length});
+    return create(values.as_slice(), {offset});
+}
+
+auto StrokeDash::create(slice<StrokeDashValue> intervals, StrokeDashValue offset) -> Result<StrokeDash, PathError> {
+    if (intervals.len() > usize(max_intervals))
+        return Err(PathError::Limit);
+    if (intervals.is_empty() || !finite(offset.length))
+        return Err(PathError::InvalidValue);
+    Scalar sum{};
+    for (const auto &interval : intervals) {
+        if (!finite(interval.length) || interval.length < 0)
+            return Err(PathError::InvalidValue);
+        sum += interval.length;
+    }
+    if (!finite(2 * sum))
+        return Err(PathError::InvalidValue);
+    return Ok(StrokeDash(rstd::sync::Arc<Data>::make(Data{Vec<StrokeDashValue>::from(intervals), offset})));
+}
+
+auto PathStroke::clone() const -> PathStroke {
+    return {width,       cap,        join, miter_limit, dashes ? Some(StrokeDash(*dashes)) : Option<StrokeDash>{},
+            path_length, non_scaling};
+}
+
+auto PathStroke::bounds(Rect path_bounds, Transform to_world) const -> Rect {
+    constexpr Scalar square_extent = 1.4142135623730951;
+    const auto cap_extent = cap == StrokeCap::Square ? square_extent : 1;
+    const auto extent = join == StrokeJoin::Miter ? max(miter_limit, cap_extent) : cap_extent;
+    const auto spread = (width / 2) * extent;
+    auto x = spread, y = spread;
+    if (non_scaling) {
+        if (const auto inverse = to_world.inverse()) {
+            x *= f64(inverse->a).hypot(f64(inverse->c)).to_primitive();
+            y *= f64(inverse->b).hypot(f64(inverse->d)).to_primitive();
+        }
+    }
+    return {path_bounds.x - x, path_bounds.y - y, path_bounds.width + 2 * x, path_bounds.height + 2 * y};
+}
+
 auto Path::create(slice<PathCommand> commands) -> Result<Path, PathError> {
     if (commands.len() > usize(max_commands))
         return Err(PathError::Limit);

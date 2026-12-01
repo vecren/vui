@@ -9,8 +9,8 @@ struct PathEdge {
 };
 static_assert(sizeof(PathEdge) == 16);
 
-auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixels, Option<PathStroke> stroke)
-    -> Result<empty, Error>;
+auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixels, const Option<PathStroke> &stroke,
+                       Scalar raster_x = 1, Scalar raster_y = 1) -> Result<empty, Error>;
 
 struct PathClipProgram {
     Index first{}, count{}, work{};

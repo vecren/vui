@@ -32,6 +32,12 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
             canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Svg, .svg_sample = Gallery::SvgSample::Use});
         else if (name == "svg-clips"_str)
             canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Svg, .svg_sample = Gallery::SvgSample::Clips});
+        else if (name == "svg-composite"_str)
+            canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Svg, .svg_sample = Gallery::SvgSample::Composite});
+        else if (name == "svg-stroke"_str)
+            canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Svg, .svg_sample = Gallery::SvgSample::Stroke});
+        else if (name == "svg-effects"_str)
+            canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Svg, .svg_sample = Gallery::SvgSample::Effects});
         else if (name == "gradient"_str)
             canvas = Some(Gallery::CanvasLaunch{.scene = Gallery::CanvasScene::Gradient});
         else {
@@ -44,7 +50,7 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
             return examples::frame_limit(argc - 2, frames, limit);
         }
     }
-    rstd::io::eprintln("usage: vui-gallery --canvas <256|1024|4096|fourier|cube|gradient|svg|svg-caps|svg-joins|svg-gradients|svg-use|svg-clips> [frame-count] [--clip-elision]");
+    rstd::io::eprintln("usage: vui-gallery --canvas <256|1024|4096|fourier|cube|gradient|svg|svg-caps|svg-joins|svg-gradients|svg-use|svg-clips|svg-composite|svg-stroke|svg-effects> [frame-count] [--clip-elision]");
     return false;
 }
 
