@@ -39,18 +39,27 @@ struct ScenePlacement {
         return image.content_position(local, bounds);
     }
 };
+struct TextureResource {
+    template <class Self, class Delegate = void> struct Api {
+        using Trait = TextureResource;
+        auto info() const -> TextureFrameInfo { return rstd::trait_call<0>(this); }
+        auto concurrent_read() const -> bool { return rstd::trait_call<1>(this); }
+    };
+    template <class T> using Funcs = rstd::TraitFuncs<&T::info, &T::concurrent_read>;
+};
 class TextureFrame {
+    using Resource = Box<rstd::dyn<TextureResource>>;
     struct Data {
         TextureFrameInfo info;
-        detail::FramePayload payload;
+        Resource resource;
         bool concurrent_read{};
-        Data(TextureFrameInfo i, detail::FramePayload p, bool shared)
-            : info(i), payload(rstd::move(p)), concurrent_read(shared) {}
+        Data(TextureFrameInfo i, Resource value, bool shared)
+            : info(i), resource(rstd::move(value)), concurrent_read(shared) {}
     };
     rstd::sync::Arc<Data> data_;
     Option<detail::FrameMetadata> metadata_;
-    TextureFrame(TextureFrameInfo info, detail::FramePayload payload, bool shared)
-        : data_(rstd::sync::Arc<Data>::make(info, rstd::move(payload), shared)) {}
+    TextureFrame(TextureFrameInfo info, Resource resource, bool shared)
+        : data_(rstd::sync::Arc<Data>::make(info, rstd::move(resource), shared)) {}
 
   public:
     TextureFrame(const TextureFrame &other) : data_(other.data_.clone()) {
@@ -66,20 +75,32 @@ class TextureFrame {
     }
     TextureFrame(TextureFrame &&) = default;
     auto operator=(TextureFrame &&) -> TextureFrame & = default;
+    // A resource shared with the worker supports concurrent const access. The UI retains the final reference.
     template <class T>
-    // Shared payloads permit concurrent const access; the UI retains the final frame reference.
-    static auto make(TextureFrameInfo info, T payload, bool concurrent_read = false)
-        -> Result<TextureFrame, ContentError> {
+        requires rstd::Impled<T, TextureResource>
+    static auto from_resource(T resource) -> Result<TextureFrame, ContentError> {
+        const auto &typed = resource;
+        const auto info = rstd::as<TextureResource>(typed).info();
         if (!info.valid())
             return Err(ContentError::InvalidValue);
-        return Ok(TextureFrame(info, detail::FramePayload::make(rstd::move(payload)), concurrent_read));
+        const bool shared = rstd::as<TextureResource>(typed).concurrent_read();
+        return Ok(TextureFrame(info, Resource::make(rstd::move(resource)), shared));
     }
     auto concurrent_read() const -> bool {
         return data_->concurrent_read && (!metadata_ || metadata_->concurrent_read());
     }
     auto valid() const -> bool { return bool(data_); }
     auto info() const -> TextureFrameInfo { return data_->info; }
-    template <class T> auto payload() const -> const T * { return valid() ? data_->payload.get<T>() : nullptr; }
+    template <class T>
+        requires rstd::Impled<T, TextureResource>
+    auto resource_as() const [[clang::lifetimebound]] -> const T * {
+        if (!valid())
+            return nullptr;
+        const auto resource = data_->resource.deref();
+        if (resource.concrete_type_id() != rstd::any::TypeId::of<T>())
+            return nullptr;
+        return static_cast<const T *>(resource.as_raw_ptr());
+    }
     template <class T> auto with_metadata(T value, bool concurrent_read = false) const -> TextureFrame {
         auto result = TextureFrame(*this);
         result.metadata_ = Some(detail::FrameMetadata::make(rstd::move(value), concurrent_read));

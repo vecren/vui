@@ -436,11 +436,10 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
         auto texture = bound ? (*bound)->Texture() : None<tex::TextureViewRef>();
         if (!texture)
             return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id, use.resource});
-        auto native = vk::native_view(*texture);
-        if (native.is_err())
-            return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id, use.resource,
-                                               vrento::vulkan::GraphExecutionCause::Texture(native.unwrap_err())});
-        (void)sampled_views.insert({use.resource, use.version}, native.unwrap());
+        auto native = rstd_try(vk::native_view(*texture),
+                               Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id, use.resource,
+                                                           vk::GraphExecutionCause::Texture(rstd::move(_e))}));
+        (void)sampled_views.insert({use.resource, use.version}, native);
     }
     auto sampled_view = [&](vrento::fg::ResourceVersion source) -> Result<VkImageView, vk::GraphExecutionError> {
         auto view = sampled_views.get(source);
@@ -454,24 +453,12 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
             item.scissor = paint.clip == no_clip ? context.scissors->full : context.scissors->rects[usize(paint.clip)];
         VkImageView source_view{}, original_view{}, mask_view{};
         auto sources = frame.sources[paint_index++];
-        if (samples_texture(item.kind)) {
-            auto view = sampled_view(sources.primary);
-            if (view.is_err())
-                return Err(view.unwrap_err());
-            source_view = view.unwrap();
-        }
-        if (sources.original.resource.valid()) {
-            auto view = sampled_view(sources.original);
-            if (view.is_err())
-                return Err(view.unwrap_err());
-            original_view = view.unwrap();
-        }
-        if (sources.mask.resource.valid()) {
-            auto view = sampled_view(sources.mask);
-            if (view.is_err())
-                return Err(view.unwrap_err());
-            mask_view = view.unwrap();
-        }
+        if (samples_texture(item.kind))
+            source_view = rstd_try(sampled_view(sources.primary));
+        if (sources.original.resource.valid())
+            original_view = rstd_try(sampled_view(sources.original));
+        if (sources.mask.resource.valid())
+            mask_view = rstd_try(sampled_view(sources.mask));
         // A shader with a conditional sample still needs every declared image bound.
         if (layer_composite(item.kind) || item.kind == DrawKind::LayerFilter)
             original_view = original_view ? original_view : source_view;
@@ -643,22 +630,19 @@ struct UiPassFactory {
                                                                 : ui_pipeline_count;
         for (usize i{}; i < count; ++i) {
             const auto &recipe = assets->recipes[i];
-            auto prepared = assets->preparation->prepare(recipe, signature);
-            if (prepared.is_err())
-                return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare,
-                                                   description.id,
-                                                   {},
-                                                   vk::GraphExecutionCause::Resource(prepared.unwrap_err())});
-            if (prepared->status == vk::PipelineReadiness::Pending)
+            auto prepared = rstd_try(assets->preparation->prepare(recipe, signature),
+                                     Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, description.id, {},
+                                                                 vk::GraphExecutionCause::Resource(rstd::move(_e))}));
+            if (prepared.status == vk::PipelineReadiness::Pending)
                 return Ok(vrento::PendingPreparation{});
-            if (prepared->error)
+            if (prepared.error)
                 return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare,
                                                    description.id,
                                                    {},
-                                                   vk::GraphExecutionCause::Resource(prepared->error.take().unwrap())});
-            if (!prepared->pipeline)
+                                                   vk::GraphExecutionCause::Resource(prepared.error.take().unwrap())});
+            if (!prepared.pipeline)
                 return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, description.id});
-            pipelines.push(prepared->pipeline.take().unwrap());
+            pipelines.push(prepared.pipeline.take().unwrap());
         }
         return Ok(rstd::sync::Arc<dyn<vk::VulkanPass>>::make(UiDrawPass{
             assets.clone(), description.clone(),
@@ -809,10 +793,10 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 const auto &value = draw.as_External();
                 if (!value.destination.width || !value.destination.height || value.transform.inverse().is_none())
                     continue;
-                auto native = value.frame.payload<NativeTextureFrame>();
-                if (!native || native->info() != value.frame.info())
+                auto native = NativeTextureFrame::get(value.frame);
+                if (!native)
                     return Err(Error{Stage::ExternalContent});
-                auto info = native->info();
+                auto info = value.frame.info();
                 bool hardware_srgb = info.format == ContentFormat::Rgba8Srgb || info.format == ContentFormat::Bgra8Srgb;
                 bool decode = info.color_space == ContentColorSpace::Srgb && !hardware_srgb;
                 if (value.sampling == ImageSampling::Linear && (decode || info.alpha == ContentAlpha::Straight))
@@ -827,7 +811,7 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 }
                 Index index = static_cast<Index>(frame.externals.len().to_primitive());
                 for (usize i{}; i < frame.externals.len(); ++i)
-                    if (frame.externals[i].frame.payload<NativeTextureFrame>() == native) {
+                    if (NativeTextureFrame::get(frame.externals[i].frame) == native) {
                         index = static_cast<Index>(i.to_primitive());
                         break;
                     }
@@ -1481,19 +1465,12 @@ auto prepare_atlas(OwnedFrame &frame, GlyphCache &cache, vk::TextureContext &tex
             continue;
         auto &page = cache.pages[i];
         if (page.gpu.is_none()) {
-            auto created = make_sampled(textures, {page.width, page.height}, VK_FORMAT_R8_UNORM);
-            if (created.is_err())
-                return Err(created.unwrap_err());
-            page.gpu = Some(rstd::move(created).unwrap());
+            page.gpu = Some(rstd_try(make_sampled(textures, {page.width, page.height}, VK_FORMAT_R8_UNORM)));
             cache.stats.gpu_bytes += Serial(page.width) * page.height;
         }
         SampleBinding binding{DrawKind::Glyph, static_cast<Index>(i.to_primitive()), page.gpu->clone(), {}, {}};
-        if (!page.resident) {
-            auto uploaded = make_upload(page.gpu->clone(), page.pixels.as_slice());
-            if (uploaded.is_err())
-                return Err(uploaded.unwrap_err());
-            binding.uploads.push(rstd::move(uploaded).unwrap());
-        }
+        if (!page.resident)
+            binding.uploads.push(rstd_try(make_upload(page.gpu->clone(), page.pixels.as_slice())));
         frame.samples.push(rstd::move(binding));
     }
     return Ok(empty{});
@@ -1601,9 +1578,7 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
     PrepareContext context{*frame,           inputs.session.device(), assets->descriptor(),
                            *assets->sampler, *assets->glyph_sampler,  scissors};
     UiExecutor executor;
-    auto prepared = executor.prepare(description, inputs.bindings, context);
-    if (prepared.is_err())
-        return Err(prepared.unwrap_err());
+    rstd_try(executor.prepare(description, inputs.bindings, context));
     RecordContext native{VK_NULL_HANDLE,
                          inputs.session.device().handle().Dispatch(),
                          *assets->layout->physical->layout,
@@ -1639,10 +1614,8 @@ template <rstd::size_t N> auto ui_shader(const unsigned (&words)[N], vrento::Sha
     return result;
 }
 auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Error> {
-    auto worker = vk::PipelinePreparationQueue::create(session, mode);
-    if (worker.is_err())
-        return Err(Error::resource(Stage::Pipeline, worker.unwrap_err()));
-    preparation = Some(worker.unwrap());
+    preparation = Some(rstd_try(vk::PipelinePreparationQueue::create(session, mode),
+                                Err(Error::resource(Stage::Pipeline, rstd::move(_e)))));
     vrento::resource_registry::PipelineLayoutRequest request;
     vk::DescriptorSetInfo set;
     set.bindings.push({0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
@@ -1654,10 +1627,8 @@ auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Err
     set.bindings.push({5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     set.bindings.push({6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     request.descriptor_sets.push(rstd::move(set));
-    auto created = layouts.Ensure(session.device(), request, descriptors);
-    if (created.is_err())
-        return Err(Error::resource(Stage::Pipeline, created.unwrap_err()));
-    layout = Some(created.unwrap());
+    layout = Some(rstd_try(layouts.Ensure(session.device(), request, descriptors),
+                           Err(Error::resource(Stage::Pipeline, rstd::move(_e)))));
     VkSamplerCreateInfo sample{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sample.magFilter = sample.minFilter = VK_FILTER_NEAREST;
     sample.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -1672,27 +1643,13 @@ auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Err
     auto add = [&](const auto &fragment, ImageBlend blend = ImageBlend::SourceOver) {
         return register_pipeline(fragment, blend, false);
     };
-    auto shape = add(shaders::shape);
-    if (shape.is_err())
-        return shape;
-    auto composite = add(shaders::composite);
-    if (composite.is_err())
-        return composite;
-    auto glyph = add(shaders::glyph);
-    if (glyph.is_err())
-        return glyph;
-    auto image = add(shaders::image);
-    if (image.is_err())
-        return image;
-    auto additive = add(shaders::image, ImageBlend::Additive);
-    if (additive.is_err())
-        return additive;
-    auto rgb = add(shaders::image, ImageBlend::AdditiveRgb);
-    if (rgb.is_err())
-        return rgb;
-    auto plus = add(shaders::image, ImageBlend::Plus);
-    if (plus.is_err())
-        return plus;
+    rstd_try(add(shaders::shape));
+    rstd_try(add(shaders::composite));
+    rstd_try(add(shaders::glyph));
+    rstd_try(add(shaders::image));
+    rstd_try(add(shaders::image, ImageBlend::Additive));
+    rstd_try(add(shaders::image, ImageBlend::AdditiveRgb));
+    rstd_try(add(shaders::image, ImageBlend::Plus));
     return add(shaders::path);
 }
 
@@ -1738,10 +1695,8 @@ auto UiAssets::register_pipeline(const Shader &fragment, ImageBlend blend, bool 
     recipes.push(vrento::resource::PipelineRecipeHandle(handle));
     if (replace || !warm)
         return Ok(empty{});
-    auto pipeline = preparation->prepare(handle, signature);
-    if (pipeline.is_err())
-        return Err(Error::resource(Stage::Pipeline, pipeline.unwrap_err()));
-    auto value = pipeline.unwrap();
+    auto value = rstd_try(preparation->prepare(handle, signature),
+                          Err(Error::resource(Stage::Pipeline, rstd::move(_e))));
     if (value.error)
         return Err(Error::resource(Stage::Pipeline, value.error.take().unwrap()));
     if (value.status == vk::PipelineReadiness::Failed)
@@ -1754,9 +1709,7 @@ auto UiAssets::register_pipeline(const Shader &fragment, ImageBlend blend, bool 
 auto UiAssets::register_backdrop() -> Result<empty, Error> {
     if (recipes.len() != ui_pipeline_count)
         return Ok(empty{});
-    auto filter = register_pipeline(shaders::backdrop_filter, ImageBlend::SourceOver, true);
-    if (filter.is_err())
-        return Err(filter.unwrap_err());
+    rstd_try(register_pipeline(shaders::backdrop_filter, ImageBlend::SourceOver, true));
     auto composite = register_pipeline(shaders::backdrop_composite, ImageBlend::SourceOver, true);
     if (composite.is_err())
         pipelines.ReleaseRecipe(recipes.pop().unwrap());
@@ -2281,10 +2234,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         vk::RenderPassResourceDesc signature;
         signature.color_format = target_format;
         for (const auto &recipe : (**self.assets).recipes) {
-            auto result = (**self.assets).preparation->prepare(recipe, signature);
-            if (result.is_err())
-                return Err(Error::resource(Stage::Pipeline, result.unwrap_err()));
-            auto value = result.unwrap();
+            auto value = rstd_try((**self.assets).preparation->prepare(recipe, signature),
+                                  Err(Error::resource(Stage::Pipeline, rstd::move(_e))));
             if (value.error)
                 return Err(Error::resource(Stage::Pipeline, value.error.take().unwrap()));
             pending |= value.status == vk::PipelineReadiness::Pending;
@@ -2339,10 +2290,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     const auto raster_x = frame.extent.width / static_cast<float>(surface.logical_size.width);
     const auto raster_y = frame.extent.height / static_cast<float>(surface.logical_size.height);
     rstd_try(self.image_cache.reserve_frame(frame.plan, self.device().limits().maxImageDimension2D));
-    auto resolved = resolve_items(frame, self.glyph_cache, self.image_cache, self.device().limits().maxImageDimension2D,
-                                  *self.session, raster_x, raster_y, first_pass);
-    if (resolved.is_err())
-        return resolved;
+    rstd_try(resolve_items(frame, self.glyph_cache, self.image_cache, self.device().limits().maxImageDimension2D,
+                           *self.session, raster_x, raster_y, first_pass));
     auto paths = rstd_try(prepare_path_clips(frame, clip_data, raster_x, raster_y));
     resolve.pause();
     CpuSample visibility(frame.metric(&FrameTimings::visibility));
@@ -2353,8 +2302,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                               : Vec<visibility::ClipCoverage>{};
     auto culled = cull_items(frame, clip_data.as_slice(), coverage.as_slice(), raster_x, raster_y);
     visibility.pause();
-    if (culled.is_err())
-        return culled;
+    rstd_try(culled);
     resolve.resume();
     rstd_try(prepare_paths(frame, paths, clip_data.as_slice(), coverage.as_slice(), raster_x, raster_y));
     // Instance references are exact integers stored in a float slot.
@@ -2645,22 +2593,18 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                                                  .bytes = resource.bytes,
                                                  .mip_levels = resource.mips,
                                                  .layers = resource.layers};
-            auto declared = resource.imported ? builder.import_resource(rstd::move(desc))
-                                              : builder.create_resource(rstd::move(desc));
-            if (declared.is_err())
-                return Err(Error::graph(declared.unwrap_err()));
+            rstd_try(resource.imported ? builder.import_resource(rstd::move(desc))
+                                       : builder.create_resource(rstd::move(desc)),
+                     Err(Error::graph(rstd::move(_e))));
         }
         for (const auto &pass : graph.passes) {
-            auto added = builder.add_pass(pass.id);
-            if (added.is_err())
-                return Err(Error::graph(added.unwrap_err()));
+            rstd_try(builder.add_pass(pass.id), Err(Error::graph(rstd::move(_e))));
             for (const auto &use : pass.uses)
                 if (use.access == rg::GraphAccess::Write) {
                     bool inherits =
                         pass.graphics && pass.graphics->color && pass.graphics->color->load == rg::AttachmentLoad::Load;
-                    auto output = builder.reserve_write(pass.id, {use.resource, use.version - 1}, inherits, inherits);
-                    if (output.is_err())
-                        return Err(Error::graph(output.unwrap_err()));
+                    rstd_try(builder.reserve_write(pass.id, {use.resource, use.version - 1}, inherits, inherits),
+                             Err(Error::graph(rstd::move(_e))));
                 }
         }
         Vec<vk::PassInput> descriptions;
@@ -2673,10 +2617,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             desc.io.kind = pass.kind;
             desc.io.graphics = pass.graphics;
             for (const auto &use : pass.uses) {
-                auto content = vrento::pass::ContentRef::bind(builder, {use.resource, use.version});
-                if (content.is_err())
-                    return Err(Error::graph(content.unwrap_err()));
-                vk::VulkanResourceUse value{content.unwrap(), use.usage, use.stages, use.range};
+                auto content = rstd_try(vrento::pass::ContentRef::bind(builder, {use.resource, use.version}),
+                                        Err(Error::graph(rstd::move(_e))));
+                vk::VulkanResourceUse value{rstd::move(content), use.usage, use.stages, use.range};
                 if (use.access == rg::GraphAccess::Read)
                     desc.io.inputs.push(rstd::move(value));
                 else
@@ -2688,24 +2631,18 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 auto output = vrento::pass::ContentRef::bind(builder, {target_id, version}).unwrap();
                 desc.io.storage.push({rstd::move(output), rstd::move(previous)});
             }
-            auto published = vk::declare_input(builder, pass.id, rstd::move(desc));
-            if (published.is_err())
-                return Err(Error::graph(published.unwrap_err()));
-            descriptions.push(published.unwrap());
+            descriptions.push(rstd_try(vk::declare_input(builder, pass.id, rstd::move(desc)),
+                                       Err(Error::graph(rstd::move(_e)))));
         }
-        auto built = rstd::move(builder).finish();
-        if (built.is_err())
-            return Err(Error::graph(built.unwrap_err()));
-        auto compiled = self.compiler->compile(built.unwrap(), rstd::move(descriptions));
-        if (compiled.is_err())
-            return Err(Error::graph(compiled.unwrap_err()));
+        auto graph_description = rstd_try(rstd::move(builder).finish(), Err(Error::graph(rstd::move(_e))));
+        rstd_try(self.compiler->compile(rstd::move(graph_description), rstd::move(descriptions)),
+                 Err(Error::graph(rstd::move(_e))));
         self.graph_shape = Some(rstd::move(graph));
     }
     if (self.compiler->pending()) {
-        auto advanced = self.compiler->continue_compile(self.compiler->status().id);
-        if (advanced.is_err())
-            return Err(Error::graph(advanced.unwrap_err()));
-        if (*advanced == vk::CompileProgress::Pending)
+        auto advanced = rstd_try(self.compiler->continue_compile(self.compiler->status().id),
+                                 Err(Error::graph(rstd::move(_e))));
+        if (advanced == vk::CompileProgress::Pending)
             return Err(Error{Stage::Pending, VK_NOT_READY});
     }
     auto compiled = self.compiler->compiled().unwrap();
@@ -2718,10 +2655,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         const auto id = version.version.resource;
         if (!id.valid() || id.value > binding_sources.len().to_primitive())
             return Err(Error::graph(vk::GraphExecutionError{vk::GraphExecutionStage::Binding, version.first_pass, id}));
-        auto bound =
-            bindings.bind({rg::GraphIndex(index.to_primitive())}, binding_sources[usize(id.value - 1)].clone());
-        if (bound.is_err())
-            return Err(Error::graph(bound.unwrap_err()));
+        rstd_try(bindings.bind({rg::GraphIndex(index.to_primitive())}, binding_sources[usize(id.value - 1)].clone()),
+                 Err(Error::graph(rstd::move(_e))));
     }
     Vec<vk::PassFrameBinding> inputs;
     Option<rstd::sync::Arc<ClipScissors>> scissors;
@@ -2748,10 +2683,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 sources.mask = {frame.textures[usize(paint.mask_target)], paint.mask_version};
             data.sources.push(rstd::move(sources));
         }
-        auto input = compiled.frame<UiDrawPass>({index.to_primitive() + 2}, 1, rstd::move(data));
-        if (input.is_err())
-            return Err(Error::graph(input.unwrap_err()));
-        inputs.push(input.unwrap());
+        inputs.push(rstd_try(compiled.frame<UiDrawPass>({index.to_primitive() + 2}, 1, rstd::move(data)),
+                             Err(Error::graph(rstd::move(_e)))));
     }
     if (options.timings && !external_work) {
         const auto families = self.device().gpu().GetQueueFamilyProperties();
@@ -2769,12 +2702,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 frame.timings.query_result == VK_SUCCESS ? GpuTimingStatus::Prepared : GpuTimingStatus::Failed;
         }
     }
-    if (!external_work) {
-        auto begun = self.textures->Begin();
-        if (begun.is_err())
-            return Err(Error::texture(Stage::Record, begun.unwrap_err()));
-        frame.execution.owned_submission = Some(begun.unwrap());
-    }
+    if (!external_work)
+        frame.execution.owned_submission = Some(rstd_try(self.textures->Begin(),
+                                                         Err(Error::texture(Stage::Record, rstd::move(_e)))));
     auto &work = external_work ? *external_work : *frame.execution.owned_submission;
     frame.gpu->receipt = Some(work.receipt());
     if (frame.queries) {
@@ -2784,19 +2714,15 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         self.write_timestamp(native, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, *frame.queries, 0);
     }
     for (const auto &sample : frame.samples)
-        for (const auto &upload : sample.uploads) {
-            auto uploaded = work.commands()->Upload(upload.clone());
-            if (uploaded.is_err())
-                return Err(Error::texture(Stage::Record, uploaded.unwrap_err()));
-        }
-    auto program =
+        for (const auto &upload : sample.uploads)
+            rstd_try(work.commands()->Upload(upload.clone()), Err(Error::texture(Stage::Record, rstd::move(_e))));
+    auto program = rstd_try(
         compiled.instantiate(rstd::move(bindings), inputs.as_slice(),
-                             Box<dyn<vk::GraphicsScopeBackend>>::make(ScopeBackend{self.scopes}), true, &work);
-    if (program.is_err())
-        return Err(Error::graph(program.unwrap_err()));
-    if (!program->ready())
+                             Box<dyn<vk::GraphicsScopeBackend>>::make(ScopeBackend{self.scopes}), true, &work),
+        Err(Error::graph(rstd::move(_e))));
+    if (!program.ready())
         return fail(Stage::Pending, VK_NOT_READY);
-    frame.execution.program = Some(program->take_ready());
+    frame.execution.program = Some(program.take_ready());
     self.frame = Some(rstd::move(candidate));
     self.recorded_stats = None();
     if (prepare_start.is_some())
