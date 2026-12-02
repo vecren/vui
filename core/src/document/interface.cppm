@@ -244,6 +244,10 @@ class UiDocument {
     static auto aligned_offset(Scalar remaining, Alignment align) -> Scalar {
         return align == Alignment::Center ? remaining / 2 : align == Alignment::End ? remaining : 0;
     }
+    static auto aligned_position(Point origin, Size available, Size measured, const LayoutStyle &style) -> Point {
+        return {origin.x + aligned_offset(available.width - measured.width, style.horizontal),
+                origin.y + aligned_offset(available.height - measured.height, style.vertical)};
+    }
     auto arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped = {}) -> Option<UiError>;
     static auto text_origin(const Node &node) -> Point {
         const auto &text = **node.text;
@@ -735,6 +739,8 @@ class UiDocument {
     auto modifier_geometry(UiId, NodeStateKey) -> Result<ModifierGeometry, UiError>;
     auto content_geometry(UiId) -> Result<ModifierGeometry, UiError>;
     auto layout_slot(UiId id) const -> Result<Option<Rect>, UiError>;
+    // Move an existing place_child slot in the parent's arrange coordinates, preserving its size and mapping.
+    auto reposition_child(UiRelation relation, Point origin) -> Result<empty, UiError>;
     template <class F> auto bind_subcomposition(UiId id, F callback) -> Result<SubcompositionLease, UiError> {
         return bind_subcomposition_receiver(id,
             Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>::make(rstd::move(callback)),

@@ -67,6 +67,11 @@ class ScrollbarState {
         PointerKey pointer;
         Point position;
     };
+    struct PlacedThumb {
+        UiRelation relation;
+        Size track;
+        Scalar fraction;
+    };
     UiSession &session_;
     UiId handle_, scroll_;
     ScrollbarOptions options_;
@@ -74,6 +79,7 @@ class ScrollbarState {
     Option<PointerKey> pointer_;
     Scalar grab_{};
     bool layout_pending_{};
+    Option<PlacedThumb> placed_;
     bool repeating_{}, thumb_pressed_{}, drag_moved_{};
     Vec<Hover> hover_;
     Size hover_size_;
@@ -91,6 +97,8 @@ class ScrollbarState {
     ScrollbarActivity scroll_activity_;
     static auto bounded(Scalar value) -> Scalar { return value < 0 ? 0 : value > 1 ? 1 : value; }
     auto vertical() const -> bool { return options_.axis == ScrollbarAxis::Vertical; }
+    auto geometry() const -> ScrollbarLayout { return {options_, value_}; }
+    auto refresh_geometry(UiDocument &, UiId) -> Result<empty, UiError>;
     auto page() const -> Scalar {
         return options_.page_step == ScrollbarPageStep::HandleFraction ? value_.size
                : value_.size > 0 && value_.size < 1                    ? value_.size / (1 - value_.size)
@@ -123,6 +131,10 @@ class ScrollbarState {
         : session_(session), handle_(handle), options_(options), lifetime_(session.document().bindings().make()) {}
     auto connect(UiId id) -> Result<empty, ControlError>;
     auto configure(UiId id, UiId handle, ScrollbarOptions options) -> Result<empty, ControlError>;
+    auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
+        return geometry().measure(context, constraints);
+    }
+    auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError>;
     auto thumb() const -> UiId { return handle_; }
     auto status() const -> ScrollbarStatus;
     auto set_value(UiDocument &ui, UiId id, ScrollbarValue value) -> Result<empty, UiError> {

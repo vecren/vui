@@ -12,6 +12,33 @@ auto UiDocument::layout_slot(UiId id) const -> Result<Option<Rect>, UiError> {
         return Err(UiError::LayoutPending);
     return Ok(Option<Rect>(node->arranged_slot));
 }
+
+auto UiDocument::reposition_child(UiRelation relation, Point origin) -> Result<empty, UiError> {
+    if (layout_active_ || painting_ || evaluating_ || editing_ || routing_)
+        return Err(UiError::Routing);
+    auto parent = resolve(relation.parent);
+    auto child = resolve(relation.child);
+    if (!parent || !child || child->parent != Some(relation.parent) || child->relation_generation != relation.generation)
+        return Err(UiError::InvalidId);
+    if (!child->arranged_slot || parent->arrange_dirty || !mounted(relation.parent))
+        return Err(UiError::LayoutPending);
+    if (!child->layout_local_size)
+        return Err(UiError::InvalidValue);
+    auto slot = *child->arranged_slot;
+    auto padding = parent->modifiers.is_empty() ? effective_style(*parent).layout.padding : Scalar(0);
+    slot.x = origin.x + padding;
+    slot.y = origin.y + padding;
+    if (!slot.valid())
+        return Err(UiError::InvalidValue);
+    if (slot != *child->arranged_slot) {
+        child->position = aligned_position({slot.x, slot.y}, *child->layout_local_size, child->measured,
+                                          effective_style(*child).layout);
+        child->arranged_slot = Some(slot);
+        changed(false, Some(relation.child));
+    }
+    return Ok(empty{});
+}
+
 void UiDocument::dirty_measure(UiId id) {
     auto cursor = Some(id);
     while (cursor.is_some()) {
@@ -717,8 +744,7 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
     if (node.measured != measured)
         node.paint_dirty = true;
     node.measured = measured;
-    node.position = {slot.x + aligned_offset(slot.width - width, style.horizontal),
-                     slot.y + aligned_offset(slot.height - height, style.vertical)};
+    node.position = aligned_position({slot.x, slot.y}, {slot.width, slot.height}, measured, style);
     Size inner{limit(width - 2 * style.padding, width), limit(height - 2 * style.padding, height)};
     if (visit_children) {
         node.layout_clip = {};

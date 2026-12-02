@@ -166,7 +166,7 @@ auto ScrollbarState::connect_repeat(UiId id, bool enabled) -> Result<empty, Cont
 }
 
 auto ScrollbarState::connect(UiId id) -> Result<empty, ControlError> {
-    auto layout = session_.document().install_layout(id, ScrollbarLayout{options_, value_});
+    auto layout = session_.document().attach_layout<ScrollbarState>(id);
     if (layout.is_err())
         return Err(ControlError{Some(layout.unwrap_err()), {}});
     auto availability = session_.input().on_pointer_availability_changed(id, [&session = session_, id](bool available) {
@@ -186,13 +186,16 @@ auto ScrollbarState::configure(UiId id, UiId handle, ScrollbarOptions options) -
     auto &ui = session_.document();
     if (!options.valid() || !ui.valid(handle))
         return Err(ControlError{Some(UiError::InvalidValue), {}});
-    handle_ = handle;
     auto connected = connect_repeat(id, options.repeat_track && options.track_press == ScrollbarTrackPress::Page);
-    if (connected.is_err() || options_ == options)
+    if (connected.is_err() || (handle_ == handle && options_ == options))
         return connected;
-    auto layout = ui.install_layout(id, ScrollbarLayout{options, value_});
+    auto layout = ui.invalidate_layout(id);
     if (layout.is_err())
         return Err(ControlError{Some(layout.unwrap_err()), {}});
+    placed_ = None();
+    handle_ = handle;
+    if (options_ == options)
+        return Ok(empty{});
     cancel_press();
     options_ = options;
     if (last_metrics_.is_some()) {
@@ -204,6 +207,30 @@ auto ScrollbarState::configure(UiId id, UiId handle, ScrollbarOptions options) -
     return Ok(empty{});
 }
 
+auto ScrollbarState::arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+    auto relation = context.child_relation(usize());
+    if (relation.is_err())
+        return Err(relation.unwrap_err());
+    auto placed = geometry().arrange(context, size);
+    if (placed.is_err())
+        return placed;
+    placed_ = Some(PlacedThumb{*relation, size, value_.size});
+    return Ok(empty{});
+}
+
+auto ScrollbarState::refresh_geometry(UiDocument &ui, UiId id) -> Result<empty, UiError> {
+    if (!placed_)
+        return Ok(empty{});
+    if (placed_->fraction != value_.size)
+        return ui.invalidate_layout(id);
+    auto rect = geometry().bounds(placed_->track);
+    auto moved = ui.reposition_child(placed_->relation, {rect.x, rect.y});
+    // A pending arrange or a replaced child will consume the current value.
+    if (moved.is_err() && (moved.unwrap_err() == UiError::LayoutPending || moved.unwrap_err() == UiError::InvalidId))
+        return Ok(empty{});
+    return moved;
+}
+
 auto ScrollbarState::update_value(UiDocument &ui, UiId id, ScrollbarValue value) -> Result<empty, UiError> {
     if (!value.valid())
         return Err(UiError::InvalidValue);
@@ -212,12 +239,12 @@ auto ScrollbarState::update_value(UiDocument &ui, UiId id, ScrollbarValue value)
     if (value == value_)
         return Ok(empty{});
     if (!layout_pending_) {
-        auto queued = ui.defer(id, lifetime_.guard(), [id](UiDocument &ui) -> Result<empty, UiError> {
-            auto state = ui.state<ScrollbarState>(id);
+        auto queued = ui.defer([id, guard = lifetime_.guard()](UiDocument &ui) -> Result<empty, UiError> {
+            auto state = guard.alive() ? ui.state<ScrollbarState>(id) : nullptr;
             if (!state)
                 return Ok(empty{});
             state->layout_pending_ = false;
-            return ui.install_layout(id, ScrollbarLayout{state->options_, state->value_});
+            return state->refresh_geometry(ui, id);
         });
         if (queued.is_err())
             return Err(queued.unwrap_err());
