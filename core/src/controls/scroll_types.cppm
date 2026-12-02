@@ -64,5 +64,6 @@ struct ScrollStatus {
     bool dragging{}, moving{};
     Point velocity;
     Option<UiError> error;
+    bool scrollbar_active{};
 };
 } // namespace vui

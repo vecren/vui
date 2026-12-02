@@ -962,7 +962,7 @@ class LazyRuntime {
 
     auto prepare_center_scroll() -> Result<empty, UiError> {
         const auto status = rstd_try(ScrollView::status(*document_, scroll_));
-        if (status.dragging) {
+        if (status.dragging || status.scrollbar_active) {
             finish_index_scroll(LazyScrollStatus::Cancelled);
             return Ok(empty{});
         }

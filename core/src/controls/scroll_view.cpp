@@ -69,20 +69,46 @@ ScrollInteraction::~ScrollInteraction() {
 }
 
 void ScrollInteraction::set_user_activity(UserActivity activity) {
-    auto active = user_activity_ != UserActivity::None;
+    const auto previous = user_active();
     user_activity_ = activity;
     if (activity != UserActivity::Wheel)
         wheel_deadline_ = None();
-    if (publishing_activity_ || active == (activity != UserActivity::None) || !ui().lifetime().alive())
+    publish_user_activity(previous);
+}
+
+void ScrollInteraction::publish_user_activity(bool previous) {
+    if (publishing_activity_ || previous == user_active() || !ui().lifetime().alive() || !ui().valid(root_))
         return;
 
     auto route = ui().acquire_route();
     publishing_activity_ = true;
     do {
-        active = user_activity_ != UserActivity::None;
-        activity_changed_.emit(active).unwrap();
-    } while (active != (user_activity_ != UserActivity::None));
+        previous = user_active();
+        activity_changed_.emit(previous).unwrap();
+    } while (previous != user_active());
     publishing_activity_ = false;
+}
+
+auto ScrollbarActivity::active() const -> bool { return owner_.upgrade().is_some(); }
+
+void ScrollbarActivity::start(const rstd::rc::Rc<ScrollInteraction> &owner) {
+    if (active())
+        return;
+    owner_ = owner.downgrade();
+    auto writable = owner;
+    const auto previous = writable->user_active();
+    ++writable.get()->scrollbar_activities_;
+    writable.get()->publish_user_activity(previous);
+}
+
+void ScrollbarActivity::reset() {
+    auto owner = rstd::exchange(owner_, rstd::rc::Weak<ScrollInteraction>{}).upgrade();
+    if (!owner)
+        return;
+    auto &interaction = *owner->get();
+    const auto previous = interaction.user_active();
+    --interaction.scrollbar_activities_;
+    interaction.publish_user_activity(previous);
 }
 
 auto ScrollInteraction::interrupt_for_wheel() -> bool {
@@ -1827,6 +1853,41 @@ auto ScrollView::create(UiSession &session, UiId content, NodeStyle style, Scrol
         return Err(connected.unwrap_err());
     }
     return Ok(id);
+}
+
+void ScrollView::start_scrollbar_activity(UiDocument &ui, UiId id, ScrollbarActivity &activity) {
+    auto state = ui.state<ScrollState>(id);
+    if (state && state->interaction_)
+        activity.start(*state->interaction_);
+}
+
+auto ScrollView::scroll_from_scrollbar(UiDocument &ui, UiId id, bool vertical, Scalar position)
+    -> Result<empty, UiError> {
+    auto route = ui.acquire_route();
+    auto state = ui.state<ScrollState>(id);
+    if (!state)
+        return Err(UiError::InvalidId);
+    state->stop();
+    const auto viewport = state->viewport();
+    auto before = ui.viewport_metrics(viewport);
+    if (before.is_err())
+        return Err(before.unwrap_err());
+
+    auto offset = before->offset;
+    if (vertical)
+        offset.y = position * before->maximum.y;
+    else
+        offset.x = position * before->maximum.x;
+    if (offset == before->offset)
+        return Ok(empty{});
+
+    auto written = ui.set_viewport_offset(viewport, offset);
+    if (written.is_err())
+        return written;
+    auto after = ui.viewport_metrics(viewport);
+    if (after.is_ok() && after->offset != before->offset)
+        state->user_scrolled_.emit({after->offset, after->maximum}).unwrap();
+    return Ok(empty{});
 }
 
 auto ScrollView::set_offset(UiDocument &ui, UiId id, Point value) -> Result<empty, UiError> {

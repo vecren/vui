@@ -88,6 +88,7 @@ class ScrollbarState {
     Binding lifetime_, metrics_, availability_;
     Option<ViewportMetrics> last_metrics_;
     Serial generation_{};
+    ScrollbarActivity scroll_activity_;
     static auto bounded(Scalar value) -> Scalar { return value < 0 ? 0 : value > 1 ? 1 : value; }
     auto vertical() const -> bool { return options_.axis == ScrollbarAxis::Vertical; }
     auto page() const -> Scalar {
@@ -107,7 +108,9 @@ class ScrollbarState {
         ++press_generation_;
         if (request)
             wake();
+        scroll_activity_.reset();
     }
+    void cancel_press();
     void publish_status(UiId id);
     auto update_value(UiDocument &ui, UiId id, ScrollbarValue value) -> Result<empty, UiError>;
     void write(UiDocument &ui, UiId id, Scalar value, bool dragging = false);
@@ -149,12 +152,7 @@ class ScrollbarState {
     }
     auto sync(UiDocument &ui, UiId id, ViewportMetrics metrics) -> Result<empty, UiError>;
     auto bind_scroll(UiDocument &ui, UiId id, UiId scroll) -> Result<empty, UiError>;
-    void unbind_scroll() {
-        metrics_.disconnect();
-        scroll_ = {};
-        last_metrics_ = None();
-        ++generation_;
-    }
+    void unbind_scroll();
     void handle(EventContext &context, const RoutedEvent &event);
 };
 class Scrollbar {

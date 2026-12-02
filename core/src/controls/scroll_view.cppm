@@ -4,8 +4,28 @@ export import :scroll_types;
 import :types;
 import :wheel_scroll_motion;
 using namespace rstd::prelude;
+export namespace vui {
+class ScrollView;
+class ScrollbarState;
+}
+
 namespace vui {
 class ScrollInteraction;
+
+class ScrollbarActivity {
+    friend class ScrollView;
+    rstd::rc::Weak<ScrollInteraction> owner_;
+    void start(const rstd::rc::Rc<ScrollInteraction> &owner);
+
+  public:
+    ScrollbarActivity() = default;
+    ScrollbarActivity(const ScrollbarActivity &) = delete;
+    auto operator=(const ScrollbarActivity &) -> ScrollbarActivity & = delete;
+    ScrollbarActivity(ScrollbarActivity &&other) noexcept : owner_(rstd::move(other.owner_)) {}
+    ~ScrollbarActivity() { reset(); }
+    auto active() const -> bool;
+    void reset();
+};
 }
 
 export namespace vui {
@@ -75,6 +95,7 @@ namespace vui {
 class ScrollInteraction {
     friend class ScrollDeltaLease;
     friend class ScrollState;
+    friend class ScrollbarActivity;
     enum class Mode { Idle, Pending, Drag, NestedDrag, Animate, Programmatic, Wheel, WheelDelta } mode_{Mode::Idle};
     enum class UserActivity { None, Drag, Wheel, Discrete } user_activity_{UserActivity::None};
     enum class Phase { Rest, Decay, Spring };
@@ -158,6 +179,7 @@ class ScrollInteraction {
     Point drag_delta_, nested_remaining_, nested_consumed_;
     Vec<rstd::rc::Weak<ScrollInteraction>> nested_drag_members_;
     bool nested_scroll_{}, handoff_pending_{};
+    usize scrollbar_activities_{};
     auto ui() -> UiDocument & { return session_.document(); }
     static auto bounded(Scalar value, Scalar maximum) -> Scalar {
         return value < 0 ? 0 : value > maximum ? maximum : value;
@@ -177,6 +199,10 @@ class ScrollInteraction {
             session_.motion().request(motion_.id);
     }
     void set_user_activity(UserActivity activity);
+    auto user_active() const -> bool {
+        return user_activity_ != UserActivity::None || scrollbar_activities_ != usize();
+    }
+    void publish_user_activity(bool previous);
     auto reset_motion(bool clamp, bool release, bool request) -> bool;
     auto interrupt_for_wheel() -> bool;
     auto reserve_wheel_delta() -> ScrollDeltaLease { return ScrollDeltaLease(owner_, gesture_); }
@@ -273,7 +299,8 @@ class ScrollInteraction {
     auto retarget_offset(const ScrollAnimation &animation, Point value) -> Result<empty, UiError>;
     auto describe_semantics() const -> Result<empty, UiError>;
     auto status() const -> ScrollStatus {
-        return {mode_ == Mode::Drag || mode_ == Mode::NestedDrag, moving(), velocity_, error_};
+        return {mode_ == Mode::Drag || mode_ == Mode::NestedDrag, moving(), velocity_, error_,
+                scrollbar_activities_ != usize()};
     }
     auto observe(InputContext &context, const InputPacket &packet) -> InputDecision;
     void cancel(InputContext &context, CancelReason reason) {
@@ -334,6 +361,11 @@ class ScrollState {
     void handle(EventContext &context, const RoutedEvent &event);
 };
 class ScrollView {
+    friend class ScrollbarState;
+    static void start_scrollbar_activity(UiDocument &ui, UiId id, ScrollbarActivity &activity);
+    static auto scroll_from_scrollbar(UiDocument &ui, UiId id, bool vertical, Scalar position)
+        -> Result<empty, UiError>;
+
   public:
     struct Prepared {
         UiNodeRef node;

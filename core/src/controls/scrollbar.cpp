@@ -69,6 +69,14 @@ void ScrollbarState::publish_status(UiId id) {
     }
 }
 
+void ScrollbarState::cancel_press() {
+    if (!pointer_)
+        return;
+    const auto pointer = *pointer_;
+    clear_press();
+    session_.input().release_input(slice<PointerKey>::from_raw_parts(&pointer, usize(1)));
+}
+
 void ScrollbarState::write(UiDocument &ui, UiId id, Scalar value, bool dragging) {
     value = bounded(value);
     if (value_.size == 1)
@@ -80,17 +88,17 @@ void ScrollbarState::write(UiDocument &ui, UiId id, Scalar value, bool dragging)
     update_value(ui, id, next).unwrap();
     drag_moved_ |= dragging;
     if (scroll_.valid()) {
-        auto metrics = ScrollView::metrics(ui, scroll_);
-        if (metrics.is_ok()) {
-            auto offset = metrics->offset;
+        const auto target = scroll_;
+        const auto generation = generation_;
+        ScrollbarActivity change;
+        if (!scroll_activity_.active())
+            ScrollView::start_scrollbar_activity(ui, target, change);
+        if (generation_ == generation) {
             auto position = options_.reverse_scroll ? 1 - value : value;
-            if (vertical())
-                offset.y = position * metrics->maximum.y;
-            else
-                offset.x = position * metrics->maximum.x;
-            ScrollView::set_offset(ui, scroll_, offset).unwrap();
-        } else
-            unbind_scroll();
+            auto moved = ScrollView::scroll_from_scrollbar(ui, target, vertical(), position);
+            if (moved.is_err() && generation_ == generation)
+                unbind_scroll();
+        }
     }
     changed_.emit(value).unwrap();
 }
@@ -185,11 +193,7 @@ auto ScrollbarState::configure(UiId id, UiId handle, ScrollbarOptions options) -
     auto layout = ui.install_layout(id, ScrollbarLayout{options, value_});
     if (layout.is_err())
         return Err(ControlError{Some(layout.unwrap_err()), {}});
-    if (pointer_.is_some()) {
-        const auto pointer = *pointer_;
-        clear_press();
-        session_.input().release_input(slice<PointerKey>::from_raw_parts(&pointer, usize(1)));
-    }
+    cancel_press();
     options_ = options;
     if (last_metrics_.is_some()) {
         auto synced = sync(ui, id, *last_metrics_);
@@ -258,10 +262,16 @@ auto ScrollbarState::bind_scroll(UiDocument &ui, UiId id, UiId scroll) -> Result
         });
     if (binding.is_err())
         return Err(binding.unwrap_err());
+    const auto previous = scroll_;
     metrics_ = rstd::move(binding).unwrap();
     scroll_ = scroll;
     generation_ = generation;
     last_metrics_ = None();
+    if (previous != scroll) {
+        cancel_press();
+        if (generation_ != generation)
+            return Ok(empty{});
+    }
     auto metrics = ScrollView::metrics(ui, scroll);
     if (metrics.is_ok()) {
         auto queued = ui.defer(id, lifetime_.guard(),
@@ -276,6 +286,14 @@ auto ScrollbarState::bind_scroll(UiDocument &ui, UiId id, UiId scroll) -> Result
             return Err(queued.unwrap_err());
     }
     return Ok(empty{});
+}
+
+void ScrollbarState::unbind_scroll() {
+    metrics_.disconnect();
+    scroll_ = {};
+    last_metrics_ = None();
+    ++generation_;
+    cancel_press();
 }
 
 void ScrollbarState::handle(EventContext &context, const RoutedEvent &event) {
@@ -361,7 +379,7 @@ void ScrollbarState::handle(EventContext &context, const RoutedEvent &event) {
         }
         if (options_.focus_on_press)
             context.focus();
-        if (scroll_.valid() && ScrollView::stop(context.document(), scroll_).is_err())
+        if (scroll_.valid() && !context.document().valid(scroll_))
             unbind_scroll();
         const auto on_thumb = rect.contains(*local);
         const auto jump = options_.track_press == ScrollbarTrackPress::Jump;
@@ -372,6 +390,17 @@ void ScrollbarState::handle(EventContext &context, const RoutedEvent &event) {
             pointer_ = Some(pointer);
             thumb_pressed_ = on_thumb;
             track_position_ = input.position;
+            if (scroll_.valid()) {
+                const auto target = scroll_;
+                auto &ui = context.document();
+                ScrollView::start_scrollbar_activity(ui, target, scroll_activity_);
+                if (pointer_ != Some(pointer) || scroll_ != target)
+                    return;
+                if (ScrollView::stop(ui, target).is_err()) {
+                    unbind_scroll();
+                    return;
+                }
+            }
         }
         if (travel > 0 && (on_thumb || jump)) {
             if (!on_thumb)
