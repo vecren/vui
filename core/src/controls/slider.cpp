@@ -191,11 +191,6 @@ auto SliderState::value_at(const Geometry &geometry) const -> Scalar {
     return options_.minimum + ratio * (options_.maximum - options_.minimum);
 }
 
-void SliderState::drag(const Geometry &geometry) {
-    if (geometry.length > 0)
-        write(value_at(geometry));
-}
-
 auto SliderState::describe() -> Result<empty, UiError> {
     return session_.semantics().set_default(id_, {
                                                      .role = SemanticsRole::Slider,
@@ -249,13 +244,23 @@ auto SliderState::refresh_presentation(bool position_changed) -> Result<empty, U
     return Ok(empty{});
 }
 
-void SliderState::clear_press() {
+void SliderState::start_drag(PointerKey pointer, Option<Scalar> value) {
+    pointer_ = Some(pointer);
+    drag_phase_.emit(SliderDragPhase::Started).unwrap();
+    if (value)
+        write(*value);
+    (void)refresh_presentation(false);
+}
+
+void SliderState::clear_press(SliderDragPhase phase) {
+    capture_press_ = None();
     touch_.clear();
     touch_tap_ = None();
     if (pointer_.is_none())
         return;
     pointer_ = None();
     (void)refresh_presentation(false);
+    drag_phase_.emit(phase).unwrap();
 }
 
 auto SliderState::configure(SliderOptions options, ref<str> label, Scalar value) -> Result<empty, UiError> {
@@ -344,13 +349,24 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
     PointerKey pointer{input.device, input.pointer};
     if (input.type == EventType::CaptureLost || input.type == EventType::PointerCancel) {
         touch_.cancel(event);
-        if (pointer_ == Some(pointer))
+        if (pointer_ == Some(pointer)) {
             clear_press();
+        } else if (capture_press_ && capture_press_->pointer == pointer) {
+            capture_press_ = None();
+        }
         return;
     }
-    if (input.type == EventType::CaptureGained && event.target == event.current && touch_.take_capture(pointer)) {
-        pointer_ = Some(pointer);
-        (void)refresh_presentation(false);
+    if (input.type == EventType::CaptureGained) {
+        if (event.target != event.current)
+            return;
+        if (touch_.take_capture(pointer)) {
+            touch_tap_ = None();
+            start_drag(pointer, None());
+        } else if (capture_press_ && capture_press_->pointer == pointer && capture_press_->sequence == input.sequence) {
+            auto value = capture_press_->value;
+            capture_press_ = None();
+            start_drag(pointer, value);
+        }
         return;
     }
     if (input.type == EventType::FocusGained || input.type == EventType::FocusLost) {
@@ -395,15 +411,22 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
         context.stop_propagation();
         return;
     }
-    if (input.type != EventType::PointerDown && pointer_ != Some(pointer))
+    if (input.type != EventType::PointerDown && pointer_ != Some(pointer)) {
+        if (capture_press_ && capture_press_->pointer == pointer)
+            capture_press_ = None();
         return;
+    }
     if (input.type != EventType::PointerMove && !touch &&
         input.button != PointerButton::Primary)
         return;
-    if (input.type == EventType::PointerDown && (pointer_.is_some() || touch_.pending()))
-        return;
+    if (input.type == EventType::PointerDown) {
+        if (pointer_ || touch_.pending())
+            return;
+        capture_press_ = None();
+    }
     auto shape = geometry(event.current, event.local);
-    if (shape.is_none()) {
+    if (!shape || !finite(shape->length) || shape->length <= 0 || !finite(shape->point.x) ||
+        !finite(shape->point.y) || !shape->handle.valid()) {
         if (pointer_.is_some()) {
             clear_press();
             context.release_pointer();
@@ -413,7 +436,7 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
     if (input.type == EventType::PointerDown) {
         const auto capture = input.pointer_kind == PointerKind::Mouse ? PointerCaptureMode::Exclusive
                                                                      : PointerCaptureMode::Routed;
-        if (shape->length <= 0 || (!touch && context.capture_pointer(capture).is_err()))
+        if (!touch && context.capture_pointer(capture).is_err())
             return;
         grab_ = 0;
         const auto on_handle = shape->handle_length > 0 && shape->handle.contains(shape->point);
@@ -422,20 +445,21 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
             auto start = options_.axis == SliderAxis::Horizontal ? shape->handle.x : shape->handle.y;
             grab_ = (coordinate - start) / shape->handle_length - .5;
         }
+        const auto value = on_handle ? None<Scalar>() : Some(value_at(*shape));
         if (touch) {
             const auto coordinates = composed_value_.is_none() && parts_.range.valid() ? parts_.range : event.current;
             touch_.begin(input, coordinates, options_.axis);
-            touch_tap_ = on_handle ? None<Scalar>() : Some(value_at(*shape));
+            touch_tap_ = value;
+        } else if (session_.input().captured(pointer.pointer, pointer.device) == Some(event.current)) {
+            start_drag(pointer, value);
         } else {
-            pointer_ = Some(pointer);
-            if (!on_handle)
-                drag(*shape);
-            (void)refresh_presentation(false);
+            // The router applies the capture request after this event.
+            capture_press_ = Some(CapturePress{pointer, input.sequence, value});
         }
     } else {
-        drag(*shape);
+        write(value_at(*shape));
         if (input.type == EventType::PointerUp) {
-            clear_press();
+            clear_press(SliderDragPhase::Finished);
             context.release_pointer();
         }
     }

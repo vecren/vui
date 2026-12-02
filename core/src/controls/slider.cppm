@@ -6,6 +6,7 @@ export namespace vui {
 using namespace rstd::prelude;
 using namespace rstd::literals;
 enum class SliderAxis { Horizontal, Vertical };
+enum class SliderDragPhase { Started, Finished, Cancelled };
 struct SliderOptions {
     Scalar minimum{}, maximum{1}, step{}, keyboard_step{.1};
     SliderAxis axis{SliderAxis::Horizontal};
@@ -53,6 +54,7 @@ class SliderTouchGesture {
 
 export namespace vui {
 class SliderState {
+    friend class Slider;
     UiSession &session_;
     SliderOptions options_;
     SliderParts parts_;
@@ -62,10 +64,17 @@ class SliderState {
     String label_;
     bool semantics_pending_{};
     Option<PointerKey> pointer_;
+    struct CapturePress {
+        PointerKey pointer;
+        SequenceId sequence;
+        Option<Scalar> value;
+    };
+    Option<CapturePress> capture_press_;
     detail::SliderTouchGesture touch_;
     Option<Scalar> touch_tap_;
     Binding availability_;
     Signal<void(Scalar)> changed_;
+    Signal<void(SliderDragPhase)> drag_phase_;
     struct Geometry {
         Point point;
         Scalar length{}, handle_length{};
@@ -75,10 +84,15 @@ class SliderState {
     auto describe() -> Result<empty, UiError>;
     auto refresh_semantics() -> Result<empty, UiError>;
     auto refresh_presentation(bool position_changed) -> Result<empty, UiError>;
-    void clear_press();
+    void start_drag(PointerKey pointer, Option<Scalar> value);
+    void clear_press(SliderDragPhase phase = SliderDragPhase::Cancelled);
     auto write(Scalar value) -> bool;
     auto value_at(const Geometry &geometry) const -> Scalar;
-    void drag(const Geometry &geometry);
+    auto on_drag_phase(UiDocument &ui, auto callback) -> Result<Binding, UiError> {
+        auto connected = drag_phase_.connect(ui.bindings(), rstd::move(callback));
+        return connected.is_ok() ? Result<Binding, UiError>(Ok(rstd::move(connected).unwrap()))
+                                 : Result<Binding, UiError>(Err(UiError::Limit));
+    }
 
   public:
     SliderState(UiSession &session, SliderOptions options, ref<str> label = ""_str)
@@ -134,6 +148,12 @@ class Slider {
         auto state = ui.state<SliderState>(id);
         return state ? state->on_changed(ui, rstd::move(callback))
                      : Result<Binding, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
+    }
+    // Notifies drag transitions only; connecting does not replay the current drag.
+    static auto on_drag_phase(UiDocument &ui, UiId id, auto callback) -> Result<Binding, UiError> {
+        auto state = ui.state<SliderState>(id);
+        return state ? state->on_drag_phase(ui, rstd::move(callback))
+                     : Result<Binding, UiError>(Err(UiError::InvalidId));
     }
 };
 }
