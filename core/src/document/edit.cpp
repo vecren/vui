@@ -95,6 +95,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         if (node->parent.is_some())
             edit.existing(*node->parent);
     }
+    result.indices_ = rstd::move(edit.indices_);
     usize next_slot{};
     usize entry_index{};
     for (auto &entry : edit.entries_) {
@@ -265,14 +266,10 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         }
         prepared.kind = entry.kind;
         prepared.created = entry.existing.is_none();
+        if (prepared.created)
+            result.indices_.insert(prepared.id, result.entries_.len());
         result.entries_.push(rstd::move(prepared));
     }
-    auto lookup = [&](UiId id) -> typename PreparedEdit::Entry * {
-        for (auto &entry : result.entries_)
-            if (entry.id == id)
-                return &entry;
-        return nullptr;
-    };
     for (usize i{}; i < edit.entries_.len(); ++i) {
         active_ref = Some(UiNodeRef{edit.owner_, i});
         operation = UiEditOperation::Children;
@@ -294,7 +291,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         if (source.kind == LayoutKind::Viewport && source.children->len() > usize(1))
             return fail(UiError::InvalidValue);
         for (auto child : entry.children)
-            if (auto previous = lookup(child))
+            if (auto previous = result.lookup(child))
                 previous->parent = None();
         entry.children.clear();
     }
@@ -316,15 +313,12 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             }
             if (root_ == Some(child.id))
                 return fail(UiError::Root);
-            for (auto id : entry.children)
-                if (id == child.id)
+            if (child.parent.is_some()) {
+                // Old links from replaced lists are cleared; a link to this parent now means a duplicate.
+                if (*child.parent == entry.id)
                     return fail(UiError::InvalidValue);
-            if (child.parent.is_some() && *child.parent != entry.id) {
-                auto parent = lookup(*child.parent);
-                if (!parent)
-                    return fail(UiError::InvalidValue);
-                auto parent_index = usize(parent - result.entries_.as_mut_ptr().as_raw_ptr());
-                if (edit.entries_[parent_index].children.is_some())
+                auto parent_index = result.indices_.get(*child.parent);
+                if (!parent_index || edit.entries_[*parent_index].children.is_some())
                     return fail(UiError::InvalidValue);
             }
             child.parent = Some(entry.id);
@@ -334,14 +328,14 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
     for (auto removed : result.retired_) {
         auto parent = resolve(removed)->parent;
         if (parent.is_some())
-            lookup(*parent)->children.retain([&](UiId id) { return id != removed; });
+            result.lookup(*parent)->children.retain([&](UiId id) { return id != removed; });
     }
     entry_index = usize();
     for (auto &entry : result.entries_) {
         active_ref = Some(UiNodeRef{edit.owner_, entry_index++});
         operation = UiEditOperation::Relation;
         entry.children.retain([&](UiId id) {
-            auto child = lookup(id);
+            auto child = result.lookup(id);
             return !child || child->parent == Some(entry.id);
         });
         auto cursor = entry.parent;
@@ -351,7 +345,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                 return fail(UiError::Cycle);
             if (++depth >= depth_limit_)
                 return fail(UiError::Limit);
-            auto ancestor = lookup(*cursor);
+            auto ancestor = result.lookup(*cursor);
             cursor = ancestor ? ancestor->parent : resolve(*cursor)->parent;
         }
         if (auto old = resolve(entry.id)) {
@@ -388,7 +382,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                 connected = true;
                 break;
             }
-            auto candidate = lookup(*cursor);
+            auto candidate = result.lookup(*cursor);
             auto live = resolve(*cursor);
             cursor = candidate ? candidate->parent : live ? live->parent : None<UiId>();
         }

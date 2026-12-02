@@ -1,4 +1,5 @@
 module;
+#include <bit>
 #include <cmath>
 #include <rstd/macro.hpp>
 module vui.render;
@@ -6,6 +7,19 @@ import :atlas;
 using namespace rstd::prelude;
 
 namespace vui::gpu::detail {
+auto GlyphKey::hash() const noexcept -> u64 {
+    Serial h = font;
+    auto mix = [&](Serial word) { h = (std::rotl(h, 5) ^ word) * 0x517cc1b727220a95ULL; };
+    auto bits = [](Scalar value) { return std::bit_cast<Serial>(value == 0 ? Scalar{} : value); };
+    mix(glyph);
+    mix(bits(scale));
+    mix(bits(outline));
+    mix(static_cast<Serial>(options.hinting));
+    mix(options.x_phase);
+    mix(options.autohint);
+    return u64(h ^ (h >> 32));
+}
+
 void GlyphCache::clear() {
     pages.clear();
     entries.clear();
@@ -16,12 +30,13 @@ void GlyphCache::clear() {
 
 auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index max_extent, Scalar outline,
                          vectext::GlyphRasterOptions options) -> Result<GlyphEntry, Error> {
-    for (const auto &entry : entries)
-        if (entry.font == font.id() && entry.glyph == glyph && entry.scale == scale && entry.outline == outline &&
-            entry.options == options) {
-            ++stats.hits;
-            return Ok(GlyphEntry(entry));
-        }
+    const GlyphKey key{font.id(), glyph, scale, outline, options};
+    const auto hash = key.hash();
+    auto matches = [&](const GlyphEntry &entry) { return entry.key == key; };
+    if (auto hit = entries.find(hash, matches)) {
+        ++stats.hits;
+        return Ok(GlyphEntry(**hit));
+    }
     ++stats.misses;
     if (entries.len() >= usize(limits.max_entries))
         return Err(Error{Stage::TextCacheLimit});
@@ -73,7 +88,7 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
         bitmap = rstd_try(font.rasterize(glyph, scale, options),
                           Err(Error{Stage::TextRaster, VK_SUCCESS, Some(rstd::move(_e))}));
     }
-    GlyphEntry entry{font.id(), glyph, scale, outline, options};
+    GlyphEntry entry{key};
     entry.width = bitmap.width;
     entry.height = bitmap.height;
     entry.bearing = {bitmap.origin.x, bitmap.origin.y};
@@ -132,7 +147,8 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
         entry.x = x;
         entry.y = y;
     }
-    entries.push(GlyphEntry(entry));
+    auto slot = entries.entry(hash, matches, [](const GlyphEntry &e) { return e.key.hash(); });
+    rstd::move(slot.as_Vacant().value).insert(GlyphEntry(entry));
     stats.entries = static_cast<Index>(entries.len().to_primitive());
     return Ok(rstd::move(entry));
 }

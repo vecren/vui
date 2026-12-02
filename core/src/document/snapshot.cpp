@@ -153,7 +153,8 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
             document.discard_phase_reads(transaction);
         }
     } phase_guard{*this, phase_transaction};
-    if (viewport != viewport_) {
+    const bool viewport_changed = viewport != viewport_;
+    if (viewport_changed) {
         viewport_ = viewport;
         changed(true, root_);
     }
@@ -198,7 +199,8 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
     for (usize i{}; i < slots_.len(); ++i)
         tree.indices.push(~Index{});
     if (root_.is_some()) {
-        if (layout_dirty_) {
+        const bool needed_layout = layout_dirty_;
+        if (needed_layout) {
             CpuTimer layout(active_timings_ ? &active_timings_->layout : nullptr);
             layout_active_ = true;
             struct LayoutScope {
@@ -232,6 +234,21 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
             ++layout_revision_;
         }
         layout_diagnostics_ = {};
+        auto &full = stats_.full_collect;
+        if (!input_base_)
+            ++full.no_base;
+        else if (viewport_changed)
+            ++full.viewport_changed;
+        else if (needed_layout)
+            ++full.layout_dirty;
+        else if (visual_full_dirty_)
+            ++full.visual_full_dirty;
+        else if (!recording)
+            ++full.input_request;
+        else
+            ++full.unrecorded_base;
+        if (!recording)
+            ++full.input_only;
         CpuTimer collect_time(active_timings_ ? &active_timings_->collect : nullptr);
         auto error = collect(*root_, nullptr, tree, 0, recording);
         if (error.is_some())

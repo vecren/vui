@@ -312,6 +312,7 @@ class UiDocument {
         UiTreeAccess access_;
         UiDocument *document_{};
         Vec<Entry> entries_;
+        UiEditBatch::EntryIndex indices_;
         Vec<UiId> retired_;
         Vec<UiId> recycled_;
         Vec<UiId> preserved_;
@@ -319,6 +320,10 @@ class UiDocument {
         Option<Box<Retirement>> retirement_;
         friend class UiDocument;
         PreparedEdit() = default;
+        auto lookup(UiId id) -> Entry * {
+            auto index = indices_.get(id);
+            return index ? &entries_[*index] : nullptr;
+        }
 
       public:
         PreparedEdit(const PreparedEdit &) = delete;
@@ -341,16 +346,15 @@ class UiDocument {
         }
         auto viewport_layout(UiId id, ScrollAxes axes, Option<ViewportLayoutOptions> options = {})
             -> Result<empty, UiError> {
-            for (auto &entry : entries_)
-                if (entry.id == id) {
-                    if (entry.kind != LayoutKind::Viewport)
-                        return Err(UiError::InvalidValue);
-                    entry.axes = Some(axes);
-                    if (options)
-                        entry.viewport_layout = options;
-                    return Ok(empty{});
-                }
-            return Err(UiError::InvalidId);
+            auto entry = lookup(id);
+            if (!entry)
+                return Err(UiError::InvalidId);
+            if (entry->kind != LayoutKind::Viewport)
+                return Err(UiError::InvalidValue);
+            entry->axes = Some(axes);
+            if (options)
+                entry->viewport_layout = options;
+            return Ok(empty{});
         }
         auto viewport_axes(UiId id, ScrollAxes axes) -> Result<empty, UiError> { return viewport_layout(id, axes); }
         template <class T> auto state(UiNodeRef ref, T value, NodeStateKey key = {}) -> Result<empty, UiError> {

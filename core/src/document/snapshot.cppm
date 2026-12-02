@@ -96,10 +96,28 @@ struct RelativeGeometry {
     bool visible{};
     auto operator==(const RelativeGeometry &) const -> bool = default;
 };
+struct FullCollectStats {
+    Serial no_base{}, viewport_changed{}, layout_dirty{}, visual_full_dirty{}, unrecorded_base{}, input_request{};
+    // Subset of the traversals above that did not record paint.
+    Serial input_only{};
+    auto total() const -> Serial {
+        return no_base + viewport_changed + layout_dirty + visual_full_dirty + unrecorded_base + input_request;
+    }
+    void add(const FullCollectStats &other) {
+        no_base += other.no_base;
+        viewport_changed += other.viewport_changed;
+        layout_dirty += other.layout_dirty;
+        visual_full_dirty += other.visual_full_dirty;
+        unrecorded_base += other.unrecorded_base;
+        input_request += other.input_request;
+        input_only += other.input_only;
+    }
+};
 struct UpdateStats {
     Serial measurements{}, recordings{}, text_layouts{}, arrangements{}, layout_passes{};
     Serial measure_cache_hits{}, arrange_cache_hits{};
     Serial collected_nodes{}, geometry_overrides{};
+    FullCollectStats full_collect;
     void add(UpdateStats other) {
         measurements += other.measurements;
         recordings += other.recordings;
@@ -110,6 +128,7 @@ struct UpdateStats {
         arrange_cache_hits += other.arrange_cache_hits;
         collected_nodes += other.collected_nodes;
         geometry_overrides += other.geometry_overrides;
+        full_collect.add(other.full_collect);
     }
 };
 struct UpdateTimings {

@@ -113,7 +113,28 @@ class UiEditBatch {
         Option<Box<rstd::dyn<Layout>>> layout;
         bool preserve_mount{};
     };
+    class EntryIndex {
+        struct Key {
+            UiId id;
+            friend auto operator<(const Key &a, const Key &b) -> bool {
+                if (a.id.slot != b.id.slot)
+                    return a.id.slot < b.id.slot;
+                if (a.id.generation != b.id.generation)
+                    return a.id.generation < b.id.generation;
+                return a.id.session < b.id.session;
+            }
+        };
+        rstd::collections::BTreeMap<Key, usize> entries_;
+
+      public:
+        auto get(UiId id) const -> Option<usize> {
+            auto index = entries_.get(Key{id});
+            return index ? Some(usize(**index)) : None<usize>();
+        }
+        void insert(UiId id, usize index) { entries_.insert({id}, index); }
+    };
     Vec<Entry> entries_;
+    EntryIndex indices_;
     Vec<UiId> removed_;
     Vec<UiId> recycled_;
     UiTreeAccess access_;
@@ -131,11 +152,11 @@ class UiEditBatch {
   public:
     explicit UiEditBatch(UiTreeAccess access = {}) : access_(rstd::move(access)) {}
     auto existing(UiId id) -> UiNodeRef {
-        for (usize i{}; i < entries_.len(); ++i)
-            if (entries_[i].existing == Some(id))
-                return {owner_, i};
+        if (auto index = indices_.get(id))
+            return {owner_, *index};
         UiNodeRef result{owner_, entries_.len()};
         entries_.push({Some(id)});
+        indices_.insert(id, result.index);
         return result;
     }
     auto create(LayoutKind kind, NodeStyle style = {}) -> UiNodeRef {
