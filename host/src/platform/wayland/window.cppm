@@ -147,7 +147,9 @@ class WaylandWindow {
 
     auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr,
               WindowDecoration decoration = WindowDecoration::System, ClientShadow shadow = ClientShadow::Default,
-              Scalar client_corner_radius = default_client_corner_radius) -> Result<empty, WaylandWindowError>;
+              Scalar client_corner_radius = default_client_corner_radius, const char *app_id = nullptr)
+        -> Result<empty, WaylandWindowError>;
+    auto request_activation(ref<str> token) -> Result<empty, WindowActionError>;
     auto roundtrip() -> Result<empty, WaylandWindowError>;
     auto wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
         -> Result<empty, gpu::Error>;

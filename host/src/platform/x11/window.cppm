@@ -82,7 +82,8 @@ class X11Window {
     ~X11Window() { close(); }
 
     auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr,
-              WindowDecoration decoration = WindowDecoration::System) -> Result<empty, X11WindowError>;
+              WindowDecoration decoration = WindowDecoration::System, const char *app_id = nullptr)
+        -> Result<empty, X11WindowError>;
     auto resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto position() const -> Option<Point>;
@@ -92,6 +93,7 @@ class X11Window {
     auto minimized() const -> Option<bool> { return window_ ? state_.minimized() : None<bool>(); }
     auto minimize() -> bool;
     auto restore() -> bool;
+    auto request_activation(ref<str> token) -> Result<empty, WindowActionError>;
     auto set_fullscreen(bool enabled) -> bool;
     auto decoration() const -> Option<WindowDecoration> {
         return window_ && decoration_policy_ == WindowDecoration::System ? Some(WindowDecoration(decoration_policy_))

@@ -44,10 +44,12 @@ class Window final : public gpu::SurfaceHost {
     Window(const Window &) = delete;
     auto operator=(const Window &) -> Window & = delete;
     // The host-drawn corner radius is in logical pixels, in [0, 128].
+    // app_id supplies the desktop entry ID (without ".desktop") on Linux.
     auto open(const char *title, Index width, Index height, WindowBackend backend = WindowBackend::Automatic,
               WindowDecoration decoration = WindowDecoration::System, ClientShadow shadow = ClientShadow::Default,
               Scalar client_corner_radius = default_client_corner_radius,
-              WindowTransparency transparency = WindowTransparency::Default) -> Result<empty, gpu::Error>;
+              WindowTransparency transparency = WindowTransparency::Default, const char *app_id = nullptr)
+        -> Result<empty, gpu::Error>;
     void close();
     auto backend() const -> WindowBackend;
     auto configured() const -> bool;
@@ -91,6 +93,8 @@ class Window final : public gpu::SurfaceHost {
     auto suspended() const -> Option<bool>;
     auto minimize() -> Result<empty, WindowActionError>;
     auto restore() -> Result<empty, WindowActionError>;
+    // An empty token is best effort. Success means requested, not necessarily focused.
+    auto request_activation(ref<str> token) -> Result<empty, WindowActionError>;
     auto displays() const -> DisplaySnapshot;
     auto instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> override;
     auto create_surface(const vvk::Instance &instance) -> Result<gpu::NativeSurface, gpu::Error> override;

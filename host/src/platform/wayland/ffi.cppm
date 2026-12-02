@@ -52,6 +52,8 @@ static auto vui_wayland_api() -> const WaylandFunctions & {
 #define xdg_surface_interface vui_xdg_surface_interface
 #define xdg_toplevel_interface vui_xdg_toplevel_interface
 #define xdg_popup_interface vui_xdg_popup_interface
+#define xdg_activation_v1_interface vui_xdg_activation_v1_interface
+#define xdg_activation_token_v1_interface vui_xdg_activation_token_v1_interface
 #define zwp_text_input_v3_interface vui_zwp_text_input_v3_interface
 #define zwp_text_input_manager_v3_interface vui_zwp_text_input_manager_v3_interface
 #define wp_fractional_scale_manager_v1_interface vui_wp_fractional_scale_manager_v1_interface
@@ -89,6 +91,11 @@ extern "C" {
 #include <xdg-shell-client-protocol.h>
 #define types vui_xdg_shell_types
 #include <xdg-shell-protocol.inc>
+#undef types
+
+#include <xdg-activation-v1-client-protocol.h>
+#define types vui_xdg_activation_v1_types
+#include <xdg-activation-v1-protocol.inc>
 #undef types
 
 #include <xdg-decoration-unstable-v1-client-protocol.h>
@@ -170,6 +177,8 @@ inline constexpr auto alias_WL_TOUCH_RELEASE_SINCE_VERSION = WL_TOUCH_RELEASE_SI
 #undef xdg_surface_interface
 #undef xdg_toplevel_interface
 #undef xdg_popup_interface
+#undef xdg_activation_v1_interface
+#undef xdg_activation_token_v1_interface
 #undef zwp_text_input_v3_interface
 #undef zwp_text_input_manager_v3_interface
 #undef wp_fractional_scale_manager_v1_interface
@@ -568,6 +577,28 @@ auto xdg_toplevel_get_version(::xdg_toplevel *t) -> decltype(::xdg_toplevel_get_
     return ::xdg_toplevel_get_version(t);
 }
 void xdg_toplevel_set_app_id(::xdg_toplevel *t, const char *id) { ::xdg_toplevel_set_app_id(t, id); }
+
+using ::xdg_activation_v1;
+inline const auto &xdg_activation_v1_interface = ::vui_xdg_activation_v1_interface;
+using ::xdg_activation_token_v1;
+using ::xdg_activation_token_v1_listener;
+
+auto get_activation_token(xdg_activation_v1 *manager) -> xdg_activation_token_v1 * {
+    return ::xdg_activation_v1_get_activation_token(manager);
+}
+void activate(xdg_activation_v1 *manager, const char *token, wl_surface *surface) {
+    ::xdg_activation_v1_activate(manager, token, surface);
+}
+void destroy_manager(xdg_activation_v1 *manager) { ::xdg_activation_v1_destroy(manager); }
+auto add_listener(xdg_activation_token_v1 *token, const xdg_activation_token_v1_listener *listener, void *data)
+    -> decltype(::xdg_activation_token_v1_add_listener(token, listener, data)) {
+    return ::xdg_activation_token_v1_add_listener(token, listener, data);
+}
+void set_surface(xdg_activation_token_v1 *token, wl_surface *surface) {
+    ::xdg_activation_token_v1_set_surface(token, surface);
+}
+void commit(xdg_activation_token_v1 *token) { ::xdg_activation_token_v1_commit(token); }
+void destroy(xdg_activation_token_v1 *token) { ::xdg_activation_token_v1_destroy(token); }
 
 using ::zxdg_decoration_manager_v1;
 inline const auto &zxdg_decoration_manager_v1_interface = ::vui_zxdg_decoration_manager_v1_interface;

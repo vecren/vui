@@ -3,6 +3,7 @@ import :platform.wayland.connection;
 import :platform.wayland.ffi;
 import :platform.wayland.input;
 import :platform.wayland.outputs;
+import :window;
 import rstd;
 
 namespace vui::host::detail {
@@ -26,6 +27,12 @@ void WaylandConnection::global(void *data, ffi::wl_registry *registry, rstd::uin
             ffi::wl_registry_bind(registry, name, &ffi::xdg_wm_base_interface, selected));
         if (self.shell_ && ffi::xdg_wm_base_add_listener(self.shell_, &self.shell_listener_, &self) != 0)
             self.listener_failed_ = true;
+    }
+    if (*text == "xdg_activation_v1"_str && !self.activation_) {
+        self.activation_ = static_cast<ffi::xdg_activation_v1 *>(
+            ffi::wl_registry_bind(registry, name, &ffi::xdg_activation_v1_interface, 1));
+        if (self.activation_)
+            self.activation_name_ = name;
     }
     if (*text == "wl_shm"_str && !self.shm_) {
         auto guard = self.shadow_globals_.lock().unwrap();
@@ -88,6 +95,8 @@ void WaylandConnection::removed(void *data, ffi::wl_registry *, rstd::uint32_t n
     self.outputs_.remove_manager(name);
     self.outputs_.remove(name);
     self.input_.remove(name);
+    if (self.activation_ && self.activation_name_ == name)
+        self.clear_activation();
     {
         auto guard = self.shadow_globals_.lock().unwrap();
         if (self.shm_ && self.shm_name_ == name)
@@ -110,6 +119,63 @@ void WaylandConnection::removed(void *data, ffi::wl_registry *, rstd::uint32_t n
         self.fractional_ = nullptr;
         self.fractional_name_ = 0;
     }
+}
+
+auto WaylandConnection::request_activation(ffi::wl_surface *surface, ref<str> token) -> Result<empty, WindowActionError> {
+    if (!activation_)
+        return Err(WindowActionError::Unsupported);
+    auto size = token->len().to_primitive();
+    if (size) {
+        constexpr auto max_token_bytes = 4096u;
+        if (size > max_token_bytes)
+            return Err(WindowActionError::Failed);
+        const auto *bytes = reinterpret_cast<const char *>(token->as_bytes().as_raw_ptr());
+        char native_token[max_token_bytes + 1];
+        for (decltype(size) i = 0; i < size; ++i) {
+            if (!bytes[i])
+                return Err(WindowActionError::Failed);
+            native_token[i] = bytes[i];
+        }
+        native_token[size] = '\0';
+        cancel_activation();
+        ffi::activate(activation_, native_token, surface);
+        return Ok(empty{});
+    }
+    if (activation_token_)
+        return Ok(empty{});
+    activation_token_ = ffi::get_activation_token(activation_);
+    if (!activation_token_)
+        return Err(WindowActionError::Failed);
+    if (ffi::add_listener(activation_token_, &activation_listener_, this) != 0) {
+        cancel_activation();
+        return Err(WindowActionError::Failed);
+    }
+    activation_surface_ = surface;
+    ffi::set_surface(activation_token_, surface);
+    ffi::commit(activation_token_);
+    return Ok(empty{});
+}
+
+void WaylandConnection::activation_done(void *data, ffi::xdg_activation_token_v1 *request, const char *token) {
+    auto &self = *static_cast<WaylandConnection *>(data);
+    if (request != self.activation_token_)
+        return;
+    if (token)
+        ffi::activate(self.activation_, token, self.activation_surface_);
+    self.cancel_activation();
+}
+
+void WaylandConnection::cancel_activation() {
+    activation_surface_ = nullptr;
+    if (activation_token_)
+        ffi::destroy(rstd::exchange(activation_token_, nullptr));
+}
+
+void WaylandConnection::clear_activation() {
+    cancel_activation();
+    if (activation_)
+        ffi::destroy_manager(rstd::exchange(activation_, nullptr));
+    activation_name_ = 0;
 }
 
 auto WaylandConnection::open(const char *name) -> Result<empty, WaylandConnectionError> {
@@ -140,6 +206,7 @@ auto WaylandConnection::open(const char *name) -> Result<empty, WaylandConnectio
 void WaylandConnection::close() {
     input_.close();
     outputs_.close();
+    clear_activation();
     if (fractional_)
         ffi::fractional_manager_destroy(fractional_);
     if (viewporter_)

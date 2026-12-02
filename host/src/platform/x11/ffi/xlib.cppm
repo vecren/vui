@@ -184,6 +184,7 @@ inline constexpr auto XC_top_left_corner = alias_XC_top_left_corner;
 inline constexpr auto XC_top_right_corner = alias_XC_top_right_corner;
 inline constexpr auto XC_bottom_left_corner = alias_XC_bottom_left_corner;
 inline constexpr auto XC_bottom_right_corner = alias_XC_bottom_right_corner;
+using ::XClassHint;
 using ::XEvent;
 using ::XFontSet;
 using ::XIC;
@@ -294,6 +295,7 @@ class XlibDispatch {
     auto operator=(XlibDispatch &&) -> XlibDispatch & = default;
     static auto open() -> rstd::Option<XlibDispatch>;
     decltype(&::XCloseDisplay) XCloseDisplay{};
+    decltype(&::XSetClassHint) XSetClassHint{};
     decltype(&::XSetWMNormalHints) XSetWMNormalHints{};
     decltype(&::XGetWMNormalHints) XGetWMNormalHints{};
     decltype(&::XTranslateCoordinates) XTranslateCoordinates{};

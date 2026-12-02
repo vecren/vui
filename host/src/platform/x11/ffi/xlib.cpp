@@ -19,6 +19,7 @@ auto XlibDispatch::open() -> Option<XlibDispatch> {
             return None();                                                                                             \
     }
     LOAD(XCloseDisplay);
+    LOAD(XSetClassHint);
     LOAD(XSetWMNormalHints);
     LOAD(XGetWMNormalHints);
     LOAD(XTranslateCoordinates);

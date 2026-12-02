@@ -2,6 +2,7 @@ module vui.host:platform.wayland.connection;
 import :platform.wayland.ffi;
 import :platform.wayland.input;
 import :platform.wayland.outputs;
+import :window;
 import rstd;
 
 namespace vui::host::detail {
@@ -20,6 +21,10 @@ class WaylandConnection {
     ffi::wl_subcompositor *subcompositor_{};
     rstd::uint32_t shm_name_{}, subcompositor_name_{};
     ffi::xdg_wm_base *shell_{};
+    ffi::xdg_activation_v1 *activation_{};
+    rstd::uint32_t activation_name_{};
+    ffi::xdg_activation_token_v1 *activation_token_{};
+    ffi::wl_surface *activation_surface_{};
     ffi::zxdg_decoration_manager_v1 *decoration_{};
     rstd::uint32_t decoration_name_{};
     ffi::wp_fractional_scale_manager_v1 *fractional_{};
@@ -35,8 +40,11 @@ class WaylandConnection {
     static void global(void *data, ffi::wl_registry *registry, rstd::uint32_t name, const char *interface,
                        rstd::uint32_t version);
     static void removed(void *data, ffi::wl_registry *, rstd::uint32_t name);
+    static void activation_done(void *data, ffi::xdg_activation_token_v1 *request, const char *token);
     ffi::wl_registry_listener registry_listener_{global, removed};
     ffi::xdg_wm_base_listener shell_listener_{ping};
+    ffi::xdg_activation_token_v1_listener activation_listener_{activation_done};
+    void clear_activation();
 
     auto fail(WaylandConnectionError error) -> Result<empty, WaylandConnectionError> {
         close();
@@ -51,6 +59,8 @@ class WaylandConnection {
 
     auto open(const char *name = nullptr) -> Result<empty, WaylandConnectionError>;
     void close();
+    auto request_activation(ffi::wl_surface *surface, ref<str> token) -> Result<empty, WindowActionError>;
+    void cancel_activation();
     auto display() const -> ffi::wl_display * { return display_; }
     auto compositor() const -> ffi::wl_compositor * { return compositor_; }
     void with_shadow_globals(auto use) {

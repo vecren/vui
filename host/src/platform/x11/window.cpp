@@ -20,6 +20,19 @@ import :window;
 
 namespace vui::host::detail {
 using namespace rstd::prelude;
+using namespace rstd::literals;
+
+namespace {
+auto startup_time(ref<str> id) -> rstd::uint32_t {
+    if (auto parts = id.rsplit_once("_TIME"_str)) {
+        auto digits = parts->get<1>();
+        if (!digits.starts_with("+"_str))
+            if (auto parsed = rstd::from_str<rstd::u32>(digits))
+                return parsed->to_primitive();
+    }
+    return ffi::CurrentTime;
+}
+} // namespace
 
 void X11Window::emit(InputEvent input) {
     dropped_input_ += input_.push(rstd::move(input), clipboard_.pending(), [&](InputEvent &queued) {
@@ -44,7 +57,7 @@ auto X11Window::native_time(rstd::uint32_t value) -> SampleTime {
 }
 
 auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display,
-                     WindowDecoration decoration) -> Result<empty, X11WindowError> {
+                     WindowDecoration decoration, const char *app_id) -> Result<empty, X11WindowError> {
     if (window_)
         return Err(X11WindowError::State);
     if (!title || !width || !height || width > 32768 || height > 32768)
@@ -57,6 +70,12 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     window_ = api().XCreateSimpleWindow(native, root, 0, 0, width, height, 0, 0, 0);
     if (!window_)
         return fail(X11WindowError::Window);
+    if (app_id) {
+        auto id = const_cast<char *>(app_id);
+        ffi::XClassHint hint{id, id};
+        if (!api().XSetClassHint(native, window_, &hint))
+            return fail(X11WindowError::Protocol);
+    }
     ffi::XSizeHints hints{};
     hints.flags = ffi::PWinGravity;
     hints.win_gravity = ffi::StaticGravity;
@@ -188,6 +207,46 @@ auto X11Window::restore() -> bool {
     auto result = api().XMapWindow(display, window_);
     api().XFlush(display);
     return result != 0;
+}
+
+auto X11Window::request_activation(ref<str> token) -> Result<empty, WindowActionError> {
+    if (!window_)
+        return Err(WindowActionError::Unavailable);
+    constexpr auto max_startup_id_bytes = 4096u;
+    const auto bytes = token->as_bytes();
+    const auto size = bytes.len().to_primitive();
+    if (size > max_startup_id_bytes || token.find("\0"_str))
+        return Err(WindowActionError::Failed);
+
+    auto native = display();
+    auto active = api().XInternAtom(native, "_NET_ACTIVE_WINDOW", 0);
+    if (!active)
+        return Err(WindowActionError::Failed);
+    if (size) {
+        auto property = api().XInternAtom(native, "_NET_STARTUP_ID", 0);
+        auto utf8 = api().XInternAtom(native, "UTF8_STRING", 0);
+        if (!property || !utf8 ||
+            !api().XChangeProperty(native, window_, property, utf8, 8, ffi::PropModeReplace,
+                                   reinterpret_cast<const unsigned char *>(bytes.as_raw_ptr()), int(size)))
+            return Err(WindowActionError::Failed);
+    }
+
+    // Mapping an already mapped window is a no-op, even if our minimized state is stale.
+    if (!restore())
+        return Err(WindowActionError::Failed);
+    ffi::XEvent event{};
+    event.xclient.type = ffi::ClientMessage;
+    event.xclient.window = window_;
+    event.xclient.message_type = active;
+    event.xclient.format = 32;
+    event.xclient.data.l[0] = 1;
+    event.xclient.data.l[1] = long(startup_time(token));
+    auto root = api().XRootWindow(native, api().XDefaultScreen(native));
+    auto sent = api().XSendEvent(native, root, 0, ffi::SubstructureNotifyMask | ffi::SubstructureRedirectMask, &event);
+    api().XFlush(native);
+    if (!sent)
+        return Err(WindowActionError::Failed);
+    return Ok(empty{});
 }
 
 auto X11Window::set_fullscreen(bool enabled) -> bool { return request_wm_state(enabled, fullscreen_atom_); }

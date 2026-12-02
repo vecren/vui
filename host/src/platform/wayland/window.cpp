@@ -7,6 +7,7 @@ import :platform.linux.chrome;
 import :platform.wayland.ffi;
 import :platform.linux.ffi;
 import :display;
+import :window;
 import vui.render;
 import vvk;
 import rstd;
@@ -268,7 +269,8 @@ void WaylandWindow::capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array 
 }
 
 auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display,
-                         WindowDecoration decoration, ClientShadow shadow, Scalar client_corner_radius)
+                         WindowDecoration decoration, ClientShadow shadow, Scalar client_corner_radius,
+                         const char *app_id)
     -> Result<empty, WaylandWindowError> {
     if (surface_)
         return Err(WaylandWindowError::State);
@@ -314,6 +316,8 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
     if (ffi::xdg_toplevel_add_listener(toplevel_, &toplevel_listener_, this) != 0)
         return fail(WaylandWindowError::Listener);
     ffi::xdg_toplevel_set_title(toplevel_, title);
+    if (app_id)
+        ffi::xdg_toplevel_set_app_id(toplevel_, app_id);
     if (auto manager = decoration == WindowDecoration::System ? connection_.decoration() : nullptr) {
         decoration_ = ffi::create(manager, toplevel_);
         if (!decoration_)
@@ -329,6 +333,12 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
             }, [](void *data, Point position) { return static_cast<WaylandWindow *>(data)->resize_edges(position); });
     ffi::wl_surface_commit(surface_);
     return Ok(empty{});
+}
+
+auto WaylandWindow::request_activation(ref<str> token) -> Result<empty, WindowActionError> {
+    if (!surface_)
+        return Err(WindowActionError::Unavailable);
+    return connection_.request_activation(surface_, token);
 }
 
 auto WaylandWindow::decoration() const -> Option<WindowDecoration> {
@@ -652,6 +662,7 @@ auto WaylandWindow::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height
 }
 
 void WaylandWindow::deactivate() {
+    connection_.cancel_activation();
     clear_frame_signal();
     clear_resize_frame();
     reset_frame_pacing();
@@ -661,6 +672,7 @@ void WaylandWindow::deactivate() {
 }
 
 void WaylandWindow::close() {
+    connection_.cancel_activation();
     connection_.input().close();
     clear_frame_signal();
     clear_resize_frame();

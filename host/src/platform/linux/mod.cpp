@@ -84,7 +84,7 @@ Window::Window() : impl_(Box<Impl>::make()) {}
 Window::~Window() { close(); }
 
 auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
-                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency)
+                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *app_id)
     -> Result<empty, gpu::Error> {
     if (impl_->wayland.is_some() || impl_->x11.is_some() || !title || !width || !height || width > 32768 ||
         height > 32768 || unsigned(backend) > unsigned(WindowBackend::X11) ||
@@ -109,8 +109,8 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     if (backend == WindowBackend::Automatic || backend == WindowBackend::Wayland) {
         auto window = rstd::sync::Arc<detail::WaylandWindow>::make();
         window.get_mut().unwrap()->input().set_input_tracing(impl_->trace_input);
-        auto opened =
-            window.get_mut().unwrap()->open(title, width, height, nullptr, decoration, shadow, client_corner_radius);
+        auto opened = window.get_mut().unwrap()->open(title, width, height, nullptr, decoration, shadow,
+                                                      client_corner_radius, app_id);
         if (opened.is_ok()) {
             window.get_mut().unwrap()->input().clipboard().set_waker(
                 FrameWaker::make([state = wake.clone()] { return state->request(); }));
@@ -126,7 +126,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     }
     auto window = rstd::sync::Arc<detail::X11Window>::make();
     window.get_mut().unwrap()->set_input_tracing(impl_->trace_input);
-    auto opened = window.get_mut().unwrap()->open(title, width, height, nullptr, decoration);
+    auto opened = window.get_mut().unwrap()->open(title, width, height, nullptr, decoration, app_id);
     if (opened.is_err())
         return Err(gpu::Error{gpu::Stage::Surface});
     impl_->x11 = Some(rstd::move(window));
@@ -373,6 +373,13 @@ auto Window::restore() -> Result<empty, WindowActionError> {
     if (impl_->x11.is_some())
         return (*impl_->x11)->restore() ? Result<empty, WindowActionError>(Ok(empty{}))
                                         : Err(WindowActionError::Failed);
+    return Err(WindowActionError::Unavailable);
+}
+auto Window::request_activation(ref<str> token) -> Result<empty, WindowActionError> {
+    if (impl_->wayland.is_some())
+        return (*impl_->wayland)->request_activation(token);
+    if (impl_->x11.is_some())
+        return (*impl_->x11)->request_activation(token);
     return Err(WindowActionError::Unavailable);
 }
 auto Window::displays() const -> DisplaySnapshot {

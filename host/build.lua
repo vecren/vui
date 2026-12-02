@@ -5,6 +5,7 @@ local target = lito.target({ kind = "lib", name = "vui-host" })
 local protocols = {
   { "wayland", "wayland" },
   { "xdg-shell", "xdg-shell" },
+  { "xdg-activation-v1", "xdg-activation-v1" },
   { "text-input-unstable-v3", "text-input-v3" },
   { "fractional-scale-v1", "fractional-scale-v1" },
   { "viewporter", "viewporter" },

@@ -73,7 +73,7 @@ Window::Window() : impl_(Box<Impl>::make()) {}
 Window::~Window() { close(); }
 
 auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
-                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency)
+                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *)
     -> Result<empty, gpu::Error> {
     if (impl_->native.is_some() || !title || !width || !height || width > 32768 || height > 32768 ||
         (backend != WindowBackend::Automatic && backend != WindowBackend::Win32) ||
@@ -228,6 +228,9 @@ auto Window::restore() -> Result<empty, WindowActionError> {
     if (impl_->native.is_none())
         return Err(WindowActionError::Unavailable);
     return (*impl_->native)->restore() ? Result<empty, WindowActionError>(Ok(empty{})) : Err(WindowActionError::Failed);
+}
+auto Window::request_activation(ref<str>) -> Result<empty, WindowActionError> {
+    return Err(configured() ? WindowActionError::Unsupported : WindowActionError::Unavailable);
 }
 auto Window::maximized() const -> Option<bool> {
     return configured() ? Some((*impl_->native)->view().maximized) : None<bool>();
