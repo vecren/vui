@@ -58,13 +58,19 @@ struct PopupFunction {
 struct PopupElement {
     rstd::rc::Rc<PopupFunction> callback;
     PopupOptions options;
+    bool has_overlays{};
     auto prepare(PrepareContext &, Option<UiId>, NodeStyle) -> ComposeResult<UiNodeRef>;
 };
+// The panel must produce one root node; overlays are siblings in popup coordinates.
 template <class F>
-auto popup(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F on_close_requested,
-           PopupOptions options = {}, rstd::source_location source = rstd::source_location::current()) -> Element {
+auto popup_with_overlays(Element panel, Vec<Element> overlays,
+                         [[clang::annotate("vui.compose.deferred.v2")]] F on_close_requested,
+                         PopupOptions options = {}, rstd::source_location source = rstd::source_location::current())
+    -> Element {
     Vec<Element> children;
-    children.push(rstd::move(content));
+    children.push(rstd::move(panel));
+    for (auto &overlay : overlays)
+        children.push(rstd::move(overlay));
     auto style = NodeStyleBuilder{}
                      .background(options.backdrop)
                      .visible(false)
@@ -72,9 +78,15 @@ auto popup(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F on_
                      .horizontal(Alignment::Stretch)
                      .vertical(Alignment::Stretch)
                      .build();
-    return element(PopupElement{rstd::rc::make_rc<PopupFunction>(rstd::move(on_close_requested)), rstd::move(options)},
+    return element(PopupElement{rstd::rc::make_rc<PopupFunction>(rstd::move(on_close_requested)), rstd::move(options),
+                                !overlays.is_empty()},
                    rstd::move(children), source)
         .style(style);
+}
+template <class F>
+auto popup(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F on_close_requested,
+           PopupOptions options = {}, rstd::source_location source = rstd::source_location::current()) -> Element {
+    return popup_with_overlays(rstd::move(content), {}, rstd::move(on_close_requested), rstd::move(options), source);
 }
 template <class F>
 auto dialog(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F on_close_requested,

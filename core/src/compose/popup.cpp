@@ -17,7 +17,7 @@ struct PopupLayout {
     rstd::rc::Rc<PopupPositionState> position;
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
-        if (context.child_count() != usize(1))
+        if (context.child_count() == usize())
             return Err(UiError::InvalidValue);
         auto available = [](Option<Scalar> extent, Scalar inset) -> Option<Scalar> {
             if (extent.is_none())
@@ -26,33 +26,48 @@ struct PopupLayout {
         };
         auto horizontal = insets.left + insets.right;
         auto vertical = insets.top + insets.bottom;
-        auto child = context.measure_child(
+        auto panel = context.measure_child(
             usize(), {available(constraints.max_width, horizontal), available(constraints.max_height, vertical)});
-        if (child.is_err())
-            return Err(child.unwrap_err());
-        return Ok(Size{constraints.max_width.unwrap_or(child->width + horizontal),
-                       constraints.max_height.unwrap_or(child->height + vertical)});
+        if (panel.is_err())
+            return Err(panel.unwrap_err());
+        for (usize i(1); i < context.child_count(); ++i) {
+            auto overlay = context.measure_child(i, constraints);
+            if (overlay.is_err())
+                return Err(overlay.unwrap_err());
+        }
+        return Ok(Size{constraints.max_width.unwrap_or(panel->width + horizontal),
+                       constraints.max_height.unwrap_or(panel->height + vertical)});
     }
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
-        auto child = context.desired_child(usize());
-        if (child.is_err())
-            return Err(child.unwrap_err());
+        auto desired = context.desired_child(usize());
+        if (desired.is_err())
+            return Err(desired.unwrap_err());
         auto left = min(insets.left, size.width);
         auto top = min(insets.top, size.height);
         auto right = max(left, size.width - insets.right);
         auto bottom = max(top, size.height - insets.bottom);
-        if (!position->calculate || !position->anchor)
-            return context.arrange_child(usize(), {left + (right - left - child->width) / 2,
-                                                   top + (bottom - top - child->height) / 2,
-                                                   child->width, child->height});
-        Rect area{left, top, right - left, bottom - top};
-        Size content{min(child->width, area.width), min(child->height, area.height)};
-        auto at = (*position->calculate)(*position->anchor, area, content);
-        if (!finite(at.x) || !finite(at.y))
-            return Err(UiError::InvalidValue);
-        return context.arrange_child(usize(), {min(max(at.x, left), right - content.width),
-                                               min(max(at.y, top), bottom - content.height),
-                                               content.width, content.height});
+        Rect panel;
+        if (!position->calculate || !position->anchor) {
+            panel = {left + (right - left - desired->width) / 2, top + (bottom - top - desired->height) / 2,
+                     desired->width, desired->height};
+        } else {
+            Rect area{left, top, right - left, bottom - top};
+            Size content{min(desired->width, area.width), min(desired->height, area.height)};
+            auto at = (*position->calculate)(*position->anchor, area, content);
+            if (!finite(at.x) || !finite(at.y))
+                return Err(UiError::InvalidValue);
+            panel = {min(max(at.x, left), right - content.width), min(max(at.y, top), bottom - content.height),
+                     content.width, content.height};
+        }
+        auto placed_panel = context.arrange_child(usize(), panel);
+        if (placed_panel.is_err())
+            return placed_panel;
+        for (usize i(1); i < context.child_count(); ++i) {
+            auto placed = context.arrange_child(i, {0, 0, size.width, size.height});
+            if (placed.is_err())
+                return placed;
+        }
+        return Ok(empty{});
     }
 };
 
@@ -99,12 +114,12 @@ struct PopupSlot {
     Option<UiId> anchor;
     Binding anchor_geometry, anchor_visibility;
     bool anchor_visible{};
-    UiId root, content;
+    UiId root, panel;
     rstd::source_location source;
     Serial revision{};
 };
 struct PopupCandidate {
-    UiId root, content;
+    UiId root, panel;
 };
 auto popup_error(ControlError error) -> ComposeError {
     ComposeError result(ComposeStage::Effect, error.ui);
@@ -259,14 +274,15 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
         previous.is_some() ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
     context.style(node, style);
     auto candidate = rstd::rc::make_rc<PopupCandidate>();
-    context.on_prepared([candidate, node](UiDocument::PreparedEdit &edit) mutable -> ComposeResult<empty> {
-        auto children = edit.children(node);
-        if (children.len() != usize(1))
-            return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
-        candidate.get()->root = edit.id(node);
-        candidate.get()->content = children[usize()];
-        return Ok(empty{});
-    });
+    context.on_prepared(
+        [candidate, node, has_overlays = has_overlays](UiDocument::PreparedEdit &edit) mutable -> ComposeResult<empty> {
+            auto children = edit.children(node);
+            if (children.is_empty() || (!has_overlays && children.len() != usize(1)))
+                return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+            candidate.get()->root = edit.id(node);
+            candidate.get()->panel = children[usize()];
+            return Ok(empty{});
+        });
     auto signal = context.signal();
     context.on_commit([slot, candidate, callback = callback, options = options, signal,
                        source = context.source()](CommittedContext &committed) mutable -> ComposeResult<empty> {
@@ -282,11 +298,11 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
             return Err(configured.unwrap_err());
         auto values = configured.unwrap();
         if (slot->popup.is_some()) {
-            if (slot->content != candidate->content) {
-                auto changed = slot.get()->popup->set_content(candidate->content);
+            if (slot->panel != candidate->panel) {
+                auto changed = slot.get()->popup->set_content(candidate->panel);
                 if (changed.is_err())
                     return Err(popup_error(changed.unwrap_err()));
-                slot.get()->content = candidate->content;
+                slot.get()->panel = candidate->panel;
             }
             if (slot->options != values) {
                 auto changed = slot.get()->popup->set_options(values);
@@ -301,7 +317,7 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
             }
         }
         slot.get()->root = candidate->root;
-        slot.get()->content = candidate->content;
+        slot.get()->panel = candidate->panel;
         slot.get()->options = values;
         slot.get()->content_insets = options.content_insets;
         return configure_placement(slot, options.placement, committed);
@@ -315,7 +331,7 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
             root.unwrap(), PopupLayout{slot->content_insets, slot->position.clone()});
         if (layout.is_err())
             return Err(ComposeError(ComposeStage::Effect, Some(layout.unwrap_err())));
-        auto bound = vui::Popup::bind(committed.session(), root.unwrap(), slot->content, slot->options);
+        auto bound = vui::Popup::bind(committed.session(), root.unwrap(), slot->panel, slot->options);
         if (bound.is_err())
             return Err(popup_error(bound.unwrap_err()));
         auto popup = bound.unwrap();
