@@ -399,7 +399,7 @@ void Popup::State::outside_press(EventContext &, const RoutedEvent &event) {
 }
 void Popup::State::key(EventContext &context, const RoutedEvent &event) {
     if (!opened || context.default_prevented() || options.escape != EscapePolicy::RequestClose ||
-        event.input.key != Key::Escape || event.input.repeat)
+        (event.input.key != Key::Escape && event.input.key != Key::Cancel) || event.input.repeat)
         return;
     context.prevent_default();
     context.stop_propagation();

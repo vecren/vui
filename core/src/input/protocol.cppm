@@ -88,11 +88,17 @@ enum class Key {
     Y,
     Z,
     Backspace,
-    Delete
+    Delete,
+    F4,
+    Back,
+    Cancel,
+    Close,
+    Exit
 };
 enum class ScrollUnit { Pixels, Lines };
 struct Modifiers {
     bool shift{}, control{}, alt{}, meta{};
+    auto operator==(const Modifiers &) const -> bool = default;
 };
 using DeviceId = Serial;
 using SequenceId = Serial;

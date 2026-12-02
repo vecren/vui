@@ -1887,11 +1887,27 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             (input.text_session == 0 || input.text_session == text_request_->session))
             route(*update_, *text_client_, input);
     } else if (key_event) {
-        const auto existing_commands = commands_.len();
         auto target = focus_.is_some() ? focus_ : scopes_.focus_root();
-        bool prevented = target.is_some() && route(*update_, *target, input);
-        for (auto i = existing_commands; !prevented && i < commands_.len(); ++i)
-            prevented = commands_[i].type == CommandType::Focus;
+        const auto route_key = [&] {
+            const auto existing_commands = commands_.len();
+            if (target.is_some() && route(*update_, *target, input))
+                return true;
+            for (auto i = existing_commands; i < commands_.len(); ++i)
+                if (commands_[i].type == CommandType::Focus)
+                    return true;
+            return false;
+        };
+        bool prevented = route_key();
+        if (!prevented && input.type == EventType::KeyDown && !input.repeat)
+            for (const auto &alias : key_press_aliases_.as_slice())
+                if (input.key == alias.source && input.modifiers == alias.modifiers) {
+                    if (input.key != alias.target || input.modifiers != Modifiers{}) {
+                        input.key = alias.target;
+                        input.modifiers = {};
+                        prevented = route_key();
+                    }
+                    break;
+                }
         if (!prevented) {
             if (navigation_)
                 (*navigation_)->operator()(*this, input);

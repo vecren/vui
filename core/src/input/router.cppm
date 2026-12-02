@@ -17,6 +17,11 @@ struct InputAvailability {
     Serial mount_generation{};
     auto operator==(const InputAvailability &) const -> bool = default;
 };
+struct KeyPressAlias {
+    Key source;
+    Modifiers modifiers;
+    Key target;
+};
 enum class PointerCaptureMode { Routed, Exclusive };
 class EventRouter;
 class EventContext;
@@ -213,6 +218,7 @@ class EventRouter {
     Option<InputError> failure_;
     InputWork work_;
     Option<Box<rstd::dyn<rstd::FnMut<void(EventRouter &, const InputEvent &)>>>> navigation_;
+    Vec<KeyPressAlias> key_press_aliases_;
     struct FocusHistory {
         UiId child;
         Serial group_mount, child_mount, key;
@@ -662,6 +668,8 @@ class EventRouter {
         navigation_ =
             Some(Box<rstd::dyn<rstd::FnMut<void(EventRouter &, const InputEvent &)>>>::make(rstd::move(policy)));
     }
+    // Route an unhandled, non-repeating key press again with its unmodified alias before navigation.
+    void set_key_press_aliases(Vec<KeyPressAlias> aliases) { key_press_aliases_ = rstd::move(aliases); }
     // Skip this subtree during wheel hit testing while the binding is alive.
     auto pass_wheel_through(UiId target) -> Result<Binding, InputError>;
     auto pointer_available(UiId id) const -> bool;
