@@ -104,6 +104,11 @@ auto detail::slider_key_target(const SliderOptions &options, Scalar value, Key k
         return Some(Scalar(options.maximum));
     const auto vertical = options.axis == SliderAxis::Vertical;
     const auto step = options.step > 0 ? options.step : options.keyboard_step;
+    if (key == Key::PageUp || key == Key::PageDown) {
+        const auto intervals = (options.maximum - options.minimum) / step;
+        const auto page = rstd::min(Scalar(10), rstd::cmp::max(Scalar(1), __builtin_floor(intervals / 10)));
+        return Some(value + (key == Key::PageUp ? page : -page) * step);
+    }
     const auto increment = options.reversed ? -step : step;
     if (key == (vertical ? Key::Up : Key::Left))
         return Some(value - increment);
@@ -261,6 +266,7 @@ void SliderState::clear_press(SliderDragPhase phase) {
     pointer_ = None();
     (void)refresh_presentation(false);
     drag_phase_.emit(phase).unwrap();
+    change_finished_.emit().unwrap();
 }
 
 auto SliderState::configure(SliderOptions options, ref<str> label, Scalar value) -> Result<empty, UiError> {
@@ -382,18 +388,22 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
         if (action != SemanticsAction::Increment && action != SemanticsAction::Decrement)
             return;
         if (write(value_ + (action == SemanticsAction::Increment ? increment : -increment))) {
+            change_finished_.emit().unwrap();
             context.prevent_default();
             context.stop_propagation();
         }
         return;
     }
-    if (input.type == EventType::KeyDown) {
+    if (input.type == EventType::KeyDown || input.type == EventType::KeyUp) {
         if (event.target != event.current || input.modifiers.alt || input.modifiers.control || input.modifiers.meta)
             return;
         const auto next = detail::slider_key_target(options_, value_, input.key);
         if (!next)
             return;
-        write(*next);
+        if (input.type == EventType::KeyDown)
+            write(*next);
+        else
+            change_finished_.emit().unwrap();
         context.prevent_default();
         context.stop_propagation();
         return;
@@ -407,6 +417,7 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
         clear_press();
         if (value)
             write(*value);
+        change_finished_.emit().unwrap();
         context.prevent_default();
         context.stop_propagation();
         return;

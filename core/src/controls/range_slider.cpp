@@ -113,13 +113,29 @@ auto RangeSliderState::refresh_presentation(bool position_changed) -> Result<emp
     return Ok(empty{});
 }
 
-void RangeSliderState::clear_press() {
+void RangeSliderState::start_drag(PointerKey pointer, Option<Scalar> value) {
+    pointer_ = Some(pointer);
+    if (thumb_) {
+        drag_phase_.emit(SliderDragPhase::Started).unwrap();
+        if (value)
+            write(*thumb_, *value);
+    }
+    (void)refresh_presentation(false);
+}
+
+void RangeSliderState::clear_press(SliderDragPhase phase) {
+    capture_press_ = None();
     touch_.clear();
     touch_tap_ = None();
+    const auto dragging = pointer_ && thumb_;
     thumb_ = None();
     if (!pointer_) return;
     pointer_ = None();
     (void)refresh_presentation(false);
+    if (dragging)
+        drag_phase_.emit(phase).unwrap();
+    if (dragging || phase == SliderDragPhase::Finished)
+        change_finished_.emit().unwrap();
 }
 
 auto RangeSliderState::connect(UiId id) -> Result<empty, ControlError> {
@@ -197,12 +213,23 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
     const PointerKey pointer{input.device, input.pointer};
     if (input.type == EventType::CaptureLost || input.type == EventType::PointerCancel) {
         touch_.cancel(event);
-        if (pointer_ == Some(PointerKey(pointer))) clear_press();
+        if (pointer_ == Some(PointerKey(pointer)))
+            clear_press();
+        else if (capture_press_ && capture_press_->pointer == pointer)
+            clear_press();
         return;
     }
-    if (input.type == EventType::CaptureGained && event.target == event.current && touch_.take_capture(pointer)) {
-        pointer_ = Some(PointerKey(pointer));
-        (void)refresh_presentation(false);
+    if (input.type == EventType::CaptureGained) {
+        if (event.target != event.current)
+            return;
+        if (touch_.take_capture(pointer)) {
+            touch_tap_ = None();
+            start_drag(pointer, None());
+        } else if (capture_press_ && capture_press_->pointer == pointer && capture_press_->sequence == input.sequence) {
+            const auto value = capture_press_->value;
+            capture_press_ = None();
+            start_drag(pointer, value);
+        }
         return;
     }
     const bool down = input.type == EventType::PointerDown;
@@ -215,12 +242,21 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
         clear_press();
         if (thumb && value)
             write(*thumb, *value);
+        change_finished_.emit().unwrap();
         context.prevent_default();
         context.stop_propagation();
         return;
     }
     if ((down || up) && !touch && input.button != PointerButton::Primary) return;
-    if (down ? bool(pointer_) || touch_.pending() : pointer_ != Some(PointerKey(pointer))) return;
+    if (down) {
+        if (pointer_ || touch_.pending())
+            return;
+        clear_press();
+    } else if (pointer_ != Some(PointerKey(pointer))) {
+        if (capture_press_ && capture_press_->pointer == pointer)
+            clear_press();
+        return;
+    }
     const auto position = context.content_position();
     const auto *track_node = context.visual(parts_.track);
     if (!position || !track_node || !track_node->layout_slot || length(options_.axis, *track_node->layout_slot) <= 0) {
@@ -271,15 +307,15 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
             if (!coincident) grab_ /= handle_length;
         }
         thumb_ = coincident ? None<Thumb>() : Some(Thumb(thumb));
+        const auto value = on_thumb ? None<Scalar>()
+                                    : Some(options_.minimum + current * (options_.maximum - options_.minimum));
         if (touch) {
             touch_.begin(input, event.current, axis);
-            touch_tap_ = on_thumb ? None<Scalar>()
-                                  : Some(options_.minimum + current * (options_.maximum - options_.minimum));
+            touch_tap_ = value;
+        } else if (session_.input().captured(pointer.pointer, pointer.device) == Some(event.current)) {
+            start_drag(pointer, value);
         } else {
-            pointer_ = Some(PointerKey(pointer));
-            if (!on_thumb)
-                move_selected();
-            (void)refresh_presentation(false);
+            capture_press_ = Some(CapturePress{pointer, input.sequence, value});
         }
     } else {
         if (!thumb_) {
@@ -291,12 +327,13 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
             if (thumb_) {
                 const auto handle_length = length(axis, box(*thumb_));
                 grab_ = handle_length > 0 ? grab_ / handle_length : 0;
+                drag_phase_.emit(SliderDragPhase::Started).unwrap();
                 (void)refresh_presentation(false);
             }
         }
         if (thumb_) move_selected();
         if (up) {
-            clear_press();
+            clear_press(SliderDragPhase::Finished);
             (void)context.release_pointer();
         }
     }
@@ -320,11 +357,15 @@ void RangeSliderState::handle_thumb(EventContext &context, const RoutedEvent &ev
         const auto step = slider_increment(options_);
         if (!write(*thumb, value + (input.semantic_action == SemanticsAction::Increment ? step : -step)))
             return;
-    } else if (input.type == EventType::KeyDown && !input.modifiers.alt && !input.modifiers.control &&
+        change_finished_.emit().unwrap();
+    } else if ((input.type == EventType::KeyDown || input.type == EventType::KeyUp) && !input.modifiers.alt && !input.modifiers.control &&
                !input.modifiers.meta) {
         auto next = detail::slider_key_target(options_, value, input.key);
         if (!next) return;
-        write(*thumb, *next);
+        if (input.type == EventType::KeyDown)
+            write(*thumb, *next);
+        else
+            change_finished_.emit().unwrap();
     } else {
         return;
     }

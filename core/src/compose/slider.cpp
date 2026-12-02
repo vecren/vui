@@ -67,6 +67,7 @@ struct SliderLayout {
 
 struct SliderCallback {
     rstd::rc::Rc<SliderChangeFunction> changed;
+    SliderInteractionBindings interaction;
     rstd::rc::Weak<ComposeSignal> signal;
     Binding binding;
     UiId id;
@@ -94,6 +95,7 @@ struct SliderElement {
     Scalar value;
     rstd::rc::Rc<SliderChangeFunction> changed;
     SliderOptions options;
+    SliderInteractionCallbacks interaction;
     String label;
 
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
@@ -128,17 +130,21 @@ struct SliderElement {
 
         auto target = context.target();
         context.on_commit([target, slot, value = value, options = options, label = label.clone(), changed = changed,
-                           signal = context.signal(),
+                           interaction = interaction.clone(), signal = context.signal(),
                            source = context.source()](CommittedContext &committed) mutable -> ComposeResult<empty> {
             auto id = committed.resolve(target);
             if (id.is_err())
                 return Err(id.unwrap_err());
-            auto state = committed.session().document().state<SliderState>(*id);
+            auto &ui = committed.session().document();
+            auto state = ui.state<SliderState>(*id);
             if (!state)
                 return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidId)));
             auto configured = state->configure(options, label.as_str(), value);
             if (configured.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(configured.unwrap_err())));
+            auto observed = slot.get()->interaction.configure<Slider>(ui, *id, slot.downgrade(), rstd::move(interaction));
+            if (observed.is_err())
+                return Err(ComposeError(ComposeStage::Effect, Some(observed.unwrap_err())));
             slot.get()->id = *id;
             slot.get()->source = source;
             slot.get()->signal = signal;
@@ -174,8 +180,10 @@ struct SliderElement {
             slot.get()->binding = binding.unwrap();
             return Ok(EffectLease([weak] {
                 auto receiver = weak.upgrade();
-                if (receiver.is_some())
+                if (receiver.is_some()) {
                     receiver->get()->binding.disconnect();
+                    receiver->get()->interaction.disconnect();
+                }
             }));
         });
         return Ok(node);
@@ -184,11 +192,12 @@ struct SliderElement {
 } // namespace
 
 auto slider_element(Element track, Element thumb, Scalar value, rstd::rc::Rc<SliderChangeFunction> changed,
-                    SliderOptions options, ref<str> label, rstd::source_location source) -> Element {
+                    SliderOptions options, ref<str> label, SliderInteractionCallbacks interaction,
+                    rstd::source_location source) -> Element {
     Vec<Element> children;
     children.push(rstd::move(track));
     children.push(rstd::move(thumb));
-    return element(SliderElement{value, rstd::move(changed), options, String::make(label)}, rstd::move(children),
-                   source);
+    return element(SliderElement{value, rstd::move(changed), options, rstd::move(interaction), String::make(label)},
+                   rstd::move(children), source);
 }
 } // namespace vui::compose

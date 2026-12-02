@@ -3,6 +3,7 @@ module;
 
 module vui.compose;
 import :range_slider;
+import :slider;
 import :runtime;
 
 using namespace rstd::prelude;
@@ -87,6 +88,7 @@ struct RangeSliderThumbElement {
 
 struct RangeSliderCallback {
     Option<Action<void(SliderRange)>> changed;
+    SliderInteractionBindings interaction;
     rstd::rc::Weak<ComposeSignal> signal;
     Binding binding;
 
@@ -101,6 +103,7 @@ struct RangeSliderElement {
     SliderRange value;
     Action<void(SliderRange)> changed;
     SliderOptions options;
+    SliderInteractionCallbacks interaction;
     String label;
 
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
@@ -130,13 +133,17 @@ struct RangeSliderElement {
         context.behavior<RangeSliderState>(node);
         auto target = context.target();
         context.on_commit([target, slot, parts, value = value, options = options, label = label.clone(),
-                           changed = changed, signal = context.signal()](CommittedContext &committed) mutable
+                           changed = changed, interaction = interaction.clone(),
+                           signal = context.signal()](CommittedContext &committed) mutable
             -> ComposeResult<empty> {
             const auto id = rstd_try(committed.resolve(target));
-            auto state = committed.session().document().state<RangeSliderState>(id);
+            auto &ui = committed.session().document();
+            auto state = ui.state<RangeSliderState>(id);
             if (!state)
                 return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidId)));
             rstd_try(state->configure(options, label.as_str(), value, *parts),
+                Err(ComposeError(ComposeStage::Effect, Some(_e))));
+            rstd_try(slot.get()->interaction.configure<RangeSlider>(ui, id, slot.downgrade(), rstd::move(interaction)),
                 Err(ComposeError(ComposeStage::Effect, Some(_e))));
             slot.get()->signal = signal;
             slot.get()->changed = Some(rstd::move(changed));
@@ -159,7 +166,10 @@ struct RangeSliderElement {
             }), Err(ComposeError(ComposeStage::Effect, _e.ui)));
             slot.get()->binding = rstd::move(binding);
             return Ok(EffectLease([weak] {
-                if (auto receiver = weak.upgrade()) receiver->get()->binding.disconnect();
+                if (auto receiver = weak.upgrade()) {
+                    receiver->get()->binding.disconnect();
+                    receiver->get()->interaction.disconnect();
+                }
             }));
         });
         return Ok(node);
@@ -170,11 +180,19 @@ struct RangeSliderElement {
 auto range_slider(Element track, Element start_thumb, Element end_thumb, SliderRange value,
                   Action<void(SliderRange)> changed, SliderOptions options, ref<str> label,
                   rstd::source_location source) -> Element {
+    return range_slider(rstd::move(track), rstd::move(start_thumb), rstd::move(end_thumb), value, rstd::move(changed),
+                        options, label, {}, source);
+}
+
+auto range_slider(Element track, Element start_thumb, Element end_thumb, SliderRange value,
+                  Action<void(SliderRange)> changed, SliderOptions options, ref<str> label,
+                  SliderInteractionCallbacks interaction,
+                  rstd::source_location source) -> Element {
     auto start = element(RangeSliderThumbElement{}, elements({rstd::move(start_thumb)}), source)
         .key(Key{"range-start"_str});
     auto end = element(RangeSliderThumbElement{}, elements({rstd::move(end_thumb)}), source)
         .key(Key{"range-end"_str});
-    return element(RangeSliderElement{value, rstd::move(changed), options, String::make(label)},
+    return element(RangeSliderElement{value, rstd::move(changed), options, rstd::move(interaction), String::make(label)},
         elements({rstd::move(track), rstd::move(start), rstd::move(end)}), source);
 }
 }

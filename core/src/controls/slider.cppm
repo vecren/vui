@@ -75,6 +75,7 @@ class SliderState {
     Binding availability_;
     Signal<void(Scalar)> changed_;
     Signal<void(SliderDragPhase)> drag_phase_;
+    Signal<void()> change_finished_;
     struct Geometry {
         Point point;
         Scalar length{}, handle_length{};
@@ -90,6 +91,11 @@ class SliderState {
     auto value_at(const Geometry &geometry) const -> Scalar;
     auto on_drag_phase(UiDocument &ui, auto callback) -> Result<Binding, UiError> {
         auto connected = drag_phase_.connect(ui.bindings(), rstd::move(callback));
+        return connected.is_ok() ? Result<Binding, UiError>(Ok(rstd::move(connected).unwrap()))
+                                 : Result<Binding, UiError>(Err(UiError::Limit));
+    }
+    auto on_value_change_finished(UiDocument &ui, auto callback) -> Result<Binding, UiError> {
+        auto connected = change_finished_.connect(ui.bindings(), rstd::move(callback));
         return connected.is_ok() ? Result<Binding, UiError>(Ok(rstd::move(connected).unwrap()))
                                  : Result<Binding, UiError>(Err(UiError::Limit));
     }
@@ -153,6 +159,12 @@ class Slider {
     static auto on_drag_phase(UiDocument &ui, UiId id, auto callback) -> Result<Binding, UiError> {
         auto state = ui.state<SliderState>(id);
         return state ? state->on_drag_phase(ui, rstd::move(callback))
+                     : Result<Binding, UiError>(Err(UiError::InvalidId));
+    }
+    // Reports completion after value updates, including the end of an acquired drag that was cancelled.
+    static auto on_value_change_finished(UiDocument &ui, UiId id, auto callback) -> Result<Binding, UiError> {
+        auto state = ui.state<SliderState>(id);
+        return state ? state->on_value_change_finished(ui, rstd::move(callback))
                      : Result<Binding, UiError>(Err(UiError::InvalidId));
     }
 };
