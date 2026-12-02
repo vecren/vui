@@ -84,7 +84,7 @@ struct LocalEnvironmentData {
 class CompositionEnvironment {
     rstd::rc::Rc<LocalEnvironmentData> data_;
     friend class CompositionContext;
-    auto resolve(const LocalBinding &) const -> LocalBinding;
+    auto resolve(const LocalBinding &) const -> const LocalBinding &;
 
   public:
     auto extended(slice<LocalBinding>) const -> ComposeResult<CompositionEnvironment>;

@@ -119,6 +119,7 @@ class UiSession {
         Option<ContentSubscription> subscription;
     };
     Vec<ContentObservation> content_;
+    Option<UiUpdate> content_update_;
     auto observe_content() -> bool;
 
     template <class Snapshot>

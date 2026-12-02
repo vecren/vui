@@ -7,7 +7,7 @@ auto LocalBinding::same_value(const LocalBinding &other) const -> bool {
     return identity_ == other.identity_ && (value_.get() == other.value_.get() || value_->equal(*other.value_));
 }
 
-auto CompositionEnvironment::resolve(const LocalBinding &fallback) const -> LocalBinding {
+auto CompositionEnvironment::resolve(const LocalBinding &fallback) const -> const LocalBinding & {
     if (data_)
         for (const auto &value : data_->values)
             if (value.identity_ == fallback.identity_)

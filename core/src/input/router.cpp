@@ -32,7 +32,8 @@ auto cursor_outside_layout_bounds(const InputSnapshot &snapshot, UiId target, Po
                    region.map(transform).is_ok();
         };
         if (!clip_bounds(props.clip, props.clip_transform) ||
-            !clip_bounds(props.layout_clip, props.layout_clip_transform) || region.map(props.transform).is_err())
+            !clip_bounds(props.layout_clip, props.layout_clip_transform) ||
+            region.map(visual_to_parent(snapshot, *node)).is_err())
             return false;
         if (!node->parent) {
             const auto bounds = region.bounds();
@@ -174,7 +175,7 @@ auto EventRouter::path(const InputSnapshot &update, UiId id) -> Vec<UiId> {
 
 auto EventRouter::local(const InputSnapshot &update, slice<UiId> route, usize index, Point point) -> Point {
     for (usize i{}; i <= index; ++i) {
-        auto inverse = update.get(route[i])->properties.transform.inverse();
+        auto inverse = visual_to_parent(update, *update.get(route[i])).inverse();
         if (inverse.is_none())
             return {};
         point = inverse->map(point);

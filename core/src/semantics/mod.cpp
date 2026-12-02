@@ -217,8 +217,9 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                 }
             }
         }
+        const auto child_space = transform * properties.child_transform;
         for (auto child : visual->children)
-            self(self, child, transform, clip, chain, enabled, parent, merge, depth + 1);
+            self(self, child, child_space, clip, chain, enabled, parent, merge, depth + 1);
     };
     if (auto root = snapshot->get(*snapshot->root())) {
         auto surface = root->layout_slot.is_some() ? *root->layout_slot : root->layout_bounds;

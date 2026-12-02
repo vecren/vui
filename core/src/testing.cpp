@@ -7,7 +7,7 @@ struct RecordedEvent {
     Vec<PointerSample> samples;
 };
 
-template <class T, class Equal> auto first_difference(slice<T> live, slice<T> replay, Equal equal) -> Option<usize> {
+template <class View, class Equal> auto first_difference(View live, View replay, Equal equal) -> Option<usize> {
     const auto count = rstd::min(live.len(), replay.len());
     for (usize i{}; i < count; ++i)
         if (!equal(live[i], replay[i]))
@@ -18,8 +18,7 @@ template <class T, class Equal> auto first_difference(slice<T> live, slice<T> re
 auto ordinal(const UiUpdate &view, Option<UiId> id) -> Option<usize> {
     if (!id)
         return None();
-    const auto *node = view.get(*id);
-    return node ? Some(usize(node - &view.visuals()[usize()])) : None<usize>();
+    return view.visual_index(*id);
 }
 
 auto same_node(const UiUpdate &live, const UiVisual &a, const UiUpdate &replay, const UiVisual &b) -> bool {

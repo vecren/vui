@@ -367,9 +367,10 @@ class FramePlanner {
                         0, state.transform, state.clip, id));
                 }
             } else if (op.is_Children()) {
+                const auto child_space = state.transform * op.as_Children().parent_coordinates *
+                                         node->properties.child_transform;
                 for (auto child : node->children.values()) {
-                    auto error = append(scene, child, state.transform * op.as_Children().parent_coordinates, state.clip,
-                                        scope, target, depth + 1);
+                    auto error = append(scene, child, child_space, state.clip, scope, target, depth + 1);
                     if (error.is_some())
                         return error;
                 }

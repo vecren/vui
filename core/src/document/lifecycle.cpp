@@ -32,7 +32,7 @@ void UiDocument::sweep_bindings() {
             node.painter = None();
             node.paint_binding = None();
             node.paint_dirty = true;
-            changed(false);
+            changed(false, Some(id));
         }
     }
     bound_nodes_.retain([&](UiId id) {

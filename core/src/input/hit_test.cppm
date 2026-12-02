@@ -35,10 +35,15 @@ class HitTest {
                 return None();
         }
         const auto children = node->stacking_order();
-        for (auto i = children.len(); i > usize(); --i) {
-            auto hit = target(update, children[i - usize(1)], local, depth + 1, include);
-            if (hit.is_some())
-                return hit;
+        if (!children.is_empty()) {
+            if (auto to_child_space = node->properties.child_transform.inverse()) {
+                const auto child_point = to_child_space->map(local);
+                for (auto i = children.len(); i > usize(); --i) {
+                    auto hit = target(update, children[i - usize(1)], child_point, depth + 1, include);
+                    if (hit.is_some())
+                        return hit;
+                }
+            }
         }
         return node->hit_self && node->layout_bounds.contains(local) ? Some(UiId(id)) : None<UiId>();
     }

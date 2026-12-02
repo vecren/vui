@@ -87,6 +87,37 @@ void UiSession::finish_input_timings(Option<InputTimings::Data> data, Option<Ses
 }
 
 auto UiSession::observe_content() -> bool {
+    if (content_update_) {
+        if (auto changes = update_->changes_from(*content_update_)) {
+            auto has_external = [](const DisplayList &content) {
+                for (const auto &op : content.operations())
+                    if (op.is_External())
+                        return true;
+                return false;
+            };
+            bool sources_changed{};
+            for (auto id : *changes) {
+                const auto &before = content_update_->get(id)->content;
+                const auto &after = update_->get(id)->content;
+                if (!before.same_content(after) && (has_external(before) || has_external(after))) {
+                    sources_changed = true;
+                    break;
+                }
+            }
+            if (!sources_changed) {
+                bool changed{};
+                for (auto &observed : content_) {
+                    const auto revision = observed.source.revision();
+                    changed |= observed.revision != revision;
+                    observed.revision = revision;
+                    if (observed.source.closed())
+                        observed.subscription = None();
+                }
+                content_update_ = Some(UiUpdate(*update_));
+                return changed;
+            }
+        }
+    }
     Vec<ContentObservation> next;
     bool changed{};
     for (const auto &visual : update_->visuals()) {
@@ -118,6 +149,7 @@ auto UiSession::observe_content() -> bool {
     }
     changed |= next.len() != content_.len();
     content_ = rstd::move(next);
+    content_update_ = Some(UiUpdate(*update_));
     return changed;
 }
 
@@ -656,6 +688,7 @@ auto UiSession::close() -> Result<empty, SessionError> {
     document_.bindings().close();
     endpoint_.close();
     content_.clear();
+    content_update_ = None();
     frame_waker_ = None();
     closed_ = true;
     last_timings_ = None();

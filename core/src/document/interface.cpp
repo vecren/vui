@@ -32,12 +32,14 @@ void UiDocument::style_changed(UiId id, Node &node, const NodeStyle &base) {
     auto before = effective_style(node, base);
     auto after = effective_style(node);
     if (before.z_index != after.z_index) {
-        if (node.parent)
+        if (node.parent) {
             invalidate_input(*node.parent);
+            stacking_changes_.push(UiId(*node.parent));
+        }
         before.z_index = after.z_index;
     }
     if (before == after) {
-        changed(false);
+        changed(false, Some(id));
         return;
     }
     if (before.background != after.background || before.radius != after.radius ||

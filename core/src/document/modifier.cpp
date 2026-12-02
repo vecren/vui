@@ -289,8 +289,12 @@ auto UiDocument::content_geometry(UiId id) -> Result<ModifierGeometry, UiError> 
         return Err(UiError::InvalidId);
     if (layout_dirty_ || !mounted(id))
         return Err(UiError::LayoutPending);
-    return Ok(node->modifiers.is_empty()
-                  ? ModifierGeometry{node->measured, {}}
-                  : ModifierGeometry{node->modifier_content_size, node->modifier_content_transform});
+    return Ok(resolved_content_geometry(*node));
+}
+
+auto UiDocument::resolved_content_geometry(const Node &node) -> ModifierGeometry {
+    return node.modifiers.is_empty()
+               ? ModifierGeometry{node.measured, {}}
+               : ModifierGeometry{node.modifier_content_size, node.modifier_content_transform};
 }
 }

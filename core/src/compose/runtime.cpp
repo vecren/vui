@@ -38,24 +38,151 @@ auto ComposeBuild::observe(vui::state::GraphView graph) -> ComposeResult<vui::st
     return Ok(&observations[observations.len() - usize(1)].batch);
 }
 
-void ComposeBuild::index_movable(const rstd::rc::Rc<ComposeInstance> &instance) {
-    if (!instance)
-        return;
-    if (instance->element.data().kind == ElementKind::Movable)
-        movable.push({instance->element.data().movable.clone(), instance.clone()});
-    for (const auto &child : instance->children)
-        index_movable(child);
+auto SlotTable::group(Serial anchor) const -> const ComposeInstance * {
+    auto found = groups_.get(anchor);
+    return found ? **found : nullptr;
 }
 
-auto ComposeBuild::previous_movable(const rstd::rc::Rc<MovableIdentity> &identity) const
-    -> rstd::rc::Rc<ComposeInstance> {
-    for (const auto &entry : movable)
-        if (entry.identity.get() == identity.get())
-            return entry.instance.clone();
+auto SlotTable::stamp(Serial anchor) const -> Serial {
+    auto found = invalidations_.get(anchor);
+    return found ? **found : Serial{};
+}
+
+void SlotTable::invalidate(ScopeState &scope) {
+    ++scope.invalidation;
+    scope.dirty = true;
+    if (!scope.precomposed)
+        if (auto instance = scope.instance.upgrade(); instance && (*instance)->scope.get() == &scope)
+            invalidate(**instance);
+}
+
+void SlotTable::invalidate(const ComposeInstance &instance) {
+    if (!instance.detached && !instance.element.data().precompose && group(instance.anchor) == &instance)
+        invalidations_.insert(instance.anchor, ++sequence_);
+}
+
+void SlotTable::settle(Serial anchor, Serial stamp) {
+    auto current = invalidations_.get(anchor);
+    if (current && **current == stamp)
+        invalidations_.remove(anchor);
+}
+
+void SlotTable::place(rstd::rc::Rc<ComposeInstance> &instance, Serial parent, usize position) {
+    auto &value = *instance.get();
+    value.parent = parent;
+    value.position = position;
+    if (!groups_.contains_key(value.anchor)) {
+        groups_.insert(value.anchor, &value);
+        if (value.element.data().kind == ElementKind::Movable)
+            movable_.insert(value.element.data().movable->identity, instance.downgrade());
+    }
+    if (value.element.data().reference)
+        references_.insert(reference_key(value.element.data().reference->link().get()), &value);
+    if (value.element.data().precompose)
+        detached_.insert(value.anchor, &value);
+    else if (!detached_.is_empty())
+        detached_.remove(value.anchor);
+}
+
+void SlotTable::release_reference(const ComposeInstance &group) {
+    if (group.element.data().reference) {
+        const auto key = reference_key(group.element.data().reference->link().get());
+        if (reference(key) == &group)
+            references_.remove(key);
+    }
+}
+
+void SlotTable::remove(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild &build) {
+    if (build.retains(instance) || group(instance->anchor) != instance.get())
+        return;
+    for (const auto &child : instance->children)
+        remove(child, build);
+    release_reference(*instance);
+    if (instance->element.data().kind == ElementKind::Movable)
+        movable_.remove(instance->element.data().movable->identity);
+    invalidations_.remove(instance->anchor);
+    detached_.remove(instance->anchor);
+    groups_.remove(instance->anchor);
+}
+
+auto SlotTable::movable(Serial identity) const -> rstd::rc::Rc<ComposeInstance> {
+    if (auto found = movable_.get(identity))
+        if (auto instance = (**found).upgrade())
+            return instance.unwrap();
     return {};
 }
 
-auto ComposeBuild::claim_movable(rstd::rc::Rc<MovableIdentity> identity, rstd::rc::Rc<ComposeInstance> instance)
+auto SlotTable::reference(Serial key) const -> const ComposeInstance * {
+    auto found = references_.get(key);
+    return found ? **found : nullptr;
+}
+
+auto SlotTable::validate_detached(UiDocument &document) const -> bool {
+    // The tree owner protects attached children. Detached native roots can be removed externally.
+    auto iter = detached_.values();
+    while (auto entry = iter.next()) {
+        const auto &group = ***entry;
+        for (const auto &child : group.children) {
+            if (child->element.data().precompose)
+                continue;
+            if (child->id) {
+                if (!document.valid(*child->id))
+                    return false;
+            } else {
+                for (auto id : child->roots)
+                    if (!document.valid(id))
+                        return false;
+            }
+        }
+    }
+    return true;
+}
+
+void SlotTable::clear() {
+    groups_.clear();
+    invalidations_.clear();
+    movable_.clear();
+    references_.clear();
+    detached_.clear();
+}
+
+void ComposeBuild::index_invalidations() {
+    auto invalid = slots->invalidations();
+    while (auto entry = invalid.next()) {
+        auto anchor = *entry->template get<0>();
+        if (routes_.contains_key(anchor))
+            continue;
+        routes_.insert(anchor, {});
+        for (auto child = slots->group(anchor); child && child->parent; child = slots->group(child->parent)) {
+            if (auto children = routes_.get_mut(child->parent)) {
+                (**children).push(usize(child->position));
+                break;
+            }
+            Vec<usize> positions;
+            positions.push(usize(child->position));
+            routes_.insert(child->parent, rstd::move(positions));
+        }
+    }
+    auto routes = routes_.values_mut();
+    while (auto children = routes.next())
+        if ((**children).len() > usize(1))
+            rstd::slice_::sort_unstable_by((**children).as_mut_slice().as_mut_ref(),
+                                          [](usize a, usize b) { return a < b; });
+}
+
+auto ComposeBuild::discards(const ComposeInstance &instance) const -> bool {
+    for (auto current = &instance; current; current = slots->group(current->parent)) {
+        for (const auto &claim : claims)
+            if (claim.instance.get() == current)
+                return false;
+        if (retired_anchors_.contains_key(current->anchor))
+            return true;
+    }
+    return false;
+}
+
+auto ComposeBuild::claim_movable(rstd::rc::Rc<MovableIdentity> identity, rstd::rc::Rc<ComposeInstance> instance,
+                                 bool relocating)
     -> ComposeResult<usize> {
     auto owner = identity->owner.upgrade();
     if (owner.is_some() && !owner->get()->closed && owner->get()->lifetime.alive() && owner->get() != signal.get()) {
@@ -71,7 +198,8 @@ auto ComposeBuild::claim_movable(rstd::rc::Rc<MovableIdentity> identity, rstd::r
         }
     auto position = claims.len();
     MovableClaim claim{rstd::move(identity), rstd::move(instance)};
-    auto previous = previous_movable(claim.identity);
+    claim.relocating = relocating;
+    auto previous = slots->movable(claim.identity->identity);
     if (previous)
         committed_roots(*previous, claim.before);
     claims.push(rstd::move(claim));
@@ -80,14 +208,16 @@ auto ComposeBuild::claim_movable(rstd::rc::Rc<MovableIdentity> identity, rstd::r
 
 auto ComposeBuild::claim_reused(const rstd::rc::Rc<ComposeInstance> &instance, bool root_claimed)
     -> ComposeResult<empty> {
+    if (!instance->has_movable())
+        return Ok(empty{});
     if (!root_claimed && instance->element.data().kind == ElementKind::Movable) {
         auto claimed = claim_movable(instance->element.data().movable.clone(), instance.clone());
         if (claimed.is_err())
             return Err(claimed.unwrap_err());
         committed_roots(*instance, claims[claimed.unwrap()].after);
     }
-    for (const auto &child : instance->children) {
-        auto claimed = claim_reused(child);
+    for (auto position : instance->movable_children) {
+        auto claimed = claim_reused(instance->children[position]);
         if (claimed.is_err())
             return claimed;
     }
@@ -109,7 +239,29 @@ auto ComposeBuild::retains_call_scope(const ScopeState *scope) const -> bool {
 }
 
 auto ComposeBuild::preserve_moves() -> ComposeResult<empty> {
-    for (const auto &claim : claims)
+    for (const auto &claim : claims) {
+        if (claim.relocating) {
+            bool vacated{};
+            for (auto group = claim.instance.get(); group; group = slots->group(group->parent)) {
+                if (group != claim.instance.get()) {
+                    bool retained{};
+                    for (const auto &other : claims)
+                        retained |= other.instance.get() == group;
+                    if (retained)
+                        break;
+                }
+                vacated = retired_anchors_.contains_key(group->anchor);
+                for (const auto &entry : parked)
+                    vacated |= entry.get() == group;
+                if (vacated)
+                    break;
+            }
+            if (!vacated) {
+                auto error = ComposeError(ComposeStage::Key);
+                error.operation = String::make("movable content is emitted more than once"_str);
+                return Err(rstd::move(error));
+            }
+        }
         for (const auto &root : claim.after) {
             if (root.existing.is_none())
                 continue;
@@ -124,6 +276,7 @@ auto ComposeBuild::preserve_moves() -> ComposeResult<empty> {
             if (mount->mounted)
                 edit.preserve_mount(edit.existing(*root.existing));
         }
+    }
     return Ok(empty{});
 }
 
@@ -253,30 +406,36 @@ void ComposeBuild::apply_saved_items(ComposeDraft &draft) {
     activate(activate, draft);
 }
 
-auto ComposeBuild::dirty(const ComposeInstance &instance, const CompositionEnvironment &environment) -> bool {
-    if (instance.element.data().precompose)
+auto ComposeBuild::needs_visit(const ComposeInstance &instance, const CompositionEnvironment &environment) const -> bool {
+    return !instance.element.data().precompose &&
+           (instance.detached || routes_.contains_key(instance.anchor) || slots->stamp(instance.anchor) ||
+            environment.changed(instance.inherited_reads.as_slice()));
+}
+
+void ComposeBuild::append_roots(const ComposeDraft &draft, Vec<ComposeRoot> &roots) {
+    if (draft.roots_unchanged)
+        committed_roots(*draft.instance, roots);
+    else
+        for (auto root : draft.roots)
+            roots.push(rstd::move(root));
+}
+
+auto ComposeBuild::same_roots(const ComposeInstance &before, const ComposeDraft &after) -> bool {
+    if (after.roots_unchanged && &before == after.instance.get())
+        return true;
+    const auto count = [](const ComposeInstance &group) {
+        return group.element.data().precompose ? usize() : group.id ? usize(1) : group.roots.len();
+    };
+    const auto at = [](const ComposeInstance &group, usize index) -> UiId {
+        return group.id ? *group.id : group.roots[index];
+    };
+    auto len = count(before);
+    if (len != (after.roots_unchanged ? count(*after.instance) : after.roots.len()))
         return false;
-    if (instance.detached)
-        return true;
-    if (instance.scope && (instance.scope->dirty || environment.changed(instance.scope->local_reads.as_slice())))
-        return true;
-    for (const auto &mount : instance.mounts)
-        if (!mount->attempted)
-            return true;
-    for (const auto &behavior : instance.attached)
-        if (!behavior->attempted)
-            return true;
-    auto nested = environment;
-    if (!instance.element.data().locals.is_empty()) {
-        auto provided = environment.extended(instance.element.data().locals.as_slice());
-        if (provided.is_err())
-            return true;
-        nested = provided.unwrap();
-    }
-    for (const auto &child : instance.children)
-        if (dirty(*child.get(), nested))
-            return true;
-    return false;
+    for (usize i{}; i < len; ++i)
+        if (Some(at(before, i)) != (after.roots_unchanged ? Some(at(*after.instance, i)) : after.roots[i].existing))
+            return false;
+    return true;
 }
 
 auto ComposeBuild::same_roots(const Vec<ComposeRoot> &before, const Vec<ComposeRoot> &after) -> bool {
@@ -456,41 +615,45 @@ void CompositionRuntime::invalidate_links(const rstd::rc::Rc<ComposeInstance> &i
         invalidate_links(child, retained);
 }
 
-auto CompositionRuntime::retained_references(const ComposeInstance &instance, UiDocument &document,
-                                             Vec<NodeLink *> &references) -> ComposeResult<empty> {
-    if (instance.id.is_some() && !document.valid(*instance.id))
-        return Err(ComposeError(ComposeStage::External, Some(UiError::InvalidId)));
-    if (instance.element.data().reference.is_some()) {
-        auto link = instance.element.data().reference->link();
-        for (auto previous : references)
-            if (previous == link.get())
-                return Err(ComposeError(ComposeStage::Key));
-        references.push(link.get());
-    }
-    for (const auto &child : instance.children) {
-        auto result = retained_references(*child.get(), document, references);
-        if (result.is_err())
-            return result;
+auto CompositionRuntime::Resolution::validate(const ComposeBuild &build) const -> ComposeResult<empty> {
+    auto iter = references.iter();
+    while (auto entry = iter.next()) {
+        auto key = *entry->template get<0>();
+        auto anchor = *entry->template get<1>();
+        auto owner = build.slots->reference(key);
+        if (owner && owner->anchor != anchor && !released.contains_key(key) && !build.discards(*owner))
+            return Err(ComposeError(ComposeStage::Key));
     }
     return Ok(empty{});
 }
 
-auto CompositionRuntime::resolve(ComposeDraft &draft, UiDocument &document, const UiDocument::PreparedEdit &prepared,
-                                 Vec<Element> &old_elements, Vec<NodeLink *> &references, usize &scopes)
+void CompositionRuntime::Resolution::release(SlotTable &slots) const {
+    auto iter = released.values();
+    while (auto entry = iter.next())
+        slots.release_reference(***entry);
+}
+
+auto CompositionRuntime::resolve(ComposeDraft &draft, const UiDocument::PreparedEdit &prepared, Resolution &resolution)
     -> ComposeResult<empty> {
     if (draft.reused)
-        return retained_references(*draft.instance.get(), document, references);
-    old_elements.push(Element(draft.instance->element));
+        return Ok(empty{});
+    if (!draft.sparse)
+        resolution.old_elements.push(Element(draft.instance->element));
     if (draft.scope.is_some())
-        ++scopes;
+        ++resolution.scopes;
     if (draft.node.is_some())
         draft.resolved = Some(prepared.id(*draft.node));
-    if (draft.element.data().reference.is_some()) {
+    if (!draft.roots_unchanged && draft.resolved.is_none() && !draft.instance->id)
+        for (auto root : draft.roots)
+            draft.resolved_roots.push(root.prepared ? prepared.id(*root.prepared) : *root.existing);
+    const auto &old = draft.instance->element.data().reference;
+    const auto &next = draft.element.data().reference;
+    if (!draft.sparse && old && (!next || old->link().get() != next->link().get()))
+        resolution.released.insert(SlotTable::reference_key(old->link().get()), draft.instance.get());
+    if (!draft.sparse && next) {
         auto link = draft.element.data().reference->link();
-        for (auto previous : references)
-            if (previous == link.get())
-                return Err(ComposeError(ComposeStage::Key));
-        references.push(link.get());
+        if (resolution.references.insert(SlotTable::reference_key(link.get()), draft.instance->anchor).is_some())
+            return Err(ComposeError(ComposeStage::Key));
         bool relocating = false;
         if (link->active && draft.instance->id != Some(link->id))
             for (auto id : prepared.retired())
@@ -499,22 +662,81 @@ auto CompositionRuntime::resolve(ComposeDraft &draft, UiDocument &document, cons
             return Err(ComposeError(ComposeStage::Closed));
     }
     for (auto &child : draft.children) {
-        auto result = resolve(*child.get(), document, prepared, old_elements, references, scopes);
-        if (result.is_err())
-            return result;
-    }
-    for (const auto &child : draft.reused_children) {
-        auto result = retained_references(*child.get(), document, references);
+        auto result = resolve(*child.get(), prepared, resolution);
         if (result.is_err())
             return result;
     }
     return Ok(empty{});
 }
 
-void CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, bool speculative) {
-    if (draft.reused)
-        return;
+static auto refresh_subtree(ComposeInstance &group) -> bool {
+    const auto &data = group.element.data();
+    Vec<usize> movable_children;
+    Vec<LocalRead> reads;
+    const auto append = [&](const LocalRead &read) {
+        for (const auto &prior : reads)
+            if (prior.fallback.identity() == read.fallback.identity() && prior.value.same_value(read.value))
+                return;
+        reads.push(LocalRead(read));
+    };
+    if (!data.precompose && group.scope)
+        for (const auto &read : group.scope->local_reads)
+            append(read);
+    for (usize i{}; i < group.children.len(); ++i) {
+        const auto &child = group.children[i];
+        if (child->has_movable())
+            movable_children.push(usize(i));
+        if (!data.precompose)
+            for (const auto &read : child->inherited_reads) {
+                bool provided{};
+                for (const auto &binding : data.locals)
+                    provided |= binding.identity() == read.fallback.identity() && binding.same_value(read.value);
+                if (!provided)
+                    append(read);
+            }
+    }
+    bool changed = group.movable_children.is_empty() != movable_children.is_empty() ||
+                   group.inherited_reads.len() != reads.len();
+    if (!changed)
+        for (usize i{}; i < reads.len(); ++i)
+            if (!reads[i].value.same_value(group.inherited_reads[i].value)) {
+                changed = true;
+                break;
+            }
+    group.movable_children = rstd::move(movable_children);
+    group.inherited_reads = rstd::move(reads);
+    return changed;
+}
+
+void SlotTable::refresh_parents(Serial anchor) {
+    while (auto entry = groups_.get(anchor)) {
+        auto &group = ***entry;
+        if (!refresh_subtree(group))
+            break;
+        anchor = group.parent;
+    }
+}
+
+auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial parent, usize position,
+                                bool speculative) -> bool {
     auto &instance = *draft.instance.get();
+    auto &slots = *slots_.get();
+    if (draft.reused) {
+        slots.place(draft.instance, parent, position);
+        return false;
+    }
+    if (draft.sparse) {
+        bool changed{};
+        for (auto &child : draft.children) {
+            auto &next = *child.get();
+            changed |= commit(next, old, instance.anchor, next.position, speculative);
+            changed |= instance.children[next.position].get() != next.instance.get();
+            instance.children[next.position] = next.instance.clone();
+        }
+        if (!draft.roots_unchanged)
+            instance.roots = rstd::move(draft.resolved_roots);
+        return changed && refresh_subtree(instance);
+    }
     if (draft.scope.is_some()) {
         auto &scope = (**draft.scope).scope;
         old.push({scope.clone(), rstd::move(scope.get()->memories), rstd::move(scope.get()->effects),
@@ -523,7 +745,7 @@ void CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, bool sp
         scope.get()->saved_slots = rstd::move((**draft.scope).saved_slots);
         scope.get()->effects = rstd::move((**draft.scope).effects);
         scope.get()->reads = rstd::move((**draft.scope).reads);
-        scope.get()->dirty = false;
+        scope.get()->dirty = scope->invalidation != (**draft.scope).invalidation;
         scope.get()->local_reads = rstd::move((**draft.scope).local_reads);
         scope.get()->calls = rstd::move((**draft.scope).calls);
         scope.get()->instance = draft.instance.downgrade();
@@ -578,9 +800,22 @@ void CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, bool sp
         link.get()->active = true;
     }
     for (auto &child : draft.children) {
-        commit(*child.get(), old, speculative);
+        commit(*child.get(), old, instance.anchor, child->position, speculative);
     }
     instance.children = rstd::move(draft.committed_children);
+    for (usize i{}; i < instance.children.len(); ++i)
+        slots.place(instance.children[i], instance.anchor, i);
+    if (!draft.roots_unchanged)
+        instance.roots = rstd::move(draft.resolved_roots);
+    slots.place(draft.instance, parent, position);
+    // An inline call can be invalidated after deciding to skip, or before its draft is placed.
+    if (instance.scope && instance.scope->dirty && !instance.scope->precomposed) {
+        if (!slots.stamp(instance.anchor))
+            slots.invalidate(instance);
+    } else {
+        slots.settle(instance.anchor, draft.invalidation);
+    }
+    return refresh_subtree(instance);
 }
 
 void CompositionRuntime::park(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild &retained) {
@@ -594,7 +829,22 @@ void CompositionRuntime::park(const rstd::rc::Rc<ComposeInstance> &instance, con
         park(child, retained);
         return true;
     });
+    for (usize i{}; i < value.children.len(); ++i)
+        slots_.get()->place(value.children[i], value.anchor, i);
+    if (!value.id) {
+        value.roots.clear();
+        for (const auto &child : value.children) {
+            if (child->element.data().precompose)
+                continue;
+            if (child->id)
+                value.roots.push(UiId(*child->id));
+            else
+                for (auto id : child->roots)
+                    value.roots.push(rstd::move(id));
+        }
+    }
     value.detached = true;
+    slots_.get()->settle(value.anchor, slots_->stamp(value.anchor));
     value.saved_activation.reset();
     value.saved_preview.reset();
     for (usize i = value.attached.len(); i > usize(); --i)
@@ -620,6 +870,7 @@ void CompositionRuntime::park(const rstd::rc::Rc<ComposeInstance> &instance, con
         link.get()->active = false;
         link.get()->alive = false;
     }
+    refresh_subtree(value);
 }
 
 void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session, UiCommitReport &report,
@@ -637,7 +888,7 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
                     return;
                 --budget;
             }
-            ComposeBuild build(session, graph_.view(), signal, children_claim_, budget);
+            ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, budget);
             build.speculative = true;
             auto output = apply_modifiers(*instance.output, data.modifiers);
             if (output.is_err())
@@ -661,10 +912,8 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
                 if ((*prepare)(*prepared).is_err())
                     return;
             }
-            Vec<Element> old_elements;
-            Vec<NodeLink *> references;
-            usize scopes{};
-            if (resolve(*tree.get(), session.document(), *prepared, old_elements, references, scopes).is_err())
+            Resolution resolution;
+            if (resolve(*tree.get(), *prepared, resolution).is_err() || resolution.validate(build).is_err())
                 return;
             for (auto &observation : build.observations) {
                 if (observation.batch.ready().is_err())
@@ -675,10 +924,12 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
             if (published.is_err())
                 return;
             Vec<OldScope> old;
-            commit(*tree.get(), old, true);
+            resolution.release(*slots_.get());
+            commit(*tree.get(), old, instance.anchor, instance.children.len(), true);
             for (auto &observation : build.observations)
                 observation.batch.publish();
             instance.children.push(tree->instance.clone());
+            refresh_subtree(instance);
             report.created += published->created;
             report.revision = published->revision;
             signal.get()->committed_revision = report.revision;
@@ -701,6 +952,11 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
 void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context) {
     if (draft.reused || draft.element.data().precompose || signal->closed)
         return;
+    if (draft.sparse) {
+        for (auto &child : draft.children)
+            activate(*child.get(), context);
+        return;
+    }
     for (const auto &behavior : draft.attached) {
         if (signal->closed)
             return;
@@ -824,15 +1080,25 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     }
     if (!content_)
         return Ok(CommitReport{session.document().revision(), attempt_});
+    auto &slots = *slots_.get();
+    auto &root = slots.root;
+    if (slots.validated_revision != session.document().revision() && !slots.validate_detached(session.document()))
+        return Err(ComposeError(ComposeStage::External, Some(UiError::InvalidId)));
     auto precompose_budget = usize(16);
-    ComposeBuild build(session, graph_.view(), signal, children_claim_, precompose_budget);
-    build.index_movable(root_);
-    auto data = rstd::rc::make_rc<ElementData>();
-    data.get()->kind = ElementKind::Component;
-    data.get()->component_type = rstd::any::TypeId::of<RootTag>();
-    data.get()->view = content_;
-    data.get()->source = content_source_;
-    auto built = build.reconcile(Element(rstd::move(data)), root_, !root_ || root_->scope->dirty);
+    ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, precompose_budget);
+    build.index_invalidations();
+    const bool force = !root || root->scope->dirty;
+    auto content = [&]() -> Element {
+        if (!force)
+            return root->element;
+        auto data = rstd::rc::make_rc<ElementData>();
+        data.get()->kind = ElementKind::Component;
+        data.get()->component_type = rstd::any::TypeId::of<RootTag>();
+        data.get()->view = content_;
+        data.get()->source = content_source_;
+        return Element(rstd::move(data));
+    }();
+    auto built = build.reconcile(rstd::move(content), root.clone(), force);
     if (built.is_err()) {
         auto error = built.unwrap_err();
         if (!error.source.line())
@@ -846,10 +1112,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     if (moves.is_err())
         return Err(moves.unwrap_err());
     auto retired_roots = build.retired_roots();
-    Vec<ComposeRoot> before;
-    if (root_)
-        ComposeBuild::committed_roots(*root_.get(), before);
-    if (!ComposeBuild::same_roots(before, draft->roots))
+    if (root ? !ComposeBuild::same_roots(*root, *draft) : !draft->roots.is_empty())
         build.children(build.edit.existing(mount_), draft->roots);
     auto prepared_result = session.document().prepare(rstd::move(build.edit));
     if (prepared_result.is_err()) {
@@ -871,12 +1134,13 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         if (result.is_err())
             return Err(result.unwrap_err());
     }
-    Vec<Element> old_elements;
-    Vec<NodeLink *> references;
-    usize scopes{};
-    auto resolved = resolve(*draft.get(), session.document(), prepared, old_elements, references, scopes);
+    Resolution resolution;
+    auto resolved = resolve(*draft.get(), prepared, resolution);
     if (resolved.is_err())
         return Err(resolved.unwrap_err());
+    auto references = resolution.validate(build);
+    if (references.is_err())
+        return Err(references.unwrap_err());
     EventRouter::BehaviorEdit behaviors;
     for (auto &prepare : build.behaviors) {
         auto result = (*prepare)(session.input(), behaviors, prepared);
@@ -896,16 +1160,20 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         observation.batch.finish_reads();
     }
     Vec<OldScope> old;
-    old.reserve(scopes);
+    old.reserve(resolution.scopes);
     auto published = session.document().publish(rstd::move(prepared));
     if (published.is_err())
         return Err(ComposeError(ComposeStage::Publish, Some(published.unwrap_err())));
     auto report = published.unwrap();
     signal.get()->published = true;
     signal.get()->committed_revision = report.revision;
+    slots.validated_revision = report.revision;
     build.apply_saved_items(*draft.get());
-    commit(*draft.get(), old);
-    root_ = draft.get()->instance.clone();
+    resolution.release(slots);
+    for (const auto &instance : build.retired)
+        slots.remove(instance, build);
+    commit(*draft.get(), old, {}, {});
+    root = draft.get()->instance.clone();
     for (auto &claim : build.claims)
         claim.identity.get()->owner = signal.downgrade();
     for (auto &observation : build.observations)
@@ -929,8 +1197,10 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     for (auto &instance : build.retired)
         cleanup(instance, &build);
     for (auto &instance : build.parked)
-        if (!build.retains(instance))
+        if (!build.retains(instance)) {
             park(instance, build);
+            slots.refresh_parents(instance->parent);
+        }
     for (usize i = old.len(); i > usize(); --i) {
         auto &entry = old[i - usize(1)];
         for (usize i = entry.effects.len(); i > usize(); --i) {
@@ -973,7 +1243,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     for (auto id : removed)
         if (session.document().valid(id))
             session.document().destroy(id, children_claim_.access()).unwrap();
-    old_elements.clear();
+    resolution.old_elements.clear();
     report.retirement = None();
     prepare_native(*draft.get(), session, report, precompose_budget);
     session.document().notify_edit_targets();
@@ -987,7 +1257,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     }
     activate(*draft.get(), context);
     return Ok(CommitReport{report.revision, attempt_, build.evaluations, report.created, report.updated, removed.len(),
-                           build.comparisons, build.skipped});
+                           build.comparisons, build.skipped, build.nodes + build.skipped_groups});
 }
 
 auto CompositionRuntime::update(UiSession &session) -> Result<empty, UiError> {
@@ -1014,37 +1284,42 @@ void CompositionRuntime::retry_effects() {
             for (auto &slot : instance.scope.get()->effects)
                 if (slot->attempted && slot->lease.is_none()) {
                     slot.get()->attempted = false;
-                    instance.scope.get()->dirty = true;
+                    slots_.get()->invalidate(*instance.scope.get());
                 }
         for (auto &slot : instance.mounts)
-            if (slot->attempted && slot->lease.is_none())
+            if (slot->attempted && slot->lease.is_none()) {
                 slot.get()->attempted = false;
+                slots_.get()->invalidate(instance);
+            }
         for (auto &slot : instance.attached)
-            if (slot->attempted && slot->lease.is_none())
+            if (slot->attempted && slot->lease.is_none()) {
                 slot.get()->attempted = false;
+                slots_.get()->invalidate(instance);
+            }
         for (auto &child : instance.children)
             self(self, *child.get());
     };
-    if (root_)
-        retry(retry, *root_.get());
+    if (slots_->root)
+        retry(retry, *slots_.get()->root.get());
     signal.get()->invalidate();
 }
 
 void CompositionRuntime::close(UiSession &session) {
     signal.get()->closed = true;
     signal.get()->pending = false;
-    if (root_) {
+    auto root = rstd::exchange(slots_.get()->root, {});
+    slots_.get()->clear();
+    if (root) {
         Vec<UiId> nodes;
-        native_roots(*root_.get(), nodes);
+        native_roots(*root, nodes);
         for (auto id : nodes)
             if (session.document().valid(id))
                 session.input().cancel_subtree(id);
-        cleanup(root_);
-        invalidate_links(root_);
+        cleanup(root);
+        invalidate_links(root);
         for (auto id : nodes)
             if (session.document().valid(id))
                 session.document().destroy(id, children_claim_.access());
-        root_ = {};
     }
     graph_.close();
     content_ = {};
@@ -1108,6 +1383,52 @@ auto same_identity(const ElementData &a, const ElementData &b) -> bool {
     return a.identity.is_some() && a.identity->occurrence == b.identity->occurrence;
 }
 
+auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &positions, Index depth,
+                                      CompositionEnvironment environment, SavedScopeCursor saved)
+    -> ComposeResult<empty> {
+    const auto &instance = *draft.instance;
+    bool changed_roots{};
+    for (auto i : positions) {
+        const auto &previous = instance.children[i];
+        const auto &child = previous->element.data();
+        const SavedPathFrame child_path{saved.path, &child, i};
+        auto child_scope = saved;
+        if (child_scope.item)
+            child_scope.path = &child_path;
+        auto built = reconcile(previous->element, previous.clone(), false, depth + 1, environment, child_scope);
+        if (built.is_err()) {
+            auto error = built.unwrap_err();
+            if (!error.source.line())
+                error.source = child.source;
+            auto label = child.key ? child.key->label()
+                         : child.identity
+                             ? rstd::format("{}#{}", child.identity->site, child.identity->occurrence)
+                             : rstd::format("{}", i);
+            error.path = rstd::format("{}/{}", label.as_str(), error.path.as_str());
+            return Err(rstd::move(error));
+        }
+        auto next = built.unwrap();
+        next.get()->position = i;
+        changed_roots |= !same_roots(*previous, *next);
+        draft.children.push(rstd::move(next));
+    }
+    draft.roots_unchanged = instance.id.is_some() || !changed_roots;
+    if (changed_roots) {
+        Vec<ComposeRoot> roots;
+        usize next{};
+        for (usize i{}; i < instance.children.len(); ++i)
+            if (next < draft.children.len() && draft.children[next]->position == i)
+                append_roots(*draft.children[next++], roots);
+            else
+                committed_roots(*instance.children[i], roots);
+        if (instance.id)
+            children(edit.existing(*instance.id), roots);
+        else
+            draft.roots = rstd::move(roots);
+    }
+    return Ok(empty{});
+}
+
 auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previous, bool force, Index depth,
                              CompositionEnvironment environment, SavedScopeCursor saved)
     -> ComposeResult<rstd::rc::Rc<ComposeDraft>> {
@@ -1133,10 +1454,12 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             previous = {};
         }
     }
+    bool relocating_movable{};
     if (data.kind == ElementKind::Movable) {
         if (speculative)
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::Cancelled)));
-        auto indexed = previous_movable(data.movable);
+        auto indexed = slots->movable(data.movable->identity);
+        relocating_movable = indexed && indexed.get() != previous.get();
         if (previous && previous.get() != indexed.get())
             retire(previous);
         previous = rstd::move(indexed);
@@ -1146,13 +1469,14 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
     draft.element = value;
     draft.fresh = !previous;
     draft.instance = previous ? previous.clone() : rstd::rc::make_rc<ComposeInstance>();
+    draft.invalidation = slots->stamp(draft.instance->anchor);
     if (data.saved_item) {
         draft.saved_preview = rstd::move(saved_preview);
         saved = {&*data.saved_item, draft.saved_preview.get(), nullptr};
     }
     Option<usize> movable_claim;
     if (data.kind == ElementKind::Movable) {
-        auto claimed = claim_movable(data.movable.clone(), draft.instance.clone());
+        auto claimed = claim_movable(data.movable.clone(), draft.instance.clone(), relocating_movable);
         if (claimed.is_err())
             return Err(claimed.unwrap_err());
         movable_claim = Some(claimed.unwrap());
@@ -1166,16 +1490,31 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
     if (previous)
         force |= data.retain_native != previous->element.data().retain_native ||
                  data.premeasure != previous->element.data().premeasure;
-    if (previous && !force && !draft.promoted && !dirty(*previous.get(), environment)) {
+    if (previous && !force && !draft.promoted && !needs_visit(*previous, environment)) {
         auto claimed = claim_reused(previous, data.kind == ElementKind::Movable);
         if (claimed.is_err())
             return Err(claimed.unwrap_err());
         draft.reused = true;
-        committed_roots(*previous.get(), draft.roots);
+        draft.roots_unchanged = true;
         if (movable_claim.is_some())
-            for (auto root : draft.roots)
-                claims[*movable_claim].after.push(ComposeRoot(root));
+            committed_roots(*previous, claims[*movable_claim].after);
         return Ok(rstd::move(plan));
+    }
+    if (previous && !force && !draft.promoted && !previous->detached && !draft.invalidation &&
+        &data == &previous->element.data() &&
+        !environment.changed(previous->inherited_reads.as_slice())) {
+        if (auto route = routes_.get(previous->anchor); route && !(**route).is_empty()) {
+            auto provided = environment.extended(data.locals.as_slice());
+            if (provided.is_err())
+                return Err(provided.unwrap_err());
+            draft.sparse = true;
+            auto patched = reconcile_children(draft, **route, depth, provided.unwrap(), saved);
+            if (patched.is_err())
+                return Err(patched.unwrap_err());
+            if (movable_claim)
+                append_roots(draft, claims[*movable_claim].after);
+            return Ok(rstd::move(plan));
+        }
     }
     if (data.retain_native) {
         auto scope = draft.instance->scope ? draft.instance->scope.clone() : rstd::rc::make_rc<ScopeState>();
@@ -1184,7 +1523,6 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
         draft.output = Some(Element{});
         for (const auto &child : draft.instance->children) {
             parked.push(child.clone());
-            draft.reused_children.push(child.clone());
             draft.committed_children.push(child.clone());
         }
         return Ok(rstd::move(plan));
@@ -1279,7 +1617,6 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
         if (data.precompose) {
             for (const auto &child : draft.instance->children) {
                 if (draft.scope.is_none() && !draft.precompose_failed) {
-                    draft.reused_children.push(child.clone());
                     draft.committed_children.push(child.clone());
                 } else {
                     retire(child.clone());
@@ -1405,12 +1742,12 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
         if (old && !force && child.precompose == old->element.data().precompose &&
             child.retain_native == old->element.data().retain_native &&
             child.premeasure == old->element.data().premeasure && compatible(child, old->element.data()) &&
-            !dirty(*old.get(), environment)) {
+            !needs_visit(*old, environment)) {
             auto claimed = claim_reused(old);
             if (claimed.is_err())
                 return Err(claimed.unwrap_err());
+            ++skipped_groups;
             committed_roots(*old.get(), descendants);
-            draft.reused_children.push(old.clone());
             draft.committed_children.push(rstd::move(old));
             continue;
         }
@@ -1432,8 +1769,7 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
         }
         auto child_plan = built.unwrap();
         child_plan.get()->position = i;
-        for (auto root : child_plan->roots)
-            descendants.push(ComposeRoot(root));
+        append_roots(*child_plan, descendants);
         draft.committed_children.push(child_plan->instance.clone());
         draft.children.push(rstd::move(child_plan));
     }

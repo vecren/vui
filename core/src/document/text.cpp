@@ -288,7 +288,7 @@ auto UiDocument::set_text_effects(UiId id, TextEffects effects) -> Result<empty,
     if ((*node->text)->effects != effects) {
         (*node->text)->effects = effects;
         node->paint_dirty = true;
-        changed(false);
+        changed(false, Some(id));
     }
     return Ok(empty{});
 }
@@ -332,7 +332,7 @@ auto UiDocument::set_text_colors(UiId id, TextColors colors) -> Result<empty, Ui
     if ((*node->text)->colors != colors) {
         (*node->text)->colors = rstd::move(colors);
         node->paint_dirty = true;
-        changed(false);
+        changed(false, Some(id));
     }
     return Ok(empty{});
 }
@@ -362,7 +362,7 @@ auto UiDocument::set_text_decorations(UiId id, TextDecorations decorations) -> R
     if ((*node->text)->decorations != decorations) {
         (*node->text)->decorations = rstd::move(decorations);
         node->paint_dirty = true;
-        changed(false);
+        changed(false, Some(id));
     }
     return Ok(empty{});
 }
@@ -398,7 +398,7 @@ auto UiDocument::set_text_inline_images(UiId id, TextInlineImages images) -> Res
             text.dirty = true;
             changed(true, Some(id));
         } else
-            changed(false);
+            changed(false, Some(id));
     }
     return Ok(empty{});
 }

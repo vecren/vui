@@ -55,6 +55,8 @@ class UiDocument {
     Vec<Slot> slots_;
     Option<UiUpdate> input_base_;
     Vec<UiId> input_changes_;
+    Vec<UiId> stacking_changes_;
+    bool visual_full_dirty_{true};
     Vec<UiId> bound_nodes_;
     Vec<UiId> subcomposition_nodes_;
     bool subcomposition_dispatching_{};
@@ -253,8 +255,12 @@ class UiDocument {
     }
     static auto place_image_content(const Node &node) -> Option<ImagePlacement>;
     auto paint(UiId id, Node &node) -> Option<UiError>;
-    auto make_visual(UiId id, bool content_geometry = true) -> Result<UiVisual, UiError>;
-    auto collect(UiId id, UiUpdate::Data &output, Index depth, bool recording = true) -> Option<UiError>;
+    static auto resolved_content_geometry(const Node &) -> ModifierGeometry;
+    auto make_visual(UiId id, const Node &node, const Node *parent, bool include_geometry = true,
+                     const UiVisual *previous = nullptr)
+        -> Result<UiVisual, UiError>;
+    auto collect(UiId id, const Node *parent, UiUpdate::Tree &output, Index depth, bool recording)
+        -> Option<UiError>;
     void erase(UiId id);
 
   public:
@@ -1045,7 +1051,7 @@ class UiDocument {
             const auto &node = *update.get(id);
             if (!node.properties.visible)
                 return Ok(BringIntoViewResult{RevealStatus::Hidden});
-            if (node.properties.transform.inverse().is_none())
+            if (visual_to_parent(update, node).inverse().is_none())
                 return Ok(BringIntoViewResult{RevealStatus::NonInvertible});
             if (node.viewport.is_some() && (node.viewport->viewport.width == 0 || node.viewport->viewport.height == 0))
                 return Ok(BringIntoViewResult{RevealStatus::Partial});
@@ -1122,7 +1128,7 @@ class UiDocument {
                 break;
             }
             if (node.parent.is_some()) {
-                auto mapped = visible.map(node.properties.transform);
+                auto mapped = visible.map(visual_to_parent(update, node));
                 if (mapped.is_err())
                     return Err(mapped.unwrap_err());
             }

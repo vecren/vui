@@ -112,6 +112,7 @@ struct CommitReport {
     Serial revision{}, attempt{}, evaluations{};
     usize created{}, updated{}, destroyed{};
     Serial comparisons{}, skipped{};
+    usize visited_groups{};
 };
 struct ComposeDiagnostics {
     Vec<ComposeError> entries;

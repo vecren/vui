@@ -30,10 +30,11 @@ struct RenderProperties {
     Color paint_color{1, 1, 1, 1};
     Transform layout_clip_transform;
     Transform clip_transform;
+    Transform child_transform;
     auto valid() const -> bool {
         return transform.valid() && bounds.valid() && clip.valid() && clip_transform.valid() && layout_clip.valid() &&
                layout_clip_transform.valid() && content_tint.valid() && paint_color.valid() && finite(opacity) &&
-               opacity >= 0 && opacity <= 1;
+               opacity >= 0 && opacity <= 1 && child_transform.valid();
     }
     friend auto operator==(const RenderProperties &, const RenderProperties &) -> bool = default;
 };
@@ -124,12 +125,22 @@ class TransactionBuilder {
 };
 
 class RenderScene {
+    static constexpr Index no_parent = ~Index{};
     struct Slot {
         Serial generation{};
         Option<RenderNode> node;
-        bool has_frame_queries{};
+        Index parent{no_parent};
+        // One for the node's display list and each child subtree that has queries.
+        Index query_sources{};
+        bool marked{};
+
+        auto matches(Serial value) const -> bool { return generation == value && node.is_some(); }
+        auto has_frame_queries() const -> bool { return query_sources != 0; }
     };
-    static constexpr Index no_parent = ~Index{};
+    struct InvalidPatch {
+        Index slot;
+        ApplyError error;
+    };
     Serial session_, revision_{}, ui_revision_{};
     Index limit_;
     Vec<Slot> slots_;
@@ -140,9 +151,110 @@ class RenderScene {
         if (!id.valid() || id.session != session || index >= slots.len())
             return nullptr;
         auto &slot = slots[index];
-        if (slot.generation != id.generation || slot.node.is_none())
+        if (!slot.matches(id.generation))
             return nullptr;
         return &*slot.node;
+    }
+
+    static auto missing_children_op(const RenderNode &node, const DisplayList &content) -> bool {
+        return !node.children.values().is_empty() && !content.has_children();
+    }
+
+    auto publish(TransactionHeader header) -> Result<Applied, ApplyError> {
+        session_ = header.session;
+        revision_ = header.revision;
+        ui_revision_ = header.ui_revision;
+        return Ok(Applied{session_, revision_, ui_revision_});
+    }
+
+    auto validate_patches(const auto &patches, auto invalid_value, Option<InvalidPatch> &invalid) -> Option<ApplyError> {
+        usize marked{};
+        Option<ApplyError> error;
+        for (const auto &patch : patches) {
+            auto id = patch.id;
+            if (!id.valid() || id.session != session_) {
+                error = Some(ApplyError::InvalidId);
+                break;
+            }
+            if (usize(id.slot) >= slots_.len()) {
+                error = Some(ApplyError::Missing);
+                break;
+            }
+            auto &slot = slots_[usize(id.slot)];
+            if (slot.marked) {
+                error = Some(ApplyError::Duplicate);
+                break;
+            }
+            if (!slot.matches(id.generation)) {
+                error = Some(ApplyError::StaleId);
+                break;
+            }
+            slot.marked = true;
+            ++marked;
+            // The structural validator reports value errors in slot order.
+            if (auto value_error = invalid_value(*slot.node, patch.value);
+                value_error && (!invalid || id.slot < invalid->slot))
+                invalid = Some(InvalidPatch{id.slot, *value_error});
+        }
+        for (usize i{}; i < marked; ++i)
+            slots_[usize(patches[i].id.slot)].marked = false;
+        return error;
+    }
+
+    void propagate_frame_queries(Index index, bool added) {
+        while (index != no_parent) {
+            auto &slot = slots_[usize(index)];
+            const auto before = slot.has_frame_queries();
+            if (added)
+                ++slot.query_sources;
+            else
+                --slot.query_sources;
+            if (before == slot.has_frame_queries())
+                break;
+            index = slot.parent;
+        }
+    }
+
+    auto apply_incremental(const RenderTransaction::Data &data) -> Result<Applied, ApplyError> {
+        Option<InvalidPatch> invalid;
+        auto error = validate_patches(
+            data.properties,
+            [](const RenderNode &, const RenderProperties &value) -> Option<ApplyError> {
+                return value.valid() ? None<ApplyError>() : Some(ApplyError::InvalidProperties);
+            },
+            invalid);
+        if (error)
+            return Err(*error);
+        error = validate_patches(
+            data.contents,
+            [](const RenderNode &node, const DisplayList &value) -> Option<ApplyError> {
+                return missing_children_op(node, value) ? Some(ApplyError::MissingChildrenOp) : None<ApplyError>();
+            },
+            invalid);
+        if (error)
+            return Err(*error);
+        if (invalid)
+            return Err(invalid->error);
+
+        // Keep replaced resources alive until the scene and its revision are committed.
+        Vec<DisplayList> retired;
+        if (!data.contents.is_empty() && retired.try_reserve_exact(data.contents.len()).is_err())
+            return Err(ApplyError::Allocation);
+        for (const auto &patch : data.properties) {
+            auto &node = *slots_[usize(patch.id.slot)].node;
+            node.properties = patch.value;
+            node.properties_version = data.header.revision;
+        }
+        for (const auto &patch : data.contents) {
+            auto &node = *slots_[usize(patch.id.slot)].node;
+            const auto before = node.content.has_frame_queries();
+            retired.push(rstd::exchange(node.content, DisplayList(patch.value)));
+            node.content_version = data.header.revision;
+            const auto after = node.content.has_frame_queries();
+            if (before != after)
+                propagate_frame_queries(patch.id.slot, after);
+        }
+        return publish(data.header);
     }
 
     auto apply_to(const RenderTransaction &transaction, bool reset) -> Result<Applied, ApplyError> {
@@ -154,6 +266,9 @@ class RenderScene {
         if (header.base_revision != base || base == ~Serial{} || header.revision != base + 1 ||
             (!reset && header.ui_revision < ui_revision_))
             return Err(ApplyError::Revision);
+        if (!reset && data.creates.is_empty() && data.deletes.is_empty() && data.children.is_empty() &&
+            (!data.root_changed || data.root == root_))
+            return apply_incremental(data);
         usize size = reset ? usize{} : slots_.len();
         for (const auto &node : data.creates) {
             if (!node.id.valid() || node.id.session != header.session)
@@ -166,9 +281,9 @@ class RenderScene {
         }
         Vec<Slot> candidate;
         Vec<unsigned char> touched;
-        Vec<Index> parents, queue;
+        Vec<Index> queue;
         if (candidate.try_reserve_exact(size).is_err() || touched.try_reserve_exact(size).is_err() ||
-            parents.try_reserve_exact(size).is_err() || queue.try_reserve_exact(size).is_err())
+            queue.try_reserve_exact(size).is_err())
             return Err(ApplyError::Allocation);
         for (usize i{}; i < size; ++i) {
             Slot slot;
@@ -179,7 +294,6 @@ class RenderScene {
             }
             candidate.push(rstd::move(slot));
             touched.push(0);
-            parents.push(Index(no_parent));
         }
         auto mark = [&](RenderId id, unsigned mask) -> Option<ApplyError> {
             if (!id.valid() || id.session != header.session)
@@ -254,28 +368,30 @@ class RenderScene {
                 continue;
             ++count;
             const auto &node = *slot.node;
-            slot.has_frame_queries = node.content.has_frame_queries();
-            has_frame_queries |= slot.has_frame_queries;
+            if (node.content.has_frame_queries()) {
+                slot.query_sources = 1;
+                has_frame_queries = true;
+            }
             if (!node.properties.valid())
                 return Err(ApplyError::InvalidProperties);
-            if (!node.children.values().is_empty() && !node.content.has_children())
+            if (missing_children_op(node, node.content))
                 return Err(ApplyError::MissingChildrenOp);
             for (auto child : node.children.values()) {
                 if (!resolve(candidate, child, header.session))
                     return Err(ApplyError::Missing);
-                auto &incoming = parents[usize(child.slot)];
+                auto &incoming = candidate[usize(child.slot)].parent;
                 if (incoming != no_parent)
                     return Err(ApplyError::MultipleParents);
                 incoming = node.id.slot;
             }
         }
         if (root.is_some()) {
-            if (!resolve(candidate, *root, header.session) || parents[usize(root->slot)] != no_parent)
+            if (!resolve(candidate, *root, header.session) || candidate[usize(root->slot)].parent != no_parent)
                 return Err(ApplyError::Root);
         } else if (count != usize())
             return Err(ApplyError::Root);
         for (usize i{}; i < size; ++i)
-            if (candidate[i].node.is_some() && parents[i] == no_parent)
+            if (candidate[i].node.is_some() && candidate[i].parent == no_parent)
                 queue.push(static_cast<Index>(i.to_primitive()));
         for (usize head{}; head < queue.len(); ++head) {
             auto index = usize(queue[head]);
@@ -285,23 +401,20 @@ class RenderScene {
         if (queue.len() != count)
             return Err(ApplyError::Cycle);
         for (usize i{}; i < size; ++i)
-            if (candidate[i].node.is_some() && parents[i] == no_parent && (root.is_none() || i != usize(root->slot)))
+            if (candidate[i].node.is_some() && candidate[i].parent == no_parent &&
+                (root.is_none() || i != usize(root->slot)))
                 return Err(ApplyError::Unreachable);
         if (has_frame_queries) {
             for (auto i = queue.len(); i != usize();) {
                 i -= usize(1);
-                const auto child = usize(queue[i]);
-                const auto parent = parents[child];
-                if (parent != no_parent && candidate[child].has_frame_queries)
-                    candidate[usize(parent)].has_frame_queries = true;
+                const auto &child = candidate[usize(queue[i])];
+                if (child.parent != no_parent && child.has_frame_queries())
+                    ++candidate[usize(child.parent)].query_sources;
             }
         }
-        slots_ = rstd::move(candidate);
+        auto retired = rstd::exchange(slots_, rstd::move(candidate));
         root_ = root;
-        session_ = header.session;
-        revision_ = header.revision;
-        ui_revision_ = header.ui_revision;
-        return Ok(Applied{session_, revision_, ui_revision_});
+        return publish(header);
     }
 
   public:
@@ -312,16 +425,17 @@ class RenderScene {
     auto revision() const -> Serial { return revision_; }
     auto ui_revision() const -> Serial { return ui_revision_; }
     auto root() const -> Option<RenderId> { return root_; }
+    // Borrowed until the next successful apply or reset; frame plans retain their own data.
     auto get(RenderId id) const -> const RenderNode * {
         if (!id.valid() || id.session != session_ || usize(id.slot) >= slots_.len())
             return nullptr;
         const auto &slot = slots_[usize(id.slot)];
-        if (slot.generation != id.generation || slot.node.is_none())
+        if (!slot.matches(id.generation))
             return nullptr;
         return &*slot.node;
     }
     auto subtree_has_frame_queries(RenderId id) const -> bool {
-        return get(id) && slots_[usize(id.slot)].has_frame_queries;
+        return get(id) && slots_[usize(id.slot)].has_frame_queries();
     }
     auto apply(const RenderTransaction &transaction) -> Result<Applied, ApplyError> {
         return apply_to(transaction, false);

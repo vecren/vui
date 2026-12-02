@@ -123,6 +123,7 @@ struct ScopeCall {
     rstd::rc::Weak<ScopeState> scope;
 };
 struct ScopeState {
+    Serial invalidation{};
     bool dirty{true}, alive{true}, precomposed{};
     Vec<rstd::rc::Rc<MemorySlot>> memories;
     Vec<SavedStateSlot> saved_slots;
@@ -145,8 +146,9 @@ struct ScopeDraft {
     rstd::rc::Rc<ViewFunction> restart;
     Vec<CommitAction> actions;
     Vec<rstd::rc::Rc<CommitAction>> deferred_actions;
+    Serial invalidation;
     bool precompose{};
-    explicit ScopeDraft(rstd::rc::Rc<ScopeState> value) : scope(rstd::move(value)) {}
+    explicit ScopeDraft(rstd::rc::Rc<ScopeState> value) : scope(rstd::move(value)), invalidation(scope->invalidation) {}
     template <class T, class F>
     auto memory(MemoryKind kind, Key key, F make, EffectKeys dependencies = {})
         -> ComposeResult<rstd::rc::Rc<MemorySlot>> {
@@ -214,6 +216,8 @@ struct AttachedBehaviorDraft {
     rstd::rc::Rc<AttachedBehaviorConfig> config;
 };
 struct ComposeInstance {
+    Serial anchor{new_session()}, parent{};
+    usize position{};
     Element element;
     Option<Element> output;
     Option<UiId> id;
@@ -224,22 +228,54 @@ struct ComposeInstance {
     Vec<rstd::rc::Rc<ComposeInstance>> children;
     Vec<rstd::rc::Rc<EffectSlot>> mounts;
     Vec<rstd::rc::Rc<AttachedBehaviorSlot>> attached;
+    Vec<UiId> roots;
+    Vec<LocalRead> inherited_reads;
+    Vec<usize> movable_children;
     bool owns_children{};
     bool detached{}, native_active{};
     rstd::rc::Rc<NodeLink> link{rstd::rc::make_rc<NodeLink>()};
+    auto has_movable() const -> bool {
+        return element.data().kind == ElementKind::Movable || !movable_children.is_empty();
+    }
 };
 struct ComposeRoot {
     Option<UiNodeRef> prepared;
     Option<UiId> existing;
 };
-struct MovableEntry {
-    rstd::rc::Rc<MovableIdentity> identity;
-    rstd::rc::Rc<ComposeInstance> instance;
+class SlotTable {
+    rstd::collections::HashMap<Serial, ComposeInstance *> groups_;
+    rstd::collections::HashMap<Serial, Serial> invalidations_;
+    rstd::collections::HashMap<Serial, rstd::rc::Weak<ComposeInstance>> movable_;
+    rstd::collections::HashMap<Serial, const ComposeInstance *> references_;
+    rstd::collections::HashMap<Serial, const ComposeInstance *> detached_;
+    Serial sequence_{};
+
+  public:
+    rstd::rc::Rc<ComposeInstance> root;
+    Serial validated_revision{};
+    static auto reference_key(const NodeLink *link) -> Serial {
+        return Serial(reinterpret_cast<rstd::uintptr_t>(link));
+    }
+    auto group(Serial anchor) const -> const ComposeInstance *;
+    auto invalidations() const { return invalidations_.iter(); }
+    auto stamp(Serial anchor) const -> Serial;
+    void invalidate(ScopeState &scope);
+    void invalidate(const ComposeInstance &group);
+    void settle(Serial anchor, Serial stamp);
+    void place(rstd::rc::Rc<ComposeInstance> &group, Serial parent, usize position);
+    void release_reference(const ComposeInstance &group);
+    void remove(const rstd::rc::Rc<ComposeInstance> &group, const ComposeBuild &build);
+    auto movable(Serial identity) const -> rstd::rc::Rc<ComposeInstance>;
+    auto reference(Serial key) const -> const ComposeInstance *;
+    auto validate_detached(UiDocument &document) const -> bool;
+    void refresh_parents(Serial anchor);
+    void clear();
 };
 struct MovableClaim {
     rstd::rc::Rc<MovableIdentity> identity;
     rstd::rc::Rc<ComposeInstance> instance;
     Vec<ComposeRoot> before, after;
+    bool relocating{};
 };
 struct ComposeDraft {
     Element element;
@@ -250,16 +286,18 @@ struct ComposeDraft {
     rstd::rc::Rc<SavedItemValues> saved_preview;
     Vec<rstd::rc::Rc<NativePayload>> native;
     Vec<rstd::rc::Rc<ComposeDraft>> children;
-    Vec<rstd::rc::Rc<ComposeInstance>> reused_children;
     Vec<rstd::rc::Rc<ComposeInstance>> committed_children;
     Vec<ComposeRoot> roots;
+    Vec<UiId> resolved_roots;
     Option<UiNodeRef> node;
     Option<UiId> resolved;
     Vec<rstd::rc::Rc<EffectSlot>> mounts;
     Vec<AttachedBehaviorDraft> attached;
     usize position{};
+    Serial invalidation{};
     CompositionEnvironment precompose_environment;
-    bool fresh{}, reused{}, owns_children{}, promoted{}, precompose_failed{}, precompose_reserved{};
+    bool fresh{}, reused{}, sparse{}, roots_unchanged{}, owns_children{}, promoted{}, precompose_failed{},
+        precompose_reserved{};
 };
 class ComposeBuild {
     struct Observation {
@@ -272,18 +310,22 @@ class ComposeBuild {
         rstd::rc::Rc<SavedItemValues> values;
     };
     Vec<ItemSave> saved_items_;
+    rstd::collections::HashMap<Serial, Vec<usize>> routes_;
+    rstd::collections::HashMap<Serial, empty> retired_anchors_;
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
+    auto reconcile_children(ComposeDraft &, const Vec<usize> &, Index, CompositionEnvironment, SavedScopeCursor)
+        -> ComposeResult<empty>;
 
   public:
     UiSession &session;
     const UiTreeOwner &tree_owner;
     vui::state::GraphView local;
     rstd::rc::Rc<ComposeSignal> signal;
+    rstd::rc::Rc<SlotTable> slots;
     UiEditBatch edit;
     Vec<Observation> observations;
     Vec<rstd::rc::Rc<ComposeInstance>> retired;
     Vec<rstd::rc::Rc<ComposeInstance>> parked;
-    Vec<MovableEntry> movable;
     Vec<MovableClaim> claims;
     Vec<rstd::rc::Rc<AttachedBehaviorSlot>> retired_behaviors;
     Vec<Box<rstd::dyn<rstd::FnMut<ComposeResult<empty>(CommittedContext &)>>>> actions;
@@ -295,17 +337,22 @@ class ComposeBuild {
     Serial evaluation{new_session()};
     Vec<EvaluatedCall> evaluated_calls;
     usize nodes{};
+    usize skipped_groups{};
     usize &precompose_budget;
     bool speculative{};
     ComposeBuild(UiSession &ui, vui::state::GraphView graph, rstd::rc::Rc<ComposeSignal> source,
-                 const UiTreeOwner &owner, usize &budget)
-        : session(ui), tree_owner(owner), local(graph), signal(rstd::move(source)), edit(owner.access()),
+                 const rstd::rc::Rc<SlotTable> &table, const UiTreeOwner &owner, usize &budget)
+        : session(ui), tree_owner(owner), local(graph), signal(rstd::move(source)), slots(table.clone()), edit(owner.access()),
           precompose_budget(budget) {}
     auto observe(vui::state::GraphView graph) -> ComposeResult<vui::state::ObservationBatch *>;
-    void retire(rstd::rc::Rc<ComposeInstance> instance) { retired.push(instance.clone()); }
-    void index_movable(const rstd::rc::Rc<ComposeInstance> &);
-    auto previous_movable(const rstd::rc::Rc<MovableIdentity> &) const -> rstd::rc::Rc<ComposeInstance>;
-    auto claim_movable(rstd::rc::Rc<MovableIdentity>, rstd::rc::Rc<ComposeInstance>) -> ComposeResult<usize>;
+    void retire(rstd::rc::Rc<ComposeInstance> instance) {
+        retired_anchors_.insert(instance->anchor, empty{});
+        retired.push(rstd::move(instance));
+    }
+    void index_invalidations();
+    auto discards(const ComposeInstance &instance) const -> bool;
+    auto claim_movable(rstd::rc::Rc<MovableIdentity>, rstd::rc::Rc<ComposeInstance>, bool relocating = false)
+        -> ComposeResult<usize>;
     auto claim_reused(const rstd::rc::Rc<ComposeInstance> &, bool root_claimed = false) -> ComposeResult<empty>;
     auto retains(const rstd::rc::Rc<ComposeInstance> &) const -> bool;
     auto retains_call_scope(const ScopeState *) const -> bool;
@@ -313,16 +360,18 @@ class ComposeBuild {
     auto retired_roots() const -> Vec<UiId>;
     auto stage_saved_items(const ComposeDraft &draft) -> ComposeResult<empty>;
     void apply_saved_items(ComposeDraft &draft);
-    static auto dirty(const ComposeInstance &instance, const CompositionEnvironment &environment) -> bool;
+    auto needs_visit(const ComposeInstance &instance, const CompositionEnvironment &environment) const -> bool;
     static void committed_roots(const ComposeInstance &instance, Vec<ComposeRoot> &roots) {
         if (instance.element.data().precompose)
             return;
         if (instance.id.is_some())
             roots.push({{}, instance.id});
         else
-            for (const auto &child : instance.children)
-                committed_roots(*child.get(), roots);
+            for (auto id : instance.roots)
+                roots.push({{}, Some(id)});
     }
+    static void append_roots(const ComposeDraft &draft, Vec<ComposeRoot> &roots);
+    static auto same_roots(const ComposeInstance &before, const ComposeDraft &after) -> bool;
     static auto same_roots(const Vec<ComposeRoot> &before, const Vec<ComposeRoot> &after) -> bool;
     void children(UiNodeRef node, const Vec<ComposeRoot> &roots);
     auto reconcile(Element value, rstd::rc::Rc<ComposeInstance> previous, bool force, Index depth = 0,
@@ -491,11 +540,13 @@ class CompositionContext {
             else {
                 auto scope = draft_.scope.downgrade();
                 auto signal = build_.signal.downgrade();
-                auto watched = observation.unwrap()->watch(value, [scope, signal](vui::state::Invalidation) {
+                auto table = build_.slots.downgrade();
+                auto watched = observation.unwrap()->watch(value, [scope, signal, table](vui::state::Invalidation) {
                     auto receiver = scope.upgrade();
                     auto owner = signal.upgrade();
-                    if (receiver.is_some() && receiver->get()->alive && owner.is_some()) {
-                        receiver->get()->dirty = true;
+                    if (receiver.is_some() && receiver->get()->alive && owner.is_some() && !owner->get()->closed) {
+                        if (auto slots = table.upgrade())
+                            slots->get()->invalidate(*receiver->get());
                         if (!receiver->get()->precomposed)
                             owner->get()->invalidate();
                     }
@@ -613,7 +664,7 @@ class CompositionRuntime {
     UiId mount_;
     UiTreeOwner children_claim_;
     vui::state::Graph graph_;
-    rstd::rc::Rc<ComposeInstance> root_;
+    rstd::rc::Rc<SlotTable> slots_{rstd::rc::make_rc<SlotTable>()};
     rstd::rc::Rc<ViewFunction> content_;
     rstd::source_location content_source_;
     Serial attempt_{};
@@ -636,12 +687,19 @@ class CompositionRuntime {
         Vec<rstd::rc::Rc<EffectSlot>> effects;
         Vec<rstd::rc::Rc<DependencyWatch>> reads;
     };
-    static auto retained_references(const ComposeInstance &instance, UiDocument &document, Vec<NodeLink *> &references)
+    struct Resolution {
+        Vec<Element> old_elements;
+        rstd::collections::HashMap<Serial, Serial> references;
+        rstd::collections::HashMap<Serial, const ComposeInstance *> released;
+        usize scopes{};
+        auto validate(const ComposeBuild &build) const -> ComposeResult<empty>;
+        void release(SlotTable &slots) const;
+    };
+    static auto resolve(ComposeDraft &draft, const UiDocument::PreparedEdit &prepared, Resolution &resolution)
         -> ComposeResult<empty>;
-    static auto resolve(ComposeDraft &draft, UiDocument &document, const UiDocument::PreparedEdit &prepared,
-                        Vec<Element> &old_elements, Vec<NodeLink *> &references, usize &scopes) -> ComposeResult<empty>;
-    static void commit(ComposeDraft &draft, Vec<OldScope> &old, bool speculative = false);
-    static void park(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild &retained);
+    auto commit(ComposeDraft &draft, Vec<OldScope> &old, Serial parent, usize position, bool speculative = false)
+        -> bool;
+    void park(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild &retained);
     void prepare_native(ComposeDraft &draft, UiSession &session, UiCommitReport &report, usize &budget);
     void activate(ComposeDraft &draft, CommittedContext &context);
     static auto locate(ComposeDraft &draft, UiNodeRef ref, ComposeError &error) -> bool;
@@ -662,13 +720,11 @@ class CompositionRuntime {
         content_ = rstd::rc::make_rc<ViewFunction>(rstd::move(evaluate));
         content_source_ = source;
         signal.get()->source = source;
-        if (root_ && root_->scope)
-            root_.get()->scope.get()->dirty = true;
-        signal.get()->invalidate();
+        invalidate();
     }
     void invalidate() {
-        if (root_ && root_->scope)
-            root_.get()->scope.get()->dirty = true;
+        if (slots_->root && slots_->root->scope)
+            slots_.get()->invalidate(*slots_.get()->root.get()->scope.get());
         signal.get()->invalidate();
     }
     void retry_effects();

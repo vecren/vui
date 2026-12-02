@@ -4,30 +4,31 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
-auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual, UiError> {
-    auto &node = *resolve(id);
+auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool include_geometry,
+                             const UiVisual *previous)
+    -> Result<UiVisual, UiError> {
     Transform placement;
     placement.tx = node.position.x;
     placement.ty = node.position.y;
-    if (node.parent.is_some()) {
-        auto parent = resolve(*node.parent);
-        if (parent->viewport.is_some()) {
-            placement.tx -= (*parent->viewport)->metrics.offset.x;
-            placement.ty -= (*parent->viewport)->metrics.offset.y;
-        }
-        if (!parent->modifiers.is_empty())
-            placement = parent->modifier_content_transform * placement;
-    }
+    if (parent && !parent->modifiers.is_empty())
+        placement = parent->modifier_content_transform * placement;
     auto clip = node.style.clip;
     Transform clip_transform;
+    Transform child_transform;
     if (node.viewport.is_some()) {
         const auto &viewport = **node.viewport;
+        const auto offset = viewport.metrics.offset;
+        child_transform.tx = -offset.x;
+        child_transform.ty = -offset.y;
         if (viewport.options.clip_when_fits || viewport.metrics.maximum != Point{} || viewport.metrics.offset != Point{}) {
             const auto size = viewport.metrics.viewport;
             const auto padding = node.modifiers.is_empty() ? node.style.layout.padding : Scalar(0);
             clip = {true, {padding, padding, size.width, size.height}, 0};
-            if (!node.modifiers.is_empty())
+            if (!node.modifiers.is_empty()) {
                 clip_transform = node.modifier_content_transform;
+                child_transform.tx = -clip_transform.a * offset.x - clip_transform.c * offset.y;
+                child_transform.ty = -clip_transform.b * offset.x - clip_transform.d * offset.y;
+            }
         }
     }
     Rect layout_bounds{0, 0, node.measured.width, node.measured.height};
@@ -43,7 +44,7 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
     RenderProperties properties{transform,          content_bounds,    clip,
                                 style.opacity,      style.visible,     node.layout_clip,
                                 style.content_tint, style.paint_color, node.layout_clip_transform,
-                                clip_transform};
+                                clip_transform,      child_transform};
     if (node.frozen_paint) {
         properties = **node.frozen_paint;
         properties.transform = transform * properties.transform;
@@ -69,13 +70,18 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
                     node.style.hit_self,
                     node.layout_has_text_input_area ? node.layout_text_input_area : node.style.text_input_area};
     visual.text_input_action = node.style.text_input_action;
-    if (include_geometry) {
-        auto geometry = content_geometry(id);
-        if (geometry.is_err())
-            return Err(geometry.unwrap_err());
-        visual.content_geometry = geometry.unwrap();
+    if (include_geometry)
+        visual.content_geometry = resolved_content_geometry(node);
+    visual.children = previous ? previous->children : UiChildren(Vec<UiId>::from(node.children.as_slice()));
+    if (previous) {
+        bool stacking_changed{};
+        for (auto changed : stacking_changes_)
+            stacking_changed |= changed == id;
+        if (!stacking_changed) {
+            visual.stacked_children = previous->stacked_children;
+            return Ok(rstd::move(visual));
+        }
     }
-    visual.children = Vec<UiId>::from(node.children.as_slice());
     if (node.children.len() > usize(1)) {
         auto z_at = [&](usize index) { return resolve(node.children[index])->style.z_index; };
         auto previous = z_at(usize());
@@ -89,9 +95,11 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
                     const auto left = z_at(a), right = z_at(b);
                     return left < right || (left == right && a < b);
                 });
-                visual.stacked_children.reserve(node.children.len());
+                Vec<UiId> stacked;
+                stacked.reserve(node.children.len());
                 for (auto logical : order)
-                    visual.stacked_children.push(UiId(node.children[logical]));
+                    stacked.push(UiId(node.children[logical]));
+                visual.stacked_children = UiChildren(rstd::move(stacked));
                 break;
             }
             previous = z;
@@ -100,7 +108,8 @@ auto UiDocument::make_visual(UiId id, bool include_geometry) -> Result<UiVisual,
     return Ok(rstd::move(visual));
 }
 
-auto UiDocument::collect(UiId id, UiUpdate::Data &output, Index depth, bool recording) -> Option<UiError> {
+auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Tree &output, Index depth, bool recording)
+    -> Option<UiError> {
     ++stats_.collected_nodes;
     if (depth >= depth_limit_)
         return Some(UiError::Limit);
@@ -112,14 +121,14 @@ auto UiDocument::collect(UiId id, UiUpdate::Data &output, Index depth, bool reco
         if (error.is_some())
             return error;
     }
-    auto built = make_visual(id);
+    auto built = make_visual(id, node, parent);
     if (built.is_err())
         return Some(built.unwrap_err());
     auto visual = rstd::move(built).unwrap();
     output.indices[usize(id.slot)] = static_cast<Index>(output.visuals.len().to_primitive());
     output.visuals.push(rstd::move(visual));
     for (auto child : node.children) {
-        auto error = collect(child, output, depth + 1, recording);
+        auto error = collect(child, &node, output, depth + 1, recording);
         if (error.is_some())
             return error;
     }
@@ -150,10 +159,44 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
     }
     paint_diagnostics_ = {};
     sweep_bindings();
-    UiUpdate::Data output{session_, revision_, root_, {}, {}, {}, layout_revision_, {}, animation_time_};
-    output.indices.reserve(slots_.len());
+    // An input-only snapshot may still have pending paint work at the same revision.
+    if (!layout_dirty_ && input_base_ && input_base_->revision() == revision_ &&
+        (!recording || input_base_->data_->recorded)) {
+        const auto &base = *input_base_->data_;
+        return Ok(UiUpdate::Data{session_, revision_, root_, base.tree.clone(), stats_, layout_revision_, {},
+                                 animation_time_, base.recorded, base.overrides});
+    }
+    const auto revision = revision_;
+    const auto animation_time = animation_time_;
+    if (!layout_dirty_ && !visual_full_dirty_ && recording && input_base_ && input_base_->data_->recorded) {
+        const auto &base = *input_base_->data_;
+        auto overrides = base.overrides;
+        CpuTimer collect_time(active_timings_ ? &active_timings_->collect : nullptr);
+        for (auto id : input_changes_) {
+            const auto *previous = input_base_->get(id);
+            if (!previous)
+                continue;
+            auto &node = *resolve(id);
+            if (node.paint_dirty && !node.frozen_paint)
+                if (auto error = paint(id, node); error.is_some())
+                    return Err(*error);
+            auto visual = make_visual(id, node, node.parent ? resolve(*node.parent) : nullptr, true, previous);
+            if (visual.is_err())
+                return Err(visual.unwrap_err());
+            overrides.set(id.slot, visual.unwrap());
+            ++stats_.collected_nodes;
+        }
+        if (auto error = publish_phase_reads(phase_transaction); error.is_some())
+            return Err(*error);
+        return Ok(UiUpdate::Data{session_, revision, root_, base.tree.clone(), stats_, layout_revision_, {},
+                                 animation_time, true, rstd::move(overrides)});
+    }
+    UiUpdate::Tree tree;
+    if (!layout_dirty_ && input_base_)
+        tree.visuals.reserve(input_base_->visuals().len());
+    tree.indices.reserve(slots_.len());
     for (usize i{}; i < slots_.len(); ++i)
-        output.indices.push(~Index{});
+        tree.indices.push(~Index{});
     if (root_.is_some()) {
         if (layout_dirty_) {
             CpuTimer layout(active_timings_ ? &active_timings_->layout : nullptr);
@@ -190,7 +233,7 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
         }
         layout_diagnostics_ = {};
         CpuTimer collect_time(active_timings_ ? &active_timings_->collect : nullptr);
-        auto error = collect(*root_, output, 0, recording);
+        auto error = collect(*root_, nullptr, tree, 0, recording);
         if (error.is_some())
             return Err(*error);
     }
@@ -201,11 +244,10 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
         layout_dirty_ = false;
         layout_diagnostics_ = {};
     }
-    output.layout_revision = layout_revision_;
-    output.stats = stats_;
     if (auto error = publish_phase_reads(phase_transaction); error.is_some())
         return Err(*error);
-    return Ok(rstd::move(output));
+    return Ok(UiUpdate::Data{session_, revision, root_, rstd::sync::Arc<UiUpdate::Tree>::make(rstd::move(tree)),
+                             stats_, layout_revision_, {}, animation_time, recording});
 }
 
 auto UiDocument::input_snapshot(Size viewport, DiagnosticsOptions options) -> Result<InputSnapshot, UiError> {
@@ -229,7 +271,7 @@ auto UiDocument::input_snapshot(Size viewport, DiagnosticsOptions options) -> Re
         auto node = resolve(id);
         if (!node || !mounted(id))
             continue;
-        auto visual = make_visual(id);
+        auto visual = make_visual(id, *node, node->parent ? resolve(*node->parent) : nullptr, true, input_base_->get(id));
         if (visual.is_err())
             return Err(visual.unwrap_err());
         changes.push(rstd::move(visual).unwrap());
@@ -266,7 +308,9 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
     output.timings = last_timings_;
     auto snapshot = UiUpdate(rstd::move(output));
     input_base_ = Some(UiUpdate(snapshot));
+    visual_full_dirty_ = snapshot.revision() != revision_;
     input_changes_.clear();
+    stacking_changes_.clear();
     return Ok(rstd::move(snapshot));
 }
 auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<PaintedSubtree, UiError> {
@@ -281,10 +325,21 @@ auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<Pa
     auto visit = [&](auto &self, UiId target, Option<Index> parent) -> Result<empty, UiError> {
         if (snapshot.entries_.len() >= usize(node_limit))
             return Err(UiError::Limit);
-        auto visual = make_visual(target, false);
+        const auto &entry_node = *resolve(target);
+        auto visual = make_visual(target, entry_node, entry_node.parent ? resolve(*entry_node.parent) : nullptr,
+                                  false);
         if (visual.is_err())
             return Err(visual.unwrap_err());
         auto entry = visual.unwrap();
+        if (parent.is_none() && entry_node.parent) {
+            const auto &parent_node = *resolve(*entry_node.parent);
+            if (parent_node.viewport) {
+                const auto offset = (*parent_node.viewport)->metrics.offset;
+                const auto basis = parent_node.modifiers.is_empty() ? Transform{} : parent_node.modifier_content_transform;
+                entry.properties.transform.tx -= basis.a * offset.x + basis.c * offset.y;
+                entry.properties.transform.ty -= basis.b * offset.x + basis.d * offset.y;
+            }
+        }
         if (entry.content.has_frame_queries())
             return Err(UiError::InvalidValue);
         auto index = Index(snapshot.entries_.len().to_primitive());

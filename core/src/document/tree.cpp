@@ -12,13 +12,9 @@ void UiDocument::invalidate_input(UiId id) {
 }
 
 void UiDocument::changed(bool layout, Option<UiId> target) {
-    if (target.is_some()) {
+    visual_full_dirty_ |= layout || target.is_none();
+    if (target.is_some())
         invalidate_input(*target);
-        auto node = resolve(*target);
-        if (node && node->viewport.is_some())
-            for (auto child : node->children)
-                invalidate_input(child);
-    }
     if (revision_ == ~Serial{})
         rstd::panic("vui document revision exhausted");
     ++revision_;

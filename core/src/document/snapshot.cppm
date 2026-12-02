@@ -3,6 +3,7 @@ import :scene.composition;
 import :node.types;
 import :diagnostics;
 import :modifier.protocol;
+import :persistent_index;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -20,11 +21,39 @@ struct MutationResult {
     Serial id{};
     Option<UiError> error;
 };
+class UiChildren {
+    using Storage = rstd::sync::Arc<Vec<UiId>>;
+    Option<Storage> ids_;
+
+  public:
+    UiChildren() = default;
+    explicit UiChildren(Vec<UiId> ids) {
+        if (!ids.is_empty())
+            ids_ = Some(Storage::make(rstd::move(ids)));
+    }
+    UiChildren(const UiChildren &other) : ids_(other.ids_ ? Some(other.ids_->clone()) : None<Storage>()) {}
+    auto operator=(const UiChildren &other) -> UiChildren & {
+        if (this != &other)
+            ids_ = other.ids_ ? Some(other.ids_->clone()) : None<Storage>();
+        return *this;
+    }
+    UiChildren(UiChildren &&) = default;
+    auto operator=(UiChildren &&) -> UiChildren & = default;
+    auto as_slice() const -> slice<UiId> { return ids_ ? (*ids_)->as_slice() : slice<UiId>{}; }
+    auto begin() const { return as_slice().begin(); }
+    auto end() const { return as_slice().end(); }
+    auto len() const -> usize { return ids_ ? (*ids_)->len() : usize(); }
+    auto is_empty() const -> bool { return !ids_; }
+    auto operator[](usize index) const -> const UiId & { return (**ids_)[index]; }
+    auto same_storage(const UiChildren &other) const -> bool {
+        return ids_ ? other.ids_ && Storage::ptr_eq(*ids_, *other.ids_) : !other.ids_;
+    }
+};
 struct UiVisual {
     UiId id;
     RenderProperties properties;
     DisplayList content;
-    Vec<UiId> children;
+    UiChildren children;
     bool hit_test_visible{}, enabled{}, focusable{};
     Option<UiId> parent;
     Serial mount_generation{};
@@ -35,10 +64,13 @@ struct UiVisual {
     bool hit_self{true};
     Option<Rect> text_input_area;
     ModifierGeometry content_geometry;
-    Vec<UiId> stacked_children;
+    UiChildren stacked_children;
     TextInputAction text_input_action{};
+    auto stacking_children() const -> const UiChildren & {
+        return stacked_children.is_empty() ? children : stacked_children;
+    }
     auto stacking_order() const -> slice<UiId> {
-        return stacked_children.is_empty() ? children.as_slice() : stacked_children.as_slice();
+        return stacking_children().as_slice();
     }
     auto content_position(Point local) const -> Option<Point> {
         auto inverse = content_geometry.local_to_node.inverse();
@@ -86,6 +118,11 @@ struct UpdateTimings {
     UpdateStats work;
     Option<UiError> error;
 };
+template <class Snapshot>
+auto visual_to_parent(const Snapshot &snapshot, const UiVisual &node) -> Transform {
+    const auto *parent = node.parent ? snapshot.get(*node.parent) : nullptr;
+    return parent ? parent->properties.child_transform * node.properties.transform : node.properties.transform;
+}
 template <class Snapshot> auto surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {
     Transform result;
     auto cursor = Some(id);
@@ -94,7 +131,7 @@ template <class Snapshot> auto surface_transform(const Snapshot &snapshot, UiId 
         auto node = snapshot.get(*cursor);
         if (!node)
             return Err(UiError::InvalidId);
-        result = node->properties.transform * result;
+        result = visual_to_parent(snapshot, *node) * result;
         cursor = node->parent;
     }
     if (cursor.is_some() || !result.valid())
@@ -140,10 +177,20 @@ auto between_transform(const Snapshot &snapshot, UiId from, UiId to) -> Result<T
     }
     if (source_end != source_path.len()) {
         Transform local_source, local_target;
-        for (usize i{}; i < source_end; ++i)
-            local_source = snapshot.get(source_path[i])->properties.transform * local_source;
-        for (usize i{}; i < target_end; ++i)
-            local_target = snapshot.get(target_path[i])->properties.transform * local_target;
+        const bool share_child_space = source_end != usize{} && target_end != usize{};
+        auto accumulate = [&](const auto &path, usize count) {
+            Transform local;
+            for (usize i{}; i < count; ++i) {
+                const auto &node = *snapshot.get(path[i]);
+                const auto edge = share_child_space && i + usize(1) == count
+                                      ? node.properties.transform
+                                      : visual_to_parent(snapshot, node);
+                local = edge * local;
+            }
+            return local;
+        };
+        local_source = accumulate(source_path, source_end);
+        local_target = accumulate(target_path, target_end);
         auto local_inverse = local_target.inverse();
         if (local_inverse.is_some())
             return Ok(*local_inverse * local_source);
@@ -193,15 +240,20 @@ auto relative_geometry(const Snapshot &snapshot, UiId from, UiId to) -> Option<R
 }
 class UiDocument;
 class UiUpdate {
+    struct Tree {
+        Vec<UiVisual> visuals;
+        Vec<Index> indices;
+    };
     struct Data {
         Serial document{}, revision{};
         Option<UiId> root;
-        Vec<UiVisual> visuals;
-        Vec<Index> indices;
+        rstd::sync::Arc<Tree> tree;
         UpdateStats stats;
         Serial layout_revision{};
         Option<UpdateTimings> timings;
         Option<Serial> animation_time;
+        bool recorded{};
+        detail::PersistentIndex<UiVisual> overrides;
     };
     rstd::sync::Arc<Data> data_;
     explicit UiUpdate(Data data) : data_(rstd::sync::Arc<Data>::make(rstd::move(data))) {}
@@ -219,7 +271,43 @@ class UiUpdate {
     auto document() const -> Serial { return data_->document; }
     auto revision() const -> Serial { return data_->revision; }
     auto root() const -> Option<UiId> { return data_->root; }
-    auto visuals() const -> slice<UiVisual> { return data_->visuals.as_slice(); }
+    class Visuals {
+        const Data *data_;
+        explicit Visuals(const Data &data) : data_(&data) {}
+        friend class UiUpdate;
+
+      public:
+        auto len() const -> usize { return data_->tree->visuals.len(); }
+        auto is_empty() const -> bool { return len() == usize(); }
+        auto operator[](usize index) const -> const UiVisual & {
+            const auto &base = data_->tree->visuals[index];
+            if (auto changed = data_->overrides.get(base.id.slot))
+                return *changed;
+            return base;
+        }
+        struct Iterator {
+            const Data *data;
+            usize index;
+            auto operator*() const -> const UiVisual & { return Visuals(*data)[index]; }
+            auto operator++() -> Iterator & { ++index; return *this; }
+            auto operator!=(const Iterator &other) const -> bool { return index != other.index; }
+        };
+        auto begin() const -> Iterator { return {data_, {}}; }
+        auto end() const -> Iterator { return {data_, len()}; }
+    };
+    auto visuals() const -> Visuals { return Visuals(*data_); }
+    auto changes_from(const UiUpdate &base) const -> Option<Vec<UiId>> {
+        const auto &next = *data_;
+        const auto &previous = *base.data_;
+        if (!rstd::sync::Arc<Tree>::ptr_eq(next.tree, previous.tree))
+            return None();
+        Vec<UiId> nodes;
+        next.overrides.diff(previous.overrides, [&](Index slot) {
+            auto index = next.tree->indices[usize(slot)];
+            nodes.push(UiId(next.tree->visuals[usize(index)].id));
+        });
+        return Some(rstd::move(nodes));
+    }
     auto stats() const -> UpdateStats { return data_->stats; }
     auto timings() const -> Option<UpdateTimings> { return data_->timings; }
     auto layout_revision() const -> Serial { return data_->layout_revision; }
@@ -255,13 +343,27 @@ class UiUpdate {
             return Err(UiError::InvalidValue);
         return Ok(mapped);
     }
+    auto visual_index(UiId id) const -> Option<usize> {
+        const auto &data = *data_;
+        const auto &tree = *data.tree;
+        if (!id.valid() || id.session != data.document || usize(id.slot) >= tree.indices.len())
+            return None();
+        auto index = tree.indices[usize(id.slot)];
+        if (index == ~Index{})
+            return None();
+        return tree.visuals[usize(index)].id == id ? Some(usize(index)) : None<usize>();
+    }
     auto get(UiId id) const -> const UiVisual * {
-        if (!id.valid() || id.session != data_->document || usize(id.slot) >= data_->indices.len())
+        const auto &data = *data_;
+        if (auto changed = data.overrides.get(id.slot); changed && changed->id == id)
+            return changed;
+        const auto &tree = *data.tree;
+        if (!id.valid() || id.session != data.document || usize(id.slot) >= tree.indices.len())
             return nullptr;
-        auto index = data_->indices[usize(id.slot)];
+        const auto index = tree.indices[usize(id.slot)];
         if (index == ~Index{})
             return nullptr;
-        const auto &visual = data_->visuals[usize(index)];
+        const auto &visual = tree.visuals[usize(index)];
         return visual.id == id ? &visual : nullptr;
     }
 };

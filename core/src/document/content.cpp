@@ -47,7 +47,7 @@ auto UiDocument::set_scene_source(UiId id, Option<ContentSource> source) -> Resu
         return Ok(empty{});
     scene.source = rstd::move(source);
     node->paint_dirty = true;
-    changed(false);
+    changed(false, Some(id));
     return Ok(empty{});
 }
 
@@ -68,7 +68,7 @@ auto UiDocument::set_scene_presentation(UiId id, ImageFit fit, ImageSampling sam
         scene.sampling = sampling;
         scene.placeholder = placeholder;
         node->paint_dirty = true;
-        changed(false);
+        changed(false, Some(id));
     }
     return Ok(empty{});
 }
@@ -157,7 +157,7 @@ auto UiDocument::set_image_fit(UiId id, ImageFit fit) -> Result<empty, UiError> 
     if ((*node->image)->fit != fit) {
         (*node->image)->fit = fit;
         node->paint_dirty = true;
-        changed(false);
+        changed(false, Some(id));
     }
     return Ok(empty{});
 }
@@ -173,7 +173,7 @@ auto UiDocument::set_image_sampling(UiId id, ImageSampling sampling) -> Result<e
     if ((*node->image)->sampling != sampling) {
         (*node->image)->sampling = sampling;
         node->paint_dirty = true;
-        changed(false);
+        changed(false, Some(id));
     }
     return Ok(empty{});
 }
@@ -290,7 +290,7 @@ auto UiDocument::invalidate_paint(UiId id) -> Result<empty, UiError> {
     if (!node)
         return Err(UiError::InvalidId);
     node->paint_dirty = true;
-    changed(false);
+    changed(false, Some(id));
     return Ok(empty{});
 }
 } // namespace vui
