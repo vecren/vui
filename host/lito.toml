@@ -26,6 +26,7 @@ system-libraries = ["android", "log"]
 [dependencies]
 rstd-dlopn = { version = "0.1.11", condition = 'target.os == "linux"' }
 vvk = { version = "0.1.2", pub = true }
+vui = { workspace = true, pub = true }
 vui-render = { workspace = true, pub = true }
 
 [external-dependencies.pkg-config]

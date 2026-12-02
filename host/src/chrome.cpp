@@ -1,0 +1,107 @@
+module vui.host.chrome;
+import vui.host;
+import vui.compose;
+import vui.compose.window_caption;
+
+using namespace rstd::prelude;
+using rstd::rc::make_rc;
+
+namespace vui::host {
+namespace {
+auto caption_bounds(const InputSnapshot &snapshot, const compose::NodeRef &node) -> Option<Rect> {
+    auto id = node.id();
+    if (!id)
+        return None();
+    const auto *visual = snapshot.get(*id);
+    if (!visual)
+        return None();
+    auto transform = snapshot.local_to_surface(*id);
+    if (!transform)
+        return None();
+    const auto bounds = visual->layout_bounds;
+    const auto origin = transform->map({bounds.x, bounds.y});
+    return Some(Rect{origin.x, origin.y, bounds.width, bounds.height});
+}
+} // namespace
+
+WindowCaption::WindowCaption(Application &app, state::Graph &graph, WindowDecoration requested)
+    : app_(app), requested_(requested), current_{.visible = requested == WindowDecoration::Client},
+      state_(graph.cell(current_).unwrap()) {}
+
+auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
+    auto &window = app_.window();
+    const auto decoration = window.decoration().unwrap_or(requested_);
+    const auto visible = decoration == WindowDecoration::Client && window.mode() != Some(WindowMode::Fullscreen);
+    const WindowCaptionState next{visible, visible ? window.maximized() : None<bool>()};
+    if (current_ != next) {
+        if (next.visible && !current_.visible) {
+            bar_ = {};
+            actions_ = {};
+            maximize_ = {};
+        }
+        if (next.maximized.is_some() != current_.maximized.is_some())
+            generation_ = {};
+        current_ = next;
+        state_.set(next).unwrap();
+    }
+    if (next.visible)
+        surface.height = rstd::cmp::max(Scalar(0), surface.height - caption_height);
+    return surface;
+}
+
+auto WindowCaption::controls(const WindowCaptionState &state) const -> compose::WindowCaptionControls {
+    using Action = compose::WindowCaptionAction;
+    auto *app = &app_;
+    compose::WindowCaptionControls controls{bar_, actions_};
+    if (!state.visible)
+        return controls;
+    Vec<compose::WindowCaptionButton> buttons;
+    buttons.reserve(usize(3));
+    buttons.push({Action::Minimize, compose::Action<void()>{[app] { (void)app->window().minimize(); }}});
+    buttons.push({state.maximized == Some(true) ? Action::Restore : Action::Maximize,
+                  compose::Action<void()>{[app] {
+                      if (auto maximized = app->window().maximized())
+                          (void)app->window().set_maximized(!*maximized);
+                  }},
+                  Some(compose::NodeRef(maximize_)), state.maximized.is_some()});
+    buttons.push({Action::Close, compose::Action<void()>{[app] { app->request_close(); }}});
+    controls.buttons = make_rc<Vec<compose::WindowCaptionButton>>(rstd::move(buttons)).to_const();
+    return controls;
+}
+
+auto WindowCaption::publish(Serial generation) -> Result<empty, WindowActionError> {
+    auto &window = app_.window();
+    auto snapshot = app_.session().input().snapshot();
+    if (!generation || !snapshot || !window.configured())
+        return Ok(empty{});
+    if (generation_ == generation && layout_revision_ == snapshot->layout_revision() &&
+        regions_visible_ == current_.visible)
+        return Ok(empty{});
+
+    Vec<WindowChromeRegion> regions;
+    if (current_.visible) {
+        auto bar = caption_bounds(*snapshot, bar_);
+        auto buttons = caption_bounds(*snapshot, actions_);
+        auto maximize = caption_bounds(*snapshot, maximize_);
+        if (!bar || !buttons || (current_.maximized && !maximize))
+            return Ok(empty{});
+        regions.push({*bar, WindowChromeRole::Drag});
+        regions.push({*buttons, WindowChromeRole::Client});
+        if (current_.maximized)
+            regions.push({*maximize, WindowChromeRole::Maximize});
+    } else if (!regions_visible_) {
+        return Ok(empty{});
+    }
+
+    auto applied = window.set_chrome_regions(regions.as_slice(), generation);
+    if (applied.is_err()) {
+        auto error = applied.unwrap_err();
+        if (error != WindowActionError::Unsupported)
+            return Err(error);
+    }
+    generation_ = generation;
+    layout_revision_ = snapshot->layout_revision();
+    regions_visible_ = current_.visible;
+    return Ok(empty{});
+}
+} // namespace vui::host

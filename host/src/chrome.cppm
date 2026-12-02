@@ -1,0 +1,31 @@
+export module vui.host.chrome;
+import vui.host;
+import vui.compose;
+import vui.compose.window_caption;
+
+using namespace rstd::prelude;
+
+export namespace vui::host {
+struct WindowCaptionState {
+    bool visible{};
+    Option<bool> maximized;
+    auto operator==(const WindowCaptionState &) const -> bool = default;
+};
+
+class WindowCaption {
+    Application &app_;
+    WindowDecoration requested_;
+    WindowCaptionState current_;
+    state::Cell<WindowCaptionState> state_;
+    compose::NodeRef bar_, actions_, maximize_;
+    Serial generation_{}, layout_revision_{};
+    bool regions_visible_{};
+
+  public:
+    WindowCaption(Application &app, state::Graph &graph, WindowDecoration requested);
+    auto value() const -> state::Value<WindowCaptionState> { return state_.value(); }
+    auto update(Size surface, Scalar caption_height) -> Size;
+    auto controls(const WindowCaptionState &state) const -> compose::WindowCaptionControls;
+    auto publish(Serial generation) -> Result<empty, WindowActionError>;
+};
+} // namespace vui::host
