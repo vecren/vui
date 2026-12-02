@@ -69,17 +69,17 @@ auto WindowCaption::controls(const WindowCaptionState &state) const -> compose::
     return controls;
 }
 
-auto WindowCaption::publish(Serial generation) -> Result<empty, WindowActionError> {
+auto WindowCaption::publish(Serial generation, bool covered) -> Result<empty, WindowActionError> {
     auto &window = app_.window();
     auto snapshot = app_.session().input().snapshot();
     if (!generation || !snapshot || !window.configured())
         return Ok(empty{});
-    if (generation_ == generation && layout_revision_ == snapshot->layout_revision() &&
-        regions_visible_ == current_.visible)
+    const bool enabled = current_.visible && !covered;
+    if (generation_ == generation && layout_revision_ == snapshot->layout_revision() && regions_visible_ == enabled)
         return Ok(empty{});
 
     Vec<WindowChromeRegion> regions;
-    if (current_.visible) {
+    if (enabled) {
         auto bar = caption_bounds(*snapshot, bar_);
         auto buttons = caption_bounds(*snapshot, actions_);
         auto maximize = caption_bounds(*snapshot, maximize_);
@@ -101,7 +101,7 @@ auto WindowCaption::publish(Serial generation) -> Result<empty, WindowActionErro
     }
     generation_ = generation;
     layout_revision_ = snapshot->layout_revision();
-    regions_visible_ = current_.visible;
+    regions_visible_ = enabled;
     return Ok(empty{});
 }
 } // namespace vui::host

@@ -26,6 +26,6 @@ class WindowCaption {
     auto value() const -> state::Value<WindowCaptionState> { return state_.value(); }
     auto update(Size surface, Scalar caption_height) -> Size;
     auto controls(const WindowCaptionState &state) const -> compose::WindowCaptionControls;
-    auto publish(Serial generation) -> Result<empty, WindowActionError>;
+    auto publish(Serial generation, bool covered = false) -> Result<empty, WindowActionError>;
 };
 } // namespace vui::host
