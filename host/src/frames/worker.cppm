@@ -58,7 +58,7 @@ class ThreadedFrames {
     bool closing_{}, windowed_;
     gpu::DrawOptions draw_;
     Serial capture_pending_{};
-    Serial opportunity_{}, consumed_opportunity_{};
+    Serial opportunity_{}, consumed_opportunity_{}, sampled_opportunity_{};
     FrameTiming opportunity_timing_;
     bool paced_{};
     auto opportunity_ready(Serial now) const -> bool {
@@ -67,6 +67,8 @@ class ThreadedFrames {
             cutoff = opportunity_timing_.expected_present_ns;
         return !paced_ || (opportunity_ > consumed_opportunity_ && (!cutoff || now < *cutoff));
     }
+    auto accepts_packet(const Channel &) const -> bool;
+    auto packet_opportunity(FrameTiming timing) const -> Option<FrameTiming>;
     auto change_surface(gpu::SurfaceHost *, Serial generation) -> Result<empty, gpu::Error>;
     auto enqueue_capture(Option<CaptureSelection>) -> Result<Serial, FrameRequestError>;
 
@@ -354,8 +356,15 @@ class ThreadedFrames {
     void set_surface(VkExtent2D extent, Serial generation);
     void set_suspended(bool value);
     void set_frame_opportunity(Option<Serial> sequence, FrameTiming timing);
-    auto needs_frame_opportunity(FrameTiming timing) const -> bool {
-        return pending_.is_some() && !opportunity_ready(timing.now_ns);
+    auto visual_opportunity(FrameTiming timing) const -> Option<FrameTiming>;
+    void sampled_visual_opportunity() {
+        if (paced_)
+            sampled_opportunity_ = opportunity_;
+    }
+    auto needs_frame_opportunity(FrameTiming timing, bool demand = false) const -> bool;
+    auto can_request_platform_frame() const -> bool {
+        auto lock = channel_->mutex.lock().unwrap();
+        return accepts_packet(*channel_);
     }
     auto detach_surface() -> Result<empty, gpu::Error> { return change_surface(nullptr, 0); }
     auto attach_surface(gpu::SurfaceHost &host, Serial generation) -> Result<empty, gpu::Error> {

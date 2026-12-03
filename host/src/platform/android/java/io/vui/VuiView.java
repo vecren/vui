@@ -26,24 +26,24 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.List;
 
 public final class VuiView extends SurfaceView implements SurfaceHolder.Callback2, Choreographer.FrameCallback {
     static { System.loadLibrary("vui_android"); }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final AtomicBoolean posted = new AtomicBoolean();
+    private static final int REQUEST_FRAME = 1 << 10;
+    private static final int RENDERER_WAKE = 1, APPLICATION_WAKE = 2;
+    private final AtomicInteger posted = new AtomicInteger();
     private final TimelineCallback timeline = Build.VERSION.SDK_INT >= 33 ? new TimelineCallback(this) : null;
     private final Runnable advance = () -> {
-        posted.set(false);
-        pump();
+        pump(posted.getAndSet(0) == RENDERER_WAKE);
     };
-    private final Runnable timedAdvance = this::pump;
+    private final Runnable timedAdvance = () -> pump(true);
     private final Runnable hideTextInput = this::hideTextInputIfIdle;
     private final VuiAccessibility accessibility;
     private long handle;
-    private long period = 16_666_667;
     private long frameSequence;
     private boolean framePending, surfaceAvailable;
     private long textSession, textRevision;
@@ -82,42 +82,54 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     }
 
     public void schedulePump() {
-        if (posted.compareAndSet(false, true)) handler.post(advance);
+        schedulePump(APPLICATION_WAKE);
     }
 
-    private void pump() {
+    public void scheduleRendererPump() {
+        schedulePump(RENDERER_WAKE);
+    }
+
+    private void schedulePump(int reason) {
+        if (posted.getAndAccumulate(reason, Math::max) == 0) handler.post(advance);
+    }
+
+    private void pump() { pump(false); }
+
+    private void pump(boolean technicalWake) {
         long now = System.nanoTime();
-        pump(now, now, 0, 0, -1, 0);
+        pump(now, now, 0, 0, -1, 0, technicalWake);
     }
 
-    private void pump(long now, long sample, long expected, long deadline, long vsyncId, long sequence) {
+    private void pump(long now, long sample, long expected, long deadline, long vsyncId, long sequence,
+                      boolean technicalWake) {
         if (handle == 0) return;
         handler.removeCallbacks(timedAdvance);
-        int wait = nativePump(handle, now, sample, expected, deadline, vsyncId, sequence);
+        int schedule = nativePump(handle, now, sample, expected, deadline, vsyncId, sequence, technicalWake);
         if (getContext() instanceof VuiActivity) ((VuiActivity)getContext()).setBackEnabled(nativeCanBack(handle));
-        if (wait < 0 || !surfaceAvailable) accessibility.reset();
+        if (schedule < 0 || !surfaceAvailable) accessibility.reset();
         else if (accessibility.enabled()) accessibility.publish(nativeSemantics(handle));
-        if (wait < 0) return;
-        if (wait <= 16 && surfaceAvailable) {
+        if (schedule < 0) return;
+        if ((schedule & REQUEST_FRAME) != 0 && surfaceAvailable) {
             if (!framePending) {
                 framePending = true;
                 if (timeline != null) timeline.post();
                 else Choreographer.getInstance().postFrameCallback(this);
             }
-        } else if (wait < 1000) {
-            handler.postDelayed(timedAdvance, Math.max(1, wait));
         }
+        int wait = schedule & (REQUEST_FRAME - 1);
+        if (wait < 1000) handler.postDelayed(timedAdvance, Math.max(1, wait));
     }
 
     @Override
     public void doFrame(long time) {
-        pumpFrame(time, time + period, 0, -1);
+        float refresh = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
+        pumpFrame(time, time + (long)(1_000_000_000.0 / Math.max(1, refresh)), 0, -1);
     }
 
     private void pumpFrame(long sample, long expected, long deadline, long vsyncId) {
         if (!framePending) return;
         framePending = false;
-        if (surfaceAvailable) pump(System.nanoTime(), sample, expected, deadline, vsyncId, ++frameSequence);
+        if (surfaceAvailable) pump(System.nanoTime(), sample, expected, deadline, vsyncId, ++frameSequence, true);
     }
 
     private void cancelFrame() {
@@ -157,7 +169,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         accessibility.detach();
         handler.removeCallbacksAndMessages(null);
         cancelFrame();
-        posted.set(false);
+        posted.set(0);
         clearEditors();
         if (handle != 0) {
             long previous = handle;
@@ -243,7 +255,6 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
             ime = insets.getInsets(WindowInsets.Type.ime());
         }
         float refresh = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
-        period = (long)(1_000_000_000.0 / Math.max(1, refresh));
         nativeMetrics(handle, getResources().getDisplayMetrics().density,
             getResources().getConfiguration().fontScale, refresh,
             safe.left, safe.top, safe.right, safe.bottom, ime.left, ime.top, ime.right, ime.bottom);
@@ -618,7 +629,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private static native boolean nativeSurface(long handle, Surface surface);
     private static native void nativeResize(long handle, int width, int height);
     private static native int nativePump(long handle, long now, long sample, long expected, long deadline, long vsyncId,
-        long sequence);
+                                         long sequence, boolean technicalWake);
     private static native VuiAccessibility.Node[] nativeSemantics(long handle);
     private static native boolean nativePerformSemantics(long handle, long session, int slot, long generation,
         long mount, int action, int row, int column);

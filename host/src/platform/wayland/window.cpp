@@ -116,6 +116,7 @@ void WaylandWindow::paced_frame_done(void *data, ffi::wl_callback *callback, rst
 
 auto WaylandWindow::frame_opportunity() const -> Option<Serial> {
     auto pacing = frame_pacing_.lock().unwrap();
+    // Configure changes the revision even when suspension changes without a size change.
     const Serial generation = configured_ && !suspended_ ? revision_ + 1 : 0;
     if (pacing->generation != generation || pacing->rejected) {
         if (pacing->generation != generation)

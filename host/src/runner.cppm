@@ -66,6 +66,7 @@ struct RunError {
 struct RunStats {
     Serial gpu_completed{}, dropped_input{};
     Serial pumps{}, application_wakes{}, advances{}, frame_requests{};
+    Serial visual_advances{}, paint_only_advances{};
 };
 namespace detail {
 struct AdvanceOnWake {
@@ -97,10 +98,24 @@ template <class Frames> class SessionRunner {
     }
     auto stats() const -> RunStats { return stats_; }
     auto animating() const -> bool { return animating_; }
+    auto frame_requested() const -> bool { return session_.frame_requested(); }
     auto next_wait(FrameTiming timing) -> Index {
         if ((dirty_ || request_close_ || request_redraw_) && !closing_)
             return 0;
-        return frames_.wait_milliseconds(animating_, timing, session_.next_tick());
+        auto deadline = session_.next_tick();
+        auto wait = frames_.wait_milliseconds(session_.continuous_advance(), timing, deadline);
+        if constexpr (requires { frames_.visual_opportunity(timing); }) {
+            if (!closing_ && frame_requested() && frames_.visual_opportunity(timing))
+                return 0;
+        }
+        if constexpr (requires { frames_.visual_wait(timing); }) {
+            if (!closing_ && frame_requested())
+                wait = rstd::min(wait, frames_.visual_wait(timing));
+        }
+        if (deadline)
+            wait = rstd::min(wait, Index(*deadline <= timing.now_ns ? 0 :
+                (rstd::min(*deadline - timing.now_ns, Serial(1'000'000'000)) + 999'999) / 1'000'000));
+        return wait;
     }
     template <class Hooks, class Wake = detail::AdvanceOnWake>
         requires rstd::Impled<Hooks, RunHooks>
@@ -159,6 +174,19 @@ template <class Frames> class SessionRunner {
             }
         }
         if (!closing_) {
+            const bool suspended = (events.suspended && *events.suspended) || (events.minimized && *events.minimized);
+            frames_.set_suspended(suspended);
+            frames_.set_surface(events.extent, events.surface.generation);
+            auto timing = clock();
+            if constexpr (requires { frames_.set_frame_opportunity(events.frame_opportunity, timing); })
+                frames_.set_frame_opportunity(events.frame_opportunity, timing);
+            auto opportunity = [&](FrameTiming current) -> Option<FrameTiming> {
+                if (suspended || !frame_requested())
+                    return None();
+                if constexpr (requires { frames_.visual_opportunity(current); })
+                    return frames_.visual_opportunity(current);
+                return events.frame_opportunity.is_none() ? Some(current) : None<FrameTiming>();
+            };
             bool advance = !advanced_surface_ || *advanced_surface_ != events.surface || redraw ||
                            !events.input.is_empty() || events.dropped_input || close_requested ||
                            minimized_ != events.minimized || suspended_ != events.suspended;
@@ -173,35 +201,42 @@ template <class Frames> class SessionRunner {
                     advance = true;
                 }
             }
-            FrameTiming timing{};
-            if (!advance)
-                timing = clock();
-            if (advance || session_.needs_advance(timing, events.surface)) {
+            timing = clock();
+            auto visual = opportunity(timing);
+            if (advance || session_.needs_advance(visual.unwrap_or(timing), events.surface, bool(visual))) {
                 auto before = callbacks.before_advance(events);
                 if (before.is_err())
                     return Err(RunError{RunStage::Callback, {}, {}, Some(before.unwrap_err())});
                 timing = clock();
-                auto advanced = session_.advance(events.input.as_slice(), timing, events.surface);
-                if (advanced.is_err())
-                    return Err(RunError{RunStage::Session, Some(advanced.unwrap_err())});
-                auto result = advanced.unwrap();
-                ++stats_.advances;
-                advanced_surface_ = Some(SurfaceInfo(events.surface));
-                minimized_ = events.minimized;
-                suspended_ = events.suspended;
-                animating_ = result.animations_active;
-                auto after = callbacks.after_advance(result);
-                if (after.is_err())
-                    return Err(RunError{RunStage::Callback, {}, {}, Some(after.unwrap_err())});
-                for (const auto &mutation : session_.poll_mutations())
-                    if (mutation.error.is_some())
-                        return Err(RunError{RunStage::Callback, {}, {}, mutation.error});
-                dirty_ |= result.frame_needed;
+                visual = opportunity(timing);
+                const auto sample = visual.unwrap_or(timing);
+                if (advance || session_.needs_advance(sample, events.surface, bool(visual))) {
+                    auto advanced = session_.advance(events.input.as_slice(), sample, events.surface, {},
+                                                     {bool(visual), !advance});
+                    if (advanced.is_err())
+                        return Err(RunError{RunStage::Session, Some(advanced.unwrap_err())});
+                    auto result = advanced.unwrap();
+                    if constexpr (requires { frames_.sampled_visual_opportunity(); })
+                        if (visual && (result.frame_needed || frame_requested()))
+                            frames_.sampled_visual_opportunity();
+                    ++stats_.advances;
+                    stats_.visual_advances += bool(visual);
+                    stats_.paint_only_advances += result.paint_only;
+                    advanced_surface_ = Some(SurfaceInfo(events.surface));
+                    minimized_ = events.minimized;
+                    suspended_ = events.suspended;
+                    animating_ = result.animations_active;
+                    auto after = callbacks.after_advance(result);
+                    if (after.is_err())
+                        return Err(RunError{RunStage::Callback, {}, {}, Some(after.unwrap_err())});
+                    for (const auto &mutation : session_.poll_mutations())
+                        if (mutation.error.is_some())
+                            return Err(RunError{RunStage::Callback, {}, {}, mutation.error});
+                    dirty_ |= result.frame_needed;
+                    // A Wayland callback is armed by a commit, even if the sample did not change paint.
+                    dirty_ |= visual.is_some() && frame_requested() && events.frame_opportunity.is_some();
+                }
             }
-            frames_.set_suspended(events.suspended.is_some() && *events.suspended);
-            frames_.set_surface(events.extent, events.surface.generation);
-            if constexpr (requires { frames_.set_frame_opportunity(events.frame_opportunity, timing); })
-                frames_.set_frame_opportunity(events.frame_opportunity, timing);
             if (dirty_) {
                 auto requested = frames_.request();
                 if (requested.is_ok()) {

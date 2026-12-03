@@ -51,7 +51,7 @@ class AndroidHost final : public gpu::SurfaceHost {
     auto attached() const -> bool;
     auto suspended() const -> bool;
     auto events() -> HostEvents;
-    auto waker() const -> FrameWaker;
+    auto waker(bool renderer = false) const -> FrameWaker;
     void tracing(bool enabled);
     void pointer(int action, int pointer, int tool, int device, int buttons, int modifiers, Serial time, Scalar x,
                  Scalar y, Scalar pressure, slice<Serial> history_times, slice<float> history);

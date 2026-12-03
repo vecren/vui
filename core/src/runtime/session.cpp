@@ -258,7 +258,7 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
             e.animation = Some(sampled.unwrap_err());
             return Err(rstd::move(e));
         }
-        auto driven = motion_.sample(timing);
+        auto driven = motion_.sample(timing, false);
         if (driven.is_err())
             return Err(SessionError{SessionStage::Animation});
         auto callbacks = document_.dispatch_animation_callbacks();
@@ -316,7 +316,7 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
         if (revision == document_.revision() && document_.pending_mutations() == usize() &&
             !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
             !document_.pending_geometry_callbacks() && !input_.pending_sync() && !state_bindings_.pending() &&
-            !motion_.pending(sample_time) && !updates_.pending()) {
+            !motion_.pending(timing, false) && !updates_.pending()) {
             auto revealed = settle_focus(input_.snapshot().unwrap(), iteration);
             if (revealed.is_err())
                 return Err(revealed.unwrap_err());
@@ -332,7 +332,8 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
     return Err(SessionError{SessionStage::Limit});
 }
 
-auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError> {
+auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats, bool frame)
+    -> Result<empty, SessionError> {
     auto work = UiWorkProbes::span(document_.active_work_probes_, UiWork::Settle);
     auto sample_time = timing.sample_time_ns();
     SubcompositionProgress progress;
@@ -351,7 +352,7 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats)
             error.animation = Some(sampled.unwrap_err());
             return Err(rstd::move(error));
         }
-        auto driven = motion_.sample(timing);
+        auto driven = motion_.sample(timing, frame);
         if (driven.is_err())
             return Err(SessionError{SessionStage::Animation});
         auto callbacks = document_.dispatch_animation_callbacks();
@@ -408,7 +409,7 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats)
         if (document_.frame_current(update_->revision()) && document_.pending_mutations() == usize() &&
             !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
             !document_.pending_geometry_callbacks() && !input_.pending_sync() &&
-            (!state_result.pending || state_result.groups >= usize(16)) && !motion_.pending(sample_time) &&
+            (!state_result.pending || state_result.groups >= usize(16)) && !motion_.pending(timing, frame) &&
             !updates_.pending()) {
             auto revealed = settle_focus(*update_, iteration);
             if (revealed.is_err())
@@ -451,7 +452,8 @@ auto UiSession::content_pending() const -> bool {
     return !closed_ && !closing_ && !content_.is_empty() && content_inbox_.pending();
 }
 
-auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface, DiagnosticsOptions options)
+auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface, DiagnosticsOptions options,
+                        AdvanceScheduling scheduling)
     -> Result<AdvanceResult, SessionError> {
     if (closed_ || closing_)
         return Err(SessionError{SessionStage::Closed});
@@ -470,7 +472,7 @@ auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInf
     auto inputs = begin_input_timings(events);
     active_inputs_ = inputs.is_some() ? &*inputs : nullptr;
     input_cursor_ = usize();
-    auto result = advance_impl(events, timing, surface);
+    auto result = advance_impl(events, timing, surface, scheduling);
     timer.pause();
     active_timings_ = nullptr;
     last_timings_ = None();
@@ -495,26 +497,69 @@ auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInf
     return result;
 }
 
-auto UiSession::needs_advance(FrameTiming timing, const SurfaceInfo &surface) const -> bool {
-    return !surface_ || *surface_ != surface || !update_ || update_->revision() != document_.revision() ||
+auto UiSession::needs_advance(FrameTiming timing, const SurfaceInfo &surface, bool frame) const -> bool {
+    return full_advance_pending(timing, surface) || (frame && motion_.tick_due(timing, true)) ||
+           document_.frame_repaint_pending(update_->revision());
+}
+
+auto UiSession::full_advance_pending(FrameTiming timing, const SurfaceInfo &surface) const -> bool {
+    return !surface_ || *surface_ != surface || !update_ || !document_.frame_current(update_->revision()) ||
            document_.pending_mutations() != usize() || !idle_work_.is_empty() || input_.pending_sync() ||
            revealed_focus_ != input_.focus_revision() || input_.focus_search_pending() ||
            document_.pending_animation_callbacks() || document_.pending_geometry_callbacks() ||
            document_.pending_viewport_callbacks() || document_.animations_active() || frame_content_.active() ||
-           motion_.tick_due(timing.sample_time_ns()) || state_bindings_.pending() || updates_.pending() ||
+           motion_.tick_due(timing, false) || state_bindings_.pending() || updates_.pending() ||
            content_pending() || document_.binding_cleanup_pending();
 }
 
-auto UiSession::input_settle_pending(Size size, Serial sample_time) const -> bool {
+auto UiSession::input_settle_pending(Size size, const FrameTiming &timing) const -> bool {
     return !input_.update_ || document_.input_snapshot_pending(*input_.update_, size) ||
            document_.pending_mutations() != usize() || document_.pending_animation_callbacks() ||
            document_.pending_viewport_callbacks() || document_.pending_geometry_callbacks() ||
-           document_.animations_active() || motion_.pending(sample_time) || input_.pending_sync() ||
+           document_.animations_active() || motion_.pending(timing, false) || input_.pending_sync() ||
            input_.focus_search_.is_some() || revealed_focus_ != input_.focus_revision() ||
            state_bindings_.pending() || updates_.pending();
 }
 
-auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface)
+auto UiSession::settle_paint(const FrameTiming &timing, const SurfaceInfo &surface, UpdateStats &stats)
+    -> Result<bool, SessionError> {
+    if (needs_advance(timing, surface, false) || !motion_.tick_due(timing, true))
+        return Ok(false);
+    motion_paint_.clear();
+    if (motion_.sample(timing, true, &motion_paint_).is_err())
+        return Err(SessionError{SessionStage::Animation});
+    const bool mixed = needs_advance(timing, surface, false);
+    for (auto id : motion_paint_)
+        if (document_.valid(id))
+            if (auto invalidated = document_.invalidate_paint(id); invalidated.is_err())
+                return Err(SessionError{SessionStage::Update, Some(invalidated.unwrap_err())});
+    if (mixed)
+        return Ok(false);
+    if (document_.sample_animations(timing.sample_time_ns()).is_err())
+        return Err(SessionError{SessionStage::Animation});
+    auto next = document_.update(surface.logical_size, {active_timings_ != nullptr});
+    if (next.is_err())
+        return Err(SessionError{SessionStage::Update, Some(next.unwrap_err())});
+    stats.add(document_.update_stats());
+    if (active_timings_) {
+        const auto sample = document_.last_update_timings().unwrap();
+        active_timings_->update.add(sample.update);
+        active_timings_->paint.add(sample.paint);
+        active_timings_->collect.add(sample.collect);
+        active_timings_->work.add(sample.work);
+    }
+    update_ = Some(next.unwrap());
+    if (full_advance_pending(timing, surface) || !input_.update_ ||
+        input_.update_->hit_revision() != update_->hit_revision() ||
+        input_.update_->topology_revision() != update_->topology_revision() ||
+        input_.update_->input_eligibility_revision() != update_->input_eligibility_revision())
+        return Ok(false);
+    input_.update_ = Some(InputSnapshot(*update_));
+    return Ok(true);
+}
+
+auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface,
+                             AdvanceScheduling scheduling)
     -> Result<AdvanceResult, SessionError> {
     usize processed{};
     auto failure = [&](SessionError error) -> Result<AdvanceResult, SessionError> {
@@ -538,9 +583,18 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
     last_timing_ = timing;
     const auto idle_ready = events.is_empty() && !idle_work_.is_empty();
     UpdateStats stats;
-    input_.begin_input_batch();
-    auto settled = events.is_empty() ? settle(surface.logical_size, timing, stats)
-                                     : settle_input(surface.logical_size, timing, stats);
+    bool paint_only{};
+    if (events.is_empty() && scheduling.frame_opportunity && scheduling.allow_paint_only) {
+        auto painted = settle_paint(timing, surface, stats);
+        if (painted.is_err())
+            return failure(painted.unwrap_err());
+        paint_only = painted.unwrap();
+    }
+    if (!paint_only)
+        input_.begin_input_batch();
+    auto settled = paint_only ? Result<empty, SessionError>(Ok(empty{}))
+                   : events.is_empty() ? settle(surface.logical_size, timing, stats, scheduling.frame_opportunity)
+                                       : settle_input(surface.logical_size, timing, stats);
     if (settled.is_err())
         return failure(settled.unwrap_err());
     for (usize event_index{}; event_index < events.len();) {
@@ -603,7 +657,7 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
         const bool deferred_wheel = input_.deferred_wheel_.is_some();
         if (!deferred_wheel)
             record_dispatch(true);
-        while (input_.deferred_wheel_ || input_settle_pending(surface.logical_size, timing.sample_time_ns())) {
+        while (input_.deferred_wheel_ || input_settle_pending(surface.logical_size, timing)) {
             settled = settle_input(surface.logical_size, timing, stats);
             if (settled.is_err()) {
                 if (deferred_wheel)
@@ -624,14 +678,14 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
             record_dispatch(true);
     }
     if (!events.is_empty()) {
-        settled = settle(surface.logical_size, timing, stats);
+        settled = settle(surface.logical_size, timing, stats, scheduling.frame_opportunity);
         if (settled.is_err())
             return failure(settled.unwrap_err());
     }
     if (idle_ready) {
         auto work = idle_work_.remove(usize());
         if ((*work)()) {
-            settled = settle(surface.logical_size, timing, stats);
+            settled = settle(surface.logical_size, timing, stats, scheduling.frame_opportunity);
             if (settled.is_err())
                 return failure(settled.unwrap_err());
         }
@@ -652,7 +706,7 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
                                 document_.frame_repaint_pending(update_->revision()),
                             state_bindings_.pending() || updates_.pending() || !idle_work_.is_empty() ||
                                 input_.focus_search_pending(),
-                            changed ? visual_.last_build_stats() : SceneBuildStats{}, content_work});
+                            changed ? visual_.last_build_stats() : SceneBuildStats{}, content_work, paint_only});
 }
 
 auto UiSession::publish_update() -> Result<empty, SessionError> {

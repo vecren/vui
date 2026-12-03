@@ -367,6 +367,17 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     auto production_wait(Serial now) const -> Index {
         return presentation_limited() ? 1 : Index((interval_remaining(now) + 999'999) / 1'000'000);
     }
+    auto visual_opportunity(FrameTiming timing) const -> Option<FrameTiming> {
+        if (closing_ || closed_ || fault_.is_some() || suspended() || active_.is_some() || backpressure() ||
+            production_wait(timing.now_ns))
+            return None();
+        return Some(timing);
+    }
+    auto visual_wait(FrameTiming timing) const -> Index {
+        if (closing_ || closed_ || fault_.is_some() || suspended() || active_.is_some() || backpressure())
+            return 1000;
+        return rstd::min(Index(1000), production_wait(timing.now_ns));
+    }
     void set_paced(bool value) { paced_ = value; }
     auto requested_present_mode() const -> gpu::PresentMode { return presentation_; }
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {

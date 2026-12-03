@@ -66,6 +66,7 @@ auto ThreadedFrames::change_surface(gpu::SurfaceHost *host, Serial generation) -
         channel_->packet = None();
     }
     auto request = ++channel_->control.surface_request;
+    consumed_opportunity_ = opportunity_;
     channel_->control.replacement = host;
     channel_->control.surface_generation = generation;
     channel_->control.suspended = true;
@@ -88,8 +89,7 @@ void ThreadedFrames::set_surface(VkExtent2D extent, Serial generation) {
     if (control.extent.width == extent.width && control.extent.height == extent.height &&
         control.generation == generation)
         return;
-    if (control.generation != generation)
-        consumed_opportunity_ = opportunity_;
+    consumed_opportunity_ = opportunity_;
     control.extent = extent;
     control.generation = generation;
     ++control.revision;
@@ -111,7 +111,7 @@ void ThreadedFrames::set_frame_opportunity(Option<Serial> sequence, FrameTiming 
     const bool paced = windowed_ && sequence.is_some();
     if (paced != paced_) {
         paced_ = paced;
-        opportunity_ = consumed_opportunity_ = 0;
+        opportunity_ = consumed_opportunity_ = sampled_opportunity_ = 0;
         opportunity_timing_ = {};
         auto lock = channel_->mutex.lock().unwrap();
         channel_->control.paced = paced;
@@ -121,7 +121,42 @@ void ThreadedFrames::set_frame_opportunity(Option<Serial> sequence, FrameTiming 
     if (paced_ && *sequence > opportunity_) {
         opportunity_ = *sequence;
         opportunity_timing_ = timing;
+        auto lock = channel_->mutex.lock().unwrap();
+        if (channel_->control.suspended || !channel_->control.extent.width || !channel_->control.extent.height)
+            consumed_opportunity_ = opportunity_;
     }
+}
+
+auto ThreadedFrames::accepts_packet(const Channel &channel) const -> bool {
+    const auto &control = channel.control;
+    return !closing_ && !control.close && !channel.stopped && channel.status.fault.is_none() && channel.ready &&
+           channel.packet.is_none() && events_.len() < usize(48) && channel.events.len() < usize(48) &&
+           (!windowed_ || (!control.suspended && control.extent.width && control.extent.height));
+}
+
+auto ThreadedFrames::packet_opportunity(FrameTiming timing) const -> Option<FrameTiming> {
+    if (!opportunity_ready(timing.now_ns))
+        return None();
+    auto lock = channel_->mutex.lock().unwrap();
+    if (!accepts_packet(*channel_))
+        return None();
+    if (paced_ && (opportunity_timing_.sample_ns || opportunity_timing_.expected_present_ns ||
+                   opportunity_timing_.deadline_ns || opportunity_timing_.platform_frame_id)) {
+        const auto now = timing.now_ns;
+        timing = opportunity_timing_;
+        timing.now_ns = now;
+    }
+    return Some(timing);
+}
+
+auto ThreadedFrames::visual_opportunity(FrameTiming timing) const -> Option<FrameTiming> {
+    if (paced_ && sampled_opportunity_ == opportunity_)
+        return None();
+    return packet_opportunity(timing);
+}
+
+auto ThreadedFrames::needs_frame_opportunity(FrameTiming timing, bool demand) const -> bool {
+    return paced_ && (demand || pending_.is_some()) && !opportunity_ready(timing.now_ns);
 }
 
 void ThreadedFrames::set_frame_interval(Serial value) {
@@ -181,15 +216,9 @@ auto ThreadedFrames::pump_pending(FrameTiming timing) -> Result<empty, gpu::Erro
         return Err(*status_.fault);
     if (closing_ || status_.closing || status_.closed || pending_.is_none() || events_.len() >= usize(48))
         return Ok(empty{});
-    if (!opportunity_ready(timing.now_ns))
+    auto opportunity = packet_opportunity(timing);
+    if (!opportunity)
         return Ok(empty{});
-    {
-        auto lock = channel_->mutex.lock().unwrap();
-        auto &control = channel_->control;
-        if (!channel_->ready || channel_->packet.is_some() ||
-            (windowed_ && (control.suspended || !control.extent.width || !control.extent.height)))
-            return Ok(empty{});
-    }
     auto planned = detail::plan_frame_packet(session_, draw_.culling);
     if (planned.is_err()) {
         auto error = planned.unwrap_err();
@@ -212,10 +241,9 @@ auto ThreadedFrames::pump_pending(FrameTiming timing) -> Result<empty, gpu::Erro
         return Ok(empty{});
     }
     auto id = *pending_;
-    if (paced_) {
+    if (paced_)
         consumed_opportunity_ = opportunity_;
-        packet.timing = opportunity_timing_;
-    }
+    packet.timing = *opportunity;
     leases_.push({id, FramePlan(packet.plan), Some(UiFrame(*packet.view))});
     packet.frozen = true;
     {

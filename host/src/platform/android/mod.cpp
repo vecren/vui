@@ -29,7 +29,7 @@ class Environment {
 struct ViewState {
     JavaVM *vm{};
     jobject view{};
-    jmethodID schedule{}, update_text{}, revision{}, read{}, write{}, finish{}, system_bar_icons{};
+    jmethodID schedule{}, schedule_renderer{}, update_text{}, revision{}, read{}, write{}, finish{}, system_bar_icons{};
     mutable rstd::sync::Mutex<empty> mutex;
     mutable bool alive{true};
     ViewState(JNIEnv *env, jobject value) {
@@ -37,6 +37,7 @@ struct ViewState {
         view = env->NewGlobalRef(value);
         auto type = env->GetObjectClass(value);
         schedule = env->GetMethodID(type, "schedulePump", "()V");
+        schedule_renderer = env->GetMethodID(type, "scheduleRendererPump", "()V");
         update_text = env->GetMethodID(type, "updateText", "(JJLjava/lang/String;IIZZ)V");
         revision = env->GetMethodID(type, "updateTextRevision", "(J)V");
         read = env->GetMethodID(type, "readClipboard", "()Ljava/lang/String;");
@@ -50,14 +51,14 @@ struct ViewState {
         if (current.env && view)
             current.env->DeleteGlobalRef(view);
     }
-    auto wake() const -> FrameWakeResult {
+    auto wake(bool renderer) const -> FrameWakeResult {
         auto lock = mutex.lock().unwrap();
         if (!alive)
             return FrameWakeResult::Closed;
         thread_local Environment current(vm);
         if (!current.env)
             return FrameWakeResult::Failed;
-        current.env->CallVoidMethod(view, schedule);
+        current.env->CallVoidMethod(view, renderer ? schedule_renderer : schedule);
         if (!current.env->ExceptionCheck())
             return FrameWakeResult::Queued;
         current.env->ExceptionClear();
@@ -449,8 +450,8 @@ auto AndroidHost::events() -> HostEvents {
             {},
             Some(!attached() || !data_->active)};
 }
-auto AndroidHost::waker() const -> FrameWaker {
-    return FrameWaker::make([view = data_->view.clone()] { return view->wake(); });
+auto AndroidHost::waker(bool renderer) const -> FrameWaker {
+    return FrameWaker::make([view = data_->view.clone(), renderer] { return view->wake(renderer); });
 }
 void AndroidHost::tracing(bool enabled) { data_->tracing = enabled; }
 

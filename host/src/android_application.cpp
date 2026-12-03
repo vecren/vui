@@ -158,7 +158,7 @@ struct AndroidBridge {
                 host.detach();
                 return false;
             }
-            data.frames = Some(Box<ThreadedFrames>::make(data.session, true, Some(host.waker())));
+            data.frames = Some(Box<ThreadedFrames>::make(data.session, true, Some(host.waker(true))));
             auto started = (*data.frames)->start(data.renderer);
             if (started.is_err()) {
                 failure(app, "start renderer", started.unwrap_err());
@@ -177,7 +177,7 @@ struct AndroidBridge {
         (*data.runner)->request_redraw();
         return true;
     }
-    static auto pump(jlong handle, FrameTiming timing, Serial frame_sequence) -> int {
+    static auto pump(jlong handle, FrameTiming timing, Serial frame_sequence, bool technical_wake) -> int {
         auto &app = get(handle);
         auto &data = *app.data_;
         auto &host = **data.host;
@@ -193,6 +193,7 @@ struct AndroidBridge {
                                     [&app] { return app.on_close_requested(); });
         auto events = host.events();
         events.frame_opportunity = Some(frame_sequence);
+        events.renderer_wake = technical_wake;
         auto clock = [timing]() mutable {
             timing.now_ns = now_ns();
             return timing;
@@ -219,13 +220,11 @@ struct AndroidBridge {
             host.finish();
             return -1;
         }
-        if (host.suspended())
-            return 1000;
         const auto now = now_ns();
-        if ((*data.frames)->needs_frame_opportunity({now}))
-            return 0;
-        // Choreographer schedules the next frame independently of this frame's prediction.
-        return int((*data.runner)->next_wait({now}));
+        const bool frame = (*data.frames)->can_request_platform_frame() && (*data.frames)->needs_frame_opportunity(
+                               {now}, data.session.frame_requested() || data.session.continuous_advance());
+        constexpr int request_frame = 1 << 10;
+        return int((*data.runner)->next_wait({now})) | (frame ? request_frame : 0);
     }
     static auto semantics(JNIEnv *env, jlong handle) -> jobjectArray {
         auto &data = *get(handle).data_;
@@ -264,14 +263,15 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeResize(JNIEnv *, jclass, jlong 
         AndroidBridge::host(handle).resize(width, height);
 }
 JNIEXPORT jint JNICALL Java_io_vui_VuiView_nativePump(JNIEnv *, jclass, jlong handle, jlong time, jlong sample,
-                                                      jlong expected, jlong deadline, jlong vsync_id, jlong sequence) {
+                                                      jlong expected, jlong deadline, jlong vsync_id, jlong sequence,
+                                                      jboolean technical_wake) {
     using vui::Serial;
     using namespace rstd::prelude;
-    auto present = expected > time ? Some(Serial(expected)) : None<Serial>();
+    auto present = expected > 0 ? Some(Serial(expected)) : None<Serial>();
     auto cutoff = deadline > 0 ? Some(Serial(deadline)) : None<Serial>();
     auto frame_id = vsync_id >= 0 ? Some(Serial(vsync_id)) : None<Serial>();
     return AndroidBridge::pump(handle, {Serial(time), present, Some(Serial(sample)), cutoff, frame_id},
-                               Serial(sequence));
+                               Serial(sequence), technical_wake == JNI_TRUE);
 }
 JNIEXPORT jobjectArray JNICALL Java_io_vui_VuiView_nativeSemantics(JNIEnv *env, jclass, jlong handle) {
     return AndroidBridge::semantics(env, handle);

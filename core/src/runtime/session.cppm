@@ -44,6 +44,11 @@ struct AdvanceResult {
     bool state_pending{};
     SceneBuildStats scene{};
     ContentScanStats content{};
+    bool paint_only{};
+};
+struct AdvanceScheduling {
+    bool frame_opportunity{true};
+    bool allow_paint_only{true};
 };
 struct AdvanceTimings {
     Serial document{}, ui_revision{}, render_revision{};
@@ -107,6 +112,7 @@ class UiSession {
     Option<UiUpdate> update_;
     Option<SurfaceInfo> surface_;
     Vec<MutationResult> mutations_;
+    Vec<UiId> motion_paint_;
     FrameTiming last_timing_;
     Vec<Box<rstd::dyn<rstd::FnMut<bool()>>>> idle_work_;
     Serial published_ui_{}, frame_id_{}, revealed_focus_{};
@@ -169,8 +175,11 @@ class UiSession {
         return Ok(input_.release_focus_search());
     }
     auto settle_input(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError>;
-    auto input_settle_pending(Size size, Serial sample_time) const -> bool;
-    auto settle(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError>;
+    auto input_settle_pending(Size size, const FrameTiming &timing) const -> bool;
+    auto settle(Size size, const FrameTiming &timing, UpdateStats &stats, bool frame = false)
+        -> Result<empty, SessionError>;
+    auto settle_paint(const FrameTiming &, const SurfaceInfo &, UpdateStats &) -> Result<bool, SessionError>;
+    auto full_advance_pending(FrameTiming, const SurfaceInfo &) const -> bool;
     auto resume_subcomposition(UiError) -> Result<bool, SessionError>;
 
   public:
@@ -199,8 +208,13 @@ class UiSession {
         document_.bindings().wake();
         return Ok(empty{});
     }
-    auto next_tick() const -> Option<Serial> { return frame_content_.active() ? None<Serial>() : motion_.next_tick(); }
-    auto needs_advance(FrameTiming timing, const SurfaceInfo &surface) const -> bool;
+    auto next_tick() const -> Option<Serial> { return motion_.next_tick(); }
+    auto frame_requested() const -> bool { return motion_.frame_requested(); }
+    auto continuous_advance() const -> bool {
+        return document_.animations_active() || motion_.continuous() || frame_content_.active() ||
+               (update_ && document_.frame_repaint_pending(update_->revision()));
+    }
+    auto needs_advance(FrameTiming timing, const SurfaceInfo &surface, bool frame = true) const -> bool;
     auto render_scene() const -> const RenderScene & { return endpoint_.scene(); }
     auto set_frame_waker(Option<FrameWaker> waker) -> Result<empty, SessionError>;
     auto content_pending() const -> bool;
@@ -214,11 +228,12 @@ class UiSession {
     auto last_successful_input_timings() const -> Option<InputTimings> {
         return applied_inputs_.is_some() ? Some(InputTimings(*applied_inputs_)) : None<InputTimings>();
     }
-    auto advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface, DiagnosticsOptions options = {})
+    auto advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface, DiagnosticsOptions options = {},
+                 AdvanceScheduling scheduling = {})
         -> Result<AdvanceResult, SessionError>;
 
   private:
-    auto advance_impl(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface)
+    auto advance_impl(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface, AdvanceScheduling scheduling)
         -> Result<AdvanceResult, SessionError>;
 
     auto publish_update() -> Result<empty, SessionError>;
