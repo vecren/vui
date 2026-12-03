@@ -1022,6 +1022,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
     if (!finite(raster_scale) || raster_scale <= 0)
         return Err(Error{Stage::State});
     auto coverage_scale = rstd::cmp::min(scale_x, scale_y);
+    constexpr Serial max_items = 65536;
     Serial total{};
     for (auto pass = usize(first_pass); pass < frame.plan.pass_count(); ++pass) {
         Vec<PaintItem> items;
@@ -1289,16 +1290,16 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                         item.data.uv[1] = float(entry.y - 1) / page.height;
                         item.data.uv[2] = float(entry.width + 2) / page.width;
                         item.data.uv[3] = float(entry.height + 2) / page.height;
-                        if (++total > 65536)
-                            return Err(Error{Stage::DrawLimit});
+                        if (++total > max_items)
+                            return Err(Error::limit_exceeded("frame_draw_items"_str, total, max_items));
                         items.push(PaintItem(item));
                     }
                 }
                 return Ok(empty{});
             } else
                 return Err(Error{Stage::Unsupported});
-            if (++total > 65536)
-                return Err(Error{Stage::DrawLimit});
+            if (++total > max_items)
+                return Err(Error::limit_exceeded("frame_draw_items"_str, total, max_items));
             items.push(rstd::move(item));
             return Ok(empty{});
         };
@@ -1326,8 +1327,8 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
             if (block && block->ready) {
                 const auto count = block->items.len().to_primitive();
                 total += count;
-                if (total > 65536)
-                    return Err(Error{Stage::DrawLimit});
+                if (total > max_items)
+                    return Err(Error::limit_exceeded("frame_draw_items"_str, total, max_items));
                 const bool cull_hit =
                     frame.options.culling && block->cull &&
                     block->cull->matches(frame.plan.clips(), placement.inherited_clip, frame.options.clip_elision);
@@ -1568,7 +1569,7 @@ auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, sl
                     }
                     const RasterBounds bounds{clip.rect[0], clip.rect[1], clip.rect[2], clip.rect[3]};
                     if (!charge(visibility::intersect(*affected, bounds), clip.row1[3]))
-                        return Err(Error{Stage::DrawLimit});
+                        return Err(Error::limit_exceeded("path_clip_pixel_edges"_str, pixel_edges, max_pixel_edges));
                 }
             }
             if (item.kind != DrawKind::Path) {
@@ -1596,7 +1597,7 @@ auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, sl
             if (!coverage.is_empty() && item.clip != no_clip)
                 visible = visibility::intersect(visible, coverage[usize(item.clip)].outer);
             if (!charge(visible, count.to_primitive()))
-                return Err(Error{Stage::DrawLimit});
+                return Err(Error::limit_exceeded("path_draw_pixel_edges"_str, pixel_edges, max_pixel_edges));
             rectangle_values(data.rect, {quad.left / scale_x, quad.top / scale_y, (quad.right - quad.left) / scale_x,
                                          (quad.bottom - quad.top) / scale_y});
             transform_values(data, {});
@@ -1690,7 +1691,8 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
     inputs.push(PassSample{});
     auto prepare = [&](DrawData data, PassSample a, Serial samples, PassSample b = {}) -> Result<PassSample, Error> {
         if (samples > remaining)
-            return Err(Error{Stage::DrawLimit});
+            return Err(Error::limit_exceeded("layer_filter_samples_per_frame"_str,
+                                             backdrop_sample_budget - remaining + samples, backdrop_sample_budget));
         remaining -= samples;
         auto destination = rstd_try(scratch_target(frame, textures, vrento::TextureFormat::RGBA8_SRGB));
         append_effect(frame, DrawKind::LayerFilter, data, destination, a, b);
@@ -1733,8 +1735,11 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
             const Point deviation[]{pixel_vector(step.x, 0), pixel_vector(0, step.y)};
             const auto x = f64(deviation[0].x).hypot(f64(deviation[0].y)).to_primitive();
             const auto y = f64(deviation[1].x).hypot(f64(deviation[1].y)).to_primitive();
-            if (!finite(x) || !finite(y) || x > 32 || y > 32)
-                return Err(Error{Stage::DrawLimit});
+            constexpr Scalar max_sigma = 32;
+            if (!finite(x) || x > max_sigma)
+                return Err(Error::limit_exceeded("layer_blur_sigma_x_pixels"_str, x, max_sigma));
+            if (!finite(y) || y > max_sigma)
+                return Err(Error::limit_exceeded("layer_blur_sigma_y_pixels"_str, y, max_sigma));
             const Scalar sigma[]{x, y};
             Option<Rect> horizontal_region;
             if (x > 0 && y > 0 && region) {
@@ -1771,20 +1776,24 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
             const auto offset = pixel_vector(step.x, step.y);
             data.uv[0] = static_cast<float>(offset.x);
             data.uv[1] = static_cast<float>(offset.y);
-            if (!finite(data.uv[0]) || !finite(data.uv[1]))
-                return Err(Error{Stage::DrawLimit});
+            if (!finite(data.uv[0]))
+                return Err(Error::limit_exceeded("layer_offset_x_pixel_magnitude"_str, f64(offset.x).abs(), f32::MAX));
+            if (!finite(data.uv[1]))
+                return Err(Error::limit_exceeded("layer_offset_y_pixel_magnitude"_str, f64(offset.y).abs(), f32::MAX));
             output = rstd_try(prepare(data, first, area(data)));
             break;
         }
-        case FilterKind::ColorMatrix:
-            if (constants.len() + usize(5) > max_words)
-                return Err(Error{Stage::DrawLimit});
+        case FilterKind::ColorMatrix: {
+            const auto words = constants.len() + usize(5);
+            if (words > max_words)
+                return Err(Error::limit_exceeded("layer_color_matrix_buffer_words"_str, words, max_words));
             data.uv[0] = static_cast<float>(constants.len().to_primitive());
             for (unsigned i = 0; i < 20; i += 5)
                 constants.push({{step.matrix[i], step.matrix[i + 1], step.matrix[i + 2], step.matrix[i + 3]}});
             constants.push({{step.matrix[4], step.matrix[9], step.matrix[14], step.matrix[19]}});
             output = rstd_try(prepare(data, first, area(data)));
             break;
+        }
         case FilterKind::Flood:
             data.color[0] = step.color.r;
             data.color[1] = step.color.g;
@@ -2124,7 +2133,9 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &
                 const auto height = f64(visible.bottom).ceil().to_primitive() - top;
                 const auto pixels = Serial(width) * Serial(height);
                 if (pixels > remaining_layer_samples)
-                    return Err(Error{Stage::DrawLimit});
+                    return Err(Error::limit_exceeded("layer_blend_samples_per_frame"_str,
+                                                     backdrop_sample_budget - remaining_layer_samples + pixels,
+                                                     backdrop_sample_budget));
                 remaining_layer_samples -= pixels;
                 const auto backdrop = rstd_try(scratch_target(frame, textures, desc.format));
                 append_segment(frame, segment, rstd::move(items));
@@ -2457,8 +2468,9 @@ auto UiAssets::custom_pipeline(const EffectProgram &program)
     while (index < effect_recipes.len() && effect_recipes[index].program != id)
         ++index;
     if (index == effect_recipes.len()) {
-        if (index >= usize(128))
-            return Err(Error{Stage::DrawLimit});
+        constexpr usize max_effect_programs{128};
+        if (index >= max_effect_programs)
+            return Err(Error::limit_exceeded("effect_programs"_str, index + usize(1), max_effect_programs));
         auto description =
             pipeline_description(effect_layout->handle, shaders::effect_composite, ImageBlend::SourceOver, true);
         description.shader_stages.clear();
@@ -3261,9 +3273,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     if (instance_data.is_empty())
         instance_data.push(DrawData{});
+    const auto max_storage_bytes = self.device().limits().maxStorageBufferRange;
     buffer_bytes = instance_data.len().to_primitive() * sizeof(DrawData);
-    if (buffer_bytes > self.device().limits().maxStorageBufferRange)
-        return Err(Error{Stage::DrawLimit});
+    if (buffer_bytes > max_storage_bytes)
+        return Err(Error::limit_exceeded("instance_storage_bytes"_str, buffer_bytes, max_storage_bytes));
     frame.stats->instance_bytes = buffer_bytes;
     frame.gpu->instances =
         rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
@@ -3275,8 +3288,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     if (!paths.is_empty()) {
         buffer_bytes = paths.len().to_primitive() * sizeof(PathEdge);
-        if (buffer_bytes > self.device().limits().maxStorageBufferRange)
-            return Err(Error{Stage::DrawLimit});
+        if (buffer_bytes > max_storage_bytes)
+            return Err(Error::limit_exceeded("path_edge_storage_bytes"_str, buffer_bytes, max_storage_bytes));
         frame.gpu->path_edges =
             rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
         auto memory = frame.gpu->path_edges.allocation();

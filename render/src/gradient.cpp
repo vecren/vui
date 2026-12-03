@@ -3,6 +3,7 @@ import :gradient;
 import licolor;
 
 using namespace rstd::prelude;
+using namespace rstd::literals;
 
 namespace vui::gpu::detail {
 namespace {
@@ -40,21 +41,28 @@ auto append_gradient(Vec<GradientWord> &words, const Gradient &gradient, Transfo
     const auto tangent_periodic = gradient.kind() == GradientKind::Radial && r0 == 0 && r1 > 0 &&
                                   gradient.spread() == GradientSpread::Repeat &&
                                   f64(distance_squared - radius_squared).abs().to_primitive() <= 1e-12 * radius_squared;
-    const GradientWord header[]{
-        {{float(inverse->a / scale), float(inverse->c / scale), float((inverse->tx - start.x) / scale),
-          gradient.kind() == GradientKind::Radial ? 1.f : 0.f}},
-        {{float(inverse->b / scale), float(inverse->d / scale), float((inverse->ty - start.y) / scale),
-          float(static_cast<unsigned>(gradient.spread()))}},
-        {{float(x), float(y), float(radius0), float(radius1)}},
-        {{float(stops.len().to_primitive()), srgb ? 1.f : 0.f, tangent_periodic ? 1.f : 0.f, 0}},
+    const Scalar coefficients[4][4]{
+        {inverse->a / scale, inverse->c / scale, (inverse->tx - start.x) / scale,
+         gradient.kind() == GradientKind::Radial ? 1. : 0.},
+        {inverse->b / scale, inverse->d / scale, (inverse->ty - start.y) / scale,
+         Scalar(static_cast<unsigned>(gradient.spread()))},
+        {x, y, radius0, radius1},
+        {Scalar(stops.len().to_primitive()), srgb ? 1. : 0., tangent_periodic ? 1. : 0., 0},
     };
-    for (const auto &word : header)
-        for (const auto value : word.value)
-            if (!finite(value))
-                return Err(Error{Stage::DrawLimit});
+    GradientWord header[4];
+    for (Index row{}; row < 4; ++row) {
+        for (Index col{}; col < 4; ++col) {
+            const auto value = coefficients[row][col];
+            auto &encoded = header[row].value[col];
+            encoded = static_cast<float>(value);
+            if (!finite(encoded))
+                return Err(Error::limit_exceeded("gradient_coefficient_magnitude"_str, f64(value).abs(), f32::MAX));
+        }
+    }
 
-    if (words.len() + usize(4) + stops.len() * usize(2) + usize(unsigned(tangent_periodic)) > max_words)
-        return Err(Error{Stage::DrawLimit});
+    const auto required = words.len() + usize(4) + stops.len() * usize(2) + usize(unsigned(tangent_periodic));
+    if (required > max_words)
+        return Err(Error::limit_exceeded("gradient_buffer_words"_str, required, max_words));
     const auto reference = float(words.len().to_primitive() + 1);
     for (const auto &word : header)
         words.push(GradientWord(word));

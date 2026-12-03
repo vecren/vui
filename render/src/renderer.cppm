@@ -38,12 +38,13 @@ struct Error {
     Option<vrento::texture::ErrorSnapshot> content{};
     Option<vrento::vulkan::GraphExecutionErrorSnapshot> graph_error{};
     Option<vrento::ErrorDiagnostic> backend;
+    Option<String> draw_limit;
     Error(Stage value, VkResult native = VK_SUCCESS, Option<TextError> text_error = {},
           Option<vrento::texture::ErrorSnapshot> texture_error = {})
         : stage(value), result(native), text(rstd::move(text_error)), content(rstd::move(texture_error)) {}
     Error(const Error &other)
         : stage(other.stage), result(other.result), text(other.text.clone()), content(other.content.clone()),
-          graph_error(other.graph_error.clone()), backend(other.backend.clone()) {}
+          graph_error(other.graph_error.clone()), backend(other.backend.clone()), draw_limit(other.draw_limit.clone()) {}
     Error(Error &&) = default;
     auto operator=(Error &&) -> Error & = default;
     auto operator=(const Error &other) -> Error & {
@@ -55,6 +56,11 @@ struct Error {
     static auto graph(vrento::vulkan::GraphExecutionError cause) -> Error;
     static auto graph(vrento::fg::Error cause) -> Error;
     static auto resource(Stage stage, vrento::resource::ResourceError cause) -> Error;
+    static auto limit_exceeded(ref<str> limit, auto actual, auto maximum) -> Error {
+        Error error{Stage::DrawLimit};
+        error.draw_limit = Some(rstd::format("draw_limit={} actual={} max={}", limit, actual, maximum));
+        return error;
+    }
     static auto texture(Stage stage, vrento::texture::Error cause) -> Error {
         return {stage, VkResult(cause.native), {}, Some(vrento::texture::ErrorSnapshot::capture(cause))};
     }

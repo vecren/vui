@@ -89,6 +89,8 @@ struct AndroidBridge {
             for (const auto &source : value.sources)
                 message("caused by", source.as_str());
         };
+        if (error.draw_limit)
+            message("renderer", error.draw_limit->as_str());
         if (error.backend.is_some())
             diagnostic(*error.backend);
         if (error.content.is_some())

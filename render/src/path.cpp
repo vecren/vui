@@ -2,6 +2,7 @@ module vui.render;
 import :path;
 
 using namespace rstd::prelude;
+using namespace rstd::literals;
 
 namespace vui::gpu::detail {
 namespace {
@@ -34,25 +35,42 @@ auto near(Point a, Point b) -> bool {
     return x * x + y * y <= flatness * flatness;
 }
 
-auto valid_pixel(Point point) -> bool {
-    return f64(point.x).abs() <= f64(max_coordinate) && f64(point.y).abs() <= f64(max_coordinate);
-}
-
 struct CurveEnds {
     bool start{true}, end{true};
 };
 
 struct EdgeList {
     Vec<PathEdge> &edges;
-    usize limit;
+    usize first, limit;
+    Option<Error> failure;
+
+    auto fail(ref<str> name, auto actual, auto maximum) -> bool {
+        if (!failure)
+            failure = Some(Error::limit_exceeded(name, actual, maximum));
+        return false;
+    }
+
+    auto valid_pixel(Point point) -> bool {
+        const auto x = f64(point.x).abs().to_primitive();
+        const auto y = f64(point.y).abs().to_primitive();
+        if (!(x <= max_coordinate))
+            return fail("path_x_pixel_magnitude"_str, x, max_coordinate);
+        if (!(y <= max_coordinate))
+            return fail("path_y_pixel_magnitude"_str, y, max_coordinate);
+        return true;
+    }
 
     auto line(Point a, Point b) -> bool {
         // Horizontal edges never cross a sample ray.
         const auto ay = static_cast<float>(a.y), by = static_cast<float>(b.y);
         if (ay == by)
             return true;
-        if (edges.len() == limit)
-            return false;
+        if (edges.len() == limit) {
+            const auto required = edges.len() + usize(1);
+            if (limit == max_frame_edges)
+                return fail("frame_path_edges"_str, required, max_frame_edges);
+            return fail("path_edges_per_path"_str, required - first, max_path_edges);
+        }
         edges.push(PathEdge{static_cast<float>(a.x), ay, static_cast<float>(b.x), by});
         return true;
     }
@@ -68,16 +86,21 @@ struct EdgeList {
 
 template <class Sink> struct Curves {
     Sink &sink;
-    unsigned budget{16384};
+    EdgeList &edges;
+    static constexpr unsigned max_visits = 16384;
+    unsigned budget{max_visits};
 
     auto quad(Point a, Point b, Point c, CurveEnds ends = {}, unsigned depth = 0) -> bool {
         if (!budget)
-            return false;
+            return edges.fail("path_curve_visits"_str, max_visits + 1, max_visits);
         --budget;
         if (sink.flat_quad(a, b, c, ends))
             return sink.line(a, c);
-        if (depth == max_subdivision)
-            return sink.flat_quad(a, b, c, {false, false}) && sink.line(a, c);
+        if (depth == max_subdivision) {
+            if (!sink.flat_quad(a, b, c, {false, false}))
+                return edges.fail("path_subdivision_depth"_str, depth + 1, max_subdivision);
+            return sink.line(a, c);
+        }
         const auto ab = between(a, b, .5), bc = between(b, c, .5);
         const auto midpoint = between(ab, bc, .5);
         return quad(a, ab, midpoint, {ends.start, false}, depth + 1) &&
@@ -86,12 +109,15 @@ template <class Sink> struct Curves {
 
     auto cubic(Point a, Point b, Point c, Point d, CurveEnds ends = {}, unsigned depth = 0) -> bool {
         if (!budget)
-            return false;
+            return edges.fail("path_curve_visits"_str, max_visits + 1, max_visits);
         --budget;
         if (sink.flat_cubic(a, b, c, d, ends))
             return sink.line(a, d);
-        if (depth == max_subdivision)
-            return sink.flat_cubic(a, b, c, d, {false, false}) && sink.line(a, d);
+        if (depth == max_subdivision) {
+            if (!sink.flat_cubic(a, b, c, d, {false, false}))
+                return edges.fail("path_subdivision_depth"_str, depth + 1, max_subdivision);
+            return sink.line(a, d);
+        }
         const auto ab = between(a, b, .5), bc = between(b, c, .5), cd = between(c, d, .5);
         const auto left = between(ab, bc, .5), right = between(bc, cd, .5);
         const auto midpoint = between(left, right, .5);
@@ -100,42 +126,40 @@ template <class Sink> struct Curves {
     }
 };
 
-auto append_fill(EdgeList &list, const Path &path, Transform to_pixels) -> Result<empty, Error> {
-    Curves curves{list};
+auto append_fill(EdgeList &list, const Path &path, Transform to_pixels) -> bool {
+    Curves curves{list, list};
     Point cursor{}, start{};
     for (const auto &command : path.commands()) {
         const auto end = command.verb == PathVerb::Close ? start : to_pixels.map(command.end);
-        if (!valid_pixel(end))
-            return Err(Error{Stage::DrawLimit});
+        if (!list.valid_pixel(end))
+            return false;
         switch (command.verb) {
         case PathVerb::Move:
             if (!list.line(cursor, start))
-                return Err(Error{Stage::DrawLimit});
+                return false;
             start = end;
             break;
         case PathVerb::Line:
         case PathVerb::Close:
             if (!list.line(cursor, end))
-                return Err(Error{Stage::DrawLimit});
+                return false;
             break;
         case PathVerb::Quadratic: {
             const auto control = to_pixels.map(command.control1);
-            if (!valid_pixel(control) || !curves.quad(cursor, control, end))
-                return Err(Error{Stage::DrawLimit});
+            if (!list.valid_pixel(control) || !curves.quad(cursor, control, end))
+                return false;
             break;
         }
         case PathVerb::Cubic: {
             const auto a = to_pixels.map(command.control1), b = to_pixels.map(command.control2);
-            if (!valid_pixel(a) || !valid_pixel(b) || !curves.cubic(cursor, a, b, end))
-                return Err(Error{Stage::DrawLimit});
+            if (!list.valid_pixel(a) || !list.valid_pixel(b) || !curves.cubic(cursor, a, b, end))
+                return false;
             break;
         }
         }
         cursor = end;
     }
-    if (!list.line(cursor, start))
-        return Err(Error{Stage::DrawLimit});
-    return Ok(empty{});
+    return list.line(cursor, start);
 }
 
 struct Stroker {
@@ -179,11 +203,11 @@ struct Stroker {
 
     template <rstd::size_t N> auto polygon(const Point (&points)[N]) -> bool {
         auto previous = to_pixels.map(points[N - 1]);
-        if (!valid_pixel(previous))
+        if (!edges.valid_pixel(previous))
             return false;
         for (auto point : points) {
             const auto next = to_pixels.map(point);
-            if (!valid_pixel(next) || !edges.line(previous, next))
+            if (!edges.valid_pixel(next) || !edges.line(previous, next))
                 return false;
             previous = next;
         }
@@ -193,23 +217,23 @@ struct Stroker {
     auto wedge(Point center, Point from, Point to, Scalar angle) -> bool {
         const auto slices = f64(angle / arc_step).ceil().to_primitive();
         if (!finite(slices) || slices > max_path_edges.to_primitive())
-            return false;
+            return edges.fail("path_stroke_arc_slices"_str, slices, max_path_edges);
         const auto count = static_cast<unsigned>(slices);
         const auto pivot = to_pixels.map(center);
         auto previous = to_pixels.map(add(center, scale(from, radius)));
-        if (!valid_pixel(pivot) || !valid_pixel(previous) || !edges.line(pivot, previous))
+        if (!edges.valid_pixel(pivot) || !edges.valid_pixel(previous) || !edges.line(pivot, previous))
             return false;
         const auto side = normal(from);
         for (unsigned i = 1; i < count; ++i) {
             const f64 theta(angle * i / count);
             const auto radial = add(scale(from, theta.cos().to_primitive()), scale(side, theta.sin().to_primitive()));
             const auto next = to_pixels.map(add(center, scale(radial, radius)));
-            if (!valid_pixel(next) || !edges.line(previous, next))
+            if (!edges.valid_pixel(next) || !edges.line(previous, next))
                 return false;
             previous = next;
         }
         const auto end = to_pixels.map(add(center, scale(to, radius)));
-        return valid_pixel(end) && edges.line(previous, end) && edges.line(end, pivot);
+        return edges.valid_pixel(end) && edges.line(previous, end) && edges.line(end, pivot);
     }
 
     auto join(Point center, Point incoming, Point outgoing, StrokeJoin type) -> bool {
@@ -310,15 +334,19 @@ struct StrokeCurve {
 };
 
 struct ArcMeasure {
+    EdgeList &edges;
     Scalar tolerance;
-    unsigned budget{262144};
+    static constexpr unsigned max_visits = 262144;
+    unsigned budget{max_visits};
 
     auto measure(const StrokeCurve &curve, Scalar error, unsigned depth = 0) -> Scalar {
         const auto chord = distance(curve.start, curve.end);
         if (curve.straight)
             return chord;
-        if (budget == 0)
+        if (budget == 0) {
+            edges.fail("path_arc_measure_visits"_str, max_visits + 1, max_visits);
             return f64::NAN_.to_primitive();
+        }
         --budget;
         const auto polygon = distance(curve.start, curve.control1) + distance(curve.control1, curve.control2) +
                              distance(curve.control2, curve.end);
@@ -402,8 +430,10 @@ struct MeasuredPath {
                 curve = {cursor, to_stroke.map(command.control1), to_stroke.map(command.control2), end, false};
             }
             const auto arc = measure.measure(curve, measure.tolerance);
-            if (!finite(arc) || !finite(position + arc))
-                return false;
+            if (!finite(arc))
+                return measure.edges.fail("path_dash_segment_length"_str, arc, f64::MAX);
+            if (!finite(position + arc))
+                return measure.edges.fail("path_dash_subpath_length"_str, position + arc, f64::MAX);
             segments.push({curve, position, arc});
             position += arc;
             cursor = end;
@@ -412,7 +442,7 @@ struct MeasuredPath {
                 finish(true);
         }
         finish(false);
-        return finite(length);
+        return finite(length) || measure.edges.fail("path_dash_length"_str, length, f64::MAX);
     }
 };
 
@@ -433,10 +463,12 @@ struct DashSpan {
 };
 
 struct DashCycle {
+    EdgeList &edges;
     Vec<DashDistance> intervals;
     DashDistance phase;
     bool solid{};
-    unsigned budget{8192};
+    static constexpr unsigned max_intervals = 8192;
+    unsigned budget{max_intervals};
 
     auto load(const StrokeDash &dash, Option<Scalar> path_length, Scalar measured) -> bool {
         const bool zero_author = path_length && *path_length == 0;
@@ -458,8 +490,10 @@ struct DashCycle {
             period.finite_part += value.finite_part;
         }
         phase = convert(dash.offset());
-        if (!finite(period.finite_part) || !finite(phase.finite_part))
-            return false;
+        if (!finite(period.finite_part))
+            return edges.fail("path_dash_period"_str, period.finite_part, f64::MAX);
+        if (!finite(phase.finite_part))
+            return edges.fail("path_dash_phase_magnitude"_str, f64(phase.finite_part).abs(), f64::MAX);
         solid = period.infinite == 0 && period.finite_part == 0;
         if (solid)
             return true;
@@ -477,7 +511,8 @@ struct DashCycle {
             if (phase.finite_part < 0)
                 phase.finite_part += period.finite_part;
         }
-        return finite(phase.finite_part);
+        return finite(phase.finite_part) ||
+               edges.fail("path_dash_phase_magnitude"_str, f64(phase.finite_part).abs(), f64::MAX);
     }
 
     auto spans(Vec<DashSpan> &output, Scalar length) -> bool {
@@ -496,7 +531,7 @@ struct DashCycle {
         Scalar position{};
         do {
             if (!budget)
-                return false;
+                return edges.fail("path_dash_intervals"_str, max_intervals + 1, max_intervals);
             --budget;
             const auto remaining = intervals[index] - offset;
             const auto next = remaining.infinite > 0
@@ -534,7 +569,7 @@ auto draw_dash(Curves<Stroker> &curves, ArcMeasure &measure, slice<MeasuredSegme
         const auto &part = segments[index];
         const auto t = measure.parameter(part.curve, span.start - part.position, part.length);
         if (!finite(t))
-            return false;
+            return measure.edges.fail("path_dash_curve_parameter"_str, t, 1);
         StrokeCurve left, right;
         part.curve.split(t, left, right);
         auto outgoing = right.start_direction(), incoming = left.end_direction();
@@ -556,7 +591,7 @@ auto draw_dash(Curves<Stroker> &curves, ArcMeasure &measure, slice<MeasuredSegme
         const auto begin = measure.parameter(part.curve, span.start - part.position, part.length);
         const auto finish = measure.parameter(part.curve, span.end - part.position, part.length);
         if (!finite(begin) || !finite(finish))
-            return false;
+            return measure.edges.fail("path_dash_curve_parameter"_str, !finite(begin) ? begin : finish, 1);
         const auto curve = part.curve.portion(begin, finish);
         if (!started) {
             start = curve.start;
@@ -573,9 +608,9 @@ auto draw_dash(Curves<Stroker> &curves, ArcMeasure &measure, slice<MeasuredSegme
 
 auto append_dashed(Curves<Stroker> &curves, const Path &path, Transform to_stroke) -> bool {
     auto &stroker = curves.sink;
-    ArcMeasure measure{stroker.tolerance / 8};
+    ArcMeasure measure{stroker.edges, stroker.tolerance / 8};
     MeasuredPath measured;
-    DashCycle cycle;
+    DashCycle cycle{stroker.edges};
     if (!measured.load(path, to_stroke, measure) ||
         !cycle.load(*stroker.style.dashes, stroker.style.path_length, measured.length))
         return false;
@@ -611,7 +646,7 @@ auto append_dashed(Curves<Stroker> &curves, const Path &path, Transform to_strok
 }
 
 auto append_stroke(EdgeList &edges, const Path &path, Transform to_pixels, const PathStroke &style, Scalar raster_x,
-                   Scalar raster_y) -> Result<empty, Error> {
+                   Scalar raster_y) -> bool {
     Transform to_stroke;
     if (style.non_scaling) {
         to_stroke = {to_pixels.a / raster_x, to_pixels.b / raster_y,  to_pixels.c / raster_x,
@@ -623,22 +658,17 @@ auto append_stroke(EdgeList &edges, const Path &path, Transform to_pixels, const
     const auto stretch = f64(rstd::cmp::max(a + b, c + d) * rstd::cmp::max(a + c, b + d)).sqrt().to_primitive();
     const auto radius = style.width / 2;
     if (stretch == 0 || radius == 0)
-        return Ok(empty{});
+        return true;
     const auto radius_pixels = radius * stretch;
     if (!finite(radius_pixels))
-        return Err(Error{Stage::DrawLimit});
+        return edges.fail("path_stroke_radius_pixels"_str, radius_pixels, f64::MAX);
     const auto arc_step = rstd::cmp::min(pi / 4, f64(8 * flatness / radius_pixels).sqrt().to_primitive());
     Stroker stroker{edges, to_pixels, style, radius, flatness / stretch, arc_step};
-    Curves curves{stroker};
-    if (style.dashes) {
-        for (const auto &interval : style.dashes->intervals()) {
-            if (interval.length != 0) {
-                if (!append_dashed(curves, path, to_stroke))
-                    return Err(Error{Stage::DrawLimit});
-                return Ok(empty{});
-            }
-        }
-    }
+    Curves curves{stroker, edges};
+    if (style.dashes)
+        for (const auto &interval : style.dashes->intervals())
+            if (interval.length != 0)
+                return append_dashed(curves, path, to_stroke);
     Point cursor{}, start{};
     bool began{}, drew{};
     for (const auto &command : path.commands()) {
@@ -669,24 +699,25 @@ auto append_stroke(EdgeList &edges, const Path &path, Transform to_pixels, const
             cursor = start;
             drew = began = false;
             if (!accepted)
-                return Err(Error{Stage::DrawLimit});
+                return false;
             continue;
         }
         if (!accepted)
-            return Err(Error{Stage::DrawLimit});
+            return false;
         cursor = end;
     }
-    if (!stroker.finish(start, cursor, false, drew))
-        return Err(Error{Stage::DrawLimit});
-    return Ok(empty{});
+    return stroker.finish(start, cursor, false, drew);
 }
 } // namespace
 
 auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixels, const Option<PathStroke> &stroke,
                        Scalar raster_x, Scalar raster_y) -> Result<empty, Error> {
-    EdgeList list{edges, rstd::cmp::min(edges.len() + max_path_edges, max_frame_edges)};
-    return stroke ? append_stroke(list, path, to_pixels, *stroke, raster_x, raster_y)
-                  : append_fill(list, path, to_pixels);
+    EdgeList list{edges, edges.len(), rstd::cmp::min(edges.len() + max_path_edges, max_frame_edges)};
+    const bool appended = stroke ? append_stroke(list, path, to_pixels, *stroke, raster_x, raster_y)
+                                 : append_fill(list, path, to_pixels);
+    if (!appended)
+        return Err(rstd::move(list.failure).unwrap());
+    return Ok(empty{});
 }
 
 void PathCache::clear() {
@@ -734,7 +765,7 @@ auto PathCache::append(Vec<PathEdge> &edges, const Path &path, Transform to_pixe
     if (entry && (*entry)->prepared) {
         const auto &cached = **entry;
         if (cached.edges.len() > max_frame_edges - edges.len())
-            return Err(Error{Stage::DrawLimit});
+            return Err(Error::limit_exceeded("frame_path_edges"_str, edges.len() + cached.edges.len(), max_frame_edges));
         edges.extend_from_slice(cached.edges.as_slice());
         (*entry)->used = true;
         auto prepared = *cached.prepared;
@@ -824,7 +855,7 @@ auto append_path_clip(Vec<PathEdge> &edges, const PathClip &clip, Transform to_w
                 return right;
         }
         if (count == PathClip::max_nodes)
-            return Err(Error{Stage::DrawLimit});
+            return Err(Error::limit_exceeded("path_clip_nodes"_str, count + 1, PathClip::max_nodes));
         ops[count++] = op;
         return Ok(empty{});
     };
@@ -849,7 +880,7 @@ auto append_path_clip(Vec<PathEdge> &edges, const PathClip &clip, Transform to_w
         include(item.end_x, item.end_y);
     }
     if (usize(count) > max_frame_edges - first)
-        return Err(Error{Stage::DrawLimit});
+        return Err(Error::limit_exceeded("frame_path_edges"_str, first + usize(count), max_frame_edges));
     for (Index index{}; index < count; ++index)
         edges.push(PathEdge(ops[index]));
     return Ok(PathClipProgram{static_cast<Index>(first.to_primitive()), count,

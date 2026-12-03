@@ -29,6 +29,10 @@ class Application {
     Option<rstd::path::PathBuf> capture_path_;
 
     auto report(gpu::Error error) -> int {
+        if (error.draw_limit) {
+            rstd::io::eprintln("renderer stage=DrawLimit vk={} {}", int(error.result), error.draw_limit->as_str());
+            return 1;
+        }
         rstd::io::eprintln("renderer stage={} vk={}", unsigned(error.stage), int(error.result));
         return 1;
     }
