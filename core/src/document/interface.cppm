@@ -86,7 +86,7 @@ class UiDocument {
     Vec<UiId> pending_layout_;
     Option<UiId> layout_requester_;
     Serial layout_work_{};
-    Vec<LayoutDiagnostic> layout_diagnostics_;
+    DocumentLayoutDiagnostics layout_diagnostics_;
     Size viewport_;
     Option<Box<TextService>> text_service_;
     Option<Size> default_text_line_size_;
@@ -107,8 +107,27 @@ class UiDocument {
     Vec<rstd::rc::Weak<UiTargetState>> value_targets_;
     Vec<UiId> observed_viewports_;
     bool pending_viewports_{};
-    Vec<rstd::rc::Rc<GeometryObserver>> observed_geometry_;
-    bool pending_geometry_{};
+    struct GeometryObservations {
+        struct NodeKey {
+            UiId id;
+            friend auto operator<(NodeKey a, NodeKey b) -> bool {
+                return a.id.slot != b.id.slot ? a.id.slot < b.id.slot : a.id.generation < b.id.generation;
+            }
+        };
+        enum Role : unsigned { Endpoint = 1, Ancestor = 2 };
+        using Subscribers = rstd::collections::HashMap<Serial, unsigned>;
+        rstd::collections::HashMap<Serial, rstd::rc::Rc<GeometryObserver>> observers;
+        rstd::collections::BTreeMap<NodeKey, Subscribers> by_node;
+        rstd::collections::BTreeMap<Serial, bool> pending;
+        Option<UiUpdate> base;
+        Serial next{1};
+        bool stale{};
+
+        void unindex(Serial key, GeometryObserver &observer);
+        void index(Serial key, GeometryObserver &observer, const UiUpdate &snapshot);
+        void remove(Serial key);
+        void invalidate(const UiUpdate &snapshot);
+    } geometry_;
     Serial next_lease_{1};
     Vec<PaintDiagnostic> paint_diagnostics_;
     UpdateTimings *active_timings_{};
@@ -965,7 +984,7 @@ class UiDocument {
     }
   public:
     auto invalidate_layout(UiId id) -> Result<empty, UiError>;
-    auto layout_diagnostics() const -> slice<LayoutDiagnostic> { return layout_diagnostics_.as_slice(); }
+    auto layout_diagnostics() const -> slice<LayoutDiagnostic> { return layout_diagnostics_.view(); }
     auto patch_style(UiId id, const NodeStylePatch &patch) -> Result<empty, UiError>;
     auto set_layout(UiId id, LayoutStyle value) -> Result<empty, UiError>;
     auto premeasure_detached(UiId id, LayoutConstraints constraints) -> Result<Size, UiError>;
@@ -992,47 +1011,27 @@ class UiDocument {
     auto on_geometry_changed(UiId source, UiId reference, auto callback) -> Result<Binding, UiError> {
         if (!valid(source) || !valid(reference))
             return Err(UiError::InvalidId);
-        observed_geometry_.retain([](const auto &observer) { return observer->subscriber.alive(); });
-        if (observed_geometry_.len() >= usize(4096))
+        if (geometry_.observers.len() >= usize(4096) || geometry_.next == ~Serial{})
             return Err(UiError::Limit);
         auto observer = rstd::rc::make_rc<GeometryObserver>(source, reference);
         auto connected = observer.get()->changed.connect(bindings_, rstd::move(callback));
         if (connected.is_err())
             return Err(UiError::Limit);
         auto binding = rstd::move(connected).unwrap();
+        if (!binding.alive())
+            return Ok(rstd::move(binding));
         observer.get()->subscriber = binding.guard();
-        observed_geometry_.push(rstd::move(observer));
-        pending_geometry_ = true;
+        const auto key = geometry_.next++;
+        geometry_.observers.insert(key, rstd::move(observer));
+        geometry_.pending.insert(key, true);
+        binding.guard().notify_disconnect([this, key] { geometry_.remove(key); });
         bindings_.wake();
         return Ok(rstd::move(binding));
     }
-    auto pending_geometry_callbacks() const -> bool { return pending_geometry_; }
-    template <class Snapshot> auto dispatch_geometry_callbacks(const Snapshot &snapshot) -> Result<empty, UiError> {
-        auto scope = acquire_route();
-        if (scope.is_err())
-            return Err(scope.unwrap_err());
-        if (snapshot.document() != session_)
-            return Err(UiError::InvalidValue);
-        pending_geometry_ = false;
-        auto observers = Vec<rstd::rc::Rc<GeometryObserver>>::from(observed_geometry_.as_slice());
-        for (auto &observer : observers) {
-            if (!frame_current(snapshot.revision())) {
-                pending_geometry_ = true;
-                return Ok(empty{});
-            }
-            if (!observer->subscriber.alive())
-                continue;
-            auto geometry = relative_geometry(snapshot, observer->source, observer->reference);
-            if (observer->initialized && observer->published == geometry)
-                continue;
-            observer.get()->initialized = true;
-            observer.get()->published = geometry;
-            auto emitted = observer.get()->changed.emit(geometry);
-            if (emitted.is_err())
-                return Err(UiError::Routing);
-        }
-        observed_geometry_.retain([](const auto &observer) { return observer->subscriber.alive(); });
-        return Ok(empty{});
+    auto pending_geometry_callbacks() const -> bool { return geometry_.stale || !geometry_.pending.is_empty(); }
+    auto dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result<empty, UiError>;
+    auto dispatch_geometry_callbacks(const InputSnapshot &snapshot) -> Result<empty, UiError> {
+        return dispatch_geometry_callbacks(snapshot.update_);
     }
     // Observers receive a completed layout snapshot; structural changes must be deferred.
     auto on_viewport_changed(UiId id, auto callback) -> Result<Binding, UiError> {

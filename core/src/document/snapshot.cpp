@@ -144,7 +144,7 @@ auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Data &output, Ve
         return Some(UiError::Limit);
     auto &node = *resolve(id);
     if (node.constraint_conflict)
-        layout_diagnostics_.push(LayoutDiagnostic{id, LayoutIssue::ConstraintConflict});
+        layout_diagnostics_.conflict(id, true);
     if (node.paint_dirty && !node.frozen_paint) {
         if (deferred_paint)
             deferred_paint->push(UiId(id));
@@ -220,8 +220,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
             bool &active;
             ~LayoutScope() { active = false; }
         } scope{layout_active_};
-        layout_diagnostics_.retain(
-            [](const LayoutDiagnostic &d) { return d.issue == LayoutIssue::ConstraintConflict; });
+        layout_diagnostics_.clear_failures();
         layout_work_ = 0;
         for (Index pass{}; pass < 16; ++pass) {
             ++stats_.layout_passes;
@@ -280,16 +279,12 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
     } else {
         output.nodes = base->nodes;
         output.count = base->count;
-        if (needed_layout || !layout_diagnostics_.is_empty())
-            layout_diagnostics_.retain([&](const LayoutDiagnostic &d) {
-                auto node = resolve(d.node);
-                return node && node->constraint_conflict && mounted(d.node) &&
-                       !input_change_index_.contains_key(d.node.slot);
-            });
+        layout_diagnostics_.clear_failures();
         for (auto id : input_changes_) {
             const auto *prior_slot = base->nodes.get(id.slot);
             auto node = resolve(id);
             if (!node || !mounted(id)) {
+                layout_diagnostics_.conflict(id, false);
                 if (prior_slot) {
                     output.nodes.erase(id.slot);
                     --output.count;
@@ -300,8 +295,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
             const auto *previous = prior_slot && prior_slot->id == id ? prior_slot : nullptr;
             if (!prior_slot)
                 ++output.count;
-            if (node->constraint_conflict)
-                layout_diagnostics_.push({id, LayoutIssue::ConstraintConflict});
+            layout_diagnostics_.conflict(id, node->constraint_conflict);
             if (node->paint_dirty && !node->frozen_paint) {
                 if (!recording)
                     deferred.push(UiId(id));

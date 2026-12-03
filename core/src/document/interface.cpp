@@ -553,4 +553,146 @@ auto UiDocument::apply_values(UiValueBatch batch) -> Result<usize, UiValueBatchE
     }
     return Ok(changed_count);
 }
+
+void UiDocument::GeometryObservations::unindex(Serial key, GeometryObserver &observer) {
+    for (auto id : observer.dependencies) {
+        auto entries = by_node.get_mut(NodeKey{id}).unwrap();
+        entries->remove(key);
+        if (entries->is_empty())
+            by_node.remove(NodeKey{id});
+    }
+    observer.dependencies.clear();
+}
+
+void UiDocument::GeometryObservations::index(Serial key, GeometryObserver &observer, const UiUpdate &snapshot) {
+    unindex(key, observer);
+    const UiId endpoints[]{observer.source, observer.reference};
+    for (auto id : endpoints) {
+        auto cursor = Some(id);
+        for (unsigned depth{}; cursor && depth < 256; ++depth) {
+            NodeKey node{*cursor};
+            auto entries = by_node.get_mut(node);
+            if (!entries) {
+                by_node.insert(node, Subscribers{});
+                entries = by_node.get_mut(node);
+            }
+            unsigned role = depth ? Ancestor : Endpoint;
+            if (auto previous = (*entries)->get_mut(key)) {
+                **previous |= role;
+            } else {
+                (*entries)->insert(key, role);
+                observer.dependencies.push(UiId(*cursor));
+            }
+            const auto *visual = snapshot.get(*cursor);
+            if (!visual)
+                break;
+            cursor = visual->parent;
+        }
+    }
+}
+
+void UiDocument::GeometryObservations::remove(Serial key) {
+    auto removed = observers.remove(key);
+    if (removed)
+        unindex(key, *removed->get());
+    pending.remove(key);
+    if (observers.is_empty()) {
+        base = None();
+        stale = false;
+    }
+}
+
+void UiDocument::GeometryObservations::invalidate(const UiUpdate &snapshot) {
+    if (base) {
+        if (auto changes = snapshot.changes_from(*base)) {
+            for (auto id : *changes) {
+                auto subscribers = by_node.get(NodeKey{id});
+                if (!subscribers)
+                    continue;
+                const auto *before = base->get(id), *now = snapshot.get(id);
+                const bool path = !before || !now || before->parent != now->parent;
+                unsigned affected{};
+                if (path || before->properties.transform != now->properties.transform ||
+                    before->properties.visible != now->properties.visible) {
+                    affected = Endpoint | Ancestor;
+                } else {
+                    if (before->mount_generation != now->mount_generation || before->layout_bounds != now->layout_bounds)
+                        affected |= Endpoint;
+                    if (before->properties.child_transform != now->properties.child_transform)
+                        affected |= Ancestor;
+                }
+                if (!affected)
+                    continue;
+                auto entries = (*subscribers)->iter();
+                while (auto entry = entries.next()) {
+                    if (!(affected & *entry->get<1>()))
+                        continue;
+                    auto key = *entry->get<0>();
+                    if (auto queued = pending.get_mut(key))
+                        **queued |= path;
+                    else
+                        pending.insert(key, path);
+                }
+            }
+        } else {
+            auto keys = observers.keys();
+            while (auto key = keys.next())
+                pending.insert(**key, true);
+        }
+    }
+    // All unprocessed observers stay queued if a callback invalidates this publication.
+    base = Some(UiUpdate(snapshot));
+}
+
+auto UiDocument::dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result<empty, UiError> {
+    auto scope = acquire_route();
+    if (scope.is_err())
+        return Err(scope.unwrap_err());
+    if (snapshot.document() != session_)
+        return Err(UiError::InvalidValue);
+    if (geometry_.observers.is_empty())
+        return Ok(empty{});
+    if (!bindings_.open()) {
+        geometry_ = GeometryObservations{};
+        return Ok(empty{});
+    }
+    geometry_.stale = !frame_current(snapshot.revision());
+    if (geometry_.stale)
+        return Ok(empty{});
+    auto work = UiWorkProbes::span(active_work_probes_, UiWork::RelativeGeometry);
+    auto counts = active_work_probes_ ? &active_work_probes_->counts(UiWork::RelativeGeometry) : nullptr;
+    geometry_.invalidate(snapshot);
+    const auto cutoff = geometry_.next;
+    while (auto first = geometry_.pending.first_key_value()) {
+        if (*first->get<0>() >= cutoff)
+            break;
+        auto entry = geometry_.pending.pop_first().unwrap();
+        auto key = entry.get<0>();
+        auto observer = *geometry_.observers.get(key).unwrap();
+        if (!observer->subscriber.alive()) {
+            geometry_.remove(key);
+            continue;
+        }
+        if (entry.get<1>())
+            geometry_.index(key, *observer.get(), snapshot);
+        if (counts)
+            ++counts->checked;
+        auto value = relative_geometry(snapshot, observer->source, observer->reference);
+        if (observer->initialized && observer->published == value)
+            continue;
+        if (observer.get()->changed.emit(value).is_err()) {
+            geometry_.pending.insert(key, false);
+            return Err(UiError::Routing);
+        }
+        observer.get()->initialized = true;
+        observer.get()->published = value;
+        if (counts)
+            ++counts->changed;
+        if (!frame_current(snapshot.revision())) {
+            geometry_.stale = !geometry_.observers.is_empty();
+            break;
+        }
+    }
+    return Ok(empty{});
+}
 } // namespace vui

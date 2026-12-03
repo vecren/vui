@@ -8,11 +8,64 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+class DocumentLayoutDiagnostics {
+    rstd::collections::BTreeMap<Index, UiId> conflicts_;
+    Vec<LayoutDiagnostic> failures_;
+    mutable Option<Vec<LayoutDiagnostic>> combined_;
+
+  public:
+    void conflict(UiId id, bool present) {
+        auto previous = conflicts_.get(id.slot);
+        if (present ? previous && **previous == id : !previous)
+            return;
+        if (present)
+            conflicts_.insert(id.slot, id);
+        else
+            conflicts_.remove(id.slot);
+        combined_ = None();
+    }
+    void clear() {
+        conflicts_.clear();
+        clear_failures();
+        combined_ = None();
+    }
+    void clear_failures() { restore_failures(usize()); }
+    void push(LayoutDiagnostic value) {
+        failures_.push(rstd::move(value));
+        combined_ = None();
+    }
+    auto failure_count() const -> usize { return failures_.len(); }
+    auto last_failure_on(UiId id) const -> bool {
+        return !failures_.is_empty() && failures_[failures_.len() - usize(1)].node == id;
+    }
+    void restore_failures(usize size) {
+        if (failures_.len() <= size)
+            return;
+        failures_.truncate(size);
+        combined_ = None();
+    }
+    auto view() const -> slice<LayoutDiagnostic> {
+        if (conflicts_.is_empty())
+            return failures_.as_slice();
+        if (!combined_) {
+            auto result = Vec<LayoutDiagnostic>::with_capacity(conflicts_.len() + failures_.len());
+            auto conflicts = conflicts_.values();
+            while (auto id = conflicts.next())
+                result.push({**id, LayoutIssue::ConstraintConflict});
+            for (const auto &diagnostic : failures_)
+                result.push(LayoutDiagnostic(diagnostic));
+            combined_ = Some(rstd::move(result));
+        }
+        return combined_->as_slice();
+    }
+};
+
 struct DocumentGeometryObserver {
     UiId source, reference;
     Signal<void(Option<RelativeGeometry>)> changed;
     BindingGuard subscriber;
     Option<RelativeGeometry> published;
+    Vec<UiId> dependencies;
     bool initialized{};
     DocumentGeometryObserver(UiId from, UiId to) : source(from), reference(to) {}
 };

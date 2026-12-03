@@ -115,7 +115,16 @@ struct DrawSegment {
     bool layers{};
 };
 struct DrawSources {
-    vrento::fg::ResourceVersion primary{}, original{}, mask{};
+    static constexpr Index none = vrento::fg::invalid_index;
+    Index primary{none}, original{none}, mask{none};
+};
+struct PassDrawSources {
+    Vec<vrento::fg::ResourceVersion> sampled;
+    Vec<DrawSources> draws;
+};
+struct SampleUse {
+    rg::PassId pass;
+    Index ordinal{};
 };
 struct SampleBinding {
     DrawKind kind;
@@ -123,11 +132,13 @@ struct SampleBinding {
     rstd::sync::Arc<SampledImage> gpu;
     Vec<tex::TextureUpload> uploads;
     rg::ResourceId texture;
+    SampleUse use;
 };
 struct ExternalBinding {
     TextureFrame frame;
     tex::TextureViewRef view;
     rg::ResourceId texture;
+    SampleUse use;
 };
 struct OwnedFrame;
 struct UiFrameData;
@@ -185,7 +196,7 @@ struct FrameGpu {
 struct UiFrameData {
     rstd::sync::Arc<FrameGpu> gpu;
     Vec<PaintItem> items;
-    Vec<DrawSources> sources;
+    PassDrawSources sources;
     Index first{};
     DrawOptions options;
     rstd::sync::Arc<DrawStats> stats;
@@ -428,10 +439,16 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
     VkSampler previous_sampler{};
     Index instance = frame.first;
     usize paint_index{};
-    rstd::collections::HashMap<vrento::fg::ResourceVersion, VkImageView> sampled_views;
+    Vec<VkImageView> sampled_views;
+    sampled_views.reserve(frame.sources.sampled.len());
     for (const auto &use : pass.uses) {
         if (use.access != rg::GraphAccess::Read || use.usage != rg::PassUsage::Sampled)
             continue;
+        // Lowering keeps sampled inputs in declaration order. Never use a different version's view.
+        const auto i = sampled_views.len();
+        if (i >= frame.sources.sampled.len() ||
+            frame.sources.sampled[i] != vrento::fg::ResourceVersion{use.resource, use.version})
+            return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id, use.resource});
         auto bound = bindings.resolve(use.binding);
         auto texture = bound ? (*bound)->Texture() : None<tex::TextureViewRef>();
         if (!texture)
@@ -439,26 +456,21 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
         auto native = rstd_try(vk::native_view(*texture),
                                Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id, use.resource,
                                                            vk::GraphExecutionCause::Texture(rstd::move(_e))}));
-        (void)sampled_views.insert({use.resource, use.version}, native);
+        sampled_views.push(VkImageView(native));
     }
-    auto sampled_view = [&](vrento::fg::ResourceVersion source) -> Result<VkImageView, vk::GraphExecutionError> {
-        auto view = sampled_views.get(source);
-        if (!view)
-            return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id, source.resource});
-        return Ok(VkImageView(**view));
+    if (sampled_views.len() != frame.sources.sampled.len())
+        return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id,
+                                           frame.sources.sampled[sampled_views.len()].resource});
+    const auto view = [&](Index index) -> VkImageView {
+        return index == DrawSources::none ? VK_NULL_HANDLE : sampled_views[usize(index)];
     };
     for (const auto &paint : frame.items) {
         PreparedDraw item{{}, paint.kind, instance++, 1, paint.blend};
         if (context.scissors)
             item.scissor = paint.clip == no_clip ? context.scissors->full : context.scissors->rects[usize(paint.clip)];
-        VkImageView source_view{}, original_view{}, mask_view{};
-        auto sources = frame.sources[paint_index++];
-        if (samples_texture(item.kind))
-            source_view = rstd_try(sampled_view(sources.primary));
-        if (sources.original.resource.valid())
-            original_view = rstd_try(sampled_view(sources.original));
-        if (sources.mask.resource.valid())
-            mask_view = rstd_try(sampled_view(sources.mask));
+        const auto &sources = frame.sources.draws[paint_index++];
+        auto source_view = view(sources.primary), original_view = view(sources.original),
+             mask_view = view(sources.mask);
         // A shader with a conditional sample still needs every declared image bound.
         if (layer_composite(item.kind) || item.kind == DrawKind::LayerFilter)
             original_view = original_view ? original_view : source_view;
@@ -563,7 +575,13 @@ struct UiAssets {
     vvk::Sampler sampler, glyph_sampler;
     Vec<vrento::resource::PipelineRecipeHandle> recipes;
     Option<vrento::resource::PipelineRecipeHandle> presentation_recipe;
-    Vec<vrento::resource_registry::PipelineResourceResult> warmed;
+    struct WarmTarget {
+        vk::PipelinePassSignature signature;
+        Vec<Option<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>>> pins;
+        usize ready{};
+    };
+    Vec<WarmTarget> warm_targets;
+    u64 warm_generation{};
     Option<vk::PipelinePreparationQueue> preparation;
     explicit UiAssets(vk::DeviceSession owner)
         : session(rstd::move(owner)), descriptors(session.graphics_resources().descriptors),
@@ -579,12 +597,13 @@ struct UiAssets {
         return *(**descriptors.Resolve(layout->physical->descriptor_layouts[usize()])).layout;
     }
     auto initialize(vk::PipelinePreparationMode) -> Result<empty, Error>;
+    auto warm(const vk::RenderPassResourceDesc &, usize first = {}) -> Result<bool, Error>;
     auto register_backdrop() -> Result<empty, Error>;
     auto register_layers() -> Result<empty, Error>;
     auto prepare_presentation(const vk::RenderPassResourceDesc &)
         -> Result<vrento::resource_registry::PipelineResourceResult, Error>;
     template <class Shader>
-    auto register_pipeline(const Shader &, ImageBlend, bool replace, bool warm = true) -> Result<empty, Error>;
+    auto register_pipeline(const Shader &, ImageBlend, bool replace, bool eager = true) -> Result<empty, Error>;
 };
 struct UiPrepared {
     rstd::sync::Arc<FrameGpu> gpu;
@@ -1684,26 +1703,52 @@ auto pipeline_description(vrento::resource::PipelineLayoutHandle layout, const S
     return description;
 }
 template <class Shader>
-auto UiAssets::register_pipeline(const Shader &fragment, ImageBlend blend, bool replace, bool warm)
+auto UiAssets::register_pipeline(const Shader &fragment, ImageBlend blend, bool replace, bool eager)
     -> Result<empty, Error> {
     auto description = pipeline_description(layout->handle, fragment, blend, replace);
     const auto signature = vk::MakeRenderPassResourceDesc(description);
     auto recipe = pipelines.RegisterRecipe(rstd::move(description), layouts);
     if (recipe.is_none())
         return Err(Error{Stage::Pipeline});
-    auto handle = recipe.unwrap();
-    recipes.push(vrento::resource::PipelineRecipeHandle(handle));
-    if (replace || !warm)
-        return Ok(empty{});
-    auto value = rstd_try(preparation->prepare(handle, signature),
-                          Err(Error::resource(Stage::Pipeline, rstd::move(_e))));
-    if (value.error)
-        return Err(Error::resource(Stage::Pipeline, value.error.take().unwrap()));
-    if (value.status == vk::PipelineReadiness::Failed)
-        return Err(Error{Stage::Pipeline});
-    if (value.pipeline)
-        warmed.push(value.pipeline.take().unwrap());
+    recipes.push(recipe.unwrap());
+    if (!replace && eager)
+        (void)rstd_try(warm(signature, recipes.len() - usize(1)));
     return Ok(empty{});
+}
+
+auto UiAssets::warm(const vk::RenderPassResourceDesc &signature, usize first) -> Result<bool, Error> {
+    if (session.lost())
+        return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
+    if (warm_generation != pipelines.generation()) {
+        warm_targets.clear();
+        warm_generation = pipelines.generation();
+    }
+    auto compatible = vk::MakePipelinePassSignature(signature);
+    usize index{};
+    while (index < warm_targets.len() && warm_targets[index].signature != compatible)
+        ++index;
+    if (index == warm_targets.len())
+        warm_targets.push(WarmTarget{compatible});
+    auto &target = warm_targets[index];
+    if (target.ready == recipes.len())
+        return Ok(true);
+    while (target.pins.len() < recipes.len())
+        target.pins.push({});
+    for (usize i = first; i < recipes.len(); ++i) {
+        if (target.pins[i])
+            continue;
+        auto value = rstd_try(preparation->prepare(recipes[i], signature),
+                              Err(Error::resource(Stage::Pipeline, rstd::move(_e))));
+        if (value.error)
+            return Err(Error::resource(Stage::Pipeline, value.error.take().unwrap()));
+        if (value.status == vk::PipelineReadiness::Pending)
+            continue;
+        if (value.status != vk::PipelineReadiness::Ready || !value.pipeline)
+            return Err(Error{Stage::Pipeline});
+        target.pins[i] = Some(rstd::move(value.pipeline->pipeline));
+        ++target.ready;
+    }
+    return Ok(target.ready == recipes.len());
 }
 
 auto UiAssets::register_backdrop() -> Result<empty, Error> {
@@ -2248,28 +2293,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         width > self.device().limits().maxImageDimension2D || height > self.device().limits().maxImageDimension2D ||
         plan.pass_count() > usize(1024) || plan.clips().len() > usize(65535))
         return Err(Error{Stage::Unsupported});
-    VkFormat formats[]{format,
-                       target_override ? vk::ToVkType(target_override->texture().description().format) : format};
-    bool pending{};
-    for (auto target_format : formats) {
-        vk::RenderPassResourceDesc signature;
-        signature.color_format = target_format;
-        for (const auto &recipe : (**self.assets).recipes) {
-            auto value = rstd_try((**self.assets).preparation->prepare(recipe, signature),
-                                  Err(Error::resource(Stage::Pipeline, rstd::move(_e))));
-            if (value.error)
-                return Err(Error::resource(Stage::Pipeline, value.error.take().unwrap()));
-            pending |= value.status == vk::PipelineReadiness::Pending;
-            if (value.pipeline) {
-                bool retained{};
-                for (const auto &cached : (**self.assets).warmed)
-                    retained |= cached.handle == value.pipeline->handle;
-                if (!retained)
-                    (**self.assets).warmed.push(value.pipeline.take().unwrap());
-            }
-        }
-    }
-    if (pending)
+    auto &assets = **self.assets;
+    auto ready = rstd_try(assets.warm({.color_format = format}));
+    auto target_format = target_override ? vk::ToVkType(target_override->texture().description().format) : format;
+    if (target_format != format)
+        ready &= rstd_try(assets.warm({.color_format = target_format}));
+    if (!ready)
         return Err(Error{Stage::Pending, VK_NOT_READY});
     self.acknowledge_uploads();
     self.scopes.collect();
@@ -2527,8 +2556,27 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     auto instances = host_buffer(frame.gpu->instances);
     const auto path_edges = frame.gpu->path_edges.capacity ? host_buffer(frame.gpu->path_edges) : rg::ResourceId{};
     const auto gradient_data = frame.gpu->gradient_data.capacity ? host_buffer(frame.gpu->gradient_data) : rg::ResourceId{};
-    for (auto &page : frame.samples)
+    Vec<Index> glyph_samples, image_samples;
+    for (usize i{}; i < frame.samples.len(); ++i) {
+        auto &page = frame.samples[i];
         page.texture = texture(page.gpu->view, true);
+        auto &indices = page.kind == DrawKind::Glyph ? glyph_samples : image_samples;
+        const auto cache = usize(page.cache_index);
+        if (indices.len() <= cache)
+            indices.resize(cache + usize(1), DrawSources::none);
+        indices[cache] = Index(i.to_primitive());
+    }
+    auto cached_sample = [&](const PaintItem &paint) -> SampleBinding * {
+        const auto &indices = paint.kind == DrawKind::Glyph ? glyph_samples : image_samples;
+        const auto cache = usize(paint.resource_index);
+        if (cache >= indices.len() || indices[cache] == DrawSources::none)
+            return nullptr;
+        return &frame.samples[usize(indices[cache])];
+    };
+    Vec<PassDrawSources> draw_sources;
+    draw_sources.reserve(frame.segments.len());
+    Vec<Vec<SampleUse>> target_reads;
+    target_reads.resize_with(frame.textures.len(), [] { return Vec<SampleUse>{}; });
     for (usize index{}; index < frame.segments.len(); ++index) {
         const auto &segment = frame.segments[index];
         auto target = frame.textures[usize(segment.target)];
@@ -2555,45 +2603,69 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                                            rg::PassStages::Fragment));
                 break;
             }
-        auto sample = [&](rg::ResourceId id, rg::GraphIndex version) {
-            for (const auto &use : pass.uses)
-                if (use.resource == id && use.version == version && use.usage == rg::PassUsage::Sampled)
-                    return;
+        PassDrawSources sources;
+        auto sample = [&](rg::ResourceId id, rg::GraphIndex version) -> Result<Index, Error> {
+            if (!id.valid() || id.value > graph.resources.len().to_primitive() ||
+                graph.resources[usize(id.value - 1)].id != id)
+                return Err(Error::graph(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id, id}));
             rg::PassResourceUse use{id, version, rg::GraphAccess::Read, rg::PassUsage::Sampled,
                                     rg::PassStages::Fragment};
-            for (const auto &resource : graph.resources)
-                if (resource.id == id) {
-                    use.range.mip_count = resource.mips;
-                    use.range.layer_count = resource.layers;
-                }
+            const auto &resource = graph.resources[usize(id.value - 1)];
+            use.range.mip_count = resource.mips;
+            use.range.layer_count = resource.layers;
             pass.uses.push(rstd::move(use));
+            const auto ordinal = Index(sources.sampled.len().to_primitive());
+            sources.sampled.push({id, version});
+            return Ok(Index(ordinal));
         };
-        for (const auto &page : frame.samples)
-            for (const auto &item : frame.items[usize(index)])
-                if (item.kind == page.kind && item.resource_index == page.cache_index) {
-                    sample(page.texture, 0);
-                    break;
-                }
-        for (usize external_index{}; external_index < frame.externals.len(); ++external_index)
-            for (const auto &item : frame.items[usize(index)]) {
-                if (item.kind != DrawKind::External || usize(item.resource_index) != external_index)
-                    continue;
-                auto &external = frame.externals[external_index];
-                if (!external.texture.valid()) {
-                    external.texture = texture(external.view, true);
-                    ++frame.stats->used_external_frames;
-                }
-                sample(external.texture, 0);
-                break;
-            }
+        auto target_sample = [&](Index target, Index version) -> Result<Index, Error> {
+            auto &reads = target_reads[usize(target)];
+            if (reads.len() <= usize(version))
+                reads.resize(usize(version) + usize(1), SampleUse{});
+            auto &use = reads[usize(version)];
+            if (use.pass != pass.id)
+                use = {pass.id, rstd_try(sample(frame.textures[usize(target)], version))};
+            return Ok(Index(use.ordinal));
+        };
         for (const auto &item : frame.items[index]) {
-            if (uses_pass_texture(item.kind))
-                sample(frame.textures[usize(item.source_target)], item.source_version);
-            if (item.original_target != no_clip)
-                sample(frame.textures[usize(item.original_target)], item.original_version);
-            if (item.mask_target != no_clip)
-                sample(frame.textures[usize(item.mask_target)], item.mask_version);
+            if (item.kind == DrawKind::Glyph || item.kind == DrawKind::Image) {
+                auto *page = cached_sample(item);
+                if (!page)
+                    return Err(Error::graph(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id}));
+                page->use.pass = pass.id;
+            } else if (item.kind == DrawKind::External)
+                frame.externals[usize(item.resource_index)].use.pass = pass.id;
         }
+        for (auto &page : frame.samples)
+            if (page.use.pass == pass.id)
+                page.use.ordinal = rstd_try(sample(page.texture, 0));
+        for (auto &external : frame.externals) {
+            if (external.use.pass != pass.id)
+                continue;
+            if (!external.texture.valid()) {
+                external.texture = texture(external.view, true);
+                ++frame.stats->used_external_frames;
+            }
+            external.use.ordinal = rstd_try(sample(external.texture, 0));
+        }
+        sources.draws.reserve(frame.items[index].len());
+        for (const auto &item : frame.items[index]) {
+            DrawSources draw;
+            if (uses_pass_texture(item.kind))
+                draw.primary = rstd_try(target_sample(item.source_target, item.source_version));
+            else if (item.kind == DrawKind::External)
+                draw.primary = frame.externals[usize(item.resource_index)].use.ordinal;
+            else if (item.kind == DrawKind::Glyph || item.kind == DrawKind::Image)
+                draw.primary = cached_sample(item)->use.ordinal;
+            else if (samples_texture(item.kind))
+                return Err(Error::graph(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id}));
+            if (item.original_target != no_clip)
+                draw.original = rstd_try(target_sample(item.original_target, item.original_version));
+            if (item.mask_target != no_clip)
+                draw.mask = rstd_try(target_sample(item.mask_target, item.mask_version));
+            sources.draws.push(rstd::move(draw));
+        }
+        draw_sources.push(rstd::move(sources));
         rg::GraphicsDescription graphics;
         graphics.color = Some(rg::GraphAttachment{target, segment.version, segment.load});
         pass.graphics = Some(graphics);
@@ -2684,26 +2756,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (options.scissor && !coverage.is_empty())
         scissors = Some(rstd::sync::Arc<ClipScissors>::make(build_clip_scissors(coverage.as_slice(), frame.extent)));
     for (usize index{}; index < frame.segments.len(); ++index) {
-        UiFrameData data{frame.gpu.clone(), {}, {}, frame.item_offsets[index], frame.options, frame.stats.clone()};
+        UiFrameData data{frame.gpu.clone(), rstd::move(frame.items[index]), rstd::move(draw_sources[index]),
+                         frame.item_offsets[index], frame.options, frame.stats.clone()};
         if (usize(frame.segments[index].target) < logical_passes)
             data.scissors = scissors.clone();
-        data.items = rstd::move(frame.items[index]);
-        for (const auto &paint : data.items) {
-            DrawSources sources;
-            if (uses_pass_texture(paint.kind))
-                sources.primary = {frame.textures[usize(paint.source_target)], paint.source_version};
-            else if (paint.kind == DrawKind::External)
-                sources.primary.resource = frame.externals[usize(paint.resource_index)].texture;
-            else if (paint.kind == DrawKind::Glyph || paint.kind == DrawKind::Image)
-                for (const auto &sample : frame.samples)
-                    if (sample.kind == paint.kind && sample.cache_index == paint.resource_index)
-                        sources.primary.resource = sample.texture;
-            if (paint.original_target != no_clip)
-                sources.original = {frame.textures[usize(paint.original_target)], paint.original_version};
-            if (paint.mask_target != no_clip)
-                sources.mask = {frame.textures[usize(paint.mask_target)], paint.mask_version};
-            data.sources.push(rstd::move(sources));
-        }
         inputs.push(rstd_try(compiled.frame<UiDrawPass>({index.to_primitive() + 2}, 1, rstd::move(data)),
                              Err(Error::graph(rstd::move(_e)))));
     }

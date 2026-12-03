@@ -493,7 +493,7 @@ auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> 
         for (auto child : node.children)
             nodes.push(UiId(child));
     }
-    const auto diagnostics = layout_diagnostics_.len();
+    const auto diagnostics = layout_diagnostics_.failure_count();
     const auto old_stats = stats_;
     const auto work = layout_work_;
     Vec<UiPhaseDiagnostic> phase_diagnostics;
@@ -506,8 +506,7 @@ auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> 
     layout_active_ = false;
     layout_work_ = work;
     stats_ = old_stats;
-    while (layout_diagnostics_.len() > diagnostics)
-        (void)layout_diagnostics_.pop();
+    layout_diagnostics_.restore_failures(diagnostics);
     if (!phase_transaction.candidates.is_empty()) {
         const auto dirty = layout_dirty_;
         discard_phase_reads(phase_transaction);
@@ -576,14 +575,17 @@ auto UiDocument::measure_node(UiId id, LayoutConstraints available, Index depth,
     auto max_height = intersection(style.max_height, available.max_height);
     auto min_width = maximum(style.min_width, available.min_width);
     auto min_height = maximum(style.min_height, available.min_height);
-    if (!intrinsic)
-        node.constraint_conflict =
+    if (!intrinsic) {
+        const bool conflict =
             (available.max_width.is_some() &&
              (min_width > *available.max_width || (style.width.is_some() && *style.width > *available.max_width))) ||
             (available.max_height.is_some() &&
              (min_height > *available.max_height || (style.height.is_some() && *style.height > *available.max_height))) ||
             (style.max_width.is_some() && *style.max_width < available.min_width) ||
             (style.max_height.is_some() && *style.max_height < available.min_height);
+        if (rstd::exchange(node.constraint_conflict, conflict) != conflict)
+            invalidate_input(id);
+    }
     // Parent constraints take precedence over a child's preferred range.
     if (max_width.is_some())
         max_width = Some(maximum(*max_width, available.min_width));
@@ -621,7 +623,7 @@ auto UiDocument::measure_node(UiId id, LayoutConstraints available, Index depth,
     auto content = measure_modifier(id, usize(), inner, depth, intrinsic);
     if (content.is_err()) {
         if (!intrinsic && content.unwrap_err() != UiError::LayoutPending && !node.modifiers.is_empty() &&
-            (layout_diagnostics_.is_empty() || layout_diagnostics_[layout_diagnostics_.len() - usize(1)].node != id))
+            !layout_diagnostics_.last_failure_on(id))
             layout_failure(id, LayoutIssue::Strategy, content.unwrap_err());
         return content;
     }

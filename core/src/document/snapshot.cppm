@@ -394,6 +394,7 @@ class UiUpdate {
 
 class InputSnapshot {
     UiUpdate update_;
+    friend class UiDocument;
 
   public:
     InputSnapshot(UiUpdate update) : update_(rstd::move(update)) {}

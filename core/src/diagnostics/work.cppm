@@ -18,6 +18,7 @@ enum class UiWork {
     PruneRoutes,
     IndexRoutes,
     PollInputReceivers,
+    RelativeGeometry,
     Count
 };
 

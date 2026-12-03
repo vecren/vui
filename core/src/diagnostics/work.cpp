@@ -18,7 +18,8 @@ auto work_label(UiWork stage) -> ref<str> {
                                        "hover.hit"_str,
                                        "routes.prune"_str,
                                        "routes.index"_str,
-                                       "input.poll_receivers"_str};
+                                       "input.poll_receivers"_str,
+                                       "geometry.relative"_str};
     static_assert(sizeof(labels) / sizeof(labels[0]) == unsigned(UiWork::Count));
     return labels[unsigned(stage)];
 }

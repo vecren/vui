@@ -234,9 +234,10 @@ class FramePlanner {
                 FrameClipCoverage scope, Index destination, Index depth) -> Option<FrameError> {
         if (depth >= depth_limit_)
             return Some(FrameError::Limit);
-        auto node = scene.get(id);
-        if (!node)
+        auto replay = scene.frame_node(id);
+        if (!replay)
             return Some(FrameError::MissingNode);
+        const auto *node = &replay->node;
         if (!node->properties.visible || node->properties.opacity == 0)
             return None();
         auto world = parent_transform * node->properties.transform;
@@ -246,7 +247,7 @@ class FramePlanner {
         auto node_clip = clip(node->properties.clip, world * node->properties.clip_transform, inherited_clip, scope);
         node_clip =
             clip(node->properties.layout_clip, world * node->properties.layout_clip_transform, node_clip, scope);
-        if (scope.empty && !scene.subtree_has_frame_queries(id)) {
+        if (scope.empty && !replay->subtree_has_queries) {
             output_.clips.truncate(clips_begin);
             return None();
         }
@@ -267,7 +268,7 @@ class FramePlanner {
             return Some(GradientPaint(paint->gradient, paint->transform, paint->modulation.modulate(tint)));
         };
         output_.contents.push(DisplayList(node->content));
-        for (const auto &op : node->content.operations()) {
+        for (const auto &op : replay->operations) {
             const auto tint = state.masking ? Color{1, 1, 1, 1} : node->properties.content_tint;
             if (op.is_Save()) {
                 stack.push({state, scope, target});
