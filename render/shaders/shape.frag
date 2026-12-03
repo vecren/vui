@@ -34,7 +34,13 @@ float shadow_coverage(vec2 p, vec4 rect, float kind, vec4 radii, float sigma) {
 void main() {
     float alpha;
     if (pc.params.y <= -2) {
-        alpha = shadow_coverage(local, pc.uv, pc.params.x, pc.radial, -2 - pc.params.y);
+        float sigma = -2 - pc.params.y;
+        bool outer = pc.image_edges != 0;
+        // Outer shadows keep the occluder in uv and place the caster inside the expanded quad.
+        vec4 caster = outer ? vec4(pc.rect.xy + 3 * sigma, pc.uv.zw) : pc.uv;
+        alpha = shadow_coverage(local, caster, pc.params.x, pc.radial, sigma);
+        if (outer)
+            alpha *= 1 - shape_coverage(local, pc.uv, pc.params.x, pc.radial);
     } else {
         alpha = shape_coverage(local, pc.rect, pc.params.x, pc.radial);
         if (pc.params.y >= 0) {

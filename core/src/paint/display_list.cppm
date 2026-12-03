@@ -23,6 +23,8 @@ struct ShapeShadow {
     Color color;
     Point offset;
     Scalar sigma{};
+    // Exclude the original, unshifted shape from the shadow.
+    bool outer{};
 };
 class DrawOp {
     RSTD_ENUM(DrawOp, (Save), (SaveLayer, (LayerPaint paint;)), (BeginMask), (Restore),
@@ -30,7 +32,7 @@ class DrawOp {
               (Clip, (vui::Shape value;)), (PathClip, (vui::PathClip value;)),
               (Shape, (vui::Shape shape; Color color; Scalar border_width; DrawColorSource color_source;
                        Option<GradientPaint> gradient{};)),
-              (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;)),
+              (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color; bool outer{};)),
               (BackdropBlur, (vui::Shape mask; Scalar sigma;)),
               (BackdropEffect, (vui::Shape mask; vui::BackdropEffect effect;)),
               (Effect, (EffectProgram program; EffectParams params; vui::Shape shape;
@@ -329,17 +331,19 @@ class Canvas {
         if (shape.empty() || shadow.color.a == 0)
             return;
         shape = shape.normalized();
-        shape.bounds.x += shadow.offset.x;
-        shape.bounds.y += shadow.offset.y;
+        auto caster = shape;
+        caster.bounds.x += shadow.offset.x;
+        caster.bounds.y += shadow.offset.y;
         const auto spread = 3 * shadow.sigma;
-        const auto &box = shape.bounds;
+        const auto &box = caster.bounds;
         const Rect bounds{box.x - spread, box.y - spread, box.width + 2 * spread, box.height + 2 * spread};
-        if (!shape.bounds.valid() || !bounds.valid()) {
+        if (!box.valid() || !bounds.valid()) {
             reject(RecordingError::InvalidValue);
             return;
         }
         include(bounds);
-        operations_.push(DrawOp::ShapeShadow(shape, bounds, shadow.sigma, shadow.color));
+        operations_.push(DrawOp::ShapeShadow(shadow.outer ? shape : caster, bounds, shadow.sigma,
+                                             shadow.color, shadow.outer));
     }
     void backdrop_blur(Shape mask, Scalar sigma) {
         if (!active())

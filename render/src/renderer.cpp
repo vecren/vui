@@ -1089,6 +1089,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 rectangle_values(item.data.rect, value.bounds);
                 // Fill is -1; a shadow encodes sigma below the fill and stroke range.
                 item.data.params[1] = -2 - static_cast<float>(value.sigma);
+                item.data.image_edges = value.outer ? 1 : 0;
                 color(value.color);
                 transform_values(item.data, placement.map_transform(value.transform));
                 item.clip = placement.map_clip(value.clip);

@@ -23,7 +23,7 @@ auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDr
     if (draw.is_ShapeShadow()) {
         const auto &v = draw.as_ShapeShadow();
         return FrameDraw::ShapeShadow(v.shape, v.bounds, v.sigma, v.color, at.map_transform(v.transform),
-                                      at.map_clip(v.clip), v.node);
+                                      at.map_clip(v.clip), v.node, v.outer);
     }
     if (draw.is_Path()) {
         const auto &v = draw.as_Path();

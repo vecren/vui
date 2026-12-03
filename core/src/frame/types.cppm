@@ -97,7 +97,7 @@ class FrameDraw {
               (Shape, (vui::Shape shape; Color color; Scalar border_width; Transform transform;
                        Index clip; RenderId node; Option<GradientPaint> gradient{};)),
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;
-                             Transform transform; Index clip; RenderId node;)),
+                             Transform transform; Index clip; RenderId node; bool outer{};)),
               (BackdropBlur, (vui::Shape mask; Scalar sigma; Transform transform; Index clip; RenderId node;)),
               (BackdropEffect, (vui::Shape mask; vui::BackdropEffect effect; Transform transform; Index clip; RenderId node;)),
               (Effect, (EffectProgram program; EffectParams params; vui::Shape shape; Transform transform;
@@ -492,7 +492,7 @@ class FramePlanner {
                 const auto &value = op.as_ShapeShadow();
                 output_.passes[usize(target)].draws.push(FrameDraw::ShapeShadow(
                     value.shape, value.bounds, value.sigma, value.color.modulate(tint),
-                    state.transform, state.clip, id));
+                    state.transform, state.clip, id, value.outer));
             } else if (op.is_BackdropBlur()) {
                 const auto &value = op.as_BackdropBlur();
                 output_.passes[usize(target)].draws.push(
