@@ -689,6 +689,107 @@ auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixe
                   : append_fill(list, path, to_pixels);
 }
 
+void PathCache::clear() {
+    entries_.clear();
+    bytes_ = {};
+}
+
+void PathCache::begin_frame(const SurfaceInfo &surface, PixelSize extent, float raster_x, float raster_y) {
+    const Raster raster{extent, surface.generation, surface.scale, raster_x, raster_y};
+    if (raster_ != raster) {
+        clear();
+        raster_ = raster;
+        return;
+    }
+    entries_.retain([&](const PathCommand *, Entry &entry) {
+        if (entry.used) {
+            entry.used = false;
+            return true;
+        }
+        bytes_ -= entry.bytes;
+        return false;
+    });
+}
+
+auto PathCache::append(Vec<PathEdge> &edges, const Path &path, Transform to_pixels, const Option<PathStroke> &stroke)
+    -> Result<PreparedPath, Error> {
+    constexpr usize max_entries{128}, max_bytes{2 * 1024 * 1024};
+    auto same_stroke = [](const Option<PathStroke> &a, const Option<PathStroke> &b) {
+        if (!a || !b)
+            return a.is_some() == b.is_some();
+        const auto dash_id = [](const Option<StrokeDash> &dash) {
+            return dash ? dash->intervals().as_raw_ptr() : nullptr;
+        };
+        return a->width == b->width && a->cap == b->cap && a->join == b->join && a->miter_limit == b->miter_limit &&
+               a->path_length == b->path_length && a->non_scaling == b->non_scaling &&
+               dash_id(a->dashes) == dash_id(b->dashes);
+    };
+
+    const auto commands = path.commands();
+    // The retained Path and StrokeDash own the immutable arrays used for identity.
+    const auto key = commands.as_raw_ptr();
+    auto entry = commands.is_empty() ? None<mut_ref<Entry>>() : entries_.get_mut(key);
+    if (entry && ((*entry)->to_pixels != to_pixels || !same_stroke((*entry)->stroke, stroke)))
+        entry = None();
+    if (entry && (*entry)->prepared) {
+        const auto &cached = **entry;
+        if (cached.edges.len() > max_frame_edges - edges.len())
+            return Err(Error{Stage::DrawLimit});
+        edges.extend_from_slice(cached.edges.as_slice());
+        (*entry)->used = true;
+        auto prepared = *cached.prepared;
+        prepared.reused = true;
+        return Ok(prepared);
+    }
+
+    const auto first = edges.len();
+    auto built = append_path_edges(edges, path, to_pixels, stroke, raster_.x, raster_.y);
+    if (built.is_err())
+        return Err(built.unwrap_err());
+    PreparedPath prepared{edges.len() - first};
+    const auto segments = edges.as_slice().subslice(first, prepared.count);
+    if (!segments.is_empty()) {
+        const auto &head = segments[usize()];
+        auto &bounds = prepared.bounds;
+        bounds = {head.start_x, head.start_y, head.start_x, head.start_y};
+        auto include = [&](float x, float y) {
+            bounds.left = rstd::cmp::min(bounds.left, double(x));
+            bounds.right = rstd::cmp::max(bounds.right, double(x));
+            bounds.top = rstd::cmp::min(bounds.top, double(y));
+            bounds.bottom = rstd::cmp::max(bounds.bottom, double(y));
+        };
+        for (const auto &segment : segments) {
+            include(segment.start_x, segment.start_y);
+            include(segment.end_x, segment.end_y);
+        }
+    }
+    if (entry) {
+        (*entry)->used = true;
+        const auto bytes = prepared.count * usize(sizeof(PathEdge));
+        if (bytes <= max_bytes - bytes_) {
+            (*entry)->edges = Vec<PathEdge>::from(segments);
+            (*entry)->prepared = Some(prepared);
+            (*entry)->bytes += bytes;
+            bytes_ += bytes;
+        }
+    } else if (!commands.is_empty()) {
+        const auto previous = entries_.remove(key);
+        if (previous)
+            bytes_ -= previous->bytes;
+        const auto dash_bytes = stroke && stroke->dashes
+                                    ? stroke->dashes->intervals().len() * usize(sizeof(StrokeDashValue))
+                                    : usize();
+        const auto bytes = usize(sizeof(Entry)) + commands.len() * usize(sizeof(PathCommand)) + dash_bytes;
+        // Do not copy edge data for one-off geometry, such as an animated path.
+        if (entries_.len() < max_entries && bytes <= max_bytes - bytes_) {
+            entries_.insert(key, {Path(path), stroke ? Some(stroke->clone()) : None<PathStroke>(), to_pixels, {}, {},
+                                  bytes, true});
+            bytes_ += bytes;
+        }
+    }
+    return Ok(prepared);
+}
+
 auto append_path_clip(Vec<PathEdge> &edges, const PathClip &clip, Transform to_world, float scale_x, float scale_y)
     -> Result<PathClipProgram, Error> {
     static_assert(PathClip::max_depth <= 16);

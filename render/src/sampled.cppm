@@ -3,12 +3,16 @@ import :renderer;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
 namespace vk = ::vrento::vulkan;
+struct ImageSampler {
+    vrento::texture::SamplerRef lease;
+    VkSampler handle;
+};
 struct SampledImage {
     vrento::texture::TextureRef image;
     vrento::texture::TextureViewRef view;
     VkExtent2D extent;
     Serial bytes{};
-    Option<vrento::texture::SamplerRef> nearest, linear;
+    Option<ImageSampler> nearest, linear;
 };
 auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, VkFormat format, Index mip_levels = 1)
     -> Result<rstd::sync::Arc<SampledImage>, Error>;

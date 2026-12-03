@@ -132,6 +132,7 @@ struct ImageCacheStats {
     Index entries{};
     Serial cpu_bytes{}, gpu_bytes{}, retained_gpu_bytes{}, staging_bytes{};
     Serial evictions{};
+    Serial sampler_preparations{};
 };
 struct DrawOptions {
     bool batching{true}, culling{true}, timings{false};
@@ -149,6 +150,8 @@ struct DrawStats {
     Serial clip_elided_items{};
     Serial backdrop_captures{}, backdrop_capture_pixels{}, backdrop_filter_pixels{};
     Serial backdrop_filter_passes{}, backdrop_downsampled{}, backdrop_unavailable{}, backdrop_budget_skips{};
+    Serial path_edge_builds{}, path_edge_hits{}; // Painted paths only, after culling.
+    Serial image_prepare_visits{}, image_bindings{}; // Items scanned and distinct image bindings in this frame.
 };
 using CpuTiming = vui::CpuTiming;
 enum class GpuTimingStatus { Unsupported, Prepared, Pending, Available, Failed, Ambiguous };

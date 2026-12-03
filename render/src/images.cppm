@@ -3,6 +3,10 @@ import :renderer;
 import :sampled;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
+struct PreparedImage {
+    rstd::sync::Arc<SampledImage> gpu;
+    Vec<vrento::texture::TextureUpload> uploads;
+};
 struct ImageEntry {
     ImageData data;
     Option<rstd::sync::Arc<SampledImage>> gpu;
@@ -19,6 +23,7 @@ struct ImageCache {
     auto reserve_frame(const FramePlan &plan, Index max_extent) -> Result<empty, Error>;
     void clear();
     auto resolve(const ImageData &data, Index max_extent) -> Result<Index, Error>;
+    auto prepare(Index index, vk::TextureContext &textures) -> Result<PreparedImage, Error>;
 
   private:
     auto evict(const ImageEntry &entry) -> Serial;

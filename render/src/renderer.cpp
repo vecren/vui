@@ -287,6 +287,7 @@ struct OwnedFrame {
     Vec<FrameGradient> gradients;
     Vec<FrameLayer> layers;
     Vec<rg::ResourceId> textures;
+    bool has_images{};
     FrameOutput output;
     VkExtent2D extent{};
     explicit OwnedFrame(vk::DeviceSession session, rstd::sync::Arc<FrameResources> resources, FramePlan plan)
@@ -822,6 +823,7 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 if (resolved.is_err())
                     return Err(resolved.unwrap_err());
                 item.kind = DrawKind::Image;
+                frame.has_images = true;
                 item.blend = value.blend;
                 item.resource_index = resolved.unwrap();
                 item.sampling = value.sampling;
@@ -1087,7 +1089,7 @@ auto prepare_path_clips(const OwnedFrame &frame, Vec<GpuClip> &clips, float scal
     return Ok(rstd::move(edges));
 }
 
-auto prepare_paths(OwnedFrame &frame, Vec<PathEdge> &edges, slice<GpuClip> clips,
+auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, slice<GpuClip> clips,
                    slice<visibility::ClipCoverage> coverage, float scale_x, float scale_y) -> Result<empty, Error> {
     const bool path_clips = !edges.is_empty();
     if (frame.paths.is_empty() && !path_clips)
@@ -1132,23 +1134,15 @@ auto prepare_paths(OwnedFrame &frame, Vec<PathEdge> &edges, slice<GpuClip> clips
                                 Scalar(data.row0[2]) * scale_x, Scalar(data.row1[2]) * scale_y};
             const auto first = edges.len();
             const auto &path = frame.paths[usize(item.resource_index)];
-            rstd_try(append_path_edges(edges, path.path, to_pixels, path.stroke, scale_x, scale_y));
-            const auto count = edges.len() - first;
+            const auto geometry = rstd_try(cache.append(edges, path.path, to_pixels, path.stroke));
+            if (geometry.reused)
+                ++frame.stats->path_edge_hits;
+            else
+                ++frame.stats->path_edge_builds;
+            const auto count = geometry.count;
             if (count == usize())
                 continue;
-            const auto &edge = edges[first];
-            RasterBounds area{edge.start_x, edge.start_y, edge.start_x, edge.start_y};
-            auto include = [&](double x, double y) {
-                area.left = rstd::cmp::min(area.left, x);
-                area.right = rstd::cmp::max(area.right, x);
-                area.top = rstd::cmp::min(area.top, y);
-                area.bottom = rstd::cmp::max(area.bottom, y);
-            };
-            for (auto i = first; i < edges.len(); ++i) {
-                const auto &segment = edges[i];
-                include(segment.start_x, segment.start_y);
-                include(segment.end_x, segment.end_y);
-            }
+            const auto area = geometry.bounds;
             // The quad includes the antialiasing footprint of the subpixel samples.
             const RasterBounds quad{area.left - 1, area.top - 1, area.right + 1, area.bottom + 1};
             auto visible = visibility::intersect(quad, surface);
@@ -1533,58 +1527,34 @@ auto prepare_atlas(OwnedFrame &frame, GlyphCache &cache, vk::TextureContext &tex
     return Ok(empty{});
 }
 auto prepare_images(OwnedFrame &frame, ImageCache &cache, vk::TextureContext &textures) -> Result<empty, Error> {
-    for (usize i{}; i < cache.entries.len(); ++i) {
-        bool used{};
-        for (const auto &items : frame.items)
-            for (const auto &item : items)
-                used |= item.kind == DrawKind::Image && item.resource_index == i.to_primitive();
-        if (!used)
-            continue;
-        auto &entry = cache.entries[i];
-        if (entry.gpu.is_none()) {
-            auto created =
-                make_sampled(textures, {entry.data.width(), entry.data.height()}, format, entry.data.mip_count());
-            if (created.is_err())
-                return Err(created.unwrap_err());
-            auto image = rstd::move(created).unwrap();
-            image->bytes = entry.data.byte_size();
-            if (entry.data.texture_options() != ImageTextureOptions{}) {
-                auto nearest = make_image_sampler(textures, entry.data, false);
-                if (nearest.is_err())
-                    return Err(nearest.unwrap_err());
-                auto linear = make_image_sampler(textures, entry.data, true);
-                if (linear.is_err())
-                    return Err(linear.unwrap_err());
-                image->nearest = Some(rstd::move(nearest).unwrap());
-                image->linear = Some(rstd::move(linear).unwrap());
+    if (!frame.has_images)
+        return Ok(empty{});
+    Vec<bool> bound;
+    for (auto &items : frame.items) {
+        frame.stats->image_prepare_visits += items.len().to_primitive();
+        for (auto &item : items) {
+            if (item.kind != DrawKind::Image)
+                continue;
+            const auto index = usize(item.resource_index);
+            if (index >= bound.len())
+                bound.resize(index + usize(1), false);
+            if (!bound[index]) {
+                auto image = rstd_try(cache.prepare(item.resource_index, textures));
+                // The recorded graph can outlive the image entry or the OwnedFrame.
+                if (image.gpu->nearest)
+                    frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->nearest->lease));
+                if (image.gpu->linear)
+                    frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->linear->lease));
+                frame.samples.push({DrawKind::Image, item.resource_index, rstd::move(image.gpu),
+                                    rstd::move(image.uploads), {}});
+                bound[index] = true;
+                ++frame.stats->image_bindings;
             }
-            entry.gpu = Some(rstd::move(image));
-            cache.stats.gpu_bytes += entry.data.byte_size();
+            const auto &image = **cache.entries[index].gpu;
+            const auto &sampler = item.sampling == ImageSampling::Linear ? image.linear : image.nearest;
+            if (sampler)
+                item.sampler = sampler->handle;
         }
-        SampleBinding binding{DrawKind::Image, static_cast<Index>(i.to_primitive()), entry.gpu->clone(), {}, {}};
-        for (auto &items : frame.items)
-            for (auto &item : items)
-                if (item.kind == DrawKind::Image && item.resource_index == i.to_primitive()) {
-                    const auto &sampler =
-                        item.sampling == ImageSampling::Linear ? (*entry.gpu)->linear : (*entry.gpu)->nearest;
-                    if (sampler.is_some()) {
-                        auto native = vk::native_sampler(*sampler);
-                        if (native.is_err())
-                            return Err(Error::texture(Stage::Allocation, native.unwrap_err()));
-                        item.sampler = native.unwrap();
-                        frame.gpu->image_samplers.push(tex::SamplerRef(*sampler));
-                    }
-                }
-        if (!entry.resident) {
-            for (Index mip{}; mip < entry.data.mip_count(); ++mip) {
-                auto pixels = premultiply_srgb(entry.data.mip_level(mip).unwrap().pixels);
-                auto uploaded = make_upload(entry.gpu->clone(), pixels.as_slice(), mip);
-                if (uploaded.is_err())
-                    return Err(uploaded.unwrap_err());
-                binding.uploads.push(rstd::move(uploaded).unwrap());
-            }
-        }
-        frame.samples.push(rstd::move(binding));
     }
     return Ok(empty{});
 }
@@ -1867,6 +1837,7 @@ struct Renderer::Impl {
     Option<rstd::sync::Arc<UiAssets>> assets;
     mutable GlyphCache glyph_cache;
     mutable ImageCache image_cache;
+    PathCache path_cache;
     void acknowledge_uploads() const {
         for (auto &page : glyph_cache.pages)
             if (!page.resident && page.gpu && (*page.gpu)->image.ready().valid()) {
@@ -1992,6 +1963,7 @@ struct Renderer::Impl {
     }
     void mark_lost() {
         last_presented_damage = None();
+        path_cache.clear();
         if (session.is_some())
             session->observe_result(VK_ERROR_DEVICE_LOST);
         state = State::Lost;
@@ -2128,6 +2100,7 @@ struct Renderer::Impl {
         presentation_pass = None();
         glyph_cache.clear();
         image_cache.clear();
+        path_cache.clear();
         compiler = None();
         graph_shape = None();
         assets = None();
@@ -2399,7 +2372,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     visibility.pause();
     rstd_try(culled);
     resolve.resume();
-    rstd_try(prepare_paths(frame, paths, clip_data.as_slice(), coverage.as_slice(), raster_x, raster_y));
+    self.path_cache.begin_frame(surface, {frame.extent.width, frame.extent.height}, raster_x, raster_y);
+    rstd_try(prepare_paths(frame, self.path_cache, paths, clip_data.as_slice(), coverage.as_slice(), raster_x, raster_y));
     // Instance references are exact integers stored in a float slot.
     const auto max_words =
         rstd::cmp::min(usize(self.device().limits().maxStorageBufferRange / sizeof(GradientWord)), usize(1 << 24));
@@ -3343,6 +3317,7 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
     if (retired.is_err())
         return retired;
     self.last_presented_damage = None();
+    self.path_cache.clear();
     if (mode.is_some())
         self.presentation = *mode;
     if (!extent.width || !extent.height) {
@@ -3395,6 +3370,7 @@ auto Renderer::detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, 
     if (retired.is_err())
         return retired;
     self.last_presented_damage = None();
+    self.path_cache.clear();
     auto idle = self.session->wait_idle();
     if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST)
         return Err(Error{Stage::Device, idle});

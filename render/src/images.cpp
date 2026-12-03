@@ -1,3 +1,5 @@
+module;
+#include <rstd/macro.hpp>
 module vui.render;
 import :images;
 import licolor;
@@ -135,6 +137,36 @@ auto ImageCache::resolve(const ImageData &data, Index max_extent) -> Result<Inde
     stats.cpu_bytes += bytes;
     stats.entries = index + 1;
     return Ok(index);
+}
+
+auto ImageCache::prepare(Index index, vk::TextureContext &textures) -> Result<PreparedImage, Error> {
+    auto &entry = entries[usize(index)];
+    if (!entry.gpu) {
+        auto image = rstd_try(make_sampled(textures, {entry.data.width(), entry.data.height()}, format,
+                                          entry.data.mip_count()));
+        image->bytes = entry.data.byte_size();
+        if (entry.data.texture_options() != ImageTextureOptions{}) {
+            auto sampler = [&](bool linear) -> Result<ImageSampler, Error> {
+                auto lease = rstd_try(make_image_sampler(textures, entry.data, linear));
+                auto handle =
+                    rstd_try(vk::native_sampler(lease), Err(Error::texture(Stage::Allocation, rstd::move(_e))));
+                return Ok(ImageSampler{rstd::move(lease), handle});
+            };
+            image->nearest = Some(rstd_try(sampler(false)));
+            image->linear = Some(rstd_try(sampler(true)));
+            ++stats.sampler_preparations;
+        }
+        entry.gpu = Some(rstd::move(image));
+        stats.gpu_bytes += entry.data.byte_size();
+    }
+    PreparedImage prepared{entry.gpu->clone(), {}};
+    if (!entry.resident) {
+        for (Index mip{}; mip < entry.data.mip_count(); ++mip) {
+            auto pixels = premultiply_srgb(entry.data.mip_level(mip).unwrap().pixels);
+            prepared.uploads.push(rstd_try(make_upload(prepared.gpu.clone(), pixels.as_slice(), mip)));
+        }
+    }
+    return Ok(rstd::move(prepared));
 }
 
 auto premultiply_srgb(slice<unsigned char> pixels) -> Vec<unsigned char> {
