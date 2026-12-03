@@ -27,9 +27,14 @@ struct GlyphCache {
     TextCacheStats stats;
     Vec<AtlasPage> pages;
     rstd::collections::HashTable<GlyphEntry> entries;
+    // Tracks atlas coordinates, not the sampled texture backing a page.
+    auto index_epoch() const -> Serial { return index_epoch_; }
     void clear();
     auto resolve(const FontFace &font, Index glyph, Scalar scale, Index max_extent, Scalar outline = 0,
                  vectext::GlyphRasterOptions options = {}) -> Result<GlyphEntry, Error>;
+
+  private:
+    Serial index_epoch_{new_session()};
 };
 auto glyph_scale(Transform transform, Scalar surface_scale) -> Result<Scalar, Error>;
 

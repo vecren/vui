@@ -213,7 +213,7 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderId id, Transform p
             for (const auto &draw : pass.draws)
                 concurrent &= FramePlan::draw_is_concurrent(draw);
             value = Some(rstd::sync::Arc<FramePlan::LocalReplay>::make(
-                FramePlan::LocalReplay{rstd::move(pass.draws), rstd::move(local.output_.clips),
+                FramePlan::LocalReplay{new_session(), rstd::move(pass.draws), rstd::move(local.output_.clips),
                                        rstd::move(local.output_.contents), concurrent}));
         }
         if (value)

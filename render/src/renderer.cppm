@@ -138,6 +138,7 @@ struct DrawOptions {
     bool batching{true}, culling{true}, timings{false};
     bool scissor{true}, clip_elision{};
     bool measure_damage{}, present_damage_hint{};
+    bool retain_draw_blocks{true};
     friend auto operator==(const DrawOptions &, const DrawOptions &) -> bool = default;
 };
 auto frame_clip_culling(const SurfaceInfo &surface) -> FrameClipCulling;
@@ -150,8 +151,10 @@ struct DrawStats {
     Serial clip_elided_items{};
     Serial backdrop_captures{}, backdrop_capture_pixels{}, backdrop_filter_pixels{};
     Serial backdrop_filter_passes{}, backdrop_downsampled{}, backdrop_unavailable{}, backdrop_budget_skips{};
-    Serial path_edge_builds{}, path_edge_hits{}; // Painted paths only, after culling.
+    Serial path_edge_builds{}, path_edge_hits{};     // Painted paths only, after culling.
     Serial image_prepare_visits{}, image_bindings{}; // Items scanned and distinct image bindings in this frame.
+    Serial retained_resolve_hits{}, retained_cull_hits{};
+    Serial retained_resolve_items{}, retained_cull_items{};
 };
 using CpuTiming = vui::CpuTiming;
 enum class GpuTimingStatus { Unsupported, Prepared, Pending, Available, Failed, Ambiguous };

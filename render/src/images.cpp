@@ -52,12 +52,15 @@ void ImageCache::trim_retained() {
             bytes += entry.data.byte_size();
     if (bytes <= *retained_limit)
         return;
+    const auto count = entries.len();
     entries.retain([&](const ImageEntry &entry) {
         if (bytes <= *retained_limit || entry.visible || !entry.gpu)
             return true;
         bytes -= evict(entry);
         return false;
     });
+    if (entries.len() != count)
+        index_epoch_ = new_session();
 }
 
 auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Result<empty, Error> {
@@ -100,6 +103,7 @@ auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Resul
     }
     auto total_entries = stats.entries + added_entries;
     auto total_bytes = stats.cpu_bytes + added_bytes;
+    const auto count = entries.len();
     // Reserve before resolving indices; completed frames retain their GPU bindings.
     entries.retain([&](const ImageEntry &entry) {
         if (total_entries <= limits.max_entries && total_bytes <= limits.max_bytes)
@@ -111,6 +115,8 @@ auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Resul
         total_bytes -= evict(entry);
         return false;
     });
+    if (entries.len() != count)
+        index_epoch_ = new_session();
     return Ok(empty{});
 }
 
@@ -119,6 +125,7 @@ void ImageCache::clear() {
     stats.cpu_bytes = stats.gpu_bytes = 0;
     stats.entries = 0;
     ++stats.clears;
+    index_epoch_ = new_session();
 }
 
 auto ImageCache::resolve(const ImageData &data, Index max_extent) -> Result<Index, Error> {

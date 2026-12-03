@@ -136,6 +136,7 @@ struct FrameImage {
 class FramePlanner;
 class FramePlan {
     struct LocalReplay {
+        const Serial id;
         Vec<FrameDraw> draws;
         Vec<ClipInstance> clips;
         Vec<DisplayList> contents;
@@ -203,30 +204,45 @@ class FramePlan {
     auto surface_clip() const -> Index { return data_->surface_clip; }
     auto clips() const -> slice<ClipInstance> { return data_->clips.as_slice(); }
     auto pass_count() const -> usize { return data_->passes.len(); }
-    // Visits borrowed draws in paint order, with the placement needed to consume each one.
-    template <class F> auto for_each_draw(Index pass, F &&visit) const {
+    // Visits borrowed non-empty draw blocks in paint order. Direct blocks have ID zero and no local clips.
+    // Retained IDs identify immutable replays whose draws and clips are local to the supplied placement.
+    template <class F> auto for_each_draw_block(Index pass, F &&visit) const {
         const auto &items = data_->passes[usize(pass)];
+        const auto draws = items.draws.as_slice();
         const FrameDrawPlacement direct{};
-        using VisitResult = decltype(visit(items.draws[usize()], direct));
-        usize i{};
+        using VisitResult = decltype(visit(slice<FrameDraw>{}, direct, Serial{}, slice<ClipInstance>{}));
+        usize first{};
         for (const auto &instance : items.instances) {
-            for (; i < instance.before; ++i) {
-                auto result = visit(items.draws[i], direct);
+            const auto &replay = *instance.replay;
+            if (replay.draws.is_empty())
+                continue;
+            if (first < instance.before) {
+                auto result = visit(draws.subslice(first, instance.before - first), direct, Serial{},
+                                    slice<ClipInstance>{});
                 if (result.is_err())
                     return result;
+                first = instance.before;
             }
-            for (const auto &draw : instance.replay->draws) {
-                auto result = visit(draw, instance.placement);
-                if (result.is_err())
-                    return result;
-            }
-        }
-        for (; i < items.draws.len(); ++i) {
-            auto result = visit(items.draws[i], direct);
+            auto result = visit(replay.draws.as_slice(), instance.placement, Serial(replay.id), replay.clips.as_slice());
             if (result.is_err())
                 return result;
         }
+        if (first < draws.len())
+            return visit(draws.subslice(first, draws.len() - first), direct, Serial{}, slice<ClipInstance>{});
         return VisitResult(Ok(empty{}));
+    }
+    // Visits borrowed draws in paint order, with the placement needed to consume each one.
+    template <class F> auto for_each_draw(Index pass, F &&visit) const {
+        return for_each_draw_block(pass, [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement, Serial,
+                                             slice<ClipInstance>) {
+            using VisitResult = decltype(visit(draws[usize()], placement));
+            for (const auto &draw : draws) {
+                auto result = visit(draw, placement);
+                if (result.is_err())
+                    return result;
+            }
+            return VisitResult(Ok(empty{}));
+        });
     }
     auto draws(Index pass) const -> slice<FrameDraw>;
     auto contents() const -> slice<DisplayList>;

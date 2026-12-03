@@ -17,6 +17,7 @@ struct ImageCache {
     ImageCacheStats stats;
     Vec<ImageEntry> entries;
     Option<Serial> retained_limit;
+    auto index_epoch() const -> Serial { return index_epoch_; }
     void reset_visibility();
     void mark_visible(Index index, const rstd::sync::Arc<SampledImage> &image);
     void trim_retained();
@@ -26,6 +27,7 @@ struct ImageCache {
     auto prepare(Index index, vk::TextureContext &textures) -> Result<PreparedImage, Error>;
 
   private:
+    Serial index_epoch_{new_session()};
     auto evict(const ImageEntry &entry) -> Serial;
 };
 

@@ -26,6 +26,7 @@ void GlyphCache::clear() {
     stats.cpu_bytes = stats.gpu_bytes = 0;
     stats.pages = stats.entries = 0;
     ++stats.clears;
+    index_epoch_ = new_session();
 }
 
 auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index max_extent, Scalar outline,
