@@ -1,4 +1,5 @@
 export module vui:diagnostics;
+export import :diagnostics.work;
 import :types;
 using namespace rstd::prelude;
 

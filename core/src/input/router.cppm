@@ -339,12 +339,19 @@ class EventRouter {
     void apply_transfer(const OwnershipChange &change);
     void drain();
     void begin();
-    void dispatch_availability(auto &observers, auto read) {
+    void dispatch_availability(auto &observers, UiWork stage, auto read) {
+        auto probes = document_.active_work_probes_;
+        auto work = UiWorkProbes::span(probes, stage);
+        auto counts = probes ? &probes->counts(stage) : nullptr;
         for (auto &observer : observers) {
             if (!observer.guard.alive())
                 continue;
+            if (counts)
+                ++counts->checked;
             auto available = read(observer.target);
             if (available != observer.available) {
+                if (counts)
+                    ++counts->changed;
                 observer.available = available;
                 observer.changed->operator()(available);
             }

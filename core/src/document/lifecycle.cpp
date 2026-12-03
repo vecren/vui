@@ -5,6 +5,10 @@ using namespace rstd::literals;
 
 namespace vui {
 void UiDocument::sweep_bindings() {
+    auto work = UiWorkProbes::span(active_work_probes_, UiWork::SweepBindings);
+    auto counts = active_work_probes_ ? &active_work_probes_->counts(UiWork::SweepBindings) : nullptr;
+    if (counts)
+        counts->checked += bound_nodes_.len().to_primitive();
     for (auto id : bound_nodes_) {
         auto value = resolve(id);
         if (!value)
@@ -23,17 +27,22 @@ void UiDocument::sweep_bindings() {
             node.paint_dirty = true;
             changed(true, Some(id));
         }
+        bool cleaned = modifiers_changed;
         if (node.layout_binding.is_some() && !node.layout_binding->alive()) {
+            cleaned = true;
             node.layout_strategy = None();
             node.layout_binding = None();
             changed(true, Some(id));
         }
         if (node.paint_binding.is_some() && !node.paint_binding->alive()) {
+            cleaned = true;
             node.painter = None();
             node.paint_binding = None();
             node.paint_dirty = true;
             changed(false, Some(id));
         }
+        if (counts && cleaned)
+            ++counts->changed;
     }
     bound_nodes_.retain([&](UiId id) {
         auto node = resolve(id);

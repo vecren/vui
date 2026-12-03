@@ -761,13 +761,15 @@ void EventRouter::begin() {
 auto EventRouter::end() -> Result<empty, InputError> {
     if (availability_dirty_) {
         availability_dirty_ = false;
-        dispatch_availability(pointer_observers_, [this](UiId id) { return pointer_available(id); });
-        dispatch_availability(input_observers_, [this](UiId id) { return input_availability(id); });
+        dispatch_availability(pointer_observers_, UiWork::PointerAvailability,
+                              [this](UiId id) { return pointer_available(id); });
+        dispatch_availability(input_observers_, UiWork::InputAvailability,
+                              [this](UiId id) { return input_availability(id); });
     }
     drain();
     for (unsigned pass{}; focus_dirty_ && pass < 256; ++pass) {
         focus_dirty_ = false;
-        dispatch_availability(focus_observers_, [this](UiId id) { return focus_state(id); });
+        dispatch_availability(focus_observers_, UiWork::FocusAvailability, [this](UiId id) { return focus_state(id); });
         drain();
     }
     if (focus_dirty_) {
@@ -1592,6 +1594,8 @@ auto EventRouter::captured(Index id, DeviceId device) const -> Option<UiId> {
 }
 
 auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError> {
+    auto probes = document_.active_work_probes_;
+    auto work = UiWorkProbes::span(probes, UiWork::Synchronize);
     if (closed_)
         return Err(InputError::Unavailable);
     if (busy_ || !document_.can_route())
@@ -1599,6 +1603,11 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
     if (update.document() != document_.session() || (update_.is_some() && update.revision() < update_->revision()))
         return Err(InputError::InvalidId);
     auto route_changed = update_.is_none() || update_->layout_revision() != update.layout_revision();
+    if (probes) {
+        auto &counts = probes->counts(UiWork::Synchronize);
+        ++counts.checked;
+        counts.changed += !update_ || update_->revision() != update.revision();
+    }
     if (route_changed)
         prune_requested_ = true;
     begin();

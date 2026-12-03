@@ -30,6 +30,7 @@ using namespace rstd::literals;
 export namespace vui {
 class UiDocument {
     friend class UiSession;
+    friend class EventRouter;
     using GeometryObserver = DocumentGeometryObserver;
     using ViewportObserver = DocumentViewportObserver;
     using ViewportLayout = DocumentViewportLayout;
@@ -52,6 +53,7 @@ class UiDocument {
     using Node = DocumentNode;
     using Slot = DocumentSlot;
     Serial session_{new_session()}, revision_{1};
+    UiWorkProbes *active_work_probes_{};
     Vec<Slot> slots_;
     Option<UiUpdate> input_base_;
     Vec<UiId> input_changes_;

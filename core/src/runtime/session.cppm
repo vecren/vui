@@ -87,6 +87,7 @@ class InputTimings {
     auto samples() const -> slice<InputSample> { return data_->samples.as_slice(); }
 };
 class UiSession {
+    Option<Box<UiWorkProbes>> work_probes_;
     UiDocument document_;
     MotionRuntime motion_{document_};
     FrameContentRuntime frame_content_{document_};
@@ -155,6 +156,11 @@ class UiSession {
     UiSession(const UiSession &) = delete;
     auto operator=(const UiSession &) -> UiSession & = delete;
     auto document() -> UiDocument & { return document_; }
+    auto enable_work_probes() -> UiWorkProbes & {
+        if (!work_probes_)
+            work_probes_ = Some(Box<UiWorkProbes>::make());
+        return **work_probes_;
+    }
     auto input() -> EventRouter & { return input_; }
     auto semantics() -> Semantics & { return semantics_; }
     auto motion() -> MotionRuntime & { return motion_; }

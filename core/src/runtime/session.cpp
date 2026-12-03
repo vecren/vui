@@ -163,6 +163,7 @@ auto UiSession::resume_subcomposition(UiError error) -> Result<bool, SessionErro
 }
 
 auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError> {
+    auto work = UiWorkProbes::span(document_.active_work_probes_, UiWork::SettleInput);
     auto sample_time = timing.sample_time_ns();
     SubcompositionProgress progress;
     for (unsigned iteration{}; iteration < 16;) {
@@ -255,6 +256,7 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
 }
 
 auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError> {
+    auto work = UiWorkProbes::span(document_.active_work_probes_, UiWork::Settle);
     auto sample_time = timing.sample_time_ns();
     SubcompositionProgress progress;
     for (unsigned iteration{}; iteration < 16;) {
@@ -389,6 +391,12 @@ auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInf
         return Err(SessionError{SessionStage::Closed});
     if (advancing_ || planning_ || !document_.can_route())
         return Err(SessionError{SessionStage::Reentrant});
+    document_.active_work_probes_ = work_probes_ ? &**work_probes_ : nullptr;
+    struct ResetProbes {
+        UiWorkProbes *&slot;
+        ~ResetProbes() { slot = nullptr; }
+    } reset_probes{document_.active_work_probes_};
+    auto work = UiWorkProbes::span(document_.active_work_probes_, UiWork::Advance);
     AdvanceTimings sample;
     sample.requested = timing;
     active_timings_ = options.timings ? &sample : nullptr;

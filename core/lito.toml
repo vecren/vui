@@ -12,6 +12,7 @@ archive = "vui"
 exceptions = true
 
 [dependencies]
+rstd-bench = { workspace = true }
 licolor = { workspace = true }
 ligraph = { workspace = true }
 vectext = { workspace = true, pub = true }
