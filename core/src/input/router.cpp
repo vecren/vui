@@ -475,6 +475,8 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason) {
     auto old = focus_;
     remember_focus_exit(old, target);
     focus_ = target;
+    if (target)
+        scopes_.remember_focus(*update_, *target);
     focus_captured_ = false;
     focus_dirty_ = true;
     if (old.is_some())
@@ -511,8 +513,11 @@ auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<emp
 
 auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direction, bool force, Option<UiId> scope)
     -> Result<empty, InputError> {
-    if (focus_ == target)
+    if (focus_ == target) {
+        if (!target)
+            scopes_.forget_focus();
         return Ok(empty{});
+    }
     if (focus_captured_ && !force)
         return Err(InputError::FocusCaptured);
     if (!force) {
@@ -524,6 +529,8 @@ auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direct
     }
     if (target && (!focus_eligible(*update_, *target) || (scope && !input_descendant(*update_, *scope, *target))))
         return Err(InputError::InvalidId);
+    if (!target)
+        scopes_.forget_focus();
     change_focus(target);
     return Ok(empty{});
 }
@@ -1817,6 +1824,7 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
     controls_ = false;
     auto can_focus = [&](const InputSnapshot &snapshot, UiId id) { return focus_eligible(snapshot, id); };
     auto previous_scope = scopes_.pointer_root();
+    const auto previous_focus_scope = scopes_.focus_scope();
     auto restore = scopes_.synchronize(update, can_focus);
     arena_.set_scope_root(scopes_.pointer_root());
     if (update_.is_some()) {
@@ -1875,6 +1883,8 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
     if (window_focused_) {
         if (restore.is_some())
             change_focus(scopes_.restore_target(*update_, *restore, can_focus));
+        else if (focus_ && previous_focus_scope != scopes_.focus_scope())
+            scopes_.remember_focus(*update_, *focus_);
         scopes_.resolve_focus(*update_, true, [&](UiId target, Option<UiId> scope) {
             return apply_focus_request(Some(target), FocusDirection::Enter, false, scope);
         });
@@ -2057,6 +2067,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
     } else if (reset_event) {
         availability_dirty_ = true;
         controls_ = false;
+        scopes_.forget_focus();
         for (auto &value : pointers_) {
             cancel(value, CancelReason::InputLost);
             hover(value, None());
@@ -2070,6 +2081,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         availability_dirty_ = true;
         controls_ = false;
         window_focused_ = false;
+        scopes_.forget_focus();
         for (auto &value : pointers_) {
             cancel(value, CancelReason::FocusLost);
             hover(value, None());

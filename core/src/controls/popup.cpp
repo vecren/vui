@@ -15,7 +15,8 @@ auto valid_popup_options(const PopupOptions &options) -> bool {
 auto popup_scope_options(const PopupOptions &options) -> InputScopeOptions {
     return {options.modal ? FocusBoundary::Contained : FocusBoundary::Unrestricted,
             options.modal ? PointerBoundary::BlockOutside : PointerBoundary::Unrestricted, options.parent_scope,
-            options.modal && options.outside_press == OutsidePressPolicy::RequestClose};
+            options.modal && options.outside_press == OutsidePressPolicy::RequestClose,
+            options.modal && options.restore_focus == RestoreFocus::Previous};
 }
 auto popup_style(UiDocument &ui, UiId root, const PopupOptions &options) -> Result<empty, UiError> {
     NodeStyle style;
@@ -286,7 +287,7 @@ auto Popup::State::open() -> Result<empty, ControlError> {
     auto global = connect_outside();
     if (global.is_err())
         return global;
-    if (scope.status() != ScopeStatus::Pending && scope.status() != ScopeStatus::Active)
+    if (!options.modal)
         bookmark = session.input().bookmark_focus();
     opened = false;
     auto visible = session.document().set_visible(root, true);
@@ -362,10 +363,10 @@ auto Popup::State::replace_content(UiId value) -> Result<empty, ControlError> {
 }
 
 auto Popup::State::restore() -> Option<FocusBookmark> {
-    if (options.restore_focus != RestoreFocus::Previous)
+    if (options.modal || options.restore_focus != RestoreFocus::Previous)
         return None();
     auto focused = session.input().focused();
-    if (!options.modal && focused.is_some()) {
+    if (focused.is_some()) {
         auto inside = session.document().is_descendant(root, *focused);
         if (inside.is_err() || !inside.unwrap())
             return None();

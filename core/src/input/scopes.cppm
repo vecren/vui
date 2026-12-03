@@ -47,6 +47,7 @@ struct InputScopeOptions {
     PointerBoundary pointer{PointerBoundary::Unrestricted};
     Option<ScopeId> parent;
     bool redirect_outside_press{};
+    bool restore_previous_focus{};
     auto operator==(const InputScopeOptions &) const -> bool = default;
 };
 class InputScopes;
@@ -80,6 +81,7 @@ class InputScopeRegistration {
         Serial mount{};
         bool closing{}, fallback{}, options_dirty{};
         Option<FocusBookmark> restore;
+        Vec<FocusBookmark> focus_history;
     };
     rstd::rc::Rc<State> state_;
     Binding lifetime_;
@@ -123,7 +125,9 @@ class InputScopes {
     Vec<ScopeEvent> scope_events_;
     Vec<FocusRequestEvent> focus_events_;
     Vec<FocusRequestEvent> focus_results_;
-    Option<UiId> focus_root_, pointer_root_, outside_press_target_;
+    Vec<FocusBookmark> root_focus_history_;
+    InputScopeState *focus_owner_{};
+    Option<UiId> pointer_root_, outside_press_target_;
     bool closed_{};
     ScopeDiagnostics diagnostics_;
     auto find(ScopeId id) -> InputScopeState * {
@@ -135,7 +139,8 @@ class InputScopes {
     auto validate(UiId root, InputScopeOptions options, Option<ScopeId> current = {}, bool parent_changed = true)
         -> Option<InputError> {
         if ((options.focus != FocusBoundary::Unrestricted && options.focus != FocusBoundary::Contained) ||
-            (options.pointer != PointerBoundary::Unrestricted && options.pointer != PointerBoundary::BlockOutside))
+            (options.pointer != PointerBoundary::Unrestricted && options.pointer != PointerBoundary::BlockOutside) ||
+            (options.restore_previous_focus && options.focus != FocusBoundary::Contained))
             return Some(InputError::InvalidEvent);
         if (!parent_changed)
             return None();
@@ -169,20 +174,34 @@ class InputScopes {
         events.push(rstd::move(event));
     }
     void roots() {
-        focus_root_ = None();
+        focus_owner_ = nullptr;
         pointer_root_ = None();
         outside_press_target_ = None();
         for (auto &value : scopes_) {
-            const auto &state = *value.get();
-            if (state.status != ScopeStatus::Active)
+            auto *state = value.get();
+            if (state->status != ScopeStatus::Active)
                 continue;
-            if (state.options.focus == FocusBoundary::Contained)
-                focus_root_ = Some(UiId(state.root));
-            if (state.options.pointer == PointerBoundary::BlockOutside) {
-                pointer_root_ = Some(UiId(state.root));
-                outside_press_target_ = state.options.redirect_outside_press ? pointer_root_ : None<UiId>();
+            if (state->options.focus == FocusBoundary::Contained)
+                focus_owner_ = state;
+            if (state->options.pointer == PointerBoundary::BlockOutside) {
+                pointer_root_ = Some(UiId(state->root));
+                outside_press_target_ = state->options.redirect_outside_press ? pointer_root_ : None<UiId>();
             }
         }
+    }
+    auto focus_history() -> Vec<FocusBookmark> & {
+        return focus_owner_ ? focus_owner_->focus_history : root_focus_history_;
+    }
+
+    auto last_focus(const InputSnapshot &snapshot, auto can_focus) -> FocusBookmark {
+        auto &history = focus_history();
+        while (!history.is_empty()) {
+            const auto &entry = history[history.len() - usize(1)];
+            if (restore_target(snapshot, {entry}, can_focus))
+                return entry;
+            history.pop();
+        }
+        return {};
     }
 
   public:
@@ -256,10 +275,24 @@ class InputScopes {
         return result;
     }
     auto pointer_root() const -> Option<UiId> { return pointer_root_; }
-    auto focus_root() const -> Option<UiId> { return focus_root_; }
+    auto focus_root() const -> Option<UiId> { return focus_owner_ ? Some(UiId(focus_owner_->root)) : None<UiId>(); }
+    auto focus_scope() const -> Option<ScopeId> {
+        return focus_owner_ ? Some(ScopeId(focus_owner_->id)) : None<ScopeId>();
+    }
+    void remember_focus(const InputSnapshot &snapshot, UiId target) {
+        auto entry = bookmark(snapshot, Some(target));
+        if (!entry.target_)
+            return;
+        auto &history = focus_history();
+        history.retain([target](const FocusBookmark &item) { return item.target_ != Some(target); });
+        if (history.len() == usize(32))
+            history.remove(usize());
+        history.push(rstd::move(entry));
+    }
+    void forget_focus() { focus_history().clear(); }
     auto outside_press_target() const -> Option<UiId> { return outside_press_target_; }
     auto allows(const InputSnapshot &snapshot, UiId target, bool pointer) const -> bool {
-        auto root = pointer ? pointer_root_ : focus_root_;
+        auto root = pointer ? pointer_root_ : focus_root();
         return root.is_none() || input_descendant(snapshot, *root, target);
     }
     auto pending() const -> bool {
@@ -273,6 +306,7 @@ class InputScopes {
         return false;
     }
     auto synchronize(const InputSnapshot &next, auto can_focus) -> Option<ScopeRestore> {
+        const auto *previous_focus_owner = focus_owner_;
         Vec<ScopeRestore> restores;
         InputScopeState *top{};
         for (auto &value : scopes_)
@@ -325,6 +359,12 @@ class InputScopes {
                 break;
         }
         roots();
+        if (previous_focus_owner && previous_focus_owner->status == ScopeStatus::Closed &&
+            !previous_focus_owner->restore && !previous_focus_owner->fallback) {
+            if (previous_focus_owner->options.restore_previous_focus)
+                return Some(ScopeRestore{last_focus(next, can_focus)});
+            forget_focus();
+        }
         if (top && top->status == ScopeStatus::Active)
             return None();
         for (usize i = restores.len(); i > usize(); --i)
