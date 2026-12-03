@@ -731,8 +731,7 @@ auto UiSession::plan_frame(FrameClipPolicy clip_policy) -> Result<FramePlan, Fra
         return Err(FrameError::InvalidContent);
     ContentScanStats content_work;
     observe_content(content_work);
-    FramePlanner planner;
-    return planner.build(endpoint_.scene(), *surface_, ++frame_id_, clip_policy);
+    return planner_.build(endpoint_.scene(), *surface_, ++frame_id_, clip_policy);
 }
 
 auto UiSession::plan_ui_frame(FrameClipPolicy clip_policy) -> Result<UiFrame, FrameError> {
@@ -785,6 +784,7 @@ auto UiSession::close() -> Result<empty, SessionError> {
     document_.clear_phase_observations();
     document_.bindings().close();
     endpoint_.close();
+    planner_.clear_retained();
     content_.clear();
     content_update_ = None();
     closed_ = true;

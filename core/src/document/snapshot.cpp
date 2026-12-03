@@ -74,6 +74,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         properties.opacity *= style.opacity;
         properties.visible = properties.visible && style.visible;
     }
+    properties.retain_children = node.viewport.is_some();
     if (!properties.valid())
         return Err(UiError::InvalidValue);
     if (inverse_changes && properties.transform.is_invertible() != node.published_input_invertible)

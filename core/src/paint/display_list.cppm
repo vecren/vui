@@ -50,18 +50,19 @@ class DisplayListRecorder;
 class DisplayList {
     struct Data {
         Vec<DrawOp> operations;
-        bool children{}, frame_queries{};
+        bool children{}, frame_queries{}, local_replay{true};
         Option<Rect> bounds;
-        Data(Vec<DrawOp> ops, bool has_children, bool has_frame_queries, Option<Rect> extent)
-            : operations(rstd::move(ops)), children(has_children), frame_queries(has_frame_queries), bounds(extent) {}
+        Data(Vec<DrawOp> ops, bool has_children, bool has_frame_queries, bool replay_local, Option<Rect> extent)
+            : operations(rstd::move(ops)), children(has_children), frame_queries(has_frame_queries),
+              local_replay(replay_local), bounds(extent) {}
     };
     rstd::sync::Arc<Data> data_;
-    DisplayList(Vec<DrawOp> ops, bool children, bool frame_queries, Option<Rect> bounds = None())
-        : data_(rstd::sync::Arc<Data>::make(rstd::move(ops), children, frame_queries, bounds)) {}
+    DisplayList(Vec<DrawOp> ops, bool children, bool frame_queries, bool local_replay, Option<Rect> bounds = None())
+        : data_(rstd::sync::Arc<Data>::make(rstd::move(ops), children, frame_queries, local_replay, bounds)) {}
     friend class DisplayListRecorder;
 
   public:
-    DisplayList() : DisplayList(Vec<DrawOp>{}, false, false) {}
+    DisplayList() : DisplayList(Vec<DrawOp>{}, false, false, true) {}
     DisplayList(const DisplayList &other) : data_(other.data_.clone()) {}
     auto operator=(const DisplayList &other) -> DisplayList & {
         if (this != &other)
@@ -73,6 +74,7 @@ class DisplayList {
     auto operations() const -> slice<DrawOp> { return data_->operations.as_slice(); }
     auto has_children() const -> bool { return data_->children; }
     auto has_frame_queries() const -> bool { return data_->frame_queries; }
+    auto local_replay() const -> bool { return data_->local_replay; }
     auto bounds() const -> Option<Rect> { return data_->bounds; }
     auto same_content(const DisplayList &other) const -> bool {
         return rstd::sync::Arc<Data>::ptr_eq(data_, other.data_);
@@ -88,7 +90,7 @@ class Canvas {
 
     Vec<DrawOp> operations_;
     usize depth_{};
-    bool children_{}, frame_queries_{}, base_modified_{}, closed_{};
+    bool children_{}, frame_queries_{}, local_replay_{true}, base_modified_{}, closed_{};
     Option<RecordingError> error_;
     Transform coordinates_;
     struct Saved {
@@ -193,6 +195,7 @@ class Canvas {
         if (save_scope(paint.mask)) {
             if (paint.region)
                 include(*paint.region, coordinates_ * paint.effect_transform);
+            local_replay_ = false;
             operations_.push(DrawOp::SaveLayer(paint.clone()));
         }
     }
@@ -329,6 +332,7 @@ class Canvas {
         if (sigma == 0 || mask.empty())
             return;
         include(mask.bounds);
+        local_replay_ = false;
         operations_.push(DrawOp::BackdropBlur(mask.normalized(), sigma));
     }
     void text(TextLayout layout, Point origin, Color color, TextEffects effects = {}, TextColors colors = {},
@@ -423,6 +427,7 @@ class Canvas {
         }
         include(destination);
         frame_queries_ = true;
+        local_replay_ = false;
         operations_.push(DrawOp::External(rstd::move(source), destination, fit, sampling, placeholder, blend));
     }
 };
@@ -468,7 +473,7 @@ class DisplayListRecorder : public Canvas {
         closed_ = true;
         if (depth_ != usize())
             return Err(RecordingError::Unbalanced);
-        return Ok(DisplayList(rstd::move(operations_), children_, frame_queries_, bounds_));
+        return Ok(DisplayList(rstd::move(operations_), children_, frame_queries_, local_replay_, bounds_));
     }
 };
 } // namespace vui

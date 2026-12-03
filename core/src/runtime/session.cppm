@@ -103,6 +103,7 @@ class UiSession {
     Serial render_session_{new_session()};
     VisualBuilder visual_{render_session_};
     RenderEndpoint endpoint_{render_session_};
+    FramePlanner planner_{256, true};
     Option<UiUpdate> update_;
     Option<SurfaceInfo> surface_;
     Vec<MutationResult> mutations_;

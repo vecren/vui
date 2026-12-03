@@ -63,21 +63,26 @@ auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Resul
         return Ok(empty{});
     Vec<ImageData> required;
     Serial bytes{};
-    for (Index pass{}; pass < plan.pass_count().to_primitive(); ++pass)
-        for (const auto &draw : plan.draws(pass)) {
-            if (!draw.is_Image())
-                continue;
-            const auto &image = draw.as_Image().data;
-            bool known{};
-            for (const auto &value : required)
-                known |= value.id() == image.id();
-            if (known)
-                continue;
-            if (image.width() > max_extent || image.height() > max_extent)
-                return Err(Error{Stage::ImageCacheLimit});
-            bytes += image.byte_size();
-            required.push(image.without_metadata());
-        }
+    auto collect_image = [&](const FrameDraw &draw, const FrameDrawPlacement &) -> Result<empty, Error> {
+        if (!draw.is_Image())
+            return Ok(empty{});
+        const auto &image = draw.as_Image().data;
+        bool known{};
+        for (const auto &value : required)
+            known |= value.id() == image.id();
+        if (known)
+            return Ok(empty{});
+        if (image.width() > max_extent || image.height() > max_extent)
+            return Err(Error{Stage::ImageCacheLimit});
+        bytes += image.byte_size();
+        required.push(image.without_metadata());
+        return Ok(empty{});
+    };
+    for (Index pass{}; pass < plan.pass_count().to_primitive(); ++pass) {
+        auto collected = plan.for_each_draw(pass, collect_image);
+        if (collected.is_err())
+            return collected;
+    }
     if (required.len() > usize(limits.max_entries) || bytes > limits.max_bytes)
         return Err(Error{Stage::ImageCacheLimit});
     Serial added_bytes{};

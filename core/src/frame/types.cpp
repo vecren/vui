@@ -8,27 +8,240 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+namespace {
+auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDraw {
+    auto gradient = [](const Option<GradientPaint> &paint) -> Option<GradientPaint> {
+        if (!paint)
+            return None();
+        return Some(GradientPaint{Gradient(paint->gradient), paint->transform, paint->modulation});
+    };
+    if (draw.is_Shape()) {
+        const auto &v = draw.as_Shape();
+        return FrameDraw::Shape(v.shape, v.color, v.border_width, at.map_transform(v.transform), at.map_clip(v.clip),
+                                v.node, gradient(v.gradient));
+    }
+    if (draw.is_ShapeShadow()) {
+        const auto &v = draw.as_ShapeShadow();
+        return FrameDraw::ShapeShadow(v.shape, v.bounds, v.sigma, v.color, at.map_transform(v.transform),
+                                      at.map_clip(v.clip), v.node);
+    }
+    if (draw.is_Path()) {
+        const auto &v = draw.as_Path();
+        return FrameDraw::Path(Path(v.path), v.color, v.rule, at.map_transform(v.transform), at.map_clip(v.clip),
+                               v.node, v.stroke ? Some(v.stroke->clone()) : None<PathStroke>(), gradient(v.gradient));
+    }
+    if (draw.is_Text()) {
+        const auto &v = draw.as_Text();
+        return FrameDraw::Text(TextLayout(v.layout), v.origin, v.color, at.map_transform(v.transform),
+                               at.map_clip(v.clip), v.node, v.effects, TextColors(v.colors), v.tint);
+    }
+    if (draw.is_Image()) {
+        const auto &v = draw.as_Image();
+        return FrameDraw::Image(ImageData(v.data), v.destination, v.source, v.sampling, v.tint, v.edges, v.clamp_source,
+                                at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.blend, v.radial,
+                                at.map_transform(v.node_to_surface));
+    }
+    if (draw.is_BackdropBlur()) {
+        const auto &v = draw.as_BackdropBlur();
+        return FrameDraw::BackdropBlur(v.mask, v.sigma, v.transform, v.clip, v.node);
+    }
+    if (draw.is_External()) {
+        const auto &v = draw.as_External();
+        return FrameDraw::External(TextureFrame(v.frame), v.source_id, v.destination, v.source, v.sampling, v.transform,
+                                   v.clip, v.node, v.tint, v.blend);
+    }
+    const auto &v = draw.as_Composite();
+    return FrameDraw::Composite(v.source_pass, v.opacity, v.clip, v.node, v.blend, v.mask, v.mask_pass,
+                                v.filter ? Some(LayerFilter(*v.filter)) : None<LayerFilter>(), v.region,
+                                v.effect_transform, v.blend_space, v.mask_space);
+}
+} // namespace
+
+auto FramePlan::draw_is_concurrent(const FrameDraw &draw) -> bool {
+    if (draw.is_Text())
+        for (const auto &font : draw.as_Text().layout.fonts())
+            if (!font.concurrent_rasterization())
+                return false;
+    if (draw.is_External())
+        return draw.as_External().frame.concurrent_read();
+    if (draw.is_Image())
+        return draw.as_Image().data.concurrent_read();
+    return true;
+}
+
+auto FramePlan::draws(Index pass) const -> slice<FrameDraw> {
+    const auto index = usize(pass);
+    if (data_->passes[index].instances.is_empty())
+        return data_->passes[index].draws.as_slice();
+    const auto &absolute = **data_->absolute;
+    const auto &passes = *absolute.passes.get_or_init([&] {
+        Vec<FramePass> result;
+        result.resize_with(pass_count(), [] { return FramePass{}; });
+        for (usize i{}; i < result.len(); ++i) {
+            if (data_->passes[i].instances.is_empty())
+                continue;
+            for_each_draw(Index(i.to_primitive()),
+                          [&](const FrameDraw &draw, const FrameDrawPlacement &at) -> Result<empty, FrameError> {
+                              result[i].draws.push(placed_draw(draw, at));
+                              return Ok(empty{});
+                          })
+                .unwrap();
+        }
+        return result;
+    });
+    return passes[index].draws.as_slice();
+}
+
+auto FramePlan::contents() const -> slice<DisplayList> {
+    if (data_->content_instances.is_empty())
+        return data_->contents.as_slice();
+    const auto &absolute = **data_->absolute;
+    const auto &contents = *absolute.contents.get_or_init([&] {
+        Vec<DisplayList> result;
+        usize i{};
+        for (const auto &instance : data_->content_instances) {
+            for (; i < instance.before; ++i)
+                result.push(DisplayList(data_->contents[i]));
+            const auto &replay = *data_->passes[usize(instance.pass)].instances[instance.instance].replay;
+            for (const auto &content : replay.contents)
+                result.push(DisplayList(content));
+        }
+        for (; i < data_->contents.len(); ++i)
+            result.push(DisplayList(data_->contents[i]));
+        return result;
+    });
+    return contents.as_slice();
+}
+
 auto FrameImage::content_position(Point surface, ContentBounds bounds) const -> Option<Point> {
     auto inverse = local_to_surface.inverse();
     return inverse ? placement.content_position(inverse->map(surface), bounds) : None<Point>();
 }
 auto FramePlan::image(RenderId node, Serial image_id) const -> Result<Option<FrameImage>, FrameError> {
     Option<FrameImage> result;
-    for (const auto &pass : data_->passes)
-        for (const auto &draw : pass.draws)
-            if (draw.is_Image()) {
-                const auto &image = draw.as_Image();
-                if (image.node != node || image.data.id() != image_id)
-                    continue;
-                if (result)
-                    return Err(FrameError::InvalidContent);
-                result = Some(FrameImage{identity(),
-                                         ImageData(image.data),
-                                         {image.destination, image.source, image.edges},
-                                         image.transform,
-                                         image.node_to_surface});
-            }
+    for (usize pass{}; pass < pass_count(); ++pass)
+        rstd_try(for_each_draw(Index(pass.to_primitive()),
+                               [&](const FrameDraw &draw, const FrameDrawPlacement &at) -> Result<empty, FrameError> {
+                                   if (!draw.is_Image())
+                                       return Ok(empty{});
+                                   const auto &image = draw.as_Image();
+                                   if (image.node != node || image.data.id() != image_id)
+                                       return Ok(empty{});
+                                   if (result)
+                                       return Err(FrameError::InvalidContent);
+                                   result = Some(FrameImage{identity(),
+                                                            ImageData(image.data),
+                                                            {image.destination, image.source, image.edges},
+                                                            at.map_transform(image.transform),
+                                                            at.map_transform(image.node_to_surface)});
+                                   return Ok(empty{});
+                               }));
     return Ok(rstd::move(result));
+}
+
+namespace {
+constexpr usize retained_entries{512};
+constexpr usize retained_budget{32768};
+constexpr usize chunk_budget{4096};
+constexpr Serial cache_age = 24;
+
+auto replay_translation(Transform transform) -> bool {
+    return transform.a == 1 && transform.d == 1 && transform.b == 0 && transform.c == 0 &&
+           __builtin_fabs(transform.tx) < 0x1p20 && __builtin_fabs(transform.ty) < 0x1p20;
+}
+} // namespace
+
+void FramePlanner::begin_replay(const RenderScene &scene) {
+    if (retained_scene_ != scene.replay_identity() || retained_session_ != scene.session() || epoch_ == ~Serial{}) {
+        clear_retained();
+        retained_scene_ = scene.replay_identity();
+        retained_session_ = scene.session();
+        epoch_ = 0;
+    }
+    if (++epoch_ % 8 != 0)
+        return;
+    retained_.retain([&](const Index &slot, const Retained &entry) {
+        const auto current = scene.replay_subtree(RenderId{scene.session(), slot, entry.generation});
+        if (epoch_ - entry.used <= cache_age && current && current->revision == entry.revision)
+            return true;
+        retained_cost_ -= entry.cost;
+        return false;
+    });
+}
+
+auto FramePlanner::try_retain(const RenderScene &scene, RenderId id, Transform parent, Index inherited_clip,
+                              FrameClipCoverage scope, Index destination, Index depth) -> bool {
+    if (!replay_translation(parent))
+        return false;
+    const auto metadata = scene.replay_subtree(id);
+    if (!metadata || !metadata->local || usize(metadata->cost) > chunk_budget || metadata->depth > depth_limit_ - depth)
+        return false;
+    const auto *root = scene.get(id);
+    if (!root->properties.visible || root->properties.opacity == 0)
+        return true;
+    if (!scene.subtree_has_frame_queries(id) && culling_.restrict_bounds) {
+        const auto &p = root->properties;
+        const auto world = parent * p.transform;
+        if (!world.valid())
+            return false;
+        const auto restrict = [&](const Clip &clip, Transform transform) {
+            if (!scope.empty && clip.enabled)
+                scope = culling_.restrict_bounds(scope.bounds, ClipInstance{clip.shape.normalized(), world * transform},
+                                                 culling_.scale_x, culling_.scale_y);
+        };
+        restrict(p.clip, p.clip_transform);
+        restrict(p.layout_clip, p.layout_clip_transform);
+        if (scope.empty)
+            return true;
+    }
+    auto entry = retained_.get_mut(id.slot);
+    const bool hit = entry && (**entry).generation == id.generation && (**entry).revision == metadata->revision;
+    if (!hit) {
+        if (entry)
+            retained_cost_ -= retained_.remove(id.slot)->cost;
+        const auto cost = usize(metadata->cost);
+        if (retained_.len() >= retained_entries || cost > retained_budget - retained_cost_)
+            return false;
+        FramePlanner local(depth_limit_ - depth);
+        local.output_.passes.push(FramePlan::Pass{});
+        auto error = local.append(scene, id, {}, no_clip, {}, 0, 0);
+        output_.planning.replayed_ops += local.output_.planning.replayed_ops;
+        Option<rstd::sync::Arc<FramePlan::LocalReplay>> value;
+        if (!error && local.output_.passes.len() == usize(1) && local.output_.sources.is_empty()) {
+            auto &pass = local.output_.passes[usize()];
+            bool concurrent = true;
+            for (const auto &draw : pass.draws)
+                concurrent &= FramePlan::draw_is_concurrent(draw);
+            value = Some(rstd::sync::Arc<FramePlan::LocalReplay>::make(
+                FramePlan::LocalReplay{rstd::move(pass.draws), rstd::move(local.output_.clips),
+                                       rstd::move(local.output_.contents), concurrent}));
+        }
+        if (value)
+            ++output_.planning.retained_builds;
+        retained_.insert(id.slot, Retained{id.generation, metadata->revision, epoch_, cost, rstd::move(value)});
+        retained_cost_ += cost;
+        entry = retained_.get_mut(id.slot);
+    }
+    auto &stored = **entry;
+    stored.used = epoch_;
+    if (!stored.replay)
+        return false;
+    const auto &replay = **stored.replay;
+    if (replay.clips.len() >= usize(no_clip) - output_.clips.len())
+        return false;
+    if (hit)
+        ++output_.planning.retained_hits;
+    output_.planning.retained_draws += replay.draws.len().to_primitive();
+    const FrameDrawPlacement placement{
+        {parent.tx, parent.ty}, inherited_clip, Index(output_.clips.len().to_primitive())};
+    for (const auto &clip : replay.clips) {
+        output_.clips.push({clip.shape, placement.map_transform(clip.transform), placement.map_clip(clip.parent),
+                            None(), clip.path ? Some(PathClip(*clip.path)) : None<PathClip>()});
+    }
+    auto &pass = output_.passes[usize(destination)];
+    output_.content_instances.push({output_.contents.len(), destination, pass.instances.len()});
+    pass.instances.push({pass.draws.len(), stored.replay->clone(), placement});
+    return true;
 }
 
 namespace {
@@ -51,8 +264,10 @@ auto enclose(Bounds a, Bounds b) -> Bounds {
 
 auto surface_mask_wrapper(const FramePlan &plan) -> bool {
     const auto clip = plan.surface_clip();
+    if (clip == no_clip || plan.pass_count() < usize(2))
+        return false;
     const auto draws = plan.draws(0);
-    if (clip == no_clip || plan.pass_count() < usize(2) || draws.len() != usize(1) || !draws[usize()].is_Composite())
+    if (draws.len() != usize(1) || !draws[usize()].is_Composite())
         return false;
     const auto &draw = draws[usize()].as_Composite();
     const auto &mask = plan.clips()[usize(clip)];
@@ -69,9 +284,10 @@ auto unsupported_content(const FramePlan &plan, Index first_pass) -> Reason {
     bool layer = plan.pass_count() != usize(first_pass + 1);
     bool backdrop{}, complex{};
     for (usize pass(first_pass); pass < plan.pass_count(); ++pass) {
-        for (const auto &draw : plan.draws(static_cast<Index>(pass.to_primitive()))) {
+        auto inspected = plan.for_each_draw(Index(pass.to_primitive()),
+                                            [&](const FrameDraw &draw, const FrameDrawPlacement &) -> Result<empty, Reason> {
             if (draw.is_External())
-                return Reason::External;
+                return Err(Reason::External);
             if (draw.is_BackdropBlur())
                 backdrop = true;
             else if (draw.is_Composite())
@@ -82,7 +298,10 @@ auto unsupported_content(const FramePlan &plan, Index first_pass) -> Reason {
                 complex |= draw.as_Image().blend != ImageBlend::SourceOver;
             else if (!draw.is_Text())
                 complex = true;
-        }
+            return Ok(empty{});
+        });
+        if (inspected.is_err())
+            return inspected.unwrap_err();
     }
     return backdrop ? Reason::Backdrop : layer ? Reason::Layer : complex ? Reason::Complex : Reason::None;
 }

@@ -721,7 +721,7 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
     Serial total{};
     for (auto pass = usize(first_pass); pass < frame.plan.pass_count(); ++pass) {
         Vec<PaintItem> items;
-        for (const auto &draw : frame.plan.draws(static_cast<Index>(pass.to_primitive()))) {
+        auto resolve_draw = [&](const FrameDraw &draw, const FrameDrawPlacement &placement) -> Result<empty, Error> {
             PaintItem item;
             item.data.surface[0] = static_cast<float>(surface.logical_size.width);
             item.data.surface[1] = static_cast<float>(surface.logical_size.height);
@@ -741,9 +741,10 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
             };
             if (draw.is_Shape()) {
                 const auto &value = draw.as_Shape();
+                const auto transform = placement.map_transform(value.transform);
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.shape);
                 color(value.color);
-                transform_values(item.data, value.transform);
+                transform_values(item.data, transform);
                 item.data.params[1] = -1;
                 if (value.border_width > 0) {
                     auto inner = value.shape.inset(value.border_width);
@@ -752,26 +753,27 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                         radii_values(item.data.uv, inner.radii);
                     }
                 }
-                item.clip = value.clip;
+                item.clip = placement.map_clip(value.clip);
                 if (value.gradient)
-                    gradient(*value.gradient, value.transform);
+                    gradient(*value.gradient, transform);
             } else if (draw.is_Path()) {
                 const auto &value = draw.as_Path();
+                const auto transform = placement.map_transform(value.transform);
                 const auto bounds =
-                    value.stroke ? value.stroke->bounds(value.path.bounds(), value.transform) : value.path.bounds();
-                if (!bounds.valid() || bounds.width == 0 || bounds.height == 0 || value.transform.inverse().is_none())
-                    continue;
+                    value.stroke ? value.stroke->bounds(value.path.bounds(), transform) : value.path.bounds();
+                if (!bounds.valid() || bounds.width == 0 || bounds.height == 0 || transform.inverse().is_none())
+                    return Ok(empty{});
                 item.kind = DrawKind::Path;
                 item.resource_index = static_cast<Index>(frame.paths.len().to_primitive());
                 frame.paths.push(
                     FramePath{Path(value.path), value.stroke ? Some(value.stroke->clone()) : Option<PathStroke>{}});
                 rectangle_values(item.data.rect, bounds);
-                transform_values(item.data, value.transform);
+                transform_values(item.data, transform);
                 color(value.color);
                 item.data.image_edges = value.rule == PathFillRule::EvenOdd ? 1 : 0;
-                item.clip = value.clip;
+                item.clip = placement.map_clip(value.clip);
                 if (value.gradient)
-                    gradient(*value.gradient, value.transform);
+                    gradient(*value.gradient, transform);
             } else if (draw.is_ShapeShadow()) {
                 const auto &value = draw.as_ShapeShadow();
                 shape_values(item.data.uv, item.data.radial, item.data.params[0], value.shape);
@@ -779,12 +781,12 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 // Fill is -1; a shadow encodes sigma below the fill and stroke range.
                 item.data.params[1] = -2 - static_cast<float>(value.sigma);
                 color(value.color);
-                transform_values(item.data, value.transform);
-                item.clip = value.clip;
+                transform_values(item.data, placement.map_transform(value.transform));
+                item.clip = placement.map_clip(value.clip);
             } else if (draw.is_BackdropBlur()) {
                 const auto &value = draw.as_BackdropBlur();
                 if (value.transform.inverse().is_none())
-                    continue;
+                    return Ok(empty{});
                 item.kind = DrawKind::BackdropComposite;
                 item.sigma = value.sigma;
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.mask);
@@ -813,8 +815,9 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 item.clip = value.clip;
             } else if (draw.is_Image()) {
                 const auto &value = draw.as_Image();
-                if (!value.destination.width || !value.destination.height || value.transform.inverse().is_none())
-                    continue;
+                const auto transform = placement.map_transform(value.transform);
+                if (!value.destination.width || !value.destination.height || transform.inverse().is_none())
+                    return Ok(empty{});
                 auto resolved = images.resolve(value.data, max_extent);
                 if (resolved.is_err())
                     return Err(resolved.unwrap_err());
@@ -828,8 +831,8 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 item.data.color[1] = value.tint.g;
                 item.data.color[2] = value.tint.b;
                 item.data.color[3] = value.tint.a;
-                item.clip = value.clip;
-                transform_values(item.data, value.transform);
+                item.clip = placement.map_clip(value.clip);
+                transform_values(item.data, transform);
                 rectangle_values(item.data.rect, value.destination);
                 item.data.uv[0] = value.source.x / value.data.width();
                 item.data.uv[1] = value.source.y / value.data.height();
@@ -843,7 +846,7 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
             } else if (draw.is_External()) {
                 const auto &value = draw.as_External();
                 if (!value.destination.width || !value.destination.height || value.transform.inverse().is_none())
-                    continue;
+                    return Ok(empty{});
                 auto native = NativeTextureFrame::get(value.frame);
                 if (!native)
                     return Err(Error{Stage::ExternalContent});
@@ -891,14 +894,15 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                 }
             } else if (draw.is_Text()) {
                 const auto &value = draw.as_Text();
+                const auto transform = placement.map_transform(value.transform);
                 if (!value.effects.valid())
                     return Err(Error{Stage::Unsupported});
-                if (value.transform.inverse().is_none())
-                    continue;
+                if (transform.inverse().is_none())
+                    return Ok(empty{});
                 Option<Scalar> legacy_scale;
                 item.kind = DrawKind::Glyph;
-                item.clip = value.clip;
-                transform_values(item.data, value.transform);
+                item.clip = placement.map_clip(value.clip);
+                transform_values(item.data, transform);
                 struct Pass {
                     Color color;
                     Point offset;
@@ -939,7 +943,7 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                                       f64(y + .5).floor().to_primitive() / bitmap_scale + paint.offset.y};
                         } else {
                             if (!legacy_scale)
-                                legacy_scale = Some(rstd_try(glyph_scale(value.transform, raster_scale)));
+                                legacy_scale = Some(rstd_try(glyph_scale(transform, raster_scale)));
                             bitmap_scale = *legacy_scale;
                             origin = {value.origin.x + paint.offset.x + glyph.position.x,
                                       value.origin.y + paint.offset.y + glyph.position.y};
@@ -969,13 +973,15 @@ auto resolve_items(OwnedFrame &frame, GlyphCache &cache, ImageCache &images, Ind
                         items.push(PaintItem(item));
                     }
                 }
-                continue;
+                return Ok(empty{});
             } else
                 return Err(Error{Stage::Unsupported});
             if (++total > 65536)
                 return Err(Error{Stage::DrawLimit});
             items.push(rstd::move(item));
-        }
+            return Ok(empty{});
+        };
+        rstd_try(frame.plan.for_each_draw(static_cast<Index>(pass.to_primitive()), resolve_draw));
         frame.items.push(rstd::move(items));
     }
     return Ok(empty{});
