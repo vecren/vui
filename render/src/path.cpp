@@ -1,5 +1,6 @@
 module vui.render;
 import :path;
+import :path.tiles;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -11,6 +12,22 @@ constexpr double flatness = 0.125;
 constexpr double pi = 3.141592653589793;
 constexpr unsigned max_subdivision = 16;
 constexpr usize max_path_edges{4096}, max_frame_edges{65536};
+
+auto edge_bounds(slice<PathEdge> edges) -> FrameClipBounds {
+    const auto &head = edges[usize()];
+    FrameClipBounds bounds{head.start_x, head.start_y, head.start_x, head.start_y};
+    auto include = [&](float x, float y) {
+        bounds.left = rstd::cmp::min(bounds.left, double(x));
+        bounds.top = rstd::cmp::min(bounds.top, double(y));
+        bounds.right = rstd::cmp::max(bounds.right, double(x));
+        bounds.bottom = rstd::cmp::max(bounds.bottom, double(y));
+    };
+    for (const auto &edge : edges) {
+        include(edge.start_x, edge.start_y);
+        include(edge.end_x, edge.end_y);
+    }
+    return bounds;
+}
 
 auto between(Point a, Point b, Scalar t) -> Point { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}; }
 auto add(Point a, Point b) -> Point { return {a.x + b.x, a.y + b.y}; }
@@ -779,21 +796,8 @@ auto PathCache::append(Vec<PathEdge> &edges, const Path &path, Transform to_pixe
         return Err(built.unwrap_err());
     PreparedPath prepared{edges.len() - first};
     const auto segments = edges.as_slice().subslice(first, prepared.count);
-    if (!segments.is_empty()) {
-        const auto &head = segments[usize()];
-        auto &bounds = prepared.bounds;
-        bounds = {head.start_x, head.start_y, head.start_x, head.start_y};
-        auto include = [&](float x, float y) {
-            bounds.left = rstd::cmp::min(bounds.left, double(x));
-            bounds.right = rstd::cmp::max(bounds.right, double(x));
-            bounds.top = rstd::cmp::min(bounds.top, double(y));
-            bounds.bottom = rstd::cmp::max(bounds.bottom, double(y));
-        };
-        for (const auto &segment : segments) {
-            include(segment.start_x, segment.start_y);
-            include(segment.end_x, segment.end_y);
-        }
-    }
+    if (!segments.is_empty())
+        prepared.bounds = edge_bounds(segments);
     if (entry) {
         (*entry)->used = true;
         const auto bytes = prepared.count * usize(sizeof(PathEdge));
@@ -821,16 +825,18 @@ auto PathCache::append(Vec<PathEdge> &edges, const Path &path, Transform to_pixe
     return Ok(prepared);
 }
 
-auto append_path_clip(Vec<PathEdge> &edges, const PathClip &clip, Transform to_world, float scale_x, float scale_y)
+auto append_path_clip(Vec<PathEdge> &edges, Vec<PathEdge> &words, const PathClip &clip, Transform to_world,
+                      float scale_x, float scale_y, PixelSize extent, usize max_words)
     -> Result<PathClipProgram, Error> {
     static_assert(PathClip::max_depth <= 16);
     static_assert(static_cast<unsigned>(PathClipKind::Empty) == 0 && static_cast<unsigned>(PathClipKind::Path) == 1 &&
                   static_cast<unsigned>(PathClipKind::Union) == 2 &&
                   static_cast<unsigned>(PathClipKind::Intersect) == 3);
 
-    // Postfix operators refer to the same buffer as the prepared leaf edges.
+    // Postfix operators refer to the tile programs of the leaves.
     PathEdge ops[PathClip::max_nodes];
     Index count{};
+    Option<FrameClipBounds> bounds;
     auto encode = [&](auto &&self, const PathClip &node) -> Result<empty, Error> {
         PathEdge op{static_cast<float>(node.kind()), 0, 0, 0};
         if (node.kind() == PathClipKind::Path) {
@@ -843,9 +849,26 @@ auto append_path_clip(Vec<PathEdge> &edges, const PathClip &clip, Transform to_w
             auto prepared = append_path_edges(edges, node.geometry(), pixels, None());
             if (prepared.is_err())
                 return prepared;
-            op.start_y = static_cast<float>(first.to_primitive());
-            op.end_x = static_cast<float>((edges.len() - first).to_primitive());
-            op.end_y = node.rule() == PathFillRule::EvenOdd ? 1 : 0;
+            const auto geometry = edges.as_slice().subslice(first, edges.len() - first);
+            if (geometry.is_empty()) {
+                op.start_x = static_cast<float>(PathClipKind::Empty);
+            } else {
+                const auto leaf = edge_bounds(geometry);
+                const bool even_odd = node.rule() == PathFillRule::EvenOdd;
+                auto tile = append_path_tiles(words, geometry, leaf, extent, even_odd, max_words);
+                if (tile.is_err())
+                    return Err(tile.unwrap_err());
+                op.start_y = static_cast<float>(tile.unwrap());
+                op.end_y = even_odd ? 1 : 0;
+                if (bounds) {
+                    bounds->left = rstd::cmp::min(bounds->left, leaf.left);
+                    bounds->top = rstd::cmp::min(bounds->top, leaf.top);
+                    bounds->right = rstd::cmp::max(bounds->right, leaf.right);
+                    bounds->bottom = rstd::cmp::max(bounds->bottom, leaf.bottom);
+                } else {
+                    bounds = Some(FrameClipBounds(leaf));
+                }
+            }
         } else if (node.kind() != PathClipKind::Empty) {
             auto left = self(self, node.left());
             if (left.is_err())
@@ -859,31 +882,16 @@ auto append_path_clip(Vec<PathEdge> &edges, const PathClip &clip, Transform to_w
         ops[count++] = op;
         return Ok(empty{});
     };
-    const auto begin = edges.len();
     auto program = encode(encode, clip);
     if (program.is_err())
         return Err(program.unwrap_err());
-    const auto first = edges.len();
-    if (first == begin)
+    if (!bounds)
         return Ok(PathClipProgram{.empty = true});
-    const auto &edge = edges[begin];
-    FrameClipBounds bounds{edge.start_x, edge.start_y, edge.start_x, edge.start_y};
-    auto include = [&](float x, float y) {
-        bounds.left = rstd::cmp::min(bounds.left, double(x));
-        bounds.top = rstd::cmp::min(bounds.top, double(y));
-        bounds.right = rstd::cmp::max(bounds.right, double(x));
-        bounds.bottom = rstd::cmp::max(bounds.bottom, double(y));
-    };
-    for (auto i = begin; i < first; ++i) {
-        const auto &item = edges[i];
-        include(item.start_x, item.start_y);
-        include(item.end_x, item.end_y);
-    }
-    if (usize(count) > max_frame_edges - first)
-        return Err(Error::limit_exceeded("frame_path_edges"_str, first + usize(count), max_frame_edges));
+    const auto first = words.len();
+    if (usize(count) > max_words - first)
+        return Err(Error::limit_exceeded("path_tile_buffer_words"_str, first + usize(count), max_words));
     for (Index index{}; index < count; ++index)
-        edges.push(PathEdge(ops[index]));
-    return Ok(PathClipProgram{static_cast<Index>(first.to_primitive()), count,
-                              static_cast<Index>((edges.len() - begin).to_primitive()), bounds});
+        words.push(PathEdge(ops[index]));
+    return Ok(PathClipProgram{static_cast<Index>(first.to_primitive()), count, *bounds});
 }
 } // namespace vui::gpu::detail

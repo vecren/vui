@@ -7,6 +7,7 @@ import :images;
 import :frame_resources;
 import :gradient;
 import :path;
+import :path.tiles;
 import :presentation_timing;
 import :timestamps;
 import :visibility;
@@ -208,7 +209,7 @@ struct FrameGpu {
     bool recyclable{true};
     Vec<Target> targets;
     Vec<tex::SamplerRef> image_samplers;
-    FrameBuffer clips, instances, path_edges, gradient_data, effect_uniforms, readback;
+    FrameBuffer clips, instances, path_data, gradient_data, effect_uniforms, readback;
     Vec<EffectPacket> effects;
     VkDescriptorPool pool{};
     FrameGpu(vk::DeviceSession owner, rstd::sync::Arc<FrameResources> cache)
@@ -221,7 +222,7 @@ struct FrameGpu {
             resources->release(rstd::move(target), recyclable);
         resources->release(rstd::move(clips), recyclable);
         resources->release(rstd::move(instances), recyclable);
-        resources->release(rstd::move(path_edges), recyclable);
+        resources->release(rstd::move(path_data), recyclable);
         resources->release(rstd::move(gradient_data), recyclable);
         resources->release(rstd::move(effect_uniforms), recyclable);
         resources->release(rstd::move(readback), recyclable);
@@ -595,8 +596,8 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, DrawStats &
     ++stats.descriptor_set_allocations;
     VkDescriptorBufferInfo clips{gpu.clips.handle(), 0, VK_WHOLE_SIZE};
     VkDescriptorBufferInfo instances{gpu.instances.handle(), 0, VK_WHOLE_SIZE};
-    VkDescriptorBufferInfo path_edges{gpu.path_edges.capacity ? gpu.path_edges.handle() : gpu.instances.handle(), 0,
-                                      VK_WHOLE_SIZE};
+    VkDescriptorBufferInfo path_data{gpu.path_data.capacity ? gpu.path_data.handle() : gpu.instances.handle(), 0,
+                                     VK_WHOLE_SIZE};
     VkDescriptorBufferInfo gradients{gpu.gradient_data.capacity ? gpu.gradient_data.handle() : gpu.instances.handle(),
                                      0, VK_WHOLE_SIZE};
     VkDescriptorImageInfo images[]{{sampler, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -615,7 +616,7 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, DrawStats &
         write(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[0]);
     if (original)
         write(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[1]);
-    write(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &path_edges, nullptr);
+    write(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &path_data, nullptr);
     if (paints_geometry(kind) || kind == DrawKind::LayerFilter)
         write(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &gradients, nullptr);
     if (mask)
@@ -1481,15 +1482,15 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
     return Ok(empty{});
 }
 
-auto prepare_path_clips(const OwnedFrame &frame, Vec<GpuClip> &clips, float scale_x, float scale_y)
-    -> Result<Vec<PathEdge>, Error> {
-    Vec<PathEdge> edges;
+auto prepare_path_clips(const OwnedFrame &frame, Vec<GpuClip> &clips, Vec<PathEdge> &edges, Vec<PathEdge> &words,
+                        float scale_x, float scale_y, usize max_words) -> Result<empty, Error> {
     const auto sources = frame.plan.clips();
     bool has_paths{};
     for (const auto &clip : sources)
         has_paths |= clip.path.is_some();
     if (!has_paths)
-        return Ok(rstd::move(edges));
+        return Ok(empty{});
+    const PixelSize extent{frame.extent.width, frame.extent.height};
     Vec<Index> prepared;
     for (const auto &items : frame.items) {
         for (const auto &item : items) {
@@ -1514,12 +1515,11 @@ auto prepare_path_clips(const OwnedFrame &frame, Vec<GpuClip> &clips, float scal
                 }
                 if (clip.row0[3] != 0 || clip.params[2] == 0)
                     continue;
-                const auto program =
-                    rstd_try(append_path_clip(edges, *source.path, source.transform, scale_x, scale_y));
+                const auto program = rstd_try(
+                    append_path_clip(edges, words, *source.path, source.transform, scale_x, scale_y, extent, max_words));
                 clip.params[2] = program.empty ? 0 : 1;
                 clip.params[3] = static_cast<float>(program.first);
                 clip.row0[3] = static_cast<float>(program.count);
-                clip.row1[3] = static_cast<float>(program.work);
                 // Pixel-space bounds include the subpixel coverage footprint.
                 clip.rect[0] = static_cast<float>(program.bounds.left - 1);
                 clip.rect[1] = static_cast<float>(program.bounds.top - 1);
@@ -1529,23 +1529,14 @@ auto prepare_path_clips(const OwnedFrame &frame, Vec<GpuClip> &clips, float scal
             }
         }
     }
-    return Ok(rstd::move(edges));
+    return Ok(empty{});
 }
 
-auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, slice<GpuClip> clips,
-                   slice<visibility::ClipCoverage> coverage, float scale_x, float scale_y) -> Result<empty, Error> {
-    const bool path_clips = !edges.is_empty();
-    if (frame.paths.is_empty() && !path_clips)
+auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, Vec<PathEdge> &words,
+                   float scale_x, float scale_y, usize max_words) -> Result<empty, Error> {
+    if (frame.paths.is_empty())
         return Ok(empty{});
-    const RasterBounds surface{0, 0, double(frame.extent.width), double(frame.extent.height)};
-    constexpr Scalar max_pixel_edges = 128 * 1024 * 1024;
-    Scalar pixel_edges{};
-    auto charge = [&](RasterBounds visible, Scalar units) {
-        const auto width = (f64(visible.right).ceil() - f64(visible.left).floor()).to_primitive();
-        const auto height = (f64(visible.bottom).ceil() - f64(visible.top).floor()).to_primitive();
-        pixel_edges += rstd::cmp::max(0., width) * rstd::cmp::max(0., height) * units;
-        return pixel_edges <= max_pixel_edges;
-    };
+    const PixelSize extent{frame.extent.width, frame.extent.height};
     for (auto &items : frame.items) {
         usize kept{};
         auto keep = [&](usize index) {
@@ -1555,23 +1546,6 @@ auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, sl
         };
         for (usize index{}; index < items.len(); ++index) {
             auto &item = items[index];
-            if (path_clips) {
-                Option<RasterBounds> affected;
-                for (auto index = item.clip; index != no_clip; index = frame.plan.clips()[usize(index)].parent) {
-                    const auto &clip = clips[usize(index)];
-                    if (clip.params[2] == 0)
-                        break;
-                    if (clip.params[0] != path_clip_extension)
-                        continue;
-                    if (!affected) {
-                        auto draw = visibility::QuadMapping(item.data).quad(item.data, frame.extent).unwrap_or(surface);
-                        affected = Some(visibility::intersect(surface, draw));
-                    }
-                    const RasterBounds bounds{clip.rect[0], clip.rect[1], clip.rect[2], clip.rect[3]};
-                    if (!charge(visibility::intersect(*affected, bounds), clip.row1[3]))
-                        return Err(Error::limit_exceeded("path_clip_pixel_edges"_str, pixel_edges, max_pixel_edges));
-                }
-            }
             if (item.kind != DrawKind::Path) {
                 keep(index);
                 continue;
@@ -1591,18 +1565,14 @@ auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, sl
             if (count == usize())
                 continue;
             const auto area = geometry.bounds;
+            const auto tile = rstd_try(append_path_tiles(words, edges.as_slice().subslice(first, count), area, extent,
+                                                         data.image_edges != 0, max_words));
             // The quad includes the antialiasing footprint of the subpixel samples.
             const RasterBounds quad{area.left - 1, area.top - 1, area.right + 1, area.bottom + 1};
-            auto visible = visibility::intersect(quad, surface);
-            if (!coverage.is_empty() && item.clip != no_clip)
-                visible = visibility::intersect(visible, coverage[usize(item.clip)].outer);
-            if (!charge(visible, count.to_primitive()))
-                return Err(Error::limit_exceeded("path_draw_pixel_edges"_str, pixel_edges, max_pixel_edges));
             rectangle_values(data.rect, {quad.left / scale_x, quad.top / scale_y, (quad.right - quad.left) / scale_x,
                                          (quad.bottom - quad.top) / scale_y});
             transform_values(data, {});
-            data.params[0] = static_cast<float>(first.to_primitive());
-            data.params[1] = static_cast<float>(count.to_primitive());
+            data.params[0] = static_cast<float>(tile);
             data.params[3] = 1;
             keep(index);
         }
@@ -3171,7 +3141,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                            options.retain_draw_blocks);
     rstd_try(resolve_items(frame, self.draw_blocks, self.glyph_cache, self.image_cache,
                            self.device().limits().maxImageDimension2D, *self.session, raster_x, raster_y, first_pass));
-    auto paths = rstd_try(prepare_path_clips(frame, clip_data, raster_x, raster_y));
+    Vec<PathEdge> path_geometry, path_words;
+    const auto max_storage_bytes = self.device().limits().maxStorageBufferRange;
+    const auto max_path_words = rstd::cmp::min(usize(max_storage_bytes / sizeof(PathEdge)), usize(1 << 24));
+    rstd_try(prepare_path_clips(frame, clip_data, path_geometry, path_words, raster_x, raster_y, max_path_words));
     resolve.pause();
     CpuSample visibility(frame.metric(&FrameTimings::visibility));
     const RasterBounds raster{0, 0, double(frame.extent.width), double(frame.extent.height)};
@@ -3184,11 +3157,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     rstd_try(culled);
     resolve.resume();
     self.path_cache.begin_frame(surface, {frame.extent.width, frame.extent.height}, raster_x, raster_y);
-    rstd_try(
-        prepare_paths(frame, self.path_cache, paths, clip_data.as_slice(), coverage.as_slice(), raster_x, raster_y));
+    rstd_try(prepare_paths(frame, self.path_cache, path_geometry, path_words, raster_x, raster_y, max_path_words));
     // Instance references are exact integers stored in a float slot.
     const auto max_words =
-        rstd::cmp::min(usize(self.device().limits().maxStorageBufferRange / sizeof(GradientWord)), usize(1 << 24));
+        rstd::cmp::min(usize(max_storage_bytes / sizeof(GradientWord)), usize(1 << 24));
     auto gradients = rstd_try(prepare_gradients(frame, max_words));
     resolve.pause();
     rstd_try(prepare_atlas(frame, self.glyph_cache, *self.textures));
@@ -3273,7 +3245,6 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     if (instance_data.is_empty())
         instance_data.push(DrawData{});
-    const auto max_storage_bytes = self.device().limits().maxStorageBufferRange;
     buffer_bytes = instance_data.len().to_primitive() * sizeof(DrawData);
     if (buffer_bytes > max_storage_bytes)
         return Err(Error::limit_exceeded("instance_storage_bytes"_str, buffer_bytes, max_storage_bytes));
@@ -3286,15 +3257,13 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         rstd::mem::memcpy(mapping.data(), instance_data.as_slice().as_raw_ptr(), usize(buffer_bytes));
         rstd_try(memory.flush(), Err(Error{Stage::Allocation, _e.api_result}));
     }
-    if (!paths.is_empty()) {
-        buffer_bytes = paths.len().to_primitive() * sizeof(PathEdge);
-        if (buffer_bytes > max_storage_bytes)
-            return Err(Error::limit_exceeded("path_edge_storage_bytes"_str, buffer_bytes, max_storage_bytes));
-        frame.gpu->path_edges =
+    if (!path_words.is_empty()) {
+        buffer_bytes = path_words.len().to_primitive() * sizeof(PathEdge);
+        frame.gpu->path_data =
             rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
-        auto memory = frame.gpu->path_edges.allocation();
+        auto memory = frame.gpu->path_data.allocation();
         auto mapping = rstd_try(memory.map(), Err(Error{Stage::Allocation, _e.api_result}));
-        rstd::mem::memcpy(mapping.data(), paths.as_slice().as_raw_ptr(), usize(buffer_bytes));
+        rstd::mem::memcpy(mapping.data(), path_words.as_slice().as_raw_ptr(), usize(buffer_bytes));
         rstd_try(memory.flush(), Err(Error{Stage::Allocation, _e.api_result}));
     }
     if (!gradients.is_empty()) {
@@ -3400,7 +3369,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             texture(frame.gpu->targets[i].view, i == usize() && target_override && load == rg::AttachmentLoad::Load);
     auto clips = host_buffer(frame.gpu->clips);
     auto instances = host_buffer(frame.gpu->instances);
-    const auto path_edges = frame.gpu->path_edges.capacity ? host_buffer(frame.gpu->path_edges) : rg::ResourceId{};
+    const auto path_data = frame.gpu->path_data.capacity ? host_buffer(frame.gpu->path_data) : rg::ResourceId{};
     const auto gradient_data =
         frame.gpu->gradient_data.capacity ? host_buffer(frame.gpu->gradient_data) : rg::ResourceId{};
     const auto effect_uniforms =
@@ -3440,8 +3409,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         pass.uses.push(buffer_read(clips, frame.gpu->clips.capacity, rg::PassUsage::Storage, rg::PassStages::Fragment));
         pass.uses.push(buffer_read(instances, frame.gpu->instances.capacity, rg::PassUsage::Storage,
                                    rg::PassStages::Vertex | rg::PassStages::Fragment));
-        if (path_edges.valid()) {
-            pass.uses.push(buffer_read(path_edges, frame.gpu->path_edges.capacity, rg::PassUsage::Storage,
+        if (path_data.valid()) {
+            pass.uses.push(buffer_read(path_data, frame.gpu->path_data.capacity, rg::PassUsage::Storage,
                                        rg::PassStages::Fragment));
         }
         if (gradient_data.valid())

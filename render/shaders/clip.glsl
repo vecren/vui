@@ -7,9 +7,9 @@ uint path_clip_mask(uint first, uint count) {
     uint stack[16];
     int depth = 0;
     for (uint i = first; i < first + count; ++i) {
-        vec4 op = edges[i];
+        vec4 op = path_words[i];
         if (op.x <= 1) {
-            stack[depth++] = op.x == 0 ? 0u : path_mask(uint(op.y), uint(op.z), op.w != 0);
+            stack[depth++] = op.x == 0 ? 0u : path_mask(uint(op.y), op.w != 0);
         } else {
             uint right = stack[--depth];
             stack[depth - 1] = op.x == 2 ? stack[depth - 1] | right : stack[depth - 1] & right;

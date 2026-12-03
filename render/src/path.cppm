@@ -47,10 +47,11 @@ class PathCache {
 };
 
 struct PathClipProgram {
-    Index first{}, count{}, work{};
+    Index first{}, count{};
     FrameClipBounds bounds;
     bool empty{};
 };
-auto append_path_clip(Vec<PathEdge> &edges, const PathClip &path, Transform to_world, float scale_x, float scale_y)
+auto append_path_clip(Vec<PathEdge> &edges, Vec<PathEdge> &words, const PathClip &path, Transform to_world,
+                      float scale_x, float scale_y, PixelSize extent, usize max_words)
     -> Result<PathClipProgram, Error>;
 } // namespace vui::gpu::detail
