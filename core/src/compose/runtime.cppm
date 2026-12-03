@@ -615,6 +615,14 @@ class PrepareContext {
         else
             build_.edit.style(id, NodeStylePatch::difference(draft_.instance->element.data().style, value));
     }
+    template <class T> auto layout_adapter(Option<UiId> previous, NodeStyle style, const T &adapter) -> UiNodeRef {
+        const auto node = previous ? edit().existing(*previous) : edit().create(LayoutKind::Custom, style);
+        if (previous)
+            this->style(node, style);
+        if (!previous || !same_adapter(adapter))
+            edit().layout(node, adapter);
+        return node;
+    }
     auto signal() -> rstd::rc::Weak<ComposeSignal> { return build_.signal.downgrade(); }
     auto created() const -> bool { return draft_.fresh; }
     auto first_activation() const -> bool { return !draft_.instance->native_active; }

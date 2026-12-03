@@ -48,6 +48,7 @@ struct DocumentNode {
     bool layout_has_text_input_area{};
     Option<Rect> layout_text_input_area;
     bool paint_dirty{true};
+    Serial repaint_mount{};
     bool premeasured{};
     rstd::rc::Rc<DocumentPhaseObservation> phase_observations[4];
     DisplayList content;

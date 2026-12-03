@@ -330,24 +330,11 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         if (parent.is_some())
             result.lookup(*parent)->children.retain([&](UiId id) { return id != removed; });
     }
-    entry_index = usize();
     for (auto &entry : result.entries_) {
-        active_ref = Some(UiNodeRef{edit.owner_, entry_index++});
-        operation = UiEditOperation::Relation;
         entry.children.retain([&](UiId id) {
             auto child = result.lookup(id);
             return !child || child->parent == Some(entry.id);
         });
-        auto cursor = entry.parent;
-        Index depth{};
-        while (cursor.is_some()) {
-            if (*cursor == entry.id)
-                return fail(UiError::Cycle);
-            if (++depth >= depth_limit_)
-                return fail(UiError::Limit);
-            auto ancestor = result.lookup(*cursor);
-            cursor = ancestor ? ancestor->parent : resolve(*cursor)->parent;
-        }
         if (auto old = resolve(entry.id)) {
             entry.relation_changed = old->parent != entry.parent;
             entry.children_changed = old->children.len() != entry.children.len();
@@ -358,6 +345,38 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             entry.relation_changed = entry.parent.is_some();
             entry.children_changed = !entry.children.is_empty();
         }
+    }
+    auto children_fit = [&](auto &self, slice<UiId> children, Index depth) -> bool {
+        for (auto child : children) {
+            auto prepared = result.lookup(child);
+            // Independently moved branches are checked from their own final parent.
+            if (prepared && prepared->relation_changed)
+                continue;
+            if (depth >= depth_limit_)
+                return false;
+            const auto &next = prepared ? prepared->children : resolve(child)->children;
+            if (!self(self, next.as_slice(), depth + 1))
+                return false;
+        }
+        return true;
+    };
+    entry_index = usize();
+    for (auto &entry : result.entries_) {
+        active_ref = Some(UiNodeRef{edit.owner_, entry_index++});
+        operation = UiEditOperation::Relation;
+        auto cursor = entry.parent;
+        Index depth{};
+        while (cursor.is_some()) {
+            if (*cursor == entry.id)
+                return fail(UiError::Cycle);
+            if (++depth >= depth_limit_)
+                return fail(UiError::Limit);
+            auto ancestor = result.lookup(*cursor);
+            cursor = ancestor ? ancestor->parent : resolve(*cursor)->parent;
+        }
+        if (!entry.created && entry.relation_changed && entry.parent &&
+            !children_fit(children_fit, entry.children.as_slice(), depth + 1))
+            return fail(UiError::Limit);
         auto node = entry.fresh.is_some() ? &*entry.fresh : resolve(entry.id);
         node->states.reserve(entry.states.len());
     }
@@ -419,7 +438,7 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
         slots_.push(Slot{});
     for (auto root : edit.recycled_) {
         erase(root);
-        changed(false);
+        changed(false, Some(root));
     }
     for (auto &entry : edit.entries_)
         if (entry.fresh.is_some()) {
@@ -469,12 +488,15 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
             node->parent = entry.parent;
             invalidate_input_eligibility(entry.id);
         }
-        if (entry.children_changed)
+        if (entry.children_changed) {
             node->children = rstd::move(entry.children);
+            invalidate_children(entry.id);
+        }
     }
     for (auto id : edit.retired_) {
         auto node = resolve(id);
         node->parent = None();
+        remount(id);
         ++node->relation_generation;
         invalidate_input_eligibility(id);
     }

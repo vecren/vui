@@ -324,6 +324,16 @@ class InputArena {
                 return true;
         return false;
     }
+    auto expired_participant(Serial *checked = nullptr) const -> bool {
+        for (const auto &slot : slots_)
+            if (slot.entry) {
+                if (checked)
+                    ++*checked;
+                if (!slot.entry->guard.alive())
+                    return true;
+            }
+        return false;
+    }
     auto has_global_participants() const -> bool {
         for (const auto &slot : slots_)
             if (slot.entry.is_some() && slot.entry->global && slot.entry->guard.alive() &&

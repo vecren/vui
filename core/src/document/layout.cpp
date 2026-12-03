@@ -642,8 +642,19 @@ auto UiDocument::measure_node(UiId id, LayoutConstraints available, Index depth,
                         : bounded(desired.height, min_height, max_height)});
 }
 
-auto UiDocument::arrange_content(UiId id, Size inner, Index depth, Scalar padding) -> Option<UiError> {
+auto UiDocument::arrange_content(UiId id, Size inner, Index depth, Scalar padding, Transform mapping) -> Option<UiError> {
     auto &node = *resolve(id);
+    if (node.modifier_content_transform != mapping) {
+        // A modifier can fail after placing content. Keep the children's invalidations for the retry.
+        for (auto child : node.children)
+            invalidate_input(child);
+        node.modifier_content_transform = mapping;
+        node.paint_dirty = true;
+    }
+    if (node.modifier_content_size != inner) {
+        node.modifier_content_size = inner;
+        node.paint_dirty = true;
+    }
     const auto style = effective_style(node).layout;
     if (node.layout_strategy.is_some()) {
         ArrangeContext context(*this, node, id, depth, padding);
@@ -704,6 +715,7 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
         return None();
     }
     auto allocated = slot;
+    invalidate_input(id);
     auto observation = observe_phase(id, UiPhase::Placement);
     auto mapping = mapped.is_some() ? mapped->local_to_slot : Transform{};
     auto local_size = mapped.is_some() ? Some(mapped->local_size) : None<Size>();
@@ -763,10 +775,6 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
             if (*error != UiError::LayoutPending && !node.modifiers.is_empty())
                 return layout_failure(id, LayoutIssue::Strategy, *error);
             return error;
-        }
-        if (node.modifiers.is_empty()) {
-            node.modifier_content_size = inner;
-            node.modifier_content_transform = {};
         }
     }
     if (auto error = observation.finish(visit_children); error.is_some())

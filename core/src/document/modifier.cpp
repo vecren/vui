@@ -94,13 +94,8 @@ auto UiDocument::arrange_modifier(UiId id, usize index, Size size, Transform map
     auto &node = *resolve(id);
     if (!size.valid() || !mapping.valid() || mapping.inverse().is_none())
         return Some(UiError::InvalidValue);
-    if (index == node.modifiers.len()) {
-        if (node.modifier_content_size != size || node.modifier_content_transform != mapping)
-            node.paint_dirty = true;
-        node.modifier_content_size = size;
-        node.modifier_content_transform = mapping;
-        return arrange_content(id, size, depth, 0);
-    }
+    if (index == node.modifiers.len())
+        return arrange_content(id, size, depth, 0, mapping);
     auto &entry = node.modifiers[index];
     if (!entry.binding.alive())
         return Some(UiError::Cancelled);
@@ -207,10 +202,10 @@ auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard bind
         else
             ++i;
     }
+    track_binding(id, binding);
     node->modifiers.push(DocumentModifier{role, rstd::move(binding), rstd::move(receiver)});
     node->paint_dirty = true;
     changed(true, Some(id));
-    track_binding(id);
     return Ok(empty{});
 }
 

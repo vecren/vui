@@ -33,7 +33,8 @@ class Application {
     Serial frame_interval_ns_{};
     gpu::PresentMode presentation_{gpu::PresentMode::Fifo};
     bool opened_{}, running_{}, finished_{};
-    auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks) -> Result<RunStats, RunError>;
+    using WakeCallback = dyn<rstd::FnMut<Result<bool, UiError>(const HostEvents &)>>;
+    auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake) -> Result<RunStats, RunError>;
 
   public:
     Application();
@@ -66,10 +67,11 @@ class Application {
     auto request_capture() -> Result<Serial, FrameRequestError>;
     auto request_capture(CaptureSelection selection) -> Result<Serial, FrameRequestError>;
     auto snapshot() -> RenderSnapshot;
-    template <class Hooks>
+    // The optional wake callback drains application work before scheduling. Return true to require an advance.
+    template <class Hooks, class Wake = detail::AdvanceOnWake>
         requires rstd::Impled<Hooks, RunHooks>
-    auto run(Hooks &hooks) -> Result<RunStats, RunError> {
-        return run_with_hooks(dyn<RunHooks>::from_ref(hooks).as_mut_ref());
+    auto run(Hooks &hooks, Wake &&wake = {}) -> Result<RunStats, RunError> {
+        return run_with_hooks(dyn<RunHooks>::from_ref(hooks).as_mut_ref(), WakeCallback::from_ref(wake).as_mut_ref());
     }
 };
 } // namespace vui::host

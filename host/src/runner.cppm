@@ -65,13 +65,19 @@ struct RunError {
 };
 struct RunStats {
     Serial gpu_completed{}, dropped_input{};
+    Serial pumps{}, application_wakes{}, advances{}, frame_requests{};
 };
+namespace detail {
+struct AdvanceOnWake {
+    auto operator()(const HostEvents &) const -> Result<bool, UiError> { return Ok(true); }
+};
+}
 template <class Frames> class SessionRunner {
     UiSession &session_;
     Frames &frames_;
     bool request_close_{}, request_redraw_{}, running_{}, finished_{};
     bool dirty_{true}, closing_{}, animating_{}, driving_{};
-    bool advanced_{};
+    Option<SurfaceInfo> advanced_surface_;
     Option<bool> minimized_, suspended_;
     RunStats stats_;
     auto fail(RunError error) -> Result<RunStats, RunError> { return Err(rstd::move(error)); }
@@ -96,14 +102,14 @@ template <class Frames> class SessionRunner {
             return 0;
         return frames_.wait_milliseconds(animating_, timing, session_.next_tick());
     }
-    template <class Hooks>
+    template <class Hooks, class Wake = detail::AdvanceOnWake>
         requires rstd::Impled<Hooks, RunHooks>
-    auto pump(const HostEvents &events, FrameTiming timing, Hooks &hooks) -> Result<bool, RunError> {
-        return pump_with_clock(events, [timing] { return timing; }, hooks);
+    auto pump(const HostEvents &events, FrameTiming timing, Hooks &hooks, Wake &&wake = {}) -> Result<bool, RunError> {
+        return pump_with_clock(events, [timing] { return timing; }, hooks, wake);
     }
-    template <class Clock, class Hooks>
+    template <class Clock, class Hooks, class Wake = detail::AdvanceOnWake>
         requires rstd::Impled<Hooks, RunHooks>
-    auto pump_with_clock(const HostEvents &events, Clock clock, Hooks &hooks) -> Result<bool, RunError> {
+    auto pump_with_clock(const HostEvents &events, Clock clock, Hooks &hooks, Wake &&wake = {}) -> Result<bool, RunError> {
         if (running_ || finished_)
             return Err(RunError{RunStage::State});
         running_ = true;
@@ -137,6 +143,7 @@ template <class Frames> class SessionRunner {
         };
         if (events.error.is_some())
             return Err(RunError{RunStage::Host, {}, events.error.clone()});
+        ++stats_.pumps;
         const bool redraw = rstd::exchange(request_redraw_, false) || events.redraw;
         dirty_ |= redraw;
         stats_.dropped_input += rstd::min(events.dropped_input, ~Serial{} - stats_.dropped_input);
@@ -152,13 +159,24 @@ template <class Frames> class SessionRunner {
             }
         }
         if (!closing_) {
+            bool advance = !advanced_surface_ || *advanced_surface_ != events.surface || redraw ||
+                           !events.input.is_empty() || events.dropped_input || close_requested ||
+                           minimized_ != events.minimized || suspended_ != events.suspended;
+            if (advance || !events.renderer_wake) {
+                ++stats_.application_wakes;
+                auto notified = wake(events);
+                if (notified.is_err())
+                    return Err(RunError{RunStage::Callback, {}, {}, Some(notified.unwrap_err())});
+                advance |= notified.unwrap();
+                if (rstd::exchange(request_redraw_, false)) {
+                    dirty_ = true;
+                    advance = true;
+                }
+            }
             FrameTiming timing{};
-            const bool check_session = advanced_ && events.renderer_wake && !redraw && events.input.is_empty() &&
-                                       !events.dropped_input && !close_requested && minimized_ == events.minimized &&
-                                       suspended_ == events.suspended;
-            if (check_session)
+            if (!advance)
                 timing = clock();
-            if (!check_session || session_.needs_advance(timing, events.surface)) {
+            if (advance || session_.needs_advance(timing, events.surface)) {
                 auto before = callbacks.before_advance(events);
                 if (before.is_err())
                     return Err(RunError{RunStage::Callback, {}, {}, Some(before.unwrap_err())});
@@ -167,7 +185,8 @@ template <class Frames> class SessionRunner {
                 if (advanced.is_err())
                     return Err(RunError{RunStage::Session, Some(advanced.unwrap_err())});
                 auto result = advanced.unwrap();
-                advanced_ = true;
+                ++stats_.advances;
+                advanced_surface_ = Some(SurfaceInfo(events.surface));
                 minimized_ = events.minimized;
                 suspended_ = events.suspended;
                 animating_ = result.animations_active;
@@ -185,9 +204,10 @@ template <class Frames> class SessionRunner {
                 frames_.set_frame_opportunity(events.frame_opportunity, timing);
             if (dirty_) {
                 auto requested = frames_.request();
-                if (requested.is_ok())
+                if (requested.is_ok()) {
                     dirty_ = false;
-                else if (requested.unwrap_err() != FrameRequestError::Busy) {
+                    ++stats_.frame_requests;
+                } else if (requested.unwrap_err() != FrameRequestError::Busy) {
                     auto dispatched = dispatch_frames();
                     if (dispatched.is_err())
                         return Err(dispatched.unwrap_err());
@@ -207,9 +227,9 @@ template <class Frames> class SessionRunner {
         finished_ = stopped;
         return Ok(!stopped);
     }
-    template <class Driver, class Hooks>
+    template <class Driver, class Hooks, class Wake = detail::AdvanceOnWake>
         requires rstd::Impled<Driver, HostDriver> && rstd::Impled<Hooks, RunHooks>
-    auto run(Driver &driver, Hooks &hooks) -> Result<RunStats, RunError> {
+    auto run(Driver &driver, Hooks &hooks, Wake &&wake = {}) -> Result<RunStats, RunError> {
         if (running_ || finished_ || driving_)
             return Err(RunError{RunStage::State});
         driving_ = true;
@@ -220,7 +240,7 @@ template <class Frames> class SessionRunner {
         decltype(auto) platform = rstd::as<HostDriver>(driver);
         for (;;) {
             auto events = platform.wait(next_wait(platform.timing()));
-            auto result = pump_with_clock(events, [&] { return platform.timing(); }, hooks);
+            auto result = pump_with_clock(events, [&] { return platform.timing(); }, hooks, wake);
             if (result.is_err()) {
                 (void)session_.close();
                 frames_.close();
@@ -249,8 +269,9 @@ class Runner {
     void set_frame_interval(Serial value) { runner_.set_frame_interval(value); }
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> { return runner_.set_present_mode(mode); }
     auto stats() const -> RunStats { return runner_.stats(); }
-    template <class Driver, class Hooks> auto run(Driver &driver, Hooks &hooks) -> Result<RunStats, RunError> {
-        return runner_.run(driver, hooks);
+    template <class Driver, class Hooks, class Wake = detail::AdvanceOnWake>
+    auto run(Driver &driver, Hooks &hooks, Wake &&wake = {}) -> Result<RunStats, RunError> {
+        return runner_.run(driver, hooks, wake);
     }
 };
 } // namespace vui::host

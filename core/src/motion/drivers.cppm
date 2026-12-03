@@ -70,7 +70,7 @@ class MotionRuntime {
     Vec<MotionEvent> events_;
     bool busy_{}, closed_{};
     static auto eligible(const Entry &entry, Serial time) -> bool {
-        return entry.guard.alive() && entry.sampled != Some(time) &&
+        return entry.sampled != Some(time) &&
                (entry.deadline.is_none() || time >= *entry.deadline);
     }
 
@@ -176,7 +176,7 @@ class MotionRuntime {
     }
     auto pending(Serial time) const -> bool {
         for (const auto &entry : entries_)
-            if (eligible(entry, time))
+            if (!entry.guard.alive() || eligible(entry, time))
                 return true;
         return false;
     }
@@ -188,7 +188,7 @@ class MotionRuntime {
     }
     auto tick_due(Serial time) const -> bool {
         for (const auto &entry : entries_)
-            if (entry.status == MotionStatus::Running && eligible(entry, time))
+            if (!entry.guard.alive() || (entry.status == MotionStatus::Running && eligible(entry, time)))
                 return true;
         return false;
     }

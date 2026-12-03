@@ -2,10 +2,14 @@ export module vui:scene.visual;
 import :document.interface;
 import :scene.endpoint;
 import :frame.types;
+import :persistent_index;
 using namespace rstd::prelude;
 
 export namespace vui {
 enum class PublishError { Busy, ForeignDocument, StaleUpdate, WrongAcknowledgement, Limit };
+struct SceneBuildStats {
+    Serial checked{}, operations{}, initial_scans{}, full_fallbacks{};
+};
 struct BuildTimings {
     Serial document{}, ui_revision{}, scene_session{}, base_revision{};
     CpuTiming build;
@@ -13,14 +17,18 @@ struct BuildTimings {
     Option<PublishError> error;
 };
 class UiFrame {
+    using Generations = detail::PersistentIndex<Serial>;
     struct Data {
         UiUpdate update;
-        rstd::sync::Arc<Vec<RenderId>> ids;
+        Generations generations;
         FramePlan plan;
     };
     rstd::sync::Arc<Data> data_;
-    UiFrame(UiUpdate update, rstd::sync::Arc<Vec<RenderId>> ids, FramePlan plan)
-        : data_(rstd::sync::Arc<Data>::make(Data{rstd::move(update), rstd::move(ids), rstd::move(plan)})) {}
+    UiFrame(UiUpdate update, Generations generations, FramePlan plan)
+        : data_(rstd::sync::Arc<Data>::make(Data{rstd::move(update), rstd::move(generations), rstd::move(plan)})) {}
+    auto id(UiId node) const -> RenderId {
+        return {identity().scene_session, node.slot, *data_->generations.get(node.slot)};
+    }
     friend class VisualBuilder;
 
   public:
@@ -39,41 +47,38 @@ class UiFrame {
     auto content(UiId node, Serial source_id) const -> Result<Option<FrameContent>, FrameError> {
         if (!data_->update.get(node))
             return Ok(None<FrameContent>());
-        return data_->plan.content((*data_->ids)[usize(node.slot)], source_id);
+        return data_->plan.content(id(node), source_id);
     }
 };
 class VisualBuilder {
     struct Published {
         UiUpdate update;
-        rstd::sync::Arc<Vec<RenderId>> ids;
+        UiFrame::Generations generations;
         Serial revision;
     };
     Serial session_, document_{}, applied_revision_{}, next_generation_{1};
     Option<Published> applied_, pending_;
     Option<BuildTimings> last_timings_;
+    SceneBuildStats last_work_;
 
-    static auto id(const Published &state, UiId ui) -> RenderId {
-        if (usize(ui.slot) >= state.ids->len())
-            return {};
-        return (*state.ids)[usize(ui.slot)];
+    auto id(const Published &state, UiId ui) const -> RenderId {
+        return {session_, ui.slot, *state.generations.get(ui.slot)};
     }
-    static auto children(const UiVisual &visual, const Published &state) -> Children {
+    auto children(const UiVisual &visual, const Published &state) const -> Children {
         Vec<RenderId> result;
         for (auto child : visual.stacking_order())
             result.push(id(state, child));
         return Children(rstd::move(result));
     }
-    static auto same_children(const UiVisual &a, const Published &a_state, const UiVisual &b, const Published &b_state)
-        -> bool {
-        if (rstd::sync::Arc<Vec<RenderId>>::ptr_eq(a_state.ids, b_state.ids) &&
-            a.stacking_children().same_storage(b.stacking_children()))
+    static auto same_order(const UiVisual &a, const UiVisual &b) -> bool {
+        if (a.stacking_children().same_storage(b.stacking_children()))
             return true;
         const auto first = a.stacking_order();
         const auto second = b.stacking_order();
         if (first.len() != second.len())
             return false;
         for (usize i{}; i < first.len(); ++i)
-            if (id(a_state, first[i]) != id(b_state, second[i]))
+            if (first[i] != second[i])
                 return false;
         return true;
     }
@@ -92,9 +97,10 @@ class VisualBuilder {
         if (!applied_ || identity.scene_session != session_ || identity.scene_revision != applied_->revision ||
             identity.ui_revision != applied_->update.revision())
             return Err(PublishError::StaleUpdate);
-        return Ok(UiFrame(UiUpdate(applied_->update), applied_->ids.clone(), rstd::move(plan)));
+        return Ok(UiFrame(UiUpdate(applied_->update), applied_->generations, rstd::move(plan)));
     }
     auto last_build_timings() const -> Option<BuildTimings> { return last_timings_; }
+    auto last_build_stats() const -> SceneBuildStats { return last_work_; }
     auto build(UiUpdate update, DiagnosticsOptions options = {}) -> Result<RenderTransaction, PublishError> {
         BuildTimings sample{update.document(), update.revision(), session_, applied_revision_, {}, {}, {}};
         CpuTimer timer(options.timings ? &sample.build : nullptr);
@@ -116,83 +122,7 @@ class VisualBuilder {
     }
 
   private:
-    auto build_impl(UiUpdate update) -> Result<RenderTransaction, PublishError> {
-        if (pending_.is_some())
-            return Err(PublishError::Busy);
-        if (document_ && document_ != update.document())
-            return Err(PublishError::ForeignDocument);
-        if (applied_.is_some() && update.revision() < applied_->update.revision())
-            return Err(PublishError::StaleUpdate);
-        if (applied_revision_ == ~Serial{})
-            return Err(PublishError::Limit);
-        document_ = update.document();
-        Published next{rstd::move(update),
-                       applied_ ? applied_->ids.clone() : rstd::sync::Arc<Vec<RenderId>>::make(),
-                       applied_revision_ + 1};
-        TransactionBuilder transaction({session_, applied_revision_, next.revision, next.update.revision()});
-        if (applied_) {
-            if (auto changes = next.update.changes_from(applied_->update)) {
-                for (auto ui : *changes) {
-                    const auto &visual = *next.update.get(ui);
-                    const auto &previous = *applied_->update.get(ui);
-                    auto render = id(next, ui);
-                    if (previous.properties != visual.properties)
-                        transaction.properties(render, visual.properties);
-                    if (!previous.content.same_content(visual.content))
-                        transaction.content(render, visual.content);
-                    if (!same_children(previous, *applied_, visual, next))
-                        transaction.children(render, children(visual, next));
-                }
-                pending_ = Some(rstd::move(next));
-                return Ok(rstd::move(transaction).finish());
-            }
-        }
-        usize capacity{};
-        for (const auto &visual : next.update.visuals()) {
-            auto required = usize(visual.id.slot) + usize(1);
-            if (required > capacity)
-                capacity = required;
-        }
-        Vec<RenderId> ids;
-        ids.reserve(capacity);
-        for (usize i{}; i < capacity; ++i)
-            ids.push(RenderId{});
-        for (const auto &visual : next.update.visuals()) {
-            auto previous = applied_.is_some() ? applied_->update.get(visual.id) : nullptr;
-            if (previous && previous->mount_generation == visual.mount_generation) {
-                ids[usize(visual.id.slot)] = id(*applied_, visual.id);
-            } else {
-                if (next_generation_ == ~Serial{})
-                    return Err(PublishError::Limit);
-                ids[usize(visual.id.slot)] = RenderId{session_, visual.id.slot, next_generation_++};
-            }
-        }
-        next.ids = rstd::sync::Arc<Vec<RenderId>>::make(rstd::move(ids));
-        if (applied_.is_some())
-            for (const auto &previous : applied_->update.visuals())
-                if (!next.update.get(previous.id) ||
-                    next.update.get(previous.id)->mount_generation != previous.mount_generation)
-                    transaction.destroy(id(*applied_, previous.id));
-        for (const auto &visual : next.update.visuals()) {
-            auto render = id(next, visual.id);
-            const auto *previous = applied_.is_some() ? applied_->update.get(visual.id) : nullptr;
-            if (previous && previous->mount_generation != visual.mount_generation)
-                previous = nullptr;
-            if (!previous) {
-                transaction.create(render, visual.properties, visual.content, children(visual, next));
-            } else {
-                if (previous->properties != visual.properties)
-                    transaction.properties(render, visual.properties);
-                if (!previous->content.same_content(visual.content))
-                    transaction.content(render, visual.content);
-                if (!same_children(*previous, *applied_, visual, next))
-                    transaction.children(render, children(visual, next));
-            }
-        }
-        transaction.root(next.update.root().is_some() ? Some(id(next, *next.update.root())) : None<RenderId>());
-        pending_ = Some(rstd::move(next));
-        return Ok(rstd::move(transaction).finish());
-    }
+    auto build_impl(UiUpdate update) -> Result<RenderTransaction, PublishError>;
 
   public:
     auto acknowledge(const ApplyEvent &event) -> Result<empty, PublishError> {

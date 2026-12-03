@@ -4,19 +4,38 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+auto UiDocument::binding_cleanup_pending() const -> bool {
+    if (!disconnected_nodes_.is_empty() || (!bindings_.open() && !bindings_closed_swept_))
+        return true;
+    for (auto id : weak_binding_nodes_) {
+        auto node = resolve(id);
+        if (!node || (node->layout_binding && !node->layout_binding->alive()) ||
+            (node->paint_binding && !node->paint_binding->alive()))
+            return true;
+        for (const auto &entry : node->modifiers)
+            if (!entry.binding.alive())
+                return true;
+    }
+    return false;
+}
+
 void UiDocument::sweep_bindings() {
+    if (!binding_check_pending())
+        return;
     auto work = UiWorkProbes::span(active_work_probes_, UiWork::SweepBindings);
     auto counts = active_work_probes_ ? &active_work_probes_->counts(UiWork::SweepBindings) : nullptr;
-    if (counts)
-        counts->checked += bound_nodes_.len().to_primitive();
-    for (auto id : bound_nodes_) {
+    auto pending = rstd::exchange(disconnected_nodes_, decltype(disconnected_nodes_){});
+    auto sweep = [&](UiId id) {
+        if (counts)
+            ++counts->checked;
         auto value = resolve(id);
         if (!value)
-            continue;
+            return false;
         auto &node = *value;
-        bool modifiers_changed{};
+        bool modifiers_changed{}, poll{};
         for (usize i{}; i < node.modifiers.len();) {
             if (node.modifiers[i].binding.alive()) {
+                poll |= node.modifiers[i].binding.requires_poll();
                 ++i;
                 continue;
             }
@@ -33,28 +52,51 @@ void UiDocument::sweep_bindings() {
             node.layout_strategy = None();
             node.layout_binding = None();
             changed(true, Some(id));
-        }
+        } else if (node.layout_binding)
+            poll |= node.layout_binding->requires_poll();
         if (node.paint_binding.is_some() && !node.paint_binding->alive()) {
             cleaned = true;
             node.painter = None();
             node.paint_binding = None();
             node.paint_dirty = true;
             changed(false, Some(id));
-        }
+        } else if (node.paint_binding)
+            poll |= node.paint_binding->requires_poll();
         if (counts && cleaned)
             ++counts->changed;
+        return poll;
+    };
+    if (!bindings_.open() && !bindings_closed_swept_) {
+        bindings_closed_swept_ = true;
+        weak_binding_nodes_.clear();
+        for (usize i{}; i < slots_.len(); ++i)
+            if (slots_[i].node)
+                sweep({session_, Index(i.to_primitive()), slots_[i].generation});
+        return;
     }
-    bound_nodes_.retain([&](UiId id) {
-        auto node = resolve(id);
-        return node && (node->layout_binding.is_some() || node->paint_binding.is_some() || !node->modifiers.is_empty());
+    weak_binding_nodes_.retain([&](UiId id) {
+        auto queued = pending.get(id.slot);
+        if (queued && **queued == id)
+            pending.remove(id.slot);
+        return sweep(id);
     });
+    auto nodes = pending.values();
+    while (auto id = nodes.next())
+        sweep(**id);
 }
 
-void UiDocument::track_binding(UiId id) {
-    for (auto node : bound_nodes_)
+void UiDocument::track_binding(UiId id, const BindingGuard &guard) {
+    guard.notify_disconnect([this, id] {
+        if (resolve(id))
+            disconnected_nodes_.insert(id.slot, UiId(id));
+    });
+    // Bare Weak has no expiration notification. Its receiver can die before its Binding.
+    if (!guard.requires_poll())
+        return;
+    for (auto node : weak_binding_nodes_)
         if (node == id)
             return;
-    bound_nodes_.push(UiId(id));
+    weak_binding_nodes_.push(UiId(id));
 }
 
 auto UiDocument::acquire_read() -> Result<ReadScope, UiError> {

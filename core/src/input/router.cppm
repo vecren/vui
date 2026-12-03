@@ -130,7 +130,7 @@ class EventRouter {
         NativeCaptureResult native_capture{NativeCaptureResult::Unsupported};
         bool inside_window{true};
         Vec<UiId> hover_path;
-        bool hover_dirty{};
+        bool hover_dirty{}, hit_pending{true};
     };
     enum class CommandType { Capture, Release, Focus, RestartText, CancelSubtree };
     struct Command {
@@ -174,6 +174,14 @@ class EventRouter {
     };
     Vec<NodeRoutes> node_routes_;
     bool routes_dirty_{true}, prune_requested_{true};
+    Serial route_disconnect_revision_{}, destruction_revision_{};
+    Vec<BindingGuard> polled_routes_;
+    void watch_route_guard(const BindingGuard &guard) {
+        if (!prune_requested_ && !document_.bindings().tracks_disconnect(guard))
+            polled_routes_.push(BindingGuard(guard));
+    }
+    auto expired_receivers() const -> bool;
+    void prune_routes();
     usize every_sample_{}, motion_handlers_{};
     void index_routes();
     auto node_routes(UiId id) -> NodeRoutes * {
@@ -331,6 +339,7 @@ class EventRouter {
     auto dispatch_semantics(UiId target, SemanticsAction action, Option<SemanticsPosition>) -> Result<bool, InputError>;
     static auto event(EventType type, const Pointer &pointer) -> InputEvent;
     void hover(Pointer &pointer, Option<UiId> target);
+    void update_hover(Pointer &pointer);
     void capture_native(Pointer &pointer, bool enabled);
     void release(Pointer &pointer, bool shared = true);
     void cancel(Pointer &pointer, CancelReason reason = CancelReason::Explicit);
@@ -486,7 +495,7 @@ class EventRouter {
     explicit EventRouter(UiDocument &document) : document_(document) {}
     ~EventRouter();
     void begin_input_batch() {
-        if (!busy_)
+        if (!busy_ && route_disconnect_revision_ != document_.bindings().disconnect_revision())
             prune_requested_ = true;
     }
     EventRouter(const EventRouter &) = delete;
@@ -500,8 +509,6 @@ class EventRouter {
             return Err(InputError::Reentrant);
         if (!document_.state<T>(target, role))
             return Err(InputError::InvalidId);
-        routes_dirty_ = true;
-        prune_requested_ = true;
         for (const auto &behavior : behaviors_)
             if (behavior->target == target && behavior->role == role &&
                 (behavior->binding.is_none() || behavior->binding->alive()))
@@ -510,6 +517,7 @@ class EventRouter {
             return Err(InputError::Limit);
         auto behavior = Box<NodeBehavior<T>>::make(target, role);
         behaviors_.push(Box<BehaviorEntry>::from_raw(rstd::move(behavior).into_raw().template cast<BehaviorEntry>()));
+        routes_dirty_ = true;
         return Ok(empty{});
     }
     template <class T>
@@ -528,8 +536,8 @@ class EventRouter {
         if (behaviors_.len() >= usize(65536))
             return Err(InputError::Limit);
         routes_dirty_ = true;
-        prune_requested_ = true;
         auto binding = document_.bindings().make(receiver);
+        watch_route_guard(binding.guard());
         struct Entry : BehaviorEntry {
             rstd::rc::Weak<T> receiver;
             Entry(UiId id, rstd::rc::Weak<T> value, BindingGuard guard, NodeStateKey role)
@@ -568,6 +576,7 @@ class EventRouter {
             if (handler->id == result.unwrap()) {
                 handler->binding = Some(BindingGuard(guard));
                 handler->owns_binding = true;
+                watch_route_guard(guard);
             }
         return Ok(rstd::move(binding));
     }
@@ -581,7 +590,6 @@ class EventRouter {
         if (next_handler_ == ~Serial{} || handlers_.len() >= usize(65536))
             return Err(InputError::Limit);
         routes_dirty_ = true;
-        prune_requested_ = true;
         ConnectionId id{owner_, next_handler_++};
         auto handler = Box<Callback<F>>::make(id, target, type, phase, rstd::move(callback));
         handler->access = access;
@@ -600,8 +608,10 @@ class EventRouter {
             phase, access);
         if (result.is_ok())
             for (auto &handler : handlers_)
-                if (handler->id == result.unwrap())
+                if (handler->id == result.unwrap()) {
                     handler->binding = Some(BindingGuard(guard));
+                    watch_route_guard(guard);
+                }
         return result;
     }
     auto disconnect(ConnectionId id) -> bool;
@@ -827,7 +837,7 @@ class EventRouter {
     auto poll_focus_events() -> Vec<FocusRequestEvent> { return scopes_.poll_focus_events(); }
     auto scope_diagnostics() const -> ScopeDiagnostics { return scopes_.diagnostics(); }
     auto focus_request_result(FocusRequestId id) const -> Option<FocusRequestEvent> { return scopes_.focus_result(id); }
-    auto pending_sync() const -> bool { return scopes_.pending() || !commands_.is_empty(); }
+    auto pending_sync() const -> bool;
     auto request_focus(Option<UiId> target, FocusDirection direction = FocusDirection::Enter) -> Result<empty, InputError> {
         if (!target && direction == FocusDirection::Enter)
             direction = FocusDirection::Exit;

@@ -32,6 +32,9 @@ struct SessionError {
     usize processed_events{};
     Option<AnimationError> animation{};
 };
+struct ContentScanStats {
+    Serial checked{}, lists{}, operations{}, notified_sources{}, initial_scans{}, full_fallbacks{};
+};
 struct AdvanceResult {
     Serial ui_revision{}, render_revision{};
     UpdateStats stats;
@@ -39,6 +42,8 @@ struct AdvanceResult {
     usize processed_events{};
     bool animations_active{};
     bool state_pending{};
+    SceneBuildStats scene{};
+    ContentScanStats content{};
 };
 struct AdvanceTimings {
     Serial document{}, ui_revision{}, render_revision{};
@@ -113,15 +118,31 @@ class UiSession {
     usize input_cursor_{};
     auto begin_input_timings(slice<InputEvent> events) -> Option<InputTimings::Data>;
     void finish_input_timings(Option<InputTimings::Data> data, Option<SessionStage> error, bool has_events);
-    Option<FrameWaker> frame_waker_;
+    class ContentInbox {
+        struct Mail {
+            rstd::collections::HashSet<Serial> subscribed, pending;
+            Option<FrameWaker> waker;
+        };
+        using Shared = rstd::sync::Arc<rstd::sync::Mutex<Mail>>;
+        Shared mail_{Shared::make()};
+
+      public:
+        auto subscribe(const ContentSource &source) -> ContentSubscription;
+        void forget(Serial id);
+        auto take() -> Vec<Serial>;
+        auto pending() const -> bool;
+        void set_waker(Option<FrameWaker> waker);
+        void close();
+    };
+    ContentInbox content_inbox_;
     struct ContentObservation {
         ContentSource source;
-        Serial revision;
+        usize references;
         Option<ContentSubscription> subscription;
     };
-    Vec<ContentObservation> content_;
+    rstd::collections::HashMap<Serial, ContentObservation> content_;
     Option<UiUpdate> content_update_;
-    auto observe_content() -> bool;
+    auto observe_content(ContentScanStats &stats) -> bool;
 
     template <class Snapshot>
     auto settle_focus(const Snapshot &snapshot, unsigned iteration) -> Result<bool, SessionError> {
@@ -141,12 +162,13 @@ class UiSession {
                     return Err(SessionError{SessionStage::Update, Some(revealed.unwrap_err())});
             }
             revealed_focus_ = input_.focus_revision();
-            if (document_.revision() != snapshot.revision())
+            if (!document_.frame_current(snapshot.revision()))
                 return Ok(true);
         }
         return Ok(input_.release_focus_search());
     }
     auto settle_input(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError>;
+    auto input_settle_pending(Size size, Serial sample_time) const -> bool;
     auto settle(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError>;
     auto resume_subcomposition(UiError) -> Result<bool, SessionError>;
 

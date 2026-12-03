@@ -118,6 +118,13 @@ auto EventContext::defer_scroll_completion(Box<ScrollCompletion> completion) -> 
 void EventRouter::index_routes() {
     if (!routes_dirty_)
         return;
+    auto probes = document_.active_work_probes_;
+    auto work = UiWorkProbes::span(probes, UiWork::IndexRoutes);
+    if (probes) {
+        auto &counts = probes->counts(UiWork::IndexRoutes);
+        counts.checked += (node_routes_.len() + behaviors_.len() + handlers_.len()).to_primitive();
+        counts.changed += (behaviors_.len() + handlers_.len()).to_primitive();
+    }
     for (auto &row : node_routes_) {
         row.behaviors.clear();
         row.handlers.clear();
@@ -381,6 +388,21 @@ void EventRouter::hover(Pointer &pointer, Option<UiId> target) {
     for (auto id : next)
         if (!contains(old, id))
             route(*update_, id, event(EventType::PointerEnter, pointer), true);
+}
+
+void EventRouter::update_hover(Pointer &pointer) {
+    if (pointer.kind == PointerKind::Touch || !pointer.inside_window || !pointer.hit_pending)
+        return;
+    pointer.hit_pending = false;
+    auto probes = document_.active_work_probes_;
+    auto work = UiWorkProbes::span(probes, UiWork::HoverHit);
+    auto target = hit_at(*update_, pointer.position);
+    if (probes) {
+        auto &counts = probes->counts(UiWork::HoverHit);
+        ++counts.checked;
+        counts.changed += target != pointer.hover;
+    }
+    hover(pointer, target);
 }
 
 void EventRouter::capture_native(Pointer &pointer, bool enabled) {
@@ -770,6 +792,7 @@ void EventRouter::prune_availability() {
     };
     prune(pointer_observers_);
     prune(input_observers_);
+    focus_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
 }
 
 void EventRouter::index_availability() {
@@ -883,29 +906,83 @@ auto EventRouter::end() -> Result<empty, InputError> {
     refresh_text_input();
     scope_ = None();
     busy_ = false;
-    if (prune_requested_) {
-        handlers_.retain([&](const auto &handler) {
-            if (!document_.valid(handler->target) && handler->owns_binding && handler->binding.is_some())
-                handler->binding->disconnect();
-            return handler->active && document_.valid(handler->target) &&
-                   (handler->binding.is_none() || handler->binding->alive());
-        });
-        behaviors_.retain([&](const auto &behavior) {
-            if (!document_.valid(behavior->target) && behavior->binding.is_some())
-                behavior->binding->disconnect();
-            return document_.valid(behavior->target) && (behavior->binding.is_none() || behavior->binding->alive());
-        });
-        text_clients_.retain([&](const auto &entry) { return document_.valid(entry.client); });
-        focus_policies_.retain([&](const auto &policy) { return document_.valid(policy.node); });
-        wheel_pass_through_.retain([&](const auto &entry) {
-            if (!document_.valid(entry.target))
-                entry.guard.disconnect();
-            return entry.guard.alive();
-        });
-        prune_requested_ = false;
-        routes_dirty_ = true;
-    }
+    if (prune_requested_)
+        prune_routes();
     return failure_.is_some() ? Result<empty, InputError>(Err(*failure_)) : Result<empty, InputError>(Ok(empty{}));
+}
+
+auto EventRouter::expired_receivers() const -> bool {
+    auto probes = document_.active_work_probes_;
+    auto work = UiWorkProbes::span(probes, UiWork::PollInputReceivers);
+    auto counts = probes ? &probes->counts(UiWork::PollInputReceivers) : nullptr;
+    for (const auto &guard : polled_routes_) {
+        if (counts)
+            ++counts->checked;
+        if (!guard.alive()) {
+            if (counts)
+                ++counts->changed;
+            return true;
+        }
+    }
+    auto expired = arena_.expired_participant(counts ? &counts->checked : nullptr);
+    if (counts)
+        counts->changed += expired;
+    return expired;
+}
+
+void EventRouter::prune_routes() {
+    // Synchronization must deliver capture/focus loss before a dead receiver's row disappears.
+    if (focus_ && lost_receiver(*focus_))
+        return;
+    for (const auto &pointer : pointers_)
+        if (pointer.capture && lost_receiver(*pointer.capture))
+            return;
+    prune_requested_ = false;
+    auto probes = document_.active_work_probes_;
+    auto work = UiWorkProbes::span(probes, UiWork::PruneRoutes);
+    const auto before = handlers_.len() + behaviors_.len();
+    auto other_entries = [&] {
+        return text_clients_.len() + focus_policies_.len() + focus_observers_.len() + wheel_pass_through_.len();
+    };
+    const auto other = other_entries();
+    polled_routes_.clear();
+    auto keep_binding = [&](const Option<BindingGuard> &guard) {
+        if (!guard)
+            return true;
+        if (!guard->alive())
+            return false;
+        watch_route_guard(*guard);
+        return true;
+    };
+    handlers_.retain([&](const auto &handler) {
+        if (!document_.valid(handler->target) && handler->owns_binding && handler->binding.is_some())
+            handler->binding->disconnect();
+        return handler->active && document_.valid(handler->target) && keep_binding(handler->binding);
+    });
+    behaviors_.retain([&](const auto &behavior) {
+        if (!document_.valid(behavior->target) && behavior->binding.is_some())
+            behavior->binding->disconnect();
+        return document_.valid(behavior->target) && keep_binding(behavior->binding);
+    });
+    text_clients_.retain([&](const auto &entry) { return document_.valid(entry.client); });
+    focus_policies_.retain([&](const auto &policy) { return document_.valid(policy.node); });
+    focus_observers_.retain([&](const auto &observer) {
+        if (!document_.valid(observer.target) && !observer.available.has_focus)
+            observer.guard.disconnect();
+        return observer.guard.alive();
+    });
+    wheel_pass_through_.retain([&](const auto &entry) {
+        if (!document_.valid(entry.target))
+            entry.guard.disconnect();
+        return entry.guard.alive();
+    });
+    const auto removed = before - handlers_.len() - behaviors_.len();
+    routes_dirty_ |= removed != usize();
+    if (probes) {
+        auto &counts = probes->counts(UiWork::PruneRoutes);
+        counts.checked += (before + other).to_primitive();
+        counts.changed += (removed + other - other_entries()).to_primitive();
+    }
 }
 
 auto EventRouter::command(Command value) -> Result<empty, InputError> {
@@ -1013,6 +1090,8 @@ auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputErr
         return Err(InputError::Unavailable);
     if (busy_ || !document_.can_route())
         return Err(InputError::Reentrant);
+    if (edit.retired_.is_empty() && edit.entries_.is_empty() && edit.orders_.is_empty())
+        return Ok(empty{});
     for (const auto &entry : edit.entries_)
         if (!document_.valid(entry->target))
             return Err(InputError::InvalidId);
@@ -1045,8 +1124,11 @@ auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputErr
                 entry->binding->disconnect();
             return false;
         });
-    for (auto &entry : edit.entries_)
+    for (auto &entry : edit.entries_) {
+        if (entry->binding)
+            watch_route_guard(*entry->binding);
         behaviors_.push(rstd::move(entry));
+    }
     for (const auto &order : edit.orders_) {
         usize cursor{};
         auto selected = [&](const BehaviorEntry &entry) {
@@ -1073,7 +1155,7 @@ auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputErr
         }
     }
     routes_dirty_ = true;
-    prune_requested_ = true;
+    prune_requested_ |= !edit.retired_.is_empty();
     edit.published_ = true;
     return failure.is_some() ? Result<empty, InputError>(Err(*failure)) : Result<empty, InputError>(Ok(empty{}));
 }
@@ -1666,9 +1748,10 @@ auto EventRouter::cancel_detached() -> Result<empty, InputError> {
         auto lost_hover = pointer.hover.is_some() && detached(*pointer.hover);
         if (lost_capture || lost_sequence || (pointer.capture.is_none() && lost_hover))
             cancel(pointer, CancelReason::Detached);
-        if (lost_hover)
+        if (lost_hover) {
             hover(pointer, None());
-        else if (pointer.hover.is_some()) {
+            pointer.hit_pending = true;
+        } else if (pointer.hover.is_some()) {
             for (auto i = pointer.hover_path.len(); i > usize(); --i) {
                 auto id = pointer.hover_path[i - usize(1)];
                 if (!detached(id))
@@ -1697,6 +1780,18 @@ auto EventRouter::captured(Index id, DeviceId device) const -> Option<UiId> {
     return None();
 }
 
+auto EventRouter::pending_sync() const -> bool {
+    if (prune_requested_ || destruction_revision_ != document_.destruction_revision_ ||
+        route_disconnect_revision_ != document_.bindings().disconnect_revision() ||
+        !commands_.is_empty() || scopes_.pending() || expired_receivers())
+        return true;
+    for (const auto &state : pointers_)
+        if (window_focused_ && state.kind != PointerKind::Touch && state.inside_window &&
+            (state.hit_pending || state.hover_dirty))
+            return true;
+    return false;
+}
+
 auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError> {
     auto probes = document_.active_work_probes_;
     auto work = UiWorkProbes::span(probes, UiWork::Synchronize);
@@ -1706,14 +1801,18 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
         return Err(InputError::Reentrant);
     if (update.document() != document_.session() || (update_.is_some() && update.revision() < update_->revision()))
         return Err(InputError::InvalidId);
-    auto route_changed = update_.is_none() || update_->layout_revision() != update.layout_revision();
+    const bool topology_changed = !update_ || update_->topology_revision() != update.topology_revision();
+    const bool hit_changed = !update_ || update_->hit_revision() != update.hit_revision();
     if (probes) {
         auto &counts = probes->counts(UiWork::Synchronize);
         ++counts.checked;
         counts.changed += !update_ || update_->revision() != update.revision();
     }
-    if (route_changed)
-        prune_requested_ = true;
+    const auto disconnected = document_.bindings().disconnect_revision();
+    const bool destroyed = destruction_revision_ != document_.destruction_revision_;
+    destruction_revision_ = document_.destruction_revision_;
+    prune_requested_ |= destroyed || route_disconnect_revision_ != disconnected || expired_receivers();
+    route_disconnect_revision_ = disconnected;
     begin();
     controls_ = false;
     auto can_focus = [&](const InputSnapshot &snapshot, UiId id) { return focus_eligible(snapshot, id); };
@@ -1757,10 +1856,21 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
     refresh_contacts();
     if (prune_requested_)
         arena_.prune();
-    availability_dirty_ |= previous_scope != scopes_.pointer_root();
+    const bool scope_changed = previous_scope != scopes_.pointer_root();
+    availability_dirty_ |= scope_changed;
     synchronize_availability(&update);
+    if (topology_changed && !focus_dirty_ && update_ && !focus_observers_.is_empty()) {
+        auto cursor = focus_;
+        while (cursor) {
+            const auto *before = update_->get(*cursor), *after = update.get(*cursor);
+            if (!before || !after || before->parent != after->parent) {
+                focus_dirty_ = true;
+                break;
+            }
+            cursor = before->parent;
+        }
+    }
     update_ = Some(rstd::move(update));
-    focus_dirty_ |= route_changed;
     controls_ = true;
     if (window_focused_) {
         if (restore.is_some())
@@ -1774,11 +1884,9 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
         });
     if (window_focused_)
         for (auto &state : pointers_) {
-            if (state.kind != PointerKind::Touch && state.inside_window) {
-                state.hover_dirty |= route_changed;
-                auto hit = hit_at(*update_, state.position);
-                hover(state, hit.is_some() ? Some(*hit) : None<UiId>());
-            }
+            state.hover_dirty |= topology_changed;
+            state.hit_pending |= hit_changed || scope_changed || state.hover_dirty;
+            update_hover(state);
         }
     return end();
 }
@@ -1931,6 +2039,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             return Ok(empty{});
         if (pointer_enter) {
             state->inside_window = true;
+            state->hit_pending = true;
             input.type = EventType::PointerMove;
         }
     }
@@ -2031,20 +2140,20 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                 TabNavigation{}(*this, input);
         }
     } else {
+        state->hit_pending |= state->position != input.position;
         state->position = input.position;
         state->sample_time = input.sample_time;
         if (input.type == EventType::PointerCancel) {
             controls_ = false;
             cancel(*state, input.cancel_reason == CancelReason::None ? CancelReason::Native : input.cancel_reason);
             hover(*state, None());
+            state->hit_pending = true;
             controls_ = true;
         } else {
-            auto hit =
-                (state->kind == PointerKind::Touch && input.type != EventType::PointerDown) || !state->inside_window
-                    ? None<UiId>()
-                    : hit_at(*update_, input.position);
-            if (state->kind != PointerKind::Touch)
-                hover(*state, hit.is_some() ? Some(*hit) : None<UiId>());
+            update_hover(*state);
+            auto hit = state->kind != PointerKind::Touch ? state->hover :
+                       state->inside_window && input.type == EventType::PointerDown ? hit_at(*update_, input.position)
+                                                                                   : None<UiId>();
             bool starting = input.type == EventType::PointerDown && !state->buttons && !state->contact;
             if (starting) {
                 if (next_sequence_ == ~Serial{}) {

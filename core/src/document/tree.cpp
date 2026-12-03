@@ -34,10 +34,23 @@ auto UiDocument::input_eligibility_changes_since(Serial since, Serial through) c
 }
 
 void UiDocument::invalidate_input(UiId id) {
-    for (auto changed : input_changes_)
-        if (changed == id)
-            return;
+    if (!input_base_ || visual_full_dirty_)
+        return;
+    if (auto found = input_change_index_.get(id.slot)) {
+        auto &current = input_changes_[**found];
+        if (id.generation > current.generation)
+            current = id;
+        return;
+    }
+    input_change_index_.insert(id.slot, input_changes_.len());
     input_changes_.push(UiId(id));
+}
+
+void UiDocument::invalidate_children(UiId id) {
+    if (!input_base_ || visual_full_dirty_)
+        return;
+    changed_children_.insert(id.slot);
+    invalidate_input(id);
 }
 
 void UiDocument::mark_layout_dirty(Option<UiId> target, const char *operation, const char *modifier) {
@@ -47,7 +60,7 @@ void UiDocument::mark_layout_dirty(Option<UiId> target, const char *operation, c
 }
 
 void UiDocument::changed(bool layout, Option<UiId> target, const char *operation, const char *modifier) {
-    visual_full_dirty_ |= layout || target.is_none();
+    visual_full_dirty_ |= target.is_none();
     if (target.is_some())
         invalidate_input(*target);
     if (revision_ == ~Serial{})
@@ -92,6 +105,7 @@ void UiDocument::remount(UiId id, slice<UiId> preserved) {
         if (root == id)
             return;
     detach_animations(id);
+    invalidate_input(id);
     auto &node = *resolve(id);
     for (auto &observation : node.phase_observations) {
         if (observation)
@@ -128,6 +142,7 @@ auto UiDocument::mounted(UiId id) const -> bool {
 }
 
 void UiDocument::erase(UiId id) {
+    invalidate_input(id);
     auto &slot = slots_[usize(id.slot)];
     if (slot.node->viewport.is_some() && (*slot.node->viewport)->observer.is_some())
         (*(*slot.node->viewport)->observer).get()->changed.close();
@@ -143,6 +158,9 @@ void UiDocument::erase(UiId id) {
     for (auto child : children)
         erase(child);
     slot.node = None();
+    if (destruction_revision_ == ~Serial{})
+        rstd::panic("vui node destruction revision exhausted");
+    ++destruction_revision_;
     invalidate_input_eligibility(id);
     if (slot.generation != ~Serial{})
         ++slot.generation;
@@ -161,7 +179,7 @@ auto UiDocument::claim_children(UiId id, const UiTreeOwner &owner) -> Result<emp
     if (node->children_owner.is_some() && permit.same_owner(*node->children_owner))
         return Ok(empty{});
     node->children_owner = Some(rstd::move(permit));
-    changed(false);
+    changed(false, Some(id));
     return Ok(empty{});
 }
 
@@ -188,7 +206,7 @@ auto UiDocument::release_children(UiId id, const UiTreeOwner &owner) -> Result<e
         !owner.permit().same_owner(*node->children_owner))
         return Err(UiError::PropertyOwned);
     node->children_owner = None();
-    changed(false);
+    changed(false, Some(id));
     return Ok(empty{});
 }
 
@@ -261,6 +279,7 @@ auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> 
     if (c->parent.is_some() && *c->parent == parent)
         return Ok(empty{});
     if (c->parent.is_some()) {
+        invalidate_children(*c->parent);
         dirty_measure(*c->parent);
         auto previous = resolve(*c->parent);
         previous->children.retain([&](UiId value) { return value != child; });
@@ -268,6 +287,7 @@ auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> 
     ++c->relation_generation;
     c->parent = Some(parent);
     p->children.push(UiId(child));
+    invalidate_children(parent);
     remount(child);
     invalidate_input_eligibility(child);
     changed(true, Some(parent));
@@ -310,6 +330,7 @@ auto UiDocument::detach(UiId id, const UiTreeAccess &access) -> Result<empty, Ui
     remount(id);
     if (node->parent.is_some()) {
         ++node->relation_generation;
+        invalidate_children(*node->parent);
         dirty_measure(*node->parent);
         resolve(*node->parent)->children.retain([&](UiId child) { return child != id; });
         node->parent = None();
@@ -357,6 +378,7 @@ auto UiDocument::reorder(UiId parent, UiId child, usize destination, const UiTre
             for (auto i = index; i > destination; --i)
                 node->children[i] = node->children[i - usize(1)];
         node->children[destination] = id;
+        invalidate_children(parent);
         changed(true, Some(parent));
     }
     return Ok(empty{});

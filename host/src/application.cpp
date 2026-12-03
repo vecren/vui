@@ -5,7 +5,7 @@ using namespace rstd::prelude;
 
 namespace vui::host {
 auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::Error> {
-    if (session.set_frame_waker(window.frame_waker()).is_err()) {
+    if (session.set_frame_waker(window.event_waker()).is_err()) {
         return Err(gpu::Error{gpu::Stage::State});
     }
     session.input().set_native_capture(
@@ -156,7 +156,7 @@ auto Application::snapshot() -> RenderSnapshot {
     return execution_.is_some() ? (*execution_)->frames.snapshot() : RenderSnapshot{};
 }
 
-auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks) -> Result<RunStats, RunError> {
+auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake) -> Result<RunStats, RunError> {
     if (!opened_ || running_ || finished_)
         return Err(RunError{RunStage::State});
     auto &execution = **execution_;
@@ -169,7 +169,7 @@ auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks) -> Result<RunStat
                                     [&hooks] { return hooks->on_close_requested(); });
     WindowDriver driver{window_};
     running_ = true;
-    auto result = execution.runner.run(driver, callbacks);
+    auto result = execution.runner.run(driver, callbacks, [&](const HostEvents &events) { return (*wake)(events); });
     running_ = false;
     execution.frames.join();
     opened_ = false;

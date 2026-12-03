@@ -11,12 +11,13 @@ struct BindingOwner {
 struct BindingState {
     bool active{true};
     rstd::rc::Weak<BindingOwner> owner;
-    Box<rstd::dyn<rstd::Fn<bool()>>> available;
-    BindingState(rstd::rc::Weak<BindingOwner> source, Box<rstd::dyn<rstd::Fn<bool()>>> receiver)
+    Option<Box<rstd::dyn<rstd::Fn<bool()>>>> available;
+    Option<Box<rstd::dyn<rstd::Fn<void()>>>> on_disconnect;
+    BindingState(rstd::rc::Weak<BindingOwner> source, Option<Box<rstd::dyn<rstd::Fn<bool()>>>> receiver = {})
         : owner(rstd::move(source)), available(rstd::move(receiver)) {}
     auto alive() const -> bool {
         auto source = owner.upgrade();
-        return active && source.is_some() && source->get()->open && available->operator()();
+        return active && source.is_some() && source->get()->open && (!available || (**available)());
     }
     void disconnect() {
         if (!active)
@@ -25,6 +26,8 @@ struct BindingState {
         auto source = owner.upgrade();
         if (source.is_some() && source->get()->open) {
             ++source->get()->disconnect_revision;
+            if (on_disconnect)
+                (**on_disconnect)();
             if (source->get()->waker)
                 source->get()->waker->request();
         }
@@ -32,6 +35,16 @@ struct BindingState {
 };
 class BindingGuard {
     rstd::rc::Weak<BindingState> state_;
+    friend class UiDocument;
+    friend class BindingRegistry;
+    auto requires_poll() const -> bool {
+        auto state = state_.upgrade();
+        return state && state->get()->available.is_some();
+    }
+    template <class F> void notify_disconnect(F callback) const {
+        if (auto state = state_.upgrade(); state)
+            state->get()->on_disconnect = Some(Box<rstd::dyn<rstd::Fn<void()>>>::make(rstd::move(callback)));
+    }
 
   public:
     BindingGuard() = default;
@@ -74,6 +87,23 @@ class Binding {
             state_.get()->disconnect();
     }
 };
+// The scope owns a strong receiver until all its registrations have been disconnected.
+template <class T> class BindingReceiver {
+    friend class BindingRegistry;
+    rstd::rc::Rc<T> receiver_;
+    Vec<BindingGuard> guards_;
+
+  public:
+    explicit BindingReceiver(T value) : receiver_(rstd::rc::make_rc<T>(rstd::move(value))) {}
+    BindingReceiver(const BindingReceiver &) = delete;
+    ~BindingReceiver() {
+        for (const auto &guard : guards_)
+            guard.disconnect();
+    }
+    auto get() -> T * { return receiver_.get(); }
+    auto get() const -> const T * { return receiver_.get(); }
+    auto downgrade() const -> rstd::rc::Weak<T> { return receiver_.downgrade(); }
+};
 class BindingRegistry {
     rstd::rc::Rc<BindingOwner> owner_{rstd::rc::make_rc<BindingOwner>()};
 
@@ -84,14 +114,32 @@ class BindingRegistry {
     template <class F> auto make(F available) -> Binding {
         if (!owner_.get()->open)
             return {};
-        return Binding(rstd::rc::make_rc<BindingState>(owner_.downgrade(),
-                                                       Box<rstd::dyn<rstd::Fn<bool()>>>::make(rstd::move(available))));
+        auto check = Box<rstd::dyn<rstd::Fn<bool()>>>::make(rstd::move(available));
+        return Binding(rstd::rc::make_rc<BindingState>(owner_.downgrade(), Some(rstd::move(check))));
     }
     template <class T> auto make(rstd::rc::Weak<T> receiver) -> Binding {
         return make([receiver = rstd::move(receiver)] { return !receiver.expired(); });
     }
     auto make() -> Binding {
-        return make([] { return true; });
+        if (!owner_->open)
+            return {};
+        return Binding(rstd::rc::make_rc<BindingState>(owner_.downgrade()));
+    }
+    template <class T> auto make(BindingReceiver<T> &receiver) -> Binding {
+        auto binding = make();
+        if (binding.alive()) {
+            receiver.guards_.retain([](const BindingGuard &guard) { return guard.alive(); });
+            receiver.guards_.push(binding.guard());
+        }
+        return binding;
+    }
+    auto open() const -> bool { return owner_->open; }
+    auto tracks_disconnect(const BindingGuard &guard) const -> bool {
+        auto state = guard.state_.upgrade();
+        if (!state || state->get()->available)
+            return false;
+        auto owner = state->get()->owner.upgrade();
+        return owner && owner->get() == owner_.get();
     }
     auto disconnect_revision() const -> Serial { return owner_->disconnect_revision; }
     void set_waker(Option<FrameWaker> waker) { owner_.get()->waker = rstd::move(waker); }

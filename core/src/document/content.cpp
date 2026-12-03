@@ -276,11 +276,33 @@ auto UiDocument::paint(UiId id, Node &node) -> Option<UiError> {
     if (auto error = observation.finish(); error.is_some())
         return error;
     node.content = rstd::move(content);
-    node.paint_dirty = repaint;
-    if (repaint)
-        changed(false);
+    node.paint_dirty = false;
+    if (repaint) {
+        if (!node.repaint_mount)
+            repaint_after_publish_.push(UiId(id));
+        node.repaint_mount = node.mount_generation;
+    }
     ++stats_.recordings;
     return None();
+}
+
+void UiDocument::publish_repaints() {
+    bool pending{};
+    for (auto id : repaint_after_publish_) {
+        auto node = resolve(id);
+        if (!node || rstd::exchange(node->repaint_mount, Serial{}) != node->mount_generation || !mounted(id))
+            continue;
+        node->paint_dirty = true;
+        invalidate_input(id);
+        pending = true;
+    }
+    repaint_after_publish_.clear();
+    if (pending) {
+        if (revision_ == ~Serial{})
+            rstd::panic("vui document revision exhausted");
+        repaint_from_ = revision_;
+        repaint_through_ = ++revision_;
+    }
 }
 
 auto UiDocument::invalidate_paint(UiId id) -> Result<empty, UiError> {

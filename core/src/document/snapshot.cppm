@@ -242,9 +242,12 @@ auto relative_geometry(const Snapshot &snapshot, UiId from, UiId to) -> Option<R
 }
 class UiDocument;
 class UiUpdate {
+    struct Order {
+        Vec<Index> slots;
+        rstd::collections::HashMap<Index, usize> indices;
+    };
     struct Tree {
-        Vec<UiVisual> visuals;
-        Vec<Index> indices;
+        rstd::sync::OnceLock<Order> order;
     };
     struct Data {
         Serial document{}, revision{};
@@ -255,8 +258,38 @@ class UiUpdate {
         Option<UpdateTimings> timings;
         Option<Serial> animation_time;
         bool recorded{};
-        detail::PersistentIndex<UiVisual> overrides;
+        detail::PersistentIndex<UiVisual> nodes;
         Serial input_eligibility_revision{};
+        usize count{};
+        Serial full_epoch{};
+        Serial hit_revision{}, topology_revision{};
+
+        auto get(UiId id) const -> const UiVisual * {
+            if (!id.valid() || id.session != document)
+                return nullptr;
+            const auto *visual = nodes.get(id.slot);
+            return visual && visual->id == id ? visual : nullptr;
+        }
+        auto order() const -> const Order & {
+            return *tree->order.get_or_init([this] {
+                Order result;
+                result.slots.reserve(count);
+                result.indices.reserve(count);
+                auto visit = [&](auto &self, UiId id) -> void {
+                    const auto *visual = get(id);
+                    if (!visual || result.indices.insert(id.slot, result.slots.len()))
+                        rstd::panic("vui invalid snapshot topology");
+                    result.slots.push(Index(id.slot));
+                    for (auto child : visual->children)
+                        self(self, child);
+                };
+                if (root)
+                    visit(visit, *root);
+                if (result.slots.len() != count)
+                    rstd::panic("vui invalid snapshot count");
+                return result;
+            });
+        }
     };
     rstd::sync::Arc<Data> data_;
     explicit UiUpdate(Data data) : data_(rstd::sync::Arc<Data>::make(rstd::move(data))) {}
@@ -274,6 +307,8 @@ class UiUpdate {
     auto document() const -> Serial { return data_->document; }
     auto revision() const -> Serial { return data_->revision; }
     auto input_eligibility_revision() const -> Serial { return data_->input_eligibility_revision; }
+    auto hit_revision() const -> Serial { return data_->hit_revision; }
+    auto topology_revision() const -> Serial { return data_->topology_revision; }
     auto root() const -> Option<UiId> { return data_->root; }
     class Visuals {
         const Data *data_;
@@ -281,13 +316,10 @@ class UiUpdate {
         friend class UiUpdate;
 
       public:
-        auto len() const -> usize { return data_->tree->visuals.len(); }
+        auto len() const -> usize { return data_->count; }
         auto is_empty() const -> bool { return len() == usize(); }
         auto operator[](usize index) const -> const UiVisual & {
-            const auto &base = data_->tree->visuals[index];
-            if (auto changed = data_->overrides.get(base.id.slot))
-                return *changed;
-            return base;
+            return *data_->nodes.get(data_->order().slots[index]);
         }
         struct Iterator {
             const Data *data;
@@ -303,12 +335,16 @@ class UiUpdate {
     auto changes_from(const UiUpdate &base) const -> Option<Vec<UiId>> {
         const auto &next = *data_;
         const auto &previous = *base.data_;
-        if (!rstd::sync::Arc<Tree>::ptr_eq(next.tree, previous.tree))
+        if (next.document != previous.document || next.full_epoch != previous.full_epoch)
             return None();
         Vec<UiId> nodes;
-        next.overrides.diff(previous.overrides, [&](Index slot) {
-            auto index = next.tree->indices[usize(slot)];
-            nodes.push(UiId(next.tree->visuals[usize(index)].id));
+        next.nodes.diff(previous.nodes, [&](Index slot) {
+            const auto *old = previous.nodes.get(slot);
+            const auto *now = next.nodes.get(slot);
+            if (old && (!now || old->id != now->id))
+                nodes.push(UiId(old->id));
+            if (now)
+                nodes.push(UiId(now->id));
         });
         return Some(rstd::move(nodes));
     }
@@ -348,118 +384,43 @@ class UiUpdate {
         return Ok(mapped);
     }
     auto visual_index(UiId id) const -> Option<usize> {
-        const auto &data = *data_;
-        const auto &tree = *data.tree;
-        if (!id.valid() || id.session != data.document || usize(id.slot) >= tree.indices.len())
+        if (!get(id))
             return None();
-        auto index = tree.indices[usize(id.slot)];
-        if (index == ~Index{})
-            return None();
-        return tree.visuals[usize(index)].id == id ? Some(usize(index)) : None<usize>();
+        auto index = data_->order().indices.get(id.slot);
+        return index ? Some(usize(**index)) : None<usize>();
     }
-    auto get(UiId id) const -> const UiVisual * {
-        const auto &data = *data_;
-        if (auto changed = data.overrides.get(id.slot); changed && changed->id == id)
-            return changed;
-        const auto &tree = *data.tree;
-        if (!id.valid() || id.session != data.document || usize(id.slot) >= tree.indices.len())
-            return nullptr;
-        const auto index = tree.indices[usize(id.slot)];
-        if (index == ~Index{})
-            return nullptr;
-        const auto &visual = tree.visuals[usize(index)];
-        return visual.id == id ? &visual : nullptr;
-    }
+    auto get(UiId id) const -> const UiVisual * { return data_->get(id); }
 };
 
 class InputSnapshot {
-    struct Data {
-        UiUpdate base;
-        Vec<UiVisual> changes;
-        Serial revision, input_eligibility_revision;
-        Data(UiUpdate value, Vec<UiVisual> updates, Serial rev, Serial eligibility)
-            : base(rstd::move(value)), changes(rstd::move(updates)), revision(rev),
-              input_eligibility_revision(eligibility) {}
-    };
-    rstd::sync::Arc<Data> data_;
-    friend class UiDocument;
-    static auto freeze(UiUpdate base) -> rstd::sync::Arc<Data> {
-        auto revision = base.revision();
-        auto eligibility = base.input_eligibility_revision();
-        return rstd::sync::Arc<Data>::make(rstd::move(base), Vec<UiVisual>{}, revision, eligibility);
-    }
-    InputSnapshot(UiUpdate base, Vec<UiVisual> changes, Serial revision, Serial eligibility)
-        : data_(rstd::sync::Arc<Data>::make(rstd::move(base), rstd::move(changes), revision, eligibility)) {}
+    UiUpdate update_;
 
   public:
-    InputSnapshot(UiUpdate base) : data_(freeze(rstd::move(base))) {}
-    InputSnapshot(const InputSnapshot &other) : data_(other.data_.clone()) {}
-    auto operator=(const InputSnapshot &other) -> InputSnapshot & {
-        data_ = other.data_.clone();
-        return *this;
-    }
-    InputSnapshot(InputSnapshot &&) = default;
-    auto operator=(InputSnapshot &&) -> InputSnapshot & = default;
-    auto document() const -> Serial { return data_->base.document(); }
-    auto revision() const -> Serial { return data_->revision; }
-    auto layout_revision() const -> Serial { return data_->base.layout_revision(); }
-    auto input_eligibility_revision() const -> Serial { return data_->input_eligibility_revision; }
-    auto root() const -> Option<UiId> { return data_->base.root(); }
-    struct Visuals {
-        const InputSnapshot *snapshot;
-        struct Iterator {
-            const InputSnapshot *snapshot;
-            usize index;
-            auto operator*() const -> const UiVisual & {
-                return *snapshot->get(snapshot->data_->base.visuals()[index].id);
-            }
-            auto operator++() -> Iterator & {
-                ++index;
-                return *this;
-            }
-            auto operator!=(const Iterator &other) const -> bool { return index != other.index; }
-        };
-        auto begin() const -> Iterator { return {snapshot, {}}; }
-        auto end() const -> Iterator { return {snapshot, snapshot->data_->base.visuals().len()}; }
-        auto len() const -> usize { return snapshot->data_->base.visuals().len(); }
-    };
-    auto visuals() const -> Visuals { return {this}; }
-    auto get(UiId id) const -> const UiVisual * {
-        for (const auto &node : data_->changes)
-            if (node.id == id)
-                return &node;
-        return data_->base.get(id);
-    }
-    auto layout_rect(UiId id) const -> Result<Rect, UiError> {
-        auto node = get(id);
-        if (!node)
-            return Err(UiError::InvalidId);
-        return Ok(Rect(node->layout_rect));
-    }
-    auto layout_slot(UiId id) const -> Result<Option<Rect>, UiError> {
-        auto node = get(id);
-        if (!node)
-            return Err(UiError::InvalidId);
-        return Ok(Option<Rect>(node->layout_slot));
-    }
-    auto local_to_surface(UiId id) const -> Result<Transform, UiError> { return surface_transform(*this, id); }
+    InputSnapshot(UiUpdate update) : update_(rstd::move(update)) {}
+    auto document() const -> Serial { return update_.document(); }
+    auto revision() const -> Serial { return update_.revision(); }
+    auto layout_revision() const -> Serial { return update_.layout_revision(); }
+    auto input_eligibility_revision() const -> Serial { return update_.input_eligibility_revision(); }
+    auto hit_revision() const -> Serial { return update_.hit_revision(); }
+    auto topology_revision() const -> Serial { return update_.topology_revision(); }
+    auto root() const -> Option<UiId> { return update_.root(); }
+    using Visuals = UiUpdate::Visuals;
+    auto visuals() const -> Visuals { return update_.visuals(); }
+    auto get(UiId id) const -> const UiVisual * { return update_.get(id); }
+    auto layout_rect(UiId id) const -> Result<Rect, UiError> { return update_.layout_rect(id); }
+    auto layout_slot(UiId id) const -> Result<Option<Rect>, UiError> { return update_.layout_slot(id); }
+    auto local_to_surface(UiId id) const -> Result<Transform, UiError> { return update_.local_to_surface(id); }
     auto transform_to(UiId from, UiId to) const -> Result<Transform, UiError> {
-        return between_transform(*this, from, to);
+        return update_.transform_to(from, to);
     }
     auto content_to_surface(UiId id) const -> Result<Transform, UiError> {
-        return content_surface_transform(*this, id);
+        return update_.content_to_surface(id);
     }
     auto content_transform_to(UiId from, UiId to) const -> Result<Transform, UiError> {
-        return between_content_transform(*this, from, to);
+        return update_.content_transform_to(from, to);
     }
     auto map_point(UiId from, UiId to, Point point) const -> Result<Point, UiError> {
-        auto transform = transform_to(from, to);
-        if (transform.is_err())
-            return Err(transform.unwrap_err());
-        auto mapped = transform.unwrap().map(point);
-        if (!finite(mapped.x) || !finite(mapped.y))
-            return Err(UiError::InvalidValue);
-        return Ok(mapped);
+        return update_.map_point(from, to, point);
     }
 };
 

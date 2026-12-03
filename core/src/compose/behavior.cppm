@@ -24,8 +24,8 @@ struct AttachedBehaviorState {
     virtual ~AttachedBehaviorState() = default;
 };
 template <class T> struct AttachedBehaviorValue final : AttachedBehaviorState {
-    rstd::rc::Rc<T> receiver;
-    explicit AttachedBehaviorValue(T value) : receiver(rstd::rc::make_rc<T>(rstd::move(value))) {}
+    BindingReceiver<T> receiver;
+    explicit AttachedBehaviorValue(T value) : receiver(rstd::move(value)) {}
 };
 struct AttachedBehaviorConfig {
     virtual ~AttachedBehaviorConfig() = default;
@@ -58,7 +58,7 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
         return Ok(rstd::rc::Rc<AttachedBehaviorState>(new AttachedBehaviorValue<State>(created.unwrap())));
     }
     auto validate(const AttachedBehaviorState &state) const -> ComposeResult<empty> override {
-        const auto &receiver = *static_cast<const AttachedBehaviorValue<State> &>(state).receiver;
+        const auto &receiver = *static_cast<const AttachedBehaviorValue<State> &>(state).receiver.get();
         if constexpr (requires { value.validate(receiver); })
             return value.validate(receiver);
         else
@@ -103,7 +103,7 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
         -> Result<Binding, UiError> override {
         if constexpr (rstd::Impled<State, vui::LayoutModifier> || rstd::Impled<State, vui::DrawModifier>)
             return document.bind_modifier(
-                target, static_cast<AttachedBehaviorValue<State> &>(state).receiver.downgrade(), role);
+                target, static_cast<AttachedBehaviorValue<State> &>(state).receiver, role);
         else
             return Err(UiError::InvalidValue);
     }

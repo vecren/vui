@@ -58,13 +58,26 @@ class UiDocument {
     Vec<Slot> slots_;
     Option<UiUpdate> input_base_;
     Vec<UiId> deferred_paint_;
+    Vec<UiId> repaint_after_publish_;
+    Serial repaint_from_{}, repaint_through_{};
+    void publish_repaints();
     Vec<UiId> input_changes_;
+    rstd::collections::HashMap<Index, usize> input_change_index_;
+    rstd::collections::HashSet<Index> changed_children_;
+    void invalidate_children(UiId);
+    auto input_snapshot_pending(const InputSnapshot &snapshot, Size viewport) const -> bool {
+        return viewport != viewport_ || layout_dirty_ || !frame_current(snapshot.revision()) ||
+               snapshot.input_eligibility_revision() != input_eligibility_revision_ || binding_cleanup_pending();
+    }
     static constexpr Serial input_eligibility_capacity = 256;
     Serial input_eligibility_revision_{};
+    Serial destruction_revision_{};
     Vec<UiId> input_eligibility_history_;
-    Vec<UiId> stacking_changes_;
+    rstd::collections::HashSet<Index> stacking_changes_;
     bool visual_full_dirty_{true};
-    Vec<UiId> bound_nodes_;
+    Vec<UiId> weak_binding_nodes_;
+    rstd::collections::HashMap<Index, UiId> disconnected_nodes_;
+    bool bindings_closed_swept_{};
     Vec<UiId> subcomposition_nodes_;
     bool subcomposition_dispatching_{};
     Option<UiId> root_;
@@ -138,7 +151,7 @@ class UiDocument {
     }
 
     void sweep_bindings();
-    void track_binding(UiId id);
+    void track_binding(UiId id, const BindingGuard &guard);
     auto resolve(UiId id) const -> const Node * {
         if (!id.valid() || id.session != session_ || usize(id.slot) >= slots_.len())
             return nullptr;
@@ -240,7 +253,7 @@ class UiDocument {
     struct ModifierDraw;
     auto measure_content(UiId, LayoutConstraints, Index, bool intrinsic) -> Result<Size, UiError>;
     auto measure_modifier(UiId, usize, LayoutConstraints, Index, bool intrinsic) -> Result<Size, UiError>;
-    auto arrange_content(UiId, Size, Index, Scalar) -> Option<UiError>;
+    auto arrange_content(UiId, Size, Index, Scalar, Transform = {}) -> Option<UiError>;
     auto arrange_modifier(UiId, usize, Size, Transform, Index) -> Option<UiError>;
     auto paint_content(UiId, Node &, DisplayListRecorder &, bool &) -> Option<UiError>;
     auto paint_modifier(UiId, Node &, usize, DisplayListRecorder &, Transform, bool &) -> Option<UiError>;
@@ -278,7 +291,7 @@ class UiDocument {
                      const UiVisual *previous = nullptr, Vec<UiId> *inverse_changes = nullptr)
         -> Result<UiVisual, UiError>;
     void publish_input_transforms(const Vec<UiId> &inverse_changes);
-    auto collect(UiId id, const Node *parent, UiUpdate::Tree &output, Vec<UiId> &inverse_changes, Index depth,
+    auto collect(UiId id, const Node *parent, UiUpdate::Data &output, Vec<UiId> &inverse_changes, Index depth,
                  Vec<UiId> *deferred_paint) -> Option<UiError>;
     void erase(UiId id);
 
@@ -440,6 +453,16 @@ class UiDocument {
     auto phase_diagnostics() const -> slice<UiPhaseDiagnostic> { return phase_diagnostics_.as_slice(); }
     void clear_phase_observations();
     auto revision() const -> Serial { return revision_; }
+    auto frame_repaint_pending(Serial revision) const -> bool {
+        return revision == repaint_from_ && revision_ == repaint_through_ && input_base_ &&
+               input_base_->revision() == revision && input_base_->data_->recorded;
+    }
+    auto frame_current(Serial revision) const -> bool { return revision == revision_ || frame_repaint_pending(revision); }
+    auto binding_check_pending() const -> bool {
+        return !weak_binding_nodes_.is_empty() || !disconnected_nodes_.is_empty() ||
+               (!bindings_.open() && !bindings_closed_swept_);
+    }
+    auto binding_cleanup_pending() const -> bool;
     auto routing() const -> bool { return routing_ || evaluating_ || editing_; }
     auto can_route() const -> bool {
         return !routing_ && !draining_ && !animation_dispatching_ && !layout_active_ && !painting_ && !evaluating_ &&
@@ -546,8 +569,9 @@ class UiDocument {
             slots_[index].node->image = Some(Box<ImageContent>::make());
         if constexpr (T::layout == LayoutKind::Scene)
             slots_[index].node->scene = Some(Box<SceneContent>::make());
-        changed(false);
-        return Ok(UiId{session_, static_cast<Index>(index.to_primitive()), slots_[index].generation});
+        UiId id{session_, static_cast<Index>(index.to_primitive()), slots_[index].generation};
+        changed(false, Some(id));
+        return Ok(id);
     }
     auto parent_relation(UiId child) -> Result<Option<UiRelation>, UiError>;
     auto is_descendant(UiId root, UiId child) -> Result<bool, UiError>;
@@ -712,7 +736,18 @@ class UiDocument {
     template <class T>
         requires(rstd::Impled<T, LayoutModifier> || rstd::Impled<T, DrawModifier>)
     auto bind_modifier(UiId id, rstd::rc::Weak<T> receiver, NodeStateKey role) -> Result<Binding, UiError> {
-        auto binding = bindings_.make(receiver);
+        return bind_modifier_receiver(id, receiver, role, bindings_.make(receiver));
+    }
+    template <class T>
+        requires(rstd::Impled<T, LayoutModifier> || rstd::Impled<T, DrawModifier>)
+    auto bind_modifier(UiId id, BindingReceiver<T> &receiver, NodeStateKey role) -> Result<Binding, UiError> {
+        return bind_modifier_receiver(id, receiver.downgrade(), role, bindings_.make(receiver));
+    }
+
+  private:
+    template <class T>
+    auto bind_modifier_receiver(UiId id, rstd::rc::Weak<T> receiver, NodeStateKey role, Binding binding)
+        -> Result<Binding, UiError> {
         struct Adapter final : ModifierReceiver {
             rstd::rc::Weak<T> receiver;
             explicit Adapter(rstd::rc::Weak<T> value) : receiver(rstd::move(value)) {}
@@ -756,6 +791,7 @@ class UiDocument {
             return Err(installed.unwrap_err());
         return Ok(rstd::move(binding));
     }
+  public:
     auto set_modifier_order(UiId, Vec<NodeStateKey>) -> Result<empty, UiError>;
     auto invalidate_modifier(UiId, NodeStateKey) -> Result<empty, UiError>;
     auto modifier_geometry(UiId, NodeStateKey) -> Result<ModifierGeometry, UiError>;
@@ -827,7 +863,19 @@ class UiDocument {
     template <class T>
         requires rstd::Impled<T, Layout>
     auto bind_layout(UiId id, rstd::rc::Weak<T> receiver) -> Result<Binding, UiError> {
-        auto binding = bindings_.make(receiver);
+        return bind_layout_receiver(id, receiver, bindings_.make(receiver));
+    }
+    template <class T>
+        requires rstd::Impled<T, Layout>
+    auto bind_layout(UiId id, BindingReceiver<T> &receiver) -> Result<Binding, UiError> {
+        return bind_layout_receiver(id, receiver.downgrade(), bindings_.make(receiver));
+    }
+
+  private:
+    template <class T>
+    auto bind_layout_receiver(UiId id, rstd::rc::Weak<T> receiver, Binding binding) -> Result<Binding, UiError> {
+        if (!binding.alive())
+            return Err(UiError::Cancelled);
         struct Adapter {
             rstd::rc::Weak<T> receiver;
             BindingGuard guard;
@@ -848,9 +896,10 @@ class UiDocument {
         if (result.is_err())
             return Err(result.unwrap_err());
         resolve(id)->layout_binding = Some(binding.guard());
-        track_binding(id);
+        track_binding(id, *resolve(id)->layout_binding);
         return Ok(rstd::move(binding));
     }
+  public:
     template <class T>
         requires rstd::Impled<T, Paint>
     auto install_paint(UiId id, T painter) -> Result<empty, UiError> {
@@ -884,7 +933,19 @@ class UiDocument {
     template <class T>
         requires rstd::Impled<T, Paint>
     auto bind_paint(UiId id, rstd::rc::Weak<T> receiver) -> Result<Binding, UiError> {
-        auto binding = bindings_.make(receiver);
+        return bind_paint_receiver(id, receiver, bindings_.make(receiver));
+    }
+    template <class T>
+        requires rstd::Impled<T, Paint>
+    auto bind_paint(UiId id, BindingReceiver<T> &receiver) -> Result<Binding, UiError> {
+        return bind_paint_receiver(id, receiver.downgrade(), bindings_.make(receiver));
+    }
+
+  private:
+    template <class T>
+    auto bind_paint_receiver(UiId id, rstd::rc::Weak<T> receiver, Binding binding) -> Result<Binding, UiError> {
+        if (!binding.alive())
+            return Err(UiError::Cancelled);
         struct Adapter {
             rstd::rc::Weak<T> receiver;
             BindingGuard guard;
@@ -899,9 +960,10 @@ class UiDocument {
         if (result.is_err())
             return Err(result.unwrap_err());
         resolve(id)->paint_binding = Some(binding.guard());
-        track_binding(id);
+        track_binding(id, *resolve(id)->paint_binding);
         return Ok(rstd::move(binding));
     }
+  public:
     auto invalidate_layout(UiId id) -> Result<empty, UiError>;
     auto layout_diagnostics() const -> slice<LayoutDiagnostic> { return layout_diagnostics_.as_slice(); }
     auto patch_style(UiId id, const NodeStylePatch &patch) -> Result<empty, UiError>;
@@ -954,7 +1016,7 @@ class UiDocument {
         pending_geometry_ = false;
         auto observers = Vec<rstd::rc::Rc<GeometryObserver>>::from(observed_geometry_.as_slice());
         for (auto &observer : observers) {
-            if (snapshot.revision() != revision_) {
+            if (!frame_current(snapshot.revision())) {
                 pending_geometry_ = true;
                 return Ok(empty{});
             }
@@ -1057,7 +1119,7 @@ class UiDocument {
             return Err(UiError::Routing);
         if (update.document() != session_ || !valid(target))
             return Err(UiError::InvalidId);
-        if (layout_dirty_ || update.revision() != revision_)
+        if (layout_dirty_ || !frame_current(update.revision()))
             return Err(UiError::LayoutPending);
         auto item = update.get(target);
         if (!item || !mounted(target))

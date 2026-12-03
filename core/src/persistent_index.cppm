@@ -46,6 +46,23 @@ template <class T> class PersistentIndex {
             node.values[part] = Some(rstd::move(value));
     }
 
+    static void erase_present(Option<Link> &link, Index index, unsigned shift) {
+        auto &node = writable(link, shift);
+        const auto part = (index >> shift) & mask;
+        if (shift) {
+            erase_present(node.children[part], index, shift - step);
+            for (const auto &child : node.children)
+                if (child)
+                    return;
+        } else {
+            node.values[part] = None();
+            for (const auto &value : node.values)
+                if (value)
+                    return;
+        }
+        link = None();
+    }
+
     template <class F>
     static void compare(const Option<Link> &before, unsigned before_shift,
                         const Option<Link> &after, unsigned after_shift,
@@ -116,6 +133,15 @@ template <class T> class PersistentIndex {
             shift_ += step;
         }
         assign(root_, index, shift_, Value::make(rstd::move(value)));
+    }
+
+    auto erase(Index index) -> bool {
+        if (!get(index))
+            return false;
+        erase_present(root_, index, shift_);
+        if (!root_)
+            shift_ = 0;
+        return true;
     }
 
     template <class F> void diff(const PersistentIndex &before, F changed) const {

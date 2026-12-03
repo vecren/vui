@@ -86,69 +86,146 @@ void UiSession::finish_input_timings(Option<InputTimings::Data> data, Option<Ses
         applied_inputs_ = Some(InputTimings(*last_inputs_));
 }
 
-auto UiSession::observe_content() -> bool {
-    if (content_update_) {
-        if (auto changes = update_->changes_from(*content_update_)) {
-            auto has_external = [](const DisplayList &content) {
-                for (const auto &op : content.operations())
-                    if (op.is_External())
-                        return true;
-                return false;
-            };
-            bool sources_changed{};
-            for (auto id : *changes) {
-                const auto &before = content_update_->get(id)->content;
-                const auto &after = update_->get(id)->content;
-                if (!before.same_content(after) && (has_external(before) || has_external(after))) {
-                    sources_changed = true;
-                    break;
-                }
-            }
-            if (!sources_changed) {
-                bool changed{};
-                for (auto &observed : content_) {
-                    const auto revision = observed.source.revision();
-                    changed |= observed.revision != revision;
-                    observed.revision = revision;
-                    if (observed.source.closed())
-                        observed.subscription = None();
-                }
-                content_update_ = Some(UiUpdate(*update_));
-                return changed;
-            }
-        }
+auto UiSession::ContentInbox::subscribe(const ContentSource &source) -> ContentSubscription {
+    const auto id = source.id();
+    {
+        auto mail = mail_->lock().unwrap();
+        mail->subscribed.insert(id);
     }
-    Vec<ContentObservation> next;
+    auto listener = FrameWaker::make([shared = mail_.clone(), id] {
+        Option<FrameWaker> wake;
+        {
+            auto mail = shared->lock().unwrap();
+            if (!mail->subscribed.contains(id))
+                return FrameWakeResult::Closed;
+            mail->pending.insert(id);
+            if (mail->waker)
+                wake = Some(FrameWaker(*mail->waker));
+        }
+        return wake ? wake->request() : FrameWakeResult::Coalesced;
+    });
+    return source.subscribe(rstd::move(listener)).unwrap();
+}
+
+void UiSession::ContentInbox::forget(Serial id) {
+    auto mail = mail_->lock().unwrap();
+    mail->subscribed.remove(id);
+    mail->pending.remove(id);
+}
+
+auto UiSession::ContentInbox::take() -> Vec<Serial> {
+    Vec<Serial> ids;
+    auto mail = mail_->lock().unwrap();
+    if (mail->pending.is_empty())
+        return ids;
+    ids.reserve(mail->pending.len());
+    auto entries = mail->pending.iter();
+    while (auto id = entries.next())
+        ids.push(Serial(**id));
+    mail->pending.clear();
+    return ids;
+}
+
+auto UiSession::ContentInbox::pending() const -> bool {
+    return !mail_->lock().unwrap()->pending.is_empty();
+}
+
+void UiSession::ContentInbox::set_waker(Option<FrameWaker> waker) {
+    Option<FrameWaker> wake;
+    {
+        auto mail = mail_->lock().unwrap();
+        rstd::mem::swap(mail->waker, waker);
+        if (mail->waker && !mail->pending.is_empty())
+            wake = Some(FrameWaker(*mail->waker));
+    }
+    if (wake)
+        wake->request();
+}
+
+void UiSession::ContentInbox::close() {
+    Option<FrameWaker> retired;
+    auto mail = mail_->lock().unwrap();
+    mail->subscribed.clear();
+    mail->pending.clear();
+    retired = mail->waker.take();
+}
+
+auto UiSession::observe_content(ContentScanStats &stats) -> bool {
+    Vec<Serial> possibly_unused;
     bool changed{};
-    for (const auto &visual : update_->visuals()) {
-        for (const auto &op : visual.content.operations()) {
+    auto scan = [&](const DisplayList &list, bool added) {
+        if (!list.has_frame_queries())
+            return;
+        ++stats.lists;
+        stats.operations += list.operations().len().to_primitive();
+        for (const auto &op : list.operations()) {
             if (!op.is_External())
                 continue;
             const auto &source = op.as_External().source;
-            bool duplicate{};
-            for (const auto &observed : next)
-                duplicate |= observed.source.id() == source.id();
-            if (duplicate)
-                continue;
-            bool unchanged{};
-            Option<ContentSubscription> subscription;
-            for (auto &observed : content_) {
-                if (observed.source.id() != source.id())
-                    continue;
-                unchanged = observed.revision == source.revision();
-                subscription = rstd::move(observed.subscription);
-                break;
+            const auto id = source.id();
+            if (auto entry = content_.get_mut(id)) {
+                auto &refs = (*entry)->references;
+                if (added)
+                    ++refs;
+                else if (--refs == usize())
+                    possibly_unused.push(Serial(id));
+            } else if (added) {
+                ContentObservation observed{source, usize(1), {}};
+                if (!source.closed())
+                    observed.subscription = Some(content_inbox_.subscribe(source));
+                content_.insert(id, rstd::move(observed));
+                changed = true;
             }
-            if (source.closed())
-                subscription = None();
-            else if (subscription.is_none() && frame_waker_.is_some())
-                subscription = Some(source.subscribe(*frame_waker_).unwrap());
-            changed |= !unchanged;
-            next.push(ContentObservation{source, source.revision(), rstd::move(subscription)});
+        }
+    };
+    auto changes = content_update_ ? update_->changes_from(*content_update_) : None<Vec<UiId>>();
+    if (changes) {
+        for (auto id : *changes) {
+            ++stats.checked;
+            const auto *old = content_update_->get(id);
+            const auto *now = update_->get(id);
+            if (old && now && old->content.same_content(now->content))
+                continue;
+            if (old)
+                scan(old->content, false);
+            if (now)
+                scan(now->content, true);
+        }
+    } else {
+        if (content_update_) {
+            ++stats.full_fallbacks;
+            auto entries = content_.values_mut();
+            while (auto entry = entries.next()) {
+                (*entry)->references = {};
+                possibly_unused.push((*entry)->source.id());
+            }
+        } else {
+            ++stats.initial_scans;
+        }
+        for (const auto &node : update_->visuals()) {
+            ++stats.checked;
+            scan(node.content, true);
         }
     }
-    changed |= next.len() != content_.len();
-    content_ = rstd::move(next);
+    // Release only after accounting for transfers between nodes in the same publication.
+    for (auto id : possibly_unused) {
+        auto entry = content_.get(id);
+        if (entry && (*entry)->references == usize()) {
+            content_inbox_.forget(id);
+            content_.remove(id);
+            changed = true;
+        }
+    }
+    for (auto id : content_.is_empty() ? Vec<Serial>{} : content_inbox_.take()) {
+        if (auto entry = content_.get_mut(id)) {
+            ++stats.notified_sources;
+            if ((*entry)->source.closed()) {
+                content_inbox_.forget(id);
+                (*entry)->subscription = None();
+            }
+            changed = true;
+        }
+    }
     content_update_ = Some(UiUpdate(*update_));
     return changed;
 }
@@ -328,7 +405,7 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats)
         auto synced = input_.synchronize(*update_);
         if (synced.is_err())
             return Err(SessionError{SessionStage::Input, {}, Some(synced.unwrap_err())});
-        if (document_.revision() == update_->revision() && document_.pending_mutations() == usize() &&
+        if (document_.frame_current(update_->revision()) && document_.pending_mutations() == usize() &&
             !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
             !document_.pending_geometry_callbacks() && !input_.pending_sync() &&
             (!state_result.pending || state_result.groups >= usize(16)) && !motion_.pending(sample_time) &&
@@ -349,6 +426,7 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats)
 }
 
 UiSession::~UiSession() {
+    content_inbox_.close();
     updates_.close(*this);
     document_.close_subcompositions();
     document_.clear_phase_observations();
@@ -364,25 +442,13 @@ auto UiSession::set_frame_waker(Option<FrameWaker> waker) -> Result<empty, Sessi
     if (waker.is_some() && !waker->valid())
         waker = None();
     document_.bindings().set_waker(waker.is_some() ? Some(FrameWaker(*waker)) : None<FrameWaker>());
-    frame_waker_ = rstd::move(waker);
-    state_bindings_.set_waker(frame_waker_.is_some() ? Some(FrameWaker(*frame_waker_)) : None<FrameWaker>());
-    for (auto &observed : content_) {
-        observed.subscription = None();
-        if (frame_waker_.is_some() && frame_waker_->valid() && !observed.source.closed())
-            observed.subscription = Some(observed.source.subscribe(*frame_waker_).unwrap());
-    }
-    if (frame_waker_.is_some() && content_pending())
-        frame_waker_->request();
+    state_bindings_.set_waker(waker ? Some(FrameWaker(*waker)) : None<FrameWaker>());
+    content_inbox_.set_waker(rstd::move(waker));
     return Ok(empty{});
 }
 
 auto UiSession::content_pending() const -> bool {
-    if (closed_ || closing_)
-        return false;
-    for (const auto &observed : content_)
-        if (observed.source.revision() != observed.revision)
-            return true;
-    return false;
+    return !closed_ && !closing_ && !content_.is_empty() && content_inbox_.pending();
 }
 
 auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface, DiagnosticsOptions options)
@@ -432,8 +498,20 @@ auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInf
 auto UiSession::needs_advance(FrameTiming timing, const SurfaceInfo &surface) const -> bool {
     return !surface_ || *surface_ != surface || !update_ || update_->revision() != document_.revision() ||
            document_.pending_mutations() != usize() || !idle_work_.is_empty() || input_.pending_sync() ||
-           input_.focus_search_pending() || document_.animations_active() || frame_content_.active() ||
-           motion_.tick_due(timing.sample_time_ns()) || state_bindings_.pending() || updates_.pending();
+           revealed_focus_ != input_.focus_revision() || input_.focus_search_pending() ||
+           document_.pending_animation_callbacks() || document_.pending_geometry_callbacks() ||
+           document_.pending_viewport_callbacks() || document_.animations_active() || frame_content_.active() ||
+           motion_.tick_due(timing.sample_time_ns()) || state_bindings_.pending() || updates_.pending() ||
+           content_pending() || document_.binding_cleanup_pending();
+}
+
+auto UiSession::input_settle_pending(Size size, Serial sample_time) const -> bool {
+    return !input_.update_ || document_.input_snapshot_pending(*input_.update_, size) ||
+           document_.pending_mutations() != usize() || document_.pending_animation_callbacks() ||
+           document_.pending_viewport_callbacks() || document_.pending_geometry_callbacks() ||
+           document_.animations_active() || motion_.pending(sample_time) || input_.pending_sync() ||
+           input_.focus_search_.is_some() || revealed_focus_ != input_.focus_revision() ||
+           state_bindings_.pending() || updates_.pending();
 }
 
 auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface)
@@ -525,7 +603,7 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
         const bool deferred_wheel = input_.deferred_wheel_.is_some();
         if (!deferred_wheel)
             record_dispatch(true);
-        for (;;) {
+        while (input_.deferred_wheel_ || input_settle_pending(surface.logical_size, timing.sample_time_ns())) {
             settled = settle_input(surface.logical_size, timing, stats);
             if (settled.is_err()) {
                 if (deferred_wheel)
@@ -564,14 +642,17 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
     if (published.is_err())
         return failure(published.unwrap_err());
     surface_ = Some(surface);
-    bool content_changed = observe_content();
+    ContentScanStats content_work;
+    bool content_changed = observe_content(content_work);
     if (!idle_work_.is_empty() || input_.focus_search_pending())
         document_.bindings().wake();
     return Ok(AdvanceResult{update_->revision(), visual_.applied_revision(), stats,
                             changed || surface_changed || content_changed || frame_content_.active(), processed,
-                            document_.animations_active() || motion_.active() || frame_content_.active(),
+                            document_.animations_active() || motion_.active() || frame_content_.active() ||
+                                document_.frame_repaint_pending(update_->revision()),
                             state_bindings_.pending() || updates_.pending() || !idle_work_.is_empty() ||
-                                input_.focus_search_pending()});
+                                input_.focus_search_pending(),
+                            changed ? visual_.last_build_stats() : SceneBuildStats{}, content_work});
 }
 
 auto UiSession::publish_update() -> Result<empty, SessionError> {
@@ -625,7 +706,7 @@ auto UiSession::plan_frame(FrameClipPolicy clip_policy) -> Result<FramePlan, Fra
     if (timing.sample_ns.is_none())
         return Err(FrameError::InvalidContent);
     auto refresh = [&]() -> Result<const UiUpdate *, FrameError> {
-        if (document_.revision() != update_->revision() || document_.pending_mutations() != usize()) {
+        if (!document_.frame_current(update_->revision()) || document_.pending_mutations() != usize()) {
             UpdateStats stats;
             auto settled = settle(surface_->logical_size, timing, stats);
             if (settled.is_err())
@@ -648,7 +729,8 @@ auto UiSession::plan_frame(FrameClipPolicy clip_policy) -> Result<FramePlan, Fra
     auto published = publish_update();
     if (published.is_err())
         return Err(FrameError::InvalidContent);
-    observe_content();
+    ContentScanStats content_work;
+    observe_content(content_work);
     FramePlanner planner;
     return planner.build(endpoint_.scene(), *surface_, ++frame_id_, clip_policy);
 }
@@ -683,6 +765,7 @@ auto UiSession::close() -> Result<empty, SessionError> {
     if (advancing_ || planning_ || !document_.can_route())
         return Err(SessionError{SessionStage::Reentrant});
     closing_ = true;
+    content_inbox_.close();
     updates_.close(*this);
     document_.close_subcompositions();
     state_bindings_.close();
@@ -704,7 +787,6 @@ auto UiSession::close() -> Result<empty, SessionError> {
     endpoint_.close();
     content_.clear();
     content_update_ = None();
-    frame_waker_ = None();
     closed_ = true;
     last_timings_ = None();
     last_inputs_ = None();

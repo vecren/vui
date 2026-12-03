@@ -14,6 +14,10 @@ enum class UiWork {
     InputAvailability,
     FocusAvailability,
     SweepBindings,
+    HoverHit,
+    PruneRoutes,
+    IndexRoutes,
+    PollInputReceivers,
     Count
 };
 

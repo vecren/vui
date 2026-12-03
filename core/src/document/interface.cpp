@@ -42,7 +42,7 @@ void UiDocument::style_changed(UiId id, Node &node, const NodeStyle &base) {
     if (before.z_index != after.z_index) {
         if (node.parent) {
             invalidate_input(*node.parent);
-            stacking_changes_.push(UiId(*node.parent));
+            stacking_changes_.insert(node.parent->slot);
         }
         before.z_index = after.z_index;
     }

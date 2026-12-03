@@ -14,7 +14,11 @@ auto work_label(UiWork stage) -> ref<str> {
                                        "availability.pointer"_str,
                                        "availability.input"_str,
                                        "availability.focus"_str,
-                                       "bindings.sweep"_str};
+                                       "bindings.sweep"_str,
+                                       "hover.hit"_str,
+                                       "routes.prune"_str,
+                                       "routes.index"_str,
+                                       "input.poll_receivers"_str};
     static_assert(sizeof(labels) / sizeof(labels[0]) == unsigned(UiWork::Count));
     return labels[unsigned(stage)];
 }
