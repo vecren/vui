@@ -3,9 +3,12 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui::compose {
+enum class SaveableAccess { ReadWrite, ReadOnly };
+
 template <class T>
 concept SaveableStateValue =
-    rstd::mtp::is_arithmetic<T> || rstd::mtp::same_as<T, bool> || rstd::mtp::same_as<T, String>;
+    rstd::mtp::is_arithmetic<T> || rstd::mtp::same_as<T, bool> || rstd::mtp::same_as<T, String> ||
+    rstd::mtp::same_as<T, Point>;
 
 struct MemoryPayload {
     virtual ~MemoryPayload() = default;
@@ -77,6 +80,7 @@ class SaveableStateHolder {
     void set_capacity(Index capacity);
     void forget(const Key &key);
     auto peek(const Key &key) const -> rstd::rc::Rc<SavedItemValues>;
+    auto has_writer(const Key &key) const -> bool;
     void activate(const rstd::rc::Rc<SavedItemActivation> &item);
     void save(SavedItemActivation &item, rstd::rc::Rc<SavedItemValues> values);
 };
@@ -84,9 +88,29 @@ class SaveableStateHolder {
 struct SavedItemSource {
     rstd::rc::Rc<SaveableStateHolder> holder;
     Key key;
+    SaveableAccess access{SaveableAccess::ReadWrite};
 
     auto same(const SavedItemSource &other) const -> bool {
-        return holder.get() == other.holder.get() && key == other.key;
+        return holder.get() == other.holder.get() && key == other.key && access == other.access;
     }
 };
+
+class Element;
+template <class... A> class ContentFor;
+using Content = ContentFor<>;
+
+// Copies share one UI-thread store. Capacity limits inactive snapshots only.
+class SaveableScope {
+    rstd::rc::Rc<SaveableStateHolder> holder_;
+    friend auto saveable_state_scope(const SaveableScope &, const Key &, Content, SaveableAccess) -> Element;
+
+  public:
+    explicit SaveableScope(Index capacity = 128);
+    // Discard the snapshot and revoke writeback by the current writer, if any.
+    void forget(const Key &key) const;
+};
+
+// ReadOnly inherits through nested scopes and never consumes a snapshot.
+auto saveable_state_scope(const SaveableScope &scope, const Key &key, Content content,
+                          SaveableAccess access = SaveableAccess::ReadWrite) -> Element;
 }

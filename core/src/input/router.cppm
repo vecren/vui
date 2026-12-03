@@ -836,6 +836,19 @@ class EventRouter {
     auto bookmark_focus() const -> FocusBookmark {
         return update_.is_some() ? scopes_.bookmark(*update_, focus_) : FocusBookmark{};
     }
+    auto restore_focus(const FocusBookmark &bookmark) -> Result<bool, InputError> {
+        if (!update_ || focus_)
+            return Ok(false);
+        auto target = scopes_.restore_target(*update_, {bookmark, false}, [this](const InputSnapshot &snapshot,
+                                                                                UiId id) {
+            return focus_request_eligible(snapshot, id);
+        });
+        if (!target)
+            return Ok(false);
+        auto restored = request_focus(target);
+        return restored.is_ok() ? Result<bool, InputError>(Ok(true))
+                                : Result<bool, InputError>(Err(restored.unwrap_err()));
+    }
     auto poll_scope_events() -> Vec<ScopeEvent> { return scopes_.poll_events(); }
     auto poll_focus_events() -> Vec<FocusRequestEvent> { return scopes_.poll_focus_events(); }
     auto scope_diagnostics() const -> ScopeDiagnostics { return scopes_.diagnostics(); }

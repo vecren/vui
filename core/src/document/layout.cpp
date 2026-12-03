@@ -153,6 +153,16 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
         visited[index] = true;
         return measured;
     }
+    auto skip_hidden_child(usize index) -> Result<empty, UiError> override {
+        if (error)
+            return Err(*error);
+        if (index >= child_count() || effective_style(*document.resolve(node.children[index])).visible) {
+            error = intrinsic ? Some(UiError::InvalidValue) : document.layout_failure(id, LayoutIssue::InvalidChild);
+            return Err(*error);
+        }
+        visited[index] = true;
+        return Ok(empty{});
+    }
     auto measuring_intrinsics() const -> bool override { return intrinsic; }
     auto measure_intrinsic_child(usize index, LayoutConstraints constraints) -> Result<Size, UiError> override {
         if (index >= child_count() || !constraints.valid())
@@ -290,6 +300,16 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
             error = document.arrange(child, placement.slot, depth + 1, Some(placement));
         if (error.is_some())
             return Err(*error);
+        visited[index] = true;
+        return Ok(empty{});
+    }
+    auto skip_hidden_child(usize index) -> Result<empty, UiError> override {
+        if (error)
+            return Err(*error);
+        if (index >= child_count() || visited[index] || effective_style(*document.resolve(node.children[index])).visible) {
+            error = document.layout_failure(id, LayoutIssue::InvalidChild);
+            return Err(*error);
+        }
         visited[index] = true;
         return Ok(empty{});
     }

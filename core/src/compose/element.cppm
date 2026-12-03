@@ -90,7 +90,7 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     rstd::rc::Rc<ElementData> data_;
     auto copy() const -> Element;
     auto owned() && -> Element;
-    friend auto with_saved_item(Element, rstd::rc::Rc<SaveableStateHolder>, Key) -> Element;
+    friend auto with_saved_item(Element, rstd::rc::Rc<SaveableStateHolder>, Key, SaveableAccess) -> Element;
 
   public:
     Element();
@@ -289,5 +289,6 @@ auto element(T config, Vec<Element> children = {}, rstd::source_location source 
     return Element(rstd::move(data));
 }
 auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> ComposeResult<Element>;
-auto with_saved_item(Element value, rstd::rc::Rc<SaveableStateHolder> holder, Key key) -> Element;
+auto with_saved_item(Element value, rstd::rc::Rc<SaveableStateHolder> holder, Key key,
+                     SaveableAccess access = SaveableAccess::ReadWrite) -> Element;
 } // namespace vui::compose

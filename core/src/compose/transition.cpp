@@ -1,0 +1,712 @@
+module vui.compose;
+import :transition;
+import :compiler;
+using namespace rstd::prelude;
+using namespace rstd::literals;
+
+namespace vui::compose::detail {
+namespace {
+template <class T> auto copy_some(const Option<T> &value) -> Option<T> { return value ? Some(T(*value)) : None(); }
+
+enum class PlaybackPhase { Timed, Seeking, AwaitingCommit, Cancelling, Committing };
+
+struct PageLayer {
+    Key key;
+    Content content;
+};
+
+struct GhostPaint {
+    Option<PaintedSubtree> paint;
+    Size size;
+    bool mounted{};
+};
+
+struct Segment {
+    Serial id;
+    PageLayer from, to;
+    TransitionSpec visual;
+    Option<Action<void(const ContentTransitionEvent &)>> on_end;
+    Serial duration{};
+    Option<Serial> preview;
+    SpringSpec settle;
+    rstd::rc::Rc<GhostPaint> ghost;
+
+    auto clone() const -> Segment {
+        return {id, from, to, visual, copy_some(on_end), duration, preview, settle, ghost};
+    }
+};
+
+struct SegmentPlan {
+    PageLayer current;
+    Option<Segment> pair;
+    PlaybackPhase phase{PlaybackPhase::Timed};
+
+    auto clone() const -> SegmentPlan { return {current, pair ? Some(pair->clone()) : None<Segment>(), phase}; }
+};
+
+struct PendingSeek {
+    Serial id;
+    Scalar progress{}, velocity{};
+    bool committing{};
+};
+
+auto unit(Scalar value) -> Scalar { return rstd::cmp::min(Scalar(1), rstd::cmp::max(Scalar(0), value)); }
+
+auto interpolate(Scalar value, Scalar initial, Scalar previous, Scalar weight) -> Scalar {
+    return value + (previous - initial) * weight;
+}
+
+auto resume_pose(LayerPose pose, LayerPose initial, LayerPose previous, Scalar weight) -> LayerPose {
+    const auto &p = pose.transform;
+    const auto &i = initial.transform;
+    const auto &o = previous.transform;
+    return {{interpolate(p.a, i.a, o.a, weight), interpolate(p.b, i.b, o.b, weight), interpolate(p.c, i.c, o.c, weight),
+             interpolate(p.d, i.d, o.d, weight), interpolate(p.tx, i.tx, o.tx, weight),
+             interpolate(p.ty, i.ty, o.ty, weight)},
+            interpolate(pose.opacity, initial.opacity, previous.opacity, weight)};
+}
+
+auto valid(const TransitionFrame &frame) -> bool {
+    return frame.incoming.transform.valid() && frame.outgoing.transform.valid() && finite(frame.incoming.opacity) &&
+           finite(frame.outgoing.opacity);
+}
+
+struct TransitionLayout {
+    usize visible;
+
+    auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
+        auto primary = context.measure_child(usize(), constraints);
+        if (primary.is_err())
+            return Err(primary.unwrap_err());
+        for (usize i(1); i < visible; ++i) {
+            auto other = context.measure_child(i, constraints);
+            if (other.is_err())
+                return Err(other.unwrap_err());
+        }
+        for (auto i = visible; i < context.child_count(); ++i) {
+            auto skipped = context.skip_hidden_child(i);
+            if (skipped.is_err())
+                return Err(skipped.unwrap_err());
+        }
+        return primary;
+    }
+
+    auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+        for (usize i{}; i < context.child_count(); ++i) {
+            auto placed =
+                i < visible ? context.arrange_child(i, {0, 0, size.width, size.height}) : context.skip_hidden_child(i);
+            if (placed.is_err())
+                return placed;
+        }
+        return Ok(empty{});
+    }
+};
+
+struct SnapshotElement {
+    rstd::rc::Rc<GhostPaint> ghost;
+
+    auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
+        const auto node =
+            previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Stack, style);
+        context.owns_children();
+        context.style(node, style);
+        auto target = context.target();
+        context.on_mount([target, ghost = ghost](CommittedContext &committed) mutable -> ComposeResult<EffectLease> {
+            auto id = target.id();
+            if (id.is_err())
+                return Err(id.unwrap_err());
+            if (auto paint = rstd::exchange(ghost.get()->paint, None<PaintedSubtree>()); paint) {
+                auto &document = committed.session().document();
+                ghost.get()->mounted = document.append_painted_subtree(id.unwrap(), rstd::move(*paint)).is_ok();
+            }
+            return Ok(EffectLease{});
+        });
+        return Ok(node);
+    }
+};
+
+auto snapshot(UiSession &session, UiId node) -> rstd::rc::Rc<GhostPaint> {
+    const auto *published = session.visual_update();
+    if (!published || !session.document().frame_current(published->revision()))
+        return {};
+    constexpr Index max_nodes = 128;
+    usize nodes{}, commands{}, resources{};
+    auto budget = [&](auto &visit, UiId id) -> bool {
+        const auto *item = published->get(id);
+        if (!item || ++nodes > usize(max_nodes) || item->content.has_frame_queries())
+            return false;
+        auto ops = item->content.operations();
+        if (ops.len() > usize(4096) - commands)
+            return false;
+        commands += ops.len();
+        for (const auto &op : ops) {
+            if (op.is_BackdropBlur() || op.is_External())
+                return false;
+            if ((op.is_Image() || op.is_Text() || op.is_Path() || op.is_PathClip()) && ++resources > usize(256))
+                return false;
+        }
+        for (auto child : item->stacking_order())
+            if (!visit(visit, child))
+                return false;
+        return true;
+    };
+    const auto *root = published->get(node);
+    if (!root || !root->layout_slot || !budget(budget, node))
+        return {};
+    auto captured = session.document().capture_painted_subtree(node, max_nodes);
+    if (captured.is_err())
+        return {};
+    return rstd::rc::make_rc<GhostPaint>(Some(captured.unwrap()),
+                                         Size{root->layout_slot->width, root->layout_slot->height});
+}
+} // namespace
+
+struct TransitionPlayback::State {
+    const Serial identity{new_session()};
+    UiSession *session{};
+    UiId owner, primary, incoming, outgoing;
+    Option<PageLayer> current;
+    Option<Segment> run;
+    Option<PendingSeek> pending;
+    Option<Serial> served_preview;
+    Option<AnimationEndReason> terminal;
+    Option<compose::State<Serial>> restage;
+    Option<MotionRegistration> driver;
+    PresentationLease lease;
+    PlaybackPhase phase{PlaybackPhase::Timed};
+    Option<Serial> start;
+    Scalar progress{}, sampled_progress{}, velocity{};
+    Option<LayerPose> resume_from, resume_to;
+    Option<TransitionFrame> first, presented;
+
+    void wake() {
+        if (session && driver)
+            (void)session->motion().request(driver->id);
+    }
+
+    void release() {
+        if (lease.id() && session &&
+            session->document().release_presentation(lease, LeaseEndPolicy::RestoreBase).is_err()) {
+            // One sibling may already have been retired by the successful composition commit.
+            lease.revoke();
+            PresentationBatch reset;
+            auto &document = session->document();
+            for (auto id : {incoming, outgoing}) {
+                if (!document.valid(id))
+                    continue;
+                reset.transform(id, {});
+                reset.opacity(id, 1);
+            }
+            (void)document.set_presentation(reset);
+        }
+        lease = {};
+    }
+
+    auto finish(AnimationEndReason reason) -> Option<ContentTransitionEvent> {
+        if (!run)
+            return None();
+        release();
+        auto segment = rstd::exchange(run, None<Segment>());
+        terminal = None();
+        if (segment->preview && pending && pending->id == *segment->preview)
+            pending = None();
+        return Some(ContentTransitionEvent{rstd::move(segment->from.key), rstd::move(segment->to.key), reason});
+    }
+
+    void close() {
+        const auto callback = run ? rstd::move(run->on_end) : None<Action<void(const ContentTransitionEvent &)>>();
+        auto event = finish(terminal.unwrap_or(AnimationEndReason::TargetDetached));
+        driver = None();
+        restage = None();
+        current = None();
+        pending = None();
+        served_preview = None();
+        session = nullptr;
+        progress = 0;
+        sampled_progress = 0;
+        if (callback && event)
+            (*callback)(*event);
+    }
+
+    auto stop(AnimationEndReason reason) -> Result<MotionStatus, MotionError> {
+        terminal = Some(reason);
+        if (restage)
+            (void)restage->update([](Serial value) { return value + 1; });
+        return Ok(MotionStatus::Idle);
+    }
+
+    auto sample(MotionContext &context, FrameTiming timing) -> Result<MotionStatus, MotionError> {
+        if (!run || !session || terminal)
+            return Ok(MotionStatus::Idle);
+        // Even an idle seek is frame-driven, and is only resampled by the next explicit request.
+        (void)context.request_frame();
+        auto &document = session->document();
+        auto in_slot = document.layout_slot(incoming);
+        auto out_slot = document.layout_slot(outgoing);
+        if (in_slot.is_err() || out_slot.is_err())
+            return stop(AnimationEndReason::TargetDetached);
+        auto in = in_slot.unwrap(), out = out_slot.unwrap();
+        if (run->ghost && !run->ghost->mounted)
+            return stop(AnimationEndReason::Cancelled);
+        if (!in || !out)
+            return Ok(MotionStatus::Running);
+        const Size in_size{in->width, in->height}, out_size{out->width, out->height};
+        if (run->ghost && run->ghost->size != out_size)
+            return stop(AnimationEndReason::Finished);
+        const auto now = timing.sample_time_ns();
+        if (!start)
+            start = Some(Serial(now));
+        const auto elapsed = now >= *start ? now - *start : 0;
+        auto position = progress;
+        bool done{};
+        if (phase == PlaybackPhase::Timed) {
+            done = elapsed >= run->duration;
+            position = done ? 1 : Scalar(elapsed) / Scalar(run->duration);
+        } else if (phase == PlaybackPhase::Cancelling || phase == PlaybackPhase::Committing) {
+            const Scalar goal = phase == PlaybackPhase::Cancelling ? 0 : 1;
+            auto spring = run->settle.make({progress, velocity}, goal);
+            if (spring.valid()) {
+                auto value = spring.sample(elapsed);
+                done = spring.settled(value) || elapsed >= 5'000'000'000;
+                position = done ? goal : value.value;
+            } else {
+                done = true;
+                position = goal;
+            }
+        }
+        if (!lease.active()) {
+            PropertyKey keys[] = {{incoming, PresentationProperty::Transform},
+                                  {incoming, PresentationProperty::Opacity},
+                                  {outgoing, PresentationProperty::Transform},
+                                  {outgoing, PresentationProperty::Opacity}};
+            auto acquired = document.take_over(slice<PropertyKey>::from_array(keys), TakeoverPolicy::RejectOccupied);
+            if (acquired.is_err())
+                return stop(AnimationEndReason::Cancelled);
+            lease = acquired.unwrap();
+        }
+        auto frame = run->visual.sample({unit(position), in_size, out_size});
+        if (resume_from || resume_to) {
+            if (!first)
+                first = Some(TransitionFrame(frame));
+            const auto weight = 1 - unit(position);
+            if (resume_from)
+                frame.outgoing = resume_pose(frame.outgoing, first->outgoing, *resume_from, weight);
+            if (resume_to)
+                frame.incoming = resume_pose(frame.incoming, first->incoming, *resume_to, weight);
+        }
+        if (!valid(frame))
+            return stop(AnimationEndReason::Cancelled);
+        PresentationBatch batch;
+        batch.transform(incoming, frame.incoming.transform);
+        batch.opacity(incoming, unit(frame.incoming.opacity));
+        batch.transform(outgoing, frame.outgoing.transform);
+        batch.opacity(outgoing, unit(frame.outgoing.opacity));
+        if (context.write(lease, batch).is_err())
+            return stop(AnimationEndReason::TargetDetached);
+        presented = Some(frame);
+        sampled_progress = unit(position);
+        if (done) {
+            return stop(phase == PlaybackPhase::Cancelling ? AnimationEndReason::Cancelled
+                                                           : AnimationEndReason::Finished);
+        }
+        return Ok(phase == PlaybackPhase::Seeking || phase == PlaybackPhase::AwaitingCommit ? MotionStatus::Idle
+                                                                                            : MotionStatus::Running);
+    }
+
+    auto current_pose(const Key &key) const -> Option<LayerPose> {
+        if (!run || !presented)
+            return None();
+        if (run->to.key == key)
+            return Some(LayerPose(presented->incoming));
+        if (run->from.key == key)
+            return Some(LayerPose(presented->outgoing));
+        return None();
+    }
+};
+
+TransitionPlayback::TransitionPlayback() : state_(rstd::rc::make_rc<State>()) {}
+TransitionPlayback::~TransitionPlayback() = default;
+
+auto TransitionPlayback::expect_preview(Serial request_id) -> bool {
+    auto &state = *state_.get();
+    if (!request_id || state.served_preview == Some(Serial(request_id)))
+        return false;
+    state.pending = Some(PendingSeek{request_id});
+    return true;
+}
+
+auto TransitionPlayback::seek(Scalar progress) -> bool {
+    auto &state = *state_.get();
+    if (!finite(progress))
+        return false;
+    if (state.pending && (!state.run || state.run->preview != Some(Serial(state.pending->id)))) {
+        if (state.pending->committing)
+            return false;
+        state.pending->progress = unit(progress);
+        return true;
+    }
+    if (!state.run || state.terminal || state.phase != PlaybackPhase::Seeking)
+        return false;
+    const auto value = unit(progress);
+    if (state.progress != value) {
+        state.progress = value;
+        state.wake();
+    }
+    return true;
+}
+
+auto TransitionPlayback::cancel(Scalar velocity) -> bool {
+    auto &state = *state_.get();
+    if (state.pending && (!state.run || state.run->preview != Some(Serial(state.pending->id)))) {
+        // A cancelled request must not mount later even if its argument is still being published.
+        state.served_preview = Some(Serial(state.pending->id));
+        state.pending = None();
+        return true;
+    }
+    if (!state.run || state.terminal ||
+        (state.phase != PlaybackPhase::Seeking && state.phase != PlaybackPhase::AwaitingCommit))
+        return false;
+    state.phase = PlaybackPhase::Cancelling;
+    state.velocity = finite(velocity) ? velocity : 0;
+    state.start = None();
+    state.wake();
+    return true;
+}
+
+auto TransitionPlayback::commit(Scalar velocity) -> bool {
+    auto &state = *state_.get();
+    if (!finite(velocity))
+        return false;
+    if (state.pending && (!state.run || state.run->preview != Some(Serial(state.pending->id)))) {
+        if (state.pending->committing)
+            return false;
+        state.pending->committing = true;
+        state.pending->velocity = velocity;
+        return true;
+    }
+    if (!state.run || state.terminal || state.phase != PlaybackPhase::Seeking)
+        return false;
+    state.phase = PlaybackPhase::AwaitingCommit;
+    state.velocity = velocity;
+    return true;
+}
+
+auto TransitionPlayback::progress() const -> Scalar {
+    const auto &state = *state_;
+    if (state.pending)
+        return state.pending->progress;
+    return state.phase == PlaybackPhase::Seeking || state.phase == PlaybackPhase::AwaitingCommit
+               ? state.progress
+               : state.sampled_progress;
+}
+
+auto TransitionPlayback::preview_active(Serial request_id) const -> bool {
+    return state_->run && state_->run->preview == Some(Serial(request_id));
+}
+
+auto TransitionPlayback::presents_outgoing(const Key &key) const -> bool {
+    return state_->run && state_->run->from.key == key;
+}
+
+struct TransitionHost {
+    using State = TransitionPlayback::State;
+    struct Layers {
+        UiId primary, peer;
+    };
+    rstd::rc::Rc<State> state;
+    SegmentPlan plan;
+    compose::State<Serial> invalidation;
+
+    auto operator==(const TransitionHost &other) const -> bool {
+        return plan.pair.is_some() == other.plan.pair.is_some();
+    }
+
+    static auto project(UiSession &session, const State &state, PageLayer target, const AnimatedContentOptions &options,
+                        const Option<TransitionPreview> &preview, const Vec<ParkedTransitionLayer> &parked,
+                        bool allow_preview_handoff) -> SegmentPlan {
+        SegmentPlan next{rstd::move(target), {}};
+        if (!state.current)
+            return next;
+        const auto changed = state.current->key != next.current.key;
+        const auto running = state.run && !state.terminal;
+        if (changed) {
+            if (allow_preview_handoff && running && state.phase == PlaybackPhase::AwaitingCommit &&
+                state.run->to.key == next.current.key) {
+                next.phase = PlaybackPhase::Committing;
+                next.pair = Some(state.run->clone());
+                next.pair->to = next.current;
+            } else if (options.transition && options.transition->duration_ns) {
+                const auto &transition = *options.transition;
+                auto peer = *state.current;
+                rstd::rc::Rc<GhostPaint> ghost;
+                bool keep{};
+                for (const auto &layer : parked)
+                    keep |= layer.key == peer.key;
+                if (!keep && transition.visual.exit_rendering == ExitRendering::SnapshotIfPossible) {
+                    if (state.run)
+                        return next;
+                    ghost = snapshot(session, state.primary);
+                    if (!ghost)
+                        return next;
+                }
+                next.pair = Some(Segment{new_session(),
+                                         rstd::move(peer),
+                                         next.current,
+                                         transition.visual,
+                                         copy_some(options.on_end),
+                                         transition.duration_ns,
+                                         {},
+                                         {},
+                                         rstd::move(ghost)});
+            }
+            return next;
+        }
+
+        const bool requested = preview && preview->target != next.current.key;
+        if (requested && state.served_preview != Some(Serial(preview->request_id))) {
+            const auto prepared = state.pending && state.pending->id == preview->request_id;
+            next.phase = prepared && state.pending->committing ? PlaybackPhase::AwaitingCommit : PlaybackPhase::Seeking;
+            next.pair = Some(Segment{new_session(),
+                                     next.current,
+                                     {preview->target, preview->content},
+                                     preview->transition.visual,
+                                     copy_some(options.on_end),
+                                     0,
+                                     Some(Serial(preview->request_id)),
+                                     preview->transition.settle,
+                                     {}});
+        } else if (running) {
+            const auto old_phase = state.phase;
+            const auto matched = requested && state.run->preview == Some(Serial(preview->request_id)) &&
+                                 state.run->to.key == preview->target;
+            if (old_phase != PlaybackPhase::Timed && old_phase != PlaybackPhase::Committing &&
+                old_phase != PlaybackPhase::Cancelling && !matched)
+                return next;
+            next.phase = old_phase;
+            next.pair = Some(state.run->clone());
+            if (old_phase == PlaybackPhase::Timed || old_phase == PlaybackPhase::Committing)
+                next.pair->to = next.current;
+            else {
+                next.pair->from = next.current;
+                if (matched)
+                    next.pair->to.content = preview->content;
+            }
+        }
+        return next;
+    }
+
+    static auto layer(PageLayer page, TransitionLayerRole role, Scalar z, rstd::rc::Rc<GhostPaint> ghost,
+                      const Option<TransitionLayerResolver> &resolve, rstd::source_location source) -> Element {
+        const auto live = role == TransitionLayerRole::Current;
+        const auto visible = role != TransitionLayerRole::Parked;
+        if (!ghost && resolve) {
+            if (auto replacement = (*resolve)(page.key, role))
+                page.content = rstd::move(*replacement);
+        }
+        auto child = ghost ? element(SnapshotElement{rstd::move(ghost)}, {}, source) : page.content.compose(page.key);
+        auto node = stack({rstd::move(child)}, source)
+                        .key(rstd::move(page.key))
+                        .style(NodeStyle{.layout = {.horizontal = Alignment::Stretch, .vertical = Alignment::Stretch},
+                                         .visible = visible,
+                                         .hit_test_visible = live,
+                                         .enabled = live,
+                                         .hit_self = false,
+                                         .z_index = z});
+        if (!live && visible)
+            return with_semantics(rstd::move(node), SemanticsProperties{.exclude_subtree = true});
+        return node;
+    }
+
+    static auto compose(CompositionContext &context, const Key &target, const Content &content,
+                        const AnimatedContentOptions &options, const Option<TransitionPreview> &preview,
+                        const rstd::rc::Rc<TransitionPlayback> &playback, const Vec<ParkedTransitionLayer> &parked,
+                        const Option<TransitionLayerResolver> &resolve, bool allow_preview_handoff,
+                        rstd::source_location source) -> Element {
+        auto invalidation = require(context.state<Serial>(Key{2}, 0), source);
+        (void)require(context.read(invalidation.value()), source);
+        auto state = playback->state_.clone();
+        auto next =
+            project(context.session(), *state, {target, content}, options, preview, parked, allow_preview_handoff);
+        const auto committed = next.phase == PlaybackPhase::Timed || next.phase == PlaybackPhase::Committing;
+        const auto above = next.pair && next.pair->visual.order == LayerOrder::IncomingAbove;
+        const auto primary_z = next.pair && above == committed ? Scalar(1) : Scalar(0);
+        const auto role = !next.pair  ? TransitionLayerRole::Current
+                          : committed ? TransitionLayerRole::Incoming
+                                      : TransitionLayerRole::Outgoing;
+        Vec<Element> layers;
+        layers.push(layer(next.current, role, primary_z, {}, resolve, source));
+        if (next.pair) {
+            auto &peer = committed ? next.pair->from : next.pair->to;
+            auto peer_role = committed ? TransitionLayerRole::Outgoing : TransitionLayerRole::Preview;
+            layers.push(layer(peer, peer_role, 1 - primary_z, next.pair->ghost, resolve, source));
+        }
+        for (const auto &entry : parked) {
+            const auto *peer = next.pair ? &(committed ? next.pair->from.key : next.pair->to.key) : nullptr;
+            if (entry.key != target && (!peer || *peer != entry.key))
+                layers.push(layer({entry.key, entry.content}, TransitionLayerRole::Parked, 0, {}, resolve, source));
+        }
+        const auto identity = state->identity;
+        return element(TransitionHost{rstd::move(state), rstd::move(next), rstd::move(invalidation)},
+                       rstd::move(layers), source)
+            .key(Key{identity})
+            .style(NodeStyle{.layout = {.horizontal = Alignment::Stretch, .vertical = Alignment::Stretch},
+                             .hit_self = false});
+    }
+
+    auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
+        const auto node =
+            previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
+        context.style(node, style);
+        if (!previous || !context.same_adapter(*this))
+            context.edit().layout(node, TransitionLayout{usize(plan.pair ? 2 : 1)});
+        auto target = context.target();
+        auto ids = rstd::rc::make_rc<Layers>();
+        context.on_prepared(
+            [ids, node, paired = plan.pair.is_some()](UiDocument::PreparedEdit &edit) mutable -> ComposeResult<empty> {
+                auto children = edit.children(node);
+                if (children.len() < usize(paired ? 2 : 1))
+                    return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+                ids.get()->primary = children[usize()];
+                if (paired)
+                    ids.get()->peer = children[usize(1)];
+                return Ok(empty{});
+            });
+        context.on_commit([state = state, target, ids, plan = plan.clone(),
+                           invalidation = invalidation](CommittedContext &committed) mutable -> ComposeResult<empty> {
+            auto root = target.id();
+            if (root.is_err())
+                return Err(root.unwrap_err());
+            const auto id = root.unwrap();
+            if (state->session && (state->session != &committed.session() || state->owner != id))
+                return Err(ComposeError(ComposeStage::Effect, Some(UiError::PropertyOwned)));
+            auto &value = *state.get();
+            value.session = &committed.session();
+            value.owner = id;
+            value.restage = Some(rstd::move(invalidation));
+            const bool changed = value.run.is_some() != plan.pair.is_some() ||
+                                 (value.run && plan.pair && value.run->id != plan.pair->id);
+            Option<ContentTransitionEvent> event;
+            Option<Action<void(const ContentTransitionEvent &)>> callback;
+            if (changed) {
+                value.resume_from = None();
+                value.resume_to = None();
+            }
+            if (changed && value.run) {
+                value.resume_from = plan.pair ? value.current_pose(plan.pair->from.key) : None<LayerPose>();
+                value.resume_to = plan.pair ? value.current_pose(plan.pair->to.key) : None<LayerPose>();
+                auto reason =
+                    value.run->preview && value.current && value.current->key == plan.current.key && !plan.pair
+                        ? AnimationEndReason::Cancelled
+                        : AnimationEndReason::Replaced;
+                callback = rstd::move(value.run->on_end);
+                event = value.finish(value.terminal.unwrap_or(reason));
+            }
+            const bool settling =
+                !changed && value.phase == PlaybackPhase::AwaitingCommit && plan.phase == PlaybackPhase::Committing;
+            value.current = Some(rstd::move(plan.current));
+            value.primary = ids->primary;
+            value.run = rstd::move(plan.pair);
+            value.phase = plan.phase;
+            if (value.run) {
+                const bool primary_incoming =
+                    value.phase == PlaybackPhase::Timed || value.phase == PlaybackPhase::Committing;
+                value.incoming = primary_incoming ? ids->primary : ids->peer;
+                value.outgoing = primary_incoming ? ids->peer : ids->primary;
+                if (changed) {
+                    value.first = None();
+                    value.presented = None();
+                    value.progress = value.sampled_progress = value.velocity = 0;
+                    if (value.run->preview) {
+                        value.served_preview = value.run->preview;
+                        if (value.pending && value.pending->id == *value.run->preview) {
+                            value.progress = value.pending->progress;
+                            value.velocity = value.pending->velocity;
+                            value.pending = None();
+                        }
+                    }
+                }
+                if (!value.driver) {
+                    auto bound = value.session->motion().bind(state.downgrade());
+                    if (bound.is_ok())
+                        value.driver = Some(bound.unwrap());
+                    else
+                        (void)value.stop(AnimationEndReason::Cancelled);
+                }
+                if (changed || settling) {
+                    value.start = None();
+                    value.wake();
+                }
+            } else {
+                value.progress = value.sampled_progress = 0;
+            }
+            if (callback && event)
+                (*callback)(*event);
+            return Ok(empty{});
+        });
+        context.on_mount([state = state, target](CommittedContext &) -> ComposeResult<EffectLease> {
+            auto mounted = target.id();
+            return Ok(EffectLease([state, mounted = mounted.is_ok() ? Some(mounted.unwrap()) : None<UiId>()]() mutable {
+                if (mounted && state->owner == *mounted)
+                    state.get()->close();
+            }));
+        });
+        return Ok(node);
+    }
+};
+
+namespace {
+struct TransitionTag {};
+auto describe(const Key &target, Content content, const AnimatedContentOptions &options,
+              Option<TransitionPreview> preview, rstd::rc::Rc<TransitionPlayback> playback,
+              Vec<ParkedTransitionLayer> parked, Option<TransitionLayerResolver> resolve, bool allow_preview_handoff,
+              CallSite site) -> Element {
+    if (!site.id)
+        site.id = (Serial(site.source.line()) << 32) | Serial(site.source.column());
+    return component<TransitionTag>(
+        compiler::identity(site),
+        [target = Key(target), content = rstd::move(content), options = options.clone(), preview = rstd::move(preview),
+         playback = rstd::move(playback), parked = rstd::move(parked), resolve = rstd::move(resolve),
+         allow_preview_handoff, source = site.source](CompositionContext &context) mutable -> Element {
+            if (!playback) {
+                auto memory = require(context.remember<rstd::rc::Rc<TransitionPlayback>>(
+                                          Key{1},
+                                          []() -> ComposeResult<rstd::rc::Rc<TransitionPlayback>> {
+                                              return Ok(rstd::rc::make_rc<TransitionPlayback>());
+                                          }),
+                                      source);
+                // Keep speculative descriptions from modifying the mounted playback.
+                auto local = require(memory.get(), source)->clone();
+                return TransitionHost::compose(context, target, content, options, preview, local, parked, resolve,
+                                               allow_preview_handoff, source);
+            }
+            return TransitionHost::compose(context, target, content, options, preview, playback, parked, resolve,
+                                           allow_preview_handoff, source);
+        },
+        site.source);
+}
+} // namespace
+
+auto transition_content(const Key &target, Content content, const AnimatedContentOptions &options,
+                        Option<TransitionPreview> preview, rstd::rc::Rc<TransitionPlayback> playback,
+                        Vec<ParkedTransitionLayer> parked, Option<TransitionLayerResolver> resolve,
+                        bool allow_preview_handoff, CallSite site) -> Element {
+    return describe(target, rstd::move(content), options, rstd::move(preview), rstd::move(playback), rstd::move(parked),
+                    rstd::move(resolve), allow_preview_handoff, site);
+}
+} // namespace vui::compose::detail
+
+namespace vui::compose {
+auto NavTransitions::clone() const -> NavTransitions {
+    return {detail::copy_some(push), detail::copy_some(pop), detail::copy_some(replace), detail::copy_some(reset),
+            detail::copy_some(predictive_pop)};
+}
+
+auto AnimatedContentOptions::clone() const -> AnimatedContentOptions {
+    return {detail::copy_some(transition), detail::copy_some(on_end)};
+}
+
+auto animated_content(const Key &target, Content content, const AnimatedContentOptions &options, CallSite site)
+    -> Element {
+    return detail::transition_content(target, rstd::move(content), options, {}, {}, {}, {}, true, site);
+}
+} // namespace vui::compose

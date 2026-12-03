@@ -345,6 +345,17 @@ class LazyRuntime {
         return located ? *located : rstd::cmp::min(anchor_->index, content.count() - 1);
     }
 
+    auto restore_index(const LazyAnchor &saved) const -> Index {
+        if (auto nearby = nearby_lazy_index(content_, saved.index, saved.key))
+            return *nearby;
+        // A remounted viewport may see a completely reordered list.
+        if (saved.key)
+            for (Index i{}; i < content_.count(); ++i)
+                if (content_.describe(i).key == saved.key)
+                    return i;
+        return rstd::cmp::min(saved.index, content_.count() - 1);
+    }
+
     void clear_pins() {
         for (const auto &pin : pins_)
             if (auto lease = pin.lease.upgrade(); lease)
@@ -726,8 +737,8 @@ class LazyRuntime {
                            : Rect{across, along, place.cross, place.extent};
     }
 
-    auto publish_geometry(LazyScrollPosition first, Size viewport, Scalar physical, Scalar stretch, Scalar maximum)
-        -> Result<empty, UiError> {
+    auto publish_geometry(LazyScrollPosition first, Size viewport, Scalar physical, Scalar stretch, Scalar maximum,
+                          bool restored) -> Result<empty, UiError> {
         if (item_window_revision_)
             return Ok(empty{});
         auto visible = rstd::rc::make_rc<Vec<LazyVisibleItemInfo>>();
@@ -760,7 +771,7 @@ class LazyRuntime {
             const auto cell = placement.cell;
             visible.get()->push({index, cell.line, cell.lane, cell.span, rstd::move(metadata.key), bounds});
         }
-        state_.get()->anchor =
+        auto anchor =
             anchor_ ? Some(LazyAnchor{anchor_->index, copy_key(anchor_->key), anchor_->offset}) : None<LazyAnchor>();
         const auto lines = line_count();
         rstd_try(state_.get()->publish_layout(
@@ -768,7 +779,8 @@ class LazyRuntime {
              start_padding(), end_padding(), options_.reverse_layout, visible.to_const(),
              options_.reverse_layout ? physical > 0 : physical < maximum,
              options_.reverse_layout ? physical < maximum : physical > 0, prefetched_count_, retained_count_, lines,
-             grid_ ? lines_.line_count_upper_bound() : lines}));
+             grid_ ? lines_.line_count_upper_bound() : lines},
+            rstd::move(anchor), restored));
         return item_animator_.update(*document_, content_, rstd::move(animated), *visible, animation_viewport,
                                      point(rstd::exchange(item_rebase_delta_, 0)), move_completion_);
     }
@@ -1071,6 +1083,7 @@ class LazyRuntime {
         Scalar rebase_delta{};
         const auto old_line_count = line_count();
         const auto requested = state_->requested;
+        const bool restoring = !requested && state_->pending_anchor && content_.count();
         Option<Index> rebased_index;
         Option<Scalar> rebased_offset;
         Option<Index> center_line;
@@ -1097,7 +1110,7 @@ class LazyRuntime {
                 if (rstd_try(scroll_to(target, maximum, viewport, logical)))
                     finish_index_scroll(LazyScrollStatus::Finished);
             }
-        } else if (rebase_) {
+        } else if (rebase_ || restoring) {
             auto adjusted = logical;
             if (anchor_ && content_.count()) {
                 const auto index = anchor_index(content_);
@@ -1165,7 +1178,8 @@ class LazyRuntime {
         const auto physical = axis(physical_offset(logical, maximum));
         if (!item_window_revision_)
             rstd_try(place_moving_items(first, physical + stretch, viewport));
-        rstd_try(publish_geometry(position, metrics->viewport, physical, stretch, maximum));
+        rstd_try(publish_geometry(position, metrics->viewport, physical, stretch, maximum,
+                                  restoring && rebased_offset.is_some()));
         return update_prefetch(logical, viewport);
     }
 
@@ -1415,8 +1429,8 @@ class LazyRuntime {
         const bool window_committed = item_window_revision_ && slot_revision >= *item_window_revision_;
         if (window_committed)
             item_window_revision_ = None();
-        const bool changed = content_.identity() != content.identity() || options_ != options ||
-                             horizontal_ != horizontal || grid_ != grid;
+        const bool content_changed = content_.identity() != content.identity();
+        const bool changed = content_changed || options_ != options || horizontal_ != horizontal || grid_ != grid;
         auto previous_rendered = rstd::move(rendered_);
         auto previous_slots = rstd::move(slots_in_use_);
         if (changed) {
@@ -1478,7 +1492,8 @@ class LazyRuntime {
                 previous_rendered[i] != rendered_[i] ||
                 (previous_slots[i].kind == LazySlot::Kind::Moving) != (slots_in_use_[i].kind == LazySlot::Kind::Moving);
         signal_ = Some(rstd::move(signal));
-        if (state_.get() != state.get()) {
+        const bool state_changed = state_.get() != state.get();
+        if (state_changed) {
             if (document_ && scroll_animation_)
                 (void)ScrollView::stop(*document_, scroll_);
             unbind_state();
@@ -1502,6 +1517,11 @@ class LazyRuntime {
                 }));
             state_.get()->forget_item_state = Some(Box<rstd::dyn<rstd::FnMut<void(const Key &)>>>::make(
                 [holder = saved_state_.clone()](const Key &key) mutable { holder.get()->forget(key); }));
+        }
+        if ((state_changed || content_changed) && state_->pending_anchor && content_.count()) {
+            const auto &saved = *state_->pending_anchor;
+            const auto index = restore_index(saved);
+            anchor_ = Some(LazyAnchor{index, content_.describe(index).key, saved.offset});
         }
         const bool slot_counts_changed = prefetched_count_ != prefetched || retained_count_ != spares;
         prefetched_count_ = prefetched;

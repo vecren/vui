@@ -1,6 +1,7 @@
 module vui.compose;
 import :controls;
 import :focus;
+import :lifecycle;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -254,6 +255,68 @@ auto scroll_view(Element content, ScrollStyle scroll, rstd::source_location sour
     Vec<Element> nodes;
     nodes.push(rstd::move(viewport));
     return focus_group(element(ScrollElement{scroll}, rstd::move(nodes), source));
+}
+
+auto bind_saveable_scroll(Key key, NodeRef viewport, SaveableScrollOptions options, CallSite site)
+    -> vui::state::Value<bool> {
+    auto *scope = compiler::context(site);
+    auto group = scope->group(rstd::move(key), site.id, site.source);
+    const auto saved = require(scope->saved_state(scope->slot(Key{1}), Point{}), site.source);
+    const auto scrolled = require(scope->state(scope->slot(Key{2}), false), site.source);
+    const auto keys = EffectKeys{Key{Serial(options.content_ready)}, Key{Serial(options.write)}};
+    require(scope->effect(
+                scope->slot(Key{3}), keys,
+                [viewport, saved, scrolled, options](CommittedContext &context) -> ComposeResult<EffectLease> {
+                    auto resolved = context.resolve(viewport);
+                    if (!resolved)
+                        return Err(resolved.unwrap_err());
+                    auto &document = context.session().document();
+                    auto lease = document.bindings().make();
+                    const auto id = resolved.unwrap();
+                    auto snapshot = vui::state::read(saved.value());
+                    const auto restore = snapshot && options.content_ready ? snapshot->value() : Point{};
+                    auto bound = ScrollView::on_metrics_changed(
+                        document, id,
+                        [saved, scrolled, options, &document, id, guard = lease.guard(),
+                         restore = Some(Point(restore))](ViewportMetrics metrics) mutable {
+                            if (metrics.viewport.width <= 0 || metrics.viewport.height <= 0)
+                                return;
+                            const auto constrain = [&](Point point) {
+                                return Point{rstd::cmp::min(rstd::cmp::max(Scalar(0), point.x), metrics.maximum.x),
+                                             rstd::cmp::min(rstd::cmp::max(Scalar(0), point.y), metrics.maximum.y)};
+                            };
+                            const auto position = constrain(metrics.offset);
+                            const auto remember = [saved, scrolled, options](Point point) {
+                                const auto away = point.x > 0 || point.y > 0;
+                                (void)scrolled.set(away);
+                                if (options.content_ready && options.write)
+                                    (void)saved.set(point);
+                            };
+                            if (auto initial = restore.take();
+                                initial && constrain(*initial) != position && options.content_ready) {
+                                const auto target = constrain(*initial);
+                                auto queued = document.defer(
+                                    id, guard, [id, target, remember](UiDocument &doc) -> Result<empty, UiError> {
+                                        auto placed = ScrollView::set_offset(doc, id, target);
+                                        if (placed.is_ok())
+                                            remember(target);
+                                        return placed;
+                                    });
+                                if (queued.is_ok())
+                                    return;
+                            }
+                            remember(position);
+                        });
+                    if (!bound)
+                        return Err(ComposeError(ComposeStage::Effect, Some(bound.unwrap_err())));
+                    return Ok(EffectLease([lease = rstd::move(lease), binding = bound.unwrap()]() mutable {
+                        binding.disconnect();
+                        lease.disconnect();
+                    }));
+                },
+                site.source),
+            site.source);
+    return scrolled.value();
 }
 
 auto ScrollbarElement::prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style)

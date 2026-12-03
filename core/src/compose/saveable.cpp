@@ -44,8 +44,21 @@ auto SaveableStateHolder::peek(const Key &key) const -> rstd::rc::Rc<SavedItemVa
     return {};
 }
 
+auto SaveableStateHolder::has_writer(const Key &key) const -> bool {
+    for (const auto &entry : active_) {
+        auto active = entry.upgrade();
+        if (active && (*active)->valid && (*active)->key == key)
+            return true;
+    }
+    return false;
+}
+
 void SaveableStateHolder::activate(const rstd::rc::Rc<SavedItemActivation> &item) {
-    forget(item->key);
+    discard(item->key);
+    active_.retain([](const auto &entry) {
+        auto active = entry.upgrade();
+        return active && (*active)->valid;
+    });
     active_.push(item.downgrade());
 }
 
@@ -59,4 +72,10 @@ void SaveableStateHolder::save(SavedItemActivation &item, rstd::rc::Rc<SavedItem
     inactive_.push({Key(item.key), rstd::move(values)});
     trim();
 }
+
+SaveableScope::SaveableScope(Index capacity) : holder_(rstd::rc::make_rc<SaveableStateHolder>()) {
+    holder_.get()->set_capacity(capacity);
+}
+
+void SaveableScope::forget(const Key &key) const { holder_.clone().get()->forget(key); }
 }

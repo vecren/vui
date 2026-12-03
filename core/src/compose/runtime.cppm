@@ -107,6 +107,7 @@ struct SavedScopeCursor {
     const SavedItemSource *item{};
     const SavedItemValues *restore{};
     const SavedPathFrame *path{};
+    bool read_only{};
     auto address(Key key) const -> SavedAddress;
 };
 struct SavedStateSlot {
@@ -235,7 +236,7 @@ struct ComposeInstance {
     Vec<LocalRead> inherited_reads;
     Vec<usize> movable_children;
     bool owns_children{};
-    bool detached{}, native_active{};
+    bool detached{}, native_active{}, saveable_read_only{};
     rstd::rc::Rc<NodeLink> link{rstd::rc::make_rc<NodeLink>()};
     auto has_movable() const -> bool {
         return element.data().kind == ElementKind::Movable || !movable_children.is_empty();
@@ -287,6 +288,7 @@ struct ComposeDraft {
     Option<Box<ScopeDraft>> scope;
     rstd::rc::Rc<ScopeState> transferred_scope;
     rstd::rc::Rc<SavedItemValues> saved_preview;
+    rstd::rc::Rc<SavedItemActivation> new_saved_activation;
     Vec<rstd::rc::Rc<NativePayload>> native;
     Vec<rstd::rc::Rc<ComposeDraft>> children;
     Vec<rstd::rc::Rc<ComposeInstance>> committed_children;
@@ -300,7 +302,7 @@ struct ComposeDraft {
     Serial invalidation{};
     CompositionEnvironment precompose_environment;
     bool fresh{}, reused{}, sparse{}, roots_unchanged{}, owns_children{}, promoted{}, precompose_failed{},
-        precompose_reserved{};
+        precompose_reserved{}, saveable_read_only{};
 };
 class ComposeBuild {
     struct Observation {
@@ -368,7 +370,7 @@ class ComposeBuild {
     auto retains_call_scope(const ScopeState *) const -> bool;
     auto preserve_moves() -> ComposeResult<empty>;
     auto retired_roots() const -> Vec<UiId>;
-    auto stage_saved_items(const ComposeDraft &draft) -> ComposeResult<empty>;
+    auto stage_saved_items(ComposeDraft &draft) -> ComposeResult<empty>;
     void apply_saved_items(ComposeDraft &draft);
     auto needs_visit(const ComposeInstance &instance, const CompositionEnvironment &environment) const -> bool;
     static void committed_roots(const ComposeInstance &instance, Vec<ComposeRoot> &roots) {
@@ -402,6 +404,30 @@ class CompositionContext {
     Vec<Occurrence> occurrences_;
     Vec<CallIdentity> groups_seen_;
     friend struct LazyObservation;
+    friend struct LazySavedState;
+
+    template <class T, class Snapshot, auto Capture, class Restore>
+    auto remember_saved(Key key, Restore restore) -> ComposeResult<Remembered<T>> {
+        auto address = saved_.item ? Some(saved_.address(Key(key))) : None<SavedAddress>();
+        auto slot = draft_.memory<T>(
+            address ? MemoryKind::SavedState : MemoryKind::Remember, rstd::move(key), [&]() -> ComposeResult<T> {
+                const auto *payload = address && saved_.restore ? saved_.restore->find(*address) : nullptr;
+                if (payload && payload->type() != rstd::any::TypeId::of<Snapshot>())
+                    return Err(ComposeError(ComposeStage::Type));
+                return restore(payload ? &static_cast<const MemoryValue<Snapshot> &>(*payload).value : nullptr);
+            });
+        if (slot.is_err())
+            return Err(slot.unwrap_err());
+        auto owned = slot.unwrap();
+        if (address && !saved_.read_only)
+            draft_.saved_slots.push(
+                {address.unwrap(), owned.get(),
+                 [](ComposeBuild &, const MemorySlot &source) -> ComposeResult<rstd::rc::Rc<MemoryPayload>> {
+                     const auto &value = static_cast<const MemoryValue<T> &>(*source.payload).value;
+                     return Ok(rstd::rc::Rc<MemoryPayload>(new MemoryValue<Snapshot>(Capture(value))));
+                 }});
+        return Ok(Remembered<T>(owned.downgrade()));
+    }
 
     template <bool Save, class T> auto open_state(Key key, T initial) -> ComposeResult<State<T>> {
         Option<SavedAddress> address;
@@ -437,7 +463,7 @@ class CompositionContext {
         auto owned = slot.unwrap();
         auto &cell = static_cast<MemoryValue<vui::state::Cell<T>> &>(*owned.get()->payload.get()).value;
         if constexpr (Save) {
-            if (address)
+            if (address && !saved_.read_only)
                 draft_.saved_slots.push(
                     {address.unwrap(), owned.get(),
                      [](ComposeBuild &build, const MemorySlot &source) -> ComposeResult<rstd::rc::Rc<MemoryPayload>> {

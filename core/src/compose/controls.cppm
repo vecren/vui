@@ -68,7 +68,7 @@ auto button(Element content, F clicked, ButtonStyle appearance = {}, ButtonOptio
     Vec<Element> children;
     children.push(rstd::move(content));
     return focusable(element(ButtonElement{rstd::rc::make_rc<ClickFunction>(rstd::move(clicked)), appearance, options},
-                         rstd::move(children), source),
+                             rstd::move(children), source),
                      options.focus_on_press ? Focusability::Always : Focusability::SystemDefined);
 }
 template <class F>
@@ -108,6 +108,14 @@ struct ScrollElement {
 };
 auto scroll_view(Element content, ScrollStyle scroll = {},
                  rstd::source_location source = rstd::source_location::current()) -> Element;
+struct SaveableScrollOptions {
+    bool content_ready{true};
+    bool write{true};
+};
+// Binds a stable scroll node and returns whether it has moved away from the start.
+[[clang::annotate("vui.compose.hook.v2")]]
+auto bind_saveable_scroll(Key key, NodeRef viewport, SaveableScrollOptions options = {}, CallSite site = {})
+    -> vui::state::Value<bool>;
 struct ScrollbarElement {
     ScrollbarOptions options;
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef>;

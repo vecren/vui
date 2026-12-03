@@ -12,6 +12,8 @@ export import :movable;
 export import :lifecycle;
 export import :latest;
 export import :animation;
+export import :transition;
+export import :navigation;
 export import :controls;
 export import :slider;
 export import :range_slider;

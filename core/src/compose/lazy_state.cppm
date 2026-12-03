@@ -37,6 +37,12 @@ struct LazyScrollPosition {
     Scalar offset{};
 };
 
+struct LazyScrollAnchor {
+    Index index{};
+    Option<Key> key;
+    Scalar offset{};
+};
+
 enum class LazyScrollStatus { Idle, Requested, Animating, Finished, Cancelled };
 // Center offsets are relative to the line's midpoint alignment, in logical scroll direction.
 enum class LazyScrollAlignment { Start, Center };
@@ -61,16 +67,13 @@ struct LazyStateObservation {
     Option<state::Cell<Index>> first_index;
 };
 
-struct LazyAnchor {
-    Index index;
-    Option<Key> key;
-    Scalar offset;
-};
+using LazyAnchor = LazyScrollAnchor;
 
 struct LazyStateData {
     LazyLayoutInfo info;
     rstd::rc::Rc<LazyStateObservation> observation;
     Option<LazyAnchor> anchor;
+    Option<LazyAnchor> pending_anchor;
     const void *owner{};
     bool layout_current{};
     Option<Index> requested;
@@ -83,7 +86,7 @@ struct LazyStateData {
     Option<Box<rstd::dyn<rstd::FnMut<Result<LazyItemPin, UiError>(Index)>>>> pin;
     Option<Box<rstd::dyn<rstd::FnMut<void(const Key &)>>>> forget_item_state;
     auto request(Index index, Scalar offset, Serial duration, LazyScrollAlignment alignment) -> Result<empty, UiError>;
-    auto publish_layout(LazyLayoutInfo next) -> Result<empty, UiError>;
+    auto publish_layout(LazyLayoutInfo next, Option<LazyAnchor> next_anchor, bool restored) -> Result<empty, UiError>;
 };
 
 struct LazyStateAccess;
@@ -121,10 +124,13 @@ class LazyState {
     auto scroll_position() const -> LazyScrollPosition {
         return {data_->info.first_visible_index, data_->info.first_visible_offset};
     }
+    // The last committed item anchor, or a restored anchor still awaiting layout.
+    auto scroll_anchor() const -> Option<LazyScrollAnchor>;
     auto scroll_status() const -> LazyScrollStatus { return data_->scroll_status; }
     auto pin_item(Index index) -> Result<LazyItemPin, UiError>;
     auto forget_item_state(const Key &key) -> Result<empty, UiError>;
     static auto restore(LazyScrollPosition position) -> Result<LazyState, UiError>;
+    static auto restore_anchor(LazyScrollAnchor anchor) -> Result<LazyState, UiError>;
     auto request_scroll_to_item(Index index, Scalar offset = 0,
                                 LazyScrollAlignment alignment = LazyScrollAlignment::Start) -> Result<empty, UiError> {
         return data_.get()->request(index, offset, 0, alignment);
@@ -134,6 +140,10 @@ class LazyState {
         return data_.get()->request(index, offset, duration_ns, alignment);
     }
 };
+
+// Remembers one LazyState and saves its anchor in the enclosing saveable scope, if present.
+[[clang::annotate("vui.compose.hook.v2")]]
+auto remember_saveable_lazy_state(Key key, CallSite site = {}) -> LazyState;
 
 } // namespace vui::compose
 

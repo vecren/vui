@@ -20,6 +20,8 @@ class LayoutMeasureContext {
     virtual auto child_id(usize) const -> Result<UiId, UiError> = 0;
     virtual auto child_relation(usize) const -> Result<UiRelation, UiError> = 0;
     virtual auto measure_child(usize, LayoutConstraints) -> Result<Size, UiError> = 0;
+    // Retain a hidden child without measuring its subtree.
+    virtual auto skip_hidden_child(usize) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual auto measuring_intrinsics() const -> bool { return false; }
     // Probe the child's size with these constraints independently of its final measurement.
     virtual auto measure_intrinsic_child(usize, LayoutConstraints = {}) -> Result<Size, UiError> {
@@ -43,6 +45,7 @@ class LayoutArrangeContext {
     virtual auto set_text_input_area(Option<Rect>) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual void request_paint() {}
     virtual auto arrange_child(usize, Rect) -> Result<empty, UiError> = 0;
+    virtual auto skip_hidden_child(usize) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual auto place_child(usize, LayoutPlacement) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual auto set_clip(Clip) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual void request_layout() = 0;

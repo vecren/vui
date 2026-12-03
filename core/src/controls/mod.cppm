@@ -1,6 +1,7 @@
 export module vui.controls;
 export import vui;
 export import :types;
+export import :back_stack;
 export import :button;
 export import :builders;
 export import :scroll_view;

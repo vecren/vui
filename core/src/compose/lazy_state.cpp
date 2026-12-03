@@ -1,5 +1,7 @@
 module vui.compose;
 import :lazy_state;
+import :lifecycle;
+import :runtime;
 using namespace rstd::prelude;
 
 namespace vui::compose {
@@ -83,13 +85,31 @@ auto LazyState::first_visible_index_value() const -> Result<state::Value<Index>,
     return Ok(data->observation->first_index->value());
 }
 
-auto LazyStateData::publish_layout(LazyLayoutInfo next) -> Result<empty, UiError> {
+auto LazyState::scroll_anchor() const -> Option<LazyScrollAnchor> {
+    const auto &anchor = data_->pending_anchor ? data_->pending_anchor : data_->anchor;
+    if (!anchor)
+        return None();
+    return Some(LazyScrollAnchor{anchor->index, anchor->key ? Some(Key(*anchor->key)) : None<Key>(), anchor->offset});
+}
+
+auto LazyStateData::publish_layout(LazyLayoutInfo next, Option<LazyAnchor> next_anchor, bool restored)
+    -> Result<empty, UiError> {
+    const bool valid_anchor = next_anchor && next.viewport_size.width > 0 && next.viewport_size.height > 0;
+    const auto apply_anchor = [&] {
+        if (valid_anchor) {
+            anchor = rstd::move(next_anchor);
+            if (restored)
+                pending_anchor = None();
+        }
+    };
     if (!observation) {
+        apply_anchor();
         info = rstd::move(next);
         layout_current = true;
         return Ok(empty{});
     }
     if (same_layout(info, next)) {
+        apply_anchor();
         layout_current = true;
         return Ok(empty{});
     }
@@ -105,10 +125,17 @@ auto LazyStateData::publish_layout(LazyLayoutInfo next) -> Result<empty, UiError
         if (written.is_err())
             return Err(ui_error(written.unwrap_err()));
     }
+    auto previous_anchor = valid_anchor ? rstd::move(anchor) : None<LazyAnchor>();
+    auto previous_pending = valid_anchor && restored ? rstd::move(pending_anchor) : None<LazyAnchor>();
+    apply_anchor();
     auto previous = rstd::exchange(info, rstd::move(next));
     const auto was_current = rstd::exchange(layout_current, true);
     auto committed = update.commit();
     if (committed.is_err()) {
+        if (valid_anchor)
+            anchor = rstd::move(previous_anchor);
+        if (valid_anchor && restored)
+            pending_anchor = rstd::move(previous_pending);
         info = rstd::move(previous);
         layout_current = was_current;
         return Err(ui_error(committed.unwrap_err()));
@@ -133,6 +160,7 @@ auto LazyStateData::request(Index index, Scalar offset, Serial duration, LazyScr
     -> Result<empty, UiError> {
     if (!finite(offset) || (alignment != LazyScrollAlignment::Start && alignment != LazyScrollAlignment::Center))
         return Err(UiError::InvalidValue);
+    pending_anchor = None();
     requested = Some(index);
     request_offset = offset;
     request_duration = duration;
@@ -153,5 +181,42 @@ auto LazyState::restore(LazyScrollPosition position) -> Result<LazyState, UiErro
     data.get()->info.first_visible_index = position.index;
     data.get()->info.first_visible_offset = position.offset;
     return Ok(rstd::move(state));
+}
+
+auto LazyState::restore_anchor(LazyScrollAnchor anchor) -> Result<LazyState, UiError> {
+    if (!finite(anchor.offset) || anchor.offset < 0)
+        return Err(UiError::InvalidValue);
+    LazyState state;
+    state.data_.get()->info.first_visible_index = anchor.index;
+    state.data_.get()->info.first_visible_offset = anchor.offset;
+    state.data_.get()->pending_anchor = Some(rstd::move(anchor));
+    return Ok(rstd::move(state));
+}
+
+struct LazySavedState {
+    using Snapshot = Option<LazyScrollAnchor>;
+
+    static auto capture(const LazyState &state) -> Snapshot { return state.scroll_anchor(); }
+
+    static auto restore(const Snapshot *saved) -> ComposeResult<LazyState> {
+        if (!saved || !*saved)
+            return Ok(LazyState{});
+        const auto &anchor = **saved;
+        auto state =
+            LazyState::restore_anchor({anchor.index, anchor.key ? Some(Key(*anchor.key)) : None<Key>(), anchor.offset});
+        if (state.is_err())
+            return Err(ComposeError(ComposeStage::State, Some(state.unwrap_err())));
+        return Ok(state.unwrap());
+    }
+
+    static auto open(CompositionContext &context, Key key) -> ComposeResult<Remembered<LazyState>> {
+        return context.remember_saved<LazyState, Snapshot, capture>(rstd::move(key), restore);
+    }
+};
+
+auto remember_saveable_lazy_state(Key key, CallSite site) -> LazyState {
+    auto *context = compiler::context(site);
+    auto state = require(LazySavedState::open(*context, context->slot(rstd::move(key))), site.source);
+    return *require(state.get(), site.source);
 }
 } // namespace vui::compose

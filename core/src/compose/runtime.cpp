@@ -400,7 +400,7 @@ auto ComposeBuild::capture_item_state(const ComposeInstance &instance) -> Compos
     return Ok(empty{});
 }
 
-auto ComposeBuild::stage_saved_items(const ComposeDraft &draft) -> ComposeResult<empty> {
+auto ComposeBuild::stage_saved_items(ComposeDraft &draft) -> ComposeResult<empty> {
     auto discarded = [&](auto &&self, const rstd::rc::Rc<ComposeInstance> &instance) -> ComposeResult<empty> {
         if (retains(instance))
             return Ok(empty{});
@@ -424,22 +424,39 @@ auto ComposeBuild::stage_saved_items(const ComposeDraft &draft) -> ComposeResult
         if (staged.is_err())
             return staged;
     }
-    auto park = [&](auto &&self, const ComposeDraft &current) -> ComposeResult<empty> {
+    Vec<const SavedItemSource *> writers;
+    auto stage = [&](auto &&self, ComposeDraft &current) -> ComposeResult<empty> {
         if (current.reused)
             return Ok(empty{});
-        if (current.element.data().precompose) {
-            auto captured = capture_item_state(*current.instance);
-            if (captured.is_err())
-                return captured;
+        const auto &data = current.element.data();
+        if (data.precompose)
+            return capture_item_state(*current.instance);
+        if (data.saved_item && !current.saveable_read_only && !current.instance->saved_activation) {
+            const auto &source = *data.saved_item;
+            bool conflict = source.holder->has_writer(source.key);
+            for (const auto *writer : writers)
+                if (source.same(*writer)) {
+                    conflict = true;
+                    break;
+                }
+            if (conflict) {
+                auto error = ComposeError(ComposeStage::Key);
+                error.source = data.source;
+                error.operation = String::make("duplicate saveable state writer"_str);
+                error.path = source.key.label();
+                return Err(rstd::move(error));
+            }
+            writers.push(&source);
+            current.new_saved_activation = rstd::rc::make_rc<SavedItemActivation>(SavedItemActivation{Key(source.key)});
         }
-        for (const auto &child : current.children) {
-            auto result = self(self, *child);
+        for (auto &child : current.children) {
+            auto result = self(self, *child.get());
             if (result.is_err())
                 return result;
         }
         return Ok(empty{});
     };
-    return park(park, draft);
+    return stage(stage, draft);
 }
 
 void ComposeBuild::apply_saved_items(ComposeDraft &draft) {
@@ -455,12 +472,14 @@ void ComposeBuild::apply_saved_items(ComposeDraft &draft) {
             instance.saved_preview = current.saved_preview.clone();
             return;
         }
-        instance.saved_preview.reset();
-        if (data.saved_item && !instance.saved_activation) {
-            auto active = rstd::rc::make_rc<SavedItemActivation>(SavedItemActivation{Key(data.saved_item->key)});
+        if (current.saveable_read_only)
+            instance.saved_preview = current.saved_preview.clone();
+        else
+            instance.saved_preview.reset();
+        if (current.new_saved_activation) {
             auto holder = data.saved_item->holder.clone();
-            holder.get()->activate(active);
-            instance.saved_activation = rstd::move(active);
+            holder.get()->activate(current.new_saved_activation);
+            instance.saved_activation = rstd::move(current.new_saved_activation);
         }
         for (auto &child : current.children)
             self(self, *child.get());
@@ -843,6 +862,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     }
     instance.detached = speculative;
     instance.native_active |= !speculative;
+    instance.saveable_read_only = draft.saveable_read_only;
     if (instance.scope) {
         instance.scope.get()->precomposed = speculative || draft.element.data().precompose;
         for (auto &slot : instance.scope.get()->memories)
@@ -984,7 +1004,7 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
             auto content = output.unwrap();
             const SavedPathFrame path{nullptr, &content.data(), usize()};
             const SavedScopeCursor saved{data.saved_item ? &*data.saved_item : nullptr, draft.saved_preview.get(),
-                                         &path};
+                                         &path, draft.saveable_read_only};
             auto staged = build.reconcile(Element(content), {}, true, 0, draft.precompose_environment, saved);
             if (staged.is_err())
                 return;
@@ -1242,7 +1262,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
             return Err(rstd::move(error));
         }
     }
-    auto saved_items = build.stage_saved_items(*draft);
+    auto saved_items = build.stage_saved_items(*draft.get());
     if (saved_items.is_err())
         return Err(saved_items.unwrap_err());
     for (auto &observation : build.observations) {
@@ -1538,13 +1558,18 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
         retire(previous);
         previous = {};
     }
+    const bool read_only = saved.read_only || (data.saved_item && data.saved_item->access == SaveableAccess::ReadOnly);
     rstd::rc::Rc<SavedItemValues> saved_preview;
-    if (data.saved_item && (!previous || previous->element.data().precompose || !previous->saved_activation)) {
-        saved_preview = data.saved_item->holder->peek(data.saved_item->key);
-        if (previous && previous->element.data().precompose && previous->element.data().saved_item &&
-            previous->saved_preview.get() != saved_preview.get()) {
-            retire(previous);
-            previous = {};
+    if (data.saved_item) {
+        if (read_only && previous && !previous->detached && !previous->element.data().precompose) {
+            saved_preview = previous->saved_preview.clone();
+        } else if (!previous || previous->detached || previous->element.data().precompose || !previous->saved_activation) {
+            saved_preview = data.saved_item->holder->peek(data.saved_item->key);
+            if (previous && previous->element.data().precompose && previous->element.data().saved_item &&
+                previous->saved_preview.get() != saved_preview.get()) {
+                retire(previous);
+                previous = {};
+            }
         }
     }
     bool relocating_movable{};
@@ -1552,6 +1577,8 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
         if (speculative)
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::Cancelled)));
         auto indexed = slots->movable(data.movable->identity);
+        if (indexed && indexed->saveable_read_only != read_only)
+            return Err(ComposeError(ComposeStage::Key));
         relocating_movable = indexed && indexed.get() != previous.get();
         if (previous && previous.get() != indexed.get())
             retire(previous);
@@ -1560,12 +1587,13 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
     auto plan = rstd::rc::make_rc<ComposeDraft>();
     auto &draft = *plan.get();
     draft.element = value;
+    draft.saveable_read_only = read_only;
     draft.fresh = !previous;
     draft.instance = previous ? previous.clone() : rstd::rc::make_rc<ComposeInstance>();
     draft.invalidation = slots->stamp(draft.instance->anchor);
     if (data.saved_item) {
         draft.saved_preview = rstd::move(saved_preview);
-        saved = {&*data.saved_item, draft.saved_preview.get(), nullptr};
+        saved = {&*data.saved_item, draft.saved_preview.get(), nullptr, read_only};
     }
     Option<usize> movable_claim;
     if (data.kind == ElementKind::Movable) {

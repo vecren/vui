@@ -1,6 +1,7 @@
 module vui.compose;
 import :element;
 import :behavior;
+import :callables;
 import :focus;
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -56,10 +57,17 @@ ElementData::ElementData(const ElementData &other)
         children.push(Element(child));
 }
 
-auto with_saved_item(Element value, rstd::rc::Rc<SaveableStateHolder> holder, Key key) -> Element {
+auto with_saved_item(Element value, rstd::rc::Rc<SaveableStateHolder> holder, Key key, SaveableAccess access)
+    -> Element {
     auto item = rstd::move(value).owned();
-    item.data_.get()->saved_item = Some(SavedItemSource{rstd::move(holder), rstd::move(key)});
+    item.data_.get()->saved_item = Some(SavedItemSource{rstd::move(holder), rstd::move(key), access});
     return item;
+}
+
+auto saveable_state_scope(const SaveableScope &scope, const Key &key, Content content, SaveableAccess access)
+    -> Element {
+    auto body = content.compose(Key{"saveable-content"_str});
+    return with_saved_item(fragment({rstd::move(body)}), scope.holder_.clone(), Key(key), access);
 }
 
 auto Element::style(NodeStyle value) && -> Element {
