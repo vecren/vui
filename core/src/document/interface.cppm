@@ -1179,7 +1179,8 @@ class UiDocument {
     }
 
   private:
-    auto update_impl(Size viewport, bool recording, Vec<UiId> &inverse_changes) -> Result<UiUpdate::Data, UiError>;
+    auto update_impl(Size viewport, bool recording, Vec<UiId> &inverse_changes, Option<FullCollectReason> &full_reason)
+        -> Result<UiUpdate::Data, UiError>;
 
   public:
     auto input_stats() const -> UpdateStats { return input_stats_; }

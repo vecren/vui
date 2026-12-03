@@ -145,8 +145,8 @@ auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Tree &output, Ve
     return None();
 }
 
-auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_changes)
-    -> Result<UiUpdate::Data, UiError> {
+auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_changes,
+                             Option<FullCollectReason> &full_reason) -> Result<UiUpdate::Data, UiError> {
     if (routing_ || animation_dispatching_ || subcomposition_dispatching_ ||
         (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);
@@ -246,21 +246,14 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
             ++layout_revision_;
         }
         layout_diagnostics_ = {};
-        auto &full = stats_.full_collect;
-        if (!input_base_)
-            ++full.no_base;
-        else if (viewport_changed)
-            ++full.viewport_changed;
-        else if (needed_layout)
-            ++full.layout_dirty;
-        else if (visual_full_dirty_)
-            ++full.visual_full_dirty;
-        else if (!recording)
-            ++full.input_request;
-        else
-            ++full.unrecorded_base;
-        if (!recording)
-            ++full.input_only;
+        full_reason = Some([&] {
+            if (!input_base_) return FullCollectReason::NoBase;
+            if (viewport_changed) return FullCollectReason::ViewportChanged;
+            if (needed_layout) return FullCollectReason::LayoutDirty;
+            if (visual_full_dirty_) return FullCollectReason::VisualFullDirty;
+            return recording ? FullCollectReason::UnrecordedBase : FullCollectReason::InputRequest;
+        }());
+        stats_.full_collect.record(*full_reason, recording);
         CpuTimer collect_time(active_timings_ ? &active_timings_->collect : nullptr);
         auto error = collect(*root_, nullptr, tree, inverse_changes, 0, recording);
         if (error.is_some())
@@ -321,7 +314,8 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
     active_timings_ = options.timings ? &sample : nullptr;
     CpuTimer timer(active_timings_ ? &sample.update : nullptr);
     Vec<UiId> inverse_changes;
-    auto result = update_impl(viewport, recording, inverse_changes);
+    Option<FullCollectReason> full_reason;
+    auto result = update_impl(viewport, recording, inverse_changes, full_reason);
     timer.pause();
     active_timings_ = nullptr;
     updating_ = false;
@@ -338,17 +332,11 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
     if (result.is_err())
         return Err(result.unwrap_err());
     auto output = result.unwrap();
-    if (collect_trace_ && stats_.full_collect.total()) {
-        auto &trace = **collect_trace_;
-        if (trace.samples_.len() < usize(128)) {
-            const auto *base = input_base_ ? &*input_base_->data_ : nullptr;
-            trace.samples_.push({output.revision, output.layout_revision, base ? base->revision : 0,
-                                 base ? base->layout_revision : 0, recording, base && base->recorded,
-                                 stats_.full_collect, stats_.collected_nodes, stats_.recordings, trace.pending_});
-        } else {
-            ++trace.dropped_;
-        }
-        trace.pending_ = {};
+    if (collect_trace_ && full_reason) {
+        const auto *base = input_base_ ? &*input_base_->data_ : nullptr;
+        (**collect_trace_).record({output.revision, output.layout_revision, base ? base->revision : 0,
+                                   base ? base->layout_revision : 0, recording, base && base->recorded,
+                                   *full_reason, stats_.collected_nodes, stats_.recordings, {}});
     }
     publish_input_transforms(inverse_changes);
     output.input_eligibility_revision = input_eligibility_revision_;

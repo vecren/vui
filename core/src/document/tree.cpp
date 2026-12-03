@@ -41,17 +41,8 @@ void UiDocument::invalidate_input(UiId id) {
 }
 
 void UiDocument::mark_layout_dirty(Option<UiId> target, const char *operation, const char *modifier) {
-    if (!layout_dirty_ && collect_trace_) {
-        auto &trace = **collect_trace_;
-        trace.pending_ = {target ? *target : UiId{}, operation, modifier, {}, {}};
-        if (target && usize(target->slot) < trace.sources_.len()) {
-            const auto &source = trace.sources_[usize(target->slot)];
-            if (source.id == *target) {
-                trace.pending_.element = source.element;
-                trace.pending_.component = source.component;
-            }
-        }
-    }
+    if (!layout_dirty_ && collect_trace_)
+        (**collect_trace_).mark_dirty(target, operation, modifier);
     layout_dirty_ = true;
 }
 
