@@ -99,6 +99,7 @@ struct BasicTextFieldOptions {
     TextInputAction input_action{};
     Option<TextFieldSubmitAction> submitted;
     bool secure{};
+    TextObfuscationMode obfuscation{TextObfuscationMode::Hidden};
 };
 auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options = {},
                       rstd::source_location source = rstd::source_location::current()) -> Element;

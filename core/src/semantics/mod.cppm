@@ -35,10 +35,11 @@ struct SemanticsProperties {
     bool indeterminate{};
     Option<bool> selected;
     Option<SemanticsPosition> collection_position;
+    bool password{};
 
     auto clone() const -> SemanticsProperties {
         return {role, label.clone(), value.clone(), actions, merge_descendants, checked, collection, exclude_subtree,
-                progress, indeterminate, selected, collection_position};
+                progress, indeterminate, selected, collection_position, password};
     }
 };
 

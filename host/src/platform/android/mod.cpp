@@ -275,7 +275,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     if (!type)
         return nullptr;
     auto constructor = env->GetMethodID(
-        type, "<init>", "(JIJJJIJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIZZZZZFFF)V");
+        type, "<init>", "(JIJJJIJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIZZZZZZFFF)V");
     if (!constructor || nodes.len() > usize(0x7fffffff))
         return nullptr;
     auto array = env->NewObjectArray(jsize(nodes.len().to_primitive()), type, nullptr);
@@ -325,6 +325,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
                                     jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused),
                                     jboolean(properties.role == SemanticsRole::Tab),
                                     jboolean(properties.selected && *properties.selected),
+                                    jboolean(properties.password),
                                     progress.minimum, progress.maximum, progress.value);
         auto written = result != nullptr;
         if (written)

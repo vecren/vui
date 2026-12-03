@@ -33,7 +33,8 @@ struct BasicTextFieldConfig {
                 .max_lines = options.max_lines,
                 .propagate_escape = options.propagate_escape,
                 .input_action = options.input_action,
-                .secure = options.secure};
+                .secure = options.secure,
+                .obfuscation = options.obfuscation};
     }
 };
 

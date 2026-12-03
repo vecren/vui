@@ -21,6 +21,8 @@ struct TextFieldStyle {
     TextEffects effects;
     auto valid() const -> bool;
 };
+enum class TextObfuscationMode { Hidden, Visible };
+
 struct TextFieldOptions {
     bool select_all_on_focus{}, restore_text_on_escape{}, blur_on_submit{}, blur_on_cancel{};
     bool read_only{};
@@ -29,8 +31,10 @@ struct TextFieldOptions {
     TextInputAction input_action{};
     // Secure input requires a single-line TextEdit.
     bool secure{};
+    TextObfuscationMode obfuscation{TextObfuscationMode::Hidden};
     auto valid() const -> bool {
-        return min_lines > 0 && (!max_lines || max_lines >= min_lines) && valid_text_input_action(input_action);
+        return min_lines > 0 && (!max_lines || max_lines >= min_lines) && valid_text_input_action(input_action) &&
+               (obfuscation == TextObfuscationMode::Hidden || obfuscation == TextObfuscationMode::Visible);
     }
     auto valid_for(const TextEditOptions &edit) const -> bool { return valid() && (!secure || edit.single_line); }
 };
@@ -93,6 +97,7 @@ class TextFieldState {
     auto configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options)
         -> Result<empty, TextFieldError>;
     auto caret_visible() const -> bool;
+    auto obscured() const -> bool { return options_.secure && options_.obfuscation == TextObfuscationMode::Hidden; }
     void reset_blink();
     void finish_focus(bool blur);
     auto sample_blink(UiId id, MotionContext &context) -> Result<MotionStatus, MotionError>;

@@ -75,7 +75,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         final String className, label, value;
         final Rect bounds;
         final int activate, forward, backward, focus, checked, scrollToPosition, rows, columns, itemRow, itemColumn;
-        final boolean collection, enabled, focused, tab, selected;
+        final boolean collection, enabled, focused, tab, selected, password;
         final float progressMinimum, progressMaximum, progressValue;
         final ArrayList<Integer> children = new ArrayList<>();
         int id, parentId;
@@ -85,7 +85,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
              String className, String label, String value, float left, float top, float right, float bottom,
              int activate, int forward, int backward, int focus, int checked, int scrollToPosition,
              int rows, int columns, int itemRow, int itemColumn,
-             boolean collection, boolean enabled, boolean focused, boolean tab, boolean selected,
+             boolean collection, boolean enabled, boolean focused, boolean tab, boolean selected, boolean password,
              float progressMinimum, float progressMaximum, float progressValue) {
             key = new Identity(session, slot, generation, mount);
             parent = parentSession == 0 ? null : new Identity(parentSession, parentSlot, parentGeneration, parentMount);
@@ -108,6 +108,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             this.focused = focused;
             this.tab = tab;
             this.selected = selected;
+            this.password = password;
             this.progressMinimum = progressMinimum;
             this.progressMaximum = progressMaximum;
             this.progressValue = progressValue;
@@ -121,6 +122,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
                 rows == other.rows && columns == other.columns && collection == other.collection &&
                 itemRow == other.itemRow && itemColumn == other.itemColumn &&
                 enabled == other.enabled && focused == other.focused && tab == other.tab && selected == other.selected &&
+                password == other.password &&
                 progressMinimum == other.progressMinimum && progressMaximum == other.progressMaximum &&
                 Float.compare(progressValue, other.progressValue) == 0;
         }
@@ -268,6 +270,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         for (int child : node.children) info.addChild(view, child);
         info.setPackageName(view.getContext().getPackageName());
         info.setClassName(node.className);
+        info.setPassword(node.password);
         info.setSelected(node.selected);
         if (node.tab) info.getExtras().putCharSequence(ROLE_DESCRIPTION, "Tab");
         boolean nativePartial = false;
@@ -448,6 +451,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         event.setPackageName(view.getContext().getPackageName());
         if (node != null) {
             event.setClassName(node.className);
+            event.setPassword(node.password);
             event.setEnabled(node.enabled);
             event.setChecked(node.checked == CHECKED);
             if (!node.label.isEmpty()) event.setContentDescription(node.label);

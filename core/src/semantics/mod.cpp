@@ -24,7 +24,7 @@ auto equal_properties(const SemanticsProperties &a, const SemanticsProperties &b
            a.actions == b.actions && a.merge_descendants == b.merge_descendants && a.checked == b.checked &&
            a.collection == b.collection && a.exclude_subtree == b.exclude_subtree && a.progress == b.progress &&
            a.indeterminate == b.indeterminate && a.selected == b.selected &&
-           a.collection_position == b.collection_position;
+           a.collection_position == b.collection_position && a.password == b.password;
 }
 
 auto valid_progress(const SemanticsProgress &progress) -> bool {
@@ -206,6 +206,9 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                         append_label(nodes[merge->owner].properties.label, value.label.as_str());
                 } else {
                     auto exported = value.clone();
+                    exported.password |= stored->defaults && stored->defaults->password;
+                    if (exported.password)
+                        exported.value = {};
                     if (!enabled)
                         exported.actions = 0;
                     else if (!input_.focus_eligible(*snapshot, id))

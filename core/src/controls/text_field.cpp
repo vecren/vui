@@ -74,7 +74,7 @@ void TextFieldState::reset_native(EventContext &context, bool composing) {
 }
 
 auto TextFieldState::layout_index(Index index, TextBoundaryBias bias) const -> Index {
-    if (!options_.secure)
+    if (!obscured())
         return index;
     const auto boundaries = displayed_.display.graphemes();
     usize low{}, high = boundaries.len();
@@ -91,7 +91,7 @@ auto TextFieldState::layout_index(Index index, TextBoundaryBias bias) const -> I
 }
 
 auto TextFieldState::committed_index(Index index) const -> Result<Index, TextError> {
-    if (options_.secure) {
+    if (obscured()) {
         const auto ordinal = usize(index / secure_mask_width);
         const auto boundaries = displayed_.display.graphemes();
         if (index % secure_mask_width || ordinal >= boundaries.len())
@@ -118,7 +118,7 @@ auto TextFieldState::range_boxes(TextRange range) const -> Vec<TextRangeBox> {
     const auto &layout = placement_->layout;
     auto start = layout_index(range.start, TextBoundaryBias::Before);
     auto end = layout_index(range.end, TextBoundaryBias::After);
-    if (!options_.secure) {
+    if (!obscured()) {
         start = layout.boundaries().snap(start, TextBoundaryBias::Before).unwrap();
         end = layout.boundaries().snap(end, TextBoundaryBias::After).unwrap();
     }
@@ -175,13 +175,14 @@ auto TextFieldState::describe() -> Result<empty, UiError> {
               .label = semantic_label_.clone(),
               .value = options_.secure ? String{} : String::make(displayed_.text.text()),
               .actions = semantics_action_mask(SemanticsAction::Focus),
-              .merge_descendants = true});
+              .merge_descendants = true,
+              .password = options_.secure});
 }
 
 auto TextFieldState::show_text() -> Result<empty, UiError> {
     auto &ui = session_->document();
     const auto write = [&]() -> Result<empty, UiError> {
-        if (!options_.secure)
+        if (!obscured())
             return ui.set_text(label_, displayed_.display);
         const auto count = displayed_.display.graphemes().len() - usize(1);
         auto masked = String::with_capacity(count * usize(secure_mask_width));
@@ -363,6 +364,8 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
         (edit_options.single_line && appearance.format.wrap != TextWrap::None))
         return Err(TextFieldError{.ui = Some(UiError::InvalidValue)});
     const bool secure_changed = options_.secure != options.secure;
+    const bool obfuscation_changed =
+        obscured() != (options.secure && options.obfuscation == TextObfuscationMode::Hidden);
     const bool label_changed = semantic_label_ != semantic_label;
     auto configured = configure_style(appearance, placeholder, options);
     if (configured.is_err())
@@ -375,15 +378,19 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
             if (described.is_err())
                 return Err(TextFieldError{.ui = Some(described.unwrap_err())});
         }
-        if (secure_changed) {
+        if (obfuscation_changed) {
+            placement_ = None();
+            caret_affinity_ = TextAffinity::Downstream;
+            vertical_cursor_x_ = None();
             auto shown = show_text();
             if (shown.is_err())
                 return Err(TextFieldError{.ui = Some(shown.unwrap_err())});
             auto invalidated = session_->document().invalidate_layout(id_);
             if (invalidated.is_err())
                 return Err(TextFieldError{.ui = Some(invalidated.unwrap_err())});
-            update_surrounding(displayed_);
         }
+        if (secure_changed)
+            update_surrounding(displayed_);
         return Ok(empty{});
     }
     auto cancelled = edit_.cancel_composition();
