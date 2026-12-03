@@ -69,10 +69,10 @@ auto Counter(int id, cx::NodeRef target) -> cx::Element {
     auto plus = cx::button(theme::button_label("+"_str, theme::surface, 20), MakeIncrement(count),
                            ButtonStyleBuilder{theme::button_style(true)}.normal(accent.value()).build())
                     .style(NodeStyleBuilder{}.width(80).height(34).build());
-    return cx::column({
+    return cx::Column{
         label(title.as_str(), 12, theme::muted),
         theme::label(number.as_str(), 32, theme::ink, true),
-        cx::row({rstd::move(minus), rstd::move(plus)}).gap(12),
-    });
+        cx::Row{rstd::move(minus), rstd::move(plus)}.gap(12),
+    };
 }
 } // namespace composition_example

@@ -345,7 +345,7 @@ class View {
         auto observed = cx::read(source);
         const auto &model = *observed.value();
         if (!model.result_visible)
-            return cx::stack({}).style(NodeStyleBuilder{}.hit_self(false).build());
+            return cx::Stack{}.style(NodeStyleBuilder{}.hit_self(false).build());
         auto area = cx::read(insets);
         auto saved_focus = cx::node();
         auto result_focus = saved_focus;

@@ -227,6 +227,24 @@ inline auto stack(initializer_list<Element> children, rstd::source_location sour
     -> Element {
     return stack(elements(children), source);
 }
+struct Row final : Element {
+    explicit Row(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
+        : Element(row(children, source)) {}
+    explicit Row(Vec<Element> children, rstd::source_location source = rstd::source_location::current())
+        : Element(row(rstd::move(children), source)) {}
+};
+struct Column final : Element {
+    explicit Column(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
+        : Element(column(children, source)) {}
+    explicit Column(Vec<Element> children, rstd::source_location source = rstd::source_location::current())
+        : Element(column(rstd::move(children), source)) {}
+};
+struct Stack final : Element {
+    explicit Stack(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
+        : Element(stack(children, source)) {}
+    explicit Stack(Vec<Element> children, rstd::source_location source = rstd::source_location::current())
+        : Element(stack(rstd::move(children), source)) {}
+};
 inline auto fragment(Vec<Element> children = {}, rstd::source_location source = rstd::source_location::current())
     -> Element {
     auto data = rstd::rc::make_rc<ElementData>();
