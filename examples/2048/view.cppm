@@ -245,10 +245,16 @@ class View {
         auto number = rstd::format("{}", value.value);
         Scalar size = value.value < 128 ? 40 : value.value < 1024 ? 34 : value.value < 16384 ? 28 : 19;
         auto tint = value.value == 32 || value.value == 64 || value.value > 2048 ? Color{1, 1, 1, 1} : ink;
-        return cx::stack({label(number.as_str(), size, {}, true, tint)
-            .style(NodeStyleBuilder{}.horizontal(Alignment::Center).vertical(Alignment::Center).hit_test_visible(false).build())})
+        return cx::Stack{label(number.as_str(), size, {}, true, tint)
+                             .style(NodeStyleBuilder{}
+                                        .horizontal(Alignment::Center)
+                                        .vertical(Alignment::Center)
+                                        .hit_test_visible(false)
+                                        .build())}
             .style(NodeStyleBuilder{examples::block(cell, cell, color(value.value), 10)}
-                .transform(position(value.cell)).hit_test_visible(false).build())
+                       .transform(position(value.cell))
+                       .hit_test_visible(false)
+                       .build())
             .reference(value.node);
     }
     [[vui::compose]]
@@ -306,32 +312,31 @@ class View {
         constexpr Scalar panel_x = 506;
         const Point board = wide ? Point{24, 24} : Point{0, 86};
         const auto action_height = wide ? 68 : 48;
-        return cx::stack({
-                             label("2048"_str, 54, wide ? Point{panel_x, 24} : Point{}, true),
-                             label("得分"_str, 14, wide ? Point{panel_x, 121} : Point{330, 8}),
-                             label(score.as_str(), 28, wide ? Point{panel_x, 143} : Point{330, 28}, true),
-                             cx::stack(rstd::move(cells))
-                                 .style(NodeStyleBuilder{examples::block(board_size, board_size, {0, 0, 0, 0})}
-                                            .transform({1, 0, 0, 1, board.x, board.y})
-                                            .build())
-                                 .behavior(cx::Key{1}, BoardDecorationDescriptor{})
-                                 .behavior(cx::Key{2}, BoardSwipeDescriptor{move}),
-                             label(message, 16, wide ? Point{panel_x, 238} : Point{0, 538}),
-                             button(
-                                 "重新开始"_str, wide ? Point{panel_x, 275} : Point{0, 562},
-                                 [owner] { owner->restart(); }, true, action_height),
-                             button(
-                                 "继续挑战"_str, wide ? Point{panel_x, 359} : Point{234, 562},
-                                 [owner] {
-                                     owner->continue_game();
-                                     owner->session_.input()
-                                         .focus_when_ready(owner->input_.id().unwrap(), None<ScopeId>(),
-                                                           owner->lifetime_.guard())
-                                         .unwrap();
-                                 },
-                                 model.won, action_height),
-                             label(hint, 14, wide ? Point{panel_x, 449} : Point{0, 628}),
-                         })
+        return cx::Stack{
+            label("2048"_str, 54, wide ? Point{panel_x, 24} : Point{}, true),
+            label("得分"_str, 14, wide ? Point{panel_x, 121} : Point{330, 8}),
+            label(score.as_str(), 28, wide ? Point{panel_x, 143} : Point{330, 28}, true),
+            cx::Stack{rstd::move(cells)}
+                .style(NodeStyleBuilder{examples::block(board_size, board_size, {0, 0, 0, 0})}
+                           .transform({1, 0, 0, 1, board.x, board.y})
+                           .build())
+                .behavior(cx::Key{1}, BoardDecorationDescriptor{})
+                .behavior(cx::Key{2}, BoardSwipeDescriptor{move}),
+            label(message, 16, wide ? Point{panel_x, 238} : Point{0, 538}),
+            button(
+                "重新开始"_str, wide ? Point{panel_x, 275} : Point{0, 562}, [owner] { owner->restart(); }, true,
+                action_height),
+            button(
+                "继续挑战"_str, wide ? Point{panel_x, 359} : Point{234, 562},
+                [owner] {
+                    owner->continue_game();
+                    owner->session_.input()
+                        .focus_when_ready(owner->input_.id().unwrap(), None<ScopeId>(), owner->lifetime_.guard())
+                        .unwrap();
+                },
+                model.won, action_height),
+            label(hint, 14, wide ? Point{panel_x, 449} : Point{0, 628}),
+        }
             .style(NodeStyleBuilder{examples::block(wide ? BoardLayout::landscape.width : board_size,
                                                     wide ? BoardLayout::landscape.height : 650, {0, 0, 0, 0})}
                        .focusable(true)
@@ -360,9 +365,11 @@ class View {
         auto message = model.over ? "没有可移动的方块了，再来一局吧。"_str
             : "合成了 2048！还想挑战更大的数字吗？"_str;
         constexpr Size panel_size{420, 224};
-        auto prompt = cx::column({label(model.won ? "合成了 2048！"_str : "游戏结束"_str, 28, {}, true),
-            label(message, 16), cx::row(rstd::move(actions)).gap(12)})
-            .style(examples::block(panel_size.width, panel_size.height, background, 16)).padding(24).gap(14);
+        auto prompt = cx::Column{label(model.won ? "合成了 2048！"_str : "游戏结束"_str, 28, {}, true),
+                                 label(message, 16), cx::Row{rstd::move(actions)}.gap(12)}
+                          .style(examples::block(panel_size.width, panel_size.height, background, 16))
+                          .padding(24)
+                          .gap(14);
         auto panel = cx::element(Canvas{ReferenceCanvas{panel_size, CanvasFit::Contain, {.5, .5}, true, Some(Scalar(1))}},
             cx::elements({rstd::move(prompt)}))
             .style(NodeStyleBuilder{}.width(panel_size.width).height(panel_size.height).hit_self(false).build());

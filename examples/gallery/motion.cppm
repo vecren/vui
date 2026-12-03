@@ -223,20 +223,34 @@ auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) ->
         .style(NodeStyleBuilder{}.width(rstd::min(Scalar(136), canvas_width * .38)).height(96)
             .horizontal(Alignment::End).vertical(Alignment::Center).radius(panel_radius)
             .hit_test_visible(false).build());
-    auto lens_area = cx::stack({rstd::move(lens)}).style(fill().padding(12).hit_test_visible(false).build());
-    auto drag_card = glass(LayoutKind::Column, cx::elements({
-        cx::row({label("Drag"_str, 16, foreground, true), rstd::move(reset)}).gap(12),
-        cx::element(Arena{}, cx::elements({rstd::move(drag), rstd::move(lens_area)}))
-            .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(canvas_height)
-                .background({0, 0, 0, .52f}).radius(9).clip({true, {0, 0, canvas_width, canvas_height}, 9}).build())
-            .reference(canvas),
-    })).style(panel().build()).gap(12);
-    auto image_card = glass(LayoutKind::Column, cx::elements({
-        cx::row({label("Image"_str, 16, foreground, true), rstd::move(fade)}).gap(12),
-        cx::image(demo->picture).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(120)
-            .hit_test_visible(false).build()).reference(image),
-    })).style(panel().build()).gap(12);
-    return cx::scroll_view(cx::column({rstd::move(drag_card), rstd::move(image_card)})
+    auto lens_area = cx::Stack{rstd::move(lens)}.style(fill().padding(12).hit_test_visible(false).build());
+    auto drag_card =
+        glass(LayoutKind::Column, cx::elements({
+                                      cx::Row{label("Drag"_str, 16, foreground, true), rstd::move(reset)}.gap(12),
+                                      cx::element(Arena{}, cx::elements({rstd::move(drag), rstd::move(lens_area)}))
+                                          .style(NodeStyleBuilder{}
+                                                     .horizontal(Alignment::Stretch)
+                                                     .height(canvas_height)
+                                                     .background({0, 0, 0, .52f})
+                                                     .radius(9)
+                                                     .clip({true, {0, 0, canvas_width, canvas_height}, 9})
+                                                     .build())
+                                          .reference(canvas),
+                                  }))
+            .style(panel().build())
+            .gap(12);
+    auto image_card =
+        glass(LayoutKind::Column,
+              cx::elements({
+                  cx::Row{label("Image"_str, 16, foreground, true), rstd::move(fade)}.gap(12),
+                  cx::image(demo->picture)
+                      .style(
+                          NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(120).hit_test_visible(false).build())
+                      .reference(image),
+              }))
+            .style(panel().build())
+            .gap(12);
+    return cx::scroll_view(cx::Column{rstd::move(drag_card), rstd::move(image_card)}
                                .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build())
                                .gap(12),
                            touch_scroll())

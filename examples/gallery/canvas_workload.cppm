@@ -223,12 +223,12 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
     auto painting = select("Painting"_str, CanvasScene::Painting);
     auto svg = select("SVG"_str, CanvasScene::Svg);
     auto selector = compact
-        ? cx::column({
-            cx::row({rstd::move(particles), rstd::move(fourier), rstd::move(cube)}).gap(gap),
-            cx::row({rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg)}).gap(gap),
-          }).gap(gap)
-        : cx::row({rstd::move(particles), rstd::move(fourier), rstd::move(cube),
-                   rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg)}).gap(gap);
+        ? cx::Column{
+            cx::Row{rstd::move(particles), rstd::move(fourier), rstd::move(cube)}.gap(gap),
+            cx::Row{rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg)}.gap(gap),
+          }.gap(gap)
+        : cx::Row{rstd::move(particles), rstd::move(fourier), rstd::move(cube),
+                   rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg)}.gap(gap);
     auto playback = [&](bool playing, Scalar width, auto toggle) {
         return change(playing ? "Pause"_str : "Run"_str, width, false, toggle);
     };
@@ -240,9 +240,11 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         auto load = [&](ref<str> title, Index count) {
             return change(title, width, options.particles == count, [count](auto &value) { value.particles = count; });
         };
-        controls = cx::row({load("256"_str, canvas_loads[0]), load("1024"_str, canvas_loads[1]),
-            load("4096"_str, canvas_loads[2]), playback(options.particles_playing, width,
-                [](auto &value) { value.particles_playing = !value.particles_playing; })}).gap(gap);
+        controls = cx::Row{
+            load("256"_str, canvas_loads[0]), load("1024"_str, canvas_loads[1]), load("4096"_str, canvas_loads[2]),
+            playback(options.particles_playing, width, [](auto &value) {
+                value.particles_playing = !value.particles_playing;
+            })}.gap(gap);
         scene = cx::native(LayoutKind::Leaf).style(fill().hit_test_visible(false).build())
             .behavior(cx::Key{"canvas-particles"_str}, CanvasPainter{options.particles, options.particles_playing, recording});
         break;
@@ -254,20 +256,34 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
                 value.epicycles.circles = count;
             });
         };
-        controls = cx::row({harmonics("16"_str, fourier_counts[0]), harmonics("48"_str, fourier_counts[1]),
-            harmonics("96"_str, fourier_counts[2]), playback(options.epicycles.playing, width,
-                [](auto &value) { value.epicycles.playing = !value.epicycles.playing; }),
-            change("Reset"_str, width, false, [](auto &value) { ++value.epicycles.preset_revision; })}).gap(gap);
+        controls = cx::Row{
+            harmonics("16"_str, fourier_counts[0]), harmonics("48"_str, fourier_counts[1]),
+            harmonics("96"_str, fourier_counts[2]),
+            playback(options.epicycles.playing, width,
+                     [](auto &value) { value.epicycles.playing = !value.epicycles.playing; }),
+            change("Reset"_str, width, false, [](auto &value) {
+                ++value.epicycles.preset_revision;
+            })}.gap(gap);
         scene = fourier_canvas(options.epicycles, recording);
         break;
     }
     case CanvasScene::Cube: {
         const auto width = button_width(3);
-        controls = cx::row({
-            playback(options.cube.playing, width, [](auto &value) { value.cube.playing = !value.cube.playing; }),
-            change("Scramble"_str, width, false, [](auto &value) { ++value.cube.scramble; value.cube.playing = true; }),
-            change("Reset"_str, width, false, [](auto &value) { ++value.cube.reset; value.cube.playing = false; }),
-        }).gap(gap);
+        controls =
+            cx::Row{
+                playback(options.cube.playing, width, [](auto &value) { value.cube.playing = !value.cube.playing; }),
+                change("Scramble"_str, width, false,
+                       [](auto &value) {
+                           ++value.cube.scramble;
+                           value.cube.playing = true;
+                       }),
+                change("Reset"_str, width, false,
+                       [](auto &value) {
+                           ++value.cube.reset;
+                           value.cube.playing = false;
+                       }),
+            }
+                .gap(gap);
         scene = cube_canvas(options.cube, recording);
         break;
     }
@@ -276,24 +292,34 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         const auto damping = rstd::format("Damping {:.0f}", options.animation.damping);
         constexpr Scalar label_width = 82;
         const auto track = rstd::min(Scalar(156), rstd::cmp::max(Scalar(0), width - 2 * button - label_width - 3 * gap));
-        controls = cx::row({
-            change("Move"_str, button, false, [](auto &value) { value.animation.target = (value.animation.target + 1) % 3; }),
-            playback(options.animation.playing, button, [](auto &value) { value.animation.playing = !value.animation.playing; }),
-            label(damping, 13, muted).style(label_style().width(label_width).build()),
-            damping_slider(options.animation.damping, [apply](Scalar damping) {
-                apply([damping](auto &value) { value.animation.damping = damping; });
-            }).style(NodeStyleBuilder{}.width(track).height(CanvasLayout::button_height).build()),
-        }).gap(gap);
+        controls =
+            cx::Row{
+                change("Move"_str, button, false,
+                       [](auto &value) { value.animation.target = (value.animation.target + 1) % 3; }),
+                playback(options.animation.playing, button,
+                         [](auto &value) { value.animation.playing = !value.animation.playing; }),
+                label(damping, 13, muted).style(label_style().width(label_width).build()),
+                damping_slider(
+                    options.animation.damping,
+                    [apply](Scalar damping) { apply([damping](auto &value) { value.animation.damping = damping; }); })
+                    .style(NodeStyleBuilder{}.width(track).height(CanvasLayout::button_height).build()),
+            }
+                .gap(gap);
         scene = animation_canvas(options.animation);
         break;
     }
     case CanvasScene::Gradient: {
         const auto button = button_width(3);
-        controls = cx::row({
-            change("sRGB"_str, button, !options.gradient.perceptual, [](auto &value) { value.gradient.perceptual = false; }),
-            change("Oklab"_str, button, options.gradient.perceptual, [](auto &value) { value.gradient.perceptual = true; }),
-            change("Rotate 45°"_str, button, false, [](auto &value) { value.gradient.turns = (value.gradient.turns + 1) % 8; }),
-        }).gap(gap);
+        controls =
+            cx::Row{
+                change("sRGB"_str, button, !options.gradient.perceptual,
+                       [](auto &value) { value.gradient.perceptual = false; }),
+                change("Oklab"_str, button, options.gradient.perceptual,
+                       [](auto &value) { value.gradient.perceptual = true; }),
+                change("Rotate 45°"_str, button, false,
+                       [](auto &value) { value.gradient.turns = (value.gradient.turns + 1) % 8; }),
+            }
+                .gap(gap);
         scene = gradient_canvas(options.gradient);
         break;
     }
@@ -310,7 +336,7 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
             change("Clear"_str, button, false, [](auto &value) { ++value.painting.clear; }),
         });
         if (width >= 560) actions.push(label("Shift locks axis"_str, 13, muted));
-        controls = cx::row(rstd::move(actions)).gap(gap);
+        controls = cx::Row{rstd::move(actions)}.gap(gap);
         scene = painting_canvas(options.painting);
         break;
     }
@@ -334,20 +360,20 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
             auto cells = cx::elements({});
             for (Index column{}; column < columns && index < actions.len(); ++column, ++index)
                 cells.push(rstd::move(actions[index]));
-            rows.push(cx::row(rstd::move(cells)).gap(gap));
+            rows.push(cx::Row{rstd::move(cells)}.gap(gap));
         }
-        auto row = cx::column(rstd::move(rows)).gap(gap);
+        auto row = cx::Column{rstd::move(rows)}.gap(gap);
         if (options.svg.sample == SvgSample::Caps)
-            controls = cx::column({rstd::move(row), label("Butt   ·   Round   ·   Square"_str, 13, muted)}).gap(gap);
+            controls = cx::Column{rstd::move(row), label("Butt   ·   Round   ·   Square"_str, 13, muted)}.gap(gap);
         else if (options.svg.sample == SvgSample::Joins)
-            controls = cx::column({rstd::move(row), label("Miter   ·   Round   ·   Bevel"_str, 13, muted)}).gap(gap);
+            controls = cx::Column{rstd::move(row), label("Miter   ·   Round   ·   Bevel"_str, 13, muted)}.gap(gap);
         else
             controls = rstd::move(row);
         scene = svg_canvas(options.svg);
         break;
     }
     }
-    auto toolbar = cx::column({rstd::move(selector), rstd::move(controls)}).gap(gap);
+    auto toolbar = cx::Column{rstd::move(selector), rstd::move(controls)}.gap(gap);
     return layout_part(CanvasLayout{}, cx::elements({rstd::move(toolbar), rstd::move(scene)}))
         .style(fill().hit_self(false).build());
 }

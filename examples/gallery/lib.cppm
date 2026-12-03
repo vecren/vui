@@ -130,7 +130,7 @@ auto tab(cx::Borrowed<Tabs> tabs, const TabButtons &buttons, Page page, bool sel
     auto title = label(page_title(page), 14, selected ? foreground : muted, true)
         .style(label_style().horizontal(desktop ? Alignment::Start : Alignment::Center).build());
     if (desktop)
-        title = cx::stack({rstd::move(title)}).style(fill().padding(12).hit_test_visible(false).build());
+        title = cx::Stack{rstd::move(title)}.style(fill().padding(12).hit_test_visible(false).build());
     auto appearance = ButtonStyleBuilder{}.normal(normal).pressed(pressed_surface).focused(normal).radius(22).build();
     return control_finish(cx::button(rstd::move(title), [tabs, page] { tabs->selected.set(page).unwrap(); }, appearance)
         .style(style.build()).reference(buttons.nodes[unsigned(page)])
@@ -154,22 +154,22 @@ auto tab_list(cx::Borrowed<Tabs> tabs, Page current, Scalar width, bool desktop)
         tab(tabs, **buttons, Page::Motion, current == Page::Motion, desktop, tab_width),
         tab(tabs, **buttons, Page::Canvas, current == Page::Canvas, desktop, tab_width),
     });
-    auto group = desktop ? cx::column(rstd::move(items)) : cx::row(rstd::move(items));
-    return cx::column({rstd::move(wordmark),
-                       rstd::move(group).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()).gap(spacing)})
+    auto group = desktop ? cx::Element{cx::Column{rstd::move(items)}} : cx::Element{cx::Row{rstd::move(items)}};
+    return cx::Column{rstd::move(wordmark),
+                      rstd::move(group).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()).gap(spacing)}
         .style(fill().padding(padding).background(navigation_surface).build())
         .gap(desktop ? 26 : 10);
 }
 
 auto tab_panel(Page page, Page current, cx::Element content) -> cx::Element {
-    return cx::stack({rstd::move(content)}).style(fill().hit_self(false).visible(page == current).build());
+    return cx::Stack{rstd::move(content)}.style(fill().hit_self(false).visible(page == current).build());
 }
 
 [[vui::compose]]
 auto dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets> insets) -> cx::Element {
     auto open = cx::read(shown->value());
     if (!open.value())
-        return cx::stack({}).style(NodeStyleBuilder{}.hit_self(false).build());
+        return cx::Stack{}.style(NodeStyleBuilder{}.hit_self(false).build());
     auto area = cx::read(insets);
     auto close = cx::node();
     auto button = control_finish(cx::button(
@@ -200,18 +200,19 @@ auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::
     auto controls_page = controls(dialog_open, content_width);
     auto lists_page = lists(rows);
     auto motion_page = motion(cx::borrow(tabs->session), picture, content_width);
-    auto canvas_page = cx::stack({});
+    cx::Element canvas_page = cx::Stack{};
     if (current == Page::Canvas) {
         auto workload = canvas_workload(canvas_options, canvas_recording, content_width);
         canvas_page = workload;
     }
-    auto panels = cx::stack({
-                                tab_panel(Page::Controls, current, controls_page),
-                                tab_panel(Page::Lists, current, lists_page),
-                                tab_panel(Page::Motion, current, motion_page),
-                                tab_panel(Page::Canvas, current, rstd::move(canvas_page)),
-                            })
-                      .style(fill().hit_self(false).build());
+    auto panels =
+        cx::Stack{
+            tab_panel(Page::Controls, current, controls_page),
+            tab_panel(Page::Lists, current, lists_page),
+            tab_panel(Page::Motion, current, motion_page),
+            tab_panel(Page::Canvas, current, rstd::move(canvas_page)),
+        }
+            .style(fill().hit_self(false).build());
     auto navigation = GalleryLayout::wide(available.value()) ? tab_list(tabs, current, available.value(), true)
                                                              : tab_list(tabs, current, available.value(), false);
     auto body = layout_part(GalleryLayout{}, cx::elements({

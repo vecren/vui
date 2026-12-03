@@ -343,8 +343,8 @@ struct CubePainter {
 auto cube_canvas(CubeOptions options, cx::Borrowed<CanvasRecording> recording) -> cx::Element {
     auto drawing = cx::native(LayoutKind::Leaf).style(fill().build())
         .behavior(cx::Key{"canvas-cube"_str}, CubePainter{options, recording});
-    auto tip = cx::column({label("Drag to orbit"_str, 12, Color::from_srgba8(183, 193, 218).unwrap())})
-        .style(fill().padding(14).hit_test_visible(false).build());
-    return cx::stack({rstd::move(drawing), rstd::move(tip)}).style(fill().hit_self(false).build());
+    auto tip = cx::Column{label("Drag to orbit"_str, 12, Color::from_srgba8(183, 193, 218).unwrap())}.style(
+        fill().padding(14).hit_test_visible(false).build());
+    return cx::Stack{rstd::move(drawing), rstd::move(tip)}.style(fill().hit_self(false).build());
 }
 } // namespace examples::gallery::detail

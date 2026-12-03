@@ -92,9 +92,14 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level) -> cx::Element {
         auto name = rstd::format("Level {:04}", level.id);
         auto title = label(name.as_str(), 15, foreground, true);
         if (details->value()) {
-            title = cx::column({rstd::move(title), label(level.bonus ? "Bonus stage"_str : "Standard stage"_str, 12, muted)})
-                .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).vertical(Alignment::Center)
-                    .hit_test_visible(false).build()).gap(3);
+            title =
+                cx::Column{rstd::move(title), label(level.bonus ? "Bonus stage"_str : "Standard stage"_str, 12, muted)}
+                    .style(NodeStyleBuilder{}
+                               .horizontal(Alignment::Stretch)
+                               .vertical(Alignment::Center)
+                               .hit_test_visible(false)
+                               .build())
+                    .gap(3);
         }
         auto appearance = ButtonStyleBuilder{}.normal(active ? selected_surface : white(.014f))
             .pressed(pressed_surface).focused(active ? pressed_surface : control_surface).radius(8).build();
@@ -119,10 +124,16 @@ auto level_content(cx::Borrowed<LevelRows> rows, state::ValueSnapshot<Vec<Level>
             (section + count).to_primitive());
         auto key = cx::Key{title.as_str()};
         auto added = content.sticky_header(cx::Content{[title = rstd::move(title)] {
-            return cx::stack({label(title.as_str(), 13, foreground, true)})
-                .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).min_height(34)
-                    .padding(8).background(field_surface).radius(6).build());
-        }}, Some(rstd::move(key)));
+                                               return cx::Stack{label(title.as_str(), 13, foreground, true)}.style(
+                                                   NodeStyleBuilder{}
+                                                       .horizontal(Alignment::Stretch)
+                                                       .min_height(34)
+                                                       .padding(8)
+                                                       .background(field_surface)
+                                                       .radius(6)
+                                                       .build());
+                                           }},
+                                           Some(rstd::move(key)));
         if (added.is_err()) return Err(added.unwrap_err());
         added = content.items(Index(count.to_primitive()),
             [rows, levels, section](Index index) { return level_item(rows, levels.value()[section + usize(index)]); },
@@ -201,8 +212,9 @@ auto lists(cx::Borrowed<LevelRows> rows) -> cx::Element {
             break;
         }
     });
-    auto toolbar = cx::row({mode_button(rows, mode, LevelMode::List, "List"_str),
-        mode_button(rows, mode, LevelMode::Grid, "Grid"_str), rstd::move(jump), rstd::move(move)}).gap(6);
+    auto toolbar = cx::Row{mode_button(rows, mode, LevelMode::List, "List"_str),
+                           mode_button(rows, mode, LevelMode::Grid, "Grid"_str), rstd::move(jump), rstd::move(move)}
+                       .gap(6);
     auto content = items.unwrap();
     const cx::LazyOptions options{.spacing = 4, .cross_spacing = 6, .estimated_extent = 48};
     auto viewport = mode == LevelMode::Grid

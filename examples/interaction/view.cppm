@@ -383,12 +383,15 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
     Vec<cx::Element> rows;
     for (unsigned i{}; i < 8; ++i) {
         auto title = rstd::format("Item {:02}", i + 1);
-        rows.push(cx::stack({label(title.as_str(), {16, 14}, 14)})
-            .style(examples::block(rstd::cmp::max(Scalar(0), size.width - 60), 48, theme::canvas, 8)));
+        rows.push(cx::Stack{label(title.as_str(), {16, 14}, 14)}.style(
+            examples::block(rstd::cmp::max(Scalar(0), size.width - 60), 48, theme::canvas, 8)));
     }
-    auto viewport = cx::native(LayoutKind::Viewport, cx::elements({cx::column(rstd::move(rows)).gap(10)}))
-        .style(NodeStyleBuilder{examples::block(rstd::cmp::max(Scalar(0), size.width - 60), height - 120, {0, 0, 0, 0})}
-            .transform({1, 0, 0, 1, 30, 76}).build()).reference(panel->content_ref_);
+    auto viewport = cx::native(LayoutKind::Viewport, cx::elements({cx::Column{rstd::move(rows)}.gap(10)}))
+                        .style(NodeStyleBuilder{
+                            examples::block(rstd::cmp::max(Scalar(0), size.width - 60), height - 120, {0, 0, 0, 0})}
+                                   .transform({1, 0, 0, 1, 30, 76})
+                                   .build())
+                        .reference(panel->content_ref_);
     auto handle = cx::native(LayoutKind::Leaf).style(NodeStyleBuilder{examples::block(64, 5, theme::accent)}
         .transform({1, 0, 0, 1, (size.width - 64) / 2, height - 22}).radius(2.5).build()).reference(panel->handle_ref_);
     auto close = cx::button(theme::button_label("Close"_str), [weak] {
@@ -396,11 +399,13 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
         if (panel.is_some()) panel->get()->settle(0, panel->get()->state_.velocity);
     }, theme::button_style()).style(NodeStyleBuilder{examples::block(80, 32, {0, 0, 0, 0})}
         .transform({1, 0, 0, 1, size.width - 110, 20}).build());
-    auto shade = cx::stack({label("Panel"_str, {30, 22}, 22, theme::ink, true),
-        rstd::move(close), viewport, handle})
-        .style(NodeStyleBuilder{examples::block(size.width, height, theme::surface)}
-            .transform({1, 0, 0, 1, 0, 40 - height}).radius(16).build())
-        .key(cx::Key{"panel"_str}).reference(panel->shade_ref_);
+    auto shade = cx::Stack{label("Panel"_str, {30, 22}, 22, theme::ink, true), rstd::move(close), viewport, handle}
+                     .style(NodeStyleBuilder{examples::block(size.width, height, theme::surface)}
+                                .transform({1, 0, 0, 1, 0, 40 - height})
+                                .radius(16)
+                                .build())
+                     .key(cx::Key{"panel"_str})
+                     .reference(panel->shade_ref_);
     Vec<cx::Element> page;
     auto inset = size.width < 400 ? Scalar(24) : Scalar(32);
     page.push(label("vui interaction"_str, {inset, 88}, size.width < 400 ? 24 : 28, theme::ink, true));

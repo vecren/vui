@@ -181,19 +181,25 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, Scalar width) -> cx::
     auto difficulty_value = cx::read(difficulty.value());
 
     const auto action_width = rstd::cmp::max(Scalar(0), (interior - 8) / 2);
-    auto actions = cx::row({
-        control_finish(cx::button(button_label("Open dialog"_str),
-            [dialog_open] { dialog_open->set(true).unwrap(); }, button_style(true))
-            .style(NodeStyleBuilder{}.width(rstd::min(Scalar(156), action_width)).height(44).build())),
-        cx::button(button_label("Disabled"_str, muted), [] {},
-            ButtonStyleBuilder{button_style()}.normal(field_surface).build())
-            .style(NodeStyleBuilder{}.width(rstd::min(Scalar(126), action_width)).height(44).enabled(false).build()),
-    }).gap(8);
+    auto actions =
+        cx::Row{
+            control_finish(
+                cx::button(
+                    button_label("Open dialog"_str), [dialog_open] { dialog_open->set(true).unwrap(); },
+                    button_style(true))
+                    .style(NodeStyleBuilder{}.width(rstd::min(Scalar(156), action_width)).height(44).build())),
+            cx::button(
+                button_label("Disabled"_str, muted), [] {},
+                ButtonStyleBuilder{button_style()}.normal(field_surface).build())
+                .style(
+                    NodeStyleBuilder{}.width(rstd::min(Scalar(126), action_width)).height(44).enabled(false).build()),
+        }
+            .gap(8);
 
     auto toggle = effects_switch(effects_value.value(), [effects](bool next) { return effects.set(next); });
     auto effects_label = cx::text("Effects"_str).format(text_format(16, true)).color(foreground).style(label_style().build());
-    auto switch_row = cx::stack({rstd::move(effects_label), rstd::move(toggle)})
-        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).build());
+    auto switch_row = cx::Stack{rstd::move(effects_label), rstd::move(toggle)}.style(
+        NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).build());
 
     const ref<str> choices[]{"Easy"_str, "Normal"_str, "Hard"_str};
     const auto segment = rstd::min(Scalar(84), rstd::cmp::max(Scalar(0), interior - 8) / 3);
@@ -204,13 +210,13 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, Scalar width) -> cx::
             [difficulty, i] { return difficulty.set(i); }, button_style(active))
             .style(NodeStyleBuilder{}.height(44).width(segment).build())).key(cx::Key{i + 1}));
     }
-    auto selector = cx::row(rstd::move(modes))
-        .style(NodeStyleBuilder{}.horizontal(compact ? Alignment::Start : Alignment::End).build()).gap(4);
+    auto selector = cx::Row{rstd::move(modes)}
+                        .style(NodeStyleBuilder{}.horizontal(compact ? Alignment::Start : Alignment::End).build())
+                        .gap(4);
     auto difficulty_label = label("Difficulty"_str, 16, foreground, true);
-    auto options = compact
-        ? cx::column({rstd::move(difficulty_label), rstd::move(selector)}).gap(8)
-        : cx::stack({rstd::move(difficulty_label), rstd::move(selector)})
-            .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).build());
+    auto options = compact ? cx::Column{rstd::move(difficulty_label), rstd::move(selector)}.gap(8)
+                           : cx::Stack{rstd::move(difficulty_label), rstd::move(selector)}.style(
+                                 NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).build());
     auto count = counter();
     auto outline = native_part(mount_text_field).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch)
         .radius(8).padding(1).build());
@@ -218,9 +224,12 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, Scalar width) -> cx::
                      .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build());
     auto settings = glass(LayoutKind::Column, cx::elements({rstd::move(input), divider(), rstd::move(actions), divider(),
         rstd::move(switch_row), divider(), rstd::move(options)})).style(panel().build()).gap(12);
-    auto content = cx::column({native_part(mount_power).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch)
-        .hit_self(false).build()), rstd::move(settings)})
-        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build()).gap(12);
+    auto content =
+        cx::Column{
+            native_part(mount_power).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build()),
+            rstd::move(settings)}
+            .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build())
+            .gap(12);
     return cx::scroll_view(rstd::move(content), touch_scroll()).style(fill().build());
 }
 

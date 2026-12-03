@@ -227,6 +227,6 @@ auto painting_canvas(CanvasPaintingOptions options) -> cx::Element {
         .behavior(cx::Key{"canvas-rosette"_str}, PaintingArtwork{});
     auto strokes = cx::native(LayoutKind::Leaf).style(fill().build())
         .behavior(cx::Key{"canvas-painting"_str}, PaintingPainter{options});
-    return cx::stack({rstd::move(artwork), rstd::move(strokes)}).style(fill().hit_self(false).build());
+    return cx::Stack{rstd::move(artwork), rstd::move(strokes)}.style(fill().hit_self(false).build());
 }
 } // namespace examples::gallery::detail
