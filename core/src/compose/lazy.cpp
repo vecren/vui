@@ -11,6 +11,12 @@ import :runtime;
 using namespace rstd::prelude;
 
 namespace vui::compose {
+struct LazyObservation {
+    static auto read(CompositionContext &context, const State<Serial> &epoch) {
+        return context.read_observed(epoch.value(), ScopeInvalidation::LazyRequest);
+    }
+};
+
 namespace {
 using rstd::rc::Rc;
 
@@ -1839,7 +1845,7 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                 Key{1}, []() -> ComposeResult<Rc<LazyRuntime>> { return Ok(rstd::rc::make_rc<LazyRuntime>()); }));
             auto runtime = require(remembered.get())->clone();
             auto epoch = require(context.state<Serial>(Key{2}, 0));
-            auto observed = require(context.read(epoch.value()));
+            auto observed = require(LazyObservation::read(context, epoch));
             auto enclosing_pin = require(context.read(lazy_parent_pin));
             const auto &pin_target = enclosing_pin.value().value;
             auto parent_pin = pin_target ? Some(LazyPinTarget(*pin_target)) : None<LazyPinTarget>();
@@ -1848,22 +1854,21 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
             for (const auto &slot : slots) {
                 Vec<Element> contents;
                 if (slot.kind == LazySlot::Kind::Spare) {
-                    auto item = component<LazyItemTag>(
+                    auto data = detail::component_data<LazyItemTag>(
                         Key(slot.key), [](CompositionContext &) -> Element { return Element{}; }, source, {}, true);
-                    auto data = rstd::rc::make_rc<ElementData>(item.data());
                     data.get()->retain_native = true;
                     contents.push(Element(rstd::move(data)));
                 } else {
                     const auto index = slot.index;
-                    auto item = component<LazyItemTag>(
-                        Key(slot.key), [content, index](CompositionContext &context) { return content.build(index, context); }, source,
+                    auto data = detail::component_data<LazyItemTag>(
+                        Key(slot.key), [content, index](CompositionContext &context) { return content.build(index, context); },
+                        source,
                         Rc<ComponentParameters>(new LazyItemParameters(content, index)),
                         slot.kind == LazySlot::Kind::Prefetched);
-                    if (slot.kind == LazySlot::Kind::Prefetched) {
-                        auto data = rstd::rc::make_rc<ElementData>(item.data());
+                    data.get()->activation_reason = RecomposeReason::LazyActivation;
+                    if (slot.kind == LazySlot::Kind::Prefetched)
                         data.get()->premeasure = slot.premeasure;
-                        item = Element(rstd::move(data));
-                    }
+                    auto item = Element(rstd::move(data));
                     if (slot.saved_key)
                         item = runtime->saved_item(rstd::move(item), *slot.saved_key);
                     contents.push(rstd::move(item));

@@ -25,6 +25,8 @@ struct ComponentParameters {
     virtual ~ComponentParameters() = default;
     virtual auto type() const -> rstd::any::TypeId = 0;
     virtual auto equal(const ComponentParameters &) const -> bool = 0;
+    // False when equal() conservatively rejects inputs it cannot compare.
+    virtual auto comparable() const -> bool { return true; }
 };
 struct ElementAdapter {
     template <class Self, class Delegate = void> struct Api {
@@ -148,6 +150,7 @@ struct ElementData {
     Option<NodeRef> reference;
     Option<LayoutConstraints> premeasure;
     Option<SavedItemSource> saved_item;
+    RecomposeReason activation_reason{};
     bool retain_native{};
     bool recycle_children{};
     bool precompose{};
@@ -247,18 +250,26 @@ auto text(ref<str> value, rstd::source_location source = rstd::source_location::
 auto image(ImageData value, rstd::source_location source = rstd::source_location::current()) -> Element;
 auto image(ImageData value, ImageFit fit, rstd::source_location source = rstd::source_location::current())
     -> Element;
+namespace detail {
 template <class Tag, class F>
-auto component(Key key, F evaluate, rstd::source_location source = rstd::source_location::current(),
-               rstd::rc::Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {
+auto component_data(Key key, F &&evaluate, rstd::source_location source,
+                    rstd::rc::Rc<ComponentParameters> parameters, bool precompose) -> rstd::rc::Rc<ElementData> {
     auto data = rstd::rc::make_rc<ElementData>();
     data.get()->kind = ElementKind::Component;
     data.get()->key = Some(rstd::move(key));
     data.get()->component_type = rstd::any::TypeId::of<Tag>();
     data.get()->source = source;
-    data.get()->view = rstd::rc::make_rc<ViewFunction>(rstd::move(evaluate));
+    data.get()->view = rstd::rc::make_rc<ViewFunction>(rstd::forward<F>(evaluate));
     data.get()->parameters = rstd::move(parameters);
     data.get()->precompose = precompose;
-    return Element(rstd::move(data));
+    return data;
+}
+}
+template <class Tag, class F>
+auto component(Key key, F evaluate, rstd::source_location source = rstd::source_location::current(),
+               rstd::rc::Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {
+    return Element(detail::component_data<Tag>(rstd::move(key), rstd::move(evaluate), source, rstd::move(parameters),
+                                               precompose));
 }
 template <class Tag, class F>
 auto component(CallIdentity identity, F evaluate, rstd::source_location source = rstd::source_location::current(),

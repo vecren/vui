@@ -38,6 +38,7 @@ ElementData::ElementData(const ElementData &other)
       reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
       premeasure(other.premeasure),
       saved_item(other.saved_item ? Some(SavedItemSource(*other.saved_item)) : None<SavedItemSource>()),
+      activation_reason(other.activation_reason),
       retain_native(other.retain_native), recycle_children(other.recycle_children), precompose(other.precompose),
       invalid(other.invalid), source(other.source) {
     if (other.image.is_some()) {

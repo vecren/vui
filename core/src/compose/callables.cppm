@@ -30,6 +30,7 @@ template <class... A> struct ContentParameters final : ComponentParameters {
     explicit ContentParameters(rstd::rc::Rc<ContentFunction<A...>> value, A... args)
         : function(rstd::move(value)), arguments(Signature::capture(rstd::forward<A>(args)...)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<ContentParameters>(); }
+    auto comparable() const -> bool override { return Signature::comparable; }
     auto equal(const ComponentParameters &other) const -> bool override {
         if (other.type() != type()) return false;
         const auto &parameters = static_cast<const ContentParameters &>(other);

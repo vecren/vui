@@ -69,6 +69,7 @@ template <class Tag, class Signature> struct Arguments final : ComponentParamete
     typename Signature::Parameters values;
     explicit Arguments(typename Signature::Parameters snapshot) : values(rstd::move(snapshot)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<Arguments>(); }
+    auto comparable() const -> bool override { return Signature::comparable; }
     auto equal(const ComponentParameters &other) const -> bool override {
         return other.type() == type() && Signature::equal(values, static_cast<const Arguments &>(other).values);
     }

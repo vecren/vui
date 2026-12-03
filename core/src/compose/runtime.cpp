@@ -4,6 +4,68 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::compose {
+namespace {
+constexpr auto operator|(RecomposeReason a, RecomposeReason b) -> RecomposeReason {
+    return RecomposeReason(unsigned(a) | unsigned(b));
+}
+
+auto invalidation_reason(const ScopeState &scope) -> RecomposeReason {
+    auto reason = RecomposeReason::None;
+    if (scope.causes[unsigned(ScopeInvalidation::Observed)])
+        reason = reason | RecomposeReason::ObservedState;
+    if (scope.causes[unsigned(ScopeInvalidation::Explicit)])
+        reason = reason | RecomposeReason::Explicit;
+    if (scope.causes[unsigned(ScopeInvalidation::Content)])
+        reason = reason | RecomposeReason::ContentChanged;
+    if (scope.causes[unsigned(ScopeInvalidation::LazyRequest)])
+        reason = reason | RecomposeReason::ObservedState | RecomposeReason::LazyRequest;
+    return reason;
+}
+}
+
+void ComposeBuild::trace_scope(const ScopeState &scope, source_location source, RecomposeActivity activity,
+                               RecomposeReason reason, bool precompose) {
+    if (!tracing())
+        return;
+    if (trace_.entries.len() >= trace_capacity_) {
+        if (trace_.omitted != ~Serial{})
+            ++trace_.omitted;
+        return;
+    }
+    if (!scope.trace_anchor)
+        scope.trace_anchor = new_session();
+    trace_.entries.push({0, 0, scope.trace_anchor, source, activity, reason, precompose || speculative});
+}
+
+void ComposeBuild::trace_retained(const ComposeInstance &instance, RecomposeActivity activity) {
+    if (tracing() && instance.scope)
+        trace_scope(*instance.scope.get(), instance.element.data().source, activity, {},
+                    instance.element.data().precompose);
+}
+
+void CompositionRuntime::stage_trace(ComposeBuild &build) const {
+    if (trace_capacity_ == usize())
+        return;
+    build.trace_capacity_ = trace_capacity_ - trace_.entries.len();
+    build.trace_generation_ = trace_generation_;
+}
+
+void CompositionRuntime::publish_trace(ComposeBuild &build, Serial revision) {
+    if (!build.tracing() || build.trace_generation_ != trace_generation_)
+        return;
+    trace_.omitted += rstd::min(build.trace_.omitted, ~Serial{} - trace_.omitted);
+    for (auto &entry : build.trace_.entries) {
+        entry.attempt = attempt_;
+        entry.revision = revision;
+    }
+    if (trace_.entries.is_empty()) {
+        trace_.entries = rstd::move(build.trace_.entries);
+        return;
+    }
+    for (auto &entry : build.trace_.entries)
+        trace_.entries.push(rstd::move(entry));
+}
+
 auto SavedScopeCursor::address(Key key) const -> SavedAddress {
     SavedAddress address(rstd::move(key));
     auto append = [&](auto &&self, const SavedPathFrame *frame) -> void {
@@ -48,8 +110,8 @@ auto SlotTable::stamp(Serial anchor) const -> Serial {
     return found ? **found : Serial{};
 }
 
-void SlotTable::invalidate(ScopeState &scope) {
-    ++scope.invalidation;
+void SlotTable::invalidate(ScopeState &scope, ScopeInvalidation cause) {
+    scope.causes[unsigned(cause)] = ++scope.invalidation;
     scope.dirty = true;
     if (!scope.precomposed)
         if (auto instance = scope.instance.upgrade(); instance && (*instance)->scope.get() == &scope)
@@ -523,19 +585,30 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     data.get()->component_type = type;
     data.get()->source = source;
     data.get()->evaluation = build_.evaluation;
+    auto reason = RecomposeReason::None;
+    if (build_.tracing()) {
+        reason = invalidation_reason(*scope);
+        if (scope->instance.expired())
+            reason = reason | RecomposeReason::NewScope;
+    }
     if (invocation.comparable) {
         data.get()->parameters = invocation.parameters(invocation.arguments);
         if (auto previous = scope->instance.upgrade(); previous && previous->get()->output &&
-                (*previous)->element.data().parameters && !scope->dirty &&
-                !environment_.changed(scope->local_reads.as_slice())) {
-            ++build_.comparisons;
-            const auto &old = (*previous)->element.data();
-            if (data->parameters->type() == old.parameters->type() && data->parameters->equal(*old.parameters)) {
-                ++build_.skipped;
-                data.get()->children.push(Element(*(*previous)->output));
-                data.get()->evaluated_call = build_.evaluated_calls.len();
-                build_.evaluated_calls.push({None(), rstd::move(scope)});
-                return Element(rstd::move(data));
+                (*previous)->element.data().parameters && !scope->dirty) {
+            if (environment_.changed(scope->local_reads.as_slice())) {
+                reason = reason | RecomposeReason::LocalsChanged;
+            } else {
+                ++build_.comparisons;
+                const auto &old = (*previous)->element.data();
+                if (data->parameters->type() == old.parameters->type() && data->parameters->equal(*old.parameters)) {
+                    ++build_.skipped;
+                    build_.trace_scope(*scope.get(), source, RecomposeActivity::Skipped);
+                    data.get()->children.push(Element(*(*previous)->output));
+                    data.get()->evaluated_call = build_.evaluated_calls.len();
+                    build_.evaluated_calls.push({None(), rstd::move(scope)});
+                    return Element(rstd::move(data));
+                }
+                reason = reason | RecomposeReason::ParametersChanged;
             }
         }
     }
@@ -547,6 +620,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     CompositionContext context(build_, *staged, environment_, saved, call_depth_ + 1);
     compiler::Activation activation(context);
     ++build_.evaluations;
+    build_.trace_scope(*scope.get(), source, RecomposeActivity::Evaluated, reason);
     auto output = [&] {
         try {
             return invocation.evaluate(invocation.arguments);
@@ -754,6 +828,9 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
         scope.get()->effects = rstd::move((**draft.scope).effects);
         scope.get()->reads = rstd::move((**draft.scope).reads);
         scope.get()->dirty = scope->invalidation != (**draft.scope).invalidation;
+        for (auto &cause : scope.get()->causes)
+            if (cause <= (**draft.scope).invalidation)
+                cause = 0;
         scope.get()->local_reads = rstd::move((**draft.scope).local_reads);
         scope.get()->calls = rstd::move((**draft.scope).calls);
         scope.get()->instance = draft.instance.downgrade();
@@ -900,6 +977,7 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
             }
             ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, budget);
             build.speculative = true;
+            stage_trace(build);
             auto output = apply_modifiers(*instance.output, data.modifiers);
             if (output.is_err())
                 return;
@@ -943,6 +1021,7 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
             report.created += published->created;
             report.revision = published->revision;
             signal.get()->committed_revision = report.revision;
+            publish_trace(build, report.revision);
             prepare_native(*tree.get(), session, report, budget);
         }
         if (!data.premeasure)
@@ -1098,6 +1177,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         return Err(ComposeError(ComposeStage::External, Some(UiError::InvalidId)));
     auto precompose_budget = usize(16);
     ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, precompose_budget);
+    stage_trace(build);
     build.index_invalidations();
     const bool force = !root || root->scope->dirty;
     auto content = [&]() -> Element {
@@ -1190,6 +1270,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         claim.identity.get()->owner = signal.downgrade();
     for (auto &observation : build.observations)
         observation.batch.publish();
+    publish_trace(build, report.revision);
     auto input_published = session.input().publish_behaviors(rstd::move(behaviors));
     if (input_published.is_err()) {
         ComposeError error(ComposeStage::Input);
@@ -1296,7 +1377,7 @@ void CompositionRuntime::retry_effects() {
             for (auto &slot : instance.scope.get()->effects)
                 if (slot->attempted && slot->lease.is_none()) {
                     slot.get()->attempted = false;
-                    slots_.get()->invalidate(*instance.scope.get());
+                    slots_.get()->invalidate(*instance.scope.get(), ScopeInvalidation::Explicit);
                 }
         for (auto &slot : instance.mounts)
             if (slot->attempted && slot->lease.is_none()) {
@@ -1508,6 +1589,8 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             return Err(claimed.unwrap_err());
         draft.reused = true;
         draft.roots_unchanged = true;
+        if (data.evaluation != evaluation)
+            trace_retained(*previous, RecomposeActivity::Skipped);
         if (movable_claim.is_some())
             committed_roots(*previous, claims[*movable_claim].after);
         return Ok(rstd::move(plan));
@@ -1520,6 +1603,7 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             if (provided.is_err())
                 return Err(provided.unwrap_err());
             draft.sparse = true;
+            trace_retained(*previous, RecomposeActivity::Visited);
             auto patched = reconcile_children(draft, **route, depth, provided.unwrap(), saved);
             if (patched.is_err())
                 return Err(patched.unwrap_err());
@@ -1546,7 +1630,11 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
     if (data.kind == ElementKind::Component || data.kind == ElementKind::Movable) {
         auto refresh_modifiers = force;
         auto scope = draft.instance->scope ? draft.instance->scope.clone() : rstd::rc::make_rc<ScopeState>();
-        auto scope_dirty = scope->dirty || environment.changed(scope->local_reads.as_slice());
+        const bool locals_changed = !scope->dirty && environment.changed(scope->local_reads.as_slice());
+        const bool scope_dirty = scope->dirty || locals_changed;
+        const auto activation = !data.precompose && !speculative && (draft.fresh || draft.promoted)
+                                    ? data.activation_reason : RecomposeReason::None;
+        bool parameters_changed{}, parameters_equal{};
         auto *evaluated = data.evaluation == evaluation ? &evaluated_calls[data.evaluated_call] : nullptr;
         if (evaluated) {
             if (evaluated->placed)
@@ -1562,7 +1650,9 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
                 data.parameters->equal(*previous_parameters.get())) {
                 force = false;
                 ++skipped;
-            }
+                parameters_equal = true;
+            } else if (tracing() && previous_parameters)
+                parameters_changed = data.parameters->comparable() && previous_parameters->comparable();
         }
         auto evaluate = data.evaluation ? scope->restart.clone() : data.view.clone();
         const bool needs_evaluation = evaluate && (force || (scope_dirty && !data.precompose) || draft.fresh);
@@ -1592,12 +1682,24 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             draft.scope = Some(Box<ScopeDraft>::make(scope));
             (**draft.scope).precompose = data.precompose || speculative;
             CompositionContext context(*this, **draft.scope, environment, saved);
+            const auto trace_len = trace_.entries.len();
+            const auto trace_omitted = trace_.omitted;
             auto evaluated = [&]() -> ComposeResult<Element> {
-                compiler::Activation activation(context);
+                compiler::Activation active_context(context);
                 auto read = session.document().acquire_read();
                 if (read.is_err())
                     return Err(ComposeError(ComposeStage::Evaluation, Some(read.unwrap_err())));
                 auto guard = read.unwrap();
+                if (tracing()) {
+                    auto reason = invalidation_reason(*scope) | activation;
+                    if (!draft.instance->scope)
+                        reason = reason | RecomposeReason::NewScope;
+                    if (locals_changed)
+                        reason = reason | RecomposeReason::LocalsChanged;
+                    if (parameters_changed)
+                        reason = reason | RecomposeReason::ParametersChanged;
+                    trace_scope(*scope.get(), data.source, RecomposeActivity::Evaluated, reason, data.precompose);
+                }
                 try {
                     return Ok(evaluate.get()->invoke->operator()(context));
                 } catch (ComposeError &error) {
@@ -1609,6 +1711,8 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             if (evaluated.is_err()) {
                 if (!data.precompose)
                     return Err(evaluated.unwrap_err());
+                trace_.entries.truncate(trace_len);
+                trace_.omitted = trace_omitted;
                 draft.precompose_failed = true;
                 draft.scope = None();
             } else {
@@ -1623,6 +1727,10 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             draft.output = Some(Element(data.children[usize()]));
         else if (!data.precompose)
             return Err(ComposeError(ComposeStage::Type));
+        if (!evaluated && !needs_evaluation)
+            trace_scope(*scope.get(), data.source,
+                        parameters_equal ? RecomposeActivity::Skipped : RecomposeActivity::Visited, activation,
+                        data.precompose);
         if (draft.scope)
             for (auto &action : (**draft.scope).actions)
                 actions.push(rstd::move(action));
@@ -1759,6 +1867,8 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             if (claimed.is_err())
                 return Err(claimed.unwrap_err());
             ++skipped_groups;
+            if (child.evaluation != evaluation)
+                trace_retained(*old, RecomposeActivity::Skipped);
             committed_roots(*old.get(), descendants);
             draft.committed_children.push(rstd::move(old));
             continue;
