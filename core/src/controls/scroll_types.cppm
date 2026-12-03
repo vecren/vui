@@ -65,5 +65,8 @@ struct ScrollStatus {
     Point velocity;
     Option<UiError> error;
     bool scrollbar_active{};
+    bool user_active{};
+
+    auto is_scroll_in_progress() const -> bool { return dragging || moving || scrollbar_active || user_active; }
 };
 } // namespace vui

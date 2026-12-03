@@ -587,6 +587,8 @@ auto ScrollInteraction::rebase_offset(Point value) -> Result<empty, UiError> {
 auto ScrollInteraction::animate_offset(Point value, Serial duration_ns) -> Result<ScrollAnimation, UiError> {
     if (!finite(value.x) || !finite(value.y) || !duration_ns)
         return Err(UiError::InvalidValue);
+    if (status().user_active)
+        return Ok(ScrollAnimation(Rc<ScrollAnimationStatus>{}));
     auto metrics = ui().viewport_metrics(viewport_);
     if (metrics.is_err())
         return Err(metrics.unwrap_err());
@@ -1594,6 +1596,14 @@ auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, 
         return false;
     }
 
+    auto wheel_target = [&](const ViewportMetrics &current) -> Point {
+        return {style_.axes.horizontal ? shift(current.offset.x, amount.x * direction.x, step.x, current.maximum.x)
+                                       : current.offset.x,
+                style_.axes.vertical ? shift(current.offset.y, amount.y * direction.y, step.y, current.maximum.y)
+                                     : current.offset.y};
+    };
+    if (wheel_target(metrics) == metrics.offset)
+        return false;
     if (interaction_ && !interaction_->get()->interrupt_for_wheel())
         return false;
     auto &document = context.document();
@@ -1653,9 +1663,7 @@ auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, 
                 return true;
         }
     }
-    const Point next{shift(metrics.offset.x, amount.x * direction.x, step.x, metrics.maximum.x),
-                     shift(metrics.offset.y, amount.y * direction.y, step.y, metrics.maximum.y)};
-    apply(next);
+    apply(wheel_target(metrics));
     return false;
 }
 

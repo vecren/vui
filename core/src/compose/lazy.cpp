@@ -297,6 +297,10 @@ class LazyRuntime {
         return options_.reverse_layout ? (horizontal_ ? padding.left : padding.top)
                                        : (horizontal_ ? padding.right : padding.bottom);
     }
+    auto centered_line_start(Scalar viewport, Scalar extent) const -> Scalar {
+        const auto before = options_.reverse_layout ? end_padding() : start_padding();
+        return before + (viewport - start_padding() - end_padding() - extent) * .5;
+    }
     auto cross_start() const -> Scalar { return horizontal_ ? options_.padding.top : options_.padding.left; }
     auto cross_end() const -> Scalar { return horizontal_ ? options_.padding.bottom : options_.padding.right; }
     auto size(Scalar along, Scalar across) const -> Size {
@@ -828,7 +832,7 @@ class LazyRuntime {
             auto target = line_start(line.index, start_padding() + geometry_.position(line.index), line.extent);
             const auto free = viewport - line.extent;
             if (request.alignment == ScrollSnapAlignment::Center)
-                target -= free * .5;
+                target -= centered_line_start(viewport, line.extent);
             else if ((request.alignment == ScrollSnapAlignment::End) != options_.reverse_layout)
                 target -= free;
             target = smaller(larger(0, target), maximum);
@@ -884,20 +888,22 @@ class LazyRuntime {
         const auto viewport = main(metrics.viewport);
         if (!finite(amount) || viewport <= 0)
             return Ok(None<ScrollDeltaResolution>());
-        if (amount && cancel_center_scroll())
-            schedule(owner);
         if (!geometry_ready_ || item_window_revision_)
             return Ok(None<ScrollDeltaResolution>());
         const auto maximum = axis(metrics.maximum);
         const auto position = scroll_offset(metrics);
         const auto logical = options_.reverse_layout ? maximum - position : position;
         auto step = scroll_step(logical, amount, viewport);
-        if (!step.measure)
+        if (!step.measure) {
+            if (step.consumed && cancel_center_scroll())
+                schedule(owner);
             return Ok(Some(ScrollDeltaResolution{point(oriented(step.consumed)), {}}));
+        }
         if (scroll_delta_ && scroll_delta_->progress.expired())
             scroll_delta_ = None();
         if (!can_defer || scroll_delta_)
             return Ok(None<ScrollDeltaResolution>());
+        cancel_center_scroll();
         auto progress = rstd::rc::make_rc<ScrollDeltaProgress>();
         auto completion = Box<ScrollDeltaCompletion>::make([progress] { return *progress; });
         scroll_delta_ = Some(ScrollRequest{amount, progress.downgrade(), rstd::move(lease), {}, 0});
@@ -999,6 +1005,11 @@ class LazyRuntime {
     auto scroll_to(Scalar target, Scalar maximum, Scalar viewport, Scalar &logical) -> Result<bool, UiError> {
         auto &state = *state_.get();
         if (state.request_duration) {
+            const auto status = rstd_try(ScrollView::status(*document_, scroll_));
+            if (status.user_active) {
+                finish_index_scroll(LazyScrollStatus::Cancelled);
+                return Ok(false);
+            }
             if (scroll_animation_ && animation_request_ == state.request_revision) {
                 switch (scroll_animation_->status()) {
                 case ScrollAnimationStatus::Cancelled:
@@ -1026,6 +1037,10 @@ class LazyRuntime {
                 }
                 scroll_animation_ = Some(rstd_try(ScrollView::animate_offset(
                     *document_, scroll_, physical_offset(target, maximum), state.request_duration)));
+                if (scroll_animation_->status() == ScrollAnimationStatus::Cancelled) {
+                    finish_index_scroll(LazyScrollStatus::Cancelled);
+                    return Ok(false);
+                }
                 animation_request_ = state.request_revision;
                 state.scroll_status = LazyScrollStatus::Animating;
                 return Ok(false);
@@ -1041,7 +1056,7 @@ class LazyRuntime {
             if (line.index != target || !line.complete())
                 continue;
             const auto start = line_start(line.index, start_padding() + geometry_.position(line.index), line.extent);
-            const auto physical = start + (line.extent - viewport) * .5;
+            const auto physical = start - centered_line_start(viewport, line.extent);
             return Some(options_.reverse_layout ? maximum - physical : physical);
         }
         return None();

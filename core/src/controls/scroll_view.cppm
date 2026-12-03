@@ -300,8 +300,10 @@ class ScrollInteraction {
     auto retarget_offset(const ScrollAnimation &animation, Point value) -> Result<empty, UiError>;
     auto describe_semantics() const -> Result<empty, UiError>;
     auto status() const -> ScrollStatus {
-        return {mode_ == Mode::Drag || mode_ == Mode::NestedDrag, moving(), velocity_, error_,
-                scrollbar_activities_ != usize()};
+        const bool dragging = mode_ == Mode::Drag || mode_ == Mode::NestedDrag;
+        const bool scrollbar = scrollbar_activities_ != usize();
+        return {dragging, moving(), velocity_, error_, scrollbar,
+                dragging || scrollbar || mode_ == Mode::WheelDelta || user_activity_ != UserActivity::None};
     }
     auto observe(InputContext &context, const InputPacket &packet) -> InputDecision;
     void cancel(InputContext &context, CancelReason reason) {
