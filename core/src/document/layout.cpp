@@ -512,6 +512,8 @@ auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> 
         const auto dirty = layout_dirty_;
         discard_phase_reads(phase_transaction);
         layout_dirty_ = dirty;
+        if (!dirty && collect_trace_)
+            (**collect_trace_).pending_ = {};
         return Err(error ? *error : UiError::InvalidValue);
     }
     if (error)
@@ -873,7 +875,7 @@ auto UiDocument::set_viewport_offset(UiId id, Point offset) -> Result<empty, UiE
             clamp_viewport(view);
         else {
             dirty_arrange(id);
-            layout_dirty_ = true;
+            mark_layout_dirty(Some(id));
         }
         changed(false, Some(id));
     }

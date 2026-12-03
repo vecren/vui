@@ -61,7 +61,7 @@ void UiDocument::style_changed(UiId id, Node &node, const NodeStyle &base) {
             after.layout.horizontal != Alignment::Stretch && before.layout.vertical != Alignment::Stretch &&
             after.layout.vertical != Alignment::Stretch) {
             dirty_arrange(id);
-            layout_dirty_ = true;
+            mark_layout_dirty(Some(id), "style_changed.arrange");
             changed(false, Some(id));
         } else
             changed(true, Some(id));

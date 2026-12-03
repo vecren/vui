@@ -40,15 +40,30 @@ void UiDocument::invalidate_input(UiId id) {
     input_changes_.push(UiId(id));
 }
 
-void UiDocument::changed(bool layout, Option<UiId> target) {
+void UiDocument::mark_layout_dirty(Option<UiId> target, const char *operation, const char *modifier) {
+    if (!layout_dirty_ && collect_trace_) {
+        auto &trace = **collect_trace_;
+        trace.pending_ = {target ? *target : UiId{}, operation, modifier, {}, {}};
+        if (target && usize(target->slot) < trace.sources_.len()) {
+            const auto &source = trace.sources_[usize(target->slot)];
+            if (source.id == *target) {
+                trace.pending_.element = source.element;
+                trace.pending_.component = source.component;
+            }
+        }
+    }
+    layout_dirty_ = true;
+}
+
+void UiDocument::changed(bool layout, Option<UiId> target, const char *operation, const char *modifier) {
     visual_full_dirty_ |= layout || target.is_none();
     if (target.is_some())
         invalidate_input(*target);
     if (revision_ == ~Serial{})
         rstd::panic("vui document revision exhausted");
     ++revision_;
-    layout_dirty_ = layout_dirty_ || layout;
     if (layout) {
+        mark_layout_dirty(target, operation, modifier);
         if (target.is_some())
             dirty_measure(*target);
         else

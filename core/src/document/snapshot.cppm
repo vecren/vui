@@ -113,6 +113,43 @@ struct FullCollectStats {
         input_only += other.input_only;
     }
 };
+struct LayoutDirtyOrigin {
+    UiId node{};
+    const char *operation{"initial_or_unknown"}, *modifier{""};
+    rstd::source_location element, component;
+};
+struct FullCollectSample {
+    Serial revision{}, layout_revision{}, base_revision{}, base_layout_revision{};
+    bool recording{}, base_recorded{};
+    FullCollectStats reasons;
+    Serial nodes{}, paints{};
+    LayoutDirtyOrigin origin;
+};
+class UiCollectTrace {
+    friend class UiDocument;
+    struct Source {
+        UiId id{};
+        rstd::source_location element, component;
+    };
+    Vec<Source> sources_;
+    Vec<FullCollectSample> samples_;
+    LayoutDirtyOrigin pending_;
+    Serial dropped_{};
+
+  public:
+    void set_source(UiId id, rstd::source_location element, rstd::source_location component) {
+        while (sources_.len() <= usize(id.slot))
+            sources_.push(Source{});
+        sources_[usize(id.slot)] = {id, element, component};
+        if (pending_.node == id) {
+            pending_.element = element;
+            pending_.component = component;
+        }
+    }
+    auto samples() const -> slice<FullCollectSample> { return samples_.as_slice(); }
+    auto dropped() const -> Serial { return dropped_; }
+    void clear() { samples_.clear(); dropped_ = 0; }
+};
 struct UpdateStats {
     Serial measurements{}, recordings{}, text_layouts{}, arrangements{}, layout_passes{};
     Serial measure_cache_hits{}, arrange_cache_hits{};

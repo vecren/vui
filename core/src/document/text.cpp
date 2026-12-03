@@ -183,7 +183,7 @@ auto UiDocument::text_fonts_changed() -> Result<empty, UiError> {
             dirty_measure({session_, static_cast<Index>(index.to_primitive()), slot.generation});
         }
     }
-    layout_dirty_ = true;
+    mark_layout_dirty({});
     changed(false);
     return Ok(empty{});
 }

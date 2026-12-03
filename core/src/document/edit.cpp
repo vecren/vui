@@ -487,18 +487,23 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
         if (entry.created || !entry.states.is_empty() || !entry.patches.is_empty() || entry.children_owner.is_some() ||
             entry.text.is_some() || entry.image.is_some() || entry.axes.is_some() || entry.layout_changed ||
             entry.children_changed || (entry.relation_changed && !measured))
-            changed(true, Some(entry.id));
+            changed(true, Some(entry.id), !collect_trace_ || layout_dirty_ ? "publish" :
+                entry.created ? "publish.create" : entry.children_changed ? "publish.children" :
+                entry.layout_changed ? "publish.layout" : entry.relation_changed ? "publish.relation" :
+                !entry.patches.is_empty() ? "publish.patch" : !entry.states.is_empty() ? "publish.state" :
+                entry.children_owner ? "publish.children_owner" : entry.axes ? "publish.axes" :
+                entry.text ? "publish.text" : "publish.image");
         else if (measured) {
             if (auto parent = resolve(entry.id)->parent; parent)
                 dirty_measure(*parent);
-            layout_dirty_ = true;
+            mark_layout_dirty(Some(entry.id), "publish.premeasured");
             changed(false, Some(entry.id));
         }
         if (entry.updated && !entry.created)
             ++report.updated;
     }
     for (auto id : edit.retired_)
-        changed(true, Some(id));
+        changed(true, Some(id), "publish.retire");
     report.retired = rstd::move(edit.retired_);
     report.revision = revision_;
     (*edit.retirement_)->entries = rstd::move(edit.entries_);

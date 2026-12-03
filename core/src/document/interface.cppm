@@ -54,6 +54,7 @@ class UiDocument {
     using Slot = DocumentSlot;
     Serial session_{new_session()}, revision_{1};
     UiWorkProbes *active_work_probes_{};
+    Option<Box<UiCollectTrace>> collect_trace_;
     Vec<Slot> slots_;
     Option<UiUpdate> input_base_;
     Vec<UiId> input_changes_;
@@ -159,7 +160,9 @@ class UiDocument {
     // An owned set of subtree roots in (since, through]; None requires checking every subscription.
     auto input_eligibility_changes_since(Serial since, Serial through) const -> Option<Vec<UiId>>;
     void input_style_changed(UiId id, const NodeStyle &before, const NodeStyle &after);
-    void changed(bool layout, Option<UiId> target = {});
+    void mark_layout_dirty(Option<UiId> target, const char *operation = __builtin_FUNCTION(), const char *modifier = "");
+    void changed(bool layout, Option<UiId> target = {}, const char *operation = __builtin_FUNCTION(),
+                 const char *modifier = "");
     void request_layout(UiId id);
     void apply_layout_requests();
     static auto effective_style(const Node &node, NodeStyle result) -> NodeStyle {
@@ -417,6 +420,12 @@ class UiDocument {
     UiDocument(const UiDocument &) = delete;
     auto operator=(const UiDocument &) -> UiDocument & = delete;
     auto session() const -> Serial { return session_; }
+    auto collect_trace() -> UiCollectTrace * { return collect_trace_ ? &**collect_trace_ : nullptr; }
+    auto enable_collect_trace() -> UiCollectTrace & {
+        if (!collect_trace_)
+            collect_trace_ = Some(Box<UiCollectTrace>::make());
+        return **collect_trace_;
+    }
     auto root() const -> Option<UiId> { return root_; }
     auto bindings() -> BindingRegistry & { return bindings_; }
     auto make_tree_owner() -> UiTreeOwner { return UiTreeOwner(session_, bindings_.make()); }
@@ -706,6 +715,7 @@ class UiDocument {
         struct Adapter final : ModifierReceiver {
             rstd::rc::Weak<T> receiver;
             explicit Adapter(rstd::rc::Weak<T> value) : receiver(rstd::move(value)) {}
+            auto diagnostic_type() const -> const char * override { return __PRETTY_FUNCTION__; }
             auto layout() const -> bool override { return rstd::Impled<T, LayoutModifier>; }
             auto drawing() const -> bool override { return rstd::Impled<T, DrawModifier>; }
             auto measure(ModifierMeasureContext &context, LayoutConstraints constraints)

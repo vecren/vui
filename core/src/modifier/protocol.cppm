@@ -57,6 +57,7 @@ namespace vui {
 class ModifierReceiver {
   public:
     virtual ~ModifierReceiver() = default;
+    virtual auto diagnostic_type() const -> const char * = 0;
     virtual auto layout() const -> bool = 0;
     virtual auto drawing() const -> bool = 0;
     virtual auto measure(ModifierMeasureContext &, LayoutConstraints) -> Result<Size, UiError> = 0;

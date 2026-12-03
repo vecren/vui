@@ -718,18 +718,20 @@ void SlotTable::refresh_parents(Serial anchor) {
 }
 
 auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial parent, usize position,
-                                bool speculative) -> bool {
+                                UiCollectTrace *trace, bool speculative, const rstd::source_location *component) -> bool {
     auto &instance = *draft.instance.get();
     auto &slots = *slots_.get();
     if (draft.reused) {
         slots.place(draft.instance, parent, position);
         return false;
     }
+    if (trace && draft.element.data().kind == ElementKind::Component)
+        component = &draft.element.data().source;
     if (draft.sparse) {
         bool changed{};
         for (auto &child : draft.children) {
             auto &next = *child.get();
-            changed |= commit(next, old, instance.anchor, next.position, speculative);
+            changed |= commit(next, old, instance.anchor, next.position, trace, speculative, component);
             changed |= instance.children[next.position].get() != next.instance.get();
             instance.children[next.position] = next.instance.clone();
         }
@@ -790,6 +792,8 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     instance.owns_children = draft.owns_children;
     if (draft.resolved.is_some())
         instance.id = draft.resolved;
+    if (trace && instance.id)
+        trace->set_source(*instance.id, instance.element.data().source, component ? *component : rstd::source_location{});
     if (!speculative && instance.id.is_some()) {
         instance.link.get()->id = *instance.id;
         instance.link.get()->active = true;
@@ -800,7 +804,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
         link.get()->active = true;
     }
     for (auto &child : draft.children) {
-        commit(*child.get(), old, instance.anchor, child->position, speculative);
+        commit(*child.get(), old, instance.anchor, child->position, trace, speculative, component);
     }
     instance.children = rstd::move(draft.committed_children);
     for (usize i{}; i < instance.children.len(); ++i)
@@ -925,7 +929,7 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
                 return;
             Vec<OldScope> old;
             resolution.release(*slots_.get());
-            commit(*tree.get(), old, instance.anchor, instance.children.len(), true);
+            commit(*tree.get(), old, instance.anchor, instance.children.len(), session.document().collect_trace(), true);
             for (auto &observation : build.observations)
                 observation.batch.publish();
             instance.children.push(tree->instance.clone());
@@ -1172,7 +1176,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     resolution.release(slots);
     for (const auto &instance : build.retired)
         slots.remove(instance, build);
-    commit(*draft.get(), old, {}, {});
+    commit(*draft.get(), old, {}, {}, session.document().collect_trace());
     root = draft.get()->instance.clone();
     for (auto &claim : build.claims)
         claim.identity.get()->owner = signal.downgrade();

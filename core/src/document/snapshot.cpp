@@ -338,6 +338,18 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
     if (result.is_err())
         return Err(result.unwrap_err());
     auto output = result.unwrap();
+    if (collect_trace_ && stats_.full_collect.total()) {
+        auto &trace = **collect_trace_;
+        if (trace.samples_.len() < usize(128)) {
+            const auto *base = input_base_ ? &*input_base_->data_ : nullptr;
+            trace.samples_.push({output.revision, output.layout_revision, base ? base->revision : 0,
+                                 base ? base->layout_revision : 0, recording, base && base->recorded,
+                                 stats_.full_collect, stats_.collected_nodes, stats_.recordings, trace.pending_});
+        } else {
+            ++trace.dropped_;
+        }
+        trace.pending_ = {};
+    }
     publish_input_transforms(inverse_changes);
     output.input_eligibility_revision = input_eligibility_revision_;
     output.timings = last_timings_;

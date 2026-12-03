@@ -106,10 +106,10 @@ void UiDocument::apply_phase_invalidations() {
             continue;
         if (value.phase == UiPhase::Measure || value.phase == UiPhase::IntrinsicMeasure) {
             dirty_measure(value.target);
-            layout_dirty_ = true;
+            mark_layout_dirty(Some(value.target), "phase.measure");
         } else if (value.phase == UiPhase::Placement) {
             dirty_arrange(value.target);
-            layout_dirty_ = true;
+            mark_layout_dirty(Some(value.target), "phase.placement");
         } else
             node->paint_dirty = true;
     }
@@ -180,10 +180,10 @@ void UiDocument::discard_phase_reads(DocumentPhaseTransaction &transaction) {
             continue;
         if (entry.observation->phase == UiPhase::Measure || entry.observation->phase == UiPhase::IntrinsicMeasure) {
             dirty_measure(entry.observation->target);
-            layout_dirty_ = true;
+            mark_layout_dirty(Some(UiId(entry.observation->target)), "discard.measure");
         } else if (entry.observation->phase == UiPhase::Placement) {
             dirty_arrange(entry.observation->target);
-            layout_dirty_ = true;
+            mark_layout_dirty(Some(UiId(entry.observation->target)), "discard.placement");
         } else
             node->paint_dirty = true;
     }
@@ -195,7 +195,7 @@ auto UiDocument::invalidate_placement(UiId id) -> Result<empty, UiError> {
     if (!resolve(id))
         return Err(UiError::InvalidId);
     dirty_arrange(id);
-    layout_dirty_ = true;
+    mark_layout_dirty(Some(id));
     changed(false, Some(id));
     bindings_.wake();
     return Ok(empty{});

@@ -697,7 +697,8 @@ class CompositionRuntime {
     };
     static auto resolve(ComposeDraft &draft, const UiDocument::PreparedEdit &prepared, Resolution &resolution)
         -> ComposeResult<empty>;
-    auto commit(ComposeDraft &draft, Vec<OldScope> &old, Serial parent, usize position, bool speculative = false)
+    auto commit(ComposeDraft &draft, Vec<OldScope> &old, Serial parent, usize position, UiCollectTrace *trace,
+                bool speculative = false, const rstd::source_location *component = nullptr)
         -> bool;
     void park(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild &retained);
     void prepare_native(ComposeDraft &draft, UiSession &session, UiCommitReport &report, usize &budget);
