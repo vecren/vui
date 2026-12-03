@@ -4,6 +4,15 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+static auto painted_bounds(Rect layout, const DisplayList &content) -> Rect {
+    if (auto extent = content.bounds(); extent.is_some()) {
+        auto left = rstd::cmp::min(Scalar(0), extent->x), top = rstd::cmp::min(Scalar(0), extent->y);
+        return {left, top, rstd::cmp::max(layout.width, extent->x + extent->width) - left,
+                rstd::cmp::max(layout.height, extent->y + extent->height) - top};
+    }
+    return layout;
+}
+
 auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool include_geometry,
                              const UiVisual *previous, Vec<UiId> *inverse_changes)
     -> Result<UiVisual, UiError> {
@@ -32,12 +41,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         }
     }
     Rect layout_bounds{0, 0, node.measured.width, node.measured.height};
-    auto content_bounds = layout_bounds;
-    if (auto extent = node.content.bounds(); extent.is_some()) {
-        auto left = rstd::cmp::min(Scalar(0), extent->x), top = rstd::cmp::min(Scalar(0), extent->y);
-        content_bounds = {left, top, rstd::cmp::max(layout_bounds.width, extent->x + extent->width) - left,
-                          rstd::cmp::max(layout_bounds.height, extent->y + extent->height) - top};
-    }
+    auto content_bounds = painted_bounds(layout_bounds, node.content);
     auto style = effective_style(node);
     auto transform = node.layout_mapping == Transform{} ? placement * style.transform
                                                         : placement * node.layout_mapping * style.transform;
@@ -119,16 +123,17 @@ void UiDocument::publish_input_transforms(const Vec<UiId> &inverse_changes) {
 }
 
 auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Tree &output, Vec<UiId> &inverse_changes, Index depth,
-                         bool recording) -> Option<UiError> {
+                         Vec<UiId> *deferred_paint) -> Option<UiError> {
     ++stats_.collected_nodes;
     if (depth >= depth_limit_)
         return Some(UiError::Limit);
     auto &node = *resolve(id);
     if (node.constraint_conflict)
         layout_diagnostics_.push(LayoutDiagnostic{id, LayoutIssue::ConstraintConflict});
-    if (recording && node.paint_dirty && !node.frozen_paint) {
-        auto error = paint(id, node);
-        if (error.is_some())
+    if (node.paint_dirty && !node.frozen_paint) {
+        if (deferred_paint)
+            deferred_paint->push(UiId(id));
+        else if (auto error = paint(id, node); error.is_some())
             return error;
     }
     auto built = make_visual(id, node, parent, true, nullptr, &inverse_changes);
@@ -138,7 +143,7 @@ auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Tree &output, Ve
     output.indices[usize(id.slot)] = static_cast<Index>(output.visuals.len().to_primitive());
     output.visuals.push(rstd::move(visual));
     for (auto child : node.children) {
-        auto error = collect(child, &node, output, inverse_changes, depth + 1, recording);
+        auto error = collect(child, &node, output, inverse_changes, depth + 1, deferred_paint);
         if (error.is_some())
             return error;
     }
@@ -172,7 +177,8 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
     paint_diagnostics_ = {};
     sweep_bindings();
     // An input-only snapshot may still have pending paint work at the same revision.
-    if (!layout_dirty_ && input_base_ && input_base_->revision() == revision_ &&
+    const bool current_layout = input_base_ && !layout_dirty_ && input_base_->layout_revision() == layout_revision_;
+    if (current_layout && input_base_->revision() == revision_ &&
         (!recording || input_base_->data_->recorded)) {
         const auto &base = *input_base_->data_;
         return Ok(UiUpdate::Data{session_, revision_, root_, base.tree.clone(), stats_, layout_revision_, {},
@@ -180,7 +186,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
     }
     const auto revision = revision_;
     const auto animation_time = animation_time_;
-    if (!layout_dirty_ && !visual_full_dirty_ && recording && input_base_ && input_base_->data_->recorded) {
+    if (current_layout && !visual_full_dirty_ && recording) {
         const auto &base = *input_base_->data_;
         auto overrides = base.overrides;
         CpuTimer collect_time(active_timings_ ? &active_timings_->collect : nullptr);
@@ -199,12 +205,30 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
             overrides.set(id.slot, visual.unwrap());
             ++stats_.collected_nodes;
         }
+        for (auto id : deferred_paint_) {
+            // An input-only full collect starts with no overrides. A later edit above may have painted this node.
+            if (overrides.get(id.slot))
+                continue;
+            auto &node = *resolve(id);
+            if (node.paint_dirty)
+                if (auto error = paint(id, node); error.is_some())
+                    return Err(*error);
+            auto visual = *input_base_->get(id);
+            visual.content = node.content;
+            visual.properties.bounds = painted_bounds(visual.layout_bounds, visual.content);
+            if (!visual.properties.bounds.valid())
+                return Err(UiError::InvalidValue);
+            overrides.set(id.slot, rstd::move(visual));
+            ++stats_.collected_nodes;
+        }
         if (auto error = publish_phase_reads(phase_transaction); error.is_some())
             return Err(*error);
+        deferred_paint_.clear();
         return Ok(UiUpdate::Data{session_, revision, root_, base.tree.clone(), stats_, layout_revision_, {},
                                  animation_time, true, rstd::move(overrides)});
     }
     UiUpdate::Tree tree;
+    Vec<UiId> deferred_paint;
     if (!layout_dirty_ && input_base_)
         tree.visuals.reserve(input_base_->visuals().len());
     tree.indices.reserve(slots_.len());
@@ -249,13 +273,13 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
         full_reason = Some([&] {
             if (!input_base_) return FullCollectReason::NoBase;
             if (viewport_changed) return FullCollectReason::ViewportChanged;
-            if (needed_layout) return FullCollectReason::LayoutDirty;
+            if (needed_layout || input_base_->layout_revision() != layout_revision_) return FullCollectReason::LayoutDirty;
             if (visual_full_dirty_) return FullCollectReason::VisualFullDirty;
-            return recording ? FullCollectReason::UnrecordedBase : FullCollectReason::InputRequest;
+            return FullCollectReason::InputRequest;
         }());
         stats_.full_collect.record(*full_reason, recording);
         CpuTimer collect_time(active_timings_ ? &active_timings_->collect : nullptr);
-        auto error = collect(*root_, nullptr, tree, inverse_changes, 0, recording);
+        auto error = collect(*root_, nullptr, tree, inverse_changes, 0, recording ? nullptr : &deferred_paint);
         if (error.is_some())
             return Err(*error);
     }
@@ -268,6 +292,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
     }
     if (auto error = publish_phase_reads(phase_transaction); error.is_some())
         return Err(*error);
+    deferred_paint_ = rstd::move(deferred_paint);
     return Ok(UiUpdate::Data{session_, revision, root_, rstd::sync::Arc<UiUpdate::Tree>::make(rstd::move(tree)),
                              stats_, layout_revision_, {}, animation_time, recording});
 }

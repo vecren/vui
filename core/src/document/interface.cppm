@@ -57,6 +57,7 @@ class UiDocument {
     Option<Box<UiCollectTrace>> collect_trace_;
     Vec<Slot> slots_;
     Option<UiUpdate> input_base_;
+    Vec<UiId> deferred_paint_;
     Vec<UiId> input_changes_;
     static constexpr Serial input_eligibility_capacity = 256;
     Serial input_eligibility_revision_{};
@@ -278,7 +279,7 @@ class UiDocument {
         -> Result<UiVisual, UiError>;
     void publish_input_transforms(const Vec<UiId> &inverse_changes);
     auto collect(UiId id, const Node *parent, UiUpdate::Tree &output, Vec<UiId> &inverse_changes, Index depth,
-                 bool recording) -> Option<UiError>;
+                 Vec<UiId> *deferred_paint) -> Option<UiError>;
     void erase(UiId id);
 
   public:
