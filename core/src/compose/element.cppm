@@ -56,7 +56,7 @@ struct ElementFocus {
     Rc<ElementFocusRoute> route, restore_route;
     bool group{};
 };
-enum class ModifierKind { Style, Gap, Padding, Format, Color, Reference, Behavior, Focus };
+enum class ModifierKind { Style, Gap, Padding, Format, Color, Reference, Behavior, Semantics, Focus };
 struct ElementModifier {
     ModifierKind kind;
     NodeStyle style;
@@ -91,6 +91,9 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     Rc<ElementData> data_;
     auto copy() const -> Element;
     auto owned() && -> Element;
+    auto with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element;
+    friend auto apply_modifiers(Element, const Vec<ElementModifier> &) -> ComposeResult<Element>;
+    friend auto with_semantics(Element, SemanticsProperties) -> Element;
     friend auto with_saved_item(Element, Rc<SaveableStateHolder>, Key, SaveableAccess) -> Element;
 
   public:
@@ -197,6 +200,7 @@ inline auto Element::identity(CallIdentity value) && -> Element {
     return next;
 }
 
+// Replaces the semantics of the element's root, including defaults supplied by a component.
 auto with_semantics(Element element, SemanticsProperties properties) -> Element;
 auto native(LayoutKind kind, Vec<Element> children = {},
             rstd::source_location source = rstd::source_location::current()) -> Element;

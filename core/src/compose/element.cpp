@@ -142,13 +142,25 @@ auto Element::reference(NodeRef value) && -> Element {
 }
 
 auto Element::behavior(BehaviorDeclaration value) && -> Element {
+    return rstd::move(*this).with_behavior(rstd::move(value), ModifierKind::Behavior);
+}
+
+auto Element::with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element {
     auto next = rstd::move(*this).owned();
-    if (forwards_modifiers(next.data_->kind)) {
-        auto modifier = ElementModifier(ModifierKind::Behavior);
+    auto &data = *next.data_.get();
+    if (forwards_modifiers(data.kind)) {
+        auto modifier = ElementModifier(kind);
         modifier.behavior = Some(rstd::move(value));
-        next.data_.get()->modifiers.push(rstd::move(modifier));
-    } else
-        next.data_.get()->behaviors.push(rstd::move(value));
+        data.modifiers.push(rstd::move(modifier));
+    } else {
+        if (kind == ModifierKind::Semantics)
+            for (auto &existing : data.behaviors)
+                if (existing.key == value.key && existing.config->type() == value.config->type()) {
+                    existing = rstd::move(value);
+                    return next;
+                }
+        data.behaviors.push(rstd::move(value));
+    }
     return next;
 }
 
@@ -186,7 +198,9 @@ auto Element::with_focus(ElementFocus value) && -> Element {
 }
 
 auto with_semantics(Element element, SemanticsProperties properties) -> Element {
-    return rstd::move(element).behavior(Key{"vui.semantics"_str}, SemanticsModifier{rstd::move(properties)});
+    return rstd::move(element).with_behavior(
+        BehaviorDeclaration(Key{"vui.semantics"_str}, SemanticsModifier{rstd::move(properties)}),
+        ModifierKind::Semantics);
 }
 
 auto native(LayoutKind kind, Vec<Element> children, rstd::source_location source) -> Element {
@@ -265,7 +279,8 @@ auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> Co
             value = rstd::move(value).reference(*modifier.reference);
             break;
         case ModifierKind::Behavior:
-            value = rstd::move(value).behavior(BehaviorDeclaration(*modifier.behavior));
+        case ModifierKind::Semantics:
+            value = rstd::move(value).with_behavior(BehaviorDeclaration(*modifier.behavior), modifier.kind);
             break;
         case ModifierKind::Focus:
             value = rstd::move(value).with_focus(*modifier.focus);
