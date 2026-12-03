@@ -273,6 +273,7 @@ class UiUpdate {
         Option<Serial> animation_time;
         bool recorded{};
         detail::PersistentIndex<UiVisual> overrides;
+        Serial input_eligibility_revision{};
     };
     rstd::sync::Arc<Data> data_;
     explicit UiUpdate(Data data) : data_(rstd::sync::Arc<Data>::make(rstd::move(data))) {}
@@ -289,6 +290,7 @@ class UiUpdate {
     auto operator=(UiUpdate &&) -> UiUpdate & = default;
     auto document() const -> Serial { return data_->document; }
     auto revision() const -> Serial { return data_->revision; }
+    auto input_eligibility_revision() const -> Serial { return data_->input_eligibility_revision; }
     auto root() const -> Option<UiId> { return data_->root; }
     class Visuals {
         const Data *data_;
@@ -391,18 +393,20 @@ class InputSnapshot {
     struct Data {
         UiUpdate base;
         Vec<UiVisual> changes;
-        Serial revision;
-        Data(UiUpdate value, Vec<UiVisual> updates, Serial rev)
-            : base(rstd::move(value)), changes(rstd::move(updates)), revision(rev) {}
+        Serial revision, input_eligibility_revision;
+        Data(UiUpdate value, Vec<UiVisual> updates, Serial rev, Serial eligibility)
+            : base(rstd::move(value)), changes(rstd::move(updates)), revision(rev),
+              input_eligibility_revision(eligibility) {}
     };
     rstd::sync::Arc<Data> data_;
     friend class UiDocument;
     static auto freeze(UiUpdate base) -> rstd::sync::Arc<Data> {
         auto revision = base.revision();
-        return rstd::sync::Arc<Data>::make(rstd::move(base), Vec<UiVisual>{}, revision);
+        auto eligibility = base.input_eligibility_revision();
+        return rstd::sync::Arc<Data>::make(rstd::move(base), Vec<UiVisual>{}, revision, eligibility);
     }
-    InputSnapshot(UiUpdate base, Vec<UiVisual> changes, Serial revision)
-        : data_(rstd::sync::Arc<Data>::make(rstd::move(base), rstd::move(changes), revision)) {}
+    InputSnapshot(UiUpdate base, Vec<UiVisual> changes, Serial revision, Serial eligibility)
+        : data_(rstd::sync::Arc<Data>::make(rstd::move(base), rstd::move(changes), revision, eligibility)) {}
 
   public:
     InputSnapshot(UiUpdate base) : data_(freeze(rstd::move(base))) {}
@@ -416,6 +420,7 @@ class InputSnapshot {
     auto document() const -> Serial { return data_->base.document(); }
     auto revision() const -> Serial { return data_->revision; }
     auto layout_revision() const -> Serial { return data_->base.layout_revision(); }
+    auto input_eligibility_revision() const -> Serial { return data_->input_eligibility_revision; }
     auto root() const -> Option<UiId> { return data_->base.root(); }
     struct Visuals {
         const InputSnapshot *snapshot;

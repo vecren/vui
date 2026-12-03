@@ -5,6 +5,7 @@ using namespace rstd::prelude;
 export namespace vui {
 struct BindingOwner {
     bool open{true};
+    Serial disconnect_revision{};
     Option<FrameWaker> waker;
 };
 struct BindingState {
@@ -22,8 +23,11 @@ struct BindingState {
             return;
         active = false;
         auto source = owner.upgrade();
-        if (source.is_some() && source->get()->open && source->get()->waker.is_some())
-            source->get()->waker->request();
+        if (source.is_some() && source->get()->open) {
+            ++source->get()->disconnect_revision;
+            if (source->get()->waker)
+                source->get()->waker->request();
+        }
     }
 };
 class BindingGuard {
@@ -89,12 +93,16 @@ class BindingRegistry {
     auto make() -> Binding {
         return make([] { return true; });
     }
+    auto disconnect_revision() const -> Serial { return owner_->disconnect_revision; }
     void set_waker(Option<FrameWaker> waker) { owner_.get()->waker = rstd::move(waker); }
     auto wake() -> FrameWakeResult {
         return owner_.get()->open && owner_.get()->waker.is_some() ? owner_.get()->waker->request()
                                                                    : FrameWakeResult::Closed;
     }
     void close() {
+        if (!owner_->open)
+            return;
+        ++owner_.get()->disconnect_revision;
         owner_.get()->open = false;
         owner_.get()->waker = None();
     }

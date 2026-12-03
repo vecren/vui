@@ -72,6 +72,11 @@ struct Transform {
             return rstd::None();
         return rstd::Some(result);
     }
+    auto is_invertible() const -> bool {
+        if (a == 1 && b == 0 && c == 0 && d == 1)
+            return finite(tx) && finite(ty);
+        return inverse().is_some();
+    }
     friend auto operator==(const Transform &, const Transform &) -> bool = default;
 };
 struct Color {

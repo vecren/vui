@@ -5,7 +5,7 @@ using namespace rstd::literals;
 
 namespace vui {
 auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool include_geometry,
-                             const UiVisual *previous)
+                             const UiVisual *previous, Vec<UiId> *inverse_changes)
     -> Result<UiVisual, UiError> {
     Transform placement;
     placement.tx = node.position.x;
@@ -53,6 +53,8 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
     }
     if (!properties.valid())
         return Err(UiError::InvalidValue);
+    if (inverse_changes && properties.transform.is_invertible() != node.published_input_invertible)
+        inverse_changes->push(UiId(id));
     UiVisual visual{id,
                     properties,
                     node.content,
@@ -108,8 +110,16 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
     return Ok(rstd::move(visual));
 }
 
-auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Tree &output, Index depth, bool recording)
-    -> Option<UiError> {
+void UiDocument::publish_input_transforms(const Vec<UiId> &inverse_changes) {
+    for (auto id : inverse_changes) {
+        auto &node = *resolve(id);
+        node.published_input_invertible = !node.published_input_invertible;
+        invalidate_input_eligibility(id);
+    }
+}
+
+auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Tree &output, Vec<UiId> &inverse_changes, Index depth,
+                         bool recording) -> Option<UiError> {
     ++stats_.collected_nodes;
     if (depth >= depth_limit_)
         return Some(UiError::Limit);
@@ -121,21 +131,22 @@ auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Tree &output, In
         if (error.is_some())
             return error;
     }
-    auto built = make_visual(id, node, parent);
+    auto built = make_visual(id, node, parent, true, nullptr, &inverse_changes);
     if (built.is_err())
         return Some(built.unwrap_err());
     auto visual = rstd::move(built).unwrap();
     output.indices[usize(id.slot)] = static_cast<Index>(output.visuals.len().to_primitive());
     output.visuals.push(rstd::move(visual));
     for (auto child : node.children) {
-        auto error = collect(child, &node, output, depth + 1, recording);
+        auto error = collect(child, &node, output, inverse_changes, depth + 1, recording);
         if (error.is_some())
             return error;
     }
     return None();
 }
 
-auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::Data, UiError> {
+auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_changes)
+    -> Result<UiUpdate::Data, UiError> {
     if (routing_ || animation_dispatching_ || subcomposition_dispatching_ ||
         (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);
@@ -181,7 +192,8 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
             if (node.paint_dirty && !node.frozen_paint)
                 if (auto error = paint(id, node); error.is_some())
                     return Err(*error);
-            auto visual = make_visual(id, node, node.parent ? resolve(*node.parent) : nullptr, true, previous);
+            auto visual = make_visual(id, node, node.parent ? resolve(*node.parent) : nullptr, true, previous,
+                                      &inverse_changes);
             if (visual.is_err())
                 return Err(visual.unwrap_err());
             overrides.set(id.slot, visual.unwrap());
@@ -250,7 +262,7 @@ auto UiDocument::update_impl(Size viewport, bool recording) -> Result<UiUpdate::
         if (!recording)
             ++full.input_only;
         CpuTimer collect_time(active_timings_ ? &active_timings_->collect : nullptr);
-        auto error = collect(*root_, nullptr, tree, 0, recording);
+        auto error = collect(*root_, nullptr, tree, inverse_changes, 0, recording);
         if (error.is_some())
             return Err(*error);
     }
@@ -283,18 +295,21 @@ auto UiDocument::input_snapshot(Size viewport, DiagnosticsOptions options) -> Re
         return Ok(InputSnapshot(rstd::move(frozen)));
     }
     Vec<UiVisual> changes;
+    Vec<UiId> inverse_changes;
     last_timings_ = None();
     for (auto id : input_changes_) {
         auto node = resolve(id);
         if (!node || !mounted(id))
             continue;
-        auto visual = make_visual(id, *node, node->parent ? resolve(*node->parent) : nullptr, true, input_base_->get(id));
+        auto visual = make_visual(id, *node, node->parent ? resolve(*node->parent) : nullptr, true, input_base_->get(id),
+                                  &inverse_changes);
         if (visual.is_err())
             return Err(visual.unwrap_err());
         changes.push(rstd::move(visual).unwrap());
         ++input_stats_.geometry_overrides;
     }
-    return Ok(InputSnapshot(UiUpdate(*input_base_), rstd::move(changes), revision_));
+    publish_input_transforms(inverse_changes);
+    return Ok(InputSnapshot(UiUpdate(*input_base_), rstd::move(changes), revision_, input_eligibility_revision_));
 }
 
 auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recording) -> Result<UiUpdate, UiError> {
@@ -305,7 +320,8 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
     UpdateTimings sample;
     active_timings_ = options.timings ? &sample : nullptr;
     CpuTimer timer(active_timings_ ? &sample.update : nullptr);
-    auto result = update_impl(viewport, recording);
+    Vec<UiId> inverse_changes;
+    auto result = update_impl(viewport, recording, inverse_changes);
     timer.pause();
     active_timings_ = nullptr;
     updating_ = false;
@@ -322,6 +338,8 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
     if (result.is_err())
         return Err(result.unwrap_err());
     auto output = result.unwrap();
+    publish_input_transforms(inverse_changes);
+    output.input_eligibility_revision = input_eligibility_revision_;
     output.timings = last_timings_;
     auto snapshot = UiUpdate(rstd::move(output));
     input_base_ = Some(UiUpdate(snapshot));

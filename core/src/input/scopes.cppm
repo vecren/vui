@@ -26,7 +26,7 @@ inline auto input_eligible(const InputSnapshot &snapshot, UiId id, bool pointer,
     for (unsigned depth{}; cursor.is_some() && depth < 256; ++depth) {
         auto node = snapshot.get(*cursor);
         if (!node || !node->enabled || !node->properties.visible ||
-            (pointer && (!node->hit_test_visible || node->properties.transform.inverse().is_none())))
+            (pointer && (!node->hit_test_visible || !node->properties.transform.is_invertible())))
             return false;
         if (cursor == snapshot.root())
             return pointer || !require_focus || snapshot.get(id)->focusable;

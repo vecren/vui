@@ -35,6 +35,7 @@ void UiDocument::apply_overlay(UiId id, Node &node, AnimationProperty property, 
         break;
     }
     auto after = effective_style(node);
+    input_style_changed(id, before, after);
     if (before.background != after.background)
         node.paint_dirty = true;
     if (before.transform != after.transform || before.opacity != after.opacity ||

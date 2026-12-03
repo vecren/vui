@@ -26,11 +26,19 @@ auto UiDocument::validate_style(Node &node, const NodeStylePatch &patch) -> Resu
     return Ok(rstd::move(value));
 }
 
+void UiDocument::input_style_changed(UiId id, const NodeStyle &before, const NodeStyle &after) {
+    if (before.visible != after.visible || before.enabled != after.enabled ||
+        before.hit_test_visible != after.hit_test_visible ||
+        (before.transform != after.transform && before.transform.is_invertible() != after.transform.is_invertible()))
+        invalidate_input_eligibility(id);
+}
+
 void UiDocument::style_changed(UiId id, Node &node, const NodeStyle &base) {
     if (base == node.style)
         return;
     auto before = effective_style(node, base);
     auto after = effective_style(node);
+    input_style_changed(id, before, after);
     if (before.z_index != after.z_index) {
         if (node.parent) {
             invalidate_input(*node.parent);
@@ -296,6 +304,7 @@ void UiDocument::apply_property(Node &node, const PropertyWrite &write) {
     }
     auto after = effective_style(node);
     auto next_offset = node.viewport.is_some() ? (*node.viewport)->metrics.offset : Point{};
+    input_style_changed(write.key.target, before, after);
     if (before.background != after.background)
         node.paint_dirty = true;
     if (before.transform != after.transform || before.opacity != after.opacity ||
@@ -489,8 +498,9 @@ auto UiDocument::value_occupied(Node &node, UiValueProperty property) -> bool {
 auto UiDocument::write_visible(UiId id, Node &node, bool value) -> bool {
     if (node.style.visible == value)
         return false;
+    const auto before = node.style;
     node.style.visible = value;
-    changed(false, Some(id));
+    style_changed(id, node, before);
     return true;
 }
 

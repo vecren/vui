@@ -157,6 +157,18 @@ class EventRouter {
     Vec<AvailabilityObserver<InputAvailability>> input_observers_;
     Vec<AvailabilityObserver<FocusState>> focus_observers_;
     bool availability_dirty_{};
+    struct ObserverIndex {
+        usize index;
+        bool pointer;
+    };
+    rstd::collections::HashMap<Index, Vec<ObserverIndex>> availability_index_;
+    bool availability_index_dirty_{true};
+    Serial disconnected_revision_{}, live_availability_revision_{};
+    Vec<usize> pending_pointer_, pending_input_;
+    void index_availability();
+    void select_availability(slice<UiId> roots, const InputSnapshot *next);
+    void synchronize_availability(const InputSnapshot *next);
+    void prune_availability();
     struct NodeRoutes {
         Vec<usize> behaviors, handlers;
     };
@@ -339,13 +351,13 @@ class EventRouter {
     void apply_transfer(const OwnershipChange &change);
     void drain();
     void begin();
-    void dispatch_availability(auto &observers, UiWork stage, auto read) {
+    void dispatch_availability(auto &observers, UiWork stage, auto read, Vec<usize> *selected = nullptr) {
         auto probes = document_.active_work_probes_;
         auto work = UiWorkProbes::span(probes, stage);
         auto counts = probes ? &probes->counts(stage) : nullptr;
-        for (auto &observer : observers) {
+        auto notify = [&](auto &observer) {
             if (!observer.guard.alive())
-                continue;
+                return;
             if (counts)
                 ++counts->checked;
             auto available = read(observer.target);
@@ -357,8 +369,20 @@ class EventRouter {
             }
             if (!document_.valid(observer.target))
                 observer.guard.disconnect();
+        };
+        if (!selected) {
+            for (auto &observer : observers)
+                notify(observer);
+        } else {
+            rstd::slice_::sort_unstable_by(selected->as_mut_slice().as_mut_ref(),
+                                           [](usize a, usize b) { return a < b; });
+            usize previous = observers.len();
+            for (auto i : *selected) {
+                if (previous != i)
+                    notify(observers[i]);
+                previous = i;
+            }
         }
-        observers.retain([](const auto &observer) { return observer.guard.alive(); });
     }
     auto end() -> Result<empty, InputError>;
     auto command(Command value) -> Result<empty, InputError>;
@@ -688,13 +712,14 @@ class EventRouter {
             return Err(InputError::Reentrant);
         if (!document_.valid(target))
             return Err(InputError::InvalidId);
-        input_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
+        prune_availability();
         if (input_observers_.len() >= usize(65536))
             return Err(InputError::Limit);
         auto binding = document_.bindings().make();
         input_observers_.push(
             {target, binding.guard(), input_availability(target),
              Box<rstd::dyn<rstd::FnMut<void(const InputAvailability &)>>>::make(rstd::move(callback))});
+        availability_index_dirty_ = true;
         return Ok(rstd::move(binding));
     }
     template <class F> auto on_pointer_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {
@@ -704,7 +729,7 @@ class EventRouter {
             return Err(InputError::Reentrant);
         if (!document_.valid(target))
             return Err(InputError::InvalidId);
-        pointer_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
+        prune_availability();
         if (pointer_observers_.len() >= usize(65536))
             return Err(InputError::Limit);
         auto binding = document_.bindings().make();
@@ -712,6 +737,7 @@ class EventRouter {
             {target, binding.guard(), pointer_available(target),
              Box<rstd::dyn<rstd::FnMut<void(const bool &)>>>::make(
                  [callback = rstd::move(callback)](const bool &value) mutable { callback(value); })});
+        availability_index_dirty_ = true;
         return Ok(rstd::move(binding));
     }
     auto focus_candidates() const -> Vec<UiId>;

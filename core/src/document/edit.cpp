@@ -467,6 +467,7 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
         if (entry.relation_changed) {
             ++node->relation_generation;
             node->parent = entry.parent;
+            invalidate_input_eligibility(entry.id);
         }
         if (entry.children_changed)
             node->children = rstd::move(entry.children);
@@ -475,6 +476,7 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
         auto node = resolve(id);
         node->parent = None();
         ++node->relation_generation;
+        invalidate_input_eligibility(id);
     }
     for (auto &entry : edit.entries_) {
         const bool measured = entry.relation_changed && !entry.created && resolve(entry.id)->premeasured;

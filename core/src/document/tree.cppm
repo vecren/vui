@@ -41,6 +41,7 @@ struct DocumentNode {
     Transform modifier_content_transform;
     Point position;
     Transform layout_mapping;
+    bool published_input_invertible{true};
     Option<Size> layout_local_size;
     Clip layout_clip;
     Transform layout_clip_transform;

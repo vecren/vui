@@ -57,6 +57,9 @@ class UiDocument {
     Vec<Slot> slots_;
     Option<UiUpdate> input_base_;
     Vec<UiId> input_changes_;
+    static constexpr Serial input_eligibility_capacity = 256;
+    Serial input_eligibility_revision_{};
+    Vec<UiId> input_eligibility_history_;
     Vec<UiId> stacking_changes_;
     bool visual_full_dirty_{true};
     Vec<UiId> bound_nodes_;
@@ -151,6 +154,11 @@ class UiDocument {
     auto publish_phase_reads(DocumentPhaseTransaction &transaction) -> Option<UiError>;
     void discard_phase_reads(DocumentPhaseTransaction &transaction);
     void invalidate_input(UiId id);
+    void invalidate_input_eligibility(UiId root);
+    auto input_eligibility_revision() const -> Serial { return input_eligibility_revision_; }
+    // An owned set of subtree roots in (since, through]; None requires checking every subscription.
+    auto input_eligibility_changes_since(Serial since, Serial through) const -> Option<Vec<UiId>>;
+    void input_style_changed(UiId id, const NodeStyle &before, const NodeStyle &after);
     void changed(bool layout, Option<UiId> target = {});
     void request_layout(UiId id);
     void apply_layout_requests();
@@ -263,10 +271,11 @@ class UiDocument {
     auto paint(UiId id, Node &node) -> Option<UiError>;
     static auto resolved_content_geometry(const Node &) -> ModifierGeometry;
     auto make_visual(UiId id, const Node &node, const Node *parent, bool include_geometry = true,
-                     const UiVisual *previous = nullptr)
+                     const UiVisual *previous = nullptr, Vec<UiId> *inverse_changes = nullptr)
         -> Result<UiVisual, UiError>;
-    auto collect(UiId id, const Node *parent, UiUpdate::Tree &output, Index depth, bool recording)
-        -> Option<UiError>;
+    void publish_input_transforms(const Vec<UiId> &inverse_changes);
+    auto collect(UiId id, const Node *parent, UiUpdate::Tree &output, Vec<UiId> &inverse_changes, Index depth,
+                 bool recording) -> Option<UiError>;
     void erase(UiId id);
 
   public:
@@ -1160,7 +1169,7 @@ class UiDocument {
     }
 
   private:
-    auto update_impl(Size viewport, bool recording = true) -> Result<UiUpdate::Data, UiError>;
+    auto update_impl(Size viewport, bool recording, Vec<UiId> &inverse_changes) -> Result<UiUpdate::Data, UiError>;
 
   public:
     auto input_stats() const -> UpdateStats { return input_stats_; }

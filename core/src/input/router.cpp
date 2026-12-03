@@ -758,18 +758,122 @@ void EventRouter::begin() {
     failure_ = None();
 }
 
+void EventRouter::prune_availability() {
+    auto revision = document_.bindings().disconnect_revision();
+    if (disconnected_revision_ == revision)
+        return;
+    disconnected_revision_ = revision;
+    auto prune = [this](auto &observers) {
+        auto before = observers.len();
+        observers.retain([](const auto &observer) { return observer.guard.alive(); });
+        availability_index_dirty_ |= before != observers.len();
+    };
+    prune(pointer_observers_);
+    prune(input_observers_);
+}
+
+void EventRouter::index_availability() {
+    if (!availability_index_dirty_)
+        return;
+    availability_index_.clear();
+    auto index = [this](const auto &observers, bool pointer) {
+        for (usize i{}; i < observers.len(); ++i) {
+            auto slot = observers[i].target.slot;
+            if (auto found = availability_index_.get_mut(slot))
+                (**found).push({i, pointer});
+            else {
+                Vec<ObserverIndex> entries;
+                entries.push({i, pointer});
+                availability_index_.insert(slot, rstd::move(entries));
+            }
+        }
+    };
+    index(pointer_observers_, true);
+    index(input_observers_, false);
+    availability_index_dirty_ = false;
+}
+
+void EventRouter::select_availability(slice<UiId> roots, const InputSnapshot *next) {
+    if (roots.is_empty() || (pointer_observers_.is_empty() && input_observers_.is_empty()))
+        return;
+    index_availability();
+    auto select = [&](UiId id) {
+        if (auto bucket = availability_index_.get(id.slot)) {
+            for (const auto &entry : **bucket) {
+                if (entry.pointer && pointer_observers_[entry.index].target == id)
+                    pending_pointer_.push(usize(entry.index));
+                else if (!entry.pointer && input_observers_[entry.index].target == id)
+                    pending_input_.push(usize(entry.index));
+            }
+        }
+    };
+    // A moved or detached target can be below a different root in each tree.
+    auto walk = [&](auto lookup) {
+        rstd::collections::HashSet<Index> visited;
+        auto visit = [&](auto &self, UiId id) -> void {
+            const auto *node = lookup(id);
+            if (!node)
+                return;
+            if (roots.len() > usize(1) && !visited.insert(id.slot))
+                return;
+            select(id);
+            for (auto child : node->children)
+                self(self, child);
+        };
+        for (auto root : roots)
+            visit(visit, root);
+    };
+    for (auto root : roots)
+        select(root); // The slot may already have been destroyed in every tree.
+    walk([&](UiId id) { return document_.resolve(id); });
+    if (update_)
+        walk([&](UiId id) { return update_->get(id); });
+    if (next && (!update_ || update_->input_eligibility_revision() != next->input_eligibility_revision() ||
+                 update_->layout_revision() != next->layout_revision()))
+        walk([&](UiId id) { return next->get(id); });
+}
+
+void EventRouter::synchronize_availability(const InputSnapshot *next) {
+    const auto live = document_.input_eligibility_revision();
+    const auto previous_live = rstd::exchange(live_availability_revision_, live);
+    availability_dirty_ |= update_.is_none();
+    if (availability_dirty_ || (pointer_observers_.is_empty() && input_observers_.is_empty()))
+        return;
+
+    const auto before = update_->input_eligibility_revision();
+    const auto after = next ? next->input_eligibility_revision() : before;
+    auto collect = [&](Serial from, Serial to) {
+        if (from == to || availability_dirty_)
+            return;
+        auto roots = document_.input_eligibility_changes_since(from, to);
+        if (roots)
+            select_availability(roots->as_slice(), next);
+        else
+            availability_dirty_ = true;
+    };
+    collect(previous_live, live);
+    if (before != previous_live || after != live)
+        collect(before, after);
+}
+
 auto EventRouter::end() -> Result<empty, InputError> {
-    if (availability_dirty_) {
-        availability_dirty_ = false;
-        dispatch_availability(pointer_observers_, UiWork::PointerAvailability,
-                              [this](UiId id) { return pointer_available(id); });
-        dispatch_availability(input_observers_, UiWork::InputAvailability,
-                              [this](UiId id) { return input_availability(id); });
-    }
+    const bool all = rstd::exchange(availability_dirty_, false);
+    if (all || !pending_pointer_.is_empty())
+        dispatch_availability(
+            pointer_observers_, UiWork::PointerAvailability, [this](UiId id) { return pointer_available(id); },
+            all ? nullptr : &pending_pointer_);
+    if (all || !pending_input_.is_empty())
+        dispatch_availability(
+            input_observers_, UiWork::InputAvailability, [this](UiId id) { return input_availability(id); },
+            all ? nullptr : &pending_input_);
+    pending_pointer_.clear();
+    pending_input_.clear();
+    prune_availability();
     drain();
     for (unsigned pass{}; focus_dirty_ && pass < 256; ++pass) {
         focus_dirty_ = false;
         dispatch_availability(focus_observers_, UiWork::FocusAvailability, [this](UiId id) { return focus_state(id); });
+        focus_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
         drain();
     }
     if (focus_dirty_) {
@@ -1165,7 +1269,7 @@ auto EventRouter::pointer_available(UiId id) const -> bool {
     for (unsigned depth{}; cursor.is_some() && depth < 256; ++depth) {
         auto style = document_.resolved_style(*cursor);
         if (style.is_err() || !style->visible || !style->enabled || !style->hit_test_visible ||
-            style->transform.inverse().is_none())
+            !style->transform.is_invertible())
             return false;
         auto relation = document_.parent_relation(*cursor);
         if (relation.is_err())
@@ -1582,7 +1686,7 @@ auto EventRouter::cancel_detached() -> Result<empty, InputError> {
         change_focus(None(), CancelReason::Detached);
     if (text_client_.is_some() && detached(*text_client_))
         cancel_text_input(CancelReason::Detached);
-    availability_dirty_ = true;
+    synchronize_availability(nullptr);
     return end();
 }
 
@@ -1613,6 +1717,7 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
     begin();
     controls_ = false;
     auto can_focus = [&](const InputSnapshot &snapshot, UiId id) { return focus_eligible(snapshot, id); };
+    auto previous_scope = scopes_.pointer_root();
     auto restore = scopes_.synchronize(update, can_focus);
     arena_.set_scope_root(scopes_.pointer_root());
     if (update_.is_some()) {
@@ -1652,8 +1757,9 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
     refresh_contacts();
     if (prune_requested_)
         arena_.prune();
+    availability_dirty_ |= previous_scope != scopes_.pointer_root();
+    synchronize_availability(&update);
     update_ = Some(rstd::move(update));
-    availability_dirty_ = true;
     focus_dirty_ |= route_changed;
     controls_ = true;
     if (window_focused_) {
@@ -2073,6 +2179,7 @@ auto EventRouter::close() -> Result<empty, InputError> {
     for (auto &observer : input_observers_)
         observer.guard.disconnect();
     input_observers_.clear();
+    availability_index_.clear();
     for (auto &observer : focus_observers_)
         observer.guard.disconnect();
     focus_observers_.clear();

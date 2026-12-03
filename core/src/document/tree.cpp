@@ -4,6 +4,35 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+void UiDocument::invalidate_input_eligibility(UiId root) {
+    if (input_eligibility_revision_ == ~Serial{})
+        rstd::panic("vui input eligibility revision exhausted");
+    const auto index = usize(input_eligibility_revision_++ % input_eligibility_capacity);
+    if (index == input_eligibility_history_.len())
+        input_eligibility_history_.push(UiId(root));
+    else
+        input_eligibility_history_[index] = root;
+}
+
+auto UiDocument::input_eligibility_changes_since(Serial since, Serial through) const -> Option<Vec<UiId>> {
+    if (since > through || through > input_eligibility_revision_ ||
+        (since != through && input_eligibility_revision_ - since > input_eligibility_capacity))
+        return None();
+    Vec<UiId> roots;
+    for (auto i = since; i < through; ++i) {
+        const auto root = input_eligibility_history_[usize(i % input_eligibility_capacity)];
+        bool known{};
+        for (auto previous : roots)
+            if (previous == root) {
+                known = true;
+                break;
+            }
+        if (!known)
+            roots.push(UiId(root));
+    }
+    return Some(rstd::move(roots));
+}
+
 void UiDocument::invalidate_input(UiId id) {
     for (auto changed : input_changes_)
         if (changed == id)
@@ -108,6 +137,7 @@ void UiDocument::erase(UiId id) {
     for (auto child : children)
         erase(child);
     slot.node = None();
+    invalidate_input_eligibility(id);
     if (slot.generation != ~Serial{})
         ++slot.generation;
 }
@@ -233,6 +263,7 @@ auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> 
     c->parent = Some(parent);
     p->children.push(UiId(child));
     remount(child);
+    invalidate_input_eligibility(child);
     changed(true, Some(parent));
     notify_targets();
     return Ok(empty{});
@@ -248,10 +279,13 @@ auto UiDocument::mount(UiId root) -> Result<empty, UiError> {
         return Err(UiError::Root);
     if (root_.is_some() && *root_ == root)
         return Ok(empty{});
-    if (root_.is_some())
+    if (root_.is_some()) {
         remount(*root_);
+        invalidate_input_eligibility(*root_);
+    }
     remount(root);
     root_ = Some(root);
+    invalidate_input_eligibility(root);
     node->position = {};
     changed(true, Some(root));
     notify_targets();
@@ -276,6 +310,7 @@ auto UiDocument::detach(UiId id, const UiTreeAccess &access) -> Result<empty, Ui
     }
     if (root_.is_some() && *root_ == id)
         root_ = None();
+    invalidate_input_eligibility(id);
     changed(true, Some(id));
     notify_targets();
     return Ok(empty{});
