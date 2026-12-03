@@ -332,6 +332,38 @@ auto surface_pixels(const SurfaceInfo &surface) -> Size {
     return {f64(surface.logical_size.width * surface.scale).ceil().to_primitive(),
             f64(surface.logical_size.height * surface.scale).ceil().to_primitive()};
 }
+auto present_damage(FrameDamage damage, Size logical_size, VkExtent2D extent) -> PresentDamage {
+    PresentDamage result{damage.kind, damage.reason, {}, extent};
+    if (damage.kind == FrameDamageKind::Full) {
+        result.pixels.extent = extent;
+        return result;
+    }
+    if (damage.kind != FrameDamageKind::Partial)
+        return result;
+    const auto x_scale = Scalar(extent.width) / logical_size.width;
+    const auto y_scale = Scalar(extent.height) / logical_size.height;
+    const auto clamp = [](Scalar v, Index limit) -> Index {
+        return Index(rstd::cmp::min(Scalar(limit), rstd::cmp::max(Scalar(0), v)));
+    };
+    const auto &bounds = damage.bounds;
+    // Keep fractional edge coverage when translating logical bounds to swapchain pixels.
+    const auto left = clamp(f64(bounds.x * x_scale).floor().to_primitive() - 1, extent.width);
+    const auto top = clamp(f64(bounds.y * y_scale).floor().to_primitive() - 1, extent.height);
+    const auto right = clamp(f64((bounds.x + bounds.width) * x_scale).ceil().to_primitive() + 1, extent.width);
+    const auto bottom = clamp(f64((bounds.y + bounds.height) * y_scale).ceil().to_primitive() + 1, extent.height);
+    if (left >= right || top >= bottom) {
+        result.kind = FrameDamageKind::Full;
+        result.reason = FrameDamageReason::UncertainBounds;
+        result.pixels.extent = extent;
+    } else if (right - left == extent.width && bottom - top == extent.height) {
+        result.kind = FrameDamageKind::Full;
+        result.reason = FrameDamageReason::SurfaceCovered;
+        result.pixels.extent = extent;
+    } else {
+        result.pixels = {{rstd::int32_t(left), rstd::int32_t(top)}, {right - left, bottom - top}};
+    }
+    return result;
+}
 auto gpu_clip(const ClipInstance &source) -> Option<GpuClip> {
     GpuClip clip{};
     clip.params[1] = source.parent == no_clip ? -1 : static_cast<float>(source.parent);
@@ -1855,6 +1887,12 @@ struct Renderer::Impl {
     Option<vrento::resource_registry::RenderPassResourceResult> presentation_pass;
     Vec<PresentSync> presents;
     SurfaceResizeStats surface_resize;
+    struct DamageBaseline {
+        Option<FramePlan> plan;
+        VkExtent2D extent;
+        DrawOptions options;
+    };
+    Option<DamageBaseline> last_presented_damage;
     PFN_vkReleaseSwapchainImagesEXT release_images{};
     PFN_vkCmdWriteTimestamp write_timestamp{};
     bool windowed{}, initialized{}, readback_enabled{true};
@@ -1947,6 +1985,7 @@ struct Renderer::Impl {
         return Ok(empty{});
     }
     void mark_lost() {
+        last_presented_damage = None();
         if (session.is_some())
             session->observe_result(VK_ERROR_DEVICE_LOST);
         state = State::Lost;
@@ -3144,12 +3183,56 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
     }
     PresentationRequest request;
     self.presentation_timing.prepare(info, request, target_present_ns);
+    const bool measure_damage = frame.options.measure_damage || frame.options.present_damage_hint;
+    Option<PresentDamage> damage;
+    bool measure_matches_extent = false;
+    if (measure_damage) {
+        FrameDamage change{FrameDamageKind::Full, FrameDamageReason::NoBaseline, {}};
+        const auto [width, height] = surface_pixels(frame.plan.surface());
+        measure_matches_extent = width == frame.extent.width && height == frame.extent.height;
+        if (!measure_matches_extent || frame.output.suboptimal) {
+            change.reason = FrameDamageReason::SurfaceChanged;
+        } else if (self.last_presented_damage) {
+            const auto &last = *self.last_presented_damage;
+            if (last.extent.width != frame.extent.width || last.extent.height != frame.extent.height ||
+                last.options != frame.options)
+                change.reason = FrameDamageReason::SurfaceChanged;
+            else if (!last.plan)
+                change.reason = FrameDamageReason::External;
+            else
+                change = frame.plan.damage_from(*last.plan);
+        }
+        damage = Some(present_damage(change, frame.plan.surface().logical_size, frame.extent));
+    }
+    VkRectLayerKHR rect{};
+    VkPresentRegionKHR region{1, &rect};
+    VkPresentRegionsKHR regions{VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR};
+    const auto &chain = self.device().swapchain();
+    if (frame.options.present_damage_hint && damage && damage->kind == FrameDamageKind::Partial &&
+        chain.presentMode() == VK_PRESENT_MODE_FIFO_KHR && chain.supports_incremental_present()) {
+        rect = {damage->pixels.offset, damage->pixels.extent, 0};
+        regions.pNext = info.pNext;
+        regions.swapchainCount = 1;
+        regions.pRegions = &region;
+        info.pNext = &regions;
+        damage->hinted = true;
+    }
     {
         CpuSample present(frame.metric(&FrameTimings::present));
         auto access = self.session->queue_access();
         if (self.surface_preparation.before_present)
             (**self.surface_preparation.before_present)(frame.plan.surface());
         result = device.Dispatch().vkQueuePresentKHR(*self.device().present_queue().handle, &info);
+    }
+    if (measure_matches_extent && result == VK_SUCCESS && !frame.output.suboptimal) {
+        bool has_lease = false;
+        for (const auto &source : frame.plan.sources())
+            has_lease |= source.frame.is_some();
+        // An external frame is not proof of unchanged pixels, and must not keep a producer lease alive for damage.
+        self.last_presented_damage = Some(Impl::DamageBaseline{
+            has_lease ? None<FramePlan>() : Some(FramePlan(frame.plan)), frame.extent, frame.options});
+    } else {
+        self.last_presented_damage = None();
     }
     const bool timing_queue_full = result == VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT;
     const bool rejected = result == VK_ERROR_OUT_OF_DATE_KHR || timing_queue_full;
@@ -3178,7 +3261,9 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
     const bool timing_pending = request.id && !rejected;
     if (timing_pending)
         self.presentation_timing.queued(request.id, identity);
-    return Ok(PresentResult{identity, status, timing_pending});
+    if (status != PresentStatus::Queued)
+        damage = None();
+    return Ok(PresentResult{identity, status, timing_pending, rstd::move(damage)});
 }
 auto Renderer::presentation_timing_available() const -> bool {
     return impl_->windowed && impl_->session && impl_->state != Impl::State::Unavailable &&
@@ -3251,6 +3336,7 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
     auto retired = self.retire(timeout_nanoseconds);
     if (retired.is_err())
         return retired;
+    self.last_presented_damage = None();
     if (mode.is_some())
         self.presentation = *mode;
     if (!extent.width || !extent.height) {
@@ -3302,6 +3388,7 @@ auto Renderer::detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, 
     auto retired = self.retire(timeout_nanoseconds);
     if (retired.is_err())
         return retired;
+    self.last_presented_damage = None();
     auto idle = self.session->wait_idle();
     if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST)
         return Err(Error{Stage::Device, idle});
@@ -3386,6 +3473,7 @@ auto Renderer::shutdown_impl(Serial timeout_nanoseconds) -> Result<empty, Error>
             return Err(Error{Stage::Device, result});
     }
     self.clear_resources();
+    self.last_presented_damage = None();
     self.surface_preparation = {};
     if (self.windowed && self.session.is_some())
         self.session->release_surface();

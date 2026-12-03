@@ -94,10 +94,18 @@ struct PresentationCapabilities {
     PresentationRetirement retirement;
 };
 using PresentMode = vrento::vulkan::PresentationMode;
+struct PresentDamage {
+    FrameDamageKind kind;
+    FrameDamageReason reason;
+    VkRect2D pixels{};
+    VkExtent2D extent{};
+    bool hinted{};
+};
 struct PresentResult {
     FrameIdentity frame;
     PresentStatus status{};
     bool timing_pending{};
+    Option<PresentDamage> damage;
 };
 struct PresentationSample {
     FrameIdentity frame;
@@ -128,6 +136,8 @@ struct ImageCacheStats {
 struct DrawOptions {
     bool batching{true}, culling{true}, timings{false};
     bool scissor{true}, clip_elision{};
+    bool measure_damage{}, present_damage_hint{};
+    friend auto operator==(const DrawOptions &, const DrawOptions &) -> bool = default;
 };
 auto frame_clip_culling(const SurfaceInfo &surface) -> FrameClipCulling;
 struct DrawStats {

@@ -30,6 +30,16 @@ struct SurfaceInfo {
                finite(logical_size.width * scale) && finite(logical_size.height * scale);
     }
 };
+enum class FrameDamageKind { Empty, Partial, Full };
+enum class FrameDamageReason {
+    None, NoBaseline, SurfaceChanged, Complex, External, UncertainBounds, SurfaceCovered, TextChanged, Layer, Backdrop
+};
+struct FrameDamage {
+    FrameDamageKind kind{FrameDamageKind::Empty};
+    FrameDamageReason reason{FrameDamageReason::None};
+    Rect bounds;
+};
+auto damage_reason_label(FrameDamageReason reason) -> ref<str>;
 struct FrameClipBounds {
     Scalar left{}, top{}, right{}, bottom{};
 };
@@ -154,6 +164,8 @@ class FramePlan {
     auto draws(Index pass) const -> slice<FrameDraw> { return data_->passes[usize(pass)].draws.as_slice(); }
     auto contents() const -> slice<DisplayList> { return data_->contents.as_slice(); }
     auto sources() const -> slice<ContentSelection> { return data_->sources.as_slice(); }
+    // Logical top-left bounds for scene damage. The caller supplies the actual baseline and an unchanged raster target.
+    auto damage_from(const FramePlan &previous) const -> FrameDamage;
     auto image(RenderId node, Serial image_id) const -> Result<Option<FrameImage>, FrameError>;
     auto content(RenderId node, Serial source_id) const -> Result<Option<FrameContent>, FrameError> {
         Option<FrameContent> result;

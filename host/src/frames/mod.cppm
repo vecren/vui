@@ -3,6 +3,9 @@ import vui.render;
 using namespace rstd::prelude;
 
 export namespace vui::host {
+// Apply VUI_DAMAGE=1 (measure) or VUI_DAMAGE=present (measure and hint). Other values leave options unchanged.
+void configure_damage_from_env(gpu::DrawOptions &draw);
+
 enum class FrameEventType {
     Submitted,
     PresentQueued,
@@ -49,6 +52,7 @@ struct FrameEvent {
     Option<UiFrame> view;
     Option<Serial> presented_ns;
     Option<Serial> platform_frame_id;
+    Option<gpu::PresentDamage> damage;
     auto completed_view() const -> Option<UiFrame> {
         if (type != FrameEventType::GpuComplete || !view || present == Some(gpu::PresentStatus::OutOfDate) ||
             present == Some(gpu::PresentStatus::Rejected))
@@ -203,8 +207,10 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         auto elapsed = now >= *last_submission_ns_ ? now - *last_submission_ns_ : 0;
         return elapsed < frame_interval_ns_ ? frame_interval_ns_ - elapsed : 0;
     }
-    void notify(FrameEventType type, Option<gpu::Error> error = None(), Option<gpu::PresentStatus> present = None()) {
+    void notify(FrameEventType type, Option<gpu::Error> error = None(), Option<gpu::PresentStatus> present = None(),
+                Option<gpu::PresentDamage> damage = None()) {
         FrameEvent event{active_->request, type, Some(active_->frame), active_->submission, present, rstd::move(error)};
+        event.damage = rstd::move(damage);
         event.platform_frame_id = active_->timing.platform_frame_id;
         if (active_->view)
             event.view = Some(UiFrame(*active_->view));
@@ -267,7 +273,12 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
             auto status = result.status;
             bool rejected = status == gpu::PresentStatus::OutOfDate || status == gpu::PresentStatus::Rejected;
             active_->present = Some(status);
-            notify(rejected ? FrameEventType::PresentRejected : FrameEventType::PresentQueued, None(), Some(status));
+            Option<gpu::PresentDamage> damage;
+            if constexpr (requires { result.damage; })
+                if (status == gpu::PresentStatus::Queued)
+                    damage = rstd::move(result.damage);
+            notify(rejected ? FrameEventType::PresentRejected : FrameEventType::PresentQueued, None(), Some(status),
+                   rstd::move(damage));
             surface_invalid_ |= status == gpu::PresentStatus::OutOfDate;
             surface_check_ |= status == gpu::PresentStatus::Suboptimal;
             if constexpr (requires { result.timing_pending; }) {
