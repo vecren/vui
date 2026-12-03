@@ -6,11 +6,18 @@ layout(location=0) out vec4 result;
 
 void main() {
     int radius = int(pc.color.w);
-    if (pc.params.y != 0) {
+    if (pc.params.y == 1) {
         result = texelFetch(source_image, ivec2(gl_FragCoord.xy + pc.uv.xy), 0);
         return;
     }
-    vec2 pixel_size = 1.0 / vec2(textureSize(source_image, 0));
+    vec2 extent = vec2(textureSize(source_image, 0));
+    if (pc.params.y == 2) {
+        vec2 position = pc.uv.xy + gl_FragCoord.xy * pc.uv.zw;
+        vec2 coverage = clamp(min(position + 0.5, extent + 0.5 - position), 0.0, 1.0);
+        result = texture(source_image, position / extent) * (coverage.x * coverage.y);
+        return;
+    }
+    vec2 pixel_size = 1.0 / extent;
     vec2 center = gl_FragCoord.xy * pc.uv.xy * pixel_size;
     if (radius == 0) {
         result = texture(source_image, center);

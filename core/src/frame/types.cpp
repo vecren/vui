@@ -45,6 +45,10 @@ auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDr
         const auto &v = draw.as_BackdropBlur();
         return FrameDraw::BackdropBlur(v.mask, v.sigma, v.transform, v.clip, v.node);
     }
+    if (draw.is_BackdropEffect()) {
+        const auto &v = draw.as_BackdropEffect();
+        return FrameDraw::BackdropEffect(v.mask, v.effect, at.map_transform(v.transform), at.map_clip(v.clip), v.node);
+    }
     if (draw.is_Effect()) {
         const auto &v = draw.as_Effect();
         return FrameDraw::Effect(v.program, v.params, v.shape, at.map_transform(v.transform), at.map_clip(v.clip),
@@ -427,7 +431,7 @@ auto unsupported_content(const FramePlan &plan, Index first_pass) -> Reason {
                                             [&](const FrameDraw &draw, const FrameDrawPlacement &) -> Result<empty, Reason> {
             if (draw.is_External())
                 return Err(Reason::External);
-            if (draw.is_BackdropBlur() || (draw.is_Effect() && draw.as_Effect().backdrop))
+            if (draw.is_BackdropBlur() || draw.is_BackdropEffect() || (draw.is_Effect() && draw.as_Effect().backdrop))
                 backdrop = true;
             else if (draw.is_Composite())
                 layer = true;

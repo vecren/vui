@@ -132,9 +132,10 @@ struct alignas(16) EffectGeometry {
     struct Input {
         EffectMapping uv;
         float bounds[4]{}, extent[4]{};
-    } inputs[4];
+    } inputs[max_effect_inputs];
+    static auto size(EffectLayout layout) -> Index { return sizeof(output) + sizeof(Input) * layout.input_capacity(); }
 };
-static_assert(sizeof(EffectMapping) == 32 && sizeof(EffectGeometry) == 272);
+static_assert(sizeof(EffectMapping) == 32 && sizeof(EffectGeometry::Input) == 64 && sizeof(EffectGeometry) == 528);
 struct EffectInput {
     DrawKind kind{DrawKind::Image};
     Index index{}, version{};
@@ -142,16 +143,16 @@ struct EffectInput {
 };
 struct EffectPacket {
     EffectMapping roi;
-    EffectInput inputs[4];
+    EffectInput inputs[max_effect_inputs];
     Index count{};
     Serial geometry_offset{}, params_offset{};
-    Index params_size{};
+    Index geometry_size{}, params_size{};
     rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry> pipeline, composite;
 };
 struct PassDrawSources {
     Vec<vrento::fg::ResourceVersion> sampled;
     Vec<DrawSources> draws;
-    Index effect[4]{DrawSources::none, DrawSources::none, DrawSources::none, DrawSources::none};
+    Index effect[max_effect_inputs]{};
 };
 struct SampleUse {
     rg::PassId pass;
@@ -679,10 +680,10 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
                 return Err(vk::GraphExecutionError{
                     vk::GraphExecutionStage::Prepare, pass.id, {}, vk::GraphExecutionCause::Native(result)});
             VkDescriptorBufferInfo buffers[]{
-                {frame.gpu->effect_uniforms.handle(), effect.geometry_offset, sizeof(EffectGeometry)},
+                {frame.gpu->effect_uniforms.handle(), effect.geometry_offset, effect.geometry_size},
                 {frame.gpu->effect_uniforms.handle(), effect.params_offset, effect.params_size}};
-            VkDescriptorImageInfo images[4]{};
-            VkWriteDescriptorSet writes[6]{};
+            VkDescriptorImageInfo images[max_effect_inputs]{};
+            VkWriteDescriptorSet writes[2 + max_effect_inputs]{};
             unsigned count{};
             for (unsigned binding = 0; binding < 1u + unsigned(effect.params_size != 0); ++binding)
                 writes[count++] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, item.descriptor,  binding, 0, 1,
@@ -1100,6 +1101,18 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.mask);
                 transform_values(item.data, value.transform);
                 item.clip = value.clip;
+            } else if (draw.is_BackdropEffect()) {
+                const auto &value = draw.as_BackdropEffect();
+                const auto transform = placement.map_transform(value.transform);
+                if (value.mask.empty() || !transform.is_invertible())
+                    return Ok(empty{});
+                item.kind = DrawKind::Effect;
+                item.resource_index = Index(frame.custom_effects.len().to_primitive());
+                shape_values(item.data.rect, item.data.radial, item.data.params[0], value.mask);
+                transform_values(item.data, transform);
+                item.clip = placement.map_clip(value.clip);
+                frame.custom_effects.push(
+                    FrameDraw::BackdropEffect(value.mask, value.effect, transform, item.clip, value.node));
             } else if (draw.is_Effect()) {
                 const auto &value = draw.as_Effect();
                 const auto transform = placement.map_transform(value.transform);
@@ -1349,7 +1362,8 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
             }
             // Pass-relative effects and external textures belong to this frame only.
             for (const auto &draw : draws)
-                if (draw.is_Composite() || draw.is_BackdropBlur() || draw.is_Effect() || draw.is_External())
+                if (draw.is_Composite() || draw.is_BackdropBlur() || draw.is_BackdropEffect() || draw.is_Effect() ||
+                    draw.is_External())
                     return resolve(placement);
             const auto path_base = frame.paths.len();
             const auto gradient_base = frame.gradients.len();
@@ -1840,41 +1854,94 @@ auto effect_texture(OwnedFrame &frame, ImageCache &images, const vk::DeviceSessi
     return Ok(result);
 }
 
+auto effect_sampleable(const Target &target) -> bool {
+    const auto desc = target.view.description();
+    return tex::has(target.image.description().usage, tex::Usage::Sampled) && desc.dimension == tex::Dimension::D2 &&
+           desc.range.mip_count == 1 && desc.range.layer_count == 1;
+}
+
+auto effect_roi(RasterBounds b, VkExtent2D extent) -> Rect {
+    b = visibility::intersect(b, {0, 0, double(extent.width), double(extent.height)});
+    if (b.left >= b.right || b.top >= b.bottom)
+        return {};
+    const auto x = f64(b.left).floor().to_primitive(), y = f64(b.top).floor().to_primitive();
+    return {x, y, f64(b.right).ceil().to_primitive() - x, f64(b.bottom).ceil().to_primitive() - y};
+}
+
+auto effect_output(const OwnedFrame &frame, const PaintItem &paint, slice<visibility::ClipCoverage> clips) -> Rect {
+    auto bounds = visibility::QuadMapping(paint.data).quad(paint.data, frame.extent);
+    if (!bounds)
+        return {};
+    return effect_roi(paint.clip != no_clip && !clips.is_empty()
+                          ? visibility::intersect(*bounds, clips[usize(paint.clip)].outer)
+                          : *bounds,
+                      frame.extent);
+}
+
+auto effect_mapping(EffectMapping &out, Transform value) -> bool {
+    out.row0[0] = float(value.a);
+    out.row0[1] = float(value.c);
+    out.row0[2] = float(value.tx);
+    out.row1[0] = float(value.b);
+    out.row1[1] = float(value.d);
+    out.row1[2] = float(value.ty);
+    return finite(out.row0[0]) && finite(out.row0[1]) && finite(out.row0[2]) && finite(out.row1[0]) &&
+           finite(out.row1[1]) && finite(out.row1[2]);
+}
+
+auto add_effect_target(OwnedFrame &frame, Target target) -> Index {
+    const auto index = Index(frame.gpu->targets.len().to_primitive());
+    frame.gpu->targets.push(rstd::move(target));
+    frame.textures.push({});
+    return index;
+}
+
+auto append_custom_pass(OwnedFrame &frame, UiAssets &assets, Index target, EffectPacket packet,
+                        const EffectGeometry &geometry, const EffectProgram &program, const EffectParams &params)
+    -> Index {
+    const auto alignment =
+        rstd::cmp::max(Serial(16), Serial(assets.session.device().limits().minUniformBufferOffsetAlignment));
+    auto uniform = [&](const void *data, usize bytes) {
+        const auto offset = (frame.effect_uniforms.len().to_primitive() + alignment - 1) / alignment * alignment;
+        frame.effect_uniforms.resize(usize(offset) + bytes, 0);
+        rstd::mem::memcpy(frame.effect_uniforms.as_mut_slice().as_raw_ptr() + offset, data, bytes);
+        return offset;
+    };
+    packet.geometry_size = EffectGeometry::size(program.layout());
+    packet.geometry_offset = uniform(&geometry, usize(packet.geometry_size));
+    const auto bytes = params.bytes();
+    packet.params_size = Index(bytes.len().to_primitive());
+    if (packet.params_size)
+        packet.params_offset = uniform(bytes.as_raw_ptr(), bytes.len());
+    PaintItem filter;
+    filter.kind = DrawKind::Effect;
+    const auto index = filter.resource_index = Index(frame.gpu->effects.len().to_primitive());
+    frame.gpu->effects.push(rstd::move(packet));
+    Vec<PaintItem> commands;
+    commands.push(rstd::move(filter));
+    append_segment(frame, {target, 1, rg::AttachmentLoad::Clear}, rstd::move(commands));
+    return index;
+}
+
 auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &images, UiAssets &assets,
                           DrawSegment &segment, Vec<PaintItem> &items, PaintItem paint,
                           slice<visibility::ClipCoverage> clips, Serial &remaining) -> Result<empty, Error> {
     const auto &effect = frame.custom_effects[usize(paint.resource_index)].as_Effect();
     const bool backdrop = bool(effect.backdrop);
     const auto &data = paint.data;
-    const auto sampleable = [](const Target &target) {
-        const auto desc = target.view.description();
-        return tex::has(target.image.description().usage, tex::Usage::Sampled) &&
-               desc.dimension == tex::Dimension::D2 && desc.range.mip_count == 1 && desc.range.layer_count == 1;
-    };
-    if (backdrop && !sampleable(frame.gpu->targets[usize(segment.target)])) {
+    if (backdrop && !effect_sampleable(frame.gpu->targets[usize(segment.target)])) {
         ++frame.stats->effect_unavailable;
         return Ok(empty{});
     }
-    auto bounds = visibility::QuadMapping(data).quad(data, frame.extent);
-    if (!bounds)
-        return Ok(empty{});
-    if (paint.clip != no_clip && !clips.is_empty())
-        bounds = Some(visibility::intersect(*bounds, clips[usize(paint.clip)].outer));
-    const auto roi = [&](RasterBounds b) -> Rect {
-        b = visibility::intersect(b, {0, 0, double(frame.extent.width), double(frame.extent.height)});
-        if (b.left >= b.right || b.top >= b.bottom)
-            return {};
-        const auto x = f64(b.left).floor().to_primitive(), y = f64(b.top).floor().to_primitive();
-        return {x, y, f64(b.right).ceil().to_primitive() - x, f64(b.bottom).ceil().to_primitive() - y};
-    };
-    const auto output = roi(*bounds);
+    const auto output = effect_output(frame, paint, clips);
     if (!output.width || !output.height)
         return Ok(empty{});
     Rect capture = output;
     if (backdrop) {
         const auto px = effect.backdrop->padding_x * data.row0[3] + 2;
         const auto py = effect.backdrop->padding_y * data.row1[3] + 2;
-        capture = roi({output.x - px, output.y - py, output.x + output.width + px, output.y + output.height + py});
+        capture = effect_roi(
+            {output.x - px, output.y - py, output.x + output.width + px, output.y + output.height + py}, frame.extent);
     }
     const auto half = backdrop && effect.backdrop->scale == EffectScale::Half;
     const auto extent = [](Rect rect) -> VkExtent2D { return {Index(rect.width), Index(rect.height)}; };
@@ -1924,23 +1991,13 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, Image
     EffectPacket packet{.count = effect.program.layout().sampler_count,
                         .pipeline = pipeline.unwrap(),
                         .composite = composite.unwrap().pipeline};
-    const auto mapping = [](EffectMapping &out, Transform value) {
-        out.row0[0] = float(value.a);
-        out.row0[1] = float(value.c);
-        out.row0[2] = float(value.tx);
-        out.row1[0] = float(value.b);
-        out.row1[1] = float(value.d);
-        out.row1[2] = float(value.ty);
-        return finite(out.row0[0]) && finite(out.row0[1]) && finite(out.row0[2]) && finite(out.row1[0]) &&
-               finite(out.row1[1]) && finite(out.row1[2]);
-    };
-    if (!mapping(packet.roi, *px_to_effect * Transform{output.width, 0, 0, output.height, output.x, output.y}))
+    if (!effect_mapping(packet.roi, *px_to_effect * Transform{output.width, 0, 0, output.height, output.x, output.y}))
         return Ok(empty{});
     if (backdrop) {
         auto &info = geometry.inputs[0];
-        if (!mapping(info.uv, Transform{1 / capture.width, 0, 0, 1 / capture.height, -capture.x / capture.width,
-                                        -capture.y / capture.height} *
-                                  effect_to_px))
+        if (!effect_mapping(info.uv, Transform{1 / capture.width, 0, 0, 1 / capture.height, -capture.x / capture.width,
+                                               -capture.y / capture.height} *
+                                         effect_to_px))
             return Ok(empty{});
         info.bounds[2] = info.bounds[3] = 1;
         info.extent[0] = capture.width;
@@ -1982,16 +2039,10 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, Image
         ++frame.stats->effect_budget_skips;
         return Ok(empty{});
     }
-    auto add_target = [&](Target target) {
-        const auto index = Index(frame.gpu->targets.len().to_primitive());
-        frame.gpu->targets.push(rstd::move(target));
-        frame.textures.push({});
-        return index;
-    };
-    const auto filtered_target = add_target(result.unwrap());
+    const auto filtered_target = add_effect_target(frame, result.unwrap());
     Index original = no_clip;
     if (snapshot) {
-        original = add_target(snapshot.take().unwrap());
+        original = add_effect_target(frame, snapshot.take().unwrap());
         append_segment(frame, segment, rstd::move(items));
         items = {};
         auto copy = backdrop_snapshot(extent(capture), Index(capture.x), Index(capture.y));
@@ -2000,27 +2051,8 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, Image
         segment.load = rg::AttachmentLoad::Load;
         packet.inputs[0] = {DrawKind::BackdropFilter, original, 1, ImageSampling::Linear};
     }
-    const auto alignment =
-        rstd::cmp::max(Serial(16), Serial(assets.session.device().limits().minUniformBufferOffsetAlignment));
-    auto uniform = [&](const void *data, usize bytes) {
-        const auto offset = (frame.effect_uniforms.len().to_primitive() + alignment - 1) / alignment * alignment;
-        frame.effect_uniforms.resize(usize(offset) + bytes, 0);
-        rstd::mem::memcpy(frame.effect_uniforms.as_mut_slice().as_raw_ptr() + offset, data, bytes);
-        return offset;
-    };
-    packet.geometry_offset = uniform(&geometry, usize(sizeof(geometry)));
-    const auto params = effect.params.bytes();
-    packet.params_size = Index(params.len().to_primitive());
-    if (packet.params_size)
-        packet.params_offset = uniform(params.as_raw_ptr(), params.len());
-    PaintItem filter;
-    filter.kind = DrawKind::Effect;
-    filter.resource_index = Index(frame.gpu->effects.len().to_primitive());
-    paint.resource_index = filter.resource_index;
-    frame.gpu->effects.push(rstd::move(packet));
-    Vec<PaintItem> commands;
-    commands.push(rstd::move(filter));
-    append_segment(frame, {filtered_target, 1, rg::AttachmentLoad::Clear}, rstd::move(commands));
+    paint.resource_index =
+        append_custom_pass(frame, assets, filtered_target, rstd::move(packet), geometry, effect.program, effect.params);
     paint.kind = backdrop ? DrawKind::EffectReplace : DrawKind::EffectOver;
     paint.data.params[1] = backdrop;
     rectangle_values(paint.data.uv, output);
@@ -2034,6 +2066,174 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, Image
     frame.stats->effect_capture_pixels += capture_pixels;
     frame.stats->effect_filter_pixels += filter_pixels;
     ++frame.stats->effect_passes;
+    return Ok(empty{});
+}
+
+auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &assets, DrawSegment &segment,
+                           Vec<PaintItem> &items, PaintItem paint, slice<visibility::ClipCoverage> clips,
+                           Serial &remaining) -> Result<empty, Error> {
+    const auto &draw = frame.custom_effects[usize(paint.resource_index)].as_BackdropEffect();
+    const auto &attachment = frame.gpu->targets[usize(segment.target)];
+    if (!effect_sampleable(attachment)) {
+        ++frame.stats->effect_unavailable;
+        return Ok(empty{});
+    }
+    const auto output = effect_output(frame, paint, clips);
+    if (output.width <= 0 || output.height <= 0)
+        return Ok(empty{});
+    const auto capture = draw.effect.capture();
+    const auto passes = draw.effect.passes();
+    const auto dx = Scalar(paint.data.row0[3]), dy = Scalar(paint.data.row1[3]);
+    const auto to_px = Transform{dx, 0, 0, dy} * draw.transform;
+    const auto bounds = draw.mask.bounds;
+    const auto origin = to_px.map({bounds.x - capture.padding_x, bounds.y - capture.padding_y});
+    const auto width = bounds.width + 2 * capture.padding_x, height = bounds.height + 2 * capture.padding_y;
+    const auto xx = to_px.a * width, xy = to_px.b * width;
+    const auto yx = to_px.c * height, yy = to_px.d * height;
+    const Rect domain{origin.x + rstd::cmp::min(xx, Scalar(0)) + rstd::cmp::min(yx, Scalar(0)),
+                      origin.y + rstd::cmp::min(xy, Scalar(0)) + rstd::cmp::min(yy, Scalar(0)),
+                      __builtin_fabs(xx) + __builtin_fabs(yx), __builtin_fabs(xy) + __builtin_fabs(yy)};
+    if (!domain.valid() || !finite(float(domain.x)) || !finite(float(domain.y)) || !finite(float(domain.width)) ||
+        !finite(float(domain.height)) || domain.width <= 0 || domain.height <= 0)
+        return Ok(empty{});
+    const auto max_extent = assets.session.device().limits().maxImageDimension2D;
+    const auto capture_limit = rstd::cmp::min(max_extent, capture.max_extent);
+    const auto scale = rstd::cmp::min(capture.scale == EffectScale::Half ? 0.5 : 1.0,
+                                      Scalar(capture_limit) / rstd::cmp::max(domain.width, domain.height));
+    const auto capture_extent = [&](Scalar size) -> Index {
+        return rstd::cmp::min(capture_limit, Index(rstd::cmp::max(1.0, __builtin_ceil(size * scale))));
+    };
+    const auto round_extent = [](Scalar size) -> Index { return Index(rstd::cmp::max(1.0, __builtin_round(size))); };
+    const VkExtent2D visible{Index(output.width), Index(output.height)};
+    VkExtent2D extents[1 + max_backdrop_passes]{{capture_extent(domain.width), capture_extent(domain.height)}};
+    const auto pixels = [](VkExtent2D size) -> Serial { return Serial(size.width) * size.height; };
+    const auto capture_pixels = pixels(extents[0]);
+    Serial budget = capture_pixels + pixels(visible), filtered_pixels{};
+    for (usize i{}; i < passes.len(); ++i) {
+        auto &size = extents[i.to_primitive() + 1];
+        if (i + usize(1) == passes.len()) {
+            size = visible;
+        } else {
+            const auto resolution = passes[i].resolution;
+            if (resolution.width * dx > max_extent || resolution.height * dy > max_extent) {
+                ++frame.stats->effect_budget_skips;
+                return Ok(empty{});
+            }
+            size = {round_extent(resolution.width * dx), round_extent(resolution.height * dy)};
+        }
+        budget += pixels(size) * passes[i].program.layout().sampler_count;
+        filtered_pixels += pixels(size);
+    }
+    if (budget > remaining || frame.gpu->effects.len() + passes.len() > usize(256)) {
+        ++frame.stats->effect_budget_skips;
+        return Ok(empty{});
+    }
+    auto unavailable = [&](Error error) -> Result<empty, Error> {
+        if (assets.session.lost())
+            return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
+        if (error.stage == Stage::Pending)
+            ++frame.stats->effect_pending;
+        else
+            ++frame.stats->effect_unavailable;
+        return Ok(empty{});
+    };
+    const auto format = attachment.image.description().format;
+    vk::RenderPassResourceDesc signature;
+    signature.color_format = vk::ToVkType(format);
+    auto composite = assets.custom_composite(signature, true);
+    if (composite.is_err())
+        return unavailable(composite.unwrap_err());
+    const auto replace = composite.unwrap().pipeline;
+    const Transform final_roi{
+        output.width / domain.width,          0, 0, output.height / domain.height, (output.x - domain.x) / domain.width,
+        (output.y - domain.y) / domain.height};
+    auto packets = Vec<EffectPacket>::with_capacity(passes.len());
+    for (usize i{}; i < passes.len(); ++i) {
+        const auto &pass = passes[i];
+        auto pipeline = assets.custom_pipeline(pass.program);
+        if (pipeline.is_err())
+            return unavailable(pipeline.unwrap_err());
+        EffectPacket packet{
+            .count = pass.program.layout().sampler_count, .pipeline = pipeline.unwrap(), .composite = replace.clone()};
+        if (!effect_mapping(packet.roi, i + usize(1) == passes.len() ? final_roi : Transform{}))
+            return Ok(empty{});
+        packets.push(rstd::move(packet));
+    }
+
+    // Acquire the whole chain before modifying the attachment or emitting any passes.
+    auto targets = Vec<Target>::with_capacity(passes.len() + usize(2));
+    for (usize i{}; i < passes.len() + usize(2); ++i) {
+        auto target = i == usize() ? frame.gpu->resources->target(textures, visible, format)
+                                   : frame.gpu->resources->target(textures, extents[(i - usize(1)).to_primitive()]);
+        if (target.is_err()) {
+            while (!targets.is_empty())
+                frame.gpu->resources->release(targets.pop().unwrap(), true);
+            auto error = target.unwrap_err();
+            if (error.stage != Stage::FrameResourceLimit)
+                return Err(error);
+            ++frame.stats->effect_budget_skips;
+            return Ok(empty{});
+        }
+        targets.push(target.unwrap());
+    }
+    const auto original = Index(frame.gpu->targets.len().to_primitive());
+    for (auto &target : targets)
+        add_effect_target(frame, rstd::move(target));
+    const auto captured = original + 1;
+    const PassSample prefix{segment.target, segment.version};
+    append_segment(frame, segment, rstd::move(items));
+    items = {};
+    ++segment.version;
+    segment.load = rg::AttachmentLoad::Load;
+    append_effect(frame, DrawKind::BackdropFilter, backdrop_snapshot(visible, Index(output.x), Index(output.y)),
+                  original, prefix);
+    auto sample = backdrop_snapshot(extents[0]);
+    sample.params[1] = 2;
+    sample.uv[0] = float(domain.x);
+    sample.uv[1] = float(domain.y);
+    sample.uv[2] = float(domain.width / extents[0].width);
+    sample.uv[3] = float(domain.height / extents[0].height);
+    append_effect(frame, DrawKind::BackdropFilter, sample, captured, prefix);
+
+    for (usize i{}; i < passes.len(); ++i) {
+        const auto &pass = passes[i];
+        auto &packet = packets[i];
+        const auto final = i + usize(1) == passes.len();
+        const auto logical = final ? Size{domain.width / dx, domain.height / dy} : pass.resolution;
+        EffectGeometry geometry{};
+        geometry.output[0] = float(logical.width);
+        geometry.output[1] = float(logical.height);
+        for (Index j{}; j < packet.count; ++j) {
+            const auto input = pass.inputs[j];
+            packet.inputs[j] = {DrawKind::BackdropFilter, captured + input, 1, ImageSampling::Linear};
+            auto &metadata = geometry.inputs[j];
+            metadata.uv.row0[0] = metadata.uv.row1[1] = metadata.bounds[2] = metadata.bounds[3] = 1;
+            const auto extent = extents[input];
+            metadata.extent[0] = float(extent.width);
+            metadata.extent[1] = float(extent.height);
+            metadata.extent[2] = 1.f / extent.width;
+            metadata.extent[3] = 1.f / extent.height;
+        }
+        const auto destination = captured + Index(i.to_primitive()) + 1;
+        const auto index =
+            append_custom_pass(frame, assets, destination, rstd::move(packet), geometry, pass.program, pass.params);
+        if (final) {
+            paint.resource_index = index;
+            paint.source_target = destination;
+        }
+    }
+    paint.kind = DrawKind::EffectReplace;
+    paint.data.params[1] = 1;
+    rectangle_values(paint.data.uv, output);
+    paint.data.color[0] = float(output.x);
+    paint.data.color[1] = float(output.y);
+    paint.source_version = 1;
+    paint.original_target = original;
+    items.push(rstd::move(paint));
+    remaining -= budget;
+    frame.stats->effect_capture_pixels += capture_pixels;
+    frame.stats->effect_filter_pixels += filtered_pixels;
+    frame.stats->effect_passes += passes.len().to_primitive();
     return Ok(empty{});
 }
 
@@ -2077,8 +2277,13 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &
         Vec<PaintItem> items;
         for (auto &paint : logical_items[index]) {
             if (paint.kind == DrawKind::Effect) {
-                rstd_try(append_custom_effect(frame, textures, images, assets, segment, items, rstd::move(paint),
-                                              coverage, remaining_effect_samples));
+                if (frame.custom_effects[usize(paint.resource_index)].is_BackdropEffect()) {
+                    rstd_try(append_backdrop_chain(frame, textures, assets, segment, items, rstd::move(paint), coverage,
+                                                   remaining_effect_samples));
+                } else {
+                    rstd_try(append_custom_effect(frame, textures, images, assets, segment, items, rstd::move(paint),
+                                                  coverage, remaining_effect_samples));
+                }
                 continue;
             }
             if ((paint.kind == DrawKind::Composite || layer_composite(paint.kind)) && paint.resource_index) {
@@ -2419,7 +2624,7 @@ auto UiAssets::custom_layout() -> Result<empty, Error> {
         return Ok(empty{});
     vrento::resource_registry::PipelineLayoutRequest request;
     vk::DescriptorSetInfo set;
-    for (Index binding{}; binding < 6; ++binding)
+    for (Index binding{}; binding < 2 + max_effect_inputs; ++binding)
         set.bindings.push({binding,
                            binding < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                            1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
@@ -3296,9 +3501,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (!count)
         count = 1;
     const auto effects = Index(frame.gpu->effects.len().to_primitive());
-    VkDescriptorPoolSize pool_sizes[]{{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 4},
-                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 3 + effects},
-                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, effects * 2}};
+    VkDescriptorPoolSize pool_sizes[]{
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 4},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 3 + effects * (max_effect_inputs - 3)},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, effects * 2}};
     VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool_info.maxSets = count;
     pool_info.poolSizeCount = effects ? 3 : 2;

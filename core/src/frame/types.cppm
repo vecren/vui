@@ -99,6 +99,7 @@ class FrameDraw {
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;
                              Transform transform; Index clip; RenderId node;)),
               (BackdropBlur, (vui::Shape mask; Scalar sigma; Transform transform; Index clip; RenderId node;)),
+              (BackdropEffect, (vui::Shape mask; vui::BackdropEffect effect; Transform transform; Index clip; RenderId node;)),
               (Effect, (EffectProgram program; EffectParams params; vui::Shape shape; Transform transform;
                         Index clip; RenderId node; Option<BackdropSampling> backdrop;
                         Vec<ResolvedEffectTexture> inputs;)),
@@ -496,6 +497,10 @@ class FramePlanner {
                 const auto &value = op.as_BackdropBlur();
                 output_.passes[usize(target)].draws.push(
                     FrameDraw::BackdropBlur(value.mask, value.sigma, state.transform, state.clip, id));
+            } else if (op.is_BackdropEffect()) {
+                const auto &value = op.as_BackdropEffect();
+                output_.passes[usize(target)].draws.push(
+                    FrameDraw::BackdropEffect(value.mask, value.effect, state.transform, state.clip, id));
             } else if (op.is_Effect()) {
                 const auto &value = op.as_Effect();
                 if (auto inputs = resolve_effect_inputs(value.inputs.as_slice())) {

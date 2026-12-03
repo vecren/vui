@@ -112,6 +112,23 @@ auto same_draw(const FrameDraw &a, const FrameDraw &b) -> bool {
         const auto &x = a.as_BackdropBlur(), &y = b.as_BackdropBlur();
         return x.mask == y.mask && x.sigma == y.sigma && x.transform == y.transform && x.clip == y.clip;
     }
+    if (a.is_BackdropEffect() && b.is_BackdropEffect()) {
+        const auto &x = a.as_BackdropEffect(), &y = b.as_BackdropEffect();
+        return x.mask == y.mask && x.transform == y.transform && x.clip == y.clip &&
+               x.effect.capture() == y.effect.capture() &&
+               !first_difference(x.effect.passes(), y.effect.passes(),
+                                 [](const BackdropPass &p, const BackdropPass &q) {
+                                     const auto layout = p.program.layout();
+                                     if (layout != q.program.layout() || p.program.words() != q.program.words() ||
+                                         p.program.entry_point() != q.program.entry_point() ||
+                                         p.params.bytes() != q.params.bytes() || p.resolution != q.resolution)
+                                         return false;
+                                     for (Index i{}; i < layout.sampler_count; ++i)
+                                         if (p.inputs[i] != q.inputs[i])
+                                             return false;
+                                     return true;
+                                 });
+    }
     if (a.is_Effect() && b.is_Effect()) {
         const auto &x = a.as_Effect(), &y = b.as_Effect();
         return x.program.layout() == y.program.layout() && x.program.entry_point() == y.program.entry_point() &&

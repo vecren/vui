@@ -8,10 +8,13 @@ using namespace rstd::prelude;
 using rstd::bytes::Bytes;
 
 export namespace vui {
+inline constexpr Index max_effect_inputs = 8;
+inline constexpr Index max_backdrop_passes = 8;
 struct EffectLayout {
     Index abi_version{1}, sampler_count{1}, params_bytes{};
+    auto input_capacity() const -> Index { return abi_version == 1 ? 4 : abi_version == 2 ? max_effect_inputs : 0; }
     auto valid() const -> bool {
-        return abi_version == 1 && sampler_count >= 1 && sampler_count <= 4 && params_bytes <= 1024;
+        return sampler_count >= 1 && sampler_count <= input_capacity() && params_bytes <= 1024;
     }
     friend auto operator==(const EffectLayout &, const EffectLayout &) -> bool = default;
 };
@@ -87,6 +90,52 @@ class EffectParams {
 };
 
 auto effect_params(const EffectProgram &program, Bytes uniforms) -> Result<EffectParams, EffectError>;
+
+struct BackdropCapture {
+    Scalar padding_x{}, padding_y{};
+    EffectScale scale{EffectScale::Full};
+    Index max_extent{2048};
+    friend auto operator==(const BackdropCapture &, const BackdropCapture &) -> bool = default;
+};
+
+struct BackdropPass {
+    class Inputs {
+        Index count_{};
+        Index slots_[max_effect_inputs]{};
+
+      public:
+        constexpr Inputs() = default;
+        template <class... I>
+            requires(sizeof...(I) < max_effect_inputs)
+        constexpr Inputs(Index first, I... rest) : count_(1 + sizeof...(I)), slots_{first, Index(rest)...} {}
+        constexpr auto count() const -> Index { return count_; }
+        constexpr auto operator[](Index i) const -> Index { return slots_[i]; }
+    };
+
+    EffectProgram program;
+    EffectParams params;
+    Size resolution; // Logical texture extent; empty for the final pass.
+    Inputs inputs;   // Zero is the capture; n refers to pass n - 1.
+};
+
+// Each pass uses the padded capture's normalized coordinates, even when the final output is clipped.
+class BackdropEffect {
+    struct Data;
+    rstd::sync::Arc<Data> data_;
+    BackdropEffect(BackdropCapture capture, Vec<BackdropPass> passes);
+
+  public:
+    BackdropEffect(const BackdropEffect &);
+    auto operator=(const BackdropEffect &) -> BackdropEffect &;
+    BackdropEffect(BackdropEffect &&) noexcept;
+    auto operator=(BackdropEffect &&) noexcept -> BackdropEffect &;
+    ~BackdropEffect();
+
+    static auto make(BackdropCapture capture, slice<BackdropPass> passes) -> Result<BackdropEffect, EffectError>;
+    auto valid() const -> bool;
+    auto capture() const -> BackdropCapture;
+    auto passes() const [[clang::lifetimebound]] -> slice<BackdropPass>;
+};
 
 class EffectTextureSource {
     RSTD_ENUM(EffectTextureSource, (Image, (ImageData data;)), (Content, (ContentSource source;)))

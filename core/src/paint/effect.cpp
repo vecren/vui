@@ -44,6 +44,50 @@ auto effect_params(const EffectProgram &program, Bytes uniforms) -> Result<Effec
     return Ok(EffectParams(program.id(), rstd::move(uniforms)));
 }
 
+struct BackdropEffect::Data {
+    BackdropCapture capture;
+    Vec<BackdropPass> passes;
+};
+
+BackdropEffect::BackdropEffect(BackdropCapture capture, Vec<BackdropPass> passes)
+    : data_(rstd::sync::Arc<Data>::make(Data{capture, rstd::move(passes)})) {}
+BackdropEffect::BackdropEffect(const BackdropEffect &other) : data_(other.data_.clone()) {}
+auto BackdropEffect::operator=(const BackdropEffect &other) -> BackdropEffect & {
+    if (this != &other)
+        data_ = other.data_.clone();
+    return *this;
+}
+BackdropEffect::BackdropEffect(BackdropEffect &&) noexcept = default;
+auto BackdropEffect::operator=(BackdropEffect &&) noexcept -> BackdropEffect & = default;
+BackdropEffect::~BackdropEffect() = default;
+auto BackdropEffect::valid() const -> bool { return bool(data_); }
+auto BackdropEffect::capture() const -> BackdropCapture { return data_->capture; }
+auto BackdropEffect::passes() const -> slice<BackdropPass> { return data_->passes.as_slice(); }
+
+auto BackdropEffect::make(BackdropCapture capture, slice<BackdropPass> passes) -> Result<BackdropEffect, EffectError> {
+    if (passes.len() > usize(max_backdrop_passes))
+        return Err(EffectError::Limit);
+    if (passes.is_empty() || !BackdropSampling{capture.padding_x, capture.padding_y, capture.scale}.valid() ||
+        !capture.max_extent)
+        return Err(EffectError::InvalidBindings);
+    auto owned = Vec<BackdropPass>::with_capacity(passes.len());
+    for (usize i{}; i < passes.len(); ++i) {
+        const auto &pass = passes[i];
+        if (!pass.program.valid() || !pass.program.layout().valid())
+            return Err(EffectError::InvalidProgram);
+        const auto size = pass.resolution;
+        const bool final = i + usize(1) == passes.len();
+        if (!pass.params.matches(pass.program) || pass.inputs.count() != pass.program.layout().sampler_count ||
+            (final ? size != Size{} : !size.valid() || size.width <= 0 || size.height <= 0))
+            return Err(EffectError::InvalidBindings);
+        for (Index j{}; j < pass.inputs.count(); ++j)
+            if (usize(pass.inputs[j]) > i)
+                return Err(EffectError::InvalidBindings);
+        owned.push(BackdropPass(pass));
+    }
+    return Ok(BackdropEffect(capture, rstd::move(owned)));
+}
+
 auto EffectTexture::pixels_in(Size extent) const -> Option<Rect> {
     const auto rect = source_pixels ? *source_pixels : Rect{0, 0, extent.width, extent.height};
     if (!extent.valid() || !rect.valid() || rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.height <= 0 ||
@@ -108,5 +152,21 @@ void Canvas::texture_effect(Rect dst, const EffectProgram &program, const Effect
 void Canvas::backdrop_effect(Shape mask, const EffectProgram &program, const EffectParams &params,
                              BackdropSampling input, slice<EffectTexture> extra) {
     draw_effect(mask, program, params, Some(input), extra);
+}
+
+void Canvas::backdrop_effect(Shape mask, const BackdropEffect &effect) {
+    if (!active())
+        return;
+    if (!mask.valid() || !effect.valid()) {
+        reject(RecordingError::InvalidValue);
+        return;
+    }
+    if (mask.empty())
+        return;
+    include(mask.bounds);
+    if (!active())
+        return;
+    local_replay_ = false;
+    operations_.push(DrawOp::BackdropEffect(mask.normalized(), effect));
 }
 } // namespace vui

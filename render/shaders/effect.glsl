@@ -1,6 +1,17 @@
 #ifndef VUI_EFFECT_GLSL
 #define VUI_EFFECT_GLSL
 
+#ifndef VUI_EFFECT_ABI
+#define VUI_EFFECT_ABI 1
+#endif
+#if VUI_EFFECT_ABI == 1
+#define VUI_EFFECT_SLOTS 4
+#elif VUI_EFFECT_ABI == 2
+#define VUI_EFFECT_SLOTS 8
+#else
+#error Unsupported Vui effect ABI
+#endif
+
 struct VuiEffectTexture {
     vec4 row0;
     vec4 row1;
@@ -10,7 +21,7 @@ struct VuiEffectTexture {
 
 layout(std140, set = 0, binding = 0) uniform VuiEffectGeometry {
     vec4 output_size;
-    VuiEffectTexture inputs[4];
+    VuiEffectTexture inputs[VUI_EFFECT_SLOTS];
 } vui_effect;
 
 vec2 vui_effect_uv(int slot, vec2 uv) {

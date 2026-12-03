@@ -164,13 +164,14 @@ auto is_ubo(const SpvReflectDescriptorBinding &binding) -> bool {
            (binding.block.type_description->decoration_flags & SPV_REFLECT_DECORATION_BLOCK);
 }
 
-auto is_engine_block(const SpvReflectBlockVariable &block) -> bool {
-    if (block.padded_size != 272 || block.member_count != 2 || block.members[0].offset != 0 ||
+auto is_engine_block(const SpvReflectBlockVariable &block, Word capacity) -> bool {
+    if (block.padded_size != 16 + 64 * capacity || block.member_count != 2 || block.members[0].offset != 0 ||
         !block.members[0].word_offset.offset || !is_float_vec(block.members[0], 4))
         return false;
     const auto &slots = block.members[1];
-    if (slots.offset != 16 || !slots.word_offset.offset || slots.array.dims_count != 1 || slots.array.dims[0] != 4 ||
-        slots.array.stride != 64 || slots.member_count != 4 || slots.padded_size != 256)
+    if (slots.offset != 16 || !slots.word_offset.offset || slots.array.dims_count != 1 ||
+        slots.array.dims[0] != capacity || slots.array.stride != 64 || slots.member_count != 4 ||
+        slots.padded_size != 64 * capacity)
         return false;
     for (Word i = 0; i < 4; ++i)
         if (slots.members[i].offset != i * 16 || !slots.members[i].word_offset.offset ||
@@ -281,7 +282,7 @@ auto check_interface(SpirvEffectAsset asset, const SpvReflectShaderModule &modul
     if (decl.descriptors != count || module.descriptor_binding_count != count)
         return Some(
             reject(asset, "descriptor count does not match the requested layout"_str, EffectError::InvalidBindings));
-    bool seen[6]{};
+    bool seen[2 + max_effect_inputs]{};
     for (Word i = 0; i < module.descriptor_binding_count; ++i) {
         const auto &binding = module.descriptor_bindings[i];
         const auto b = binding.binding;
@@ -293,8 +294,8 @@ auto check_interface(SpirvEffectAsset asset, const SpvReflectShaderModule &modul
             return Some(EffectError::InvalidBindings);
         }
         seen[b] = true;
-        if (b == 0 && (!is_ubo(binding) || !is_engine_block(binding.block)))
-            return Some(reject(asset, "binding 0 must be the 272-byte Vui engine std140 block"_str,
+        if (b == 0 && (!is_ubo(binding) || !is_engine_block(binding.block, asset.layout.input_capacity())))
+            return Some(reject(asset, "binding 0 does not match the requested Vui effect ABI"_str,
                                EffectError::InvalidBindings));
         if (b == 1) {
             const auto reflected = is_ubo(binding) ? std140(binding.block, decl).size : 0;
