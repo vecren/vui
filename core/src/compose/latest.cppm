@@ -2,6 +2,7 @@ export module vui.compose:latest;
 import :lifecycle;
 import :inputs;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 template <class T> struct LatestVersion {
@@ -10,24 +11,23 @@ template <class T> struct LatestVersion {
 };
 template <class T> struct LatestCell {
     Serial identity{new_session()};
-    Option<rstd::rc::Rc<LatestVersion<T>>> current;
+    Option<Rc<LatestVersion<T>>> current;
 };
 template <class T> class LatestSnapshot {
     using Stored = typename InputTraits<T>::Stored;
-    rstd::rc::Rc<LatestVersion<Stored>> version_;
+    Rc<LatestVersion<Stored>> version_;
 
   public:
-    explicit LatestSnapshot(rstd::rc::Rc<LatestVersion<Stored>> value) : version_(rstd::move(value)) {}
+    explicit LatestSnapshot(Rc<LatestVersion<Stored>> value) : version_(rstd::move(value)) {}
     auto value() const -> decltype(auto) { return InputTraits<T>::replay(version_->value); }
 };
 template <class T> class Latest {
     using Stored = typename InputTraits<T>::Stored;
-    Remembered<rstd::rc::Rc<LatestCell<Stored>>> cell_;
+    Remembered<Rc<LatestCell<Stored>>> cell_;
     Serial identity_;
 
   public:
-    Latest(Remembered<rstd::rc::Rc<LatestCell<Stored>>> cell, Serial identity)
-        : cell_(rstd::move(cell)), identity_(identity) {}
+    Latest(Remembered<Rc<LatestCell<Stored>>> cell, Serial identity) : cell_(rstd::move(cell)), identity_(identity) {}
     auto get() const -> ComposeResult<LatestSnapshot<T>> {
         auto saved = cell_.get();
         if (saved.is_err())
@@ -43,8 +43,8 @@ namespace compiler {
 template <class T> auto latest_value(CompositionContext &scope, Key key, T value) -> ComposeResult<Latest<T>> {
     using Stored = typename InputTraits<T>::Stored;
     using Cell = LatestCell<Stored>;
-    auto saved = scope.template remember<rstd::rc::Rc<Cell>>(
-        rstd::move(key), []() -> ComposeResult<rstd::rc::Rc<Cell>> { return Ok(rstd::rc::make_rc<Cell>()); });
+    auto saved = scope.template remember<Rc<Cell>>(
+        rstd::move(key), []() -> ComposeResult<Rc<Cell>> { return Ok(rstd::rc::make_rc<Cell>()); });
     if (saved.is_err())
         return Err(saved.unwrap_err());
     auto memory = saved.unwrap();

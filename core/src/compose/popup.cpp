@@ -1,6 +1,7 @@
 module vui.compose;
 import :popup;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 namespace vui::compose {
 namespace {
@@ -14,7 +15,7 @@ struct PopupPositionState {
 
 struct PopupLayout {
     Insets insets;
-    rstd::rc::Rc<PopupPositionState> position;
+    Rc<PopupPositionState> position;
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
         if (context.child_count() == usize())
@@ -104,13 +105,13 @@ struct WindowPopupHost {
 };
 
 struct PopupSlot {
-    rstd::rc::Rc<PopupFunction> callback;
+    Rc<PopupFunction> callback;
     rstd::rc::Weak<ComposeSignal> signal;
     Option<vui::Popup> popup;
     Option<Binding> binding;
     vui::PopupOptions options;
     Insets content_insets;
-    rstd::rc::Rc<PopupPositionState> position{rstd::rc::make_rc<PopupPositionState>()};
+    Rc<PopupPositionState> position{rstd::rc::make_rc<PopupPositionState>()};
     Option<UiId> anchor;
     Binding anchor_geometry, anchor_visibility;
     bool anchor_visible{};
@@ -170,8 +171,8 @@ auto anchor_bounds(const Option<RelativeGeometry> &geometry) -> Option<Rect> {
     return rect.valid() ? Some(rect) : None<Rect>();
 }
 
-auto configure_placement(rstd::rc::Rc<PopupSlot> &receiver, const Option<PopupPlacement> &placement,
-                         CommittedContext &context) -> ComposeResult<empty> {
+auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &placement, CommittedContext &context)
+    -> ComposeResult<empty> {
     auto slot = receiver.get();
     auto &ui = context.session().document();
     Option<UiId> target;
@@ -265,8 +266,8 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
     if (!options.content_insets.valid() || !finite(options.content_insets.left + options.content_insets.right) ||
         !finite(options.content_insets.top + options.content_insets.bottom))
         return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
-    auto made = context.runtime<PopupSlot>(
-        []() -> ComposeResult<rstd::rc::Rc<PopupSlot>> { return Ok(rstd::rc::make_rc<PopupSlot>()); });
+    auto made =
+        context.runtime<PopupSlot>([]() -> ComposeResult<Rc<PopupSlot>> { return Ok(rstd::rc::make_rc<PopupSlot>()); });
     if (made.is_err())
         return Err(made.unwrap_err());
     auto slot = made.unwrap();

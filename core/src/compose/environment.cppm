@@ -2,6 +2,7 @@ export module vui.compose:environment;
 import :types;
 import :inputs;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 struct LocalValue {
@@ -26,10 +27,10 @@ template <class T> struct LocalStored final : LocalValue {
 template <class T> class CompositionLocal;
 class CompositionEnvironment;
 template <class T> class LocalSnapshot {
-    rstd::rc::Rc<LocalValue> value_;
+    Rc<LocalValue> value_;
     friend class CompositionEnvironment;
     friend class CompositionContext;
-    explicit LocalSnapshot(rstd::rc::Rc<LocalValue> value) : value_(rstd::move(value)) {}
+    explicit LocalSnapshot(Rc<LocalValue> value) : value_(rstd::move(value)) {}
 
   public:
     auto value() const -> decltype(auto) {
@@ -38,11 +39,11 @@ template <class T> class LocalSnapshot {
 };
 class LocalBinding {
     Serial identity_;
-    rstd::rc::Rc<LocalValue> value_;
+    Rc<LocalValue> value_;
     template <class T> friend class CompositionLocal;
     friend class CompositionEnvironment;
     friend class CompositionContext;
-    LocalBinding(Serial identity, rstd::rc::Rc<LocalValue> value) : identity_(identity), value_(rstd::move(value)) {}
+    LocalBinding(Serial identity, Rc<LocalValue> value) : identity_(identity), value_(rstd::move(value)) {}
 
   public:
     LocalBinding(const LocalBinding &) = default;
@@ -54,12 +55,12 @@ class LocalBinding {
 };
 template <class T> class CompositionLocal {
     Serial identity_{new_session()};
-    rstd::rc::Rc<LocalValue> default_;
+    Rc<LocalValue> default_;
     friend class CompositionContext;
     friend class CompositionEnvironment;
     auto fallback() const -> LocalBinding { return LocalBinding(identity_, default_.clone()); }
-    template <class A> static auto capture(A &&value) -> rstd::rc::Rc<LocalValue> {
-        return rstd::rc::Rc<LocalValue>(new LocalStored<T>(InputTraits<T>::capture(rstd::forward<A>(value))));
+    template <class A> static auto capture(A &&value) -> Rc<LocalValue> {
+        return Rc<LocalValue>(new LocalStored<T>(InputTraits<T>::capture(rstd::forward<A>(value))));
     }
 
   public:
@@ -82,7 +83,7 @@ struct LocalEnvironmentData {
     Vec<LocalBinding> values;
 };
 class CompositionEnvironment {
-    rstd::rc::Rc<LocalEnvironmentData> data_;
+    Rc<LocalEnvironmentData> data_;
     friend class CompositionContext;
     auto resolve(const LocalBinding &) const -> const LocalBinding &;
 

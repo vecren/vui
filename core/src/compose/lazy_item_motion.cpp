@@ -3,6 +3,7 @@ import :lazy_item_motion;
 import :runtime;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui::compose {
 namespace {
@@ -87,7 +88,7 @@ auto start_placement(UiDocument &doc, UiId node, Point offset, AnimationOptions 
 }
 
 struct LazyItemAnimator::LayerElement {
-    rstd::rc::Rc<Layer> state;
+    Rc<Layer> state;
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
         auto root = previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Stack, style);
         context.owns_children();
@@ -227,7 +228,7 @@ auto LazyItemAnimator::start_exiting(UiDocument &doc, LazyItemGhost ghost, Point
 
 auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<LazyAnimatedItem> geometry,
                               const Vec<LazyVisibleItemInfo> &visible, LazyItemViewport viewport,
-                              Point anchor_correction, const rstd::rc::Rc<Box<LazyMoveCompletion>> &completion)
+                              Point anchor_correction, const Rc<Box<LazyMoveCompletion>> &completion)
     -> Result<empty, UiError> {
     auto same = [](const LazyAnimatedItem &a, const LazyAnimatedItem &b) {
         return a.node == b.node && same_item(a.index, a.key, b.index, b.key);

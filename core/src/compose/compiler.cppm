@@ -4,6 +4,7 @@ import :element;
 import :types;
 export import :inputs;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
@@ -85,12 +86,12 @@ template <class Tag, class Signature, class F> struct Invocation {
     using Storage = Arguments<Tag, Signature>;
     F function;
     typename Signature::Parameters values;
-    rstd::rc::Rc<ComponentParameters> retained;
+    Rc<ComponentParameters> retained;
 
-    static auto retain(void *address) -> rstd::rc::Rc<ComponentParameters> {
+    static auto retain(void *address) -> Rc<ComponentParameters> {
         auto &call = *static_cast<Invocation *>(address);
         if (!call.retained)
-            call.retained = rstd::rc::Rc<ComponentParameters>(new Storage(rstd::move(call.values)));
+            call.retained = Rc<ComponentParameters>(new Storage(rstd::move(call.values)));
         return call.retained.clone();
     }
     static auto evaluate(void *address) -> Element {
@@ -99,7 +100,7 @@ template <class Tag, class Signature, class F> struct Invocation {
             ? static_cast<const Storage &>(*call.retained.get()).values : call.values;
         return Signature::evaluate(call.function, parameters);
     }
-    static auto restart(void *address, rstd::rc::Rc<ComponentParameters> parameters) -> rstd::rc::Rc<ViewFunction> {
+    static auto restart(void *address, Rc<ComponentParameters> parameters) -> Rc<ViewFunction> {
         auto &call = *static_cast<Invocation *>(address);
         return rstd::rc::make_rc<ViewFunction>(
             [function = rstd::move(call.function),

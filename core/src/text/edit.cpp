@@ -2,6 +2,7 @@ module vui;
 import :text.edit;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui {
 namespace {
@@ -140,7 +141,7 @@ struct TextEdit::Impl {
         return publish(rstd::move(next), changed ? History::Insert : History::None);
     }
 };
-TextEdit::TextEdit(rstd::rc::Rc<Box<Impl>> data) : data_(rstd::move(data)) {}
+TextEdit::TextEdit(Rc<Box<Impl>> data) : data_(rstd::move(data)) {}
 TextEdit::~TextEdit() = default;
 TextEdit::TextEdit(TextEdit &&) = default;
 auto TextEdit::operator=(TextEdit &&) -> TextEdit & = default;

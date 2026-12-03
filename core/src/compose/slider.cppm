@@ -5,6 +5,7 @@ import :runtime;
 import :callables;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 struct SliderInteractionCallbacks {
@@ -30,9 +31,8 @@ struct SliderChangeFunction {
               })) {}
 };
 
-auto slider_element(Element track, Element thumb, Scalar value, rstd::rc::Rc<SliderChangeFunction> changed,
-                    SliderOptions options, ref<str> label, SliderInteractionCallbacks interaction,
-                    rstd::source_location source) -> Element;
+auto slider_element(Element track, Element thumb, Scalar value, Rc<SliderChangeFunction> changed, SliderOptions options,
+                    ref<str> label, SliderInteractionCallbacks interaction, rstd::source_location source) -> Element;
 
 template <class F>
 auto slider(Element track, Element thumb, Scalar value, [[clang::annotate("vui.compose.deferred.v2")]] F changed,

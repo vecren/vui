@@ -4,6 +4,7 @@ import :element;
 import :types;
 
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 namespace vui::compose {
 auto focus_policy_behavior(const ElementFocus &) -> BehaviorDeclaration;
@@ -26,7 +27,7 @@ class FocusRequester {
     struct Targets {
         Vec<rstd::rc::Weak<Attachment>> entries;
     };
-    rstd::rc::Rc<Targets> targets_;
+    Rc<Targets> targets_;
 
     friend struct FocusRequesterBehavior;
     template <class F>

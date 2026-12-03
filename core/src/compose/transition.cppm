@@ -2,6 +2,7 @@ export module vui.compose:transition;
 import :callables;
 import :runtime;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 enum class LayerOrder { IncomingAbove, OutgoingAbove };
@@ -69,7 +70,7 @@ struct TransitionPreview {
 
 class TransitionPlayback {
     struct State;
-    rstd::rc::Rc<State> state_;
+    Rc<State> state_;
     friend struct TransitionHost;
 
   public:
@@ -92,7 +93,7 @@ class TransitionPlayback {
 
 [[clang::annotate("vui.compose.hook.v2")]]
 auto transition_content(const Key &target, Content content, const AnimatedContentOptions &options,
-                        Option<TransitionPreview> preview, rstd::rc::Rc<TransitionPlayback> playback,
+                        Option<TransitionPreview> preview, Rc<TransitionPlayback> playback,
                         Vec<ParkedTransitionLayer> parked = {}, Option<TransitionLayerResolver> resolve = {},
                         bool allow_preview_handoff = true, CallSite site = {0, rstd::source_location::current()})
     -> Element;

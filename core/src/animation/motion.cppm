@@ -2,6 +2,7 @@ export module vui:animation.motion;
 import :runtime.session;
 import :animation.state;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 export namespace vui {
 struct StateAnimationMotionError {
     Option<UiError> ui;
@@ -157,7 +158,7 @@ template <class Projection> class StateAnimationMotion {
         motion_.binding.disconnect();
     }
     static auto create(UiSession &session, UiId root, StateAnimationProgram program, Vec<PropertyKey> keys,
-                       Projection projection) -> Result<rstd::rc::Rc<StateAnimationMotion>, StateAnimationMotionError> {
+                       Projection projection) -> Result<Rc<StateAnimationMotion>, StateAnimationMotionError> {
         if (!session.document().valid(root))
             return Err(StateAnimationMotionError{Some(UiError::InvalidId), {}, {}});
         if (keys.is_empty() || keys.len() > usize(256))

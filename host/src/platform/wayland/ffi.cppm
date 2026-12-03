@@ -19,9 +19,8 @@ struct WaylandFunctions {
     decltype(&::wl_proxy_get_user_data) wl_proxy_get_user_data{};
     decltype(&::wl_proxy_set_user_data) wl_proxy_set_user_data{};
 };
-static const WaylandFunctions *vui_wayland_functions{};
-static auto vui_wayland_api() -> const WaylandFunctions & {
-    return *__atomic_load_n(&vui_wayland_functions, __ATOMIC_ACQUIRE);
+extern "C" {
+static auto vui_wayland_api() -> const WaylandFunctions &;
 }
 } // namespace ffi
 
@@ -209,9 +208,18 @@ inline constexpr auto alias_WL_TOUCH_RELEASE_SINCE_VERSION = WL_TOUCH_RELEASE_SI
 #undef WL_PRIVATE
 
 module vui.host:platform.wayland.ffi;
+import rstd;
 import rstd.dlopn;
+using rstd::sync::atomic::Atomic;
+using rstd::sync::atomic::Ordering;
 
 namespace ffi {
+static constinit Atomic<const WaylandFunctions *> wayland_functions;
+
+extern "C" {
+static auto vui_wayland_api() -> const WaylandFunctions & { return *wayland_functions.load(Ordering::Acquire); }
+}
+
 class WaylandDispatch {
     rstd::dlopn::Library library_;
     WaylandFunctions functions_;
@@ -320,7 +328,7 @@ auto WaylandDispatch::open() -> rstd::Result<rstd::sync::Arc<WaylandDispatch>, r
     LOAD(wl_proxy_get_user_data);
     LOAD(wl_proxy_set_user_data);
 #undef LOAD
-    __atomic_store_n(&vui_wayland_functions, &api->functions_, __ATOMIC_RELEASE);
+    wayland_functions.store(&api->functions_, Ordering::Release);
     *cached = Some(shared.clone());
     return Ok(rstd::move(shared));
 }

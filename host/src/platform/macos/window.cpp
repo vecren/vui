@@ -3,6 +3,8 @@ module;
 
 module vui.host;
 import :platform.macos.window;
+using rstd::sync::atomic::Atomic;
+using rstd::sync::atomic::Ordering;
 
 namespace vui::host::detail {
 using namespace rstd::prelude;
@@ -137,10 +139,10 @@ struct MacosWindow::Impl {
         Index pixel_width{}, pixel_height{};
         Scalar scale{1};
         Serial revision{}, chrome_generation{}, dropped{};
-        bool ready{}, active{}, redraw{}, close_requested{}, minimized{}, suspended{}, fullscreen{}, maximized{},
-            tracing{};
+        bool ready{}, redraw{}, close_requested{}, minimized{}, suspended{}, fullscreen{}, maximized{}, tracing{};
     };
     ffi::MacosWindow *native{};
+    Atomic<bool> active;
     mutable rstd::sync::Mutex<Cache> cache;
     InputQueue input;
     InputTraceSource trace;
@@ -148,6 +150,12 @@ struct MacosWindow::Impl {
     Vec<DisplayInfo> previous_displays;
     Option<TextInputState> text_state;
 
+    auto is_active() const -> bool { return active.load(Ordering::Acquire); }
+    void stop_input() {
+        // Serialize deactivation with input queue insertion.
+        auto state = cache.lock().unwrap();
+        active.store(false, Ordering::Release);
+    }
     auto snapshot(bool consume) -> MacosSnapshot {
         MacosSnapshot result;
         {
@@ -173,7 +181,7 @@ struct MacosWindow::Impl {
     }
     void emit(InputEvent event, double timestamp = -1) {
         auto state = cache.lock().unwrap();
-        if (!state->active)
+        if (!is_active())
             return;
         event.sample_time = finite(timestamp) && timestamp >= 0 && timestamp * 1e9 < Scalar(~Serial{})
                                 ? SampleTime{native_clock, Serial(timestamp * 1e9), 1'000'000, TimeOrigin::Native}
@@ -204,19 +212,19 @@ struct MacosWindow::Impl {
             state->suspended = value.suspended;
             state->fullscreen = value.fullscreen;
             ++state->revision;
-            if (state->active)
+            if (self.is_active())
                 state->redraw = true;
         }
         if (state->maximized != value.maximized) {
             state->maximized = value.maximized;
-            state->redraw |= state->active;
+            state->redraw |= self.is_active();
         }
         state->ready = true;
     }
     static auto can_drag(void *context, double x, double y) -> bool {
         const auto &self = *static_cast<Impl *>(context);
         auto state = self.cache.lock().unwrap();
-        return state->active && state->chrome_generation == state->revision + 1 &&
+        return self.is_active() && state->chrome_generation == state->revision + 1 &&
                window_chrome_role_at(state->chrome_regions.as_slice(), {x, y}) == WindowChromeRole::Drag;
     }
     static void event(void *context, const ffi::MacosEvent &value) {
@@ -224,7 +232,7 @@ struct MacosWindow::Impl {
         using Kind = ffi::MacosEventKind;
         if (value.kind == Kind::Close || value.kind == Kind::Redraw) {
             auto state = self.cache.lock().unwrap();
-            if (state->active) {
+            if (self.is_active()) {
                 state->redraw = true;
                 state->close_requested |= value.kind == Kind::Close;
             }
@@ -329,6 +337,7 @@ struct MacosWindow::Impl {
 MacosWindow::MacosWindow() : impl_(Box<Impl>::make()) {}
 MacosWindow::~MacosWindow() {
     auto *owner = rstd::move(impl_).into_raw().as_raw_ptr();
+    owner->stop_input();
     ffi::macos_destroy(owner->native, owner, [](void *context) {
         (void)Box<Impl>::from_raw(mut_ptr<Impl>::from_raw_parts(static_cast<Impl *>(context)));
     });
@@ -339,20 +348,19 @@ void MacosWindow::drain_retired() { ffi::macos_drain_retired(); }
 auto MacosWindow::open(const char *title, Index width, Index height, WindowDecoration decoration) -> bool {
     if (!on_main_thread() || impl_->native || !title || !width || !height || width > 32768 || height > 32768)
         return false;
-    {
-        auto state = impl_->cache.lock().unwrap();
-        state->active = true;
-    }
+    impl_.get()->active.store(true, Ordering::Release);
     auto native_decoration = ffi::MacosDecoration::System;
     if (decoration == WindowDecoration::Client)
         native_decoration = ffi::MacosDecoration::Client;
     else if (decoration == WindowDecoration::Frameless)
         native_decoration = ffi::MacosDecoration::Frameless;
-    impl_.get()->native = ffi::macos_open(title, width, height, native_decoration, impl_.get(),
-                                          {Impl::event, Impl::geometry, Impl::transaction, Impl::can_drag});
+    impl_.get()->native =
+        ffi::macos_open(title, width, height, native_decoration, impl_.get(),
+                        {Impl::event, Impl::geometry, Impl::transaction, Impl::can_drag,
+                         [](const void *context) { return static_cast<const Impl *>(context)->is_active(); }});
     if (!impl_->native) {
         auto state = impl_->cache.lock().unwrap();
-        state->active = false;
+        impl_.get()->active.store(false, Ordering::Release);
         state->ready = false;
         impl_.get()->input.clear();
         return false;
@@ -360,10 +368,7 @@ auto MacosWindow::open(const char *title, Index width, Index height, WindowDecor
     return alive();
 }
 void MacosWindow::deactivate() {
-    {
-        auto state = impl_->cache.lock().unwrap();
-        state->active = false;
-    }
+    impl_.get()->stop_input();
     ffi::macos_deactivate(impl_->native);
     if (on_main_thread()) {
         impl_.get()->text_state = None();

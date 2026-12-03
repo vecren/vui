@@ -3,6 +3,7 @@ import vui.controls;
 import vui.compose;
 import :style;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace examples {
 using namespace vui;
@@ -28,7 +29,7 @@ struct ButtonSkin {
     }
 };
 struct SkinRegistration {
-    rstd::rc::Rc<ButtonSkin> skin;
+    Rc<ButtonSkin> skin;
     Option<Binding> paint, status;
     explicit SkinRegistration(ButtonSkin value) : skin(rstd::rc::make_rc<ButtonSkin>(rstd::move(value))) {}
 };
@@ -41,7 +42,7 @@ struct SkinnedButtonElement {
         namespace cx = vui::compose;
         auto prepared = button.prepare(context, previous, style);
         if (prepared.is_err()) return Err(prepared.unwrap_err());
-        auto state = context.runtime<SkinRegistration>([this]() -> cx::ComposeResult<rstd::rc::Rc<SkinRegistration>> {
+        auto state = context.runtime<SkinRegistration>([this]() -> cx::ComposeResult<Rc<SkinRegistration>> {
             return Ok(rstd::rc::make_rc<SkinRegistration>(ButtonSkin{ImageRegion(frame), border, {}}));
         });
         if (state.is_err()) return Err(state.unwrap_err());

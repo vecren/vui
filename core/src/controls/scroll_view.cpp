@@ -2,6 +2,7 @@ module vui.controls;
 import :scroll_view;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui {
 namespace {
@@ -91,7 +92,7 @@ void ScrollInteraction::publish_user_activity(bool previous) {
 
 auto ScrollbarActivity::active() const -> bool { return owner_.upgrade().is_some(); }
 
-void ScrollbarActivity::start(const rstd::rc::Rc<ScrollInteraction> &owner) {
+void ScrollbarActivity::start(const Rc<ScrollInteraction> &owner) {
     if (active())
         return;
     owner_ = owner.downgrade();
@@ -132,7 +133,7 @@ auto ScrollInteraction::begin_wheel_delta(Serial gesture) -> bool {
 
 ScrollInteraction::WheelDelta::~WheelDelta() { (void)finish(); }
 
-auto ScrollInteraction::WheelDelta::finish() const -> Option<rstd::rc::Rc<ScrollInteraction>> {
+auto ScrollInteraction::WheelDelta::finish() const -> Option<Rc<ScrollInteraction>> {
     auto live = owner.upgrade();
     if (!live || (*live)->gesture_ != gesture || (*live)->mode_ != Mode::WheelDelta)
         return None();
@@ -141,7 +142,7 @@ auto ScrollInteraction::WheelDelta::finish() const -> Option<rstd::rc::Rc<Scroll
     value.lease_.revoke();
     value.mode_ = Mode::Idle;
     ++value.gesture_;
-    return owned ? rstd::move(live) : None<rstd::rc::Rc<ScrollInteraction>>();
+    return owned ? rstd::move(live) : None<Rc<ScrollInteraction>>();
 }
 
 void ScrollInteraction::wheel_moved(DeviceId device) {
@@ -269,7 +270,7 @@ auto ScrollInteraction::write_pull(Scalar pull, const ViewportMetrics &metrics) 
 }
 
 struct ScrollInteraction::Ancestor {
-    rstd::rc::Rc<ScrollInteraction> owner;
+    Rc<ScrollInteraction> owner;
     Point delta, remainder, consumed;
     ViewportMetrics metrics;
 };
@@ -1174,7 +1175,7 @@ auto ScrollInteraction::make(UiSession &session, UiId root, UiId viewport, Scrol
                              Signal<void(UserScroll)> &changed, Signal<void(bool)> &activity_changed,
                              Option<Box<ScrollDeltaResolver>> &resolve_delta,
                              Option<Box<ScrollSnapLayout>> &snap_layout)
-    -> Result<rstd::rc::Rc<ScrollInteraction>, ControlError> {
+    -> Result<Rc<ScrollInteraction>, ControlError> {
     auto owner = rstd::rc::make_rc<ScrollInteraction>(session, root, viewport, style, focus_on_pointer, changed,
                                                       activity_changed, resolve_delta, snap_layout);
     auto self = owner.downgrade();

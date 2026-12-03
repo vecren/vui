@@ -1,5 +1,7 @@
 export module vui:types;
 import rstd;
+using rstd::sync::atomic::Atomic;
+using rstd::sync::atomic::Ordering;
 
 export namespace vui {
 using Scalar = double;
@@ -164,8 +166,8 @@ struct UiRelation {
 };
 
 inline auto new_session() -> Serial {
-    static Serial next = 1;
-    auto result = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED);
+    static constinit Atomic<Serial> next{1};
+    auto result = next.fetch_add(1, Ordering::Relaxed);
     if (!result)
         rstd::panic("vui session identity exhausted");
     return result;

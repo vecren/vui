@@ -105,7 +105,7 @@ struct MacosWindow {
     MacosTextState text_state;
     MacosGeometry dimensions;
     MacosDecoration decoration{MacosDecoration::System};
-    bool active{true}, cancelling_text{}, pointer_inside{}, focused{}, window_drag_press{};
+    bool cancelling_text{}, pointer_inside{}, focused{}, window_drag_press{};
     MacosWindow *retired_next{};
     void *retired_owner{};
     void (*destroy_owner)(void *){};
@@ -131,7 +131,7 @@ struct MacosWindow {
             [surrounding release];
         }
     }
-    auto is_active() const -> bool { return __atomic_load_n(&active, __ATOMIC_ACQUIRE); }
+    auto is_active() const -> bool { return callbacks.is_active(context); }
     void hide_system_title_bar() const {
         if (decoration != MacosDecoration::Client)
             return;
@@ -364,7 +364,6 @@ void macos_destroy(MacosWindow *window, void *owner, void (*destroy_owner)(void 
             destroy_owner(owner);
         return;
     }
-    __atomic_store_n(&window->active, false, __ATOMIC_RELEASE);
     window->retired_owner = owner;
     window->destroy_owner = destroy_owner;
     if (macos_on_main_thread()) {
@@ -399,7 +398,8 @@ auto macos_post_empty_event() -> bool {
 }
 auto macos_open(const char *title, uint32_t width, uint32_t height, MacosDecoration decoration, void *context,
                 MacosCallbacks callbacks) -> MacosWindow * {
-    if (!macos_on_main_thread() || !title || !width || !height || width > 32768 || height > 32768)
+    if (!macos_on_main_thread() || !title || !width || !height || width > 32768 || height > 32768 ||
+        !callbacks.is_active)
         return nullptr;
     macos_drain_retired();
     @autoreleasepool {
@@ -470,7 +470,6 @@ auto macos_open(const char *title, uint32_t width, uint32_t height, MacosDecorat
 void macos_deactivate(MacosWindow *window) {
     if (!window)
         return;
-    __atomic_store_n(&window->active, false, __ATOMIC_RELEASE);
     if (macos_on_main_thread()) {
         @autoreleasepool {
             window->cancel_text();

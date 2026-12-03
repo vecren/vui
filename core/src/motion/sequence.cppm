@@ -1,6 +1,7 @@
 export module vui:motion.sequence;
 import :document.interface;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 enum class AnimationSequenceFailure { Closed, Inactive, Reentrant, InvalidValue, Limit, Animation, Ui };
@@ -54,7 +55,7 @@ class AnimationGate {
         bool signaled{};
         Vec<rstd::rc::Weak<animation_detail::RunState>> waiters;
     };
-    rstd::rc::Rc<State> state_{rstd::rc::make_rc<State>()};
+    Rc<State> state_{rstd::rc::make_rc<State>()};
     friend struct animation_detail::RunState;
 
   public:
@@ -374,9 +375,9 @@ inline auto AnimationGate::signal() const -> AnimationSequenceResult<bool> {
     return Ok(true);
 }
 class AnimationRun {
-    rstd::rc::Rc<animation_detail::RunState> state_;
+    Rc<animation_detail::RunState> state_;
     friend class AnimationScope;
-    explicit AnimationRun(rstd::rc::Rc<animation_detail::RunState> state) : state_(rstd::move(state)) {}
+    explicit AnimationRun(Rc<animation_detail::RunState> state) : state_(rstd::move(state)) {}
 
   public:
     AnimationRun() = default;
@@ -418,14 +419,14 @@ class AnimationRun {
 class AnimationScope {
     UiDocument *document_;
     BindingGuard lifetime_;
-    Vec<rstd::rc::Rc<animation_detail::RunState>> runs_;
+    Vec<Rc<animation_detail::RunState>> runs_;
     bool activated_{}, closed_{};
     AnimationScope(UiDocument &document, bool active)
         : document_(&document), lifetime_(document.lifetime()), activated_(active) {}
 
   public:
-    static auto create(UiDocument &document, bool activated = true) -> rstd::rc::Rc<AnimationScope> {
-        return rstd::rc::Rc<AnimationScope>(new AnimationScope(document, activated));
+    static auto create(UiDocument &document, bool activated = true) -> Rc<AnimationScope> {
+        return Rc<AnimationScope>(new AnimationScope(document, activated));
     }
     ~AnimationScope() { close(); }
     auto activate() -> AnimationSequenceResult<empty> {
@@ -464,7 +465,7 @@ class AnimationScope {
     auto cancel() -> AnimationSequenceResult<empty> {
         if (lifetime_.alive() && !document_->can_animate())
             return Err(AnimationSequenceError{AnimationSequenceFailure::Reentrant});
-        auto pending = rstd::exchange(runs_, Vec<rstd::rc::Rc<animation_detail::RunState>>{});
+        auto pending = rstd::exchange(runs_, Vec<Rc<animation_detail::RunState>>{});
         for (auto &run : pending)
             run.get()->finish(AnimationRunEndReason::Cancelled);
         return Ok(empty{});
@@ -474,7 +475,7 @@ class AnimationScope {
             return;
         closed_ = true;
         activated_ = false;
-        auto pending = rstd::exchange(runs_, Vec<rstd::rc::Rc<animation_detail::RunState>>{});
+        auto pending = rstd::exchange(runs_, Vec<Rc<animation_detail::RunState>>{});
         for (auto &run : pending)
             run.get()->finish(AnimationRunEndReason::ScopeClosed);
     }

@@ -4,6 +4,7 @@ import :runtime;
 import :element;
 import :callables;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 struct PopupPlacement {
@@ -56,7 +57,7 @@ struct PopupFunction {
               })) {}
 };
 struct PopupElement {
-    rstd::rc::Rc<PopupFunction> callback;
+    Rc<PopupFunction> callback;
     PopupOptions options;
     bool has_overlays{};
     auto prepare(PrepareContext &, Option<UiId>, NodeStyle) -> ComposeResult<UiNodeRef>;

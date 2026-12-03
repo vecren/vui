@@ -14,6 +14,7 @@ import :state.targets;
 import :document.phase;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui {
 struct DocumentIntrinsicSize {
@@ -50,7 +51,7 @@ struct DocumentNode {
     bool paint_dirty{true};
     Serial repaint_mount{};
     bool premeasured{};
-    rstd::rc::Rc<DocumentPhaseObservation> phase_observations[4];
+    Rc<DocumentPhaseObservation> phase_observations[4];
     DisplayList content;
     Option<Box<RenderProperties>> frozen_paint;
     Serial mount_generation{1}, relation_generation{1};

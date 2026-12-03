@@ -8,6 +8,7 @@ import :runtime;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 using rstd::cmp::max;
 using rstd::cmp::min;
 
@@ -113,9 +114,7 @@ struct RangeSliderElement {
         if (previous && !state)
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidId)));
         auto slot = rstd_try(context.runtime<RangeSliderCallback>(
-            []() -> ComposeResult<rstd::rc::Rc<RangeSliderCallback>> {
-                return Ok(rstd::rc::make_rc<RangeSliderCallback>());
-            }));
+            []() -> ComposeResult<Rc<RangeSliderCallback>> { return Ok(rstd::rc::make_rc<RangeSliderCallback>()); }));
         auto node = previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
         context.style(node, style);
         if (!state)

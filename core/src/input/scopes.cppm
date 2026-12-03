@@ -2,6 +2,7 @@ export module vui:input.scopes;
 import :document.interface;
 import :input.protocol;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 inline auto input_descendant(const InputSnapshot &snapshot, UiId root, UiId id) -> bool {
@@ -83,10 +84,10 @@ class InputScopeRegistration {
         Option<FocusBookmark> restore;
         Vec<FocusBookmark> focus_history;
     };
-    rstd::rc::Rc<State> state_;
+    Rc<State> state_;
     Binding lifetime_;
     friend class InputScopes;
-    InputScopeRegistration(rstd::rc::Rc<State> state, Binding lifetime)
+    InputScopeRegistration(Rc<State> state, Binding lifetime)
         : state_(rstd::move(state)), lifetime_(rstd::move(lifetime)) {}
 
   public:
@@ -120,7 +121,7 @@ class InputScopes {
     };
     UiDocument &document_;
     Serial owner_{new_session()}, next_{1};
-    Vec<rstd::rc::Rc<InputScopeState>> scopes_;
+    Vec<Rc<InputScopeState>> scopes_;
     Vec<Request> requests_;
     Vec<ScopeEvent> scope_events_;
     Vec<FocusRequestEvent> focus_events_;

@@ -1,6 +1,7 @@
 module vui;
 import :document.interface;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 namespace vui {
 auto UiDocument::bind_subcomposition_receiver(UiId id,
@@ -15,7 +16,7 @@ auto UiDocument::bind_subcomposition_receiver(UiId id,
     return Ok(SubcompositionLease(rstd::move(state), rstd::move(binding)));
 }
 
-auto UiDocument::install_subcomposition(UiId id, rstd::rc::Rc<DocumentSubcomposition> state) -> Result<empty, UiError> {
+auto UiDocument::install_subcomposition(UiId id, Rc<DocumentSubcomposition> state) -> Result<empty, UiError> {
     if (!can_route())
         return Err(UiError::Routing);
     auto node = resolve(id);
@@ -145,7 +146,7 @@ auto UiDocument::dispatch_subcompositions() -> Result<usize, UiError> {
         bool &busy;
         ~Guard() { busy = false; }
     } guard{subcomposition_dispatching_};
-    Vec<rstd::rc::Rc<DocumentSubcomposition>> ready;
+    Vec<Rc<DocumentSubcomposition>> ready;
     for (auto target : subcomposition_nodes_) {
         auto node = resolve(target);
         if (!node || !mounted(target))

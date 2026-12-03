@@ -5,6 +5,7 @@ import :runtime;
 import :element;
 import :focus;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 class ActionContext {
@@ -49,7 +50,7 @@ struct ClickFunction {
               })) {}
 };
 struct ButtonClickSlot {
-    rstd::rc::Rc<ClickFunction> callback;
+    Rc<ClickFunction> callback;
     rstd::rc::Weak<ComposeSignal> signal;
     Option<Binding> binding;
     Binding action;
@@ -57,7 +58,7 @@ struct ButtonClickSlot {
     Serial revision{};
 };
 struct ButtonElement {
-    rstd::rc::Rc<ClickFunction> clicked;
+    Rc<ClickFunction> clicked;
     ButtonStyle appearance;
     ButtonOptions options;
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef>;

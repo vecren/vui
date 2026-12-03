@@ -1,6 +1,7 @@
 module vui;
 import :document.interface;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 namespace vui {
 auto DocumentPhaseTransaction::protect(state::GraphView graph) -> Option<state::StateError> {
@@ -24,7 +25,7 @@ void DocumentPhaseTransaction::report(UiId node, UiPhase phase, state::StateErro
         diagnostics_.push({node, phase, error});
 }
 
-void DocumentPhaseTransaction::stage(rstd::rc::Rc<DocumentPhaseObservation> observation, bool completed) {
+void DocumentPhaseTransaction::stage(Rc<DocumentPhaseObservation> observation, bool completed) {
     for (auto &entry : candidates)
         if (entry.observation->target == observation->target && entry.observation->phase == observation->phase) {
             entry = {rstd::move(observation), completed};
@@ -82,7 +83,7 @@ auto UiDocument::observe_phase(UiId id, UiPhase phase) -> DocumentPhaseReadScope
                                   bool(node.phase_observations[static_cast<unsigned>(phase)]));
 }
 
-void UiDocument::schedule_phase(rstd::rc::Rc<DocumentPhaseObservation> observation) {
+void UiDocument::schedule_phase(Rc<DocumentPhaseObservation> observation) {
     auto node = resolve(observation->target);
     if (!observation->active || observation->pending || !node || node->mount_generation != observation->mount ||
         !mounted(observation->target))
@@ -164,7 +165,7 @@ auto UiDocument::publish_phase_reads(DocumentPhaseTransaction &transaction) -> O
         auto &slot = resolve(observation->target)->phase_observations[static_cast<unsigned>(observation->phase)];
         if (slot)
             slot.get()->close();
-        slot = observation->dependencies.is_empty() ? rstd::rc::Rc<DocumentPhaseObservation>{} : observation;
+        slot = observation->dependencies.is_empty() ? Rc<DocumentPhaseObservation>{} : observation;
         observation.get()->active = true;
     }
     transaction.published = true;

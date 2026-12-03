@@ -2,6 +2,7 @@ export module vui.compose:types;
 export import vui;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 class Key {
@@ -174,17 +175,17 @@ struct NodeLink {
     bool active{}, alive{true};
 };
 class NodeRef {
-    rstd::rc::Rc<NodeLink> link_;
+    Rc<NodeLink> link_;
 
   public:
     NodeRef() : link_(rstd::rc::make_rc<NodeLink>()) {}
-    explicit NodeRef(rstd::rc::Rc<NodeLink> link) : link_(rstd::move(link)) {}
+    explicit NodeRef(Rc<NodeLink> link) : link_(rstd::move(link)) {}
     auto id() const -> ComposeResult<UiId> {
         if (!link_->alive || !link_->active)
             return Err(ComposeError(ComposeStage::Closed));
         return Ok(link_->id);
     }
-    auto link() const -> rstd::rc::Rc<NodeLink> { return link_.clone(); }
+    auto link() const -> Rc<NodeLink> { return link_.clone(); }
 };
 struct ComposeSignal {
     UiDocument *document{};

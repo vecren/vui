@@ -5,6 +5,7 @@ import :environment;
 import :saveable;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 struct ViewFunction {
@@ -15,10 +16,10 @@ struct ViewFunction {
 };
 struct MovableIdentity {
     Serial identity{new_session()};
-    rstd::rc::Rc<ViewFunction> view;
+    Rc<ViewFunction> view;
     rstd::rc::Weak<ComposeSignal> owner;
     rstd::source_location source;
-    MovableIdentity(rstd::rc::Rc<ViewFunction> content, rstd::source_location location)
+    MovableIdentity(Rc<ViewFunction> content, rstd::source_location location)
         : view(rstd::move(content)), source(location) {}
 };
 struct ComponentParameters {
@@ -52,7 +53,7 @@ struct ElementFocus {
     Option<FocusProperties> properties;
     Option<Focusability> target;
     Option<FocusDestination> restorer;
-    rstd::rc::Rc<ElementFocusRoute> route, restore_route;
+    Rc<ElementFocusRoute> route, restore_route;
     bool group{};
 };
 enum class ModifierKind { Style, Gap, Padding, Format, Color, Reference, Behavior, Focus };
@@ -64,7 +65,7 @@ struct ElementModifier {
     Color color;
     Option<NodeRef> reference;
     Option<BehaviorDeclaration> behavior;
-    rstd::rc::Rc<ElementFocus> focus;
+    Rc<ElementFocus> focus;
     explicit ElementModifier(ModifierKind value) : kind(value) {}
     ElementModifier(const ElementModifier &other)
         : kind(other.kind), style(other.style), scalar(other.scalar),
@@ -87,14 +88,14 @@ struct ElementModifier {
 };
 struct ElementData;
 class [[clang::annotate("vui.compose.element.v1")]] Element {
-    rstd::rc::Rc<ElementData> data_;
+    Rc<ElementData> data_;
     auto copy() const -> Element;
     auto owned() && -> Element;
-    friend auto with_saved_item(Element, rstd::rc::Rc<SaveableStateHolder>, Key, SaveableAccess) -> Element;
+    friend auto with_saved_item(Element, Rc<SaveableStateHolder>, Key, SaveableAccess) -> Element;
 
   public:
     Element();
-    explicit Element(rstd::rc::Rc<ElementData> data);
+    explicit Element(Rc<ElementData> data);
     Element(const Element &);
     Element(Element &&) noexcept;
     auto operator=(const Element &) -> Element &;
@@ -140,13 +141,13 @@ struct ElementData {
     Option<UiImageValue> image;
     Vec<Element> children;
     rstd::any::TypeId component_type{rstd::any::TypeId::of<void>()};
-    rstd::rc::Rc<ViewFunction> view;
-    rstd::rc::Rc<MovableIdentity> movable;
-    rstd::rc::Rc<ComponentParameters> parameters;
+    Rc<ViewFunction> view;
+    Rc<MovableIdentity> movable;
+    Rc<ComponentParameters> parameters;
     Serial evaluation{};
     usize evaluated_call{};
-    rstd::rc::Rc<AdapterFunction> adapter;
-    rstd::rc::Rc<ElementFocus> focus;
+    Rc<AdapterFunction> adapter;
+    Rc<ElementFocus> focus;
     Option<NodeRef> reference;
     Option<LayoutConstraints> premeasure;
     Option<SavedItemSource> saved_item;
@@ -160,7 +161,7 @@ struct ElementData {
     ElementData(const ElementData &other);
 };
 inline Element::Element() : data_(rstd::rc::make_rc<ElementData>()) {}
-inline Element::Element(rstd::rc::Rc<ElementData> data) : data_(rstd::move(data)) {}
+inline Element::Element(Rc<ElementData> data) : data_(rstd::move(data)) {}
 inline Element::Element(const Element &other) : data_(other.data_.clone()) {}
 inline Element::Element(Element &&) noexcept = default;
 inline auto Element::operator=(const Element &other) -> Element & {
@@ -252,8 +253,8 @@ auto image(ImageData value, ImageFit fit, rstd::source_location source = rstd::s
     -> Element;
 namespace detail {
 template <class Tag, class F>
-auto component_data(Key key, F &&evaluate, rstd::source_location source,
-                    rstd::rc::Rc<ComponentParameters> parameters, bool precompose) -> rstd::rc::Rc<ElementData> {
+auto component_data(Key key, F &&evaluate, rstd::source_location source, Rc<ComponentParameters> parameters,
+                    bool precompose) -> Rc<ElementData> {
     auto data = rstd::rc::make_rc<ElementData>();
     data.get()->kind = ElementKind::Component;
     data.get()->key = Some(rstd::move(key));
@@ -267,13 +268,13 @@ auto component_data(Key key, F &&evaluate, rstd::source_location source,
 }
 template <class Tag, class F>
 auto component(Key key, F evaluate, rstd::source_location source = rstd::source_location::current(),
-               rstd::rc::Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {
+               Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {
     return Element(detail::component_data<Tag>(rstd::move(key), rstd::move(evaluate), source, rstd::move(parameters),
                                                precompose));
 }
 template <class Tag, class F>
 auto component(CallIdentity identity, F evaluate, rstd::source_location source = rstd::source_location::current(),
-               rstd::rc::Rc<ComponentParameters> parameters = {}) -> Element {
+               Rc<ComponentParameters> parameters = {}) -> Element {
     return component<Tag>(Key{Serial{}}, rstd::move(evaluate), source, rstd::move(parameters))
         .identity(rstd::move(identity));
 }
@@ -289,6 +290,6 @@ auto element(T config, Vec<Element> children = {}, rstd::source_location source 
     return Element(rstd::move(data));
 }
 auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> ComposeResult<Element>;
-auto with_saved_item(Element value, rstd::rc::Rc<SaveableStateHolder> holder, Key key,
+auto with_saved_item(Element value, Rc<SaveableStateHolder> holder, Key key,
                      SaveableAccess access = SaveableAccess::ReadWrite) -> Element;
 } // namespace vui::compose

@@ -2,6 +2,7 @@ export module vui.controls:button;
 import vui;
 import :types;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 namespace vui {
 class ButtonTintState {
     UiSession &session_;
@@ -42,7 +43,7 @@ class ButtonTintState {
     ButtonTintState(UiSession &session, UiId button, UiId target, ButtonTintStyle style, ButtonStatus status);
     ~ButtonTintState();
     static auto make(UiSession &session, UiId button, UiId target, ButtonTintStyle style, ButtonStatus status)
-        -> Result<rstd::rc::Rc<ButtonTintState>, ControlError>;
+        -> Result<Rc<ButtonTintState>, ControlError>;
     auto target() const -> UiId { return target_; }
     auto set_frame_interval(Serial value) -> Result<empty, UiError>;
     auto status() const -> ButtonTintStatus { return {current_, transitioning_, error_}; }
@@ -69,7 +70,7 @@ class ButtonState {
     ButtonOptions options_;
     Color original_background_;
     Scalar original_radius_{};
-    Option<rstd::rc::Rc<ButtonTintState>> tint_;
+    Option<Rc<ButtonTintState>> tint_;
     Signal<void(EventContext &, const ClickEvent &)> clicked_;
     Signal<void(UiDocument &, UiId, const ButtonStatus &)> status_changed_;
     Signal<void(UiDocument &, const ButtonInteraction &)> interactions_;

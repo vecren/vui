@@ -1,6 +1,7 @@
 export module vui:runtime.update;
 import :document.interface;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 class UiSession;
@@ -28,7 +29,7 @@ class UiUpdates {
     explicit UiUpdates(UiDocument &document) : document_(document) {}
     template <class T>
         requires rstd::Impled<T, UiUpdateParticipant>
-    auto bind(rstd::rc::Rc<T> receiver) -> Result<Binding, UiError> {
+    auto bind(Rc<T> receiver) -> Result<Binding, UiError> {
         if (closed_)
             return Err(UiError::Cancelled);
         if (document_.routing())
@@ -36,7 +37,7 @@ class UiUpdates {
         if (entries_.len() + incoming_.len() >= usize(4096))
             return Err(UiError::Limit);
         struct Adapter {
-            rstd::rc::Rc<T> receiver;
+            Rc<T> receiver;
             auto pending() const -> bool { return rstd::as<UiUpdateParticipant>(*receiver.get()).pending(); }
             auto update(UiSession &session) -> Result<empty, UiError> {
                 return rstd::as<UiUpdateParticipant>(*receiver.get()).update(session);

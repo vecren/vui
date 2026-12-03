@@ -2,6 +2,7 @@ export module vui.controls:popup;
 import vui;
 import :types;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 enum class PopupCloseReason { Escape, OutsidePress };
@@ -48,8 +49,8 @@ class Popup {
         rstd::rc::Weak<State> receiver;
         Serial identity{};
     };
-    rstd::rc::Rc<State> state_;
-    explicit Popup(rstd::rc::Rc<State> state) : state_(rstd::move(state)) {}
+    Rc<State> state_;
+    explicit Popup(Rc<State> state) : state_(rstd::move(state)) {}
     auto change(bool open) -> Result<empty, ControlError>;
     static auto initialize(UiSession &, UiId, UiId, PopupOptions, bool) -> Result<Popup, ControlError>;
     void dispose();

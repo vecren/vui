@@ -1,6 +1,7 @@
 export module vui.controls:slider;
 import vui;
 import :types;
+using rstd::rc::Rc;
 
 export namespace vui {
 using namespace rstd::prelude;
@@ -38,7 +39,7 @@ class SliderTouchGesture {
         auto observe(InputContext &context, const InputPacket &packet) -> InputDecision;
         void cancel(InputContext &context, CancelReason);
     };
-    Option<rstd::rc::Rc<Recognizer>> recognizer_;
+    Option<Rc<Recognizer>> recognizer_;
     ParticipantRegistration registration_;
 
   public:

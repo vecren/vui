@@ -3,6 +3,7 @@ import :transition;
 import :compiler;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui::compose::detail {
 namespace {
@@ -29,7 +30,7 @@ struct Segment {
     Serial duration{};
     Option<Serial> preview;
     SpringSpec settle;
-    rstd::rc::Rc<GhostPaint> ghost;
+    Rc<GhostPaint> ghost;
 
     auto clone() const -> Segment {
         return {id, from, to, visual, copy_some(on_end), duration, preview, settle, ghost};
@@ -103,7 +104,7 @@ struct TransitionLayout {
 };
 
 struct SnapshotElement {
-    rstd::rc::Rc<GhostPaint> ghost;
+    Rc<GhostPaint> ghost;
 
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
         const auto node =
@@ -125,7 +126,7 @@ struct SnapshotElement {
     }
 };
 
-auto snapshot(UiSession &session, UiId node) -> rstd::rc::Rc<GhostPaint> {
+auto snapshot(UiSession &session, UiId node) -> Rc<GhostPaint> {
     const auto *published = session.visual_update();
     if (!published || !session.document().frame_current(published->revision()))
         return {};
@@ -413,7 +414,7 @@ struct TransitionHost {
     struct Layers {
         UiId primary, peer;
     };
-    rstd::rc::Rc<State> state;
+    Rc<State> state;
     SegmentPlan plan;
     compose::State<Serial> invalidation;
 
@@ -438,7 +439,7 @@ struct TransitionHost {
             } else if (options.transition && options.transition->duration_ns) {
                 const auto &transition = *options.transition;
                 auto peer = *state.current;
-                rstd::rc::Rc<GhostPaint> ghost;
+                Rc<GhostPaint> ghost;
                 bool keep{};
                 for (const auto &layer : parked)
                     keep |= layer.key == peer.key;
@@ -495,7 +496,7 @@ struct TransitionHost {
         return next;
     }
 
-    static auto layer(PageLayer page, TransitionLayerRole role, Scalar z, rstd::rc::Rc<GhostPaint> ghost,
+    static auto layer(PageLayer page, TransitionLayerRole role, Scalar z, Rc<GhostPaint> ghost,
                       const Option<TransitionLayerResolver> &resolve, rstd::source_location source) -> Element {
         const auto live = role == TransitionLayerRole::Current;
         const auto visible = role != TransitionLayerRole::Parked;
@@ -519,7 +520,7 @@ struct TransitionHost {
 
     static auto compose(CompositionContext &context, const Key &target, const Content &content,
                         const AnimatedContentOptions &options, const Option<TransitionPreview> &preview,
-                        const rstd::rc::Rc<TransitionPlayback> &playback, const Vec<ParkedTransitionLayer> &parked,
+                        const Rc<TransitionPlayback> &playback, const Vec<ParkedTransitionLayer> &parked,
                         const Option<TransitionLayerResolver> &resolve, bool allow_preview_handoff,
                         rstd::source_location source) -> Element {
         auto invalidation = require(context.state<Serial>(Key{2}, 0), source);
@@ -657,9 +658,8 @@ struct TransitionHost {
 namespace {
 struct TransitionTag {};
 auto describe(const Key &target, Content content, const AnimatedContentOptions &options,
-              Option<TransitionPreview> preview, rstd::rc::Rc<TransitionPlayback> playback,
-              Vec<ParkedTransitionLayer> parked, Option<TransitionLayerResolver> resolve, bool allow_preview_handoff,
-              CallSite site) -> Element {
+              Option<TransitionPreview> preview, Rc<TransitionPlayback> playback, Vec<ParkedTransitionLayer> parked,
+              Option<TransitionLayerResolver> resolve, bool allow_preview_handoff, CallSite site) -> Element {
     if (!site.id)
         site.id = (Serial(site.source.line()) << 32) | Serial(site.source.column());
     return component<TransitionTag>(
@@ -668,12 +668,12 @@ auto describe(const Key &target, Content content, const AnimatedContentOptions &
          playback = rstd::move(playback), parked = rstd::move(parked), resolve = rstd::move(resolve),
          allow_preview_handoff, source = site.source](CompositionContext &context) mutable -> Element {
             if (!playback) {
-                auto memory = require(context.remember<rstd::rc::Rc<TransitionPlayback>>(
-                                          Key{1},
-                                          []() -> ComposeResult<rstd::rc::Rc<TransitionPlayback>> {
-                                              return Ok(rstd::rc::make_rc<TransitionPlayback>());
-                                          }),
-                                      source);
+                auto memory = require(
+                    context.remember<Rc<TransitionPlayback>>(Key{1},
+                                                             []() -> ComposeResult<Rc<TransitionPlayback>> {
+                                                                 return Ok(rstd::rc::make_rc<TransitionPlayback>());
+                                                             }),
+                    source);
                 // Keep speculative descriptions from modifying the mounted playback.
                 auto local = require(memory.get(), source)->clone();
                 return TransitionHost::compose(context, target, content, options, preview, local, parked, resolve,
@@ -687,7 +687,7 @@ auto describe(const Key &target, Content content, const AnimatedContentOptions &
 } // namespace
 
 auto transition_content(const Key &target, Content content, const AnimatedContentOptions &options,
-                        Option<TransitionPreview> preview, rstd::rc::Rc<TransitionPlayback> playback,
+                        Option<TransitionPreview> preview, Rc<TransitionPlayback> playback,
                         Vec<ParkedTransitionLayer> parked, Option<TransitionLayerResolver> resolve,
                         bool allow_preview_handoff, CallSite site) -> Element {
     return describe(target, rstd::move(content), options, rstd::move(preview), rstd::move(playback), rstd::move(parked),

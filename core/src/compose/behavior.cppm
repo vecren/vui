@@ -1,6 +1,7 @@
 export module vui.compose:behavior;
 import :types;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 enum class ModifierChange { None, Draw, Layout };
@@ -30,7 +31,7 @@ template <class T> struct AttachedBehaviorValue final : AttachedBehaviorState {
 struct AttachedBehaviorConfig {
     virtual ~AttachedBehaviorConfig() = default;
     virtual auto type() const -> rstd::any::TypeId = 0;
-    virtual auto create() const -> ComposeResult<rstd::rc::Rc<AttachedBehaviorState>> = 0;
+    virtual auto create() const -> ComposeResult<Rc<AttachedBehaviorState>> = 0;
     virtual auto validate(const AttachedBehaviorState &) const -> ComposeResult<empty> = 0;
     virtual auto update(AttachedBehaviorState &, BehaviorContext &) const -> ComposeResult<ModifierChange> = 0;
     virtual auto attach(AttachedBehaviorState &, BehaviorContext &) const -> ComposeResult<EffectLease> = 0;
@@ -46,7 +47,7 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
     T value;
     explicit AttachedBehaviorModel(T config) : value(rstd::move(config)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
-    auto create() const -> ComposeResult<rstd::rc::Rc<AttachedBehaviorState>> override {
+    auto create() const -> ComposeResult<Rc<AttachedBehaviorState>> override {
         auto created = [&]() -> ComposeResult<State> {
             if constexpr (rstd::mtp::same_as<decltype(value.create()), State>)
                 return Ok(value.create());
@@ -55,7 +56,7 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
         }();
         if (created.is_err())
             return Err(created.unwrap_err());
-        return Ok(rstd::rc::Rc<AttachedBehaviorState>(new AttachedBehaviorValue<State>(created.unwrap())));
+        return Ok(Rc<AttachedBehaviorState>(new AttachedBehaviorValue<State>(created.unwrap())));
     }
     auto validate(const AttachedBehaviorState &state) const -> ComposeResult<empty> override {
         const auto &receiver = *static_cast<const AttachedBehaviorValue<State> &>(state).receiver.get();
@@ -120,11 +121,10 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
 };
 struct BehaviorDeclaration {
     Key key;
-    rstd::rc::Rc<AttachedBehaviorConfig> config;
+    Rc<AttachedBehaviorConfig> config;
     template <class T>
     BehaviorDeclaration(Key name, T value)
-        : key(rstd::move(name)),
-          config(rstd::rc::Rc<AttachedBehaviorConfig>(new AttachedBehaviorModel<T>(rstd::move(value)))) {}
+        : key(rstd::move(name)), config(Rc<AttachedBehaviorConfig>(new AttachedBehaviorModel<T>(rstd::move(value)))) {}
     BehaviorDeclaration(const BehaviorDeclaration &other) : key(other.key), config(other.config) {}
     BehaviorDeclaration(BehaviorDeclaration &&) = default;
     auto operator=(BehaviorDeclaration other) -> BehaviorDeclaration & {

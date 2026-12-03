@@ -1,6 +1,7 @@
 module vui.compose;
 import :constraints;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 namespace vui::compose::compiler {
 struct ConstraintsTag {};
@@ -9,9 +10,9 @@ struct ConstraintBoundary {
     Option<SubcompositionLease> lease;
 };
 struct ConstraintParameters final : ComponentParameters {
-    rstd::rc::Rc<ConstraintBody> body;
+    Rc<ConstraintBody> body;
     Option<LayoutConstraints> constraints;
-    ConstraintParameters(rstd::rc::Rc<ConstraintBody> value, Option<LayoutConstraints> limits = {})
+    ConstraintParameters(Rc<ConstraintBody> value, Option<LayoutConstraints> limits = {})
         : body(rstd::move(value)), constraints(limits) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<ConstraintParameters>(); }
     auto equal(const ComponentParameters &other) const -> bool override {
@@ -23,7 +24,7 @@ struct ConstraintParameters final : ComponentParameters {
 };
 
 struct ConstraintBoundaryElement {
-    rstd::rc::Rc<ConstraintBoundary> owner;
+    Rc<ConstraintBoundary> owner;
     State<Option<SubcompositionRequest>> state;
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
         auto node =
@@ -52,14 +53,14 @@ struct ConstraintBoundaryElement {
     }
 };
 
-auto constraint_element(Key key, rstd::rc::Rc<ConstraintBody> body, rstd::source_location source) -> Element {
-    auto parameters = rstd::rc::Rc<ComponentParameters>(new ConstraintParameters(body));
+auto constraint_element(Key key, Rc<ConstraintBody> body, rstd::source_location source) -> Element {
+    auto parameters = Rc<ComponentParameters>(new ConstraintParameters(body));
     return component<ConstraintsTag>(
         rstd::move(key),
         [body = rstd::move(body), source](CompositionContext &context) mutable -> Element {
             auto state = require(context.state<Option<SubcompositionRequest>>(Key{1}, None()));
-            auto boundary = require(context.remember<rstd::rc::Rc<ConstraintBoundary>>(
-                Key{2}, []() -> ComposeResult<rstd::rc::Rc<ConstraintBoundary>> {
+            auto boundary =
+                require(context.remember<Rc<ConstraintBoundary>>(Key{2}, []() -> ComposeResult<Rc<ConstraintBoundary>> {
                     return Ok(rstd::rc::make_rc<ConstraintBoundary>());
                 }));
             auto owner = require(boundary.get())->clone();
@@ -71,8 +72,7 @@ auto constraint_element(Key key, rstd::rc::Rc<ConstraintBody> body, rstd::source
                     [body, constraints = request->constraints](CompositionContext &child) mutable {
                         return body.get()->invoke->operator()(child, constraints);
                     },
-                    source,
-                    rstd::rc::Rc<ComponentParameters>(new ConstraintParameters(body, Some(request->constraints)))));
+                    source, Rc<ComponentParameters>(new ConstraintParameters(body, Some(request->constraints)))));
                 context.on_commit([owner, request = *request](CommittedContext &committed) -> ComposeResult<empty> {
                     if (owner->lease.is_none())
                         return Err(ComposeError(ComposeStage::Action, Some(UiError::Cancelled)));
@@ -97,7 +97,7 @@ struct MeasureRequest {
 };
 
 struct MeasureBinding {
-    using State = rstd::rc::Rc<compiler::ConstraintBoundary>;
+    using State = Rc<compiler::ConstraintBoundary>;
     State owner;
     compose::State<Option<MeasureRequest>> requested;
     auto create() const -> State { return owner.clone(); }
@@ -124,8 +124,8 @@ auto layout_measurements(CompositionContext &context, Key key) -> ComposeResult<
     if (requested.is_err())
         return Err(requested.unwrap_err());
     auto state = requested.unwrap();
-    auto boundary = context.remember<rstd::rc::Rc<compiler::ConstraintBoundary>>(
-        Key(key), []() -> ComposeResult<rstd::rc::Rc<compiler::ConstraintBoundary>> {
+    auto boundary = context.remember<Rc<compiler::ConstraintBoundary>>(
+        Key(key), []() -> ComposeResult<Rc<compiler::ConstraintBoundary>> {
             return Ok(rstd::rc::make_rc<compiler::ConstraintBoundary>());
         });
     if (boundary.is_err())

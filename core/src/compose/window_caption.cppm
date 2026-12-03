@@ -2,6 +2,7 @@ export module vui.compose.window_caption;
 import vui.compose;
 
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 enum class WindowCaptionAction { Minimize, Maximize, Restore, Close };
@@ -15,6 +16,6 @@ struct WindowCaptionButton {
 
 struct WindowCaptionControls {
     NodeRef drag_region, buttons_region;
-    rstd::rc::Rc<const Vec<WindowCaptionButton>> buttons;
+    Rc<const Vec<WindowCaptionButton>> buttons;
 };
 } // namespace vui::compose

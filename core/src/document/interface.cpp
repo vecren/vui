@@ -2,6 +2,7 @@ module vui;
 import :document.interface;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui {
 auto UiDocument::validate_style(Node &node, const NodeStylePatch &patch) -> Result<NodeStyle, UiError> {
@@ -463,7 +464,7 @@ auto UiDocument::release_presentation(PresentationLease &lease, LeaseEndPolicy p
 }
 
 void UiDocument::notify_targets() {
-    Vec<rstd::rc::Rc<UiTargetState>> changed_targets;
+    Vec<Rc<UiTargetState>> changed_targets;
     for (auto &weak : value_targets_) {
         auto target = weak.upgrade();
         if (target.is_none())
@@ -479,7 +480,7 @@ void UiDocument::notify_targets() {
     value_targets_.retain([](const auto &weak) { return !weak.expired(); });
     for (auto &target : changed_targets) {
         auto &state = *target.get();
-        Vec<rstd::rc::Rc<UiTargetObserver>> callbacks;
+        Vec<Rc<UiTargetObserver>> callbacks;
         for (auto &observer : state.observers)
             if (observer->guard.alive())
                 callbacks.push(observer.clone());

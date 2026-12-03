@@ -4,6 +4,7 @@ export import :scroll_types;
 import :types;
 import :wheel_scroll_motion;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 export namespace vui {
 class ScrollView;
 class ScrollbarState;
@@ -15,7 +16,7 @@ class ScrollInteraction;
 class ScrollbarActivity {
     friend class ScrollView;
     rstd::rc::Weak<ScrollInteraction> owner_;
-    void start(const rstd::rc::Rc<ScrollInteraction> &owner);
+    void start(const Rc<ScrollInteraction> &owner);
 
   public:
     ScrollbarActivity() = default;
@@ -34,8 +35,8 @@ enum class ScrollAnimationStatus { Running, Finished, Cancelled };
 
 class ScrollAnimation {
     friend class ScrollInteraction;
-    rstd::rc::Rc<ScrollAnimationStatus> status_;
-    explicit ScrollAnimation(rstd::rc::Rc<ScrollAnimationStatus> status) : status_(rstd::move(status)) {}
+    Rc<ScrollAnimationStatus> status_;
+    explicit ScrollAnimation(Rc<ScrollAnimationStatus> status) : status_(rstd::move(status)) {}
 
   public:
     auto status() const -> ScrollAnimationStatus { return status_ ? *status_ : ScrollAnimationStatus::Cancelled; }
@@ -77,9 +78,9 @@ struct ScrollNestedReceiver {
 
 class ScrollNestedBinding {
     friend class ScrollView;
-    rstd::rc::Rc<ScrollNestedReceiver> callback_;
+    Rc<ScrollNestedReceiver> callback_;
     Binding binding_;
-    ScrollNestedBinding(rstd::rc::Rc<ScrollNestedReceiver> callback, Binding binding)
+    ScrollNestedBinding(Rc<ScrollNestedReceiver> callback, Binding binding)
         : callback_(rstd::move(callback)), binding_(rstd::move(binding)) {}
 
   public:
@@ -106,7 +107,7 @@ class ScrollInteraction {
         Serial started{};
     } x_, y_;
     struct OffsetAnimation {
-        rstd::rc::Rc<ScrollAnimationStatus> status;
+        Rc<ScrollAnimationStatus> status;
         Point from, to;
         Serial started, duration;
         bool user_scroll{};
@@ -143,7 +144,7 @@ class ScrollInteraction {
         WheelDelta(rstd::rc::Weak<ScrollInteraction> owner, Serial gesture, Box<ScrollDeltaCompletion> complete)
             : owner(rstd::move(owner)), gesture(gesture), complete(rstd::move(complete)) {}
         ~WheelDelta();
-        auto finish() const -> Option<rstd::rc::Rc<ScrollInteraction>>;
+        auto finish() const -> Option<Rc<ScrollInteraction>>;
     };
     Option<Serial> wheel_deadline_;
     DeviceId wheel_device_{};
@@ -291,7 +292,7 @@ class ScrollInteraction {
     static auto make(UiSession &session, UiId root, UiId viewport, ScrollStyle &style, bool focus_on_pointer,
                      Signal<void(UserScroll)> &changed, Signal<void(bool)> &activity_changed,
                      Option<Box<ScrollDeltaResolver>> &resolve_delta, Option<Box<ScrollSnapLayout>> &snap_layout)
-        -> Result<rstd::rc::Rc<ScrollInteraction>, ControlError>;
+        -> Result<Rc<ScrollInteraction>, ControlError>;
     void stop(bool clamp = true, bool release = true, bool request = true);
     auto rebase_offset(Point value) -> Result<empty, UiError>;
     auto animate_offset(Point value, Serial duration_ns) -> Result<ScrollAnimation, UiError>;
@@ -325,7 +326,7 @@ class ScrollState {
     Signal<void(bool)> user_scroll_activity_;
     Option<Box<ScrollDeltaResolver>> resolve_delta_;
     Option<Box<ScrollSnapLayout>> snap_layout_;
-    Option<rstd::rc::Rc<ScrollInteraction>> interaction_;
+    Option<Rc<ScrollInteraction>> interaction_;
     static auto shift(Scalar value, Scalar amount, Scalar step, Scalar maximum) -> Scalar;
     static auto consumed(Scalar change, Scalar step, Scalar amount) -> Scalar;
     auto handle_wheel(EventContext &context, const RoutedEvent &event, ViewportMetrics metrics) -> bool;

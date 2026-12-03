@@ -1,6 +1,7 @@
 export module vui.compose:saveable;
 import :types;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 enum class SaveableAccess { ReadWrite, ReadOnly };
@@ -50,7 +51,7 @@ struct SavedAddress {
 
 struct SavedValue {
     SavedAddress address;
-    rstd::rc::Rc<MemoryPayload> payload;
+    Rc<MemoryPayload> payload;
 };
 
 struct SavedItemValues {
@@ -67,7 +68,7 @@ struct SavedItemActivation {
 class SaveableStateHolder {
     struct Entry {
         Key key;
-        rstd::rc::Rc<SavedItemValues> values;
+        Rc<SavedItemValues> values;
     };
     Vec<Entry> inactive_;
     Vec<rstd::rc::Weak<SavedItemActivation>> active_;
@@ -79,14 +80,14 @@ class SaveableStateHolder {
   public:
     void set_capacity(Index capacity);
     void forget(const Key &key);
-    auto peek(const Key &key) const -> rstd::rc::Rc<SavedItemValues>;
+    auto peek(const Key &key) const -> Rc<SavedItemValues>;
     auto has_writer(const Key &key) const -> bool;
-    void activate(const rstd::rc::Rc<SavedItemActivation> &item);
-    void save(SavedItemActivation &item, rstd::rc::Rc<SavedItemValues> values);
+    void activate(const Rc<SavedItemActivation> &item);
+    void save(SavedItemActivation &item, Rc<SavedItemValues> values);
 };
 
 struct SavedItemSource {
-    rstd::rc::Rc<SaveableStateHolder> holder;
+    Rc<SaveableStateHolder> holder;
     Key key;
     SaveableAccess access{SaveableAccess::ReadWrite};
 
@@ -101,7 +102,7 @@ using Content = ContentFor<>;
 
 // Copies share one UI-thread store. Capacity limits inactive snapshots only.
 class SaveableScope {
-    rstd::rc::Rc<SaveableStateHolder> holder_;
+    Rc<SaveableStateHolder> holder_;
     friend auto saveable_state_scope(const SaveableScope &, const Key &, Content, SaveableAccess) -> Element;
 
   public:

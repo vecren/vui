@@ -2,6 +2,7 @@ export module vui.controls:text_field;
 import vui;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 export namespace vui {
 struct TextFieldError {
@@ -73,7 +74,7 @@ class TextFieldState {
     UiSession *session_{};
     UiId id_;
     Option<Serial> blink_started_;
-    rstd::rc::Rc<Blink> blink_;
+    Rc<Blink> blink_;
     MotionRegistration motion_;
     Option<PointerKey> pointer_;
     Option<Serial> paste_request_;

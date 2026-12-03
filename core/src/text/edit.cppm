@@ -3,6 +3,7 @@ import :text.types;
 import :state.graph;
 import :input.protocol;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 struct TextSelection {
@@ -49,8 +50,8 @@ struct TextEditState {
 };
 class TextEdit {
     struct Impl;
-    rstd::rc::Rc<Box<Impl>> data_;
-    explicit TextEdit(rstd::rc::Rc<Box<Impl>>);
+    Rc<Box<Impl>> data_;
+    explicit TextEdit(Rc<Box<Impl>>);
     auto impl() -> Impl &;
     auto impl() const -> const Impl &;
 

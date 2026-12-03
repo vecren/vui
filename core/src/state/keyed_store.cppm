@@ -2,6 +2,7 @@ export module vui:state.keyed_store;
 import rstd;
 import :state.graph;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::state {
 template <class K, class V, class Hash = rstd::hash::RandomState, class KeyEqual = ValueEqual,
@@ -9,7 +10,7 @@ template <class K, class V, class Hash = rstd::hash::RandomState, class KeyEqual
 class KeyedStore {
   public:
     class Record {
-        rstd::rc::Rc<V> value_;
+        Rc<V> value_;
         friend class KeyedStore;
         explicit Record(V value) : value_(rstd::rc::make_rc<V>(rstd::move(value))) {}
 
@@ -37,7 +38,7 @@ class KeyedStore {
 
   private:
     using Records = rstd::collections::HashMap<K, Record, Hash, KeyEqual>;
-    using Shard = rstd::rc::Rc<const Records>;
+    using Shard = Rc<const Records>;
     static constexpr unsigned shard_count = 64;
     struct Root {
         Shard shards[shard_count];
@@ -63,7 +64,7 @@ class KeyedStore {
         }
     };
     Cell<Root> root_;
-    rstd::rc::Rc<Slots> slots_;
+    Rc<Slots> slots_;
     KeyEqual key_equal_;
     Equal equal_;
 
@@ -98,10 +99,9 @@ class KeyedStore {
   public:
     class Observation {
         Value<Record> value_;
-        rstd::rc::Rc<Lease> lease_;
+        Rc<Lease> lease_;
         friend class KeyedStore;
-        Observation(Value<Record> value, rstd::rc::Rc<Lease> lease)
-            : value_(rstd::move(value)), lease_(rstd::move(lease)) {}
+        Observation(Value<Record> value, Rc<Lease> lease) : value_(rstd::move(value)), lease_(rstd::move(lease)) {}
 
       public:
         // Keep the observation alive for as long as its Value is used.
@@ -192,7 +192,7 @@ class KeyedStore {
         const auto staged = update.read(root_).unwrap();
         const auto &before = staged.value();
         auto next = before;
-        rstd::rc::Rc<Records> drafts[shard_count];
+        Rc<Records> drafts[shard_count];
         for (const auto &change : changes) {
             auto i = shard(change.key_);
             auto &draft = drafts[i];

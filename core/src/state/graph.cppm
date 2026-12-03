@@ -3,6 +3,7 @@ import rstd;
 import ligraph;
 import :state.tracking;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::state {
 using Version = unsigned long long;
@@ -50,7 +51,7 @@ struct Payload {
     virtual auto type() const -> rstd::any::TypeId = 0;
     virtual auto address() const -> const void * = 0;
 };
-using SharedValue = rstd::rc::Rc<Payload>;
+using SharedValue = Rc<Payload>;
 template <class T> struct StoredValue final : Payload {
     T value;
     explicit StoredValue(T data) : value(rstd::move(data)) {}
@@ -109,11 +110,11 @@ struct Observer {
         : value(id), schedule(Box<rstd::dyn<rstd::FnMut<void(Invalidation)>>>::make(rstd::move(callback))) {}
 };
 class Subscription {
-    rstd::rc::Rc<Observer> observer_;
+    Rc<Observer> observer_;
     rstd::rc::Weak<GraphData> graph_;
     friend class GraphView;
     friend class ObservationBatch;
-    Subscription(rstd::rc::Rc<Observer> observer, rstd::rc::Weak<GraphData> graph)
+    Subscription(Rc<Observer> observer, rstd::rc::Weak<GraphData> graph)
         : observer_(rstd::move(observer)), graph_(rstd::move(graph)) {}
 
   public:
@@ -153,14 +154,14 @@ struct Node {
 struct GraphData {
     struct Slot {
         Version generation{1};
-        rstd::rc::Rc<Node> node;
+        Rc<Node> node;
     };
     rstd::thread::ThreadId thread{rstd::thread::current_id()};
     Version id{}, epoch{1}, propagation{};
     GraphLimits limits;
     GraphStats stats;
     Vec<Slot> slots;
-    Vec<rstd::rc::Rc<Observer>> observers;
+    Vec<Rc<Observer>> observers;
     Vec<StateDiagnostic> diagnostics;
     Vec<NodeId> evaluating;
     unsigned reads{};
@@ -181,11 +182,11 @@ struct GraphData {
     auto busy() const -> bool {
         return reads || observations || notifying || publishing || cleaning || !evaluating.is_empty();
     }
-    auto resolve(NodeId value) const -> rstd::rc::Rc<Node> {
+    auto resolve(NodeId value) const -> Rc<Node> {
         if (value.graph != id || value.slot >= slots.len())
             return {};
         const auto &slot = slots[value.slot];
-        return slot.generation == value.generation ? slot.node : rstd::rc::Rc<Node>{};
+        return slot.generation == value.generation ? slot.node : Rc<Node>{};
     }
     auto validate(NodeId value) const -> Option<StateError> {
         if (value.graph != id)
@@ -244,7 +245,7 @@ struct GraphData {
         if (busy())
             return;
         notifying = true;
-        auto batch = Vec<rstd::rc::Rc<Observer>>{};
+        auto batch = Vec<Rc<Observer>>{};
         for (auto &observer : observers)
             if (observer.get()->active && observer.get()->pending)
                 batch.push(observer.clone());
@@ -347,9 +348,9 @@ class GraphView {
     friend auto begin_read(GraphView) -> Result<ReadBatch, StateError>;
     friend auto begin_update(GraphView) -> Result<GraphUpdate, StateError>;
     friend auto protect_writes(GraphView) -> Result<StateWriteGuard, StateError>;
-    explicit GraphView(const rstd::rc::Rc<GraphData> &data)
+    explicit GraphView(const Rc<GraphData> &data)
         : data_(data.downgrade()), thread_(Some(rstd::thread::ThreadId(data.get()->thread))), id_(data.get()->id) {}
-    auto open() const -> Result<rstd::rc::Rc<GraphData>, StateError> {
+    auto open() const -> Result<Rc<GraphData>, StateError> {
         if (thread_.is_some() && *thread_ != rstd::thread::current_id())
             return Err(StateError::WrongThread);
         auto data = data_.upgrade();
@@ -371,9 +372,9 @@ class GraphView {
     template <class F> auto watch(NodeId value, F callback) const -> Result<Subscription, StateError>;
 };
 class StateWriteGuard {
-    rstd::rc::Rc<GraphData> data_;
+    Rc<GraphData> data_;
     friend auto protect_writes(GraphView) -> Result<StateWriteGuard, StateError>;
-    explicit StateWriteGuard(rstd::rc::Rc<GraphData> data) : data_(rstd::move(data)) { ++data_.get()->write_blocks; }
+    explicit StateWriteGuard(Rc<GraphData> data) : data_(rstd::move(data)) { ++data_.get()->write_blocks; }
 
   public:
     StateWriteGuard(const StateWriteGuard &) = delete;
@@ -539,10 +540,10 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
                                          : Result<empty, StateError>(Ok(empty{}));
 }
 class ReadBatch {
-    rstd::rc::Rc<GraphData> data_;
+    Rc<GraphData> data_;
     Version epoch_{};
     friend auto begin_read(GraphView) -> Result<ReadBatch, StateError>;
-    explicit ReadBatch(rstd::rc::Rc<GraphData> data) : data_(rstd::move(data)), epoch_(data_.get()->epoch) {
+    explicit ReadBatch(Rc<GraphData> data) : data_(rstd::move(data)), epoch_(data_.get()->epoch) {
         ++data_.get()->reads;
     }
 
@@ -700,11 +701,11 @@ class GraphUpdate {
         SharedValue value;
         bool observation{};
     };
-    rstd::rc::Rc<GraphData> data_;
+    Rc<GraphData> data_;
     Vec<Write> writes_;
     friend auto begin_update(GraphView) -> Result<GraphUpdate, StateError>;
     template <class K, class V, class Hash, class KeyEqual, class Equal> friend class KeyedStore;
-    explicit GraphUpdate(rstd::rc::Rc<GraphData> data) : data_(rstd::move(data)) { data_.get()->transaction = true; }
+    explicit GraphUpdate(Rc<GraphData> data) : data_(rstd::move(data)) { data_.get()->transaction = true; }
 
     template <class T> auto writable(const Cell<T> &cell) const -> Result<NodeId, StateError> {
         if (ReadTracking::current())
@@ -846,8 +847,8 @@ struct ValueEqual {
     }
 };
 template <class T, class Equal>
-auto allocate_node(rstd::rc::Rc<GraphData> &data, Equal comparison, NodeOptions options, bool observed = false)
-    -> Result<rstd::rc::Rc<Node>, StateError> {
+auto allocate_node(Rc<GraphData> &data, Equal comparison, NodeOptions options, bool observed = false)
+    -> Result<Rc<Node>, StateError> {
     if (ReadTracking::current())
         return Err(StateError::Reentrant);
     if (auto error = data.get()->check(); error.is_some())
@@ -871,12 +872,12 @@ auto allocate_node(rstd::rc::Rc<GraphData> &data, Equal comparison, NodeOptions 
     return Ok(rstd::move(node));
 }
 class ObservationBatch {
-    rstd::rc::Rc<GraphData> data_;
+    Rc<GraphData> data_;
     Version epoch_{};
     Vec<NodeId> cells_;
-    Vec<rstd::rc::Rc<Observer>> observers_;
+    Vec<Rc<Observer>> observers_;
     bool reading_{}, published_{};
-    explicit ObservationBatch(rstd::rc::Rc<GraphData> data)
+    explicit ObservationBatch(Rc<GraphData> data)
         : data_(rstd::move(data)), epoch_(data_.get()->epoch), reading_(true) {
         ++data_.get()->reads;
         ++data_.get()->write_blocks;
@@ -991,7 +992,7 @@ class ObservationBatch {
     }
 };
 class Graph {
-    rstd::rc::Rc<GraphData> data_;
+    Rc<GraphData> data_;
 
   public:
     explicit Graph(GraphLimits limits = {}) : data_(rstd::rc::make_rc<GraphData>(limits)) {}

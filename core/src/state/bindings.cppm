@@ -2,6 +2,7 @@ export module vui:state.bindings;
 import :state.graph;
 import :document.interface;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 struct StateBindingError {
@@ -30,7 +31,7 @@ struct StateBindingSlot;
 struct StateBindingOwner {
     bool open{true}, draining{};
     Option<FrameWaker> waker;
-    Vec<rstd::rc::Rc<StateBindingSlot>> slots;
+    Vec<Rc<StateBindingSlot>> slots;
     Vec<StateBindingDiagnostic> diagnostics;
     StateBindingStats stats;
     void wake() {
@@ -105,8 +106,7 @@ template <class T> struct TypedStateSlot : StateBindingSlot {
         : StateBindingSlot(rstd::move(guard), rstd::move(scope)), source(rstd::move(value)) {}
     auto graph() const -> state::GraphView override { return source.graph(); }
     auto source_id() const -> state::NodeId override { return source.id(); }
-    auto connect(const rstd::rc::Rc<StateBindingSlot> &self, state::Value<T> value)
-        -> Result<empty, state::StateError> {
+    auto connect(const Rc<StateBindingSlot> &self, state::Value<T> value) -> Result<empty, state::StateError> {
         auto next = value.graph().watch(value, [weak = self.downgrade()](state::Invalidation) {
             auto slot = weak.upgrade();
             if (slot.is_some())
@@ -229,9 +229,9 @@ template <class T> struct EffectStateSlot final : TypedStateSlot<T> {
 };
 template <class T> class StateBinding {
     Binding lifetime_;
-    rstd::rc::Rc<StateBindingSlot> slot_;
+    Rc<StateBindingSlot> slot_;
     friend class UiStateBindings;
-    StateBinding(Binding lifetime, rstd::rc::Rc<StateBindingSlot> slot)
+    StateBinding(Binding lifetime, Rc<StateBindingSlot> slot)
         : lifetime_(rstd::move(lifetime)), slot_(rstd::move(slot)) {}
 
   public:
@@ -270,7 +270,7 @@ struct StateDrainResult {
 class UiStateBindings {
     UiDocument &document_;
     BindingGuard document_lifetime_{document_.lifetime()};
-    rstd::rc::Rc<StateBindingOwner> owner_{rstd::rc::make_rc<StateBindingOwner>()};
+    Rc<StateBindingOwner> owner_{rstd::rc::make_rc<StateBindingOwner>()};
     auto available() -> Option<UiError> {
         if (!owner_->open || !document_lifetime_.alive())
             return Some(UiError::Cancelled);
@@ -298,7 +298,7 @@ class UiStateBindings {
         if (claimed.is_err())
             return Err(StateBindingError{Some(claimed.unwrap_err()), {}});
         auto lifetime = document_.bindings().make();
-        rstd::rc::Rc<StateBindingSlot> concrete(
+        Rc<StateBindingSlot> concrete(
             new PropertyStateSlot<T>(value, lifetime.guard(), owner_.downgrade(), target, claimed.unwrap()));
         auto typed = static_cast<PropertyStateSlot<T> *>(concrete.get());
         auto connected = typed->connect(concrete, rstd::move(value));
@@ -321,7 +321,7 @@ class UiStateBindings {
         if (auto error = available(); error.is_some())
             return Err(StateBindingError{error, {}});
         auto lifetime = document_.bindings().make();
-        rstd::rc::Rc<StateBindingSlot> concrete(
+        Rc<StateBindingSlot> concrete(
             new EffectStateSlot<T>(value, lifetime.guard(), owner_.downgrade(), rstd::move(callback)));
         auto connected = static_cast<TypedStateSlot<T> *>(concrete.get())->connect(concrete, rstd::move(value));
         if (connected.is_err())
@@ -364,10 +364,10 @@ class UiStateBindings {
                 break;
             ++result.groups;
             struct Prepared {
-                rstd::rc::Rc<StateBindingSlot> slot;
+                Rc<StateBindingSlot> slot;
                 Serial generation;
             };
-            Vec<rstd::rc::Rc<StateBindingSlot>> active, properties;
+            Vec<Rc<StateBindingSlot>> active, properties;
             Vec<Prepared> staged;
             for (auto &slot : owner_->slots)
                 if (slot->active() && slot->pending && slot->ready() && slot->graph().id() == group.id())

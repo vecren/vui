@@ -5,6 +5,7 @@ import :callables;
 import :focus;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui::compose {
 namespace {
@@ -57,8 +58,7 @@ ElementData::ElementData(const ElementData &other)
         children.push(Element(child));
 }
 
-auto with_saved_item(Element value, rstd::rc::Rc<SaveableStateHolder> holder, Key key, SaveableAccess access)
-    -> Element {
+auto with_saved_item(Element value, Rc<SaveableStateHolder> holder, Key key, SaveableAccess access) -> Element {
     auto item = rstd::move(value).owned();
     item.data_.get()->saved_item = Some(SavedItemSource{rstd::move(holder), rstd::move(key), access});
     return item;

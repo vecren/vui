@@ -2,6 +2,7 @@ export module vui:motion.properties;
 import :animation.types;
 import :binding.scope;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 enum class PresentationProperty {
@@ -92,9 +93,9 @@ struct PropertyLeaseState {
     Vec<PropertyWrite> originals, current;
 };
 class PresentationLease {
-    rstd::rc::Rc<PropertyLeaseState> state_;
+    Rc<PropertyLeaseState> state_;
     friend class UiDocument;
-    explicit PresentationLease(rstd::rc::Rc<PropertyLeaseState> state) : state_(rstd::move(state)) {}
+    explicit PresentationLease(Rc<PropertyLeaseState> state) : state_(rstd::move(state)) {}
 
   public:
     PresentationLease() = default;

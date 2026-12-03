@@ -1,5 +1,6 @@
 export module vui.compose:lazy_state;
 import :types;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 using namespace rstd::prelude;
@@ -18,7 +19,7 @@ struct LazyLayoutInfo {
     Size viewport_size;
     Scalar before_content_padding{}, after_content_padding{};
     bool reverse_layout{};
-    rstd::rc::Rc<const Vec<LazyVisibleItemInfo>> visible;
+    Rc<const Vec<LazyVisibleItemInfo>> visible;
     auto visible_items() const & -> slice<LazyVisibleItemInfo> {
         return visible ? visible->as_slice() : slice<LazyVisibleItemInfo>();
     }
@@ -71,7 +72,7 @@ using LazyAnchor = LazyScrollAnchor;
 
 struct LazyStateData {
     LazyLayoutInfo info;
-    rstd::rc::Rc<LazyStateObservation> observation;
+    Rc<LazyStateObservation> observation;
     Option<LazyAnchor> anchor;
     Option<LazyAnchor> pending_anchor;
     const void *owner{};
@@ -95,8 +96,8 @@ struct LazyStateAccess;
 export namespace vui::compose {
 class LazyItemPin {
     friend struct LazyStateAccess;
-    rstd::rc::Rc<LazyPinLease> lease_;
-    explicit LazyItemPin(rstd::rc::Rc<LazyPinLease> lease) : lease_(rstd::move(lease)) {}
+    Rc<LazyPinLease> lease_;
+    explicit LazyItemPin(Rc<LazyPinLease> lease) : lease_(rstd::move(lease)) {}
 
   public:
     LazyItemPin(const LazyItemPin &) = delete;
@@ -109,7 +110,7 @@ class LazyItemPin {
 
 class LazyState {
     friend struct LazyStateAccess;
-    rstd::rc::Rc<LazyStateData> data_{rstd::rc::make_rc<LazyStateData>()};
+    Rc<LazyStateData> data_{rstd::rc::make_rc<LazyStateData>()};
 
   public:
     auto layout_info() const -> LazyLayoutInfo { return data_->info; }
@@ -149,7 +150,7 @@ auto remember_saveable_lazy_state(Key key, CallSite site = {}) -> LazyState;
 
 namespace vui::compose {
 struct LazyStateAccess {
-    static auto share(const LazyState &state) -> rstd::rc::Rc<LazyStateData> { return state.data_.clone(); }
-    static auto pin(rstd::rc::Rc<LazyPinLease> lease) -> LazyItemPin { return LazyItemPin(rstd::move(lease)); }
+    static auto share(const LazyState &state) -> Rc<LazyStateData> { return state.data_.clone(); }
+    static auto pin(Rc<LazyPinLease> lease) -> LazyItemPin { return LazyItemPin(rstd::move(lease)); }
 };
 }

@@ -56,6 +56,7 @@ struct MacosCallbacks {
     void (*geometry)(void *, const MacosGeometry &){};
     void (*text)(void *, const MacosTextTransaction &){};
     bool (*can_drag)(void *, double x, double y){};
+    bool (*is_active)(const void *){};
 };
 struct MacosTextState {
     bool enabled{}, surrounding_present{}, reset{};

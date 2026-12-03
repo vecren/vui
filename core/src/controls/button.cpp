@@ -2,6 +2,7 @@ module vui.controls;
 import :button;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui {
 auto ButtonTintState::desired() const -> Color {
@@ -127,7 +128,7 @@ ButtonTintState::~ButtonTintState() {
 }
 
 auto ButtonTintState::make(UiSession &session, UiId button, UiId target, ButtonTintStyle style, ButtonStatus status)
-    -> Result<rstd::rc::Rc<ButtonTintState>, ControlError> {
+    -> Result<Rc<ButtonTintState>, ControlError> {
     if (!style.valid())
         return Err(ControlError{Some(UiError::InvalidValue), {}});
     if (!session.document().valid(target))

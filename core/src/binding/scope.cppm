@@ -1,6 +1,7 @@
 export module vui:binding.scope;
 import :runtime.wakeup;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 struct BindingOwner {
@@ -64,11 +65,11 @@ class BindingGuard {
     }
 };
 class Binding {
-    rstd::rc::Rc<BindingState> state_;
+    Rc<BindingState> state_;
 
   public:
     Binding() = default;
-    explicit Binding(rstd::rc::Rc<BindingState> state) : state_(rstd::move(state)) {}
+    explicit Binding(Rc<BindingState> state) : state_(rstd::move(state)) {}
     Binding(const Binding &) = delete;
     auto operator=(const Binding &) -> Binding & = delete;
     Binding(Binding &&) = default;
@@ -90,7 +91,7 @@ class Binding {
 // The scope owns a strong receiver until all its registrations have been disconnected.
 template <class T> class BindingReceiver {
     friend class BindingRegistry;
-    rstd::rc::Rc<T> receiver_;
+    Rc<T> receiver_;
     Vec<BindingGuard> guards_;
 
   public:
@@ -105,7 +106,7 @@ template <class T> class BindingReceiver {
     auto downgrade() const -> rstd::rc::Weak<T> { return receiver_.downgrade(); }
 };
 class BindingRegistry {
-    rstd::rc::Rc<BindingOwner> owner_{rstd::rc::make_rc<BindingOwner>()};
+    Rc<BindingOwner> owner_{rstd::rc::make_rc<BindingOwner>()};
 
   public:
     BindingRegistry() = default;

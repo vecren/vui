@@ -2,6 +2,7 @@ export module vui.compose:constraints;
 import :runtime;
 import :element;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 class LayoutMeasurementFeedback {
@@ -30,7 +31,7 @@ struct ConstraintBody {
               return body(context, constraints);
           })) {}
 };
-auto constraint_element(Key, rstd::rc::Rc<ConstraintBody>, rstd::source_location) -> Element;
+auto constraint_element(Key, Rc<ConstraintBody>, rstd::source_location) -> Element;
 }
 
 template <class F>

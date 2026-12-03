@@ -26,6 +26,7 @@ import :document.phase;
 import :document.subcomposition;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 export namespace vui {
 class UiDocument {
@@ -116,7 +117,7 @@ class UiDocument {
         };
         enum Role : unsigned { Endpoint = 1, Ancestor = 2 };
         using Subscribers = rstd::collections::HashMap<Serial, unsigned>;
-        rstd::collections::HashMap<Serial, rstd::rc::Rc<GeometryObserver>> observers;
+        rstd::collections::HashMap<Serial, Rc<GeometryObserver>> observers;
         rstd::collections::BTreeMap<NodeKey, Subscribers> by_node;
         rstd::collections::BTreeMap<Serial, bool> pending;
         Option<UiUpdate> base;
@@ -183,7 +184,7 @@ class UiDocument {
     void dirty_measure(UiId id);
     void dirty_arrange(UiId id);
     auto observe_phase(UiId id, UiPhase phase) -> DocumentPhaseReadScope;
-    void schedule_phase(rstd::rc::Rc<DocumentPhaseObservation> observation);
+    void schedule_phase(Rc<DocumentPhaseObservation> observation);
     void apply_phase_invalidations();
     auto publish_phase_reads(DocumentPhaseTransaction &transaction) -> Option<UiError>;
     void discard_phase_reads(DocumentPhaseTransaction &transaction);
@@ -277,7 +278,7 @@ class UiDocument {
     auto paint_content(UiId, Node &, DisplayListRecorder &, bool &) -> Option<UiError>;
     auto paint_modifier(UiId, Node &, usize, DisplayListRecorder &, Transform, bool &) -> Option<UiError>;
     auto register_modifier(UiId, NodeStateKey, BindingGuard, Box<ModifierReceiver>) -> Result<empty, UiError>;
-    auto install_subcomposition(UiId, rstd::rc::Rc<DocumentSubcomposition>) -> Result<empty, UiError>;
+    auto install_subcomposition(UiId, Rc<DocumentSubcomposition>) -> Result<empty, UiError>;
     auto require_subcomposition(UiId, LayoutConstraints) -> Option<UiError>;
     auto require_measurement_subcomposition(UiId, LayoutMeasurements) -> Result<empty, UiError>;
     auto bind_subcomposition_receiver(UiId, Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>,
@@ -828,7 +829,7 @@ class UiDocument {
         auto receiver = [this, callback = rstd::move(callback), id](SubcompositionRequest request) mutable
             -> Result<empty, UiError> {
             auto node = resolve(id);
-            auto current = node ? node->subcomposition.upgrade() : None<rstd::rc::Rc<DocumentSubcomposition>>();
+            auto current = node ? node->subcomposition.upgrade() : None<Rc<DocumentSubcomposition>>();
             if (!current || !current->get()->measured || current->get()->request != Some(request))
                 return Err(UiError::Cancelled);
             return callback(request, *current->get()->measured);

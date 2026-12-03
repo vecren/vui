@@ -1,6 +1,7 @@
 module vui.compose;
 import :saveable;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 namespace vui::compose {
 auto SavedItemValues::find(const SavedAddress &address) const -> const MemoryPayload * {
@@ -37,7 +38,7 @@ void SaveableStateHolder::forget(const Key &key) {
     });
 }
 
-auto SaveableStateHolder::peek(const Key &key) const -> rstd::rc::Rc<SavedItemValues> {
+auto SaveableStateHolder::peek(const Key &key) const -> Rc<SavedItemValues> {
     for (const auto &entry : inactive_)
         if (entry.key == key)
             return entry.values.clone();
@@ -53,7 +54,7 @@ auto SaveableStateHolder::has_writer(const Key &key) const -> bool {
     return false;
 }
 
-void SaveableStateHolder::activate(const rstd::rc::Rc<SavedItemActivation> &item) {
+void SaveableStateHolder::activate(const Rc<SavedItemActivation> &item) {
     discard(item->key);
     active_.retain([](const auto &entry) {
         auto active = entry.upgrade();
@@ -62,7 +63,7 @@ void SaveableStateHolder::activate(const rstd::rc::Rc<SavedItemActivation> &item
     active_.push(item.downgrade());
 }
 
-void SaveableStateHolder::save(SavedItemActivation &item, rstd::rc::Rc<SavedItemValues> values) {
+void SaveableStateHolder::save(SavedItemActivation &item, Rc<SavedItemValues> values) {
     if (!item.valid)
         return;
     item.valid = false;

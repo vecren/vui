@@ -6,6 +6,7 @@ import :binding.signal;
 import :document.reveal;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui {
 class DocumentLayoutDiagnostics {
@@ -82,7 +83,7 @@ struct DocumentViewportLayout {
     ViewportLayoutOptions options;
     Point requested;
     ViewportMetrics metrics;
-    Option<rstd::rc::Rc<DocumentViewportObserver>> observer;
+    Option<Rc<DocumentViewportObserver>> observer;
     Option<LayoutConstraints> measure_bounds;
     bool child_measures_bounds{};
     bool requires_bounds{};

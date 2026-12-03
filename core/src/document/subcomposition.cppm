@@ -2,6 +2,7 @@ export module vui:document.subcomposition;
 import :layout.types;
 import :binding.scope;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 struct SubcompositionRequest {
@@ -44,10 +45,10 @@ struct DocumentSubcomposition {
 
 export namespace vui {
 class SubcompositionLease {
-    rstd::rc::Rc<DocumentSubcomposition> state_;
+    Rc<DocumentSubcomposition> state_;
     Binding binding_;
     friend class UiDocument;
-    SubcompositionLease(rstd::rc::Rc<DocumentSubcomposition> state, Binding binding)
+    SubcompositionLease(Rc<DocumentSubcomposition> state, Binding binding)
         : state_(rstd::move(state)), binding_(rstd::move(binding)) {}
 
   public:

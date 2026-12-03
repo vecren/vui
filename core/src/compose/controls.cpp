@@ -4,6 +4,7 @@ import :focus;
 import :lifecycle;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui::compose {
 namespace {
@@ -37,7 +38,7 @@ struct BasicTextFieldConfig {
 };
 
 struct BasicTextFieldElement {
-    rstd::rc::Rc<BasicTextFieldConfig> config;
+    Rc<BasicTextFieldConfig> config;
 
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
         const auto appearance = config->appearance();
@@ -46,9 +47,8 @@ struct BasicTextFieldElement {
         if (!appearance.valid() || !behavior.valid_for(edit_options) ||
             (edit_options.single_line && appearance.format.wrap != TextWrap::None))
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
-        auto runtime = context.runtime<TextFieldSubmitSlot>([]() -> ComposeResult<rstd::rc::Rc<TextFieldSubmitSlot>> {
-            return Ok(rstd::rc::make_rc<TextFieldSubmitSlot>());
-        });
+        auto runtime = context.runtime<TextFieldSubmitSlot>(
+            []() -> ComposeResult<Rc<TextFieldSubmitSlot>> { return Ok(rstd::rc::make_rc<TextFieldSubmitSlot>()); });
         if (runtime.is_err())
             return Err(runtime.unwrap_err());
         auto slot = runtime.unwrap();
@@ -143,7 +143,7 @@ auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options, rstd
 auto ButtonElement::prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style)
     -> ComposeResult<UiNodeRef> {
     auto runtime = context.runtime<ButtonClickSlot>(
-        []() -> ComposeResult<rstd::rc::Rc<ButtonClickSlot>> { return Ok(rstd::rc::make_rc<ButtonClickSlot>()); });
+        []() -> ComposeResult<Rc<ButtonClickSlot>> { return Ok(rstd::rc::make_rc<ButtonClickSlot>()); });
     if (runtime.is_err())
         return Err(runtime.unwrap_err());
     auto slot = runtime.unwrap();

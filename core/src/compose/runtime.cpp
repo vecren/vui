@@ -2,6 +2,7 @@ module vui.compose;
 import :runtime;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 namespace vui::compose {
 namespace {
@@ -129,7 +130,7 @@ void SlotTable::settle(Serial anchor, Serial stamp) {
         invalidations_.remove(anchor);
 }
 
-void SlotTable::place(rstd::rc::Rc<ComposeInstance> &instance, Serial parent, usize position) {
+void SlotTable::place(Rc<ComposeInstance> &instance, Serial parent, usize position) {
     auto &value = *instance.get();
     value.parent = parent;
     value.position = position;
@@ -154,7 +155,7 @@ void SlotTable::release_reference(const ComposeInstance &group) {
     }
 }
 
-void SlotTable::remove(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild &build) {
+void SlotTable::remove(const Rc<ComposeInstance> &instance, const ComposeBuild &build) {
     if (build.retains(instance) || group(instance->anchor) != instance.get())
         return;
     for (const auto &child : instance->children)
@@ -167,7 +168,7 @@ void SlotTable::remove(const rstd::rc::Rc<ComposeInstance> &instance, const Comp
     groups_.remove(instance->anchor);
 }
 
-auto SlotTable::movable(Serial identity) const -> rstd::rc::Rc<ComposeInstance> {
+auto SlotTable::movable(Serial identity) const -> Rc<ComposeInstance> {
     if (auto found = movable_.get(identity))
         if (auto instance = (**found).upgrade())
             return instance.unwrap();
@@ -243,8 +244,7 @@ auto ComposeBuild::discards(const ComposeInstance &instance) const -> bool {
     return false;
 }
 
-auto ComposeBuild::claim_movable(rstd::rc::Rc<MovableIdentity> identity, rstd::rc::Rc<ComposeInstance> instance,
-                                 bool relocating)
+auto ComposeBuild::claim_movable(Rc<MovableIdentity> identity, Rc<ComposeInstance> instance, bool relocating)
     -> ComposeResult<usize> {
     auto owner = identity->owner.upgrade();
     if (owner.is_some() && !owner->get()->closed && owner->get()->lifetime.alive() && owner->get() != signal.get()) {
@@ -268,8 +268,7 @@ auto ComposeBuild::claim_movable(rstd::rc::Rc<MovableIdentity> identity, rstd::r
     return Ok(position);
 }
 
-auto ComposeBuild::claim_reused(const rstd::rc::Rc<ComposeInstance> &instance, bool root_claimed)
-    -> ComposeResult<empty> {
+auto ComposeBuild::claim_reused(const Rc<ComposeInstance> &instance, bool root_claimed) -> ComposeResult<empty> {
     if (!instance->has_movable())
         return Ok(empty{});
     if (!root_claimed && instance->element.data().kind == ElementKind::Movable) {
@@ -286,7 +285,7 @@ auto ComposeBuild::claim_reused(const rstd::rc::Rc<ComposeInstance> &instance, b
     return Ok(empty{});
 }
 
-auto ComposeBuild::retains(const rstd::rc::Rc<ComposeInstance> &instance) const -> bool {
+auto ComposeBuild::retains(const Rc<ComposeInstance> &instance) const -> bool {
     for (const auto &claim : claims)
         if (claim.instance.get() == instance.get())
             return true;
@@ -344,7 +343,7 @@ auto ComposeBuild::preserve_moves() -> ComposeResult<empty> {
 
 auto ComposeBuild::retired_roots() const -> Vec<UiId> {
     Vec<UiId> roots;
-    auto collect = [&](auto &&self, const rstd::rc::Rc<ComposeInstance> &instance, bool covered) -> void {
+    auto collect = [&](auto &&self, const Rc<ComposeInstance> &instance, bool covered) -> void {
         if (retains(instance))
             return;
         if (instance->element.data().precompose)
@@ -371,7 +370,7 @@ auto ComposeBuild::capture_item_state(const ComposeInstance &instance) -> Compos
     for (const auto &saved : saved_items_)
         if (saved.activation.get() == instance.saved_activation.get())
             return Ok(empty{});
-    rstd::rc::Rc<SavedItemValues> values;
+    Rc<SavedItemValues> values;
     auto capture = [&](auto &&self, const ComposeInstance &current) -> ComposeResult<empty> {
         if (current.scope && !current.scope->precomposed) {
             for (const auto &slot : current.scope->saved_slots) {
@@ -401,7 +400,7 @@ auto ComposeBuild::capture_item_state(const ComposeInstance &instance) -> Compos
 }
 
 auto ComposeBuild::stage_saved_items(ComposeDraft &draft) -> ComposeResult<empty> {
-    auto discarded = [&](auto &&self, const rstd::rc::Rc<ComposeInstance> &instance) -> ComposeResult<empty> {
+    auto discarded = [&](auto &&self, const Rc<ComposeInstance> &instance) -> ComposeResult<empty> {
         if (retains(instance))
             return Ok(empty{});
         auto captured = capture_item_state(*instance);
@@ -574,20 +573,20 @@ auto CompositionContext::group(Key key, Serial site, rstd::source_location sourc
 }
 
 auto CompositionContext::node(Key key) -> ComposeResult<NodeRef> {
-    auto slot = draft_.memory<rstd::rc::Rc<NodeLink>>(
-        MemoryKind::Node, rstd::move(key),
-        []() -> ComposeResult<rstd::rc::Rc<NodeLink>> { return Ok(rstd::rc::make_rc<NodeLink>()); });
+    auto slot = draft_.memory<Rc<NodeLink>>(MemoryKind::Node, rstd::move(key), []() -> ComposeResult<Rc<NodeLink>> {
+        return Ok(rstd::rc::make_rc<NodeLink>());
+    });
     if (slot.is_err())
         return Err(slot.unwrap_err());
     auto owned = slot.unwrap();
-    return Ok(NodeRef(static_cast<MemoryValue<rstd::rc::Rc<NodeLink>> &>(*owned.get()->payload.get()).value.clone()));
+    return Ok(NodeRef(static_cast<MemoryValue<Rc<NodeLink>> &>(*owned.get()->payload.get()).value.clone()));
 }
 
 auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, source_location source,
                                 Invocation invocation) -> Element {
     if (call_depth_ >= 128 || build_.evaluated_calls.len() >= usize(65536))
         fail(ComposeError(ComposeStage::Limit), source);
-    rstd::rc::Rc<ScopeState> scope;
+    Rc<ScopeState> scope;
     for (const auto &entry : draft_.scope->calls)
         if (entry.type == type && entry.identity.occurrence == identity.occurrence && entry.identity.same_group(identity)) {
             if (auto candidate = entry.scope.upgrade(); candidate && candidate->get()->alive)
@@ -659,7 +658,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     return Element(rstd::move(data));
 }
 
-void CompositionRuntime::cleanup(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild *retained) {
+void CompositionRuntime::cleanup(const Rc<ComposeInstance> &instance, const ComposeBuild *retained) {
     if (retained && retained->retains(instance))
         return;
     auto value = instance.clone();
@@ -691,7 +690,7 @@ void CompositionRuntime::cleanup(const rstd::rc::Rc<ComposeInstance> &instance, 
     value.get()->saved_preview.reset();
 }
 
-void CompositionRuntime::invalidate_links(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild *retained) {
+void CompositionRuntime::invalidate_links(const Rc<ComposeInstance> &instance, const ComposeBuild *retained) {
     if (retained && retained->retains(instance))
         return;
     auto value = instance.clone();
@@ -874,8 +873,8 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     }
     if (instance.element.data().reference.is_some()) {
         auto old_link = instance.element.data().reference->link();
-        auto next_link = draft.element.data().reference.is_some() ? draft.element.data().reference->link()
-                                                                  : rstd::rc::Rc<NodeLink>{};
+        auto next_link =
+            draft.element.data().reference.is_some() ? draft.element.data().reference->link() : Rc<NodeLink>{};
         if (old_link.get() != next_link.get()) {
             old_link.get()->active = false;
             old_link.get()->alive = false;
@@ -925,7 +924,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     return refresh_subtree(instance);
 }
 
-void CompositionRuntime::park(const rstd::rc::Rc<ComposeInstance> &instance, const ComposeBuild &retained) {
+void CompositionRuntime::park(const Rc<ComposeInstance> &instance, const ComposeBuild &retained) {
     auto owner = instance.clone();
     auto &value = *owner.get();
     if (value.detached)
@@ -1542,9 +1541,9 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
     return Ok(empty{});
 }
 
-auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previous, bool force, Index depth,
+auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool force, Index depth,
                              CompositionEnvironment environment, SavedScopeCursor saved)
-    -> ComposeResult<rstd::rc::Rc<ComposeDraft>> {
+    -> ComposeResult<Rc<ComposeDraft>> {
     if (++nodes > usize(65536) || depth >= 128)
         return Err(ComposeError(ComposeStage::Limit));
     const auto &data = value.data();
@@ -1559,7 +1558,7 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
         previous = {};
     }
     const bool read_only = saved.read_only || (data.saved_item && data.saved_item->access == SaveableAccess::ReadOnly);
-    rstd::rc::Rc<SavedItemValues> saved_preview;
+    Rc<SavedItemValues> saved_preview;
     if (data.saved_item) {
         if (read_only && previous && !previous->detached && !previous->element.data().precompose) {
             saved_preview = previous->saved_preview.clone();
@@ -1875,7 +1874,7 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             for (usize j{}; j < i; ++j)
                 if (same_identity(child, children[j].data()))
                     return Err(ComposeError(ComposeStage::Key));
-        rstd::rc::Rc<ComposeInstance> old;
+        Rc<ComposeInstance> old;
         for (usize j{}; j < draft.instance->children.len(); ++j) {
             if (used[j])
                 continue;
@@ -1933,7 +1932,7 @@ auto ComposeBuild::reconcile(Element value, rstd::rc::Rc<ComposeInstance> previo
             for (usize j{}; j < i; ++j)
                 if (declaration.key == data.behaviors[j].key)
                     return Err(ComposeError(ComposeStage::Key));
-            rstd::rc::Rc<AttachedBehaviorSlot> slot;
+            Rc<AttachedBehaviorSlot> slot;
             for (const auto &previous : draft.instance->attached)
                 if (previous->key == declaration.key) {
                     if (previous->config->type() != declaration.config->type())

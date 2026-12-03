@@ -1,15 +1,15 @@
 export module vui.compose:animation;
 import :lifecycle;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 [[clang::annotate("vui.compose.hook.v2")]]
-inline auto animation_scope(CallSite site = {}) -> rstd::rc::Rc<AnimationScope> {
+inline auto animation_scope(CallSite site = {}) -> Rc<AnimationScope> {
     auto *scope = compiler::context(site);
-    auto saved = scope->remember<rstd::rc::Rc<AnimationScope>>(
-        scope->slot(site.id), [&]() -> ComposeResult<rstd::rc::Rc<AnimationScope>> {
-            return Ok(AnimationScope::create(scope->session().document(), false));
-        });
+    auto saved = scope->remember<Rc<AnimationScope>>(scope->slot(site.id), [&]() -> ComposeResult<Rc<AnimationScope>> {
+        return Ok(AnimationScope::create(scope->session().document(), false));
+    });
     auto memory = require(rstd::move(saved), site.source);
     auto owner = require(memory.get(), site.source)->clone();
     auto registered = scope->effect(

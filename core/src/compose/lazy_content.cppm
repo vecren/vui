@@ -2,6 +2,7 @@ export module vui.compose:lazy_content;
 import :element;
 import :callables;
 import :lifecycle;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 using namespace rstd::prelude;
@@ -62,7 +63,7 @@ class LazyContent {
     };
     struct Interval {
         Index start, count;
-        rstd::rc::Rc<Provider> provider;
+        Rc<Provider> provider;
     };
     struct Data {
         Vec<Interval> intervals;
@@ -70,7 +71,7 @@ class LazyContent {
         Index count{};
         bool has_spans{};
     };
-    rstd::rc::Rc<Data> data_{rstd::rc::make_rc<Data>()};
+    Rc<Data> data_{rstd::rc::make_rc<Data>()};
 
     auto append(Index count, Builder, Option<Box<Metadata>>, Option<Box<Span>> = {}, bool sticky = false)
         -> ComposeResult<empty>;

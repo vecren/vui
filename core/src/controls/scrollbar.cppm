@@ -3,6 +3,7 @@ import vui;
 import :types;
 import :scroll_view;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 export namespace vui {
 enum class ScrollbarAxis { Horizontal, Vertical };
 enum class ScrollbarPageStep { Viewport, HandleFraction };
@@ -85,11 +86,11 @@ class ScrollbarState {
     Size hover_size_;
     Point track_position_;
     Serial press_generation_{}, repeat_sampled_{};
-    rstd::rc::Rc<Repeat> repeat_;
+    Rc<Repeat> repeat_;
     MotionRegistration motion_;
     Signal<void(Scalar)> changed_;
     using StatusSignal = Signal<void(ScrollbarStatus)>;
-    rstd::rc::Rc<StatusSignal> status_changed_;
+    Rc<StatusSignal> status_changed_;
     ScrollbarStatus published_;
     Binding lifetime_, metrics_, availability_;
     Option<ViewportMetrics> last_metrics_;

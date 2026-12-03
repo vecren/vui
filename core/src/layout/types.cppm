@@ -1,6 +1,7 @@
 export module vui:layout.types;
 import :types;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 enum class Alignment { Start, Center, End, Stretch };
@@ -20,7 +21,7 @@ struct LayoutConstraints {
 };
 class LayoutMeasurements {
     LayoutConstraints constraints_;
-    rstd::rc::Rc<Vec<Size>> children_;
+    Rc<Vec<Size>> children_;
 
   public:
     LayoutMeasurements(LayoutConstraints constraints, Vec<Size> children)

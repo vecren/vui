@@ -3,6 +3,7 @@ import :state.graph;
 import :state.tracking;
 import :node.types;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 enum class UiPhase { Measure, Placement, Paint, IntrinsicMeasure };
@@ -34,7 +35,7 @@ struct DocumentPhaseObservation {
     }
 };
 struct DocumentPhaseCandidate {
-    rstd::rc::Rc<DocumentPhaseObservation> observation;
+    Rc<DocumentPhaseObservation> observation;
     bool completed{};
     bool reused{};
 };
@@ -53,12 +54,12 @@ class DocumentPhaseTransaction {
     explicit DocumentPhaseTransaction(Vec<UiPhaseDiagnostic> &diagnostics) : diagnostics_(diagnostics) {}
     auto protect(state::GraphView graph) -> Option<state::StateError>;
     void report(UiId node, UiPhase phase, state::StateError error);
-    void stage(rstd::rc::Rc<DocumentPhaseObservation> observation, bool completed);
+    void stage(Rc<DocumentPhaseObservation> observation, bool completed);
     auto ready() const -> Option<state::StateError>;
 };
 class DocumentPhaseReadScope final : public state::ReadObserver {
     DocumentPhaseTransaction &transaction_;
-    rstd::rc::Rc<DocumentPhaseObservation> observation_;
+    Rc<DocumentPhaseObservation> observation_;
     bool previous_{}, finished_{};
     Option<state::StateError> error_;
     state::ReadTracking tracking_{*this};

@@ -3,6 +3,7 @@ import :lazy_content;
 import :lazy_state;
 import :element;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 namespace vui::compose {
 struct LazyAnimatedItem {
@@ -50,7 +51,7 @@ class LazyItemAnimator {
     };
     struct LayerElement;
 
-    rstd::rc::Rc<Layer> layer_{rstd::rc::make_rc<Layer>()};
+    Rc<Layer> layer_{rstd::rc::make_rc<Layer>()};
     Vec<Exiting> exiting_;
     Vec<Item> items_;
     Vec<LazyItemGhost> pending_;
@@ -68,7 +69,7 @@ class LazyItemAnimator {
     void stage_changes(Vec<LazyItemGhost> ghosts) { pending_ = rstd::move(ghosts); }
     auto update(UiDocument &document, const LazyContent &content, Vec<LazyAnimatedItem> items,
                 const Vec<LazyVisibleItemInfo> &visible, LazyItemViewport viewport, Point anchor_correction,
-                const rstd::rc::Rc<Box<LazyMoveCompletion>> &completion) -> Result<empty, UiError>;
+                const Rc<Box<LazyMoveCompletion>> &completion) -> Result<empty, UiError>;
     void reset();
 };
 } // namespace vui::compose

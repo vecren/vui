@@ -3,10 +3,11 @@ import :compiler;
 import :runtime;
 import :element;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 class [[clang::annotate("vui.compose.content.type.v2")]] MovableContent {
-    rstd::rc::Rc<MovableIdentity> identity_;
+    Rc<MovableIdentity> identity_;
 
   public:
     template <class F>

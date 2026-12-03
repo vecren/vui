@@ -3,6 +3,7 @@ import vui.examples;
 import vui.compose;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 export namespace interaction_example {
 using namespace vui;
@@ -83,7 +84,7 @@ class Panel {
         ui().set_text_service(Box<TextService>::from_raw(rstd::move(service).into_raw().template cast<TextService>())).unwrap();
         root_ = ui().create<Stack>(NodeStyleBuilder{examples::block(640, 520, theme::canvas)}.focusable(true).build()).unwrap();
     }
-    static auto make(UiSession &session) -> rstd::rc::Rc<Panel>;
+    static auto make(UiSession &session) -> Rc<Panel>;
     void close() {
         if (!session_lifetime_.alive()) return;
         if (auto composition = ui().state<cx::Composition>(root_)) composition->close();
@@ -292,9 +293,10 @@ void Panel::stop() {
 }
 
 auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
-    auto remembered = cx::remember<rstd::rc::Rc<Panel>>([weak]() -> cx::ComposeResult<rstd::rc::Rc<Panel>> {
+    auto remembered = cx::remember<Rc<Panel>>([weak]() -> cx::ComposeResult<Rc<Panel>> {
         auto value = weak.upgrade();
-        if (value.is_none()) return Err(cx::ComposeError(cx::ComposeStage::Closed));
+        if (value.is_none())
+            return Err(cx::ComposeError(cx::ComposeStage::Closed));
         return Ok(rstd::move(*value));
     });
     auto owner = remembered.get();
@@ -304,9 +306,8 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
     auto dimensions = cx::read(panel->size_.value());
     auto size = dimensions.value();
     auto height = panel_height(size);
-    auto child = cx::remember<rstd::rc::Rc<Content>>([panel, weak] {
-        return rstd::rc::make_rc<Content>(panel->session_, weak, UiId{});
-    });
+    auto child =
+        cx::remember<Rc<Content>>([panel, weak] { return rstd::rc::make_rc<Content>(panel->session_, weak, UiId{}); });
     auto child_owner = child.get();
     if (child_owner.is_err())
         vui::compose::fail(child_owner.unwrap_err());
@@ -414,7 +415,7 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
     return cx::fragment(rstd::move(page));
 }
 
-auto Panel::make(UiSession &session) -> rstd::rc::Rc<Panel> {
+auto Panel::make(UiSession &session) -> Rc<Panel> {
     auto value = rstd::rc::make_rc<Panel>(session);
     auto weak = value.downgrade();
     auto composition = cx::Composition::create(session, value->root_).unwrap();

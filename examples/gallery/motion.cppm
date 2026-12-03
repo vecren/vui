@@ -4,6 +4,7 @@ import :glass;
 import vui.examples;
 import vui.compose;
 import rstd;
+using rstd::rc::Rc;
 
 namespace examples::gallery::detail {
 namespace {
@@ -126,7 +127,7 @@ struct TileController {
     }
 };
 struct TileBehavior {
-    rstd::rc::Rc<TileController> controller;
+    Rc<TileController> controller;
     void handle(EventContext &context, const RoutedEvent &event) { controller.get()->handle(context, event); }
 };
 struct TileFeedback {
@@ -147,7 +148,7 @@ struct TileFeedback {
 struct TileDragRole {};
 struct TileFeedbackRole {};
 struct TileElement {
-    rstd::rc::Rc<TileController> controller;
+    Rc<TileController> controller;
     auto prepare(cx::PrepareContext &context, Option<UiId> previous, NodeStyle style) -> cx::ComposeResult<UiNodeRef> {
         auto node = previous.is_some() ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Stack, style);
         context.style(node, style);
@@ -181,7 +182,7 @@ struct TileElement {
     }
 };
 struct MotionDemo {
-    rstd::rc::Rc<TileController> tile;
+    Rc<TileController> tile;
     ImageData picture{examples::make_sample_image()};
     Scalar opacity{1};
 
@@ -195,9 +196,8 @@ struct MotionDemo {
 auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) -> cx::Element {
     auto made = cx::node();
     auto canvas = made;
-    auto remembered = cx::remember<rstd::rc::Rc<MotionDemo>>([session, canvas] {
-        return rstd::rc::make_rc<MotionDemo>(session, canvas);
-    });
+    auto remembered =
+        cx::remember<Rc<MotionDemo>>([session, canvas] { return rstd::rc::make_rc<MotionDemo>(session, canvas); });
     auto model = remembered.get();
     if (model.is_err())
         vui::compose::fail(model.unwrap_err());

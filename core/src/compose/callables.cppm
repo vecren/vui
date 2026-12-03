@@ -6,6 +6,7 @@ import :environment;
 import :types;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::rc::Rc;
 
 export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
@@ -24,10 +25,10 @@ template <class... A> struct ContentFunction {
 };
 template <class... A> struct ContentParameters final : ComponentParameters {
     using Signature = compiler::Signature<Element (*)(A...)>;
-    rstd::rc::Rc<ContentFunction<A...>> function;
+    Rc<ContentFunction<A...>> function;
     typename Signature::Parameters arguments;
 
-    explicit ContentParameters(rstd::rc::Rc<ContentFunction<A...>> value, A... args)
+    explicit ContentParameters(Rc<ContentFunction<A...>> value, A... args)
         : function(rstd::move(value)), arguments(Signature::capture(rstd::forward<A>(args)...)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<ContentParameters>(); }
     auto comparable() const -> bool override { return Signature::comparable; }
@@ -50,7 +51,7 @@ template <class Signature> struct ActionFunction {
 
 template <class... A> class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
     using Parameters = compiler::ContentParameters<A...>;
-    rstd::rc::Rc<compiler::ContentFunction<A...>> function_;
+    Rc<compiler::ContentFunction<A...>> function_;
     friend class LazyContent;
 
     auto evaluate(CompositionContext &context, A... args) const -> Element {
@@ -60,7 +61,7 @@ template <class... A> class [[clang::annotate("vui.compose.content.type.v2")]] C
 
     template <class Identity>
     auto describe(Identity identity, source_location source, A... args) const -> Element {
-        auto parameters = rstd::rc::Rc<ComponentParameters>(new Parameters(function_, rstd::forward<A>(args)...));
+        auto parameters = Rc<ComponentParameters>(new Parameters(function_, rstd::forward<A>(args)...));
         auto evaluate = [parameters](CompositionContext &context) mutable {
             return static_cast<Parameters &>(*parameters.get()).evaluate(context);
         };
@@ -104,7 +105,7 @@ template <class F> auto make_content([[clang::annotate("vui.compose.content.v2")
 
 template <class Signature> class Action;
 template <class R, class... A> class [[clang::annotate("vui.compose.action.v2")]] Action<R(A...)> {
-    rstd::rc::Rc<compiler::ActionFunction<R(A...)>> function_;
+    Rc<compiler::ActionFunction<R(A...)>> function_;
 
   public:
     template <class F>

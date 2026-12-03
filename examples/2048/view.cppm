@@ -3,6 +3,7 @@ import vui.compose;
 import vui.controls;
 import vui.examples;
 import :game;
+using rstd::rc::Rc;
 
 export namespace game2048 {
 using namespace vui;
@@ -28,8 +29,9 @@ class View {
     UiSession &session_;
     Binding lifetime_{session_.document().bindings().make()};
     state::Graph graph_;
-    state::Cell<rstd::rc::Rc<Model>> model_{graph_.cell(rstd::rc::make_rc<Model>(),
-        [](const auto &a, const auto &b) { return a.get() == b.get(); }).unwrap()};
+    state::Cell<Rc<Model>> model_{
+        graph_.cell(rstd::rc::make_rc<Model>(), [](const auto &a, const auto &b) { return a.get() == b.get(); })
+            .unwrap()};
     state::Cell<Insets> dialog_insets_{graph_.cell(Insets{}).unwrap()};
     Option<cx::Composition> composition_, dialogs_;
     Game game_;
@@ -37,7 +39,7 @@ class View {
     UiId background_, root_;
     Vec<Tile> tiles_;
     MoveResult move_;
-    Option<rstd::rc::Rc<AnimationScope>> animations_;
+    Option<Rc<AnimationScope>> animations_;
     AnimationRun movement_;
     Option<AnimationSequenceError> animation_error_;
     Option<AnimationGate> ready_;
@@ -250,14 +252,14 @@ class View {
             .reference(value.node);
     }
     [[vui::compose]]
-    static auto content(cx::Borrowed<View> owner, state::Value<rstd::rc::Rc<Model>> source, bool wide) -> cx::Element {
+    static auto content(cx::Borrowed<View> owner, state::Value<Rc<Model>> source, bool wide) -> cx::Element {
         auto observed = cx::read(source);
         auto snapshot = observed;
         const auto &model = *snapshot.value();
         auto animated = cx::animation_scope();
         auto animations = animated;
         cx::effect({}, [owner, animations](cx::CommittedContext &) -> cx::EffectLease {
-            owner->animations_ = Some(rstd::rc::Rc<AnimationScope>(animations));
+            owner->animations_ = Some(Rc<AnimationScope>(animations));
             return {};
         });
         auto enabled = cx::latest(!model.busy && !model.over && !model.won);
@@ -338,8 +340,8 @@ class View {
             .behavior(cx::Key{1}, GameInputDescriptor{move});
     }
     [[vui::compose]]
-    static auto result_dialog(cx::Borrowed<View> owner, state::Value<rstd::rc::Rc<Model>> source,
-                              state::Value<Insets> insets) -> cx::Element {
+    static auto result_dialog(cx::Borrowed<View> owner, state::Value<Rc<Model>> source, state::Value<Insets> insets)
+        -> cx::Element {
         auto observed = cx::read(source);
         const auto &model = *observed.value();
         if (!model.result_visible)

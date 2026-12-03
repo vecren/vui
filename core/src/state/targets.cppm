@@ -2,6 +2,7 @@ export module vui:state.targets;
 import :binding.scope;
 import :image.types;
 using namespace rstd::prelude;
+using rstd::rc::Rc;
 
 export namespace vui {
 enum class UiValueProperty { Text, Visible, Image };
@@ -20,19 +21,19 @@ struct UiTargetState {
     UiValueProperty property;
     BindingGuard owner;
     UiTargetStatus status;
-    Vec<rstd::rc::Rc<UiTargetObserver>> observers;
+    Vec<Rc<UiTargetObserver>> observers;
 };
 struct UiValueWriterState {
-    rstd::rc::Rc<UiTargetState> target;
+    Rc<UiTargetState> target;
     bool active{true};
-    explicit UiValueWriterState(rstd::rc::Rc<UiTargetState> value) : target(rstd::move(value)) {}
+    explicit UiValueWriterState(Rc<UiTargetState> value) : target(rstd::move(value)) {}
 };
 class UiDocument;
 class UiValueBatch;
 template <class T> class UiPropertyTarget {
-    rstd::rc::Rc<UiTargetState> state_;
+    Rc<UiTargetState> state_;
     friend class UiDocument;
-    explicit UiPropertyTarget(rstd::rc::Rc<UiTargetState> state) : state_(rstd::move(state)) {}
+    explicit UiPropertyTarget(Rc<UiTargetState> state) : state_(rstd::move(state)) {}
 
   public:
     UiPropertyTarget() = default;
@@ -43,10 +44,10 @@ template <class T> class UiPropertyTarget {
     }
 };
 template <class T> class UiValueWriter {
-    rstd::rc::Rc<UiValueWriterState> state_;
+    Rc<UiValueWriterState> state_;
     friend class UiDocument;
     friend class UiValueBatch;
-    explicit UiValueWriter(rstd::rc::Rc<UiValueWriterState> state) : state_(rstd::move(state)) {}
+    explicit UiValueWriter(Rc<UiValueWriterState> state) : state_(rstd::move(state)) {}
 
   public:
     UiValueWriter() = default;
@@ -75,7 +76,7 @@ struct UiValueBatchError {
 };
 class UiValueBatch {
     struct Entry {
-        rstd::rc::Rc<UiValueWriterState> writer;
+        Rc<UiValueWriterState> writer;
         Serial generation{};
         String text;
         bool visible{};
