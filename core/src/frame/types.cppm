@@ -324,6 +324,7 @@ class FramePlanner {
     Option<CachedClips> cached_clips_;
 
     void begin_replay(const RenderScene &scene);
+    static auto valid_overlay(slice<FrameDraw>) -> bool;
     auto try_retain(const RenderScene &scene, RenderId id, Transform parent, Index inherited_clip,
                     FrameClipCoverage scope, Index destination, Index depth) -> bool;
     auto clip_count() const -> usize { return output_.clips.len() + retained_clip_count_; }
@@ -537,10 +538,13 @@ class FramePlanner {
         retained_cost_ = {};
         cached_clips_ = None();
     }
-    auto build(const RenderScene &scene, SurfaceInfo surface, Serial frame_id, FrameClipPolicy clip_policy = {})
+    auto build(const RenderScene &scene, SurfaceInfo surface, Serial frame_id, FrameClipPolicy clip_policy = {},
+               Vec<FrameDraw> overlay = {})
         -> Result<FramePlan, FrameError> {
         if (!surface.valid())
             return Err(FrameError::InvalidSurface);
+        if (!overlay.is_empty() && !valid_overlay(overlay.as_slice()))
+            return Err(FrameError::InvalidContent);
         if (retain_local_subtrees_)
             begin_replay(scene);
         output_ = FramePlan::Data{};
@@ -548,24 +552,29 @@ class FramePlanner {
         output_.identity = {frame_id, scene.session(), scene.revision(), scene.ui_revision(), surface.generation};
         output_.surface = surface;
         output_.passes.push(FramePlan::Pass{});
-        if (scene.root().is_some()) {
-            const bool round = surface.corners != CornerRadii{};
-            if (round)
-                output_.passes.push(FramePlan::Pass{});
-            auto error = append(scene, *scene.root(), {}, no_clip, culling_.surface, round ? 1 : 0, 0);
+        const auto root = scene.root();
+        const bool round = root.is_some() && surface.corners != CornerRadii{};
+        const Index destination = round ? 1 : 0;
+        if (round)
+            output_.passes.push(FramePlan::Pass{});
+        if (root.is_some()) {
+            auto error = append(scene, *root, {}, no_clip, culling_.surface, destination, 0);
             if (error.is_some()) {
                 clip_runs_.clear();
                 retained_clip_count_ = {};
                 output_ = FramePlan::Data{};
                 return Err(*error);
             }
-            if (round) {
-                const auto size = surface.logical_size;
-                const auto mask = clip(Shape::rounded_rect({0, 0, size.width, size.height}, surface.corners).normalized(),
-                                       {}, no_clip);
-                output_.surface_clip = mask;
-                output_.passes[usize(0)].draws.push(FrameDraw::Composite(1, 1, mask, *scene.root()));
-            }
+        }
+        // Screen-space draws follow any retained replays and share the surface composite.
+        for (auto &draw : overlay)
+            output_.passes[usize(destination)].draws.push(rstd::move(draw));
+        if (round) {
+            const auto size = surface.logical_size;
+            const auto mask = clip(Shape::rounded_rect({0, 0, size.width, size.height}, surface.corners).normalized(),
+                                   {}, no_clip);
+            output_.surface_clip = mask;
+            output_.passes[usize(0)].draws.push(FrameDraw::Composite(destination, 1, mask, *root));
         }
         if (retain_local_subtrees_)
             finish_clips();

@@ -69,6 +69,27 @@ auto FramePlan::draw_is_concurrent(const FrameDraw &draw) -> bool {
     return true;
 }
 
+auto FramePlanner::valid_overlay(slice<FrameDraw> draws) -> bool {
+    for (const auto &draw : draws) {
+        if (draw.is_Shape()) {
+            const auto &shape = draw.as_Shape();
+            if (shape.node.valid() || shape.clip != no_clip || !shape.shape.valid() || !shape.color.valid() ||
+                !shape.transform.valid() || !finite(shape.border_width) || shape.border_width < 0 ||
+                (shape.gradient && !shape.gradient->valid()))
+                return false;
+        } else if (draw.is_Text()) {
+            const auto &text = draw.as_Text();
+            if (text.node.valid() || text.clip != no_clip || !text.color.valid() || !text.tint.valid() ||
+                !text.transform.valid() || !finite(text.origin.x) || !finite(text.origin.y) || !text.effects.valid() ||
+                !text.colors.matches(text.layout.text()))
+                return false;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
 auto FramePlan::draws(Index pass) const -> slice<FrameDraw> {
     const auto index = usize(pass);
     if (data_->passes[index].instances.is_empty())

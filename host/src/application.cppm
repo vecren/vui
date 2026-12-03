@@ -16,6 +16,7 @@ struct ApplicationOptions {
     Scalar client_corner_radius{default_client_corner_radius};
     WindowTransparency transparency{WindowTransparency::Default};
     const char *app_id{};
+    bool diagnostics{};
 };
 struct WindowDriver {
     Window &window;

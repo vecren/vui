@@ -6,13 +6,18 @@ namespace vui::host {
 void ThreadedFrames::collect() {
     Vec<FrameEvent> events;
     Vec<Serial> released;
+    Option<DiagnosticCompletion> completion;
     {
         auto lock = channel_->mutex.lock().unwrap();
         events = rstd::exchange(channel_->events, Vec<FrameEvent>{});
         released = rstd::exchange(channel_->released, Vec<Serial>{});
         status_ = channel_->status.clone();
         snapshot_ = channel_->snapshot;
+        if (diagnostics_)
+            completion = rstd::exchange(channel_->completion, Option<DiagnosticCompletion>{});
     }
+    if (completion)
+        observe_diagnostic_completion(*completion);
     for (auto id : released)
         leases_.retain([id](const Lease &lease) { return lease.request != id; });
     for (auto &event : events) {
@@ -21,6 +26,56 @@ void ThreadedFrames::collect() {
         events_.push(rstd::move(event));
     }
     channel_->changed.notify_one();
+}
+
+void ThreadedFrames::set_diagnostic_surface(const SurfaceInfo &surface) {
+    if (!diagnostics_)
+        return;
+    auto &diagnostics = **diagnostics_;
+    if (diagnostics.surface != surface) {
+        diagnostics.intervals_ms.clear();
+        diagnostics.completion = None();
+    }
+    diagnostics.surface = surface;
+}
+
+void ThreadedFrames::observe_diagnostic_completion(DiagnosticCompletion completion) {
+    auto &diagnostics = **diagnostics_;
+    if (completion.frame.surface_generation != diagnostics.surface.generation)
+        return;
+    if (auto &previous = diagnostics.completion; previous && completion.observed_ns > previous->observed_ns) {
+        auto interval_ns = completion.observed_ns - previous->observed_ns;
+        if (interval_ns >= 1'000'000'000) {
+            diagnostics.intervals_ms.clear();
+        } else {
+            if (diagnostics.intervals_ms.len() == usize(32))
+                (void)diagnostics.intervals_ms.remove(usize(0));
+            diagnostics.intervals_ms.push(Scalar(interval_ns / 1'000'000.));
+        }
+    }
+    diagnostics.completion = Some(completion);
+}
+
+auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
+    if (!diagnostics_)
+        return {};
+    auto &diagnostics = **diagnostics_;
+    detail::DiagnosticSample sample{diagnostics.intervals_ms.as_slice()};
+    if (auto advance = session_.last_advance_timings(); advance && !advance->error && advance->advance.calls) {
+        sample.ui_ms = Some(Scalar(advance->advance.nanoseconds / 1'000'000.));
+        sample.ui_revision = Some(advance->ui_revision);
+    }
+    if (auto &completion = diagnostics.completion; completion) {
+        sample.gpu_ms = completion->gpu_ms;
+        sample.render_revision = Some(completion->frame.scene_revision);
+        sample.items = completion->items;
+        sample.batches = completion->batches;
+    }
+    if (auto &memory = snapshot_.gpu_memory; memory) {
+        sample.gpu_bytes = Some(memory->usage_bytes);
+        sample.allocator_memory = memory->source == vrento::vulkan::GpuMemorySource::Allocator;
+    }
+    return diagnostics.overlay.draw(diagnostics.surface, {}, sample);
 }
 
 ThreadedFrames::~ThreadedFrames() {
@@ -219,7 +274,7 @@ auto ThreadedFrames::pump_pending(FrameTiming timing) -> Result<empty, gpu::Erro
     auto opportunity = packet_opportunity(timing);
     if (!opportunity)
         return Ok(empty{});
-    auto planned = detail::plan_frame_packet(session_, draw_.culling);
+    auto planned = detail::plan_frame_packet(session_, draw_.culling, diagnostic_draws());
     if (planned.is_err()) {
         auto error = planned.unwrap_err();
         if (error == FrameError::Busy)

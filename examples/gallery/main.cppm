@@ -10,7 +10,17 @@ using namespace rstd::literals;
 namespace {
 using Gallery = examples::gallery::View;
 
-auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, unsigned &limit, bool &clip_elision) -> bool {
+auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, unsigned &limit, bool &clip_elision,
+                bool &diagnostics) -> bool {
+    int remaining = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (rstd::ffi::CStr::from_ptr(argv[i]).to_str().unwrap_or(""_str) == "--diagnostics"_str)
+            diagnostics = true;
+        else
+            argv[remaining++] = argv[i];
+    }
+    argc = remaining;
+    argv[argc] = nullptr;
     if (argc < 2 || rstd::ffi::CStr::from_ptr(argv[1]).to_str().unwrap_or(""_str) != "--canvas"_str)
         return examples::frame_limit(argc, argv, limit);
     if (argc > 3 && rstd::ffi::CStr::from_ptr(argv[argc - 1]).to_str().unwrap_or(""_str) == "--clip-elision"_str) {
@@ -50,7 +60,9 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
             return examples::frame_limit(argc - 2, frames, limit);
         }
     }
-    rstd::io::eprintln("usage: vui-gallery --canvas <256|1024|4096|fourier|cube|gradient|svg|svg-caps|svg-joins|svg-gradients|svg-use|svg-clips|svg-composite|svg-stroke|svg-effects> [frame-count] [--clip-elision]");
+    rstd::io::eprintln("usage: vui-gallery --canvas <256|1024|4096|fourier|cube|gradient|svg|svg-caps|svg-joins|"
+                      "svg-gradients|svg-use|svg-clips|svg-composite|svg-stroke|svg-effects> "
+                      "[frame-count] [--clip-elision] [--diagnostics]");
     return false;
 }
 
@@ -114,10 +126,11 @@ struct CanvasProfile {
 int main(int argc, char **argv) {
     unsigned limit{};
     Option<Gallery::CanvasLaunch> canvas;
-    bool clip_elision{};
-    if (!parse_args(argc, argv, canvas, limit, clip_elision)) return 2;
+    bool clip_elision{}, diagnostics{};
+    if (!parse_args(argc, argv, canvas, limit, clip_elision, diagnostics)) return 2;
     examples::Application app;
-    if (!app.open("vui gallery", 800, 600, canvas.is_none(), {.timings = true, .clip_elision = clip_elision}))
+    if (!app.open("vui gallery", 800, 600, canvas.is_none(),
+                  {.timings = true, .clip_elision = clip_elision}, diagnostics))
         return 1;
     auto &ui = app.session.document();
     Gallery gallery(app.session, canvas);

@@ -55,13 +55,14 @@ class Application {
     UiSession &session{application_.session()};
 
     auto open(const char *title, Index width, Index height, bool validation = true,
-              gpu::DrawOptions draw = {.timings = true}) -> bool {
+              gpu::DrawOptions draw = {.timings = true}, bool diagnostics = false) -> bool {
         capture_path_ = None();
         auto path = rstd::env::var_os("VUI_CAPTURE"_str);
         if (path.is_some() && !path->is_empty())
             capture_path_ = Some(rstd::path::PathBuf::from(rstd::move(path).unwrap()));
         auto opened = application_.open({.title = title, .width = width, .height = height,
-                                        .validation = validation, .readback = capture_path_.is_some(), .draw = draw});
+                                        .validation = validation, .readback = capture_path_.is_some(), .draw = draw,
+                                        .diagnostics = diagnostics});
         if (opened.is_err()) {
             report(opened.unwrap_err());
             return false;

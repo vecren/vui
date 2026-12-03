@@ -53,8 +53,8 @@ struct Application::Execution {
     ThreadedFrames frames;
     SessionRunner<ThreadedFrames> runner;
 
-    Execution(UiSession &session, Option<FrameWaker> waker, gpu::DrawOptions draw)
-        : frames(session, true, rstd::move(waker), draw), runner(session, frames) {}
+    Execution(UiSession &session, Option<FrameWaker> waker, gpu::DrawOptions draw, bool diagnostics)
+        : frames(session, true, rstd::move(waker), draw, diagnostics), runner(session, frames, {diagnostics}) {}
 };
 
 Application::Application() = default;
@@ -88,7 +88,9 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
         window_.close();
         return connected;
     }
-    execution_ = Some(Box<Execution>::make(session_, window_.make_waker(detail::WindowWake::Renderer), options.draw));
+    options.draw.timings |= options.diagnostics;
+    execution_ = Some(Box<Execution>::make(session_, window_.make_waker(detail::WindowWake::Renderer), options.draw,
+                                           options.diagnostics));
     (*execution_)->frames.set_frame_interval(frame_interval_ns_);
     (void)(*execution_)->frames.set_present_mode(presentation_);
     opened_ = true;
@@ -163,10 +165,14 @@ auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallb
     auto started = execution.frames.start(renderer_);
     if (started.is_err())
         return Err(RunError{RunStage::Frame, {}, Some(started.unwrap_err())});
-    auto callbacks = callback_hooks([&hooks](const HostEvents &events) { return hooks->before_advance(events); },
-                                    [&hooks](const AdvanceResult &result) { return hooks->after_advance(result); },
-                                    [&hooks](const FrameEvent &event) { return hooks->on_frame_event(event); },
-                                    [&hooks] { return hooks->on_close_requested(); });
+    auto callbacks = callback_hooks(
+        [&](const HostEvents &events) {
+            execution.frames.set_diagnostic_surface(events.surface);
+            return hooks->before_advance(events);
+        },
+        [&hooks](const AdvanceResult &result) { return hooks->after_advance(result); },
+        [&hooks](const FrameEvent &event) { return hooks->on_frame_event(event); },
+        [&hooks] { return hooks->on_close_requested(); });
     WindowDriver driver{window_};
     running_ = true;
     auto result = execution.runner.run(driver, callbacks, [&](const HostEvents &events) { return (*wake)(events); });

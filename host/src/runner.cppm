@@ -76,6 +76,7 @@ struct AdvanceOnWake {
 template <class Frames> class SessionRunner {
     UiSession &session_;
     Frames &frames_;
+    DiagnosticsOptions diagnostics_;
     bool request_close_{}, request_redraw_{}, running_{}, finished_{};
     bool dirty_{true}, closing_{}, animating_{}, driving_{};
     Option<SurfaceInfo> advanced_surface_;
@@ -84,7 +85,8 @@ template <class Frames> class SessionRunner {
     auto fail(RunError error) -> Result<RunStats, RunError> { return Err(rstd::move(error)); }
 
   public:
-    SessionRunner(UiSession &session, Frames &frames) : session_(session), frames_(frames) {}
+    SessionRunner(UiSession &session, Frames &frames, DiagnosticsOptions diagnostics = {})
+        : session_(session), frames_(frames), diagnostics_(diagnostics) {}
     SessionRunner(const SessionRunner &) = delete;
     void request_close() { request_close_ = true; }
     void request_redraw() { request_redraw_ = true; }
@@ -211,7 +213,7 @@ template <class Frames> class SessionRunner {
                 visual = opportunity(timing);
                 const auto sample = visual.unwrap_or(timing);
                 if (advance || session_.needs_advance(sample, events.surface, bool(visual))) {
-                    auto advanced = session_.advance(events.input.as_slice(), sample, events.surface, {},
+                    auto advanced = session_.advance(events.input.as_slice(), sample, events.surface, diagnostics_,
                                                      {bool(visual), !advance});
                     if (advanced.is_err())
                         return Err(RunError{RunStage::Session, Some(advanced.unwrap_err())});

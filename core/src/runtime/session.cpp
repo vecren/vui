@@ -743,7 +743,7 @@ auto UiSession::publish_update() -> Result<empty, SessionError> {
     return Ok(empty{});
 }
 
-auto UiSession::plan_frame(FrameClipPolicy clip_policy) -> Result<FramePlan, FrameError> {
+auto UiSession::plan_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) -> Result<FramePlan, FrameError> {
     if (closed_ || closing_ || surface_.is_none())
         return Err(FrameError::InvalidSurface);
     if (advancing_ || planning_ || !document_.can_route())
@@ -785,11 +785,11 @@ auto UiSession::plan_frame(FrameClipPolicy clip_policy) -> Result<FramePlan, Fra
         return Err(FrameError::InvalidContent);
     ContentScanStats content_work;
     observe_content(content_work);
-    return planner_.build(endpoint_.scene(), *surface_, ++frame_id_, clip_policy);
+    return planner_.build(endpoint_.scene(), *surface_, ++frame_id_, clip_policy, rstd::move(overlay));
 }
 
-auto UiSession::plan_ui_frame(FrameClipPolicy clip_policy) -> Result<UiFrame, FrameError> {
-    auto plan = plan_frame(clip_policy);
+auto UiSession::plan_ui_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) -> Result<UiFrame, FrameError> {
+    auto plan = plan_frame(clip_policy, rstd::move(overlay));
     if (plan.is_err())
         return Err(plan.unwrap_err());
     auto frame = visual_.frame(rstd::move(*plan));

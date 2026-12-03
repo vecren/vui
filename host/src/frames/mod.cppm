@@ -34,6 +34,7 @@ struct RenderSnapshot {
     VkExtent2D extent{};
     gpu::SurfaceResizeStats surface_resize;
     gpu::FrameResourceStats frame_resources;
+    Option<vrento::vulkan::GpuMemoryUsage> gpu_memory;
 };
 struct FrameEvent {
     Serial request{};
@@ -78,8 +79,9 @@ struct FramePacket {
 } // namespace vui::host
 
 namespace vui::host::detail {
-inline auto plan_frame_packet(UiSession &session, bool culling = true) -> Result<FramePacket, FrameError> {
-    auto frame = session.plan_ui_frame(culling ? gpu::frame_clip_culling : nullptr);
+inline auto plan_frame_packet(UiSession &session, bool culling = true, Vec<FrameDraw> overlay = {})
+    -> Result<FramePacket, FrameError> {
+    auto frame = session.plan_ui_frame(culling ? gpu::frame_clip_culling : nullptr, rstd::move(overlay));
     if (frame.is_err())
         return Err(frame.unwrap_err());
     return Ok(FramePacket{frame->plan(), session.last_successful_input_timings(), false, Some(rstd::move(*frame))});
