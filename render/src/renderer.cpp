@@ -155,7 +155,6 @@ struct PrepareContext {
     const ClipScissors *scissors{};
 };
 struct RecordContext {
-    VkCommandBuffer command;
     const vvk::DeviceDispatch &dispatch;
     VkPipelineLayout layout;
     VkPipeline shape, composite, glyph, image, additive, additive_rgb, plus, path;
@@ -212,7 +211,7 @@ struct UiExecutor {
     Vec<PreparedDraw> draws;
     auto prepare(const rg::PassExecutionInfo &, const vk::GraphBindings &, PrepareContext &)
         -> Result<empty, vk::GraphExecutionError>;
-    auto record(RecordContext &) const -> Result<empty, vk::GraphExecutionError>;
+    auto record(VkCommandBuffer, const RecordContext &, DrawStats &) const -> Result<empty, vk::GraphExecutionError>;
 };
 struct FrameOutput {
     rstd::sync::Arc<FrameFence> fence;
@@ -544,7 +543,7 @@ auto build_clip_scissors(slice<visibility::ClipCoverage> coverage, VkExtent2D ex
     }
     return scissors;
 }
-auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, VkDescriptorSetLayout layout,
+auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, DrawStats &stats, VkDescriptorSetLayout layout,
                      VkDescriptorSet &descriptor, VkImageView source, VkSampler sampler,
                      DrawKind kind = DrawKind::Composite, VkImageView original = {}, VkSampler original_sampler = {},
                      VkImageView mask = {}) -> VkResult {
@@ -556,6 +555,7 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, VkDescripto
     const auto result = d.vkAllocateDescriptorSets(*device, &allocate, &descriptor);
     if (result != VK_SUCCESS)
         return result;
+    ++stats.descriptor_set_allocations;
     VkDescriptorBufferInfo clips{gpu.clips.handle(), 0, VK_WHOLE_SIZE};
     VkDescriptorBufferInfo instances{gpu.instances.handle(), 0, VK_WHOLE_SIZE};
     VkDescriptorBufferInfo path_edges{gpu.path_edges.capacity ? gpu.path_edges.handle() : gpu.instances.handle(), 0,
@@ -584,6 +584,8 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, VkDescripto
     if (mask)
         write(6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[2]);
     d.vkUpdateDescriptorSets(*device, count, writes, 0, nullptr);
+    ++stats.descriptor_update_calls;
+    stats.descriptor_writes += count;
     return VK_SUCCESS;
 }
 auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindings &bindings, PrepareContext &context)
@@ -667,9 +669,9 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
         previous_mask = mask_view;
         previous_sampler = sampler;
         ++frame.stats->batches;
-        auto allocation_result =
-            draw_descriptor(context.device.handle(), *frame.gpu, context.layout, item.descriptor, source_view, sampler,
-                            item.kind, original_view, context.sampler, mask_view);
+        auto allocation_result = draw_descriptor(context.device.handle(), *frame.gpu, *frame.stats, context.layout,
+                                                 item.descriptor, source_view, sampler, item.kind, original_view,
+                                                 context.sampler, mask_view);
         if (allocation_result != VK_SUCCESS)
             return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare,
                                                {},
@@ -687,33 +689,59 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
     }
     return Ok(empty{});
 }
-auto UiExecutor::record(RecordContext &context) const -> Result<empty, vk::GraphExecutionError> {
+auto UiExecutor::record(VkCommandBuffer command, const RecordContext &context, DrawStats &stats) const
+    -> Result<empty, vk::GraphExecutionError> {
     const auto &d = context.dispatch;
-    auto current = context.scissor_area.unwrap_or(VkRect2D{});
+    // Vrento sets the initial scissor before each pass. Do not inherit any other bindings.
+    const bool set_scissor = context.scissor_area.is_some();
+    auto scissor = set_scissor ? *context.scissor_area : VkRect2D{};
+    VkPipeline bound_pipeline{};
+    VkDescriptorSet bound_descriptor{};
+    Serial pipeline_binds{}, descriptor_binds{}, scissor_sets{};
     for (const auto &draw : draws) {
-        if (context.scissor_area && !same_rect(current, draw.scissor)) {
-            current = draw.scissor;
-            d.vkCmdSetScissor(context.command, 0, 1, &current);
+        if (set_scissor && !same_rect(scissor, draw.scissor)) {
+            scissor = draw.scissor;
+            d.vkCmdSetScissor(command, 0, 1, &scissor);
+            ++scissor_sets;
         }
-        d.vkCmdBindPipeline(context.command, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            draw.kind == DrawKind::Image || draw.kind == DrawKind::External
-                                ? (draw.blend == ImageBlend::Plus          ? context.plus
-                                   : draw.blend == ImageBlend::AdditiveRgb ? context.additive_rgb
-                                   : draw.blend == ImageBlend::Additive    ? context.additive
-                                                                           : context.image)
-                            : draw.kind == DrawKind::Glyph             ? context.glyph
-                            : draw.kind == DrawKind::Path              ? context.path
-                            : draw.kind == DrawKind::Composite         ? context.composite
-                            : draw.kind == DrawKind::BackdropFilter    ? context.backdrop_filter
-                            : draw.kind == DrawKind::BackdropComposite ? context.backdrop_composite
-                            : draw.kind == DrawKind::LayerMask         ? context.layer_mask
-                            : draw.kind == DrawKind::LayerBlend        ? context.layer_blend
-                            : draw.kind == DrawKind::LayerFilter       ? context.layer_filter
-                                                                       : context.shape);
-        d.vkCmdBindDescriptorSets(context.command, VK_PIPELINE_BIND_POINT_GRAPHICS, context.layout, 0, 1,
-                                  &draw.descriptor, 0, nullptr);
-        d.vkCmdDraw(context.command, 6, draw.count, 0, draw.first);
+        const auto pipeline = draw.kind == DrawKind::Image || draw.kind == DrawKind::External
+                                  ? (draw.blend == ImageBlend::Plus          ? context.plus
+                                     : draw.blend == ImageBlend::AdditiveRgb ? context.additive_rgb
+                                     : draw.blend == ImageBlend::Additive    ? context.additive
+                                                                             : context.image)
+                              : draw.kind == DrawKind::Glyph             ? context.glyph
+                              : draw.kind == DrawKind::Path              ? context.path
+                              : draw.kind == DrawKind::Composite         ? context.composite
+                              : draw.kind == DrawKind::BackdropFilter    ? context.backdrop_filter
+                              : draw.kind == DrawKind::BackdropComposite ? context.backdrop_composite
+                              : draw.kind == DrawKind::LayerMask         ? context.layer_mask
+                              : draw.kind == DrawKind::LayerBlend        ? context.layer_blend
+                              : draw.kind == DrawKind::LayerFilter       ? context.layer_filter
+                                                                         : context.shape;
+        if (pipeline != bound_pipeline) {
+            d.vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            bound_pipeline = pipeline;
+            ++pipeline_binds;
+        }
+        // All UI pipelines use context.layout, with one descriptor set and no dynamic offsets.
+        if (draw.descriptor != bound_descriptor) {
+            d.vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, context.layout, 0, 1,
+                                      &draw.descriptor, 0, nullptr);
+            bound_descriptor = draw.descriptor;
+            ++descriptor_binds;
+        }
+        d.vkCmdDraw(command, 6, draw.count, 0, draw.first);
     }
+    const auto batches = draws.len().to_primitive();
+    stats.pipeline_bind_attempts += batches;
+    stats.pipeline_binds_issued += pipeline_binds;
+    stats.pipeline_binds_redundant += batches - pipeline_binds;
+    stats.descriptor_bind_attempts += batches;
+    stats.descriptor_binds_issued += descriptor_binds;
+    stats.descriptor_binds_redundant += batches - descriptor_binds;
+    stats.scissor_set_attempts += set_scissor ? batches : 0;
+    stats.scissor_sets_issued += scissor_sets;
+    stats.scissor_sets_redundant += set_scissor ? batches - scissor_sets : 0;
     return Ok(empty{});
 }
 constexpr rg::GraphSerial ui_kind = 0x5655494452415701ull;
@@ -766,6 +794,7 @@ struct UiPrepared {
     rstd::sync::Arc<FrameGpu> gpu;
     rstd::sync::Arc<UiAssets> assets;
     rstd::sync::Arc<Vec<vrento::resource_registry::PipelineResourceResult>> pipelines;
+    rstd::sync::Arc<DrawStats> stats;
     UiExecutor executor;
     RecordContext native;
     auto Record(vk::GraphRecordContext &context) const -> Result<empty, vk::GraphExecutionError> {
@@ -775,9 +804,7 @@ struct UiPrepared {
                                                {},
                                                {},
                                                vrento::vulkan::GraphExecutionCause::Texture(command.unwrap_err())});
-        auto state = native;
-        state.command = command.unwrap();
-        return executor.record(state);
+        return executor.record(command.unwrap(), native, *stats);
     }
 };
 struct UiDrawPassDesc {
@@ -804,6 +831,7 @@ struct UiPassFactory {
         const auto count = description.kind == ui_layer_kind    ? ui_layer_pipeline_count
                            : description.kind == ui_effect_kind ? ui_backdrop_pipeline_count
                                                                 : ui_pipeline_count;
+        const auto layout = *assets->layout->physical->layout;
         for (usize i{}; i < count; ++i) {
             const auto &recipe = assets->recipes[i];
             auto prepared = rstd_try(assets->preparation->prepare(recipe, signature),
@@ -818,7 +846,7 @@ struct UiPassFactory {
                                                    description.id,
                                                    {},
                                                    vk::GraphExecutionCause::Resource(prepared.error.take().unwrap())});
-            if (!prepared.pipeline)
+            if (!prepared.pipeline || prepared.pipeline->pipeline->pipeline.layout != layout)
                 return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, description.id});
             pipelines.push(prepared.pipeline.take().unwrap());
         }
@@ -1398,9 +1426,14 @@ auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, sl
         return pixel_edges <= max_pixel_edges;
     };
     for (auto &items : frame.items) {
-        Vec<PaintItem> prepared;
-        prepared.reserve(items.len());
-        for (auto &item : items) {
+        usize kept{};
+        auto keep = [&](usize index) {
+            if (kept != index)
+                items[kept] = rstd::move(items[index]);
+            ++kept;
+        };
+        for (usize index{}; index < items.len(); ++index) {
+            auto &item = items[index];
             if (path_clips) {
                 Option<RasterBounds> affected;
                 for (auto index = item.clip; index != no_clip; index = frame.plan.clips()[usize(index)].parent) {
@@ -1419,7 +1452,7 @@ auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, sl
                 }
             }
             if (item.kind != DrawKind::Path) {
-                prepared.push(rstd::move(item));
+                keep(index);
                 continue;
             }
             auto &data = item.data;
@@ -1450,9 +1483,9 @@ auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, sl
             data.params[0] = static_cast<float>(first.to_primitive());
             data.params[1] = static_cast<float>(count.to_primitive());
             data.params[3] = 1;
-            prepared.push(rstd::move(item));
+            keep(index);
         }
-        items = rstd::move(prepared);
+        items.truncate(kept);
     }
     frame.paths.clear();
     return Ok(empty{});
@@ -1901,8 +1934,7 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
                            *assets->sampler, *assets->glyph_sampler,  scissors};
     UiExecutor executor;
     rstd_try(executor.prepare(description, inputs.bindings, context));
-    RecordContext native{VK_NULL_HANDLE,
-                         inputs.session.device().handle().Dispatch(),
+    RecordContext native{inputs.session.device().handle().Dispatch(),
                          *assets->layout->physical->layout,
                          *(*pipelines)[usize()].pipeline->pipeline.handle,
                          *(*pipelines)[usize(1)].pipeline->pipeline.handle,
@@ -1924,7 +1956,8 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
     if (scissors)
         native.scissor_area = Some(VkRect2D(area));
     return Ok(rstd::sync::Arc<dyn<vk::VulkanPass>>::make(
-        UiPrepared{context.frame.gpu.clone(), assets.clone(), pipelines.clone(), rstd::move(executor), native}));
+        UiPrepared{frame->gpu.clone(), assets.clone(), pipelines.clone(), frame->stats.clone(), rstd::move(executor),
+                   native}));
 }
 } // namespace
 
@@ -1981,6 +2014,9 @@ auto pipeline_description(vrento::resource::PipelineLayoutHandle layout, const S
     vk::GraphicsPipeline defaults;
     vk::PipelineResourceRequest description;
     description.pipeline_layout = layout;
+    description.dynamic_states.clear();
+    description.dynamic_states.push(VK_DYNAMIC_STATE_VIEWPORT);
+    description.dynamic_states.push(VK_DYNAMIC_STATE_SCISSOR);
     description.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     description.depth = defaults.depth;
     description.raster = defaults.raster;
@@ -2813,12 +2849,13 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     auto result = d.vkCreateDescriptorPool(*device, &pool_info, nullptr, &frame.gpu->pool);
     if (result != VK_SUCCESS)
         return fail(Stage::Allocation, result);
+    ++frame.stats->descriptor_pool_creates;
     if (frame.output.presentation_pipeline) {
         const auto &assets = **self.assets;
         auto source = rstd_try(vk::native_view(frame.gpu->targets[usize()].view),
                                Err(Error::texture(Stage::Allocation, rstd::move(_e))));
-        result = draw_descriptor(device, *frame.gpu, assets.descriptor(), frame.output.presentation_descriptor, source,
-                                 *assets.sampler);
+        result = draw_descriptor(device, *frame.gpu, *frame.stats, assets.descriptor(),
+                                 frame.output.presentation_descriptor, source, *assets.sampler);
         if (result != VK_SUCCESS)
             return fail(Stage::Allocation, result);
     }
@@ -2832,6 +2869,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         if (result != VK_SUCCESS)
             return fail(Stage::Allocation, result);
     }
+    CpuSample graph_assembly(frame.metric(&FrameTimings::graph_shape));
     Impl::GraphShape graph;
     constexpr Serial graph_scope = 1;
     Vec<rstd::sync::Arc<dyn<vk::GraphBinding>>> binding_sources;
@@ -2999,7 +3037,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 vk::TypedPassFactory<UiDrawPassDesc, UiPassFactory>{UiPassFactory{self.assets->clone()}}))
             .unwrap();
     }
+    graph_assembly.pause();
     if (!self.graph_shape || *self.graph_shape != graph) {
+        CpuSample compile(frame.metric(&FrameTimings::graph_compile));
         vrento::fg::FrameGraphBuilder builder(graph_scope);
         for (const auto &resource : graph.resources) {
             vrento::fg::ResourceDescription desc{.id = resource.id,
@@ -3059,6 +3099,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         if (advanced == vk::CompileProgress::Pending)
             return Err(Error{Stage::Pending, VK_NOT_READY});
     }
+    CpuSample binding_build(frame.metric(&FrameTimings::graph_bind));
     auto compiled = self.compiler->compiled().unwrap();
     auto bindings = compiled.make_bindings();
     const auto versions = compiled.description().binding_layout().versions();
@@ -3088,6 +3129,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         inputs.push(rstd_try(compiled.frame<UiDrawPass>({index.to_primitive() + 2}, 1, rstd::move(data)),
                              Err(Error::graph(rstd::move(_e)))));
     }
+    binding_build.pause();
     if (options.timings && !external_work) {
         const auto families = self.device().gpu().GetQueueFamilyProperties();
         frame.timings.timestamp_valid_bits =
@@ -3118,10 +3160,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     for (const auto &sample : frame.samples)
         for (const auto &upload : sample.uploads)
             rstd_try(work.commands()->Upload(upload.clone()), Err(Error::texture(Stage::Record, rstd::move(_e))));
+    CpuSample instantiate(frame.metric(&FrameTimings::graph_instantiate));
     auto program =
         rstd_try(compiled.instantiate(rstd::move(bindings), inputs.as_slice(),
                                       Box<dyn<vk::GraphicsScopeBackend>>::make(ScopeBackend{self.scopes}), true, &work),
                  Err(Error::graph(rstd::move(_e))));
+    instantiate.pause();
     if (!program.ready())
         return fail(Stage::Pending, VK_NOT_READY);
     frame.execution.program = Some(program.take_ready());

@@ -155,6 +155,12 @@ struct DrawStats {
     Serial image_prepare_visits{}, image_bindings{}; // Items scanned and distinct image bindings in this frame.
     Serial retained_resolve_hits{}, retained_cull_hits{};
     Serial retained_resolve_items{}, retained_cull_items{};
+    // UI pass commands, excluding scope setup and presentation. Populated during recording.
+    Serial pipeline_bind_attempts{}, pipeline_binds_issued{}, pipeline_binds_redundant{};
+    Serial descriptor_bind_attempts{}, descriptor_binds_issued{}, descriptor_binds_redundant{};
+    Serial scissor_set_attempts{}, scissor_sets_issued{}, scissor_sets_redundant{};
+    // Successful descriptor work during preparation, including presentation.
+    Serial descriptor_pool_creates{}, descriptor_set_allocations{}, descriptor_update_calls{}, descriptor_writes{};
 };
 using CpuTiming = vui::CpuTiming;
 enum class GpuTimingStatus { Unsupported, Prepared, Pending, Available, Failed, Ambiguous };
@@ -162,6 +168,7 @@ struct FrameTimings {
     FrameIdentity frame;
     Serial submission{};
     CpuTiming prepare, resolve, visibility, record, acquire, present_reuse, queue_submit, poll, wait, present;
+    CpuTiming graph_shape, graph_compile, graph_bind, graph_instantiate;
     Serial acquire_unavailable{}, poll_pending{}, wait_timeouts{};
     GpuTimingStatus gpu_status{GpuTimingStatus::Unsupported};
     Index timestamp_valid_bits{};
