@@ -1,6 +1,7 @@
 module vui.host:platform.wayland.window;
 import :platform.wayland.connection;
 import :platform.wayland.ffi;
+import :platform.wayland.resize_border;
 import :platform.wayland.shadow;
 import :display;
 import :window;
@@ -47,6 +48,7 @@ class WaylandWindow {
     bool maximized_{};
     rstd::uint32_t tiled_{};
     Option<bool> minimize_capability_, maximize_capability_, menu_capability_;
+    WaylandResizeBorder resize_border_;
     WaylandShadow shadow_;
     bool appearance_enabled_{};
     ffi::wp_viewport *appearance_viewport_{};
@@ -57,10 +59,12 @@ class WaylandWindow {
     };
     Appearance presented_appearance_;
     bool presented_activated_{}, presented_floating_{};
+    unsigned presented_resize_edges_{};
     struct ConfigureAck {
         Serial generation;
         rstd::uint32_t serial;
         bool activated, floating;
+        unsigned resize_edges;
     };
     rstd::sync::Mutex<Option<ConfigureAck>> appearance_ack_;
     bool configure_redraw_{};
@@ -82,6 +86,10 @@ class WaylandWindow {
         return (rstd::uint64_t(size) * numerator + 60) / 120;
     }
     auto floating() const -> bool { return !fullscreen_ && !maximized_ && !tiled_; }
+    auto manages_surface_geometry() const -> bool { return appearance_enabled_ || resize_border_.available(); }
+    auto allowed_resize_edges() const -> unsigned {
+        return configured_ && !fullscreen_ && !maximized_ && !suspended_ ? all_resize_edges & ~tiled_ : 0;
+    }
     auto valid_scale(rstd::uint32_t numerator, rstd::uint32_t width, rstd::uint32_t height) const -> bool {
         return numerator && pixels(width, numerator) && pixels(height, numerator) &&
                pixels(width, numerator) <= ~rstd::uint32_t{} && pixels(height, numerator) <= ~rstd::uint32_t{};
@@ -128,8 +136,9 @@ class WaylandWindow {
     }
     static void bounds(void *, ffi::xdg_toplevel *, rstd::int32_t, rstd::int32_t) {}
     static void capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array *values);
-    auto resize_edges(Point position) const -> unsigned;
-    auto chrome_press(ffi::wl_seat *seat, rstd::uint32_t serial, Point position, PointerButton button) -> bool;
+    auto resize_edges(ffi::wl_surface *surface, Point position) const -> unsigned;
+    auto chrome_press(ffi::wl_seat *seat, rstd::uint32_t serial, ffi::wl_surface *surface, Point position,
+                      PointerButton button) -> bool;
 
     ffi::xdg_surface_listener surface_listener_{configure};
     ffi::xdg_toplevel_listener toplevel_listener_{resize, request_close, bounds, capabilities};

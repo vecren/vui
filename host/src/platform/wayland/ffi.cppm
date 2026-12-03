@@ -364,10 +364,10 @@ void cursor_destroy(wp_cursor_shape_device_v1 *device) { ::wp_cursor_shape_devic
 void cursor_destroy(wp_cursor_shape_manager_v1 *manager) { ::wp_cursor_shape_manager_v1_destroy(manager); }
 void wl_surface_destroy(::wl_surface *s) { ::wl_surface_destroy(s); }
 void wl_surface_commit(::wl_surface *s) { ::wl_surface_commit(s); }
-auto shadow_pool(wl_shm *shm, int fd, int32_t size) -> wl_shm_pool * {
+auto wl_shm_pool_create(wl_shm *shm, int fd, int32_t size) -> wl_shm_pool * {
     return ::wl_shm_create_pool(shm, fd, size);
 }
-auto shadow_buffer(wl_shm_pool *pool, int32_t offset, int32_t width, int32_t height) -> wl_buffer * {
+auto wl_shm_argb_buffer(wl_shm_pool *pool, int32_t offset, int32_t width, int32_t height) -> wl_buffer * {
     return ::wl_shm_pool_create_buffer(pool, offset, width, height, width * 4, ::WL_SHM_FORMAT_ARGB8888);
 }
 void wl_shm_pool_destroy(wl_shm_pool *pool) { ::wl_shm_pool_destroy(pool); }

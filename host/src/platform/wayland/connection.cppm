@@ -16,7 +16,7 @@ class WaylandConnection {
     ffi::wl_display *display_{};
     ffi::wl_registry *registry_{};
     ffi::wl_compositor *compositor_{};
-    rstd::sync::Mutex<empty> shadow_globals_;
+    rstd::sync::Mutex<empty> subsurface_globals_;
     ffi::wl_shm *shm_{};
     ffi::wl_subcompositor *subcompositor_{};
     rstd::uint32_t shm_name_{}, subcompositor_name_{};
@@ -63,8 +63,8 @@ class WaylandConnection {
     void cancel_activation();
     auto display() const -> ffi::wl_display * { return display_; }
     auto compositor() const -> ffi::wl_compositor * { return compositor_; }
-    void with_shadow_globals(auto use) {
-        auto guard = shadow_globals_.lock().unwrap();
+    void with_subsurface_globals(auto use) {
+        auto guard = subsurface_globals_.lock().unwrap();
         if (subcompositor_ && viewporter_ && shm_)
             use(compositor_, subcompositor_, viewporter_, shm_);
     }

@@ -89,7 +89,7 @@ class WaylandShadow {
             ffi::close(fd);
             return;
         }
-        auto pool = ffi::shadow_pool(shm, fd, bytes);
+        auto pool = ffi::wl_shm_pool_create(shm, fd, bytes);
         ffi::close(fd);
         auto empty = ffi::wl_region_create(compositor);
         int index{}, offset{};
@@ -117,8 +117,8 @@ class WaylandShadow {
                         *inactive++ = pixel(alpha * .5f);
                     }
                 }
-                slice.active_buffer = ffi::shadow_buffer(pool, offset, width, height);
-                slice.inactive_buffer = ffi::shadow_buffer(pool, offset + atlas_bytes, width, height);
+                slice.active_buffer = ffi::wl_shm_argb_buffer(pool, offset, width, height);
+                slice.inactive_buffer = ffi::wl_shm_argb_buffer(pool, offset + atlas_bytes, width, height);
                 offset += width * height * 4;
                 slice.surface = ffi::wl_compositor_create_surface(compositor);
                 if (slice.surface) {
@@ -153,7 +153,7 @@ class WaylandShadow {
         visible = visible && width > 2 * horizontal_inset && height > 2 * vertical_inset;
         if (visible && (!radius_ || *radius_ != radius)) {
             close();
-            connection.with_shadow_globals([&](auto *compositor, auto *subcompositor, auto *viewporter, auto *shm) {
+            connection.with_subsurface_globals([&](auto *compositor, auto *subcompositor, auto *viewporter, auto *shm) {
                 open(parent, compositor, subcompositor, viewporter, shm, tile_width, tile_height, radius, style);
             });
             radius_ = Some(radius);

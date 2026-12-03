@@ -1,6 +1,7 @@
 module vui.host;
 import :platform.wayland.window;
 import :platform.wayland.connection;
+import :platform.wayland.resize_border;
 import :platform.wayland.shadow;
 import :platform.linux.poll;
 import :platform.linux.chrome;
@@ -162,13 +163,13 @@ void WaylandWindow::apply_configure(bool pace) {
     if (!interactive)
         clear_resize_frame();
 
-    if (!appearance_enabled_)
+    if (!manages_surface_geometry())
         ffi::xdg_surface_ack_configure(xdg_, pending_->serial);
     const bool size_changed = width_ != next.width || height_ != next.height;
     apply_geometry(next);
-    if (appearance_enabled_) {
+    if (manages_surface_geometry()) {
         auto ack = appearance_ack_.lock().unwrap();
-        *ack = Some(ConfigureAck{revision_ + 1, pending_->serial, next.activated, floating()});
+        *ack = Some(ConfigureAck{revision_ + 1, pending_->serial, next.activated, floating(), allowed_resize_edges()});
         configure_redraw_ = true;
     }
     pending_ = None();
@@ -327,11 +328,21 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
             return fail(WaylandWindowError::Listener);
         ffi::server_side(decoration_);
     }
-    if (decoration != WindowDecoration::System)
+    if (decoration != WindowDecoration::System) {
+        resize_border_.open(connection_, surface_);
         connection_.input().set_chrome_handler(
-            this, [](void *data, ffi::wl_seat *seat, rstd::uint32_t serial, Point position, PointerButton button) {
-                return static_cast<WaylandWindow *>(data)->chrome_press(seat, serial, position, button);
-            }, [](void *data, Point position) { return static_cast<WaylandWindow *>(data)->resize_edges(position); });
+            this,
+            [](void *data, ffi::wl_seat *seat, rstd::uint32_t serial, ffi::wl_surface *surface, Point position,
+               PointerButton button) {
+                return static_cast<WaylandWindow *>(data)->chrome_press(seat, serial, surface, position, button);
+            },
+            [](void *data, ffi::wl_surface *surface) {
+                return static_cast<WaylandWindow *>(data)->resize_border_.edges(surface) != 0;
+            },
+            [](void *data, ffi::wl_surface *surface, Point position) {
+                return static_cast<WaylandWindow *>(data)->resize_edges(surface, position);
+            });
+    }
     ffi::wl_surface_commit(surface_);
     return Ok(empty{});
 }
@@ -373,7 +384,7 @@ void WaylandWindow::enable_appearance() {
 }
 
 void WaylandWindow::prepare_frame(SurfaceInfo info) {
-    if (appearance_enabled_)
+    if (manages_surface_geometry())
         prepare_appearance(info);
     auto pacing = frame_pacing_.lock().unwrap();
     if (!pacing->generation || pacing->generation != info.generation || pacing->callback || pacing->failed)
@@ -400,13 +411,16 @@ void WaylandWindow::prepare_appearance(SurfaceInfo info) {
             ffi::xdg_surface_ack_configure(xdg_, (*ack)->serial);
             presented_activated_ = (*ack)->activated;
             presented_floating_ = (*ack)->floating;
+            presented_resize_edges_ = (*ack)->resize_edges;
             *ack = None();
         }
     }
     const Appearance next{rstd::int32_t(info.logical_size.width), rstd::int32_t(info.logical_size.height),
-                          info.corners.top_left};
-    shadow_.prepare(connection_, surface_, next.width, next.height, next.radius, shadow_style_, presented_floating_,
-                    presented_activated_);
+                          appearance_enabled_ ? info.corners.top_left : 0};
+    resize_border_.prepare({Scalar(next.width), Scalar(next.height)}, presented_resize_edges_);
+    if (appearance_enabled_)
+        shadow_.prepare(connection_, surface_, next.width, next.height, next.radius, shadow_style_, presented_floating_,
+                        presented_activated_);
     if (next == presented_appearance_)
         return;
     presented_appearance_ = next;
@@ -446,21 +460,31 @@ auto WaylandWindow::set_chrome_regions(slice<WindowChromeRegion> regions, Serial
     return Ok(empty{});
 }
 
-auto WaylandWindow::resize_edges(Point position) const -> unsigned {
-    if (!configured_ || fullscreen_ || maximized_ || !Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position))
-        return 0;
-    return chrome_resize_edges(position, {Scalar(width_), Scalar(height_)}) & ~tiled_;
+auto WaylandWindow::resize_edges(ffi::wl_surface *surface, Point position) const -> unsigned {
+    return resize_region_edges(resize_border_.edges(surface), position, {Scalar(width_), Scalar(height_)},
+                               allowed_resize_edges());
 }
 
-auto WaylandWindow::chrome_press(ffi::wl_seat *seat, rstd::uint32_t serial, Point position, PointerButton button)
-    -> bool {
-    if (!toplevel_ || !seat || !configured_ || fullscreen_ ||
-        !Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position))
+auto WaylandWindow::chrome_press(ffi::wl_seat *seat, rstd::uint32_t serial, ffi::wl_surface *surface, Point position,
+                                 PointerButton button) -> bool {
+    if (!toplevel_ || !seat || !configured_ || fullscreen_ || suspended_)
         return false;
     if (pending_ &&
         (pending_->state.width != width_ || pending_->state.height != height_ ||
          pending_->state.fullscreen != fullscreen_ || pending_->state.maximized != maximized_ ||
          pending_->state.tiled != tiled_))
+        return false;
+
+    if (surface != surface_) {
+        if (button != PointerButton::Primary)
+            return false;
+        if (auto edges = resize_edges(surface, position)) {
+            ffi::xdg_toplevel_resize(toplevel_, seat, serial, edges);
+            return true;
+        }
+        return false;
+    }
+    if (!Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position))
         return false;
 
     auto role = chrome_generation_ == revision_ + 1 ? window_chrome_role_at(chrome_regions_.as_slice(), position)
@@ -474,11 +498,6 @@ auto WaylandWindow::chrome_press(ffi::wl_seat *seat, rstd::uint32_t serial, Poin
     if (button != PointerButton::Primary)
         return false;
 
-    auto edges = resize_edges(position);
-    if (edges) {
-        ffi::xdg_toplevel_resize(toplevel_, seat, serial, edges);
-        return true;
-    }
     if (role == WindowChromeRole::Drag) {
         ffi::xdg_toplevel_move(toplevel_, seat, serial);
         return true;
@@ -649,7 +668,7 @@ auto WaylandWindow::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height
     if (width > 32768 || height > 32768)
         return Err(WaylandWindowError::InvalidSize);
     ffi::xdg_toplevel_set_min_size(toplevel_, rstd::int32_t(width), rstd::int32_t(height));
-    if (!appearance_enabled_) {
+    if (!manages_surface_geometry()) {
         auto pacing = frame_pacing_.lock().unwrap();
         // Leave pending frame callbacks for the WSI buffer commit.
         if (!pacing->callback)
@@ -678,11 +697,13 @@ void WaylandWindow::close() {
     clear_frame_signal();
     clear_resize_frame();
     reset_frame_pacing();
+    resize_border_.close();
     shadow_.close();
     appearance_enabled_ = false;
     appearance_viewport_ = nullptr;
     presented_appearance_ = {};
     presented_activated_ = presented_floating_ = false;
+    presented_resize_edges_ = 0;
     *appearance_ack_.lock().unwrap() = None();
     configure_redraw_ = false;
     if (fractional_)

@@ -35,12 +35,12 @@ void WaylandConnection::global(void *data, ffi::wl_registry *registry, rstd::uin
             self.activation_name_ = name;
     }
     if (*text == "wl_shm"_str && !self.shm_) {
-        auto guard = self.shadow_globals_.lock().unwrap();
+        auto guard = self.subsurface_globals_.lock().unwrap();
         self.shm_ = static_cast<ffi::wl_shm *>(ffi::wl_registry_bind(registry, name, &ffi::wl_shm_interface, 1));
         self.shm_name_ = name;
     }
     if (*text == "wl_subcompositor"_str && !self.subcompositor_) {
-        auto guard = self.shadow_globals_.lock().unwrap();
+        auto guard = self.subsurface_globals_.lock().unwrap();
         self.subcompositor_ = static_cast<ffi::wl_subcompositor *>(
             ffi::wl_registry_bind(registry, name, &ffi::wl_subcompositor_interface, 1));
         self.subcompositor_name_ = name;
@@ -73,7 +73,7 @@ void WaylandConnection::global(void *data, ffi::wl_registry *registry, rstd::uin
         }
     }
     if (*text == "wp_viewporter"_str && !self.viewporter_) {
-        auto guard = self.shadow_globals_.lock().unwrap();
+        auto guard = self.subsurface_globals_.lock().unwrap();
         self.viewporter_ =
             static_cast<ffi::wp_viewporter *>(ffi::wl_registry_bind(registry, name, &ffi::wp_viewporter_interface, 1));
         if (!self.viewporter_)
@@ -98,7 +98,7 @@ void WaylandConnection::removed(void *data, ffi::wl_registry *, rstd::uint32_t n
     if (self.activation_ && self.activation_name_ == name)
         self.clear_activation();
     {
-        auto guard = self.shadow_globals_.lock().unwrap();
+        auto guard = self.subsurface_globals_.lock().unwrap();
         if (self.shm_ && self.shm_name_ == name)
             ffi::wl_shm_destroy(rstd::exchange(self.shm_, nullptr));
         if (self.subcompositor_ && self.subcompositor_name_ == name)

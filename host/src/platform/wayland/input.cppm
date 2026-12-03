@@ -25,13 +25,18 @@ class WaylandInput {
     ffi::xkb_state *key_state_{};
     KeyboardCompose compose_;
     ffi::wl_surface *surface_{};
+    ffi::wl_surface *pointer_surface_{};
     rstd::uint32_t seat_name_{};
     bool failed_{}, pointer_focused_{}, keyboard_focused_{};
     rstd::uint32_t pointer_buttons_{};
     unsigned chrome_buttons_{};
     void *chrome_context_{};
-    bool (*chrome_press_)(void *, ffi::wl_seat *, rstd::uint32_t, Point, PointerButton){};
-    unsigned (*chrome_edges_)(void *, Point){};
+    using ChromePress = bool (*)(void *, ffi::wl_seat *, rstd::uint32_t, ffi::wl_surface *, Point, PointerButton);
+    using ResizeSurface = bool (*)(void *, ffi::wl_surface *);
+    using ResizeEdges = unsigned (*)(void *, ffi::wl_surface *, Point);
+    ChromePress chrome_press_{};
+    ResizeSurface resize_surface_{};
+    ResizeEdges resize_edges_{};
     ffi::wp_cursor_shape_manager_v1 *cursor_manager_{};
     ffi::wp_cursor_shape_device_v1 *cursor_device_{};
     rstd::uint32_t cursor_manager_name_{}, pointer_enter_serial_{}, cursor_shape_{};
@@ -85,6 +90,9 @@ class WaylandInput {
         return token;
     }
     void flush_axis();
+    auto is_resize_surface(ffi::wl_surface *surface) const -> bool {
+        return surface && resize_surface_ && resize_surface_(chrome_context_, surface);
+    }
     auto contact(rstd::int32_t id) -> Contact * {
         for (auto &item : contacts_)
             if (item.native == id)
@@ -109,8 +117,9 @@ class WaylandInput {
     static void frame(void *data, ffi::wl_pointer *) { static_cast<WaylandInput *>(data)->flush_axis(); }
     static void axis_source(void *data, ffi::wl_pointer *, rstd::uint32_t source) {
         auto &self = *static_cast<WaylandInput *>(data);
-        self.axis_wheel_ =
-            source == ffi::WL_POINTER_AXIS_SOURCE_WHEEL || source == ffi::WL_POINTER_AXIS_SOURCE_WHEEL_TILT;
+        if (self.pointer_focused_)
+            self.axis_wheel_ =
+                source == ffi::WL_POINTER_AXIS_SOURCE_WHEEL || source == ffi::WL_POINTER_AXIS_SOURCE_WHEEL_TILT;
     }
     static void axis_stop(void *, ffi::wl_pointer *, rstd::uint32_t, rstd::uint32_t) {}
     static void axis_discrete(void *data, ffi::wl_pointer *, rstd::uint32_t axis, rstd::int32_t value);
@@ -181,9 +190,8 @@ class WaylandInput {
         clipboard_.close();
         text_.close();
         surface_ = nullptr;
-        chrome_context_ = nullptr;
-        chrome_press_ = nullptr;
-        chrome_edges_ = nullptr;
+        pointer_surface_ = nullptr;
+        set_chrome_handler(nullptr, nullptr);
         input_.clear();
         native_clock_.reset();
         queued_activations_.clear();
@@ -197,12 +205,12 @@ class WaylandInput {
         text_.set_surface(surface);
     }
     void set_generation(Serial generation) { generation_ = generation; }
-    void set_chrome_handler(void *context,
-                            bool (*press)(void *, ffi::wl_seat *, rstd::uint32_t, Point, PointerButton),
-                            unsigned (*edges)(void *, Point) = nullptr) {
+    void set_chrome_handler(void *context, ChromePress press, ResizeSurface resize_surface = nullptr,
+                            ResizeEdges edges = nullptr) {
         chrome_context_ = context;
         chrome_press_ = press;
-        chrome_edges_ = edges;
+        resize_surface_ = resize_surface;
+        resize_edges_ = edges;
     }
     auto failed() const -> bool { return failed_ || text_.failed() || clipboard_.failed(); }
     auto request_clipboard(Serial id) -> Result<empty, ClipboardError>;
