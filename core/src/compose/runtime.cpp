@@ -658,8 +658,14 @@ auto CompositionRuntime::resolve(ComposeDraft &draft, const UiDocument::Prepared
         if (link->active && draft.instance->id != Some(link->id))
             for (auto id : prepared.retired())
                 relocating |= id == link->id;
-        if (!link->alive || (link->active && draft.instance->id != Some(link->id) && !relocating))
-            return Err(ComposeError(ComposeStage::Closed));
+        if (!link->alive || (link->active && draft.instance->id != Some(link->id) && !relocating)) {
+            auto error = ComposeError(ComposeStage::Closed);
+            error.operation = String::make(link->alive ? "node_ref_already_mounted"_str : "node_ref_closed"_str);
+            error.source = draft.element.data().source;
+            if (draft.element.data().key)
+                error.path = draft.element.data().key->label();
+            return Err(rstd::move(error));
+        }
     }
     for (auto &child : draft.children) {
         auto result = resolve(*child.get(), prepared, resolution);
@@ -981,8 +987,10 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
             report(updated.unwrap_err());
             continue;
         }
-        if (slot->modifier.is_some() && slot->modifier->alive()) {
-            auto invalidated = attached.document().invalidate_modifier(attached.target(), slot->role);
+        if (*updated != ModifierChange::None && slot->modifier.is_some() && slot->modifier->alive()) {
+            auto invalidated = *updated == ModifierChange::Draw
+                                   ? attached.document().invalidate_paint(attached.target())
+                                   : attached.document().invalidate_modifier(attached.target(), slot->role);
             if (invalidated.is_err())
                 report(ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
         }

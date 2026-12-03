@@ -3,6 +3,8 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui::compose {
+enum class ModifierChange { None, Draw, Layout };
+
 class BehaviorContext {
     UiSession &session_;
     UiId target_;
@@ -30,7 +32,7 @@ struct AttachedBehaviorConfig {
     virtual auto type() const -> rstd::any::TypeId = 0;
     virtual auto create() const -> ComposeResult<rstd::rc::Rc<AttachedBehaviorState>> = 0;
     virtual auto validate(const AttachedBehaviorState &) const -> ComposeResult<empty> = 0;
-    virtual auto update(AttachedBehaviorState &, BehaviorContext &) const -> ComposeResult<empty> = 0;
+    virtual auto update(AttachedBehaviorState &, BehaviorContext &) const -> ComposeResult<ModifierChange> = 0;
     virtual auto attach(AttachedBehaviorState &, BehaviorContext &) const -> ComposeResult<EffectLease> = 0;
     virtual auto input() const -> bool = 0;
     virtual auto modifier() const -> bool = 0;
@@ -62,16 +64,25 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
         else
             return Ok(empty{});
     }
-    auto update(AttachedBehaviorState &state, BehaviorContext &context) const -> ComposeResult<empty> override {
+    auto update(AttachedBehaviorState &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> override {
         auto &receiver = *static_cast<AttachedBehaviorValue<State> &>(state).receiver.get();
         if constexpr (requires { value.update(receiver, context); }) {
-            if constexpr (rstd::mtp::same_as<decltype(value.update(receiver, context)), void>) {
-                value.update(receiver, context);
-                return Ok(empty{});
-            } else
+            using Update = decltype(value.update(receiver, context));
+            if constexpr (rstd::mtp::same_as<Update, ComposeResult<ModifierChange>>) {
                 return value.update(receiver, context);
-        } else
-            return Ok(empty{});
+            } else if constexpr (rstd::mtp::same_as<Update, ModifierChange>) {
+                return Ok(value.update(receiver, context));
+            } else if constexpr (rstd::mtp::same_as<Update, void>) {
+                value.update(receiver, context);
+            } else {
+                auto updated = value.update(receiver, context);
+                if (updated.is_err())
+                    return Err(updated.unwrap_err());
+            }
+        }
+        // Behaviors without an explicit change result keep their original invalidation.
+        return Ok(rstd::Impled<State, vui::LayoutModifier> ? ModifierChange::Layout :
+                  rstd::Impled<State, vui::DrawModifier> ? ModifierChange::Draw : ModifierChange::None);
     }
     auto attach(AttachedBehaviorState &state, BehaviorContext &context) const -> ComposeResult<EffectLease> override {
         auto &receiver = static_cast<AttachedBehaviorValue<State> &>(state).receiver;
