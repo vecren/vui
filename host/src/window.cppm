@@ -28,7 +28,13 @@ struct WindowEvents {
     Serial dropped_input{};
     Option<bool> minimized, suspended;
     Option<Serial> frame_opportunity;
+    bool renderer_wake{};
 };
+
+namespace detail {
+// Coalescing must never hide an application wake behind a renderer notification.
+enum class WindowWake { None, Renderer, Application, Redraw };
+}
 struct WakeStats {
     Serial queued{}, coalesced{}, failed{};
     bool pending{}, closed{};
@@ -37,6 +43,8 @@ struct WakeStats {
 class Window final : public gpu::SurfaceHost {
     struct Impl;
     Box<Impl> impl_;
+    friend class Application;
+    auto make_waker(detail::WindowWake) const -> Option<FrameWaker>;
 
   public:
     Window();
@@ -59,9 +67,9 @@ class Window final : public gpu::SurfaceHost {
     auto poll() -> Result<WindowEvents, gpu::Error> { return wait(0); }
     auto timing() const -> FrameTiming;
     auto presentation_timing_enabled() const -> bool override;
-    auto frame_waker() const -> Option<FrameWaker>;
+    auto frame_waker() const -> Option<FrameWaker> { return make_waker(detail::WindowWake::Redraw); }
     // Wakes event processing without requesting another drawing frame.
-    auto event_waker() const -> Option<FrameWaker>;
+    auto event_waker() const -> Option<FrameWaker> { return make_waker(detail::WindowWake::Application); }
     auto wake_stats() const -> WakeStats;
     // Wayland signals after the next surface commit; false is pending, true is ready.
     auto request_frame_signal() -> Result<Serial, FrameSignalError>;

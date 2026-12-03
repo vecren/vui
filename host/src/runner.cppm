@@ -13,6 +13,8 @@ struct HostEvents {
     Option<bool> minimized, suspended;
     // None uses renderer readiness, zero waits for a platform frame, and other values are one-time credits.
     Option<Serial> frame_opportunity;
+    // Renderer progress alone does not require a UI update.
+    bool renderer_wake{};
 };
 struct HostDriver {
     template <class Self, class Delegate = void> struct Api {
@@ -69,6 +71,8 @@ template <class Frames> class SessionRunner {
     Frames &frames_;
     bool request_close_{}, request_redraw_{}, running_{}, finished_{};
     bool dirty_{true}, closing_{}, animating_{}, driving_{};
+    bool advanced_{};
+    Option<bool> minimized_, suspended_;
     RunStats stats_;
     auto fail(RunError error) -> Result<RunStats, RunError> { return Err(rstd::move(error)); }
 
@@ -133,9 +137,11 @@ template <class Frames> class SessionRunner {
         };
         if (events.error.is_some())
             return Err(RunError{RunStage::Host, {}, events.error.clone()});
-        dirty_ |= rstd::exchange(request_redraw_, false);
+        const bool redraw = rstd::exchange(request_redraw_, false) || events.redraw;
+        dirty_ |= redraw;
         stats_.dropped_input += rstd::min(events.dropped_input, ~Serial{} - stats_.dropped_input);
-        if ((events.close_requested || request_close_) && !closing_) {
+        const bool close_requested = events.close_requested || request_close_;
+        if (close_requested && !closing_) {
             request_close_ = false;
             if (callbacks.on_close_requested()) {
                 closing_ = true;
@@ -146,26 +152,37 @@ template <class Frames> class SessionRunner {
             }
         }
         if (!closing_) {
-            auto before = callbacks.before_advance(events);
-            if (before.is_err())
-                return Err(RunError{RunStage::Callback, {}, {}, Some(before.unwrap_err())});
-            auto timing = clock();
-            auto advanced = session_.advance(events.input.as_slice(), timing, events.surface);
-            if (advanced.is_err())
-                return Err(RunError{RunStage::Session, Some(advanced.unwrap_err())});
-            auto result = advanced.unwrap();
-            animating_ = result.animations_active;
-            auto after = callbacks.after_advance(result);
-            if (after.is_err())
-                return Err(RunError{RunStage::Callback, {}, {}, Some(after.unwrap_err())});
-            for (const auto &mutation : session_.poll_mutations())
-                if (mutation.error.is_some())
-                    return Err(RunError{RunStage::Callback, {}, {}, mutation.error});
+            FrameTiming timing{};
+            const bool check_session = advanced_ && events.renderer_wake && !redraw && events.input.is_empty() &&
+                                       !events.dropped_input && !close_requested && minimized_ == events.minimized &&
+                                       suspended_ == events.suspended;
+            if (check_session)
+                timing = clock();
+            if (!check_session || session_.needs_advance(timing, events.surface)) {
+                auto before = callbacks.before_advance(events);
+                if (before.is_err())
+                    return Err(RunError{RunStage::Callback, {}, {}, Some(before.unwrap_err())});
+                timing = clock();
+                auto advanced = session_.advance(events.input.as_slice(), timing, events.surface);
+                if (advanced.is_err())
+                    return Err(RunError{RunStage::Session, Some(advanced.unwrap_err())});
+                auto result = advanced.unwrap();
+                advanced_ = true;
+                minimized_ = events.minimized;
+                suspended_ = events.suspended;
+                animating_ = result.animations_active;
+                auto after = callbacks.after_advance(result);
+                if (after.is_err())
+                    return Err(RunError{RunStage::Callback, {}, {}, Some(after.unwrap_err())});
+                for (const auto &mutation : session_.poll_mutations())
+                    if (mutation.error.is_some())
+                        return Err(RunError{RunStage::Callback, {}, {}, mutation.error});
+                dirty_ |= result.frame_needed;
+            }
             frames_.set_suspended(events.suspended.is_some() && *events.suspended);
             frames_.set_surface(events.extent, events.surface.generation);
             if constexpr (requires { frames_.set_frame_opportunity(events.frame_opportunity, timing); })
                 frames_.set_frame_opportunity(events.frame_opportunity, timing);
-            dirty_ |= events.redraw || result.frame_needed;
             if (dirty_) {
                 auto requested = frames_.request();
                 if (requested.is_ok())

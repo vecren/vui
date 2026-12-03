@@ -46,7 +46,7 @@ auto WindowDriver::wait(Index milliseconds) -> HostEvents {
                       : VkExtent2D{};
     return {rstd::move(events.input), events.surface,       extent, events.redraw,
             events.close_requested,   events.dropped_input, {},     events.minimized,
-            events.suspended, events.frame_opportunity};
+            events.suspended, events.frame_opportunity, events.renderer_wake};
 }
 
 struct Application::Execution {
@@ -88,7 +88,7 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
         window_.close();
         return connected;
     }
-    execution_ = Some(Box<Execution>::make(session_, window_.event_waker(), options.draw));
+    execution_ = Some(Box<Execution>::make(session_, window_.make_waker(detail::WindowWake::Renderer), options.draw));
     (*execution_)->frames.set_frame_interval(frame_interval_ns_);
     (void)(*execution_)->frames.set_present_mode(presentation_);
     opened_ = true;

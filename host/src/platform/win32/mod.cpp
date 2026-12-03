@@ -10,17 +10,18 @@ namespace {
 struct WakeState {
     ffi::HANDLE event{};
     rstd::sync::Mutex<WakeStats> stats;
-    bool repaint{};
+    detail::WindowWake pending_wake{};
     explicit WakeState(ffi::HANDLE value) : event(value) {}
     ~WakeState() {
         if (event)
             ffi::CloseHandle(event);
     }
-    auto request(bool draw = true) -> FrameWakeResult {
+    auto request(detail::WindowWake reason = detail::WindowWake::Redraw) -> FrameWakeResult {
         auto guard = stats.lock().unwrap();
         if (guard->closed)
             return FrameWakeResult::Closed;
-        repaint |= draw;
+        if (reason > pending_wake)
+            pending_wake = reason;
         if (guard->pending) {
             ++guard->coalesced;
             return FrameWakeResult::Coalesced;
@@ -33,14 +34,16 @@ struct WakeState {
         ++guard->queued;
         return FrameWakeResult::Queued;
     }
-    auto take(bool &draw) -> bool {
+    auto take(detail::WindowWake &reason) -> bool {
         auto guard = stats.lock().unwrap();
         if (!guard->pending)
             return false;
         if (!ffi::ResetEvent(event))
             return false;
         guard->pending = false;
-        draw |= rstd::exchange(repaint, false);
+        const auto pending = rstd::exchange(pending_wake, detail::WindowWake::None);
+        if (pending > reason)
+            reason = pending;
         return true;
     }
     void close() {
@@ -128,15 +131,10 @@ auto Window::synchronize() -> Result<empty, gpu::Error> {
     return configured() && (*impl_->native)->synchronize() ? Result<empty, gpu::Error>(Ok(empty{}))
                                                            : Err(gpu::Error{gpu::Stage::State});
 }
-auto Window::frame_waker() const -> Option<FrameWaker> {
+auto Window::make_waker(detail::WindowWake reason) const -> Option<FrameWaker> {
     if (impl_->wake.is_none())
         return None();
-    return Some(FrameWaker::make([state = impl_->wake->clone()] { return state->request(); }));
-}
-auto Window::event_waker() const -> Option<FrameWaker> {
-    if (impl_->wake.is_none())
-        return None();
-    return Some(FrameWaker::make([state = impl_->wake->clone()] { return state->request(false); }));
+    return Some(FrameWaker::make([state = impl_->wake->clone(), reason] { return state->request(reason); }));
 }
 auto Window::wake_stats() const -> WakeStats {
     return impl_->wake.is_some() ? (*impl_->wake)->snapshot() : WakeStats{0, 0, 0, false, true};
@@ -253,8 +251,8 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     auto &wake = **impl_->wake;
     if (!native.alive())
         return Err(gpu::Error{gpu::Stage::Surface});
-    bool redraw{};
-    bool woke = wake.take(redraw);
+    detail::WindowWake reason{};
+    bool woke = wake.take(reason);
     auto before = native.view();
     if (!woke && !before.redraw && before.revision == impl_->observed_revision) {
         ffi::HANDLE events[]{native.changed_handle(), wake.event, native.thread_handle()};
@@ -263,9 +261,9 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
         if (waited == ffi::WAIT_FAILED || waited == ffi::WAIT_OBJECT_0 + 2)
             return Err(gpu::Error{gpu::Stage::Surface});
     }
-    (void)wake.take(redraw);
+    (void)wake.take(reason);
     auto value = native.snapshot();
-    redraw = redraw || value.redraw || value.revision != impl_->observed_revision;
+    bool redraw = reason == detail::WindowWake::Redraw || value.redraw || value.revision != impl_->observed_revision;
     impl_->observed_revision = value.revision;
     auto scale = Scalar(value.dpi) / Scalar(96);
     Size logical{Scalar(value.width) / scale, Scalar(value.height) / scale};
@@ -276,7 +274,7 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
                      value.close_requested,
                      value.dropped,
                      Some(bool(value.minimized)),
-                     Some(bool(value.minimized))});
+                     Some(bool(value.minimized)), {}, reason == detail::WindowWake::Renderer});
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (!configured())

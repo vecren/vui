@@ -186,6 +186,12 @@ class MotionRuntime {
                 return true;
         return false;
     }
+    auto tick_due(Serial time) const -> bool {
+        for (const auto &entry : entries_)
+            if (entry.status == MotionStatus::Running && eligible(entry, time))
+                return true;
+        return false;
+    }
     auto next_tick() const -> Option<Serial> {
         Option<Serial> next;
         for (const auto &entry : entries_)

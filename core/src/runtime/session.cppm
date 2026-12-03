@@ -177,6 +177,7 @@ class UiSession {
         return Ok(empty{});
     }
     auto next_tick() const -> Option<Serial> { return frame_content_.active() ? None<Serial>() : motion_.next_tick(); }
+    auto needs_advance(FrameTiming timing, const SurfaceInfo &surface) const -> bool;
     auto render_scene() const -> const RenderScene & { return endpoint_.scene(); }
     auto set_frame_waker(Option<FrameWaker> waker) -> Result<empty, SessionError>;
     auto content_pending() const -> bool;

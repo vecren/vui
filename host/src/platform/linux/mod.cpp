@@ -11,15 +11,16 @@ namespace {
 struct WakeState {
     int fd;
     rstd::sync::Mutex<WakeStats> stats;
-    bool repaint{};
+    detail::WindowWake pending_wake{};
     explicit WakeState(int value) : fd(value) {}
     ~WakeState() { ffi::close(fd); }
-    auto request(bool draw = true) -> FrameWakeResult {
+    auto request(detail::WindowWake reason = detail::WindowWake::Redraw) -> FrameWakeResult {
         auto guard = stats.lock().unwrap();
         auto &state = *guard;
         if (state.closed)
             return FrameWakeResult::Closed;
-        repaint |= draw;
+        if (reason > pending_wake)
+            pending_wake = reason;
         if (state.pending) {
             ++state.coalesced;
             return FrameWakeResult::Coalesced;
@@ -37,7 +38,7 @@ struct WakeState {
         ++state.queued;
         return FrameWakeResult::Queued;
     }
-    auto take(bool &draw) -> bool {
+    auto take(detail::WindowWake &reason) -> bool {
         auto guard = stats.lock().unwrap();
         auto &state = *guard;
         if (!state.pending)
@@ -50,7 +51,9 @@ struct WakeState {
         if (count != sizeof(value))
             return false;
         state.pending = false;
-        draw |= rstd::exchange(repaint, false);
+        const auto pending = rstd::exchange(pending_wake, detail::WindowWake::None);
+        if (pending > reason)
+            reason = pending;
         return true;
     }
     void close() {
@@ -183,15 +186,10 @@ auto Window::synchronize() -> Result<empty, gpu::Error> {
     }
     return Err(gpu::Error{gpu::Stage::Surface});
 }
-auto Window::frame_waker() const -> Option<FrameWaker> {
+auto Window::make_waker(detail::WindowWake reason) const -> Option<FrameWaker> {
     if (impl_->wake.is_none())
         return None();
-    return Some(FrameWaker::make([state = impl_->wake->clone()] { return state->request(); }));
-}
-auto Window::event_waker() const -> Option<FrameWaker> {
-    if (impl_->wake.is_none())
-        return None();
-    return Some(FrameWaker::make([state = impl_->wake->clone()] { return state->request(false); }));
+    return Some(FrameWaker::make([state = impl_->wake->clone(), reason] { return state->request(reason); }));
 }
 auto Window::wake_stats() const -> WakeStats {
     return impl_->wake.is_some() ? (*impl_->wake)->snapshot() : WakeStats{0, 0, 0, false, true};
@@ -416,12 +414,16 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     if (impl_->wake.is_none())
         return Err(gpu::Error{gpu::Stage::State});
     auto wake = impl_->wake->as_ptr().as_raw_ptr();
-    bool redraw{};
-    auto timeout = wake->take(redraw) ? 0 : milliseconds;
+    detail::WindowWake reason{};
+    auto timeout = wake->take(reason) ? 0 : milliseconds;
+    bool redraw = reason == detail::WindowWake::Redraw;
     if (impl_->wayland.is_some()) {
+        const bool manual_frame = (*impl_->wayland)->frame_signal_pending();
         auto result = (*impl_->wayland)->wait_for_events(timeout, wake->fd, impl_->observed_display_revision, redraw);
         if (result.is_err())
             return Err(result.unwrap_err());
+        if (manual_frame && !(*impl_->wayland)->frame_signal_pending() && reason < detail::WindowWake::Application)
+            reason = detail::WindowWake::Application;
     } else if (impl_->x11.is_some()) {
         auto result = (*impl_->x11)->wait_for_events(timeout, wake->fd, impl_->observed_display_revision, redraw);
         if (result.is_err())
@@ -429,7 +431,8 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     } else {
         return Err(gpu::Error{gpu::Stage::State});
     }
-    (void)wake->take(redraw);
+    (void)wake->take(reason);
+    redraw |= reason == detail::WindowWake::Redraw;
     Serial revision{}, dropped{};
     Vec<InputEvent> input;
     bool close_requested{};
@@ -467,7 +470,8 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
         dropped,
         minimized(),
         suspended(),
-        impl_->wayland.is_some() ? (*impl_->wayland)->frame_opportunity() : None<Serial>()});
+        impl_->wayland.is_some() ? (*impl_->wayland)->frame_opportunity() : None<Serial>(),
+        reason == detail::WindowWake::Renderer});
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (impl_->selected == WindowBackend::Automatic)

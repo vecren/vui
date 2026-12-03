@@ -429,6 +429,13 @@ auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInf
     return result;
 }
 
+auto UiSession::needs_advance(FrameTiming timing, const SurfaceInfo &surface) const -> bool {
+    return !surface_ || *surface_ != surface || !update_ || update_->revision() != document_.revision() ||
+           document_.pending_mutations() != usize() || !idle_work_.is_empty() || input_.pending_sync() ||
+           input_.focus_search_pending() || document_.animations_active() || frame_content_.active() ||
+           motion_.tick_due(timing.sample_time_ns()) || state_bindings_.pending() || updates_.pending();
+}
+
 auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface)
     -> Result<AdvanceResult, SessionError> {
     usize processed{};

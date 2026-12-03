@@ -11,12 +11,13 @@ namespace vui::host {
 namespace {
 struct WakeState {
     rstd::sync::Mutex<WakeStats> stats;
-    bool repaint{};
-    auto request(bool draw = true) -> FrameWakeResult {
+    detail::WindowWake pending_wake{};
+    auto request(detail::WindowWake reason = detail::WindowWake::Redraw) -> FrameWakeResult {
         auto guard = stats.lock().unwrap();
         if (guard->closed)
             return FrameWakeResult::Closed;
-        repaint |= draw;
+        if (reason > pending_wake)
+            pending_wake = reason;
         if (guard->pending) {
             ++guard->coalesced;
             return FrameWakeResult::Coalesced;
@@ -29,12 +30,14 @@ struct WakeState {
         ++guard->queued;
         return FrameWakeResult::Queued;
     }
-    auto take(bool &draw) -> bool {
+    auto take(detail::WindowWake &reason) -> bool {
         auto guard = stats.lock().unwrap();
         if (!guard->pending)
             return false;
         guard->pending = false;
-        draw |= rstd::exchange(repaint, false);
+        const auto pending = rstd::exchange(pending_wake, detail::WindowWake::None);
+        if (pending > reason)
+            reason = pending;
         return true;
     }
     void close() {
@@ -112,15 +115,10 @@ auto Window::synchronize() -> Result<empty, gpu::Error> {
     return configured() && (*impl_->native)->synchronize() ? Result<empty, gpu::Error>(Ok(empty{}))
                                                            : Err(gpu::Error{gpu::Stage::State});
 }
-auto Window::frame_waker() const -> Option<FrameWaker> {
+auto Window::make_waker(detail::WindowWake reason) const -> Option<FrameWaker> {
     if (impl_->wake.is_none())
         return None();
-    return Some(FrameWaker::make([state = impl_->wake->clone()] { return state->request(); }));
-}
-auto Window::event_waker() const -> Option<FrameWaker> {
-    if (impl_->wake.is_none())
-        return None();
-    return Some(FrameWaker::make([state = impl_->wake->clone()] { return state->request(false); }));
+    return Some(FrameWaker::make([state = impl_->wake->clone(), reason] { return state->request(reason); }));
 }
 auto Window::wake_stats() const -> WakeStats {
     return impl_->wake.is_some() ? (*impl_->wake)->snapshot() : WakeStats{0, 0, 0, false, true};
@@ -249,15 +247,15 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     auto &native = **impl_->native;
     auto &wake = **impl_->wake;
     detail::MacosWindow::drain_retired();
-    bool redraw{};
-    bool woke = wake.take(redraw);
+    detail::WindowWake reason{};
+    bool woke = wake.take(reason);
     auto before = native.view();
     auto timeout = woke || before.redraw || before.revision != impl_->observed_revision ? Index(0) : milliseconds;
     if (!native.pump(timeout))
         return Err(gpu::Error{gpu::Stage::Surface});
-    (void)wake.take(redraw);
+    (void)wake.take(reason);
     auto state = native.snapshot();
-    redraw |= state.redraw || state.revision != impl_->observed_revision;
+    bool redraw = reason == detail::WindowWake::Redraw || state.redraw || state.revision != impl_->observed_revision;
     impl_->observed_revision = state.revision;
     return Ok(WindowEvents{
         rstd::move(state.input),
@@ -266,7 +264,7 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
         state.close_requested,
         state.dropped,
         Some(bool(state.minimized)),
-        Some(bool(state.suspended))});
+        Some(bool(state.suspended)), {}, reason == detail::WindowWake::Renderer});
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (!configured())

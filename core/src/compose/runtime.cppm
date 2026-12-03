@@ -601,6 +601,14 @@ class PrepareContext {
     auto previous_style() const -> Option<NodeStyle> {
         return draft_.fresh ? None<NodeStyle>() : Some(NodeStyle(draft_.instance->element.data().style));
     }
+    template <class T> auto same_adapter(const T &config) const -> bool {
+        if (draft_.fresh)
+            return false;
+        const auto &previous = draft_.instance->element.data().adapter;
+        if (!previous || previous->type != rstd::any::TypeId::of<T>())
+            return false;
+        return *static_cast<const T *>(previous->value.deref().as_raw_ptr()) == config;
+    }
     void style(UiNodeRef id, NodeStyle value) {
         if (draft_.fresh)
             build_.edit.style(id, value);
