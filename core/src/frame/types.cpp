@@ -149,6 +149,18 @@ auto replay_translation(Transform transform) -> bool {
     return transform.a == 1 && transform.d == 1 && transform.b == 0 && transform.c == 0 &&
            __builtin_fabs(transform.tx) < 0x1p20 && __builtin_fabs(transform.ty) < 0x1p20;
 }
+
+auto same_planned_clip(const ClipInstance &a, const ClipInstance &b) -> bool {
+    if (a.shape != b.shape || a.transform != b.transform || a.parent != b.parent ||
+        a.path.is_some() != b.path.is_some() || (a.path && !a.path->same_content(*b.path)) ||
+        a.coverage.is_some() != b.coverage.is_some())
+        return false;
+    if (!a.coverage)
+        return true;
+    const auto &x = a.coverage->bounds, &y = b.coverage->bounds;
+    return a.coverage->empty == b.coverage->empty && x.left == y.left && x.top == y.top && x.right == y.right &&
+           x.bottom == y.bottom;
+}
 } // namespace
 
 void FramePlanner::begin_replay(const RenderScene &scene) {
@@ -206,6 +218,7 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderId id, Transform p
         local.output_.passes.push(FramePlan::Pass{});
         auto error = local.append(scene, id, {}, no_clip, {}, 0, 0);
         output_.planning.replayed_ops += local.output_.planning.replayed_ops;
+        output_.planning.appended_nodes += local.output_.planning.appended_nodes;
         Option<rstd::sync::Arc<FramePlan::LocalReplay>> value;
         if (!error && local.output_.passes.len() == usize(1) && local.output_.sources.is_empty()) {
             auto &pass = local.output_.passes[usize()];
@@ -227,21 +240,88 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderId id, Transform p
     if (!stored.replay)
         return false;
     const auto &replay = **stored.replay;
-    if (replay.clips.len() >= usize(no_clip) - output_.clips.len())
+    if (replay.clips.len() >= usize(no_clip) - clip_count())
         return false;
     if (hit)
         ++output_.planning.retained_hits;
     output_.planning.retained_draws += replay.draws.len().to_primitive();
-    const FrameDrawPlacement placement{
-        {parent.tx, parent.ty}, inherited_clip, Index(output_.clips.len().to_primitive())};
-    for (const auto &clip : replay.clips) {
-        output_.clips.push({clip.shape, placement.map_transform(clip.transform), placement.map_clip(clip.parent),
-                            None(), clip.path ? Some(PathClip(*clip.path)) : None<PathClip>()});
-    }
+    const FrameDrawPlacement placement{{parent.tx, parent.ty}, inherited_clip, Index(clip_count().to_primitive())};
     auto &pass = output_.passes[usize(destination)];
     output_.content_instances.push({output_.contents.len(), destination, pass.instances.len()});
     pass.instances.push({pass.draws.len(), stored.replay->clone(), placement});
+    if (!replay.clips.is_empty()) {
+        // The pass instance keeps the borrowed local clips alive through clip assembly.
+        clip_runs_.push({{replay.id, placement.translation, inherited_clip, placement.clip_base},
+                         replay.clips.as_slice()});
+        retained_clip_count_ += replay.clips.len();
+    }
     return true;
+}
+
+auto FramePlanner::clips_match(const CachedClips &cached) const -> bool {
+    if (cached.surface != output_.surface || cached.runs.len() != clip_runs_.len() ||
+        cached.clips->len() != clip_count())
+        return false;
+    usize absolute{}, direct{};
+    const auto matches_direct = [&](usize end) {
+        for (; absolute < end; ++absolute, ++direct)
+            if (!same_planned_clip(output_.clips[direct], (*cached.clips)[absolute]))
+                return false;
+        return true;
+    };
+    for (usize i{}; i < clip_runs_.len(); ++i) {
+        const auto &run = clip_runs_[i];
+        const auto base = usize(run.key.base);
+        if (run.key != cached.runs[i] || !matches_direct(base))
+            return false;
+        absolute = base + run.clips.len();
+    }
+    return matches_direct(clip_count());
+}
+
+void FramePlanner::finish_clips() {
+    if (clip_runs_.is_empty()) {
+        cached_clips_ = None();
+        return;
+    }
+    if (cached_clips_ && clips_match(*cached_clips_)) {
+        output_.shared_clips = Some(cached_clips_->clips.clone());
+        output_.planning.retained_clip_reuses = retained_clip_count_.to_primitive();
+    } else {
+        Vec<ClipInstance> clips;
+        const auto count = clip_count();
+        clips.reserve(count);
+        usize direct{};
+        for (const auto &run : clip_runs_) {
+            const auto &key = run.key;
+            const FrameDrawPlacement at{key.translation, key.inherited, key.base};
+            for (; clips.len() < usize(key.base); ++direct)
+                clips.push(rstd::move(output_.clips[direct]));
+            for (const auto &clip : run.clips) {
+                clips.push({clip.shape, at.map_transform(clip.transform), at.map_clip(clip.parent), None(),
+                            clip.path ? Some(PathClip(*clip.path)) : None<PathClip>()});
+            }
+        }
+        for (; direct < output_.clips.len(); ++direct)
+            clips.push(rstd::move(output_.clips[direct]));
+        output_.planning.retained_clip_maps = retained_clip_count_.to_primitive();
+        if (count <= retained_budget) {
+            Vec<ClipRunKey> keys;
+            keys.reserve(clip_runs_.len());
+            for (const auto &run : clip_runs_)
+                keys.push(ClipRunKey(run.key));
+            auto shared = rstd::sync::Arc<Vec<ClipInstance>>::make(rstd::move(clips));
+            cached_clips_ = Some(CachedClips{output_.surface, rstd::move(keys), shared.clone()});
+            output_.shared_clips = Some(rstd::move(shared));
+        } else {
+            cached_clips_ = None();
+            output_.clips = rstd::move(clips);
+        }
+    }
+    if (output_.shared_clips)
+        output_.clips = Vec<ClipInstance>{};
+    clip_runs_.clear();
+    retained_clip_count_ = {};
 }
 
 namespace {

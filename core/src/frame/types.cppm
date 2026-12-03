@@ -77,6 +77,10 @@ struct FrameDrawPlacement {
 
 struct FramePlanningStats {
     Serial replayed_ops{}, retained_hits{}, retained_builds{}, retained_draws{};
+    // Node expansions include cold local replay construction. Retained visits count probes, including fallbacks.
+    Serial appended_nodes{}, retained_visits{}, retained_fallbacks{};
+    // Counts retained clip entries materialized or shared, not direct clips.
+    Serial retained_clip_maps{}, retained_clip_reuses{};
 };
 class FrameDraw {
     RSTD_ENUM(FrameDraw,
@@ -165,6 +169,7 @@ class FramePlan {
         SurfaceInfo surface;
         Index surface_clip{no_clip};
         Vec<ClipInstance> clips;
+        Option<rstd::sync::Arc<Vec<ClipInstance>>> shared_clips;
         Vec<Pass> passes;
         Vec<DisplayList> contents;
         Vec<ContentInstance> content_instances;
@@ -202,7 +207,9 @@ class FramePlan {
     auto surface() const -> SurfaceInfo { return data_->surface; }
     // The clip on the final surface composite, when present.
     auto surface_clip() const -> Index { return data_->surface_clip; }
-    auto clips() const -> slice<ClipInstance> { return data_->clips.as_slice(); }
+    auto clips() const -> slice<ClipInstance> {
+        return data_->shared_clips ? (*data_->shared_clips)->as_slice() : data_->clips.as_slice();
+    }
     auto pass_count() const -> usize { return data_->passes.len(); }
     // Visits borrowed non-empty draw blocks in paint order. Direct blocks have ID zero and no local clips.
     // Retained IDs identify immutable replays whose draws and clips are local to the supplied placement.
@@ -297,10 +304,31 @@ class FramePlanner {
     rstd::collections::HashMap<Index, Retained> retained_;
     Serial retained_scene_{}, retained_session_{}, epoch_{};
     usize retained_cost_{};
+    struct ClipRunKey {
+        Serial replay;
+        Point translation;
+        Index inherited, base;
+        friend auto operator==(const ClipRunKey &, const ClipRunKey &) -> bool = default;
+    };
+    struct ClipRun {
+        ClipRunKey key;
+        slice<ClipInstance> clips;
+    };
+    struct CachedClips {
+        SurfaceInfo surface;
+        Vec<ClipRunKey> runs;
+        rstd::sync::Arc<Vec<ClipInstance>> clips;
+    };
+    Vec<ClipRun> clip_runs_;
+    usize retained_clip_count_{};
+    Option<CachedClips> cached_clips_;
 
     void begin_replay(const RenderScene &scene);
     auto try_retain(const RenderScene &scene, RenderId id, Transform parent, Index inherited_clip,
                     FrameClipCoverage scope, Index destination, Index depth) -> bool;
+    auto clip_count() const -> usize { return output_.clips.len() + retained_clip_count_; }
+    auto clips_match(const CachedClips &cached) const -> bool;
+    void finish_clips();
 
     auto push_pass() -> Index {
         const auto id = static_cast<Index>(output_.passes.len().to_primitive());
@@ -317,12 +345,12 @@ class FramePlanner {
     }
 
     auto clip(Shape value, Transform transform, Index parent) -> Index {
-        auto id = static_cast<Index>(output_.clips.len().to_primitive());
+        const auto id = Index(clip_count().to_primitive());
         output_.clips.push({value, transform, parent});
         return id;
     }
     auto clip(const PathClip &value, Transform transform, Index parent) -> Index {
-        const auto id = static_cast<Index>(output_.clips.len().to_primitive());
+        const auto id = Index(clip_count().to_primitive());
         output_.clips.push({Shape::rectangle(value.bounds()), transform, parent, None(), Some(PathClip(value))});
         return id;
     }
@@ -335,7 +363,7 @@ class FramePlanner {
                 scope = culling_.restrict_bounds(scope.bounds, instance, culling_.scale_x, culling_.scale_y);
             instance.coverage = Some(FrameClipCoverage(scope));
         }
-        const auto id = static_cast<Index>(output_.clips.len().to_primitive());
+        const auto id = Index(clip_count().to_primitive());
         output_.clips.push(rstd::move(instance));
         return id;
     }
@@ -343,8 +371,13 @@ class FramePlanner {
                 FrameClipCoverage scope, Index destination, Index depth, bool retain = false) -> Option<FrameError> {
         if (depth >= depth_limit_)
             return Some(FrameError::Limit);
-        if (retain && try_retain(scene, id, parent_transform, inherited_clip, scope, destination, depth))
-            return None();
+        if (retain) {
+            ++output_.planning.retained_visits;
+            if (try_retain(scene, id, parent_transform, inherited_clip, scope, destination, depth))
+                return None();
+            ++output_.planning.retained_fallbacks;
+        }
+        ++output_.planning.appended_nodes;
         auto replay = scene.frame_node(id);
         if (!replay)
             return Some(FrameError::MissingNode);
@@ -502,6 +535,7 @@ class FramePlanner {
     void clear_retained() {
         retained_.clear();
         retained_cost_ = {};
+        cached_clips_ = None();
     }
     auto build(const RenderScene &scene, SurfaceInfo surface, Serial frame_id, FrameClipPolicy clip_policy = {})
         -> Result<FramePlan, FrameError> {
@@ -520,6 +554,8 @@ class FramePlanner {
                 output_.passes.push(FramePlan::Pass{});
             auto error = append(scene, *scene.root(), {}, no_clip, culling_.surface, round ? 1 : 0, 0);
             if (error.is_some()) {
+                clip_runs_.clear();
+                retained_clip_count_ = {};
                 output_ = FramePlan::Data{};
                 return Err(*error);
             }
@@ -531,6 +567,8 @@ class FramePlanner {
                 output_.passes[usize(0)].draws.push(FrameDraw::Composite(1, 1, mask, *scene.root()));
             }
         }
+        if (retain_local_subtrees_)
+            finish_clips();
         if (!output_.content_instances.is_empty())
             output_.absolute = Some(Box<FramePlan::AbsoluteReplay>::make());
         return Ok(FramePlan(rstd::move(output_)));
