@@ -409,7 +409,7 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats,
         if (document_.frame_current(update_->revision()) && document_.pending_mutations() == usize() &&
             !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
             !document_.pending_geometry_callbacks() && !input_.pending_sync() &&
-            (!state_result.pending || state_result.groups >= usize(16)) && !motion_.pending(timing, frame) &&
+            (!state_bindings_.pending() || state_result.groups >= usize(16)) && !motion_.pending(timing, frame) &&
             !updates_.pending()) {
             auto revealed = settle_focus(*update_, iteration);
             if (revealed.is_err())
