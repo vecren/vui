@@ -103,6 +103,36 @@ struct TransitionLayout {
     }
 };
 
+struct TransitionLayerLayout {
+    auto operator==(const TransitionLayerLayout &) const -> bool = default;
+
+    auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
+        Size size;
+        for (usize i{}; i < context.child_count(); ++i) {
+            // A presentation layer must not loosen constraints needed by subcomposition.
+            auto desired = context.measure_child(i, constraints);
+            if (!desired)
+                return Err(desired.unwrap_err());
+            size.width = rstd::cmp::max(size.width, desired->width);
+            size.height = rstd::cmp::max(size.height, desired->height);
+        }
+        return Ok(size);
+    }
+
+    auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+        for (usize i{}; i < context.child_count(); ++i) {
+            auto placed = context.arrange_child(i, {0, 0, size.width, size.height});
+            if (!placed)
+                return placed;
+        }
+        return Ok(empty{});
+    }
+
+    auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
+        return Ok(context.layout_adapter(previous, style, *this));
+    }
+};
+
 struct SnapshotElement {
     Rc<GhostPaint> ghost;
 
@@ -505,7 +535,7 @@ struct TransitionHost {
                 page.content = rstd::move(*replacement);
         }
         auto child = ghost ? element(SnapshotElement{rstd::move(ghost)}, {}, source) : page.content.compose(page.key);
-        auto node = stack({rstd::move(child)}, source)
+        auto node = element(TransitionLayerLayout{}, elements({rstd::move(child)}), source)
                         .key(rstd::move(page.key))
                         .style(NodeStyle{.layout = {.horizontal = Alignment::Stretch, .vertical = Alignment::Stretch},
                                          .visible = visible,
