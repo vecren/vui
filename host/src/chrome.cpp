@@ -71,10 +71,12 @@ auto WindowCaption::controls(const WindowCaptionState &state) const -> compose::
 
 auto WindowCaption::publish(Serial generation, bool covered) -> Result<empty, WindowActionError> {
     auto &window = app_.window();
-    auto snapshot = app_.session().input().snapshot();
+    auto &input = app_.session().input();
+    auto snapshot = input.snapshot();
     if (!generation || !snapshot || !window.configured())
         return Ok(empty{});
-    const bool enabled = current_.visible && !covered;
+    auto bar_id = bar_.id();
+    const bool enabled = current_.visible && !covered && bar_id && input.pointer_scope_allows(*bar_id);
     if (generation_ == generation && layout_revision_ == snapshot->layout_revision() && regions_visible_ == enabled)
         return Ok(empty{});
 

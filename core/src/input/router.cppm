@@ -823,6 +823,9 @@ class EventRouter {
         -> Result<empty, InputError> {
         return scopes_.set_options(scope, options);
     }
+    auto pointer_scope_allows(UiId target) const -> bool {
+        return !closed_ && update_ && scopes_.allows(*update_, target, true);
+    }
     auto focus_when_ready(UiId target, Option<ScopeId> scope, BindingGuard guard)
         -> Result<FocusRequestId, InputError> {
         return scopes_.request(target, scope, guard);
