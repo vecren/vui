@@ -9,6 +9,12 @@ using namespace rstd::literals;
 using rstd::rc::Rc;
 
 namespace vui {
+struct DocumentCrossAlignment {
+    Alignment value;
+    bool horizontal;
+    auto operator==(const DocumentCrossAlignment &) const -> bool = default;
+};
+
 class DocumentLayoutDiagnostics {
     rstd::collections::BTreeMap<Index, UiId> conflicts_;
     Vec<LayoutDiagnostic> failures_;

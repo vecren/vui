@@ -58,9 +58,13 @@ void UiDocument::style_changed(UiId id, Node &node, const NodeStyle &base) {
         auto dimensions = before.layout;
         dimensions.horizontal = after.layout.horizontal;
         dimensions.vertical = after.layout.vertical;
+        dimensions.linear = after.layout.linear;
+        const auto stretch = Some(Alignment::Stretch);
         if (dimensions == after.layout && before.layout.horizontal != Alignment::Stretch &&
             after.layout.horizontal != Alignment::Stretch && before.layout.vertical != Alignment::Stretch &&
-            after.layout.vertical != Alignment::Stretch) {
+            after.layout.vertical != Alignment::Stretch &&
+            (before.layout.linear.cross_axis_alignment == stretch) ==
+                (after.layout.linear.cross_axis_alignment == stretch)) {
             dirty_arrange(id);
             mark_layout_dirty(Some(id), "style_changed.arrange");
             changed(false, Some(id));

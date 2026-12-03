@@ -68,7 +68,9 @@ enum class ModifierKind {
     Reference,
     Behavior,
     Semantics,
-    Focus
+    Focus,
+    LinearLayout,
+    Weight
 };
 struct ElementModifier {
     ModifierKind kind;
@@ -124,6 +126,10 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     // Replaces the root layout without changing its other style fields.
     auto layout(LayoutStyle) const & -> Element;
     auto layout(LayoutStyle) && -> Element;
+    auto linear_layout(LinearLayoutOptions) const & -> Element;
+    auto linear_layout(LinearLayoutOptions) && -> Element;
+    auto weight(Scalar) const & -> Element;
+    auto weight(Scalar) && -> Element;
     auto hit_self(bool) const & -> Element;
     auto hit_self(bool) && -> Element;
     auto hit_test_visible(bool) const & -> Element;
@@ -199,6 +205,8 @@ inline auto Element::copy() const -> Element { return Element(rstd::rc::make_rc<
 inline auto Element::owned() && -> Element { return data_.is_unique() ? rstd::move(*this) : copy(); }
 inline auto Element::style(NodeStyle value) const & -> Element { return copy().style(value); }
 inline auto Element::layout(LayoutStyle value) const & -> Element { return copy().layout(value); }
+inline auto Element::linear_layout(LinearLayoutOptions value) const & -> Element { return copy().linear_layout(value); }
+inline auto Element::weight(Scalar value) const & -> Element { return copy().weight(value); }
 inline auto Element::hit_self(bool value) const & -> Element { return copy().hit_self(value); }
 inline auto Element::hit_test_visible(bool value) const & -> Element { return copy().hit_test_visible(value); }
 inline auto Element::gap(Scalar value) const & -> Element { return copy().gap(value); }

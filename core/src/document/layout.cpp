@@ -4,6 +4,35 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+namespace {
+auto gap_extent(Scalar gap, usize count) -> Scalar {
+    return count > usize(1) ? gap * static_cast<Scalar>((count - usize(1)).to_primitive()) : 0;
+}
+
+struct LinearPlacement {
+    Scalar offset{}, extra_gap{};
+};
+
+auto distribute_space(MainAxisArrangement arrangement, Scalar space, usize count) -> LinearPlacement {
+    const auto n = static_cast<Scalar>(count.to_primitive());
+    switch (arrangement) {
+    case MainAxisArrangement::Start:
+        return {};
+    case MainAxisArrangement::Center:
+        return {space / 2, 0};
+    case MainAxisArrangement::End:
+        return {space, 0};
+    case MainAxisArrangement::SpaceBetween:
+        return {0, n > 1 ? space / (n - 1) : 0};
+    case MainAxisArrangement::SpaceAround:
+        return {space / (2 * n), space / n};
+    case MainAxisArrangement::SpaceEvenly:
+        return {space / (n + 1), space / (n + 1)};
+    }
+    return {};
+}
+}
+
 auto UiDocument::layout_slot(UiId id) const -> Result<Option<Rect>, UiError> {
     const auto node = resolve(id);
     if (!node)
@@ -442,46 +471,90 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth, 
             return fail(LayoutIssue::MissingChild);
         desired = result.unwrap();
     } else {
+        const bool row = node.kind == LayoutKind::Row;
+        const bool column = node.kind == LayoutKind::Column;
+        const auto main_limit = row ? inner.max_width : column ? inner.max_height : None<Scalar>();
+        const auto gaps = row || column ? gap_extent(style.gap, node.children.len()) : 0;
         bool pending{};
-        LayoutConstraints child_limits{inner.max_width, inner.max_height};
-        for (auto child : node.children) {
+        auto measure_child = [&](UiId child, const Node &item, LayoutConstraints limits) -> Option<UiError> {
             Size size;
             if (intrinsic) {
-                auto probed = measure_intrinsic(child, child_limits, depth + 1);
+                auto probed = measure_intrinsic(child, limits, depth + 1);
                 if (probed.is_err())
-                    return Err(probed.unwrap_err());
+                    return Some(probed.unwrap_err());
                 size = probed.unwrap();
             } else {
-                auto error = measure(child, child_limits, depth + 1);
+                auto error = measure(child, limits, depth + 1);
                 if (error.is_some()) {
                     if (*error == UiError::LayoutPending) {
                         pending = true;
-                        continue;
+                        return None();
                     }
-                    return Err(*error);
+                    return error;
                 }
-                size = resolve(child)->desired;
+                size = item.desired;
             }
-            if (node.kind == LayoutKind::Row) {
+            if (row) {
                 desired.width += size.width;
                 desired.height = maximum(desired.height, size.height);
-            } else if (node.kind == LayoutKind::Column) {
+            } else if (column) {
                 desired.height += size.height;
                 desired.width = maximum(desired.width, size.width);
             } else {
                 desired.width = maximum(desired.width, size.width);
                 desired.height = maximum(desired.height, size.height);
             }
+            return None();
+        };
+        struct WeightedChild {
+            UiId id;
+            Scalar weight;
+        };
+        Vec<WeightedChild> weighted;
+        Scalar largest_weight{};
+        const LayoutConstraints child_limits{inner.max_width, inner.max_height};
+        for (auto child : node.children) {
+            const auto &item = *resolve(child);
+            const auto weight = item.style.layout.weight;
+            if (main_limit && weight > 0) {
+                weighted.push({child, weight});
+                largest_weight = maximum(largest_weight, weight);
+            } else if (auto error = measure_child(child, item, child_limits)) {
+                return Err(*error);
+            }
         }
         if (pending)
             return Err(UiError::LayoutPending);
-        if (node.children.len() > usize(1)) {
-            auto gap = style.gap * static_cast<Scalar>((node.children.len() - usize(1)).to_primitive());
-            if (node.kind == LayoutKind::Row)
-                desired.width += gap;
-            if (node.kind == LayoutKind::Column)
-                desired.height += gap;
+        if (!weighted.is_empty()) {
+            // Normalize before summing so even very large finite weights can share space.
+            Scalar total{};
+            for (const auto &child : weighted)
+                total += child.weight / largest_weight;
+            const auto remaining = maximum(0, *main_limit - (row ? desired.width : desired.height) - gaps);
+            Scalar cumulative{}, previous_end{};
+            for (const auto &child : weighted) {
+                cumulative += child.weight / largest_weight;
+                const auto end = remaining * (cumulative / total);
+                const auto share = end - previous_end;
+                previous_end = end;
+                auto limits = child_limits;
+                if (row) {
+                    limits.min_width = share;
+                    limits.max_width = Some<Scalar>(share);
+                } else {
+                    limits.min_height = share;
+                    limits.max_height = Some<Scalar>(share);
+                }
+                if (auto error = measure_child(child.id, *resolve(child.id), limits))
+                    return Err(*error);
+            }
+            if (pending)
+                return Err(UiError::LayoutPending);
         }
+        if (row)
+            desired.width += gaps;
+        if (column)
+            desired.height += gaps;
     }
     if (!desired.valid())
         return fail(LayoutIssue::Strategy, UiError::InvalidValue);
@@ -688,19 +761,38 @@ auto UiDocument::arrange_content(UiId id, Size inner, Index depth, Scalar paddin
         if (!context.complete())
             return layout_failure(id, LayoutIssue::MissingChild);
     } else {
-        Scalar offset{};
+        const bool row = node.kind == LayoutKind::Row;
+        const bool column = node.kind == LayoutKind::Column;
+        LinearPlacement placement;
+        Option<DocumentCrossAlignment> cross_alignment;
+        if (row || column) {
+            if (style.linear.cross_axis_alignment)
+                cross_alignment = Some(DocumentCrossAlignment{*style.linear.cross_axis_alignment, column});
+            const auto count = node.children.len();
+            if (count > usize() && style.linear.arrangement != MainAxisArrangement::Start) {
+                auto occupied = gap_extent(style.gap, count);
+                for (auto child : node.children) {
+                    const auto size = resolve(child)->desired;
+                    occupied += row ? size.width : size.height;
+                }
+                const auto space = maximum(0, (row ? inner.width : inner.height) - occupied);
+                placement = distribute_space(style.linear.arrangement, space, count);
+            }
+        }
+        auto offset = placement.offset;
+        const auto gap = style.gap + placement.extra_gap;
         for (auto child : node.children) {
             auto &item = *resolve(child);
             Rect child_slot{padding, padding, inner.width, inner.height};
-            if (node.kind == LayoutKind::Row) {
+            if (row) {
                 child_slot.x += offset;
                 child_slot.width = item.desired.width;
-                offset += item.desired.width + style.gap;
+                offset += item.desired.width + gap;
             }
-            if (node.kind == LayoutKind::Column) {
+            if (column) {
                 child_slot.y += offset;
                 child_slot.height = item.desired.height;
-                offset += item.desired.height + style.gap;
+                offset += item.desired.height + gap;
             }
             if (node.viewport.is_some()) {
                 if ((*node.viewport)->axes.horizontal)
@@ -708,7 +800,7 @@ auto UiDocument::arrange_content(UiId id, Size inner, Index depth, Scalar paddin
                 if ((*node.viewport)->axes.vertical)
                     child_slot.height = maximum(child_slot.height, item.desired.height);
             }
-            auto error = arrange(child, child_slot, depth + 1);
+            auto error = arrange(child, child_slot, depth + 1, {}, cross_alignment);
             if (error.is_some())
                 return error;
         }
@@ -724,13 +816,15 @@ auto UiDocument::arrange_content(UiId id, Size inner, Index depth, Scalar paddin
     return None();
 }
 
-auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped) -> Option<UiError> {
+auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped,
+                         Option<DocumentCrossAlignment> cross_alignment) -> Option<UiError> {
     if (depth >= depth_limit_ || ++layout_work_ > 1'000'000)
         return layout_failure(id, LayoutIssue::Limit, UiError::Limit);
     if (!slot.valid())
         return layout_failure(id, LayoutIssue::Strategy, UiError::InvalidValue);
     auto &node = *resolve(id);
     if (!node.arrange_dirty && !node.subtree_arrange_dirty && node.arranged_slot == Some(slot) &&
+        node.arranged_cross_alignment == cross_alignment &&
         node.layout_mapping == (mapped.is_some() ? mapped->local_to_slot : Transform{}) &&
         node.layout_local_size == (mapped.is_some() ? Some(mapped->local_size) : None<Size>())) {
         ++stats_.arrange_cache_hits;
@@ -747,7 +841,9 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
     }
     node.layout_mapping = mapping;
     node.layout_local_size = local_size;
-    const auto style = effective_style(node).layout;
+    auto style = effective_style(node).layout;
+    if (cross_alignment)
+        (cross_alignment->horizontal ? style.horizontal : style.vertical) = cross_alignment->value;
     const auto sizing = node.viewport ? (*node.viewport)->options : ViewportLayoutOptions{};
     auto horizontal_stretch = style.horizontal == Alignment::Stretch && style.width.is_none() && !sizing.fit_width;
     auto vertical_stretch = style.vertical == Alignment::Stretch && style.height.is_none() && !sizing.fit_height;
@@ -802,6 +898,7 @@ auto UiDocument::arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement
     if (auto error = observation.finish(visit_children); error.is_some())
         return error;
     node.arranged_slot = Some(allocated);
+    node.arranged_cross_alignment = cross_alignment;
     node.arrange_dirty = false;
     node.subtree_arrange_dirty = false;
     return None();

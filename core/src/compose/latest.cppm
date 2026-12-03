@@ -1,6 +1,7 @@
 export module vui.compose:latest;
 import :lifecycle;
 import :inputs;
+import :callables;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 
@@ -73,4 +74,22 @@ auto latest(Key key, [[clang::annotate("vui.compose.deferred.v2")]] T value, Cal
     return require(compiler::latest_value(*scope, scope->slot(rstd::move(key)), rstd::move(value)), site.source);
 }
 template <class T> struct ParameterEquality<Latest<T>> : compiler::InstanceEquality<Latest<T>> {};
+
+// Preserves the action's identity while dispatching the last committed callback.
+template <class... A>
+[[clang::annotate("vui.compose.hook.v2")]]
+auto remember_action([[clang::annotate("vui.compose.deferred.v2")]] Action<void(A...)> callback,
+                     CallSite site = {}) -> Action<void(A...)> {
+    using Callback = Action<void(A...)>;
+    auto *scope = compiler::context(site);
+    auto group = scope->group(scope->slot(site.id), site.id, site.source);
+    auto target = require(compiler::latest_value(*scope, scope->slot(Key{0}), rstd::move(callback)), site.source);
+    auto action = require(scope->template remember<Callback>(scope->slot(Key{1}), [target]() -> ComposeResult<Callback> {
+        return Ok(Callback{[target](A... args) {
+            if (auto current = target.get())
+                current->value()(rstd::forward<A>(args)...);
+        }});
+    }), site.source);
+    return *require(action.get(), site.source);
+}
 } // namespace vui::compose

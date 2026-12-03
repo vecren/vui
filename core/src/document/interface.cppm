@@ -295,7 +295,8 @@ class UiDocument {
         return {origin.x + aligned_offset(available.width - measured.width, style.horizontal),
                 origin.y + aligned_offset(available.height - measured.height, style.vertical)};
     }
-    auto arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped = {}) -> Option<UiError>;
+    auto arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped = {},
+                 Option<DocumentCrossAlignment> cross_alignment = {}) -> Option<UiError>;
     static auto text_origin(const Node &node) -> Point {
         const auto &text = **node.text;
         auto bounds = text.layout->logical_bounds();

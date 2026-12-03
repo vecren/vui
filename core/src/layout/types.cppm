@@ -9,6 +9,17 @@ inline auto valid_alignment(Alignment value) -> bool {
     return value == Alignment::Start || value == Alignment::Center || value == Alignment::End ||
            value == Alignment::Stretch;
 }
+enum class MainAxisArrangement { Start, Center, End, SpaceBetween, SpaceAround, SpaceEvenly };
+struct LinearLayoutOptions {
+    MainAxisArrangement arrangement{MainAxisArrangement::Start};
+    // When set, overrides the children's alignment on the cross axis only.
+    Option<Alignment> cross_axis_alignment;
+    friend auto operator==(const LinearLayoutOptions &, const LinearLayoutOptions &) -> bool = default;
+    auto valid() const -> bool {
+        return arrangement >= MainAxisArrangement::Start && arrangement <= MainAxisArrangement::SpaceEvenly &&
+               (!cross_axis_alignment || valid_alignment(*cross_axis_alignment));
+    }
+};
 struct LayoutConstraints {
     Option<Scalar> max_width, max_height;
     Scalar min_width{}, min_height{};
@@ -49,12 +60,16 @@ struct LayoutStyle {
     Scalar min_width{}, min_height{};
     Option<Scalar> max_width, max_height;
     Alignment horizontal{Alignment::Start}, vertical{Alignment::Start};
+    LinearLayoutOptions linear;
+    // Consumed only by a built-in Row or Column parent with a finite main axis.
+    Scalar weight{};
     friend auto operator==(const LayoutStyle &, const LayoutStyle &) -> bool = default;
     auto valid() const -> bool {
         return (width.is_none() || (finite(*width) && *width >= 0)) &&
                (height.is_none() || (finite(*height) && *height >= 0)) && finite(gap) && finite(padding) && gap >= 0 &&
                padding >= 0 && LayoutConstraints{max_width, max_height, min_width, min_height}.valid() &&
-               valid_alignment(horizontal) && valid_alignment(vertical);
+               valid_alignment(horizontal) && valid_alignment(vertical) && linear.valid() && finite(weight) &&
+               weight >= 0;
     }
 };
 enum class LayoutIssue { ConstraintConflict, Strategy, MissingChild, InvalidChild, Limit };

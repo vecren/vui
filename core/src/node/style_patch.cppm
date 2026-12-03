@@ -29,6 +29,8 @@ enum class NodeStyleField {
     PaintColor,
     ZIndex,
     TextInputAction,
+    LinearLayout,
+    Weight,
     Count
 };
 class NodeStylePatch {
@@ -59,7 +61,8 @@ class NodeStylePatch {
     static auto layout(LayoutStyle value) -> NodeStylePatch {
         NodeStylePatch patch;
         patch.value_.layout = rstd::move(value);
-        patch.fields_ = bit(NodeStyleField::Background) - 1;
+        patch.fields_ = (bit(NodeStyleField::Background) - 1) |
+                        bit(NodeStyleField::LinearLayout) | bit(NodeStyleField::Weight);
         return patch;
     }
     static auto difference(const NodeStyle &before, NodeStyle value) -> NodeStylePatch {
@@ -84,6 +87,10 @@ class NodeStylePatch {
             patch.fields_ |= bit(NodeStyleField::Horizontal);
         if (before.layout.vertical != value.layout.vertical)
             patch.fields_ |= bit(NodeStyleField::Vertical);
+        if (before.layout.linear != value.layout.linear)
+            patch.fields_ |= bit(NodeStyleField::LinearLayout);
+        if (before.layout.weight != value.layout.weight)
+            patch.fields_ |= bit(NodeStyleField::Weight);
         if (before.background != value.background)
             patch.fields_ |= bit(NodeStyleField::Background);
         if (before.radius != value.radius)
@@ -143,6 +150,10 @@ class NodeStylePatch {
             current.layout.horizontal = value_.layout.horizontal;
         if (contains(NodeStyleField::Vertical))
             current.layout.vertical = value_.layout.vertical;
+        if (contains(NodeStyleField::LinearLayout))
+            current.layout.linear = value_.layout.linear;
+        if (contains(NodeStyleField::Weight))
+            current.layout.weight = value_.layout.weight;
         if (contains(NodeStyleField::Background))
             current.background = value_.background;
         if (contains(NodeStyleField::Radius))

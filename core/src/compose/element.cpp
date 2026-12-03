@@ -97,6 +97,28 @@ auto Element::layout(LayoutStyle value) && -> Element {
     return rstd::move(*this).with_style_field<ModifierKind::Layout>(&NodeStyle::layout, rstd::move(value));
 }
 
+auto Element::linear_layout(LinearLayoutOptions value) && -> Element {
+    auto next = rstd::move(*this).owned();
+    if (forwards_modifiers(next.data_->kind)) {
+        auto modifier = ElementModifier(ModifierKind::LinearLayout);
+        modifier.style.layout.linear = value;
+        next.data_.get()->modifiers.push(rstd::move(modifier));
+    } else
+        next.data_.get()->style.layout.linear = value;
+    return next;
+}
+
+auto Element::weight(Scalar value) && -> Element {
+    auto next = rstd::move(*this).owned();
+    if (forwards_modifiers(next.data_->kind)) {
+        auto modifier = ElementModifier(ModifierKind::Weight);
+        modifier.style.layout.weight = value;
+        next.data_.get()->modifiers.push(rstd::move(modifier));
+    } else
+        next.data_.get()->style.layout.weight = value;
+    return next;
+}
+
 auto Element::hit_self(bool value) && -> Element {
     return rstd::move(*this).with_style_field<ModifierKind::HitSelf>(&NodeStyle::hit_self, value);
 }
@@ -283,6 +305,12 @@ auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> Co
             break;
         case ModifierKind::Layout:
             value = rstd::move(value).layout(modifier.style.layout);
+            break;
+        case ModifierKind::LinearLayout:
+            value = rstd::move(value).linear_layout(modifier.style.layout.linear);
+            break;
+        case ModifierKind::Weight:
+            value = rstd::move(value).weight(modifier.style.layout.weight);
             break;
         case ModifierKind::HitSelf:
             value = rstd::move(value).hit_self(modifier.style.hit_self);

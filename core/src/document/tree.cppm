@@ -32,6 +32,7 @@ struct DocumentNode {
     bool measure_dirty{true}, arrange_dirty{true}, subtree_arrange_dirty{true};
     bool pending_layout{}, constraint_conflict{};
     Option<Rect> arranged_slot;
+    Option<DocumentCrossAlignment> arranged_cross_alignment;
     Option<Box<rstd::dyn<Layout>>> layout_strategy;
     Option<BindingGuard> layout_binding;
     rstd::rc::Weak<DocumentSubcomposition> subcomposition;
