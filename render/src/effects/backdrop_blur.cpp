@@ -97,11 +97,13 @@ auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExte
     return Some(result);
 }
 
-void BackdropBlur::snapshot(DrawData &draw) const {
-    cover(draw, capture);
+auto backdrop_snapshot(VkExtent2D extent, Index x, Index y) -> DrawData {
+    DrawData draw{};
+    cover(draw, extent);
     draw.params[1] = 1;
     draw.uv[0] = static_cast<float>(x);
     draw.uv[1] = static_cast<float>(y);
+    return draw;
 }
 
 void BackdropBlur::filter(DrawData &draw, bool vertical_pass) const {

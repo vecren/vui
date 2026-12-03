@@ -136,9 +136,10 @@ auto FrameResources::buffer(const vk::Device &device, Serial bytes, FrameBufferK
         return Err(budget_failure());
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = capacity;
-    info.usage =
-        kind == FrameBufferKind::Storage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    auto request = kind == FrameBufferKind::Storage ? vvk::MemoryRequest::Upload() : vvk::MemoryRequest::Readback();
+    info.usage = kind == FrameBufferKind::Storage   ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                 : kind == FrameBufferKind::Uniform ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
+                                                    : VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    auto request = kind == FrameBufferKind::Readback ? vvk::MemoryRequest::Readback() : vvk::MemoryRequest::Upload();
     auto allocation =
         rstd_try(device.memory_allocator().create_buffer(info, request), Err(allocation_failure(_e.api_result)));
     FrameBuffer result{rstd::move(allocation), capacity, kind};

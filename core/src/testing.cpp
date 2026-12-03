@@ -112,6 +112,21 @@ auto same_draw(const FrameDraw &a, const FrameDraw &b) -> bool {
         const auto &x = a.as_BackdropBlur(), &y = b.as_BackdropBlur();
         return x.mask == y.mask && x.sigma == y.sigma && x.transform == y.transform && x.clip == y.clip;
     }
+    if (a.is_Effect() && b.is_Effect()) {
+        const auto &x = a.as_Effect(), &y = b.as_Effect();
+        return x.program.layout() == y.program.layout() && x.program.entry_point() == y.program.entry_point() &&
+               x.program.words() == y.program.words() && x.params.bytes() == y.params.bytes() && x.shape == y.shape &&
+               x.transform == y.transform && x.clip == y.clip && x.backdrop == y.backdrop &&
+               !first_difference(x.inputs.as_slice(), y.inputs.as_slice(),
+                                 [](const ResolvedEffectTexture &p, const ResolvedEffectTexture &q) {
+            if (p.source_pixels != q.source_pixels || p.sampling != q.sampling ||
+                p.source.is_Image() != q.source.is_Image())
+                return false;
+            if (p.source.is_Image())
+                return same_image(p.source.as_Image().data, q.source.as_Image().data);
+            return same_external(p.source.as_Frame().frame.info(), q.source.as_Frame().frame.info());
+        });
+    }
     if (a.is_Text() && b.is_Text()) {
         const auto &x = a.as_Text(), &y = b.as_Text();
         return x.origin == y.origin && x.color == y.color && x.transform == y.transform && x.clip == y.clip &&

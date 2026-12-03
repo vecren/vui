@@ -1,6 +1,7 @@
 module;
 #include <rstd/enum.hpp>
 export module vui:frame.types;
+import :paint.effect;
 import :paint.gradient;
 import :paint.layer;
 import :paint.path;
@@ -82,6 +83,15 @@ struct FramePlanningStats {
     // Counts retained clip entries materialized or shared, not direct clips.
     Serial retained_clip_maps{}, retained_clip_reuses{};
 };
+class ResolvedEffectTextureSource {
+    RSTD_ENUM(ResolvedEffectTextureSource, (Image, (ImageData data;)), (Frame, (TextureFrame frame;)))
+};
+struct ResolvedEffectTexture {
+    ResolvedEffectTextureSource source;
+    Rect source_pixels;
+    ImageSampling sampling{ImageSampling::Linear};
+    Serial source_id{};
+};
 class FrameDraw {
     RSTD_ENUM(FrameDraw,
               (Shape, (vui::Shape shape; Color color; Scalar border_width; Transform transform;
@@ -89,6 +99,9 @@ class FrameDraw {
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;
                              Transform transform; Index clip; RenderId node;)),
               (BackdropBlur, (vui::Shape mask; Scalar sigma; Transform transform; Index clip; RenderId node;)),
+              (Effect, (EffectProgram program; EffectParams params; vui::Shape shape; Transform transform;
+                        Index clip; RenderId node; Option<BackdropSampling> backdrop;
+                        Vec<ResolvedEffectTexture> inputs;)),
               (Text, (TextLayout layout; Point origin; Color color; Transform transform; Index clip;
                       RenderId node; TextEffects effects{}; TextColors colors{}; Color tint{1, 1, 1, 1};)),
               (Image, (ImageData data; Rect destination; Rect source; ImageSampling sampling;
@@ -344,6 +357,7 @@ class FramePlanner {
         output_.sources.push(ContentSelection{source.id(), source.revision(), source.latest()});
         return output_.sources[output_.sources.len() - usize(1)];
     }
+    auto resolve_effect_inputs(slice<EffectTexture> inputs) -> Option<Vec<ResolvedEffectTexture>>;
 
     auto clip(Shape value, Transform transform, Index parent) -> Index {
         const auto id = Index(clip_count().to_primitive());
@@ -482,6 +496,13 @@ class FramePlanner {
                 const auto &value = op.as_BackdropBlur();
                 output_.passes[usize(target)].draws.push(
                     FrameDraw::BackdropBlur(value.mask, value.sigma, state.transform, state.clip, id));
+            } else if (op.is_Effect()) {
+                const auto &value = op.as_Effect();
+                if (auto inputs = resolve_effect_inputs(value.inputs.as_slice())) {
+                    output_.passes[usize(target)].draws.push(FrameDraw::Effect(
+                        value.program, value.params, value.shape, state.transform, state.clip, id, value.backdrop,
+                        rstd::move(*inputs)));
+                }
             } else if (op.is_Text()) {
                 const auto &value = op.as_Text();
                 output_.passes[usize(target)].draws.push(

@@ -158,10 +158,7 @@ auto UiSession::observe_content(ContentScanStats &stats) -> bool {
             return;
         ++stats.lists;
         stats.operations += list.operations().len().to_primitive();
-        for (const auto &op : list.operations()) {
-            if (!op.is_External())
-                continue;
-            const auto &source = op.as_External().source;
+        list.for_each_content_source([&](const ContentSource &source) {
             const auto id = source.id();
             if (auto entry = content_.get_mut(id)) {
                 auto &refs = (*entry)->references;
@@ -176,7 +173,7 @@ auto UiSession::observe_content(ContentScanStats &stats) -> bool {
                 content_.insert(id, rstd::move(observed));
                 changed = true;
             }
-        }
+        });
     };
     auto changes = content_update_ ? update_->changes_from(*content_update_) : None<Vec<UiId>>();
     if (changes) {

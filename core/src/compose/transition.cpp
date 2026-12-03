@@ -171,7 +171,7 @@ auto snapshot(UiSession &session, UiId node) -> Rc<GhostPaint> {
             return false;
         commands += ops.len();
         for (const auto &op : ops) {
-            if (op.is_BackdropBlur() || op.is_External())
+            if (op.is_BackdropBlur() || op.is_External() || op.is_Effect())
                 return false;
             if ((op.is_Image() || op.is_Text() || op.is_Path() || op.is_PathClip()) && ++resources > usize(256))
                 return false;

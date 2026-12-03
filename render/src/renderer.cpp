@@ -82,6 +82,9 @@ enum class DrawKind {
     Path,
     BackdropFilter,
     BackdropComposite,
+    Effect,
+    EffectOver,
+    EffectReplace,
     LayerMask,
     LayerBlend,
     LayerFilter
@@ -94,9 +97,10 @@ auto pipeline_kind(DrawKind kind) -> DrawKind { return kind == DrawKind::Externa
 auto paints_geometry(DrawKind kind) -> bool { return kind == DrawKind::Shape || kind == DrawKind::Path; }
 auto samples_texture(DrawKind kind) -> bool { return !paints_geometry(kind); }
 auto layer_composite(DrawKind kind) -> bool { return kind == DrawKind::LayerMask || kind == DrawKind::LayerBlend; }
+auto effect_composite(DrawKind kind) -> bool { return kind == DrawKind::EffectOver || kind == DrawKind::EffectReplace; }
 auto uses_pass_texture(DrawKind kind) -> bool {
     return kind == DrawKind::Composite || kind == DrawKind::BackdropFilter || kind == DrawKind::BackdropComposite ||
-           layer_composite(kind) || kind == DrawKind::LayerFilter;
+           layer_composite(kind) || kind == DrawKind::LayerFilter || effect_composite(kind);
 }
 struct PaintItem {
     DrawData data{};
@@ -119,9 +123,34 @@ struct DrawSources {
     static constexpr Index none = vrento::fg::invalid_index;
     Index primary{none}, original{none}, mask{none};
 };
+struct alignas(16) EffectMapping {
+    float row0[4]{}, row1[4]{};
+};
+struct alignas(16) EffectGeometry {
+    float output[4]{};
+    struct Input {
+        EffectMapping uv;
+        float bounds[4]{}, extent[4]{};
+    } inputs[4];
+};
+static_assert(sizeof(EffectMapping) == 32 && sizeof(EffectGeometry) == 272);
+struct EffectInput {
+    DrawKind kind{DrawKind::Image};
+    Index index{}, version{};
+    ImageSampling sampling{ImageSampling::Linear};
+};
+struct EffectPacket {
+    EffectMapping roi;
+    EffectInput inputs[4];
+    Index count{};
+    Serial geometry_offset{}, params_offset{};
+    Index params_size{};
+    rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry> pipeline, composite;
+};
 struct PassDrawSources {
     Vec<vrento::fg::ResourceVersion> sampled;
     Vec<DrawSources> draws;
+    Index effect[4]{DrawSources::none, DrawSources::none, DrawSources::none, DrawSources::none};
 };
 struct SampleUse {
     rg::PassId pass;
@@ -153,12 +182,14 @@ struct PrepareContext {
     VkDescriptorSetLayout layout;
     VkSampler sampler, glyph_sampler;
     const ClipScissors *scissors{};
+    VkDescriptorSetLayout effect_layout{};
 };
 struct RecordContext {
     const vvk::DeviceDispatch &dispatch;
     VkPipelineLayout layout;
     VkPipeline shape, composite, glyph, image, additive, additive_rgb, plus, path;
     VkPipeline backdrop_filter{}, backdrop_composite{};
+    VkPipelineLayout effect_layout{};
     VkPipeline layer_mask{}, layer_blend{}, layer_filter{};
     Option<VkRect2D> scissor_area;
 };
@@ -168,6 +199,7 @@ struct PreparedDraw {
     Index first{}, count{1};
     ImageBlend blend{ImageBlend::SourceOver};
     VkRect2D scissor{};
+    Index effect{no_clip};
 };
 struct FrameGpu {
     vk::DeviceSession session;
@@ -176,7 +208,8 @@ struct FrameGpu {
     bool recyclable{true};
     Vec<Target> targets;
     Vec<tex::SamplerRef> image_samplers;
-    FrameBuffer clips, instances, path_edges, gradient_data, readback;
+    FrameBuffer clips, instances, path_edges, gradient_data, effect_uniforms, readback;
+    Vec<EffectPacket> effects;
     VkDescriptorPool pool{};
     FrameGpu(vk::DeviceSession owner, rstd::sync::Arc<FrameResources> cache)
         : session(rstd::move(owner)), resources(rstd::move(cache)) {}
@@ -190,6 +223,7 @@ struct FrameGpu {
         resources->release(rstd::move(instances), recyclable);
         resources->release(rstd::move(path_edges), recyclable);
         resources->release(rstd::move(gradient_data), recyclable);
+        resources->release(rstd::move(effect_uniforms), recyclable);
         resources->release(rstd::move(readback), recyclable);
     }
 };
@@ -211,7 +245,8 @@ struct UiExecutor {
     Vec<PreparedDraw> draws;
     auto prepare(const rg::PassExecutionInfo &, const vk::GraphBindings &, PrepareContext &)
         -> Result<empty, vk::GraphExecutionError>;
-    auto record(VkCommandBuffer, const RecordContext &, DrawStats &) const -> Result<empty, vk::GraphExecutionError>;
+    auto record(VkCommandBuffer, const RecordContext &, const FrameGpu &, DrawStats &) const
+        -> Result<empty, vk::GraphExecutionError>;
 };
 struct FrameOutput {
     rstd::sync::Arc<FrameFence> fence;
@@ -409,6 +444,8 @@ struct OwnedFrame {
     Vec<FramePath> paths;
     Vec<FrameGradient> gradients;
     Vec<FrameLayer> layers;
+    Vec<FrameDraw> custom_effects;
+    Vec<unsigned char> effect_uniforms;
     Vec<rg::ResourceId> textures;
     bool has_images{};
     FrameOutput output;
@@ -628,6 +665,46 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
         if (context.scissors)
             item.scissor = paint.clip == no_clip ? context.scissors->full : context.scissors->rects[usize(paint.clip)];
         const auto &sources = frame.sources.draws[paint_index++];
+        if (paint.kind == DrawKind::Effect) {
+            const auto &effect = frame.gpu->effects[usize(paint.resource_index)];
+            const auto &device = context.device.handle();
+            const auto &dispatch = device.Dispatch();
+            VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            allocate.descriptorPool = frame.gpu->pool;
+            allocate.descriptorSetCount = 1;
+            allocate.pSetLayouts = &context.effect_layout;
+            auto result = dispatch.vkAllocateDescriptorSets(*device, &allocate, &item.descriptor);
+            if (result != VK_SUCCESS)
+                return Err(vk::GraphExecutionError{
+                    vk::GraphExecutionStage::Prepare, pass.id, {}, vk::GraphExecutionCause::Native(result)});
+            VkDescriptorBufferInfo buffers[]{
+                {frame.gpu->effect_uniforms.handle(), effect.geometry_offset, sizeof(EffectGeometry)},
+                {frame.gpu->effect_uniforms.handle(), effect.params_offset, effect.params_size}};
+            VkDescriptorImageInfo images[4]{};
+            VkWriteDescriptorSet writes[6]{};
+            unsigned count{};
+            for (unsigned binding = 0; binding < 1u + unsigned(effect.params_size != 0); ++binding)
+                writes[count++] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, item.descriptor,  binding, 0, 1,
+                                   VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,      nullptr, &buffers[binding]};
+            for (Index i{}; i < effect.count; ++i) {
+                images[i] = {effect.inputs[i].sampling == ImageSampling::Linear ? context.glyph_sampler
+                                                                                : context.sampler,
+                             view(frame.sources.effect[i]), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                if (!images[i].imageView)
+                    return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id});
+                writes[count++] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr,   item.descriptor, i + 2, 0, 1,
+                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[i]};
+            }
+            dispatch.vkUpdateDescriptorSets(*device, count, writes, 0, nullptr);
+            ++frame.stats->descriptor_set_allocations;
+            ++frame.stats->descriptor_update_calls;
+            frame.stats->descriptor_writes += count;
+            ++frame.stats->batches;
+            ++frame.stats->pass_starts;
+            item.effect = paint.resource_index;
+            draws.push(rstd::move(item));
+            continue;
+        }
         auto source_view = view(sources.primary), original_view = view(sources.original),
              mask_view = view(sources.mask);
         // A shader with a conditional sample still needs every declared image bound.
@@ -635,8 +712,12 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
             original_view = original_view ? original_view : source_view;
         if (layer_composite(item.kind))
             mask_view = mask_view ? mask_view : source_view;
+        if (effect_composite(item.kind) && !original_view)
+            original_view = source_view;
+        if (effect_composite(item.kind))
+            item.effect = paint.resource_index;
         auto sampler = paint.kind == DrawKind::BackdropFilter || paint.kind == DrawKind::BackdropComposite ||
-                               paint.kind == DrawKind::LayerFilter ||
+                               effect_composite(paint.kind) || paint.kind == DrawKind::LayerFilter ||
                                ((paint.kind == DrawKind::Glyph || paint.kind == DrawKind::Image ||
                                  paint.kind == DrawKind::External) &&
                                 paint.sampling == ImageSampling::Linear)
@@ -669,9 +750,9 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
         previous_mask = mask_view;
         previous_sampler = sampler;
         ++frame.stats->batches;
-        auto allocation_result = draw_descriptor(context.device.handle(), *frame.gpu, *frame.stats, context.layout,
-                                                 item.descriptor, source_view, sampler, item.kind, original_view,
-                                                 context.sampler, mask_view);
+        auto allocation_result =
+            draw_descriptor(context.device.handle(), *frame.gpu, *frame.stats, context.layout, item.descriptor,
+                            source_view, sampler, item.kind, original_view, context.sampler, mask_view);
         if (allocation_result != VK_SUCCESS)
             return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare,
                                                {},
@@ -689,8 +770,8 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
     }
     return Ok(empty{});
 }
-auto UiExecutor::record(VkCommandBuffer command, const RecordContext &context, DrawStats &stats) const
-    -> Result<empty, vk::GraphExecutionError> {
+auto UiExecutor::record(VkCommandBuffer command, const RecordContext &context, const FrameGpu &gpu,
+                        DrawStats &stats) const -> Result<empty, vk::GraphExecutionError> {
     const auto &d = context.dispatch;
     // Vrento sets the initial scissor before each pass. Do not inherit any other bindings.
     const bool set_scissor = context.scissor_area.is_some();
@@ -704,7 +785,10 @@ auto UiExecutor::record(VkCommandBuffer command, const RecordContext &context, D
             d.vkCmdSetScissor(command, 0, 1, &scissor);
             ++scissor_sets;
         }
-        const auto pipeline = draw.kind == DrawKind::Image || draw.kind == DrawKind::External
+        const auto *effect = draw.effect == no_clip ? nullptr : &gpu.effects[usize(draw.effect)];
+        const bool user_shader = draw.kind == DrawKind::Effect;
+        const auto pipeline = effect ? *(user_shader ? effect->pipeline : effect->composite)->pipeline.handle
+                              : draw.kind == DrawKind::Image || draw.kind == DrawKind::External
                                   ? (draw.blend == ImageBlend::Plus          ? context.plus
                                      : draw.blend == ImageBlend::AdditiveRgb ? context.additive_rgb
                                      : draw.blend == ImageBlend::Additive    ? context.additive
@@ -723,14 +807,16 @@ auto UiExecutor::record(VkCommandBuffer command, const RecordContext &context, D
             bound_pipeline = pipeline;
             ++pipeline_binds;
         }
-        // All UI pipelines use context.layout, with one descriptor set and no dynamic offsets.
+        const auto layout = user_shader ? context.effect_layout : context.layout;
         if (draw.descriptor != bound_descriptor) {
-            d.vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, context.layout, 0, 1,
-                                      &draw.descriptor, 0, nullptr);
+            d.vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &draw.descriptor, 0,
+                                      nullptr);
             bound_descriptor = draw.descriptor;
             ++descriptor_binds;
         }
-        d.vkCmdDraw(command, 6, draw.count, 0, draw.first);
+        if (user_shader)
+            d.vkCmdPushConstants(command, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(effect->roi), &effect->roi);
+        d.vkCmdDraw(command, 6, draw.count, 0, user_shader ? 0 : draw.first);
     }
     const auto batches = draws.len().to_primitive();
     stats.pipeline_bind_attempts += batches;
@@ -757,9 +843,18 @@ struct UiAssets {
     vrento::resource_registry::RenderPassRegistry &passes;
     vrento::resource_registry::PipelineRegistry &pipelines;
     Option<vrento::resource_registry::PipelineLayoutResult> layout;
+    Option<vrento::resource_registry::PipelineLayoutResult> effect_layout;
     vvk::Sampler sampler, glyph_sampler;
     Vec<vrento::resource::PipelineRecipeHandle> recipes;
     Option<vrento::resource::PipelineRecipeHandle> presentation_recipe;
+    struct EffectRecipe {
+        Serial program;
+        vrento::resource::PipelineRecipeHandle recipe;
+        Option<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>> pipeline;
+        bool failed{};
+    };
+    Vec<EffectRecipe> effect_recipes;
+    Option<vrento::resource::PipelineRecipeHandle> effect_composite_recipes[2];
     struct WarmTarget {
         vk::PipelinePassSignature signature;
         Vec<Option<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>>> pins;
@@ -777,11 +872,21 @@ struct UiAssets {
             pipelines.ReleaseRecipe(recipe);
         if (presentation_recipe)
             pipelines.ReleaseRecipe(*presentation_recipe);
+        for (const auto &entry : effect_recipes)
+            pipelines.ReleaseRecipe(entry.recipe);
+        for (const auto &recipe : effect_composite_recipes)
+            if (recipe)
+                pipelines.ReleaseRecipe(*recipe);
     }
     auto descriptor() const -> VkDescriptorSetLayout {
         return *(**descriptors.Resolve(layout->physical->descriptor_layouts[usize()])).layout;
     }
     auto initialize(vk::PipelinePreparationMode) -> Result<empty, Error>;
+    auto custom_layout() -> Result<empty, Error>;
+    auto custom_pipeline(const EffectProgram &)
+        -> Result<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>, Error>;
+    auto custom_composite(const vk::RenderPassResourceDesc &, bool replace)
+        -> Result<vrento::resource_registry::PipelineResourceResult, Error>;
     auto warm(const vk::RenderPassResourceDesc &, usize first = {}) -> Result<bool, Error>;
     auto register_backdrop() -> Result<empty, Error>;
     auto register_layers() -> Result<empty, Error>;
@@ -804,7 +909,7 @@ struct UiPrepared {
                                                {},
                                                {},
                                                vrento::vulkan::GraphExecutionCause::Texture(command.unwrap_err())});
-        return executor.record(command.unwrap(), native, *stats);
+        return executor.record(command.unwrap(), native, *gpu, *stats);
     }
 };
 struct UiDrawPassDesc {
@@ -993,6 +1098,21 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.mask);
                 transform_values(item.data, value.transform);
                 item.clip = value.clip;
+            } else if (draw.is_Effect()) {
+                const auto &value = draw.as_Effect();
+                const auto transform = placement.map_transform(value.transform);
+                if (value.shape.empty() || !transform.is_invertible())
+                    return Ok(empty{});
+                item.kind = DrawKind::Effect;
+                item.resource_index = Index(frame.custom_effects.len().to_primitive());
+                shape_values(item.data.rect, item.data.radial, item.data.params[0], value.shape);
+                transform_values(item.data, transform);
+                item.clip = placement.map_clip(value.clip);
+                auto inputs = Vec<ResolvedEffectTexture>::with_capacity(value.inputs.len());
+                for (const auto &input : value.inputs)
+                    inputs.push(ResolvedEffectTexture(input));
+                frame.custom_effects.push(FrameDraw::Effect(value.program, value.params, value.shape, transform,
+                                                            item.clip, value.node, value.backdrop, rstd::move(inputs)));
             } else if (draw.is_Composite()) {
                 const auto &value = draw.as_Composite();
                 item.kind = value.blend != LayerBlend::Normal ? DrawKind::LayerBlend
@@ -1227,7 +1347,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
             }
             // Pass-relative effects and external textures belong to this frame only.
             for (const auto &draw : draws)
-                if (draw.is_Composite() || draw.is_BackdropBlur() || draw.is_External())
+                if (draw.is_Composite() || draw.is_BackdropBlur() || draw.is_Effect() || draw.is_External())
                     return resolve(placement);
             const auto path_base = frame.paths.len();
             const auto gradient_base = frame.gradients.len();
@@ -1690,9 +1810,257 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
     return Ok(steps.is_empty() ? PassSample(source) : inputs.pop().unwrap());
 }
 
-auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, slice<GpuClip> clips,
-                   slice<visibility::ClipCoverage> coverage, rg::AttachmentLoad root_load, Vec<GradientWord> &constants,
-                   usize max_words) -> Result<empty, Error> {
+auto effect_texture(OwnedFrame &frame, ImageCache &images, const vk::DeviceSession &session,
+                    const ResolvedEffectTexture &input, EffectGeometry::Input &gpu) -> Result<EffectInput, Error> {
+    Index width{}, height{};
+    bool flip{};
+    EffectInput result{.sampling = input.sampling};
+    if (input.source.is_Image()) {
+        const auto &image = input.source.as_Image().data;
+        width = image.width();
+        height = image.height();
+        result.index = rstd_try(images.resolve(image, session.device().limits().maxImageDimension2D));
+    } else {
+        const auto &value = input.source.as_Frame().frame;
+        const auto info = value.info();
+        const auto *native = NativeTextureFrame::get(value);
+        const auto srgb = info.format == ContentFormat::Rgba8Srgb || info.format == ContentFormat::Bgra8Srgb;
+        if (!native || (info.color_space == ContentColorSpace::Srgb && !srgb) ||
+            (info.alpha != ContentAlpha::Premultiplied && info.format != ContentFormat::R11G11B10Float))
+            return Err(Error{Stage::ExternalContent});
+        for (const auto &target : frame.gpu->targets)
+            if (target.image.identity() == native->native().texture().identity())
+                return Err(Error{Stage::ExternalContent});
+        auto valid = vk::validate_sampled_texture(session, native->native(), tex::Stages::Fragment,
+                                                  input.sampling == ImageSampling::Linear);
+        if (valid.is_err())
+            return Err(Error::texture(Stage::ExternalContent, valid.unwrap_err()));
+        result.kind = DrawKind::External;
+        for (; usize(result.index) < frame.externals.len(); ++result.index)
+            if (NativeTextureFrame::get(frame.externals[usize(result.index)].frame) == native)
+                break;
+        if (usize(result.index) == frame.externals.len())
+            frame.externals.push({value, native->native(), {}, {}});
+        width = info.width;
+        height = info.height;
+        flip = info.origin == ContentOrigin::BottomLeft;
+    }
+    const auto rect = input.source_pixels;
+    gpu.uv.row0[0] = rect.width / width;
+    gpu.uv.row0[2] = rect.x / width;
+    gpu.uv.row1[1] = (flip ? -rect.height : rect.height) / height;
+    gpu.uv.row1[2] = flip ? 1 - rect.y / height : rect.y / height;
+    gpu.bounds[0] = rect.x / width;
+    gpu.bounds[2] = (rect.x + rect.width) / width;
+    gpu.bounds[1] = flip ? 1 - (rect.y + rect.height) / height : rect.y / height;
+    gpu.bounds[3] = flip ? 1 - rect.y / height : (rect.y + rect.height) / height;
+    gpu.extent[0] = float(width);
+    gpu.extent[1] = float(height);
+    gpu.extent[2] = 1.f / width;
+    gpu.extent[3] = 1.f / height;
+    return Ok(result);
+}
+
+auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &images, UiAssets &assets,
+                          DrawSegment &segment, Vec<PaintItem> &items, PaintItem paint,
+                          slice<visibility::ClipCoverage> clips, Serial &remaining) -> Result<empty, Error> {
+    const auto &effect = frame.custom_effects[usize(paint.resource_index)].as_Effect();
+    const bool backdrop = bool(effect.backdrop);
+    const auto &data = paint.data;
+    const auto sampleable = [](const Target &target) {
+        const auto desc = target.view.description();
+        return tex::has(target.image.description().usage, tex::Usage::Sampled) &&
+               desc.dimension == tex::Dimension::D2 && desc.range.mip_count == 1 && desc.range.layer_count == 1;
+    };
+    if (backdrop && !sampleable(frame.gpu->targets[usize(segment.target)])) {
+        ++frame.stats->effect_unavailable;
+        return Ok(empty{});
+    }
+    auto bounds = visibility::QuadMapping(data).quad(data, frame.extent);
+    if (!bounds)
+        return Ok(empty{});
+    if (paint.clip != no_clip && !clips.is_empty())
+        bounds = Some(visibility::intersect(*bounds, clips[usize(paint.clip)].outer));
+    const auto roi = [&](RasterBounds b) -> Rect {
+        b = visibility::intersect(b, {0, 0, double(frame.extent.width), double(frame.extent.height)});
+        if (b.left >= b.right || b.top >= b.bottom)
+            return {};
+        const auto x = f64(b.left).floor().to_primitive(), y = f64(b.top).floor().to_primitive();
+        return {x, y, f64(b.right).ceil().to_primitive() - x, f64(b.bottom).ceil().to_primitive() - y};
+    };
+    const auto output = roi(*bounds);
+    if (!output.width || !output.height)
+        return Ok(empty{});
+    Rect capture = output;
+    if (backdrop) {
+        const auto px = effect.backdrop->padding_x * data.row0[3] + 2;
+        const auto py = effect.backdrop->padding_y * data.row1[3] + 2;
+        capture = roi({output.x - px, output.y - py, output.x + output.width + px, output.y + output.height + py});
+    }
+    const auto half = backdrop && effect.backdrop->scale == EffectScale::Half;
+    const auto extent = [](Rect rect) -> VkExtent2D { return {Index(rect.width), Index(rect.height)}; };
+    auto filtered = extent(output);
+    if (half)
+        filtered = {(filtered.width + 1) / 2, (filtered.height + 1) / 2};
+    const auto capture_pixels = backdrop ? Serial(capture.width) * Serial(capture.height) : 0;
+    const auto filter_pixels = Serial(filtered.width) * filtered.height;
+    const auto budget = capture_pixels + filter_pixels * effect.program.layout().sampler_count;
+    if (budget > remaining || frame.gpu->effects.len() >= usize(256)) {
+        ++frame.stats->effect_budget_skips;
+        return Ok(empty{});
+    }
+    const auto &rect = effect.shape.bounds;
+    const auto effect_to_px = Transform{data.row0[3], 0, 0, data.row1[3]} * effect.transform *
+                              Transform{rect.width, 0, 0, rect.height, rect.x, rect.y};
+    const auto px_to_effect = effect_to_px.inverse();
+    if (!px_to_effect)
+        return Ok(empty{});
+    auto pipeline = assets.custom_pipeline(effect.program);
+    if (pipeline.is_err()) {
+        auto error = pipeline.unwrap_err();
+        if (assets.session.lost())
+            return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
+        if (error.stage == Stage::Pending)
+            ++frame.stats->effect_pending;
+        else
+            ++frame.stats->effect_unavailable;
+        return Ok(empty{});
+    }
+    vk::RenderPassResourceDesc signature;
+    signature.color_format = vk::ToVkType(frame.gpu->targets[usize(segment.target)].image.description().format);
+    auto composite = assets.custom_composite(signature, backdrop);
+    if (composite.is_err()) {
+        auto error = composite.unwrap_err();
+        if (assets.session.lost())
+            return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
+        if (error.stage == Stage::Pending)
+            ++frame.stats->effect_pending;
+        else
+            ++frame.stats->effect_unavailable;
+        return Ok(empty{});
+    }
+    EffectGeometry geometry{};
+    geometry.output[0] = rect.width;
+    geometry.output[1] = rect.height;
+    EffectPacket packet{.count = effect.program.layout().sampler_count,
+                        .pipeline = pipeline.unwrap(),
+                        .composite = composite.unwrap().pipeline};
+    const auto mapping = [](EffectMapping &out, Transform value) {
+        out.row0[0] = float(value.a);
+        out.row0[1] = float(value.c);
+        out.row0[2] = float(value.tx);
+        out.row1[0] = float(value.b);
+        out.row1[1] = float(value.d);
+        out.row1[2] = float(value.ty);
+        return finite(out.row0[0]) && finite(out.row0[1]) && finite(out.row0[2]) && finite(out.row1[0]) &&
+               finite(out.row1[1]) && finite(out.row1[2]);
+    };
+    if (!mapping(packet.roi, *px_to_effect * Transform{output.width, 0, 0, output.height, output.x, output.y}))
+        return Ok(empty{});
+    if (backdrop) {
+        auto &info = geometry.inputs[0];
+        if (!mapping(info.uv, Transform{1 / capture.width, 0, 0, 1 / capture.height, -capture.x / capture.width,
+                                        -capture.y / capture.height} *
+                                  effect_to_px))
+            return Ok(empty{});
+        info.bounds[2] = info.bounds[3] = 1;
+        info.extent[0] = capture.width;
+        info.extent[1] = capture.height;
+        info.extent[2] = 1 / capture.width;
+        info.extent[3] = 1 / capture.height;
+    }
+    Index slot = backdrop;
+    for (const auto &input : effect.inputs) {
+        auto resolved = effect_texture(frame, images, assets.session, input, geometry.inputs[slot]);
+        if (resolved.is_err()) {
+            if (assets.session.lost())
+                return Err(Error{Stage::Lost, VK_ERROR_DEVICE_LOST});
+            ++frame.stats->effect_unavailable;
+            return Ok(empty{});
+        }
+        packet.inputs[slot++] = resolved.unwrap();
+    }
+    Option<Target> snapshot;
+    if (backdrop) {
+        auto target = frame.gpu->resources->target(
+            textures, extent(capture), frame.gpu->targets[usize(segment.target)].image.description().format);
+        if (target.is_err()) {
+            auto error = target.unwrap_err();
+            if (error.stage != Stage::FrameResourceLimit)
+                return Err(error);
+            ++frame.stats->effect_budget_skips;
+            return Ok(empty{});
+        }
+        snapshot = Some(target.unwrap());
+    }
+    auto result = frame.gpu->resources->target(textures, filtered);
+    if (result.is_err()) {
+        if (snapshot)
+            frame.gpu->resources->release(snapshot.take().unwrap(), true);
+        auto error = result.unwrap_err();
+        if (error.stage != Stage::FrameResourceLimit)
+            return Err(error);
+        ++frame.stats->effect_budget_skips;
+        return Ok(empty{});
+    }
+    auto add_target = [&](Target target) {
+        const auto index = Index(frame.gpu->targets.len().to_primitive());
+        frame.gpu->targets.push(rstd::move(target));
+        frame.textures.push({});
+        return index;
+    };
+    const auto filtered_target = add_target(result.unwrap());
+    Index original = no_clip;
+    if (snapshot) {
+        original = add_target(snapshot.take().unwrap());
+        append_segment(frame, segment, rstd::move(items));
+        items = {};
+        auto copy = backdrop_snapshot(extent(capture), Index(capture.x), Index(capture.y));
+        append_effect(frame, DrawKind::BackdropFilter, copy, original, {segment.target, segment.version});
+        ++segment.version;
+        segment.load = rg::AttachmentLoad::Load;
+        packet.inputs[0] = {DrawKind::BackdropFilter, original, 1, ImageSampling::Linear};
+    }
+    const auto alignment =
+        rstd::cmp::max(Serial(16), Serial(assets.session.device().limits().minUniformBufferOffsetAlignment));
+    auto uniform = [&](const void *data, usize bytes) {
+        const auto offset = (frame.effect_uniforms.len().to_primitive() + alignment - 1) / alignment * alignment;
+        frame.effect_uniforms.resize(usize(offset) + bytes, 0);
+        rstd::mem::memcpy(frame.effect_uniforms.as_mut_slice().as_raw_ptr() + offset, data, bytes);
+        return offset;
+    };
+    packet.geometry_offset = uniform(&geometry, usize(sizeof(geometry)));
+    const auto params = effect.params.bytes();
+    packet.params_size = Index(params.len().to_primitive());
+    if (packet.params_size)
+        packet.params_offset = uniform(params.as_raw_ptr(), params.len());
+    PaintItem filter;
+    filter.kind = DrawKind::Effect;
+    filter.resource_index = Index(frame.gpu->effects.len().to_primitive());
+    paint.resource_index = filter.resource_index;
+    frame.gpu->effects.push(rstd::move(packet));
+    Vec<PaintItem> commands;
+    commands.push(rstd::move(filter));
+    append_segment(frame, {filtered_target, 1, rg::AttachmentLoad::Clear}, rstd::move(commands));
+    paint.kind = backdrop ? DrawKind::EffectReplace : DrawKind::EffectOver;
+    paint.data.params[1] = backdrop;
+    rectangle_values(paint.data.uv, output);
+    paint.data.color[0] = capture.x;
+    paint.data.color[1] = capture.y;
+    paint.source_target = filtered_target;
+    paint.source_version = 1;
+    paint.original_target = original;
+    items.push(rstd::move(paint));
+    remaining -= budget;
+    frame.stats->effect_capture_pixels += capture_pixels;
+    frame.stats->effect_filter_pixels += filter_pixels;
+    ++frame.stats->effect_passes;
+    return Ok(empty{});
+}
+
+auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &images, UiAssets &assets,
+                   slice<GpuClip> clips, slice<visibility::ClipCoverage> coverage, rg::AttachmentLoad root_load,
+                   Vec<GradientWord> &constants, usize max_words) -> Result<empty, Error> {
     auto logical_items = rstd::move(frame.items);
     Vec<Index> final_versions;
     for (usize i{}; i < logical_items.len(); ++i)
@@ -1702,6 +2070,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, slice<GpuCli
     };
     Serial remaining_samples = backdrop_sample_budget;
     Serial remaining_layer_samples = backdrop_sample_budget;
+    Serial remaining_effect_samples = backdrop_sample_budget;
     for (auto i = logical_items.len(); i > usize(); --i) {
         auto index = i - usize(1);
         auto target = static_cast<Index>(index.to_primitive());
@@ -1719,7 +2088,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, slice<GpuCli
                     paint.mask_version = final_versions[usize(paint.mask_target)];
                 has_effects |= paint.resource_index || paint.kind == DrawKind::LayerBlend;
             }
-            has_effects |= paint.kind == DrawKind::BackdropComposite;
+            has_effects |= paint.kind == DrawKind::BackdropComposite || paint.kind == DrawKind::Effect;
         }
         if (!has_effects) {
             final_versions[index] = segment.version;
@@ -1728,6 +2097,11 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, slice<GpuCli
         }
         Vec<PaintItem> items;
         for (auto &paint : logical_items[index]) {
+            if (paint.kind == DrawKind::Effect) {
+                rstd_try(append_custom_effect(frame, textures, images, assets, segment, items, rstd::move(paint),
+                                              coverage, remaining_effect_samples));
+                continue;
+            }
             if ((paint.kind == DrawKind::Composite || layer_composite(paint.kind)) && paint.resource_index) {
                 const auto &layer = frame.layers[usize(paint.resource_index - 1)];
                 const auto source =
@@ -1755,10 +2129,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, slice<GpuCli
                 const auto backdrop = rstd_try(scratch_target(frame, textures, desc.format));
                 append_segment(frame, segment, rstd::move(items));
                 items = {};
-                BackdropBlur copy;
-                copy.capture = frame.extent;
-                DrawData snapshot{};
-                copy.snapshot(snapshot);
+                auto snapshot = backdrop_snapshot(frame.extent);
                 rectangle_values(snapshot.rect, {left, top, width, height});
                 emit_filter(snapshot, backdrop, target, segment.version);
                 ++segment.version;
@@ -1806,8 +2177,8 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, slice<GpuCli
             }
             append_segment(frame, segment, rstd::move(items));
             items = {};
-            DrawData snapshot{}, horizontal{}, vertical{};
-            blur->snapshot(snapshot);
+            auto snapshot = backdrop_snapshot(blur->capture, blur->x, blur->y);
+            DrawData horizontal{}, vertical{};
             blur->filter(horizontal, false);
             blur->filter(vertical, true);
             emit_filter(snapshot, original, target, segment.version);
@@ -1832,6 +2203,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, slice<GpuCli
         append_segment(frame, segment, rstd::move(items));
     }
     frame.layers.clear();
+    frame.custom_effects.clear();
     return Ok(empty{});
 }
 auto prepare_atlas(OwnedFrame &frame, GlyphCache &cache, vk::TextureContext &textures) -> Result<empty, Error> {
@@ -1855,30 +2227,36 @@ auto prepare_atlas(OwnedFrame &frame, GlyphCache &cache, vk::TextureContext &tex
     return Ok(empty{});
 }
 auto prepare_images(OwnedFrame &frame, ImageCache &cache, vk::TextureContext &textures) -> Result<empty, Error> {
-    if (!frame.has_images)
+    if (!frame.has_images && frame.gpu->effects.is_empty())
         return Ok(empty{});
     Vec<bool> bound;
+    auto prepare = [&](Index resource) -> Result<empty, Error> {
+        const auto index = usize(resource);
+        if (index >= bound.len())
+            bound.resize(index + usize(1), false);
+        if (bound[index])
+            return Ok(empty{});
+        auto image = rstd_try(cache.prepare(resource, textures));
+        if (image.gpu->nearest)
+            frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->nearest->lease));
+        if (image.gpu->linear)
+            frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->linear->lease));
+        frame.samples.push({DrawKind::Image, resource, rstd::move(image.gpu), rstd::move(image.uploads), {}});
+        bound[index] = true;
+        ++frame.stats->image_bindings;
+        return Ok(empty{});
+    };
+    for (const auto &effect : frame.gpu->effects)
+        for (Index i{}; i < effect.count; ++i)
+            if (effect.inputs[i].kind == DrawKind::Image)
+                rstd_try(prepare(effect.inputs[i].index));
     for (auto &items : frame.items) {
         frame.stats->image_prepare_visits += items.len().to_primitive();
         for (auto &item : items) {
             if (item.kind != DrawKind::Image)
                 continue;
-            const auto index = usize(item.resource_index);
-            if (index >= bound.len())
-                bound.resize(index + usize(1), false);
-            if (!bound[index]) {
-                auto image = rstd_try(cache.prepare(item.resource_index, textures));
-                // The recorded graph can outlive the image entry or the OwnedFrame.
-                if (image.gpu->nearest)
-                    frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->nearest->lease));
-                if (image.gpu->linear)
-                    frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->linear->lease));
-                frame.samples.push(
-                    {DrawKind::Image, item.resource_index, rstd::move(image.gpu), rstd::move(image.uploads), {}});
-                bound[index] = true;
-                ++frame.stats->image_bindings;
-            }
-            const auto &image = **cache.entries[index].gpu;
+            rstd_try(prepare(item.resource_index));
+            const auto &image = **cache.entries[usize(item.resource_index)].gpu;
             const auto &sampler = item.sampling == ImageSampling::Linear ? image.linear : image.nearest;
             if (sampler)
                 item.sampler = sampler->handle;
@@ -1932,18 +2310,17 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
     const auto *scissors = frame->scissors && same_rect(area, (*frame->scissors)->full) ? &**frame->scissors : nullptr;
     PrepareContext context{*frame,           inputs.session.device(), assets->descriptor(),
                            *assets->sampler, *assets->glyph_sampler,  scissors};
+    if (assets->effect_layout)
+        context.effect_layout =
+            *(**assets->descriptors.Resolve(assets->effect_layout->physical->descriptor_layouts[usize()])).layout;
     UiExecutor executor;
     rstd_try(executor.prepare(description, inputs.bindings, context));
-    RecordContext native{inputs.session.device().handle().Dispatch(),
-                         *assets->layout->physical->layout,
-                         *(*pipelines)[usize()].pipeline->pipeline.handle,
-                         *(*pipelines)[usize(1)].pipeline->pipeline.handle,
-                         *(*pipelines)[usize(2)].pipeline->pipeline.handle,
-                         *(*pipelines)[usize(3)].pipeline->pipeline.handle,
-                         *(*pipelines)[usize(4)].pipeline->pipeline.handle,
-                         *(*pipelines)[usize(5)].pipeline->pipeline.handle,
-                         *(*pipelines)[usize(6)].pipeline->pipeline.handle,
-                         *(*pipelines)[usize(7)].pipeline->pipeline.handle};
+    RecordContext native{
+        inputs.session.device().handle().Dispatch(),       *assets->layout->physical->layout,
+        *(*pipelines)[usize()].pipeline->pipeline.handle,  *(*pipelines)[usize(1)].pipeline->pipeline.handle,
+        *(*pipelines)[usize(2)].pipeline->pipeline.handle, *(*pipelines)[usize(3)].pipeline->pipeline.handle,
+        *(*pipelines)[usize(4)].pipeline->pipeline.handle, *(*pipelines)[usize(5)].pipeline->pipeline.handle,
+        *(*pipelines)[usize(6)].pipeline->pipeline.handle, *(*pipelines)[usize(7)].pipeline->pipeline.handle};
     if (description.kind == ui_effect_kind || description.kind == ui_layer_kind) {
         native.backdrop_filter = *(*pipelines)[ui_pipeline_count].pipeline->pipeline.handle;
         native.backdrop_composite = *(*pipelines)[ui_pipeline_count + usize(1)].pipeline->pipeline.handle;
@@ -1955,9 +2332,10 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
     }
     if (scissors)
         native.scissor_area = Some(VkRect2D(area));
-    return Ok(rstd::sync::Arc<dyn<vk::VulkanPass>>::make(
-        UiPrepared{frame->gpu.clone(), assets.clone(), pipelines.clone(), frame->stats.clone(), rstd::move(executor),
-                   native}));
+    if (assets->effect_layout)
+        native.effect_layout = *assets->effect_layout->physical->layout;
+    return Ok(rstd::sync::Arc<dyn<vk::VulkanPass>>::make(UiPrepared{
+        frame->gpu.clone(), assets.clone(), pipelines.clone(), frame->stats.clone(), rstd::move(executor), native}));
 }
 } // namespace
 
@@ -2053,6 +2431,80 @@ auto UiAssets::register_pipeline(const Shader &fragment, ImageBlend blend, bool 
     if (!replace && eager)
         (void)rstd_try(warm(signature, recipes.len() - usize(1)));
     return Ok(empty{});
+}
+
+auto UiAssets::custom_layout() -> Result<empty, Error> {
+    if (effect_layout)
+        return Ok(empty{});
+    vrento::resource_registry::PipelineLayoutRequest request;
+    vk::DescriptorSetInfo set;
+    for (Index binding{}; binding < 6; ++binding)
+        set.bindings.push({binding,
+                           binding < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                           1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
+    request.descriptor_sets.push(rstd::move(set));
+    request.push_constants.push({VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(EffectMapping)});
+    effect_layout = Some(rstd_try(layouts.Ensure(session.device(), request, descriptors),
+                                  Err(Error::resource(Stage::Pipeline, rstd::move(_e)))));
+    return Ok(empty{});
+}
+
+auto UiAssets::custom_pipeline(const EffectProgram &program)
+    -> Result<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>, Error> {
+    rstd_try(custom_layout());
+    const auto id = program.id();
+    usize index{};
+    while (index < effect_recipes.len() && effect_recipes[index].program != id)
+        ++index;
+    if (index == effect_recipes.len()) {
+        if (index >= usize(128))
+            return Err(Error{Stage::DrawLimit});
+        auto description =
+            pipeline_description(effect_layout->handle, shaders::effect_composite, ImageBlend::SourceOver, true);
+        description.shader_stages.clear();
+        description.shader_stages.push(ui_shader(shaders::effect_quad.words, vrento::ShaderType::VERTEX));
+        auto fragment = Box<vk::ShaderSpv>::make();
+        fragment->stage = vrento::ShaderType::FRAGMENT;
+        fragment->entry_point = String::make(program.entry_point());
+        fragment->spirv = vrento::ShaderCode::from(program.words());
+        description.shader_stages.push(rstd::move(fragment));
+        auto recipe = pipelines.RegisterRecipe(rstd::move(description), layouts);
+        if (!recipe)
+            return Err(Error{Stage::Pipeline});
+        effect_recipes.push({id, recipe.unwrap()});
+    }
+    auto &entry = effect_recipes[index];
+    if (entry.pipeline)
+        return Ok(entry.pipeline->clone());
+    if (entry.failed)
+        return Err(Error{Stage::Pipeline});
+    vk::RenderPassResourceDesc signature;
+    signature.color_format = format;
+    auto result = pipelines.TryEnsureRecipe(session.device(), entry.recipe, signature, passes, layouts);
+    if (result.is_err()) {
+        entry.failed = !session.lost();
+        return Err(Error::resource(Stage::Pipeline, result.unwrap_err()));
+    }
+    if (!result->ready())
+        return Err(Error{Stage::Pending, VK_NOT_READY});
+    entry.pipeline = Some(result->take_ready().pipeline);
+    return Ok(entry.pipeline->clone());
+}
+
+auto UiAssets::custom_composite(const vk::RenderPassResourceDesc &signature, bool replace)
+    -> Result<vrento::resource_registry::PipelineResourceResult, Error> {
+    auto &recipe = effect_composite_recipes[replace];
+    if (!recipe) {
+        recipe = pipelines.RegisterRecipe(
+            pipeline_description(layout->handle, shaders::effect_composite, ImageBlend::SourceOver, replace), layouts);
+        if (!recipe)
+            return Err(Error{Stage::Pipeline});
+    }
+    auto result = rstd_try(pipelines.TryEnsureRecipe(session.device(), *recipe, signature, passes, layouts),
+                           Err(Error::resource(Stage::Pipeline, rstd::move(_e))));
+    if (!result.ready())
+        return Err(Error{Stage::Pending, VK_NOT_READY});
+    return Ok(result.take_ready());
 }
 
 auto UiAssets::warm(const vk::RenderPassResourceDesc &signature, usize first) -> Result<bool, Error> {
@@ -2549,6 +3001,17 @@ auto Renderer::device_session() const -> Result<vk::DeviceSession, Error> {
         return Err(Error{Stage::State});
     return Ok(vk::DeviceSession(*impl_->session));
 }
+auto Renderer::prepare_effect(const EffectProgram &program) -> Result<empty, Error> {
+    (void)rstd_try(device_session());
+    if (!program.valid() || !impl_->assets)
+        return Err(Error{Stage::Shader});
+    (void)rstd_try((*impl_->assets)->custom_pipeline(program));
+    vk::RenderPassResourceDesc signature;
+    signature.color_format = format;
+    (void)rstd_try((*impl_->assets)->custom_composite(signature, false));
+    (void)rstd_try((*impl_->assets)->custom_composite(signature, true));
+    return Ok(empty{});
+}
 auto Renderer::finish_initialize() -> Result<empty, Error> {
     auto &self = *impl_;
     self.textures = Some(
@@ -2717,7 +3180,6 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     auto gradients = rstd_try(prepare_gradients(frame, max_words));
     resolve.pause();
     rstd_try(prepare_atlas(frame, self.glyph_cache, *self.textures));
-    rstd_try(prepare_images(frame, self.image_cache, *self.textures));
     if (target_override) {
         const auto &view = *target_override;
         if (!view.valid())
@@ -2742,8 +3204,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         frame.gpu->targets.push(rstd::move(target));
         frame.textures.push(rg::ResourceId{});
     }
-    rstd_try(segment_draws(frame, *self.textures, clip_data.as_slice(), coverage.as_slice(),
-                           target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
+    rstd_try(segment_draws(frame, *self.textures, self.image_cache, **self.assets, clip_data.as_slice(),
+                           coverage.as_slice(), target_override ? load : rg::AttachmentLoad::Clear, gradients,
+                           max_words));
+    rstd_try(prepare_images(frame, self.image_cache, *self.textures));
     bool backdrop{}, layers{};
     for (const auto &segment : frame.segments) {
         backdrop |= segment.effects;
@@ -2829,6 +3293,15 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         rstd::mem::memcpy(mapping.data(), gradients.as_slice().as_raw_ptr(), usize(buffer_bytes));
         rstd_try(memory.flush(), Err(Error{Stage::Allocation, _e.api_result}));
     }
+    if (!frame.effect_uniforms.is_empty()) {
+        buffer_bytes = frame.effect_uniforms.len().to_primitive();
+        frame.gpu->effect_uniforms =
+            rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Uniform));
+        auto memory = frame.gpu->effect_uniforms.allocation();
+        auto mapping = rstd_try(memory.map(), Err(Error{Stage::Allocation, _e.api_result}));
+        rstd::mem::memcpy(mapping.data(), frame.effect_uniforms.as_slice().as_raw_ptr(), usize(buffer_bytes));
+        rstd_try(memory.flush(), Err(Error{Stage::Allocation, _e.api_result}));
+    }
     if (self.readback_enabled) {
         buffer_bytes = VkDeviceSize(frame.extent.width) * frame.extent.height * 4;
         frame.gpu->readback =
@@ -2840,11 +3313,13 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     count += bool(frame.output.presentation_pipeline);
     if (!count)
         count = 1;
+    const auto effects = Index(frame.gpu->effects.len().to_primitive());
     VkDescriptorPoolSize pool_sizes[]{{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 4},
-                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 3}};
+                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 3 + effects},
+                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, effects * 2}};
     VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool_info.maxSets = count;
-    pool_info.poolSizeCount = 2;
+    pool_info.poolSizeCount = effects ? 3 : 2;
     pool_info.pPoolSizes = pool_sizes;
     auto result = d.vkCreateDescriptorPool(*device, &pool_info, nullptr, &frame.gpu->pool);
     if (result != VK_SUCCESS)
@@ -2915,6 +3390,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     const auto path_edges = frame.gpu->path_edges.capacity ? host_buffer(frame.gpu->path_edges) : rg::ResourceId{};
     const auto gradient_data =
         frame.gpu->gradient_data.capacity ? host_buffer(frame.gpu->gradient_data) : rg::ResourceId{};
+    const auto effect_uniforms =
+        frame.gpu->effect_uniforms.capacity ? host_buffer(frame.gpu->effect_uniforms) : rg::ResourceId{};
     Vec<Index> glyph_samples, image_samples;
     for (usize i{}; i < frame.samples.len(); ++i) {
         auto &page = frame.samples[i];
@@ -2962,6 +3439,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                                            rg::PassStages::Fragment));
                 break;
             }
+        for (const auto &item : frame.items[index])
+            if (item.kind == DrawKind::Effect) {
+                pass.uses.push(buffer_read(effect_uniforms, frame.gpu->effect_uniforms.capacity, rg::PassUsage::Uniform,
+                                           rg::PassStages::Fragment));
+                break;
+            }
         PassDrawSources sources;
         auto sample = [&](rg::ResourceId id, rg::GraphIndex version) -> Result<Index, Error> {
             if (!id.valid() || id.value > graph.resources.len().to_primitive() ||
@@ -2994,6 +3477,16 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 page->use.pass = pass.id;
             } else if (item.kind == DrawKind::External)
                 frame.externals[usize(item.resource_index)].use.pass = pass.id;
+            else if (item.kind == DrawKind::Effect) {
+                const auto &packet = frame.gpu->effects[usize(item.resource_index)];
+                for (Index i{}; i < packet.count; ++i) {
+                    const auto &input = packet.inputs[i];
+                    if (input.kind == DrawKind::Image)
+                        frame.samples[usize(image_samples[usize(input.index)])].use.pass = pass.id;
+                    else if (input.kind == DrawKind::External)
+                        frame.externals[usize(input.index)].use.pass = pass.id;
+                }
+            }
         }
         for (auto &page : frame.samples)
             if (page.use.pass == pass.id)
@@ -3016,7 +3509,18 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 draw.primary = frame.externals[usize(item.resource_index)].use.ordinal;
             else if (item.kind == DrawKind::Glyph || item.kind == DrawKind::Image)
                 draw.primary = cached_sample(item)->use.ordinal;
-            else if (samples_texture(item.kind))
+            else if (item.kind == DrawKind::Effect) {
+                const auto &packet = frame.gpu->effects[usize(item.resource_index)];
+                for (Index i{}; i < packet.count; ++i) {
+                    const auto &input = packet.inputs[i];
+                    if (input.kind == DrawKind::Image)
+                        sources.effect[i] = frame.samples[usize(image_samples[usize(input.index)])].use.ordinal;
+                    else if (input.kind == DrawKind::External)
+                        sources.effect[i] = frame.externals[usize(input.index)].use.ordinal;
+                    else
+                        sources.effect[i] = rstd_try(target_sample(input.index, input.version));
+                }
+            } else if (samples_texture(item.kind))
                 return Err(Error::graph(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare, pass.id}));
             if (item.original_target != no_clip)
                 draw.original = rstd_try(target_sample(item.original_target, item.original_version));

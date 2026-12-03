@@ -1,6 +1,7 @@
 module;
 #include <rstd/enum.hpp>
 export module vui:paint.display_list;
+import :paint.effect;
 import :paint.gradient;
 import :paint.layer;
 import :paint.path;
@@ -31,6 +32,8 @@ class DrawOp {
                        Option<GradientPaint> gradient{};)),
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;)),
               (BackdropBlur, (vui::Shape mask; Scalar sigma;)),
+              (Effect, (EffectProgram program; EffectParams params; vui::Shape shape;
+                        Option<BackdropSampling> backdrop; Vec<EffectTexture> inputs;)),
               (Text, (TextLayout layout; Point origin; Color color; TextEffects effects{}; TextColors colors{};)),
               (Image, (ImageData data; Rect destination; Rect source; ImageSampling sampling;
                        Color tint; ImageEdges edges; bool clamp_source;
@@ -44,7 +47,9 @@ class DrawOp {
                       Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)))
 };
 
-enum class RecordingError { Unbalanced, InvalidValue, ChildrenScope, DuplicateChildren, Closed, Limit };
+enum class RecordingError {
+    Unbalanced, InvalidValue, ChildrenScope, DuplicateChildren, Closed, Limit, InvalidProgram, InvalidBindings
+};
 
 class DisplayListRecorder;
 class DisplayList {
@@ -76,6 +81,17 @@ class DisplayList {
     auto has_frame_queries() const -> bool { return data_->frame_queries; }
     auto local_replay() const -> bool { return data_->local_replay; }
     auto bounds() const -> Option<Rect> { return data_->bounds; }
+    template <class F> void for_each_content_source(F &&visit) const {
+        for (const auto &op : operations()) {
+            if (op.is_External()) {
+                visit(op.as_External().source);
+            } else if (op.is_Effect()) {
+                for (const auto &input : op.as_Effect().inputs)
+                    if (input.source.is_Content())
+                        visit(input.source.as_Content().source);
+            }
+        }
+    }
     auto same_content(const DisplayList &other) const -> bool {
         return rstd::sync::Arc<Data>::ptr_eq(data_, other.data_);
     }
@@ -180,6 +196,8 @@ class Canvas {
         include(bounds);
         operations_.push(DrawOp::Path(rstd::move(path), color, rule, color_source, rstd::move(stroke), rstd::move(gradient)));
     }
+    void draw_effect(Shape shape, const EffectProgram &program, const EffectParams &params,
+                     Option<BackdropSampling> backdrop, slice<EffectTexture> inputs);
 
   public:
     auto local_transform() const -> Transform { return coordinates_; }
@@ -335,6 +353,9 @@ class Canvas {
         local_replay_ = false;
         operations_.push(DrawOp::BackdropBlur(mask.normalized(), sigma));
     }
+    void texture_effect(Rect dst, const EffectProgram &, const EffectParams &, slice<EffectTexture> inputs);
+    void backdrop_effect(Shape mask, const EffectProgram &, const EffectParams &, BackdropSampling input,
+                         slice<EffectTexture> extra = {});
     void text(TextLayout layout, Point origin, Color color, TextEffects effects = {}, TextColors colors = {},
               TextDecorations decorations = {}, TextInlineImages inline_images = {}) {
         if (!active())

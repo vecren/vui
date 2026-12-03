@@ -1,6 +1,7 @@
 export module vui.examples.gallery:canvas_workload;
 import :canvas_animation;
 import :canvas_cube;
+import :canvas_effect;
 import :canvas_fourier;
 import :canvas_gradient;
 import :canvas_painting;
@@ -14,7 +15,7 @@ import rstd;
 
 namespace examples::gallery::detail {
 constexpr Index canvas_loads[]{256, 1024, 4096};
-enum class CanvasScene { Particles, Fourier, Cube, Animation, Gradient, Painting, Svg };
+enum class CanvasScene { Particles, Fourier, Cube, Animation, Gradient, Painting, Svg, Spirv };
 
 struct CanvasOptions {
     Index particles{canvas_loads[1]};
@@ -197,9 +198,9 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
     auto read = cx::read(settings->value());
     const auto options = read.value();
     constexpr auto gap = CanvasLayout::toolbar_gap;
-    const auto compact = width < 555;
-    const auto columns = compact ? 4 : 7;
-    const auto selector_width = rstd::min(Scalar(620), width);
+    const auto compact = width < 610;
+    const auto columns = compact ? 4 : 8;
+    const auto selector_width = rstd::min(Scalar(680), width);
     const auto scene_width = rstd::cmp::max(Scalar(0), (selector_width - (columns - 1) * gap) / columns);
     auto button_width = [width](unsigned count) {
         return rstd::cmp::max(Scalar(0), rstd::min(Scalar(84), (width - (count - 1) * gap) / count));
@@ -222,13 +223,15 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
     auto gradient = select("Gradient"_str, CanvasScene::Gradient);
     auto painting = select("Painting"_str, CanvasScene::Painting);
     auto svg = select("SVG"_str, CanvasScene::Svg);
+    auto spirv = select("SPIR-V"_str, CanvasScene::Spirv);
     auto selector = compact
         ? cx::Column{
-            cx::Row{rstd::move(particles), rstd::move(fourier), rstd::move(cube)}.gap(gap),
-            cx::Row{rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg)}.gap(gap),
+            cx::Row{rstd::move(particles), rstd::move(fourier), rstd::move(cube), rstd::move(animation)}.gap(gap),
+            cx::Row{rstd::move(gradient), rstd::move(painting), rstd::move(svg), rstd::move(spirv)}.gap(gap),
           }.gap(gap)
         : cx::Row{rstd::move(particles), rstd::move(fourier), rstd::move(cube),
-                   rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg)}.gap(gap);
+                   rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg),
+                   rstd::move(spirv)}.gap(gap);
     auto playback = [&](bool playing, Scalar width, auto toggle) {
         return change(playing ? "Pause"_str : "Run"_str, width, false, toggle);
     };
@@ -372,8 +375,13 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         scene = svg_canvas(options.svg);
         break;
     }
+    case CanvasScene::Spirv:
+        scene = effect_canvas(width);
+        break;
     }
-    auto toolbar = cx::Column{rstd::move(selector), rstd::move(controls)}.gap(gap);
+    auto toolbar = options.scene == CanvasScene::Spirv
+        ? cx::Column{rstd::move(selector)}
+        : cx::Column{rstd::move(selector), rstd::move(controls)}.gap(gap);
     return layout_part(CanvasLayout{}, cx::elements({rstd::move(toolbar), rstd::move(scene)}))
         .style(fill().hit_self(false).build());
 }

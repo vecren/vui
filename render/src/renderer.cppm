@@ -151,6 +151,8 @@ struct DrawStats {
     Serial clip_elided_items{};
     Serial backdrop_captures{}, backdrop_capture_pixels{}, backdrop_filter_pixels{};
     Serial backdrop_filter_passes{}, backdrop_downsampled{}, backdrop_unavailable{}, backdrop_budget_skips{};
+    Serial effect_passes{}, effect_capture_pixels{}, effect_filter_pixels{}, effect_pending{}, effect_unavailable{},
+        effect_budget_skips{};
     Serial path_edge_builds{}, path_edge_hits{};     // Painted paths only, after culling.
     Serial image_prepare_visits{}, image_bindings{}; // Items scanned and distinct image bindings in this frame.
     Serial retained_resolve_hits{}, retained_cull_hits{};
@@ -232,6 +234,7 @@ class Renderer {
     auto device_lost() const -> bool;
     auto device_epoch() const -> Serial;
     auto device_session() const -> Result<vrento::vulkan::DeviceSession, Error>;
+    auto prepare_effect(const EffectProgram &) -> Result<empty, Error>;
     auto prepare(FramePlan plan, DrawOptions options = {}) -> Result<empty, Error>;
     auto record(vrento::texture::Submission &, FramePlan, vrento::texture::TextureViewRef,
                 vrento::vulkan::AttachmentLoad load = vrento::vulkan::AttachmentLoad::Load, DrawOptions options = {})

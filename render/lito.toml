@@ -7,6 +7,19 @@ license.workspace = true
 name = "vui-render"
 module = "vui.render"
 archive = "vui-render"
+source-groups = ["spirv-reflect"]
+
+[external-sources.spirv-reflect]
+archive = "https://codeload.github.com/KhronosGroup/SPIRV-Reflect/tar.gz/refs/tags/vulkan-sdk-1.4.357.0"
+sha256 = "c865bd55459c5b8020a6ac962e462fc33eb4bf2dae8bf7c474357c58ce22a95d"
+
+[source-groups.spirv-reflect]
+external-source = "spirv-reflect"
+standard = "c17"
+sources = ["spirv_reflect.c"]
+
+[usage]
+private-include-directories = [{ external-source = "spirv-reflect", path = "." }]
 
 [dependencies]
 licolor = { workspace = true }

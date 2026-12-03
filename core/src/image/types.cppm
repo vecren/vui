@@ -112,6 +112,7 @@ class ImageData {
         const ImageMipLevel level{width, height, pixels};
         return rgba8_srgb_mipmaps(slice<ImageMipLevel>::from_raw_parts(&level, usize(1)), {}, density);
     }
+    auto valid() const -> bool { return bool(data_); }
     auto id() const -> Serial { return data_->id; }
     auto operator==(const ImageData &other) const -> bool;
     template <class T> auto with_metadata(T value, bool concurrent_read = false) const -> ImageData {

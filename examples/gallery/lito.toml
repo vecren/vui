@@ -29,12 +29,17 @@ options = ["-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Werror=retur
 
 [dependencies]
 lito-apk = { version = "0.1.0", condition = 'target.os == "android"' }
+lito-spirv = { version = "0.1.0" }
 vui-compose-plugin = { path = "../../plugin" }
 vui = { workspace = true }
+vui-render = { path = "../../render" }
 vui-svg = { path = "../../svg" }
 rstd-std = { workspace = true }
 vui-examples = { workspace = true }
 rstd-nostd = { workspace = true, usage = "link", condition = 'target.os == "linux" || target.os == "windows"' }
+
+[build-tools.glslang]
+path = "glslangValidator"
 
 [[when]]
 condition = 'target.os == "macos"'

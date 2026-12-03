@@ -12,7 +12,7 @@ struct Target {
     TargetUse use{TargetUse::Independent};
     auto bytes() const -> Serial { return Serial(extent.width) * extent.height * 4; }
 };
-enum class FrameBufferKind { Storage, Readback };
+enum class FrameBufferKind { Storage, Uniform, Readback };
 struct FrameBuffer {
     vvk::AllocatedBuffer buffer;
     Serial capacity{};

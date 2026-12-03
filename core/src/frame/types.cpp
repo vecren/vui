@@ -45,6 +45,11 @@ auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDr
         const auto &v = draw.as_BackdropBlur();
         return FrameDraw::BackdropBlur(v.mask, v.sigma, v.transform, v.clip, v.node);
     }
+    if (draw.is_Effect()) {
+        const auto &v = draw.as_Effect();
+        return FrameDraw::Effect(v.program, v.params, v.shape, at.map_transform(v.transform), at.map_clip(v.clip),
+                                 v.node, v.backdrop, v.inputs.clone());
+    }
     if (draw.is_External()) {
         const auto &v = draw.as_External();
         return FrameDraw::External(TextureFrame(v.frame), v.source_id, v.destination, v.source, v.sampling, v.transform,
@@ -66,6 +71,14 @@ auto FramePlan::draw_is_concurrent(const FrameDraw &draw) -> bool {
         return draw.as_External().frame.concurrent_read();
     if (draw.is_Image())
         return draw.as_Image().data.concurrent_read();
+    if (draw.is_Effect()) {
+        for (const auto &input : draw.as_Effect().inputs) {
+            const auto &source = input.source;
+            if (!(source.is_Image() ? source.as_Image().data.concurrent_read()
+                                   : source.as_Frame().frame.concurrent_read()))
+                return false;
+        }
+    }
     return true;
 }
 
@@ -138,6 +151,31 @@ auto FrameImage::content_position(Point surface, ContentBounds bounds) const -> 
     auto inverse = local_to_surface.inverse();
     return inverse ? placement.content_position(inverse->map(surface), bounds) : None<Point>();
 }
+
+auto FramePlanner::resolve_effect_inputs(slice<EffectTexture> inputs) -> Option<Vec<ResolvedEffectTexture>> {
+    auto resolved = Vec<ResolvedEffectTexture>::with_capacity(inputs.len());
+    for (const auto &input : inputs) {
+        if (input.source.is_Image()) {
+            const auto &image = input.source.as_Image().data;
+            auto pixels = input.pixels_in({Scalar(image.width()), Scalar(image.height())});
+            if (pixels)
+                resolved.push({ResolvedEffectTextureSource::Image(image), *pixels, input.sampling});
+        } else {
+            const auto &selected = select(input.source.as_Content().source);
+            if (!selected.frame)
+                continue;
+            const auto info = selected.frame->info();
+            auto pixels = input.pixels_in({Scalar(info.width), Scalar(info.height)});
+            if (pixels)
+                resolved.push({ResolvedEffectTextureSource::Frame(*selected.frame), *pixels, input.sampling,
+                               selected.source_id});
+        }
+    }
+    if (resolved.len() != inputs.len())
+        return None();
+    return Some(rstd::move(resolved));
+}
+
 auto FramePlan::image(RenderId node, Serial image_id) const -> Result<Option<FrameImage>, FrameError> {
     Option<FrameImage> result;
     for (usize pass{}; pass < pass_count(); ++pass)
@@ -389,7 +427,7 @@ auto unsupported_content(const FramePlan &plan, Index first_pass) -> Reason {
                                             [&](const FrameDraw &draw, const FrameDrawPlacement &) -> Result<empty, Reason> {
             if (draw.is_External())
                 return Err(Reason::External);
-            if (draw.is_BackdropBlur())
+            if (draw.is_BackdropBlur() || (draw.is_Effect() && draw.as_Effect().backdrop))
                 backdrop = true;
             else if (draw.is_Composite())
                 layer = true;
