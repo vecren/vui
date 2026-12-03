@@ -56,7 +56,20 @@ struct ElementFocus {
     Rc<ElementFocusRoute> route, restore_route;
     bool group{};
 };
-enum class ModifierKind { Style, Gap, Padding, Format, Color, Reference, Behavior, Semantics, Focus };
+enum class ModifierKind {
+    Style,
+    Layout,
+    HitSelf,
+    HitTestVisible,
+    Gap,
+    Padding,
+    Format,
+    Color,
+    Reference,
+    Behavior,
+    Semantics,
+    Focus
+};
 struct ElementModifier {
     ModifierKind kind;
     NodeStyle style;
@@ -91,6 +104,7 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     Rc<ElementData> data_;
     auto copy() const -> Element;
     auto owned() && -> Element;
+    template <ModifierKind Kind, class T> auto with_style_field(T NodeStyle::*field, T value) && -> Element;
     auto with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element;
     friend auto apply_modifiers(Element, const Vec<ElementModifier> &) -> ComposeResult<Element>;
     friend auto with_semantics(Element, SemanticsProperties) -> Element;
@@ -107,6 +121,13 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto data() const -> const ElementData &;
     auto style(NodeStyle) const & -> Element;
     auto style(NodeStyle) && -> Element;
+    // Replaces the root layout without changing its other style fields.
+    auto layout(LayoutStyle) const & -> Element;
+    auto layout(LayoutStyle) && -> Element;
+    auto hit_self(bool) const & -> Element;
+    auto hit_self(bool) && -> Element;
+    auto hit_test_visible(bool) const & -> Element;
+    auto hit_test_visible(bool) && -> Element;
     auto gap(Scalar) const & -> Element;
     auto gap(Scalar) && -> Element;
     auto padding(Scalar) const & -> Element;
@@ -177,6 +198,9 @@ inline auto Element::data() const -> const ElementData & { return *data_.get(); 
 inline auto Element::copy() const -> Element { return Element(rstd::rc::make_rc<ElementData>(*data_.get())); }
 inline auto Element::owned() && -> Element { return data_.is_unique() ? rstd::move(*this) : copy(); }
 inline auto Element::style(NodeStyle value) const & -> Element { return copy().style(value); }
+inline auto Element::layout(LayoutStyle value) const & -> Element { return copy().layout(value); }
+inline auto Element::hit_self(bool value) const & -> Element { return copy().hit_self(value); }
+inline auto Element::hit_test_visible(bool value) const & -> Element { return copy().hit_test_visible(value); }
 inline auto Element::gap(Scalar value) const & -> Element { return copy().gap(value); }
 inline auto Element::padding(Scalar value) const & -> Element { return copy().padding(value); }
 inline auto Element::format(TextFormat value) const & -> Element { return copy().format(value); }

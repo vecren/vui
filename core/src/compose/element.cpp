@@ -81,6 +81,30 @@ auto Element::style(NodeStyle value) && -> Element {
     return next;
 }
 
+template <ModifierKind Kind, class T> auto Element::with_style_field(T NodeStyle::*field, T value) && -> Element {
+    auto next = rstd::move(*this).owned();
+    if (forwards_modifiers(next.data_->kind)) {
+        auto modifier = ElementModifier(Kind);
+        modifier.style.*field = rstd::move(value);
+        next.data_.get()->modifiers.push(rstd::move(modifier));
+    } else {
+        next.data_.get()->style.*field = rstd::move(value);
+    }
+    return next;
+}
+
+auto Element::layout(LayoutStyle value) && -> Element {
+    return rstd::move(*this).with_style_field<ModifierKind::Layout>(&NodeStyle::layout, rstd::move(value));
+}
+
+auto Element::hit_self(bool value) && -> Element {
+    return rstd::move(*this).with_style_field<ModifierKind::HitSelf>(&NodeStyle::hit_self, value);
+}
+
+auto Element::hit_test_visible(bool value) && -> Element {
+    return rstd::move(*this).with_style_field<ModifierKind::HitTestVisible>(&NodeStyle::hit_test_visible, value);
+}
+
 auto Element::gap(Scalar value) && -> Element {
     auto next = rstd::move(*this).owned();
     if (forwards_modifiers(next.data_->kind)) {
@@ -256,6 +280,15 @@ auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> Co
         switch (modifier.kind) {
         case ModifierKind::Style:
             value = rstd::move(value).style(modifier.style);
+            break;
+        case ModifierKind::Layout:
+            value = rstd::move(value).layout(modifier.style.layout);
+            break;
+        case ModifierKind::HitSelf:
+            value = rstd::move(value).hit_self(modifier.style.hit_self);
+            break;
+        case ModifierKind::HitTestVisible:
+            value = rstd::move(value).hit_test_visible(modifier.style.hit_test_visible);
             break;
         case ModifierKind::Gap:
             value = rstd::move(value).gap(modifier.scalar);

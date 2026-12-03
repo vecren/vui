@@ -16,6 +16,7 @@ import std;
 namespace vui_compose {
 constexpr llvm::StringLiteral compose_marker = "vui.compose.v2";
 constexpr llvm::StringLiteral content_marker = "vui.compose.content.v2";
+constexpr llvm::StringLiteral deferred_marker = "vui.compose.deferred.v2";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
 constexpr llvm::StringLiteral read_local_marker = "vui.compose.read-local.v2";
 constexpr llvm::StringLiteral call_marker = "vui.compose.call.v4";
@@ -35,10 +36,15 @@ auto marked(const clang::FunctionDecl &function, llvm::StringRef name) -> bool {
             return marked(*pattern, name);
     return false;
 }
-auto parameter_annotation(const clang::FunctionDecl &function, unsigned index, llvm::StringRef marker) -> bool {
+auto parameter_redecl_annotation(const clang::FunctionDecl &function, unsigned index, llvm::StringRef marker) -> bool {
     for (const auto *declaration : function.redecls())
         if (index < declaration->getNumParams() && annotation(*declaration->getParamDecl(index), marker))
             return true;
+    return false;
+}
+auto parameter_annotation(const clang::FunctionDecl &function, unsigned index, llvm::StringRef marker) -> bool {
+    if (parameter_redecl_annotation(function, index, marker))
+        return true;
     if (auto *pattern = function.getTemplateInstantiationPattern())
         if (pattern != &function)
             return parameter_annotation(*pattern, index, marker);
@@ -78,6 +84,7 @@ auto hash(llvm::StringRef text, std::uint64_t value = 14695981039346656037ull) -
 class Consumer final : public clang::ASTConsumer {
     clang::CompilerInstance &compiler_;
     std::set<const clang::FunctionDecl *> processed_;
+    std::set<std::pair<clang::SourceLocation, clang::SourceLocation>> warned_captures_;
     clang::FunctionTemplateDecl *call_{};
     clang::FunctionTemplateDecl *invoke_{};
     clang::FunctionDecl *source_{};
@@ -112,7 +119,7 @@ class Consumer final : public clang::ASTConsumer {
                                  "incompatible compose content protocol; rebuild its producer with this plugin");
                         return false;
                     }
-                    if (value.starts_with("vui.compose.deferred.v") && value != "vui.compose.deferred.v2") {
+                    if (value.starts_with("vui.compose.deferred.v") && value != deferred_marker) {
                         diagnose(compiler_, parameter->getLocation(),
                                  "incompatible deferred callback protocol; rebuild its producer with this plugin");
                         return false;
@@ -207,6 +214,28 @@ class Consumer final : public clang::ASTConsumer {
         if (auto *value = llvm::dyn_cast<clang::CXXConstructExpr>(expression); value && value->getNumArgs() == 1)
             return lambda(value->getArg(0));
         return nullptr;
+    }
+    void warn_retained_capture(clang::Expr &argument) {
+        auto *expression = lambda(&argument);
+        // Lowering can find lambdas inside conversions; retention of those lambdas is not guaranteed.
+        if (!expression || !clang::ASTContext::hasSameUnqualifiedType(argument.getType(), expression->getType()))
+            return;
+        auto &diagnostics = compiler_.getDiagnostics();
+        auto id = diagnostics.getCustomDiagID(
+            clang::DiagnosticsEngine::Warning,
+            "retained Vui lambda captures automatic local %0 by reference and may outlive it");
+        auto start = expression->getIntroducerRange().getBegin();
+        for (const auto &capture : expression->captures()) {
+            if (capture.getCaptureKind() != clang::LCK_ByRef || !capture.capturesVariable())
+                continue;
+            auto *local = llvm::dyn_cast<clang::VarDecl>(capture.getCapturedVar());
+            if (!local || !local->hasLocalStorage() || local->getType()->isReferenceType() ||
+                local->getDeclContext() != compiler_.getSema().CurContext)
+                continue;
+            auto location = capture.getLocation();
+            if (start.isValid() && location.isValid() && warned_captures_.emplace(start, location).second)
+                diagnostics.Report(location, id) << local;
+        }
     }
     void lambda_body(clang::LambdaExpr &expression, Region &parent, bool content) {
         auto *function = expression.getCallOperator();
@@ -318,11 +347,16 @@ class Consumer final : public clang::ASTConsumer {
             return nullptr;
         if (llvm::isa<clang::UnaryExprOrTypeTraitExpr, clang::CXXNoexceptExpr, clang::RequiresExpr>(statement))
             return statement;
-        if (auto *construction = llvm::dyn_cast<clang::CXXConstructExpr>(statement))
-            for (unsigned index = 0; index < construction->getNumArgs(); ++index)
-                if (content_parameter(*construction->getConstructor(), index))
+        if (auto *construction = llvm::dyn_cast<clang::CXXConstructExpr>(statement)) {
+            auto &constructor = *construction->getConstructor();
+            for (unsigned index = 0; index < construction->getNumArgs(); ++index) {
+                if (parameter_redecl_annotation(constructor, index, deferred_marker))
+                    warn_retained_capture(*construction->getArg(index));
+                if (content_parameter(constructor, index))
                     if (auto *expression = lambda(construction->getArg(index)))
                         lambda_body(*expression, region, true);
+            }
+        }
         if (auto *expression = llvm::dyn_cast<clang::LambdaExpr>(statement)) {
             for (auto *&initializer : expression->capture_inits())
                 if (initializer)
@@ -344,10 +378,16 @@ class Consumer final : public clang::ASTConsumer {
                 return statement;
             auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(callee);
             unsigned first = llvm::isa<clang::CXXOperatorCallExpr>(call) && method && !method->isStatic() ? 1 : 0;
-            for (unsigned index = first; index < call->getNumArgs(); ++index)
-                if (callee && content_parameter(*callee, index - first))
+            // Clang passes the explicit object as a regular argument.
+            unsigned deferred_first = method && method->isExplicitObjectMemberFunction() ? 0 : first;
+            for (unsigned index = deferred_first; index < call->getNumArgs(); ++index) {
+                // The pattern's parameter positions can differ after expanding parameter packs.
+                if (callee && parameter_redecl_annotation(*callee, index - deferred_first, deferred_marker))
+                    warn_retained_capture(*call->getArg(index));
+                if (index >= first && callee && content_parameter(*callee, index - first))
                     if (auto *expression = lambda(call->getArg(index)))
                         lambda_body(*expression, region, true);
+            }
             for (auto child = statement->child_begin(); child != statement->child_end(); ++child)
                 if (*child && !(*child == call->getCallee() && callee && marked(*callee, compose_marker)))
                     *child = transform(*child, region);

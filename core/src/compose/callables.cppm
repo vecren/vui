@@ -72,7 +72,7 @@ template <class... A> class [[clang::annotate("vui.compose.content.type.v2")]] C
   public:
     template <class F>
         requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, ContentFor>)
-    explicit ContentFor([[clang::annotate("vui.compose.content.v2")]] F body)
+    explicit ContentFor([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body)
         : function_(rstd::rc::make_rc<compiler::ContentFunction<A...>>(rstd::move(body))) {}
     ContentFor(const ContentFor &) = default;
     ContentFor(ContentFor &&) = default;
@@ -99,7 +99,9 @@ inline auto provide(initializer_list<LocalBinding> values, Content content,
                     source_location source = source_location::current()) -> Element {
     return provide(values, content.compose(Key{"provided-content"_str}, source), source);
 }
-template <class F> auto make_content([[clang::annotate("vui.compose.content.v2")]] F body) -> Content {
+template <class F>
+auto make_content([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body)
+    -> Content {
     return Content(rstd::move(body));
 }
 
