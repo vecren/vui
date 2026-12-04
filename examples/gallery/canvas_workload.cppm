@@ -7,6 +7,7 @@ import :canvas_gradient;
 import :canvas_painting;
 import :canvas_recording;
 import :canvas_svg;
+import :choices;
 import :style;
 import :parts;
 import vui.compose;
@@ -55,6 +56,52 @@ struct CanvasLayout {
         if (placed.is_err()) return placed;
         const auto top = rstd::min(size.height, toolbar_height + scene_gap);
         return context.arrange_child(usize(1), {0, top, size.width, size.height - top});
+    }
+};
+
+struct CanvasToolbarSlots {
+    static constexpr Scalar column_gap = 12;
+    Scalar width, x{}, y{}, row_height{};
+
+    auto place(Size item) -> Rect {
+        if (x > 0 && x + item.width > width) {
+            y += row_height + CanvasLayout::toolbar_gap;
+            x = 0;
+            row_height = 0;
+        }
+        const auto height = rstd::cmp::max(item.height, CanvasLayout::button_height);
+        const Rect slot{x, y, item.width, height};
+        x += item.width + column_gap;
+        row_height = rstd::cmp::max(row_height, height);
+        return slot;
+    }
+};
+
+struct CanvasToolbarLayout {
+    auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
+        CanvasToolbarSlots slots{limits.max_width.unwrap_or(440)};
+        for (usize i; i < context.child_count(); ++i) {
+            auto item = context.measure_child(i, {Some(Scalar(slots.width)), limits.max_height});
+            if (item.is_err())
+                return Err(item.unwrap_err());
+            slots.place(*item);
+        }
+        auto height = slots.y + slots.row_height;
+        return Ok(Size{slots.width, rstd::min(height, limits.max_height.unwrap_or(height))});
+    }
+
+    auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+        CanvasToolbarSlots slots{size.width};
+        for (usize i; i < context.child_count(); ++i) {
+            auto item = context.desired_child(i);
+            if (item.is_err())
+                return Err(item.unwrap_err());
+            const auto slot = slots.place(*item);
+            auto result = context.arrange_child(i, slot);
+            if (result.is_err())
+                return result;
+        }
+        return Ok(empty{});
     }
 };
 
@@ -186,9 +233,64 @@ struct CanvasPainter {
     }
 };
 
-auto workload_button(ref<str> title, Scalar width, bool active, auto action) -> cx::Element {
-    return control_finish(cx::button(button_label(title), rstd::move(action), button_style(active))
-        .style(NodeStyleBuilder{}.width(width).height(CanvasLayout::button_height).build()), active);
+auto workload_button(ref<str> title, Scalar width, auto action) -> cx::Element {
+    return control_finish(cx::button(button_label(title), rstd::move(action), button_style())
+                              .style(NodeStyleBuilder{}.width(width).height(CanvasLayout::button_height).build()));
+}
+
+template <class Value> struct CanvasChoice {
+    ref<str> label;
+    Value value;
+};
+
+constexpr CanvasChoice<CanvasScene> canvas_scenes[]{
+    {"Particles"_str, CanvasScene::Particles},
+    {"Fourier"_str, CanvasScene::Fourier},
+    {"Cube"_str, CanvasScene::Cube},
+    {"Animation"_str, CanvasScene::Animation},
+    {"Gradient"_str, CanvasScene::Gradient},
+    {"Painting"_str, CanvasScene::Painting},
+    {"SVG"_str, CanvasScene::Svg},
+    {"SPIR-V"_str, CanvasScene::Spirv},
+};
+constexpr CanvasChoice<SvgSample> svg_samples[]{
+    {"Fill"_str, SvgSample::Fill},           {"Caps"_str, SvgSample::Caps},     {"Joins"_str, SvgSample::Joins},
+    {"Gradients"_str, SvgSample::Gradients}, {"Use"_str, SvgSample::Use},       {"Clips"_str, SvgSample::Clips},
+    {"Composite"_str, SvgSample::Composite}, {"Stroke"_str, SvgSample::Stroke}, {"Effects"_str, SvgSample::Effects},
+};
+constexpr CanvasChoice<Index> particle_counts[]{
+    {"256"_str, canvas_loads[0]},
+    {"1024"_str, canvas_loads[1]},
+    {"4096"_str, canvas_loads[2]},
+};
+constexpr CanvasChoice<Index> harmonic_counts[]{
+    {"16"_str, fourier_counts[0]},
+    {"48"_str, fourier_counts[1]},
+    {"96"_str, fourier_counts[2]},
+};
+constexpr CanvasChoice<Index> brush_sizes[painting_brush_count]{
+    {"Small"_str, 0},
+    {"Medium"_str, 1},
+    {"Large"_str, 2},
+};
+constexpr CanvasChoice<bool> line_styles[]{{"Solid"_str, false}, {"Dashed"_str, true}};
+constexpr CanvasChoice<bool> color_spaces[]{{"sRGB"_str, false}, {"Oklab"_str, true}};
+
+template <class Value, auto Count>
+auto canvas_menu(ref<str> title, const CanvasChoice<Value> (&choices)[Count], Value selected, auto choose)
+    -> cx::Element {
+    Vec<ChoiceItem> items;
+    items.reserve(usize(Count));
+    auto current = choices[0].label;
+    for (const auto &choice : choices) {
+        const auto matches = choice.value == selected;
+        if (matches)
+            current = choice.label;
+        items.push(ChoiceItem{.label = choice.label,
+                              .action = cx::Action<void()>([choose, value = choice.value] { choose(value); }),
+                              .selected = matches});
+    }
+    return select_menu(title, current, rstd::move(items));
 }
 } // namespace
 
@@ -198,10 +300,8 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
     auto read = cx::read(settings->value());
     const auto options = read.value();
     constexpr auto gap = CanvasLayout::toolbar_gap;
-    const auto compact = width < 610;
-    const auto columns = compact ? 4 : 8;
-    const auto selector_width = rstd::min(Scalar(680), width);
-    const auto scene_width = rstd::cmp::max(Scalar(0), (selector_width - (columns - 1) * gap) / columns);
+    constexpr auto group_gap = CanvasToolbarSlots::column_gap;
+    constexpr Scalar paired_selects_width = 304;
     auto button_width = [width](unsigned count) {
         return rstd::cmp::max(Scalar(0), rstd::min(Scalar(84), (width - (count - 1) * gap) / count));
     };
@@ -210,42 +310,24 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         update(updated);
         settings->set(updated).unwrap();
     };
-    auto change = [&](ref<str> title, Scalar extent, bool selected, auto update) {
-        return workload_button(title, extent, selected, [apply, update] { apply(update); });
+    auto action = [&](ref<str> title, Scalar extent, auto update) {
+        return workload_button(title, extent, [apply, update] { apply(update); });
     };
-    auto select = [&](ref<str> title, CanvasScene scene) {
-        return change(title, scene_width, options.scene == scene, [scene](auto &value) { value.scene = scene; });
-    };
-    auto particles = select("Particles"_str, CanvasScene::Particles);
-    auto fourier = select("Fourier"_str, CanvasScene::Fourier);
-    auto cube = select("Cube"_str, CanvasScene::Cube);
-    auto animation = select("Animation"_str, CanvasScene::Animation);
-    auto gradient = select("Gradient"_str, CanvasScene::Gradient);
-    auto painting = select("Painting"_str, CanvasScene::Painting);
-    auto svg = select("SVG"_str, CanvasScene::Svg);
-    auto spirv = select("SPIR-V"_str, CanvasScene::Spirv);
-    auto selector = compact
-        ? cx::Column{
-            cx::Row{rstd::move(particles), rstd::move(fourier), rstd::move(cube), rstd::move(animation)}.gap(gap),
-            cx::Row{rstd::move(gradient), rstd::move(painting), rstd::move(svg), rstd::move(spirv)}.gap(gap),
-          }.gap(gap)
-        : cx::Row{rstd::move(particles), rstd::move(fourier), rstd::move(cube),
-                   rstd::move(animation), rstd::move(gradient), rstd::move(painting), rstd::move(svg),
-                   rstd::move(spirv)}.gap(gap);
+    auto selector = canvas_menu("Scene"_str, canvas_scenes, options.scene,
+                                [apply](CanvasScene scene) { apply([scene](auto &value) { value.scene = scene; }); });
+    auto toolbar_items = cx::elements({rstd::move(selector)});
     auto playback = [&](bool playing, Scalar width, auto toggle) {
-        return change(playing ? "Pause"_str : "Run"_str, width, false, toggle);
+        return action(playing ? "Pause"_str : "Play"_str, width, toggle);
     };
 
     cx::Element controls, scene;
+    ref<str> legend = ""_str;
     switch (options.scene) {
     case CanvasScene::Particles: {
-        const auto width = button_width(4);
-        auto load = [&](ref<str> title, Index count) {
-            return change(title, width, options.particles == count, [count](auto &value) { value.particles = count; });
-        };
+        auto count = canvas_menu("Count"_str, particle_counts, options.particles,
+                                 [apply](Index count) { apply([count](auto &value) { value.particles = count; }); });
         controls = cx::Row{
-            load("256"_str, canvas_loads[0]), load("1024"_str, canvas_loads[1]), load("4096"_str, canvas_loads[2]),
-            playback(options.particles_playing, width, [](auto &value) {
+            rstd::move(count), playback(options.particles_playing, button_width(4), [](auto &value) {
                 value.particles_playing = !value.particles_playing;
             })}.gap(gap);
         scene = cx::native(LayoutKind::Leaf).style(fill().hit_test_visible(false).build())
@@ -254,17 +336,14 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
     }
     case CanvasScene::Fourier: {
         const auto width = button_width(5);
-        auto harmonics = [&](ref<str> title, Index count) {
-            return change(title, width, options.epicycles.circles == count, [count](auto &value) {
-                value.epicycles.circles = count;
-            });
-        };
+        auto harmonics = canvas_menu("Harmonics"_str, harmonic_counts, options.epicycles.circles, [apply](Index count) {
+            apply([count](auto &value) { value.epicycles.circles = count; });
+        });
         controls = cx::Row{
-            harmonics("16"_str, fourier_counts[0]), harmonics("48"_str, fourier_counts[1]),
-            harmonics("96"_str, fourier_counts[2]),
+            rstd::move(harmonics),
             playback(options.epicycles.playing, width,
                      [](auto &value) { value.epicycles.playing = !value.epicycles.playing; }),
-            change("Reset"_str, width, false, [](auto &value) {
+            action("Reset"_str, width, [](auto &value) {
                 ++value.epicycles.preset_revision;
             })}.gap(gap);
         scene = fourier_canvas(options.epicycles, recording);
@@ -275,12 +354,12 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         controls =
             cx::Row{
                 playback(options.cube.playing, width, [](auto &value) { value.cube.playing = !value.cube.playing; }),
-                change("Scramble"_str, width, false,
+                action("Scramble"_str, width,
                        [](auto &value) {
                            ++value.cube.scramble;
                            value.cube.playing = true;
                        }),
-                change("Reset"_str, width, false,
+                action("Reset"_str, width,
                        [](auto &value) {
                            ++value.cube.reset;
                            value.cube.playing = false;
@@ -297,7 +376,7 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         const auto track = rstd::min(Scalar(156), rstd::cmp::max(Scalar(0), width - 2 * button - label_width - 3 * gap));
         controls =
             cx::Row{
-                change("Move"_str, button, false,
+                action("Move"_str, button,
                        [](auto &value) { value.animation.target = (value.animation.target + 1) % 3; }),
                 playback(options.animation.playing, button,
                          [](auto &value) { value.animation.playing = !value.animation.playing; }),
@@ -312,66 +391,60 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         break;
     }
     case CanvasScene::Gradient: {
-        const auto button = button_width(3);
-        controls =
-            cx::Row{
-                change("sRGB"_str, button, !options.gradient.perceptual,
-                       [](auto &value) { value.gradient.perceptual = false; }),
-                change("Oklab"_str, button, options.gradient.perceptual,
-                       [](auto &value) { value.gradient.perceptual = true; }),
-                change("Rotate 45°"_str, button, false,
-                       [](auto &value) { value.gradient.turns = (value.gradient.turns + 1) % 8; }),
-            }
-                .gap(gap);
+        auto space =
+            canvas_menu("Color space"_str, color_spaces, options.gradient.perceptual, [apply](bool perceptual) {
+                apply([perceptual](auto &value) { value.gradient.perceptual = perceptual; });
+            });
+        controls = cx::Row{
+            rstd::move(space), action("Rotate 45°"_str, 96, [](auto &value) {
+                value.gradient.turns = (value.gradient.turns + 1) % 8;
+            })}.gap(gap);
         scene = gradient_canvas(options.gradient);
         break;
     }
     case CanvasScene::Painting: {
         const auto button = button_width(5);
-        constexpr ref<str> brush_names[painting_brush_count]{"Brush S"_str, "Brush M"_str, "Brush L"_str};
-        auto actions = cx::elements({
-            change("Solid"_str, button, !options.painting.dashed, [](auto &value) { value.painting.dashed = false; }),
-            change("Dashed"_str, button, options.painting.dashed, [](auto &value) { value.painting.dashed = true; }),
-            change(brush_names[options.painting.brush], button, false, [](auto &value) {
-                value.painting.brush = (value.painting.brush + 1) % painting_brush_count;
-            }),
-            change("Undo"_str, button, false, [](auto &value) { ++value.painting.undo; }),
-            change("Clear"_str, button, false, [](auto &value) { ++value.painting.clear; }),
+        auto stroke = canvas_menu("Stroke"_str, line_styles, options.painting.dashed, [apply](bool dashed) {
+            apply([dashed](auto &value) { value.painting.dashed = dashed; });
         });
-        if (width >= 560) actions.push(label("Shift locks axis"_str, 13, muted));
-        controls = cx::Row{rstd::move(actions)}.gap(gap);
+        auto brush = canvas_menu("Brush"_str, brush_sizes, options.painting.brush,
+                                 [apply](Index size) { apply([size](auto &value) { value.painting.brush = size; }); });
+        auto undo = action("Undo"_str, button, [](auto &value) { ++value.painting.undo; });
+        auto clear = action("Clear"_str, button, [](auto &value) { ++value.painting.clear; });
+        if (width >= 496) {
+            auto items = cx::elements({rstd::move(stroke), rstd::move(brush), rstd::move(undo), rstd::move(clear)});
+            if (width >= 620)
+                items.push(label("Shift locks axis"_str, 13, muted));
+            controls = cx::Row{rstd::move(items)}.gap(group_gap);
+        } else if (width >= paired_selects_width) {
+            auto items = cx::Row{rstd::move(stroke), rstd::move(brush)}.gap(group_gap);
+            auto commands = cx::Row{rstd::move(undo), rstd::move(clear)}.gap(gap);
+            controls = cx::Column{rstd::move(items), rstd::move(commands)}.gap(gap);
+        } else {
+            controls =
+                cx::Column{
+                    cx::Row{rstd::move(stroke), rstd::move(undo)}.gap(gap),
+                    cx::Row{rstd::move(brush), rstd::move(clear)}.gap(gap),
+                }
+                    .gap(gap);
+        }
         scene = painting_canvas(options.painting);
         break;
     }
     case CanvasScene::Svg: {
-        const Index columns = width >= 460 ? 5 : width >= 340 ? 4 : 3;
-        const auto button = button_width(columns);
-        auto sample = [&](ref<str> title, SvgSample value) {
-            return change(title, button, options.svg.sample == value, [value](auto &state) { state.svg.sample = value; });
-        };
-        auto actions = cx::elements({
-            sample("Fill"_str, SvgSample::Fill), sample("Caps"_str, SvgSample::Caps), sample("Joins"_str, SvgSample::Joins),
-            sample("Gradients"_str, SvgSample::Gradients), sample("Use"_str, SvgSample::Use), sample("Clips"_str, SvgSample::Clips),
-            sample("Composite"_str, SvgSample::Composite), sample("Stroke"_str, SvgSample::Stroke),
-            sample("Effects"_str, SvgSample::Effects),
-            change("Accent"_str, button, options.svg.alternate_ink, [](auto &state) {
-                state.svg.alternate_ink = !state.svg.alternate_ink;
-            }),
+        auto sample = canvas_menu("Sample"_str, svg_samples, options.svg.sample, [apply](SvgSample sample) {
+            apply([sample](auto &value) { value.svg.sample = sample; });
         });
-        auto rows = cx::elements({});
-        for (usize index{}; index < actions.len();) {
-            auto cells = cx::elements({});
-            for (Index column{}; column < columns && index < actions.len(); ++column, ++index)
-                cells.push(rstd::move(actions[index]));
-            rows.push(cx::Row{rstd::move(cells)}.gap(gap));
-        }
-        auto row = cx::Column{rstd::move(rows)}.gap(gap);
+        auto accent = toggle_control("Alternate accent"_str, options.svg.alternate_ink, SemanticsRole::Switch,
+                                     cx::Action<void()>([apply] {
+                                         apply([](auto &value) { value.svg.alternate_ink = !value.svg.alternate_ink; });
+                                     }));
+        toolbar_items.push(rstd::move(sample));
+        toolbar_items.push(rstd::move(accent));
         if (options.svg.sample == SvgSample::Caps)
-            controls = cx::Column{rstd::move(row), label("Butt   ·   Round   ·   Square"_str, 13, muted)}.gap(gap);
+            legend = "Butt   ·   Round   ·   Square"_str;
         else if (options.svg.sample == SvgSample::Joins)
-            controls = cx::Column{rstd::move(row), label("Miter   ·   Round   ·   Bevel"_str, 13, muted)}.gap(gap);
-        else
-            controls = rstd::move(row);
+            legend = "Miter   ·   Round   ·   Bevel"_str;
         scene = svg_canvas(options.svg);
         break;
     }
@@ -379,9 +452,15 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         scene = effect_canvas(width);
         break;
     }
-    auto toolbar = options.scene == CanvasScene::Spirv
-        ? cx::Column{rstd::move(selector)}
-        : cx::Column{rstd::move(selector), rstd::move(controls)}.gap(gap);
+    if (options.scene != CanvasScene::Spirv && options.scene != CanvasScene::Svg)
+        toolbar_items.push(rstd::move(controls));
+    // Reflow the toolbar without unmounting a popup's focus target.
+    auto strip = layout_part(CanvasToolbarLayout{}, rstd::move(toolbar_items))
+                     .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build());
+    auto toolbar_rows = cx::elements({rstd::move(strip)});
+    if (!legend->is_empty())
+        toolbar_rows.push(label(legend, 13, muted));
+    auto toolbar = cx::Column{rstd::move(toolbar_rows)}.gap(gap);
     return layout_part(CanvasLayout{}, cx::elements({rstd::move(toolbar), rstd::move(scene)}))
         .style(fill().hit_self(false).build());
 }

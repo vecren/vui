@@ -184,12 +184,124 @@ struct TileElement {
 struct MotionDemo {
     Rc<TileController> tile;
     ImageData picture{examples::make_sample_image()};
-    Scalar opacity{1};
 
     MotionDemo(cx::Borrowed<UiSession> session, cx::NodeRef canvas)
         : tile(rstd::rc::make_rc<TileController>(session, rstd::move(canvas))) {}
 };
 
+struct FadeProgress {
+    Scalar fraction{};
+    bool playing{};
+    friend auto operator==(const FadeProgress &, const FadeProgress &) -> bool = default;
+};
+
+struct FadePlayback {
+    cx::State<FadeProgress> progress;
+    Option<MotionId> driver;
+    Option<Serial> last_sample;
+
+    auto sample(MotionContext &context, FrameTiming timing) -> Result<MotionStatus, MotionError> {
+        auto current = state::read(progress.value()).unwrap().value();
+        if (!current.playing)
+            return Ok(MotionStatus::Idle);
+        const auto time = timing.sample_time_ns();
+        if (last_sample && time > *last_sample) {
+            current.fraction = rstd::min(Scalar(1), current.fraction + Scalar(time - *last_sample) / 1'200'000'000);
+            current.playing = current.fraction < 1;
+            if (progress.set(current).is_err())
+                return Err(MotionError::Unavailable);
+        }
+        last_sample = Some(Serial(time));
+        if (!current.playing)
+            return Ok(MotionStatus::Idle);
+        if (auto requested = context.request_frame(); requested.is_err())
+            return Err(requested.unwrap_err());
+        return Ok(MotionStatus::Running);
+    }
+
+    void play_or_pause(UiSession &session) {
+        auto current = state::read(progress.value()).unwrap().value();
+        current.playing = !current.playing;
+        if (current.playing && current.fraction >= 1)
+            current.fraction = 0;
+        last_sample = None();
+        progress.set(current).unwrap();
+        if (current.playing && driver)
+            session.motion().request(*driver).unwrap();
+    }
+};
+
+struct FadeDriver {
+    using State = FadeDriver;
+    Rc<FadePlayback> player;
+
+    auto create() const -> State { return *this; }
+
+    auto attach(State &state, cx::BehaviorContext &context, rstd::rc::Weak<State>) const
+        -> cx::ComposeResult<cx::EffectLease> {
+        auto registered = context.session().motion().bind(player.downgrade());
+        if (registered.is_err())
+            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
+        auto driver = registered.unwrap();
+        state.player.get()->driver = Some(MotionId(driver.id));
+        return Ok(cx::EffectLease([binding = rstd::move(driver.binding)]() mutable { binding.disconnect(); }));
+    }
+};
+
+[[vui::compose]]
+auto fade_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<MotionDemo> demo) -> cx::Element {
+    auto progress = cx::state(FadeProgress{});
+    const auto current = cx::read(progress.value()).value();
+    auto remembered =
+        cx::remember<Rc<FadePlayback>>([progress] { return rstd::rc::make_rc<FadePlayback>(FadePlayback{progress}); });
+    auto player = remembered.get().unwrap()->clone();
+    auto play =
+        control_finish(cx::button(
+                           button_label(current.playing ? "Pause"_str : "Play"_str),
+                           [session, player]() mutable { player.get()->play_or_pause(session.get()); }, button_style())
+                           .style(NodeStyleBuilder{}.width(76).height(42).build()));
+    auto track = cx::native(LayoutKind::Leaf)
+                     .style(NodeStyleBuilder{}
+                                .horizontal(Alignment::Stretch)
+                                .height(4)
+                                .vertical(Alignment::Center)
+                                .radius(2)
+                                .background(white(.19f))
+                                .hit_test_visible(false)
+                                .build());
+    auto thumb = cx::native(LayoutKind::Leaf)
+                     .style(NodeStyleBuilder{}
+                                .width(15)
+                                .height(15)
+                                .radius(7.5)
+                                .background(foreground)
+                                .hit_test_visible(false)
+                                .build());
+    auto seek = control_finish(cx::slider(
+                                   rstd::move(track), rstd::move(thumb), current.fraction,
+                                   [progress](Scalar fraction) { return progress.set(FadeProgress{fraction, false}); },
+                                   {.minimum = 0, .maximum = 1, .keyboard_step = .05}, "Fade progress"_str)
+                                   .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(42).build())
+                                   .weight(1),
+                               false);
+    const auto t = current.fraction;
+    const auto opacity = 1 - .75 * (t * t * (3 - 2 * t));
+    return glass(LayoutKind::Column, cx::elements({
+                                         label("Image fade"_str, 16, foreground, true),
+                                         cx::Row{rstd::move(play), rstd::move(seek)}.gap(10),
+                                         cx::image(demo->picture)
+                                             .style(NodeStyleBuilder{}
+                                                        .horizontal(Alignment::Stretch)
+                                                        .height(120)
+                                                        .opacity(opacity)
+                                                        .hit_test_visible(false)
+                                                        .build())
+                                             .reference(image),
+                                     }))
+        .style(panel().build())
+        .gap(8)
+        .behavior(cx::Key{"fade-playback"_str}, FadeDriver{player});
+}
 } // namespace
 
 [[vui::compose]]
@@ -203,26 +315,33 @@ auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) ->
         vui::compose::fail(model.unwrap_err());
     auto demo = model.unwrap()->clone();
     auto tile = demo->tile.clone();
-    auto reset = control_finish(cx::button(button_label("Reset"_str),
-        [controller = tile](cx::ActionContext &context, const ClickEvent &) mutable {
-            controller.get()->reset(context.document());
-        }, button_style()).style(NodeStyleBuilder{}.width(80).height(44).build()));
-    auto fade = control_finish(cx::button(button_label("Fade"_str),
-        [demo, image](cx::ActionContext &context, const ClickEvent &) mutable {
-            demo.get()->opacity = demo->opacity < 1 ? 1 : .25;
-            context.document().animate_opacity(image.id().unwrap(), demo->opacity,
-                {300'000'000, AnimationEasing::EaseInOut, AnimationEndPolicy::CommitFinal}).unwrap();
-        }, button_style()).style(NodeStyleBuilder{}.height(44).width(72).build()));
-    auto drag = cx::with_semantics(control_finish(cx::element(TileElement{tile}, cx::elements({button_label("Drag"_str)}))
-        .style(NodeStyleBuilder{examples::block(104, 56, control_surface, 8)}
-            .transform({1, 0, 0, 1, TileController::origin.x, TileController::origin.y}).focusable(true).build())),
-        {.label = String::make("Drag tile"_str), .actions = semantics_action_mask(SemanticsAction::Focus), .merge_descendants = true});
+    auto reset = control_finish(cx::button(
+                                    button_label("Reset position"_str),
+                                    [controller = tile](cx::ActionContext &context, const ClickEvent &) mutable {
+                                        controller.get()->reset(context.document());
+                                    },
+                                    button_style())
+                                    .style(NodeStyleBuilder{}.width(120).height(44).build()));
+    auto drag = cx::with_semantics(
+        control_finish(cx::element(TileElement{tile}, cx::elements({button_label("Drag"_str)}))
+                           .style(NodeStyleBuilder{examples::block(104, 56, control_surface, 8)}
+                                      .transform({1, 0, 0, 1, TileController::origin.x, TileController::origin.y})
+                                      .focusable(true)
+                                      .build())),
+        {.label = String::make("Drag tile"_str),
+         .actions = semantics_action_mask(SemanticsAction::Focus),
+         .merge_descendants = true});
     constexpr Scalar canvas_height = 176;
     auto canvas_width = rstd::cmp::max(Scalar(0), width - 2 * panel_padding);
     auto lens = glass(LayoutKind::Stack, {}, {.blur = 8, .tint = {0, 0, 0, .16f}})
-        .style(NodeStyleBuilder{}.width(rstd::min(Scalar(136), canvas_width * .38)).height(96)
-            .horizontal(Alignment::End).vertical(Alignment::Center).radius(panel_radius)
-            .hit_test_visible(false).build());
+                    .style(NodeStyleBuilder{}
+                               .width(rstd::min(Scalar(136), canvas_width * .38))
+                               .height(96)
+                               .horizontal(Alignment::End)
+                               .vertical(Alignment::Center)
+                               .radius(panel_radius)
+                               .hit_test_visible(false)
+                               .build());
     auto lens_area = cx::Stack{rstd::move(lens)}.style(fill().padding(12).hit_test_visible(false).build());
     auto drag_card =
         glass(LayoutKind::Column, cx::elements({
@@ -239,17 +358,7 @@ auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) ->
                                   }))
             .style(panel().build())
             .gap(12);
-    auto image_card =
-        glass(LayoutKind::Column,
-              cx::elements({
-                  cx::Row{label("Image"_str, 16, foreground, true), rstd::move(fade)}.gap(12),
-                  cx::image(demo->picture)
-                      .style(
-                          NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(120).hit_test_visible(false).build())
-                      .reference(image),
-              }))
-            .style(panel().build())
-            .gap(12);
+    auto image_card = fade_card(session, image, demo);
     return cx::scroll_view(cx::Column{rstd::move(drag_card), rstd::move(image_card)}
                                .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build())
                                .gap(12),

@@ -2,6 +2,7 @@ export module vui.examples.gallery;
 import :style;
 import :parts;
 import :glass;
+import :choices;
 import :controls;
 import :lists;
 import :motion;
@@ -16,7 +17,6 @@ using namespace vui;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 namespace cx = vui::compose;
-using examples::block;
 
 namespace {
 using namespace examples::gallery::detail;
@@ -166,38 +166,17 @@ auto tab_panel(Page page, Page current, cx::Element content) -> cx::Element {
 }
 
 [[vui::compose]]
-auto dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets> insets) -> cx::Element {
-    auto open = cx::read(shown->value());
-    if (!open.value())
-        return cx::Stack{}.style(NodeStyleBuilder{}.hit_self(false).build());
-    auto area = cx::read(insets);
-    auto close = cx::node();
-    auto button = control_finish(cx::button(
-                                     button_label("Close"_str), [shown] { shown->set(false).unwrap(); }, button_style())
-                                     .style(block(112, 44, {0, 0, 0, 0}))
-                                     .reference(close));
-    auto panel = cx::with_semantics(glass(LayoutKind::Column, cx::elements({label("Dialog"_str, 20, foreground, true), rstd::move(button)}),
-        {.blur = 12, .tint = Color::from_srgba8(16, 16, 16, 168).unwrap()})
-        .style(block(320, 146, white(0), panel_radius)).padding(20).gap(18),
-        {.role = SemanticsRole::Dialog, .label = String::make("Dialog"_str), .merge_descendants = true});
-    cx::PopupOptions options;
-    options.initial_focus = Some(rstd::move(close));
-    options.backdrop = {0, 0, 0, .32f};
-    options.content_insets = area.value();
-    return cx::dialog(
-        rstd::move(panel), [shown](PopupCloseReason) { shown->set(false).unwrap(); }, rstd::move(options));
-}
-[[vui::compose]]
 auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::NodeRef picture,
                      cx::Borrowed<state::Cell<bool>> dialog_open, state::Value<Insets> insets,
-                     state::Value<Scalar> width, cx::Borrowed<state::Cell<CanvasOptions>> canvas_options,
+                     const TextEdit &controls_edit, cx::Borrowed<ChoiceState> choices, state::Value<Scalar> width,
+                     state::Value<Scalar> height, cx::Borrowed<state::Cell<CanvasOptions>> canvas_options,
                      cx::Borrowed<CanvasRecording> canvas_recording) -> cx::Element {
     auto selected = cx::read(tabs->selected.value());
     auto available = cx::read(width);
     auto current = selected.value();
     auto content_width = GalleryLayout::content_width(available.value());
 
-    auto controls_page = controls(dialog_open, content_width);
+    auto controls_page = controls(dialog_open, controls_edit, content_width);
     auto lists_page = lists(rows);
     auto motion_page = motion(cx::borrow(tabs->session), picture, content_width);
     cx::Element canvas_page = cx::Stack{};
@@ -216,10 +195,15 @@ auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::
     auto navigation = GalleryLayout::wide(available.value()) ? tab_list(tabs, current, available.value(), true)
                                                              : tab_list(tabs, current, available.value(), false);
     auto body = layout_part(GalleryLayout{}, cx::elements({
-        rstd::move(navigation), label(page_title(current), 30, foreground, true), rstd::move(panels),
-    })).style(fill().hit_self(false).build());
-    auto overlay = dialog(dialog_open, insets);
-    return cx::popup_host(rstd::move(body), {overlay}).style(fill().hit_self(false).build());
+                                                 rstd::move(navigation),
+                                                 label(page_title(current), 30, foreground, true),
+                                                 rstd::move(panels),
+                                             }))
+                    .style(fill().hit_self(false).build());
+    auto menu = choice_overlay(choices, height);
+    auto dialog = controls_dialog(dialog_open, insets, controls_edit);
+    auto host = cx::popup_host(rstd::move(body), {menu, dialog}).style(fill().hit_self(false).build());
+    return cx::provide({gallery_choice_state.provides(Some(choices))}, rstd::move(host));
 }
 } // namespace
 
@@ -232,8 +216,11 @@ class View {
     LevelRows rows_{graph_};
     Tabs tabs_;
     state::Cell<Scalar> width_{graph_.cell(Scalar(0)).unwrap()};
+    state::Cell<Scalar> height_{graph_.cell(Scalar(0)).unwrap()};
     state::Cell<bool> dialog_open_{graph_.cell(false).unwrap()};
     state::Cell<Insets> dialog_insets_{graph_.cell(Insets{}).unwrap()};
+    TextEdit controls_edit_{TextEdit::create(""_str, {.single_line = true}).unwrap()};
+    ChoiceState choices_{graph_.cell(ActiveChoice{}).unwrap()};
     state::Cell<CanvasOptions> canvas_options_;
     CanvasRecording canvas_recording_;
     Option<cx::Composition> composition_;
@@ -284,7 +271,8 @@ class View {
         if (made.is_err()) return Err(UiError::LayoutFailed);
         auto composition = made.unwrap();
         auto content = gallery_content(cx::borrow(tabs_), cx::borrow(rows_), picture_, cx::borrow(dialog_open_),
-            dialog_insets_.value(), width_.value(), cx::borrow(canvas_options_), cx::borrow(canvas_recording_));
+            dialog_insets_.value(), controls_edit_, cx::borrow(choices_), width_.value(), height_.value(),
+            cx::borrow(canvas_options_), cx::borrow(canvas_recording_));
         auto applied = composition.set_content(rstd::move(content));
         if (applied.is_err()) return Err(UiError::PaintFailed);
         composition_ = Some(rstd::move(composition));
@@ -304,13 +292,16 @@ class View {
             viewport.x + (viewport.width - width) / 2, viewport.y});
         if (moved.is_err()) return moved;
         if (width_.set(width).is_err()) return Err(UiError::InvalidValue);
+        if (height_.set(viewport.height).is_err()) return Err(UiError::InvalidValue);
         return dialog_insets_.set(examples::content_insets(surface, viewport)).is_ok()
             ? Result<empty, UiError>(Ok(empty{})) : Result<empty, UiError>(Err(UiError::InvalidValue));
     }
 
     auto dismiss_dialog() -> bool {
         auto open = state::read(dialog_open_.value());
-        return open.is_ok() && open->value() && dialog_open_.set(false).is_ok();
+        if (open.is_ok() && open->value()) return dialog_open_.set(false).is_ok();
+        auto menu = state::read(choices_.value());
+        return menu.is_ok() && menu->value().request && choices_.set(ActiveChoice{}).is_ok();
     }
 
     auto status() -> Result<empty, UiError> {
