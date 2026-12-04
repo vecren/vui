@@ -50,6 +50,10 @@ struct AdvanceScheduling {
     bool frame_opportunity{true};
     bool allow_paint_only{true};
 };
+struct AdvanceSchedule {
+    Option<Serial> next_tick;
+    bool continuous{};
+};
 struct AdvanceTimings {
     Serial document{}, ui_revision{}, render_revision{};
     FrameTiming requested;
@@ -180,6 +184,9 @@ class UiSession {
         -> Result<empty, SessionError>;
     auto settle_paint(const FrameTiming &, const SurfaceInfo &, UpdateStats &) -> Result<bool, SessionError>;
     auto full_advance_pending(FrameTiming, const SurfaceInfo &) const -> bool;
+    auto continuous_frame_work() const -> bool {
+        return frame_content_.active() || (update_ && document_.frame_repaint_pending(update_->revision()));
+    }
     auto resume_subcomposition(UiError) -> Result<bool, SessionError>;
 
   public:
@@ -212,9 +219,9 @@ class UiSession {
     auto next_tick() const -> Option<Serial> { return motion_.next_tick(); }
     auto frame_requested() const -> bool { return motion_.frame_requested(); }
     auto continuous_advance() const -> bool {
-        return document_.animations_active() || motion_.continuous() || frame_content_.active() ||
-               (update_ && document_.frame_repaint_pending(update_->revision()));
+        return document_.animations_active() || motion_.continuous() || continuous_frame_work();
     }
+    auto advance_schedule() const -> AdvanceSchedule;
     auto needs_advance(FrameTiming timing, const SurfaceInfo &surface, bool frame = true) const -> bool;
     auto render_scene() const -> const RenderScene & { return endpoint_.scene(); }
     auto set_frame_waker(Option<FrameWaker> waker) -> Result<empty, SessionError>;

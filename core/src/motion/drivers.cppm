@@ -84,6 +84,10 @@ struct MotionRegistration {
     MotionId id;
     Binding binding;
 };
+struct MotionSchedule {
+    Option<Serial> next_tick;
+    bool continuous{};
+};
 class MotionRuntime {
     struct Entry {
         MotionId id;
@@ -93,19 +97,25 @@ class MotionRuntime {
         Option<Serial> sampled, deadline;
         Serial sampled_now{};
         bool frame{}, frame_driven{};
+
+        auto continuous() const -> bool { return status == MotionStatus::Running && !frame_driven && !deadline; }
+        auto earlier_tick(const Option<Serial> &next) const -> bool {
+            return status == MotionStatus::Running && deadline && (!next || *deadline < *next);
+        }
     };
+    enum class Eligibility { None, Sample, Deadline };
     UiDocument &document_;
     Serial owner_{new_session()}, next_{1};
     Vec<Entry> entries_;
     Vec<MotionEvent> events_;
     bool busy_{}, closed_{};
-    static auto eligible(const Entry &entry, FrameTiming timing, bool frame) -> bool {
-        if (!entry.sampled)
-            return true;
-        if (entry.deadline.is_some() && timing.now_ns >= *entry.deadline)
-            return entry.sampled_now < timing.now_ns || *entry.sampled < timing.sample_time_ns();
-        return *entry.sampled < timing.sample_time_ns() &&
-               (entry.frame_driven ? entry.frame && frame : entry.deadline.is_none());
+    static auto eligibility(const Entry &entry, Serial now, Serial time, bool frame) -> Eligibility {
+        if (entry.deadline && now >= *entry.deadline)
+            return (!entry.sampled || entry.sampled_now < now || *entry.sampled < time) ? Eligibility::Deadline
+                                                                                        : Eligibility::None;
+        if (!entry.sampled || (*entry.sampled < time && (entry.frame_driven ? entry.frame && frame : !entry.deadline)))
+            return Eligibility::Sample;
+        return Eligibility::None;
     }
 
   public:
@@ -180,11 +190,12 @@ class MotionRuntime {
                 events_.push({entry.id, MotionEndReason::Cancelled, time});
                 continue;
             }
-            if (!eligible(entry, timing, frame))
+            const auto eligible = eligibility(entry, timing.now_ns, time, frame);
+            if (eligible == Eligibility::None)
                 continue;
             auto sample = timing;
             const auto previous_deadline = entry.deadline;
-            const bool deadline_due = previous_deadline && *previous_deadline <= timing.now_ns;
+            const bool deadline_due = eligible == Eligibility::Deadline;
             if (deadline_due && time < *previous_deadline)
                 sample.sample_ns = Some(timing.now_ns);
             const auto sampled = sample.sample_time_ns();
@@ -234,43 +245,58 @@ class MotionRuntime {
         return Ok(empty{});
     }
     auto pending(FrameTiming timing, bool frame) const -> bool {
+        const auto time = timing.sample_time_ns();
         for (const auto &entry : entries_)
-            if (!entry.guard.alive() || eligible(entry, timing, frame))
+            if (!entry.guard.alive() || eligibility(entry, timing.now_ns, time, frame) != Eligibility::None)
                 return true;
         return false;
     }
     auto active() const -> bool {
         for (const auto &entry : entries_)
-            if (entry.guard.alive() && entry.status == MotionStatus::Running &&
-                (!entry.frame_driven || entry.frame || entry.deadline || !entry.sampled))
+            if (entry.status == MotionStatus::Running &&
+                (!entry.frame_driven || entry.frame || entry.deadline || !entry.sampled) && entry.guard.alive())
                 return true;
         return false;
     }
     auto frame_requested() const -> bool {
         for (const auto &entry : entries_)
-            if (entry.guard.alive() && entry.frame)
+            if (entry.frame && entry.guard.alive())
                 return true;
         return false;
     }
     auto continuous() const -> bool {
         for (const auto &entry : entries_)
-            if (entry.guard.alive() && entry.status == MotionStatus::Running && !entry.frame_driven && !entry.deadline)
+            if (entry.continuous() && entry.guard.alive())
                 return true;
         return false;
     }
     auto tick_due(FrameTiming timing, bool frame) const -> bool {
+        const auto time = timing.sample_time_ns();
+        // Even idle drivers can expire without notifying the registry.
         for (const auto &entry : entries_)
-            if (!entry.guard.alive() || (entry.status == MotionStatus::Running && eligible(entry, timing, frame)))
+            if (!entry.guard.alive() || (entry.status == MotionStatus::Running &&
+                                         eligibility(entry, timing.now_ns, time, frame) != Eligibility::None))
                 return true;
         return false;
     }
     auto next_tick() const -> Option<Serial> {
         Option<Serial> next;
         for (const auto &entry : entries_)
-            if (entry.guard.alive() && entry.status == MotionStatus::Running && entry.deadline.is_some() &&
-                (next.is_none() || *entry.deadline < *next))
+            if (entry.earlier_tick(next) && entry.guard.alive())
                 next = entry.deadline;
         return next;
+    }
+    auto schedule() const -> MotionSchedule {
+        MotionSchedule result;
+        for (const auto &entry : entries_) {
+            if (entry.earlier_tick(result.next_tick)) {
+                if (entry.guard.alive())
+                    result.next_tick = entry.deadline;
+            } else if (!result.continuous && entry.continuous() && entry.guard.alive()) {
+                result.continuous = true;
+            }
+        }
+        return result;
     }
     auto poll_events() -> Vec<MotionEvent> { return rstd::exchange(events_, Vec<MotionEvent>{}); }
     auto close() -> Result<empty, MotionError> {

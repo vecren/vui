@@ -494,7 +494,13 @@ auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInf
     return result;
 }
 
+auto UiSession::advance_schedule() const -> AdvanceSchedule {
+    const auto motion = motion_.schedule();
+    return {motion.next_tick, document_.animations_active() || motion.continuous || continuous_frame_work()};
+}
+
 auto UiSession::needs_advance(FrameTiming timing, const SurfaceInfo &surface, bool frame) const -> bool {
+    // Full-advance probes can call application code; observe motion again for visual work.
     return full_advance_pending(timing, surface) || (frame && motion_.tick_due(timing, true)) ||
            document_.frame_repaint_pending(update_->revision());
 }

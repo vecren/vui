@@ -104,8 +104,10 @@ template <class Frames> class SessionRunner {
     auto next_wait(FrameTiming timing) -> Index {
         if ((dirty_ || request_close_ || request_redraw_) && !closing_)
             return 0;
-        auto deadline = session_.next_tick();
-        auto wait = frames_.wait_milliseconds(session_.continuous_advance(), timing, deadline);
+        const auto schedule = session_.advance_schedule();
+        auto deadline = schedule.next_tick;
+        auto wait = frames_.wait_milliseconds(bool(schedule.continuous), timing, deadline);
+        // The wait probe may release application-owned frame resources.
         if constexpr (requires { frames_.visual_opportunity(timing); }) {
             if (!closing_ && frame_requested() && frames_.visual_opportunity(timing))
                 return 0;
