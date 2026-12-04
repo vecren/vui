@@ -1,6 +1,7 @@
 module;
 #include <rstd/enum.hpp>
 export module vui:frame.types;
+import :diagnostics;
 import :paint.effect;
 import :paint.gradient;
 import :paint.layer;
@@ -82,6 +83,7 @@ struct FramePlanningStats {
     Serial appended_nodes{}, retained_visits{}, retained_fallbacks{};
     // Counts retained clip entries materialized or shared, not direct clips.
     Serial retained_clip_maps{}, retained_clip_reuses{};
+    CpuTiming total, maintenance, walk, clips;
 };
 class ResolvedEffectTextureSource {
     RSTD_ENUM(ResolvedEffectTextureSource, (Image, (ImageData data;)), (Frame, (TextureFrame frame;)))
@@ -119,7 +121,8 @@ class FrameDraw {
                            LayerColorSpace blend_space{LayerColorSpace::LinearRgb};
                            LayerColorSpace mask_space{LayerColorSpace::Srgb};)),
               (Path, (vui::Path path; Color color; PathFillRule rule; Transform transform;
-                      Index clip; RenderId node; Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)))
+                      Index clip; RenderId node; Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)),
+              (LinearWave, (LinearWaveStroke stroke; Color color; Transform transform; Index clip; RenderId node;)))
 };
 struct FramePass {
     Vec<FrameDraw> draws;
@@ -309,6 +312,7 @@ class FramePlanner {
     FramePlan::Data output_;
     Index depth_limit_;
     bool retain_local_subtrees_{};
+    bool measure_{};
     FrameClipCulling culling_;
     struct Retained {
         Serial generation, revision, used;
@@ -488,6 +492,10 @@ class FramePlanner {
                                     state.transform, state.clip, id,
                                     value.stroke ? Some(value.stroke->clone()) : Option<PathStroke>{},
                                     tint_gradient(value.gradient, tint)));
+            } else if (op.is_LinearWave()) {
+                const auto &value = op.as_LinearWave();
+                output_.passes[usize(target)].draws.push(
+                    FrameDraw::LinearWave(value.stroke, value.color.modulate(tint), state.transform, state.clip, id));
             } else if (op.is_ShapeShadow()) {
                 const auto &value = op.as_ShapeShadow();
                 output_.passes[usize(target)].draws.push(FrameDraw::ShapeShadow(
@@ -559,6 +567,7 @@ class FramePlanner {
   public:
     explicit FramePlanner(Index depth_limit = 256, bool retain_local_subtrees = false)
         : depth_limit_(depth_limit), retain_local_subtrees_(retain_local_subtrees) {}
+    void enable_timings() { measure_ = true; }
     void clear_retained() {
         retained_.clear();
         retained_cost_ = {};
@@ -571,9 +580,12 @@ class FramePlanner {
             return Err(FrameError::InvalidSurface);
         if (!overlay.is_empty() && !valid_overlay(overlay.as_slice()))
             return Err(FrameError::InvalidContent);
-        if (retain_local_subtrees_)
-            begin_replay(scene);
         output_ = FramePlan::Data{};
+        CpuTimer total(measure_ ? &output_.planning.total : nullptr);
+        if (retain_local_subtrees_) {
+            CpuTimer timer(measure_ ? &output_.planning.maintenance : nullptr);
+            begin_replay(scene);
+        }
         culling_ = clip_policy ? clip_policy(surface) : FrameClipCulling{};
         output_.identity = {frame_id, scene.session(), scene.revision(), scene.ui_revision(), surface.generation};
         output_.surface = surface;
@@ -584,6 +596,7 @@ class FramePlanner {
         if (round)
             output_.passes.push(FramePlan::Pass{});
         if (root.is_some()) {
+            CpuTimer walk(measure_ ? &output_.planning.walk : nullptr);
             auto error = append(scene, *root, {}, no_clip, culling_.surface, destination, 0);
             if (error.is_some()) {
                 clip_runs_.clear();
@@ -602,10 +615,13 @@ class FramePlanner {
             output_.surface_clip = mask;
             output_.passes[usize(0)].draws.push(FrameDraw::Composite(destination, 1, mask, *root));
         }
-        if (retain_local_subtrees_)
+        if (retain_local_subtrees_) {
+            CpuTimer timer(measure_ ? &output_.planning.clips : nullptr);
             finish_clips();
+        }
         if (!output_.content_instances.is_empty())
             output_.absolute = Some(Box<FramePlan::AbsoluteReplay>::make());
+        total.pause();
         return Ok(FramePlan(rstd::move(output_)));
     }
 };

@@ -6,6 +6,31 @@
 layout(location=0) in vec2 local;
 layout(location=0) out vec4 result;
 
+vec3 wave_curve(float x, float amplitude, float wavelength, float phase) {
+    float inverse_half = 2 / wavelength;
+    float half_wave = x * inverse_half + 2 * phase;
+    float t = fract(half_wave);
+    float height = (mod(floor(half_wave), 2) == 0 ? 4 : -4) * amplitude;
+    return vec3(height * t * (1 - t), height * (1 - 2 * t) * inverse_half,
+                -2 * height * inverse_half * inverse_half);
+}
+
+float linear_wave_coverage(vec2 point) {
+    vec2 p = point - pc.uv.xy;
+    float length_ = pc.radial.x;
+    float radius = pc.radial.y;
+    float x = clamp(p.x, 0, length_);
+    // Project onto the centerline; clamping gives round caps at both endpoints.
+    for (int i = 0; i < 3; ++i) {
+        vec3 curve = wave_curve(x, pc.radial.z, pc.radial.w, pc.uv.z);
+        float dy = curve.x - p.y;
+        float derivative = max(0.5, 1 + curve.y * curve.y + dy * curve.z);
+        x = clamp(x - (x - p.x + dy * curve.y) / derivative, 0, length_);
+    }
+    float y = wave_curve(x, pc.radial.z, pc.radial.w, pc.uv.z).x;
+    return coverage(length(p - vec2(x, y)) - radius);
+}
+
 float shadow_coverage(vec2 p, vec4 rect, float kind, vec4 radii, float sigma) {
     if (sigma == 0)
         return shape_coverage(p, rect, kind, radii);
@@ -32,6 +57,10 @@ float shadow_coverage(vec2 p, vec4 rect, float kind, vec4 radii, float sigma) {
 }
 
 void main() {
+    if (pc.params.x == 3) {
+        result = pc.color * (linear_wave_coverage(local) * clip_coverage());
+        return;
+    }
     float alpha;
     if (pc.params.y <= -2) {
         float sigma = -2 - pc.params.y;

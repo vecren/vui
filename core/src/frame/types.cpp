@@ -30,6 +30,10 @@ auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDr
         return FrameDraw::Path(Path(v.path), v.color, v.rule, at.map_transform(v.transform), at.map_clip(v.clip),
                                v.node, v.stroke ? Some(v.stroke->clone()) : None<PathStroke>(), gradient(v.gradient));
     }
+    if (draw.is_LinearWave()) {
+        const auto &v = draw.as_LinearWave();
+        return FrameDraw::LinearWave(v.stroke, v.color, at.map_transform(v.transform), at.map_clip(v.clip), v.node);
+    }
     if (draw.is_Text()) {
         const auto &v = draw.as_Text();
         return FrameDraw::Text(TextLayout(v.layout), v.origin, v.color, at.map_transform(v.transform),

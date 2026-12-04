@@ -26,6 +26,23 @@ struct ShapeShadow {
     // Exclude the original, unshifted shape from the shadow.
     bool outer{};
 };
+struct LinearWaveStroke {
+    Point start;
+    Scalar length{}, radius{}, amplitude{}, wavelength{}, phase{};
+
+    auto bounds() const -> Rect {
+        return {start.x - radius, start.y - amplitude - radius, length + 2 * radius, 2 * (amplitude + radius)};
+    }
+    auto valid() const -> bool {
+        if (!bounds().valid() || !finite(wavelength) || !finite(phase) || length <= 0 || radius <= 0 || amplitude < 0 ||
+            wavelength <= 0 || phase < 0 || phase >= 1)
+            return false;
+        // The shader projects onto a shallow centerline with bounded curvature.
+        const auto height = amplitude / wavelength;
+        return height <= .125 && (radius / wavelength) * height <= .015625 && length / wavelength <= 128;
+    }
+    friend auto operator==(const LinearWaveStroke &, const LinearWaveStroke &) -> bool = default;
+};
 class DrawOp {
     RSTD_ENUM(DrawOp, (Save), (SaveLayer, (LayerPaint paint;)), (BeginMask), (Restore),
               (Transform, (vui::Transform value;)),
@@ -47,7 +64,8 @@ class DrawOp {
                           ImageBlend blend{ImageBlend::SourceOver};)),
               (Children, (Transform parent_coordinates{};)),
               (Path, (vui::Path path; Color color; PathFillRule rule; DrawColorSource color_source;
-                      Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)))
+                      Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)),
+              (LinearWave, (LinearWaveStroke stroke; Color color;)))
 };
 
 enum class RecordingError {
@@ -298,6 +316,18 @@ class Canvas {
     }
     void fill(Shape shape, GradientPaint gradient) {
         draw_shape(shape, {1, 1, 1, 1}, 0, DrawColorSource::Fixed, false, Some(rstd::move(gradient)));
+    }
+    void stroke_linear_wave(LinearWaveStroke stroke, Color color) {
+        if (!active())
+            return;
+        if (!stroke.valid() || !color.valid()) {
+            reject(RecordingError::InvalidValue);
+            return;
+        }
+        if (color.a == 0)
+            return;
+        include(stroke.bounds());
+        operations_.push(DrawOp::LinearWave(stroke, color));
     }
     void fill_path(Path path, Color color, PathFillRule rule = PathFillRule::NonZero,
                    DrawColorSource color_source = DrawColorSource::Fixed) {

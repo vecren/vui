@@ -103,6 +103,10 @@ auto same_draw(const FrameDraw &a, const FrameDraw &b) -> bool {
         return x.path == y.path && x.color == y.color && x.rule == y.rule && x.transform == y.transform &&
                x.clip == y.clip;
     }
+    if (a.is_LinearWave() && b.is_LinearWave()) {
+        const auto &x = a.as_LinearWave(), &y = b.as_LinearWave();
+        return x.stroke == y.stroke && x.color == y.color && x.transform == y.transform && x.clip == y.clip;
+    }
     if (a.is_ShapeShadow() && b.is_ShapeShadow()) {
         const auto &x = a.as_ShapeShadow(), &y = b.as_ShapeShadow();
         return x.shape == y.shape && x.bounds == y.bounds && x.sigma == y.sigma && x.color == y.color &&

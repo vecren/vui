@@ -193,6 +193,7 @@ class UiSession {
             work_probes_ = Some(Box<UiWorkProbes>::make());
         return **work_probes_;
     }
+    void enable_frame_planner_timings() { planner_.enable_timings(); }
     auto input() -> EventRouter & { return input_; }
     auto semantics() -> Semantics & { return semantics_; }
     auto motion() -> MotionRuntime & { return motion_; }

@@ -95,6 +95,7 @@ static_assert(unsigned(FilterKind::Blur) == 0 && unsigned(FilterKind::Merge) == 
 static_assert(unsigned(FilterComposite::Over) == 0 && unsigned(FilterComposite::Arithmetic) == 5);
 auto pipeline_kind(DrawKind kind) -> DrawKind { return kind == DrawKind::External ? DrawKind::Image : kind; }
 auto paints_geometry(DrawKind kind) -> bool { return kind == DrawKind::Shape || kind == DrawKind::Path; }
+constexpr float linear_wave_shape = 3;
 auto samples_texture(DrawKind kind) -> bool { return !paints_geometry(kind); }
 auto layer_composite(DrawKind kind) -> bool { return kind == DrawKind::LayerMask || kind == DrawKind::LayerBlend; }
 auto effect_composite(DrawKind kind) -> bool { return kind == DrawKind::EffectOver || kind == DrawKind::EffectReplace; }
@@ -1064,6 +1065,22 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 item.clip = placement.map_clip(value.clip);
                 if (value.gradient)
                     gradient(*value.gradient, transform);
+            } else if (draw.is_LinearWave()) {
+                const auto &value = draw.as_LinearWave();
+                const auto &wave = value.stroke;
+                rectangle_values(item.data.rect, wave.bounds());
+                transform_values(item.data, placement.map_transform(value.transform));
+                color(value.color);
+                item.clip = placement.map_clip(value.clip);
+                item.data.params[0] = linear_wave_shape;
+                item.data.params[1] = -1;
+                item.data.uv[0] = static_cast<float>(wave.start.x);
+                item.data.uv[1] = static_cast<float>(wave.start.y);
+                item.data.uv[2] = static_cast<float>(wave.phase);
+                item.data.radial[0] = static_cast<float>(wave.length);
+                item.data.radial[1] = static_cast<float>(wave.radius);
+                item.data.radial[2] = static_cast<float>(wave.amplitude);
+                item.data.radial[3] = static_cast<float>(wave.wavelength);
             } else if (draw.is_Path()) {
                 const auto &value = draw.as_Path();
                 const auto transform = placement.map_transform(value.transform);
