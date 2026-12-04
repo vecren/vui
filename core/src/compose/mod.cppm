@@ -8,6 +8,7 @@ export import :focus;
 export import :runtime;
 export import :compiler;
 export import :callables;
+export import :locale;
 export import :movable;
 export import :lifecycle;
 export import :latest;
