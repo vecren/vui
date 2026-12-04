@@ -24,6 +24,21 @@ struct LazyItemInfo {
     Option<Scalar> fill_parent_max_width, fill_parent_max_height;
 };
 
+struct LazyRangeDecoration {
+    Color color;
+    CornerRadii radii;
+    bool extend_into_cross_padding{};
+    Scalar trailing_outset{};
+    friend auto operator==(const LazyRangeDecoration &, const LazyRangeDecoration &) -> bool = default;
+};
+
+struct LazyRangeSpec {
+    Key key;
+    Index start{}, end{};
+    Option<LazyRangeDecoration> decoration;
+    friend auto operator==(const LazyRangeSpec &, const LazyRangeSpec &) -> bool = default;
+};
+
 struct LazyGridSpanScope {
     Index max_line_span{1};
     Index max_current_line_span{1};
@@ -68,15 +83,18 @@ class LazyContent {
     struct Data {
         Vec<Interval> intervals;
         Vec<Index> headers;
+        Vec<LazyRangeSpec> ranges;
         Index count{};
         bool has_spans{};
     };
     Rc<Data> data_{rstd::rc::make_rc<Data>()};
 
+    auto writable_data() -> Data &;
     auto append(Index count, Builder, Option<Box<Metadata>>, Option<Box<Span>> = {}, bool sticky = false)
         -> ComposeResult<empty>;
     auto append_item(Builder, Option<Key>, Option<Key>, Index span, bool sticky, Option<LazyItemAnimationOptions>)
         -> ComposeResult<empty>;
+    auto insert_range(usize position, LazyRangeSpec spec) -> ComposeResult<empty>;
     auto interval(Index index) const -> const Interval *;
 
   public:
@@ -84,6 +102,9 @@ class LazyContent {
     auto identity() const -> const void * { return data_.get(); }
     auto has_spans() const -> bool { return data_->has_spans; }
     auto describe(Index index) const -> LazyItemInfo;
+    // Half-open item intervals in declaration order, with enclosing ranges first.
+    auto ranges() const & -> slice<LazyRangeSpec> { return data_->ranges.as_slice(); }
+    auto ranges() const && -> slice<LazyRangeSpec> = delete;
     // A span of zero occupies the entire line.
     auto span(Index index, LazyGridSpanScope scope) const -> Index;
     auto build(Index index, CompositionContext &context) const -> Element;
@@ -94,6 +115,19 @@ class LazyContent {
               Option<LazyItemAnimationOptions> animation = {}) -> ComposeResult<empty>;
     auto sticky_header(Content content, Option<Key> key = {}, Option<Key> content_type = {},
                        Option<LazyItemAnimationOptions> animation = {}) -> ComposeResult<empty>;
+
+    template <class F>
+    auto range(Key key, F build, Option<LazyRangeDecoration> decoration = {}) -> ComposeResult<empty> {
+        if (decoration && (!decoration->color.valid() || !decoration->radii.valid() ||
+                           !finite(decoration->trailing_outset) || decoration->trailing_outset < 0))
+            return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+        const auto position = data_->ranges.len();
+        const auto start = count();
+        ComposeResult<empty> result = build(*this);
+        if (result.is_err())
+            return result;
+        return insert_range(position, {rstd::move(key), start, count(), rstd::move(decoration)});
+    }
 
     template <class F>
         requires requires(F &f) { f(); }

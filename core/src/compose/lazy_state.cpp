@@ -6,6 +6,17 @@ using namespace rstd::prelude;
 
 namespace vui::compose {
 namespace {
+template <class T> auto same_entries(const Rc<const Vec<T>> &a, const Rc<const Vec<T>> &b) -> bool {
+    if (a.get() == b.get())
+        return true;
+    if (!a || !b || a->len() != b->len())
+        return false;
+    for (usize i{}; i < a->len(); ++i)
+        if ((*a)[i] != (*b)[i])
+            return false;
+    return true;
+}
+
 auto same_layout(const LazyLayoutInfo &a, const LazyLayoutInfo &b) -> bool {
     if (a.first_visible_index != b.first_visible_index || a.first_visible_offset != b.first_visible_offset ||
         a.item_count != b.item_count || a.materialized_count != b.materialized_count ||
@@ -15,17 +26,7 @@ auto same_layout(const LazyLayoutInfo &a, const LazyLayoutInfo &b) -> bool {
         a.prefetched_count != b.prefetched_count || a.retained_slot_count != b.retained_slot_count ||
         a.line_count_hint != b.line_count_hint || a.line_count_upper_bound != b.line_count_upper_bound)
         return false;
-    if (a.visible.get() == b.visible.get())
-        return true;
-    if (!a.visible || !b.visible)
-        return false;
-    const auto before = a.visible_items(), after = b.visible_items();
-    if (before.len() != after.len())
-        return false;
-    for (usize i{}; i < before.len(); ++i)
-        if (before[i] != after[i])
-            return false;
-    return true;
+    return same_entries(a.visible, b.visible) && same_entries(a.range_observations, b.range_observations);
 }
 
 auto ui_error(state::StateError error) -> UiError {
@@ -51,6 +52,20 @@ auto prepare_observation(LazyStateData &data) -> Result<empty, state::StateError
     data.observation = rstd::move(observation);
     return Ok(empty{});
 }
+}
+
+auto LazyRangeInfo::near_end(Index remaining_items) const -> bool {
+    return last_visible_index && *last_visible_index < item_count &&
+           item_count - 1 - *last_visible_index <= remaining_items;
+}
+
+auto LazyLayoutInfo::range(const Key &key) const & -> const LazyRangeInfo * {
+    if (!range_observations)
+        return nullptr;
+    for (const auto &range : *range_observations)
+        if (range.key == key)
+            return &range.info;
+    return nullptr;
 }
 
 auto LazyLayoutInfo::near_end(Index remaining_lines) const -> bool {

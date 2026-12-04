@@ -23,16 +23,31 @@ auto nearby_lazy_index(const LazyContent &content, Index index, const Option<Key
     return None();
 }
 
+auto LazyContent::writable_data() -> Data & {
+    if (!data_.is_unique()) {
+        const auto &old = *data_;
+        data_ = rstd::rc::make_rc<Data>(
+            Data{Vec<Interval>::from(old.intervals.as_slice()), Vec<Index>::from(old.headers.as_slice()),
+                 Vec<LazyRangeSpec>::from(old.ranges.as_slice()), old.count, old.has_spans});
+    }
+    return *data_.get();
+}
+
+auto LazyContent::insert_range(usize position, LazyRangeSpec spec) -> ComposeResult<empty> {
+    if (position > data_->ranges.len() || spec.start > spec.end)
+        return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+    for (const auto &range : data_->ranges)
+        if (range.key == spec.key)
+            return Err(ComposeError(ComposeStage::Key));
+    writable_data().ranges.insert(position, rstd::move(spec));
+    return Ok(empty{});
+}
+
 auto LazyContent::append(Index count, Builder build, Option<Box<Metadata>> describe, Option<Box<Span>> span,
                          bool sticky) -> ComposeResult<empty> {
     if (count > ~Index{} - data_->count)
         return Err(ComposeError(ComposeStage::Limit, Some(UiError::Limit)));
-    if (!data_.is_unique()) {
-        auto old = data_.clone();
-        data_ = rstd::rc::make_rc<Data>(Data{Vec<Interval>::from(old->intervals.as_slice()),
-                                             Vec<Index>::from(old->headers.as_slice()), old->count, old->has_spans});
-    }
-    auto &data = *data_.get();
+    auto &data = writable_data();
     if (sticky)
         data.headers.push(Index(data.count));
     data.has_spans |= span.is_some();

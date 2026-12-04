@@ -12,6 +12,20 @@ struct LazyVisibleItemInfo {
     friend auto operator==(const LazyVisibleItemInfo &, const LazyVisibleItemInfo &) -> bool = default;
 };
 
+struct LazyRangeInfo {
+    Index item_count{};
+    // Relative to the start of the range.
+    Option<Index> last_visible_index;
+    auto near_end(Index remaining_items) const -> bool;
+    friend auto operator==(const LazyRangeInfo &, const LazyRangeInfo &) -> bool = default;
+};
+
+struct LazyRangeObservation {
+    Key key;
+    LazyRangeInfo info;
+    friend auto operator==(const LazyRangeObservation &, const LazyRangeObservation &) -> bool = default;
+};
+
 struct LazyLayoutInfo {
     Index first_visible_index{};
     Scalar first_visible_offset{};
@@ -29,6 +43,10 @@ struct LazyLayoutInfo {
     // Exact for lists and uniform grids; estimated for grids with custom spans.
     Index line_count_hint{};
     Index line_count_upper_bound{};
+    Rc<const Vec<LazyRangeObservation>> range_observations;
+    // The result borrows from this layout snapshot.
+    auto range(const Key &key) const & -> const LazyRangeInfo *;
+    auto range(const Key &key) const && -> const LazyRangeInfo * = delete;
     // Unmeasured spans are conservatively counted as one item per line.
     auto near_end(Index remaining_lines) const -> bool;
 };

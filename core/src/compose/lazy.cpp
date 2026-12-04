@@ -11,6 +11,28 @@ import :runtime;
 using namespace rstd::prelude;
 
 namespace vui::compose {
+struct LazyRangePaint {
+    struct Entry {
+        Shape shape;
+        Color color;
+        friend auto operator==(const Entry &, const Entry &) -> bool = default;
+    };
+    Vec<Entry> entries;
+};
+}
+
+namespace rstd {
+template <> struct Impl<vui::Paint, vui::compose::LazyRangePaint> : ImplBase<vui::compose::LazyRangePaint> {
+    auto paint(vui::PaintContext &context) -> Result<empty, vui::UiError> {
+        for (const auto &entry : self().entries)
+            context.canvas().fill(entry.shape, entry.color);
+        context.children();
+        return Ok(empty{});
+    }
+};
+}
+
+namespace vui::compose {
 struct LazyObservation {
     static auto read(CompositionContext &context, const State<Serial> &epoch) {
         return context.read_observed(epoch.value(), ScopeInvalidation::LazyRequest);
@@ -253,6 +275,8 @@ class LazyRuntime {
     };
     Vec<Placement> placements_;
     Vec<MeasuredLine> measured_lines_;
+    Rc<LazyRangePaint> range_paints_;
+    Option<Binding> range_painter_;
     Index retained_count_{}, prefetched_count_{};
     struct ScrollRequest {
         Scalar remaining;
@@ -718,6 +742,114 @@ class LazyRuntime {
                                           options_.reverse_layout);
     }
 
+    auto range_shape(const LazyRangeSpec &range, Size arranged) const -> Option<Shape> {
+        const auto &decoration = *range.decoration;
+        const auto last = range.end - 1;
+        Option<Index> first_line, last_line;
+        if (!grid_ || !content_.has_spans()) {
+            const auto lanes = grid_ ? slots_.count() : Index(1);
+            if (!lanes)
+                return None();
+            first_line = Some(Index(range.start / lanes));
+            last_line = Some(Index(last / lanes));
+        } else {
+            bool intersects_window{};
+            for (usize child{}; child < placements_.len(); ++child) {
+                if (slots_in_use_[child].kind == LazySlot::Kind::Moving)
+                    continue;
+                const auto index = rendered_[child];
+                if (index < range.start || index > last)
+                    continue;
+                const auto line = placements_[child].cell.line;
+                intersects_window |= slots_in_use_[child].kind == LazySlot::Kind::Active && sticky_ != Some(index) &&
+                                     demand_begin_ <= line && line <= demand_end_;
+                if (index == range.start)
+                    first_line = Some(Index(line));
+                if (index == last)
+                    last_line = Some(Index(line));
+            }
+            if (!intersects_window && (!last_line || (!first_line && !decoration.trailing_outset)))
+                return None();
+        }
+
+        // Unmaterialized span boundaries are outside the item window. Extend the
+        // paint to the content edge until the boundary's line is known.
+        Scalar low{}, high = main(arranged);
+        const auto edge = [&](Index line, bool trailing) {
+            const auto extent = geometry_.size(line);
+            const auto start = line_start(line, start_padding() + geometry_.position(line), extent);
+            return start + (trailing ? extent : Scalar(0));
+        };
+        if (options_.reverse_layout) {
+            if (last_line)
+                low = larger(0, edge(*last_line, false) - decoration.trailing_outset);
+            if (first_line)
+                high = edge(*first_line, true);
+        } else {
+            if (first_line)
+                low = edge(*first_line, false);
+            if (last_line)
+                high = smaller(main(arranged), edge(*last_line, true) + decoration.trailing_outset);
+        }
+        const auto across_start = decoration.extend_into_cross_padding ? Scalar(0) : cross_start();
+        const auto across_end = cross(arranged) - (decoration.extend_into_cross_padding ? Scalar(0) : cross_end());
+        const auto length = high - low;
+        const auto width = across_end - across_start;
+        if (width <= 0 || length <= 0)
+            return None();
+        const auto rect = horizontal_ ? Rect{low, across_start, length, width} : Rect{across_start, low, width, length};
+        return Some(decoration.radii == CornerRadii{} ? Shape::rectangle(rect)
+                                                      : Shape::rounded_rect(rect, decoration.radii));
+    }
+
+    void arrange_range_paints(LayoutArrangeContext &context, Size arranged) {
+        if (!range_paints_)
+            return;
+        auto &entries = range_paints_.get()->entries;
+        usize used{};
+        bool changed{};
+        for (const auto &range : content_.ranges()) {
+            if (range.start == range.end || !range.decoration || range.decoration->color.a <= 0)
+                continue;
+            const auto shape = range_shape(range, arranged);
+            if (!shape)
+                continue;
+            LazyRangePaint::Entry next{*shape, range.decoration->color};
+            if (used == entries.len()) {
+                entries.push(rstd::move(next));
+                changed = true;
+            } else if (entries[used] != next) {
+                entries[used] = next;
+                changed = true;
+            }
+            ++used;
+        }
+        while (entries.len() > used) {
+            (void)entries.pop();
+            changed = true;
+        }
+        if (changed)
+            context.request_paint();
+    }
+
+    auto bind_range_painter() -> Result<empty, UiError> {
+        if (!document_)
+            return Ok(empty{});
+        for (const auto &range : content_.ranges()) {
+            if (range.start == range.end || !range.decoration || range.decoration->color.a <= 0)
+                continue;
+            if (!range_painter_) {
+                auto paint = rstd::rc::make_rc<LazyRangePaint>();
+                range_painter_ = Some(rstd_try(document_->bind_paint(node_, paint.downgrade())));
+                range_paints_ = rstd::move(paint);
+            }
+            return Ok(empty{});
+        }
+        range_painter_ = None();
+        range_paints_.reset();
+        return Ok(empty{});
+    }
+
     auto item_bounds(usize child) const -> Rect {
         const auto &place = placements_[child];
         auto logical = start_padding() + geometry_.position(place.cell.line);
@@ -746,6 +878,14 @@ class LazyRuntime {
         if (item_window_revision_)
             return Ok(empty{});
         auto visible = rstd::rc::make_rc<Vec<LazyVisibleItemInfo>>();
+        const auto ranges = content_.ranges();
+        Rc<Vec<LazyRangeObservation>> observed_ranges;
+        if (!ranges.is_empty()) {
+            observed_ranges = rstd::rc::make_rc<Vec<LazyRangeObservation>>();
+            observed_ranges.get()->reserve(ranges.len());
+            for (const auto &range : ranges)
+                observed_ranges.get()->push({Key(range.key), {.item_count = range.end - range.start}});
+        }
         Vec<LazyAnimatedItem> animated;
         const auto displayed = physical + stretch;
         LazyItemViewport animation_viewport{viewport, point(-displayed), {}, {}, horizontal_, options_.reverse_layout};
@@ -766,6 +906,22 @@ class LazyRuntime {
                     {placement.node, index, bounds, copy_key(metadata.key), *metadata.animation, sticky, leaving});
             if (leaving)
                 continue;
+            if (observed_ranges && slots_in_use_[child].kind == LazySlot::Kind::Active && viewport_extent > 0 &&
+                bounds.width > 0 && bounds.height > 0 && content_.header_before(index) != Some(index)) {
+                const auto cross_position = horizontal_ ? bounds.y : bounds.x;
+                const auto cross_extent = horizontal_ ? bounds.height : bounds.width;
+                if (cross_position < cross(viewport) && cross_position + cross_extent > 0) {
+                    for (usize i{}; i < ranges.len(); ++i) {
+                        const auto &range = ranges[i];
+                        if (index < range.start || index >= range.end)
+                            continue;
+                        const auto local = index - range.start;
+                        auto &last = (*observed_ranges.get())[i].info.last_visible_index;
+                        if (!last || *last < local)
+                            last = Some(Index(local));
+                    }
+                }
+            }
             if (!sticky) {
                 if (!animation_viewport.first || index < *animation_viewport.first)
                     animation_viewport.first = Some(Index(index));
@@ -783,7 +939,8 @@ class LazyRuntime {
              start_padding(), end_padding(), options_.reverse_layout, visible.to_const(),
              options_.reverse_layout ? physical > 0 : physical < maximum,
              options_.reverse_layout ? physical < maximum : physical > 0, prefetched_count_, retained_count_, lines,
-             grid_ ? lines_.line_count_upper_bound() : lines},
+             grid_ ? lines_.line_count_upper_bound() : lines,
+             observed_ranges ? observed_ranges.to_const() : Rc<const Vec<LazyRangeObservation>>{}},
             rstd::move(anchor), restored));
         return item_animator_.update(*document_, content_, rstd::move(animated), *visible, animation_viewport,
                                      point(rstd::exchange(item_rebase_delta_, 0)), move_completion_);
@@ -1548,8 +1705,10 @@ class LazyRuntime {
             geometry_ready_ = false;
             rebase_ = true;
             lines_.reset(content_.count(), slots_.count(), content_.has_spans());
-            if (document_)
+            if (document_) {
+                rstd_try(bind_range_painter());
                 return document_->invalidate_layout(node_);
+            }
         }
         if (document_ && placed_changed)
             rstd_try(document_->invalidate_layout(node_));
@@ -1631,7 +1790,7 @@ class LazyRuntime {
         metrics_ = Some(rstd::move(observed));
         user_scroll_activity_ = Some(rstd::move(activity));
         focus_search_ = Some(focus.unwrap());
-        return Ok(empty{});
+        return bind_range_painter();
     }
     void detach() {
         clear_prefetch();
@@ -1642,6 +1801,8 @@ class LazyRuntime {
         session_ = nullptr;
         metrics_ = None();
         user_scroll_activity_ = None();
+        range_painter_ = None();
+        range_paints_.reset();
         if (scroll_delta_)
             finish_scroll_delta();
         if (document_) {
@@ -1800,6 +1961,7 @@ class LazyRuntime {
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         arranged_extent_ = main(size);
+        arrange_range_paints(context, size);
         for (usize child{}; child < placements_.len(); ++child)
             rstd_try(context.arrange_child(child, item_bounds(child)));
         return arrange_inactive(context);
