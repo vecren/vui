@@ -532,6 +532,13 @@ class RenderScene {
         return publish(header);
     }
 
+    auto find_slot(RenderId id) const -> const Slot * {
+        if (!id.valid() || id.session != session_ || usize(id.slot) >= slots_.len())
+            return nullptr;
+        const auto &slot = slots_[usize(id.slot)];
+        return slot.matches(id.generation) ? &slot : nullptr;
+    }
+
   public:
     explicit RenderScene(Serial session, Index node_limit = 1'000'000) : session_(session), limit_(node_limit) {}
     RenderScene(const RenderScene &) = delete;
@@ -543,35 +550,46 @@ class RenderScene {
     auto root() const -> Option<RenderId> { return root_; }
     // Borrowed until the next successful apply or reset; frame plans retain their own data.
     auto get(RenderId id) const -> const RenderNode * {
-        if (!id.valid() || id.session != session_ || usize(id.slot) >= slots_.len())
-            return nullptr;
-        const auto &slot = slots_[usize(id.slot)];
-        if (!slot.matches(id.generation))
-            return nullptr;
-        return &*slot.node;
+        const auto *slot = find_slot(id);
+        return slot ? &*slot->node : nullptr;
     }
     auto subtree_has_frame_queries(RenderId id) const -> bool {
-        return get(id) && slots_[usize(id.slot)].has_frame_queries();
+        const auto *slot = find_slot(id);
+        return slot && slot->has_frame_queries();
     }
     auto replay_subtree(RenderId id) const -> Option<SubtreeReplay> {
-        if (!get(id))
-            return None();
-        return Some(slots_[usize(id.slot)].replay());
+        const auto *slot = find_slot(id);
+        return slot ? Some(slot->replay()) : None<SubtreeReplay>();
     }
+    class NodeView {
+        const Slot *slot_;
+        const RenderNode *node_;
+        explicit NodeView(const Slot *slot) : slot_(slot), node_(slot ? &*slot->node : nullptr) {}
+        friend class RenderScene;
+
+      public:
+        explicit operator bool() const { return node_ != nullptr; }
+        auto node() const -> const RenderNode & { return *node_; }
+        auto has_frame_queries() const -> bool { return slot_->has_frame_queries(); }
+        auto replay() const -> SubtreeReplay { return slot_->replay(); }
+        auto operations() const -> slice<DrawOp> {
+            const auto ops = node_->content.operations();
+            const auto inset = slot_->replay_inset;
+            return inset == usize() ? ops : ops.subslice(inset, ops.len() - inset - inset);
+        }
+    };
+    // Like get(), the view is borrowed until the next successful apply or reset.
+    auto read_node(RenderId id) const -> NodeView { return NodeView(find_slot(id)); }
     struct FrameNode {
         const RenderNode &node;
         slice<DrawOp> operations;
         bool subtree_has_queries;
     };
     auto frame_node(RenderId id) const -> Option<FrameNode> {
-        const auto *node = get(id);
-        if (!node)
+        const auto view = read_node(id);
+        if (!view)
             return None();
-        const auto &slot = slots_[usize(id.slot)];
-        const auto ops = node->content.operations();
-        const auto inset = slot.replay_inset;
-        return Some(FrameNode{*node, inset == usize() ? ops : ops.subslice(inset, ops.len() - inset - inset),
-                              slot.has_frame_queries()});
+        return Some(FrameNode{view.node(), view.operations(), view.has_frame_queries()});
     }
     auto apply(const RenderTransaction &transaction) -> Result<Applied, ApplyError> {
         return apply_to(transaction, false);

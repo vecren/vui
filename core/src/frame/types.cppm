@@ -343,7 +343,7 @@ class FramePlanner {
 
     void begin_replay(const RenderScene &scene);
     static auto valid_overlay(slice<FrameDraw>) -> bool;
-    auto try_retain(const RenderScene &scene, RenderId id, Transform parent, Index inherited_clip,
+    auto try_retain(const RenderScene &scene, RenderScene::NodeView read, Transform parent, Index inherited_clip,
                     FrameClipCoverage scope, Index destination, Index depth) -> bool;
     auto clip_count() const -> usize { return output_.clips.len() + retained_clip_count_; }
     auto clips_match(const CachedClips &cached) const -> bool;
@@ -387,21 +387,21 @@ class FramePlanner {
         output_.clips.push(rstd::move(instance));
         return id;
     }
-    auto append(const RenderScene &scene, RenderId id, Transform parent_transform, Index inherited_clip,
+    auto append(const RenderScene &scene, RenderScene::NodeView read, Transform parent_transform, Index inherited_clip,
                 FrameClipCoverage scope, Index destination, Index depth, bool retain = false) -> Option<FrameError> {
         if (depth >= depth_limit_)
             return Some(FrameError::Limit);
+        if (!read)
+            return Some(FrameError::MissingNode);
         if (retain) {
             ++output_.planning.retained_visits;
-            if (try_retain(scene, id, parent_transform, inherited_clip, scope, destination, depth))
+            if (try_retain(scene, read, parent_transform, inherited_clip, scope, destination, depth))
                 return None();
             ++output_.planning.retained_fallbacks;
         }
         ++output_.planning.appended_nodes;
-        auto replay = scene.frame_node(id);
-        if (!replay)
-            return Some(FrameError::MissingNode);
-        const auto *node = &replay->node;
+        const auto *node = &read.node();
+        const auto id = node->id;
         if (!node->properties.visible || node->properties.opacity == 0)
             return None();
         auto world = parent_transform * node->properties.transform;
@@ -411,7 +411,7 @@ class FramePlanner {
         auto node_clip = clip(node->properties.clip, world * node->properties.clip_transform, inherited_clip, scope);
         node_clip =
             clip(node->properties.layout_clip, world * node->properties.layout_clip_transform, node_clip, scope);
-        if (scope.empty && !replay->subtree_has_queries) {
+        if (scope.empty && !read.has_frame_queries()) {
             output_.clips.truncate(clips_begin);
             return None();
         }
@@ -432,7 +432,7 @@ class FramePlanner {
             return Some(GradientPaint(paint->gradient, paint->transform, paint->modulation.modulate(tint)));
         };
         output_.contents.push(DisplayList(node->content));
-        for (const auto &op : replay->operations) {
+        for (const auto &op : read.operations()) {
             ++output_.planning.replayed_ops;
             const auto tint = state.masking ? Color{1, 1, 1, 1} : node->properties.content_tint;
             if (op.is_Save()) {
@@ -551,7 +551,7 @@ class FramePlanner {
                 const auto child_space = state.transform * op.as_Children().parent_coordinates *
                                          node->properties.child_transform;
                 for (auto child : node->children.values()) {
-                    auto error = append(scene, child, child_space, state.clip, scope, target, depth + 1,
+                    auto error = append(scene, scene.read_node(child), child_space, state.clip, scope, target, depth + 1,
                                         retain || (retain_local_subtrees_ && node->properties.retain_children));
                     if (error.is_some())
                         return error;
@@ -597,7 +597,7 @@ class FramePlanner {
             output_.passes.push(FramePlan::Pass{});
         if (root.is_some()) {
             CpuTimer walk(measure_ ? &output_.planning.walk : nullptr);
-            auto error = append(scene, *root, {}, no_clip, culling_.surface, destination, 0);
+            auto error = append(scene, scene.read_node(*root), {}, no_clip, culling_.surface, destination, 0);
             if (error.is_some()) {
                 clip_runs_.clear();
                 retained_clip_count_ = {};
