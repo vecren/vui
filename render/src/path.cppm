@@ -8,7 +8,13 @@ struct PathEdge {
     float start_x, start_y, end_x, end_y;
 };
 static_assert(sizeof(PathEdge) == 16);
+} // namespace vui::gpu::detail
 
+namespace rstd {
+template <> struct Impl<Copy, vui::gpu::detail::PathEdge> {};
+} // namespace rstd
+
+namespace vui::gpu::detail {
 struct PathGeometry {
     usize count{};
     FrameClipBounds bounds;
