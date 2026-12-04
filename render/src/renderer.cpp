@@ -203,6 +203,38 @@ struct PreparedDraw {
     VkRect2D scissor{};
     Index effect{no_clip};
 };
+struct DrawDescriptorKey {
+    VkDescriptorSetLayout layout{};
+    VkImageView source{}, original{}, mask{};
+    VkSampler sampler{}, original_sampler{};
+    bool gradient{};
+
+    auto hash() const noexcept -> u64 {
+        rstd::uint64_t value = 14695981039346656037ULL;
+        const auto mix = [&](auto handle) {
+            rstd::uint64_t bits;
+            if constexpr (rstd::mtp::is_ptr<decltype(handle)>)
+                bits = reinterpret_cast<rstd::uintptr_t>(handle);
+            else
+                bits = static_cast<rstd::uint64_t>(handle);
+            value = (value ^ bits) * 1099511628211ULL;
+        };
+        mix(layout);
+        mix(source);
+        mix(original);
+        mix(mask);
+        mix(sampler);
+        mix(original_sampler);
+        mix(gradient);
+        return u64(value ^ (value >> 32));
+    }
+    friend auto operator==(const DrawDescriptorKey &, const DrawDescriptorKey &) -> bool = default;
+};
+struct CachedDrawDescriptor {
+    DrawDescriptorKey key;
+    u64 hash;
+    VkDescriptorSet set;
+};
 struct FrameGpu {
     vk::DeviceSession session;
     rstd::sync::Arc<FrameResources> resources;
@@ -213,6 +245,8 @@ struct FrameGpu {
     FrameBuffer clips, instances, path_data, gradient_data, effect_uniforms, readback;
     Vec<EffectPacket> effects;
     VkDescriptorPool pool{};
+    rstd::collections::HashTable<CachedDrawDescriptor> descriptors;
+    CpuTiming draw_prepare, descriptor_prepare;
     FrameGpu(vk::DeviceSession owner, rstd::sync::Arc<FrameResources> cache)
         : session(rstd::move(owner)), resources(rstd::move(cache)) {}
     ~FrameGpu() {
@@ -582,15 +616,26 @@ auto build_clip_scissors(slice<visibility::ClipCoverage> coverage, VkExtent2D ex
     }
     return scissors;
 }
-auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, DrawStats &stats, VkDescriptorSetLayout layout,
-                     VkDescriptorSet &descriptor, VkImageView source, VkSampler sampler,
-                     DrawKind kind = DrawKind::Composite, VkImageView original = {}, VkSampler original_sampler = {},
-                     VkImageView mask = {}) -> VkResult {
+auto draw_descriptor(const vvk::Device &device, FrameGpu &gpu, DrawStats &stats, bool timed, DrawDescriptorKey key,
+                     VkDescriptorSet &descriptor) -> VkResult {
+    CpuSample timer(timed ? &gpu.descriptor_prepare : nullptr);
+    if (!key.source && !key.mask)
+        key.sampler = {};
+    if (!key.original)
+        key.original_sampler = {};
+    const auto hash = key.hash();
+    auto entry = gpu.descriptors.entry(hash, [&](const auto &stored) { return stored.key == key; },
+                                       [](const auto &stored) { return stored.hash; });
+    if (entry.is_Occupied()) {
+        descriptor = entry.as_Occupied().value.get().set;
+        ++stats.descriptor_cache_hits;
+        return VK_SUCCESS;
+    }
     const auto &d = device.Dispatch();
     VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     allocate.descriptorPool = gpu.pool;
     allocate.descriptorSetCount = 1;
-    allocate.pSetLayouts = &layout;
+    allocate.pSetLayouts = &key.layout;
     const auto result = d.vkAllocateDescriptorSets(*device, &allocate, &descriptor);
     if (result != VK_SUCCESS)
         return result;
@@ -601,9 +646,9 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, DrawStats &
                                      VK_WHOLE_SIZE};
     VkDescriptorBufferInfo gradients{gpu.gradient_data.capacity ? gpu.gradient_data.handle() : gpu.instances.handle(),
                                      0, VK_WHOLE_SIZE};
-    VkDescriptorImageInfo images[]{{sampler, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                                   {original_sampler, original, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                                   {sampler, mask, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    VkDescriptorImageInfo images[]{{key.sampler, key.source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                   {key.original_sampler, key.original, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                   {key.sampler, key.mask, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
     VkWriteDescriptorSet writes[7];
     unsigned count{};
     auto write = [&](unsigned binding, VkDescriptorType type, const VkDescriptorBufferInfo *buffer,
@@ -613,23 +658,25 @@ auto draw_descriptor(const vvk::Device &device, const FrameGpu &gpu, DrawStats &
     };
     write(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &clips, nullptr);
     write(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &instances, nullptr);
-    if (source)
+    if (key.source)
         write(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[0]);
-    if (original)
+    if (key.original)
         write(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[1]);
     write(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &path_data, nullptr);
-    if (paints_geometry(kind) || kind == DrawKind::LayerFilter)
+    if (key.gradient)
         write(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &gradients, nullptr);
-    if (mask)
+    if (key.mask)
         write(6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[2]);
     d.vkUpdateDescriptorSets(*device, count, writes, 0, nullptr);
     ++stats.descriptor_update_calls;
     stats.descriptor_writes += count;
+    rstd::move(entry.as_Vacant().value).insert({key, hash, descriptor});
     return VK_SUCCESS;
 }
 auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindings &bindings, PrepareContext &context)
     -> Result<empty, vk::GraphExecutionError> {
     const auto &frame = context.frame;
+    CpuSample prepare(frame.options.timings ? &frame.gpu->draw_prepare : nullptr);
     draws.clear();
     VkImageView previous_view{};
     VkImageView previous_original{};
@@ -668,6 +715,7 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
             item.scissor = paint.clip == no_clip ? context.scissors->full : context.scissors->rects[usize(paint.clip)];
         const auto &sources = frame.sources.draws[paint_index++];
         if (paint.kind == DrawKind::Effect) {
+            CpuSample descriptor(frame.options.timings ? &frame.gpu->descriptor_prepare : nullptr);
             const auto &effect = frame.gpu->effects[usize(paint.resource_index)];
             const auto &device = context.device.handle();
             const auto &dispatch = device.Dispatch();
@@ -752,9 +800,11 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
         previous_mask = mask_view;
         previous_sampler = sampler;
         ++frame.stats->batches;
-        auto allocation_result =
-            draw_descriptor(context.device.handle(), *frame.gpu, *frame.stats, context.layout, item.descriptor,
-                            source_view, sampler, item.kind, original_view, context.sampler, mask_view);
+        auto allocation_result = draw_descriptor(
+            context.device.handle(), *frame.gpu, *frame.stats, frame.options.timings,
+            {context.layout, source_view, original_view, mask_view, sampler, context.sampler,
+             paints_geometry(item.kind) || item.kind == DrawKind::LayerFilter},
+            item.descriptor);
         if (allocation_result != VK_SUCCESS)
             return Err(vk::GraphExecutionError{vk::GraphExecutionStage::Prepare,
                                                {},
@@ -3378,8 +3428,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     visibility.pause();
     rstd_try(culled);
     resolve.resume();
+    CpuSample path_prepare(frame.metric(&FrameTimings::path_prepare));
     self.path_cache.begin_frame(surface, {frame.extent.width, frame.extent.height}, raster_x, raster_y);
+    const auto clip_edges = path_geometry.len();
     rstd_try(prepare_paths(frame, self.path_cache, path_geometry, path_words, raster_x, raster_y, max_path_words));
+    frame.stats->path_scratch_edges = (path_geometry.len() - clip_edges).to_primitive();
+    path_prepare.pause();
     frame.stats->path_tile_cache_bytes = self.path_cache.tile_bytes().to_primitive();
     // Instance references are exact integers stored in a float slot.
     const auto max_words =
@@ -3434,6 +3488,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         rstd::mem::memcpy(mapping.data(), clip_data.as_slice().as_raw_ptr(), usize(buffer_bytes));
         rstd_try(memory.flush(), Err(Error{Stage::Allocation, _e.api_result}));
     }
+    CpuSample pack_instances(frame.metric(&FrameTimings::instance_data));
     Vec<DrawData> instance_data;
     for (usize pass{}; pass < frame.items.len(); ++pass) {
         frame.item_offsets.push(static_cast<Index>(instance_data.len().to_primitive()));
@@ -3480,7 +3535,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         rstd::mem::memcpy(mapping.data(), instance_data.as_slice().as_raw_ptr(), usize(buffer_bytes));
         rstd_try(memory.flush(), Err(Error{Stage::Allocation, _e.api_result}));
     }
+    pack_instances.pause();
     if (!path_words.is_empty()) {
+        CpuSample path_upload(frame.metric(&FrameTimings::path_upload));
         buffer_bytes = path_words.len().to_primitive() * sizeof(PathEdge);
         frame.gpu->path_data =
             rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
@@ -3535,8 +3592,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         const auto &assets = **self.assets;
         auto source = rstd_try(vk::native_view(frame.gpu->targets[usize()].view),
                                Err(Error::texture(Stage::Allocation, rstd::move(_e))));
-        result = draw_descriptor(device, *frame.gpu, *frame.stats, assets.descriptor(),
-                                 frame.output.presentation_descriptor, source, *assets.sampler);
+        result = draw_descriptor(device, *frame.gpu, *frame.stats, options.timings,
+                                 {.layout = assets.descriptor(), .source = source, .sampler = *assets.sampler},
+                                 frame.output.presentation_descriptor);
         if (result != VK_SUCCESS)
             return fail(Stage::Allocation, result);
     }
@@ -3878,6 +3936,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     instantiate.pause();
     if (!program.ready())
         return fail(Stage::Pending, VK_NOT_READY);
+    frame.timings.draw_prepare = frame.gpu->draw_prepare;
+    frame.timings.descriptor_prepare = frame.gpu->descriptor_prepare;
     frame.execution.program = Some(program.take_ready());
     self.frame = Some(rstd::move(candidate));
     self.recorded_stats = None();

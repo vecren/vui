@@ -9,9 +9,6 @@ struct PathEdge {
 };
 static_assert(sizeof(PathEdge) == 16);
 
-auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixels, const Option<PathStroke> &stroke,
-                       Scalar raster_x = 1, Scalar raster_y = 1) -> Result<empty, Error>;
-
 struct PathGeometry {
     usize count{};
     FrameClipBounds bounds;
@@ -47,10 +44,12 @@ class PathCache {
     rstd::collections::HashMap<const PathCommand *, Entry> entries_;
     usize bytes_{};
     usize tile_words_{};
+    usize frame_cached_edges_{};
 
   public:
     void clear();
     void begin_frame(const SurfaceInfo &surface, PixelSize extent, float raster_x, float raster_y);
+    // Draws share the frame edge vector already populated by clips.
     auto append(Vec<PathEdge> &edges, Vec<PathEdge> &words, const Path &path, Transform to_pixels,
                 const Option<PathStroke> &stroke, bool even_odd, usize max_words) -> Result<PreparedPath, Error>;
     auto tile_bytes() const -> usize { return tile_words_ * usize(sizeof(PathEdge)); }

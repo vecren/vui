@@ -159,7 +159,7 @@ struct DrawStats {
     Serial backdrop_filter_passes{}, backdrop_downsampled{}, backdrop_unavailable{}, backdrop_budget_skips{};
     Serial effect_passes{}, effect_capture_pixels{}, effect_filter_pixels{}, effect_pending{}, effect_unavailable{},
         effect_budget_skips{};
-    Serial path_edge_builds{}, path_edge_hits{};     // Painted paths only, after culling.
+    Serial path_edge_builds{}, path_edge_hits{}, path_scratch_edges{}; // Painted paths only, after culling.
     Serial path_tile_builds{}, path_tile_hits{}, path_tile_cache_bytes{};
     Serial image_prepare_visits{}, image_bindings{}; // Items scanned and distinct image bindings in this frame.
     Serial retained_resolve_hits{}, retained_cull_hits{};
@@ -170,6 +170,7 @@ struct DrawStats {
     Serial scissor_set_attempts{}, scissor_sets_issued{}, scissor_sets_redundant{};
     // Successful descriptor work during preparation, including presentation.
     Serial descriptor_pool_creates{}, descriptor_set_allocations{}, descriptor_update_calls{}, descriptor_writes{};
+    Serial descriptor_cache_hits{};
 };
 using CpuTiming = vui::CpuTiming;
 enum class GpuTimingStatus { Unsupported, Prepared, Pending, Available, Failed, Ambiguous };
@@ -178,6 +179,7 @@ struct FrameTimings {
     Serial submission{};
     CpuTiming prepare, resolve, visibility, record, acquire, present_reuse, queue_submit, poll, wait, present;
     CpuTiming graph_shape, graph_compile, graph_bind, graph_instantiate;
+    CpuTiming path_prepare, instance_data, path_upload, draw_prepare, descriptor_prepare;
     Serial acquire_unavailable{}, poll_pending{}, wait_timeouts{};
     GpuTimingStatus gpu_status{GpuTimingStatus::Unsupported};
     Index timestamp_valid_bits{};

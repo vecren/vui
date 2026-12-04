@@ -58,7 +58,7 @@ struct CurveEnds {
 
 struct EdgeList {
     Vec<PathEdge> &edges;
-    usize first, limit;
+    usize first, limit, cached;
     Option<Error> failure;
 
     auto fail(ref<str> name, auto actual, auto maximum) -> bool {
@@ -84,8 +84,8 @@ struct EdgeList {
             return true;
         if (edges.len() == limit) {
             const auto required = edges.len() + usize(1);
-            if (limit == max_frame_edges)
-                return fail("frame_path_edges"_str, required, max_frame_edges);
+            if (limit == max_frame_edges - cached)
+                return fail("frame_path_edges"_str, required + cached, max_frame_edges);
             return fail("path_edges_per_path"_str, required - first, max_path_edges);
         }
         edges.push(PathEdge{static_cast<float>(a.x), ay, static_cast<float>(b.x), by});
@@ -725,22 +725,24 @@ auto append_stroke(EdgeList &edges, const Path &path, Transform to_pixels, const
     }
     return stroker.finish(start, cursor, false, drew);
 }
-} // namespace
 
 auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixels, const Option<PathStroke> &stroke,
-                       Scalar raster_x, Scalar raster_y) -> Result<empty, Error> {
-    EdgeList list{edges, edges.len(), rstd::cmp::min(edges.len() + max_path_edges, max_frame_edges)};
-    const bool appended = stroke ? append_stroke(list, path, to_pixels, *stroke, raster_x, raster_y)
-                                 : append_fill(list, path, to_pixels);
+                       Scalar raster_x = 1, Scalar raster_y = 1, usize cached = {}) -> Result<empty, Error> {
+    const auto limit = rstd::cmp::min(edges.len() + max_path_edges, max_frame_edges - cached);
+    EdgeList list{edges, edges.len(), limit, cached};
+    const bool appended =
+        stroke ? append_stroke(list, path, to_pixels, *stroke, raster_x, raster_y) : append_fill(list, path, to_pixels);
     if (!appended)
         return Err(rstd::move(list.failure).unwrap());
     return Ok(empty{});
 }
+} // namespace
 
 void PathCache::clear() {
     entries_.clear();
     bytes_ = {};
     tile_words_ = {};
+    frame_cached_edges_ = {};
 }
 
 void PathCache::begin_frame(const SurfaceInfo &surface, PixelSize extent, float raster_x, float raster_y) {
@@ -750,6 +752,7 @@ void PathCache::begin_frame(const SurfaceInfo &surface, PixelSize extent, float 
         raster_ = raster;
         return;
     }
+    frame_cached_edges_ = {};
     entries_.retain([&](const PathCommand *, Entry &entry) {
         if (entry.used) {
             entry.used = false;
@@ -786,15 +789,15 @@ auto PathCache::append(Vec<PathEdge> &edges, Vec<PathEdge> &words, const Path &p
     const auto first = edges.len();
     PreparedPath prepared;
     if (entry && (*entry)->prepared) {
-        const auto &cached = **entry;
-        if (cached.edges.len() > max_frame_edges - edges.len())
-            return Err(Error::limit_exceeded("frame_path_edges"_str, edges.len() + cached.edges.len(), max_frame_edges));
-        edges.extend_from_slice(cached.edges.as_slice());
+        prepared.geometry = *(*entry)->prepared;
+        const auto required = first + frame_cached_edges_ + prepared.geometry.count;
+        if (required > max_frame_edges)
+            return Err(Error::limit_exceeded("frame_path_edges"_str, required, max_frame_edges));
+        frame_cached_edges_ += prepared.geometry.count;
         (*entry)->used = true;
-        prepared.geometry = *cached.prepared;
         prepared.edges_reused = true;
     } else {
-        auto built = append_path_edges(edges, path, to_pixels, stroke, raster_.x, raster_.y);
+        auto built = append_path_edges(edges, path, to_pixels, stroke, raster_.x, raster_.y, frame_cached_edges_);
         if (built.is_err())
             return Err(built.unwrap_err());
         prepared.geometry.count = edges.len() - first;
@@ -849,8 +852,9 @@ auto PathCache::append(Vec<PathEdge> &edges, Vec<PathEdge> &words, const Path &p
         return Ok(prepared);
     }
 
-    auto tile = append_path_tiles(words, edges.as_slice().subslice(first, prepared.geometry.count),
-                                  prepared.geometry.bounds, raster_.extent, even_odd, max_words);
+    const auto segments =
+        prepared.edges_reused ? (*entry)->edges.as_slice() : edges.as_slice().subslice(first, prepared.geometry.count);
+    auto tile = append_path_tiles(words, segments, prepared.geometry.bounds, raster_.extent, even_odd, max_words);
     if (tile.is_err())
         return Err(tile.unwrap_err());
     prepared.tile = tile.unwrap();
