@@ -740,6 +740,7 @@ auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixe
 void PathCache::clear() {
     entries_.clear();
     bytes_ = {};
+    tile_words_ = {};
 }
 
 void PathCache::begin_frame(const SurfaceInfo &surface, PixelSize extent, float raster_x, float raster_y) {
@@ -755,13 +756,16 @@ void PathCache::begin_frame(const SurfaceInfo &surface, PixelSize extent, float 
             return true;
         }
         bytes_ -= entry.bytes;
+        tile_words_ -= entry.tile_words();
         return false;
     });
 }
 
-auto PathCache::append(Vec<PathEdge> &edges, const Path &path, Transform to_pixels, const Option<PathStroke> &stroke)
+auto PathCache::append(Vec<PathEdge> &edges, Vec<PathEdge> &words, const Path &path, Transform to_pixels,
+                       const Option<PathStroke> &stroke, bool even_odd, usize max_words)
     -> Result<PreparedPath, Error> {
     constexpr usize max_entries{128}, max_bytes{2 * 1024 * 1024};
+    constexpr usize max_cached_words{8 * 1024 * 1024 / sizeof(PathEdge)};
     auto same_stroke = [](const Option<PathStroke> &a, const Option<PathStroke> &b) {
         if (!a || !b)
             return a.is_some() == b.is_some();
@@ -779,48 +783,81 @@ auto PathCache::append(Vec<PathEdge> &edges, const Path &path, Transform to_pixe
     auto entry = commands.is_empty() ? None<mut_ref<Entry>>() : entries_.get_mut(key);
     if (entry && ((*entry)->to_pixels != to_pixels || !same_stroke((*entry)->stroke, stroke)))
         entry = None();
+    const auto first = edges.len();
+    PreparedPath prepared;
     if (entry && (*entry)->prepared) {
         const auto &cached = **entry;
         if (cached.edges.len() > max_frame_edges - edges.len())
             return Err(Error::limit_exceeded("frame_path_edges"_str, edges.len() + cached.edges.len(), max_frame_edges));
         edges.extend_from_slice(cached.edges.as_slice());
         (*entry)->used = true;
-        auto prepared = *cached.prepared;
-        prepared.reused = true;
+        prepared.geometry = *cached.prepared;
+        prepared.edges_reused = true;
+    } else {
+        auto built = append_path_edges(edges, path, to_pixels, stroke, raster_.x, raster_.y);
+        if (built.is_err())
+            return Err(built.unwrap_err());
+        prepared.geometry.count = edges.len() - first;
+        const auto segments = edges.as_slice().subslice(first, prepared.geometry.count);
+        if (!segments.is_empty())
+            prepared.geometry.bounds = edge_bounds(segments);
+        if (entry) {
+            (*entry)->used = true;
+            const auto bytes = prepared.geometry.count * usize(sizeof(PathEdge));
+            if (bytes <= max_bytes - bytes_) {
+                (*entry)->edges = Vec<PathEdge>::from(segments);
+                (*entry)->prepared = Some(PathGeometry(prepared.geometry));
+                (*entry)->bytes += bytes;
+                bytes_ += bytes;
+            }
+        } else if (!commands.is_empty()) {
+            const auto previous = entries_.remove(key);
+            if (previous) {
+                bytes_ -= previous->bytes;
+                tile_words_ -= previous->tile_words();
+            }
+            const auto dash_bytes =
+                stroke && stroke->dashes ? stroke->dashes->intervals().len() * usize(sizeof(StrokeDashValue)) : usize();
+            const auto bytes = usize(sizeof(Entry)) + commands.len() * usize(sizeof(PathCommand)) + dash_bytes;
+            // Do not retain geometry or tile words for one-off paths.
+            if (entries_.len() < max_entries && bytes <= max_bytes - bytes_) {
+                entries_.insert(key, {Path(path),
+                                      stroke ? Some(stroke->clone()) : None<PathStroke>(),
+                                      to_pixels,
+                                      {},
+                                      {},
+                                      {},
+                                      bytes,
+                                      true});
+                bytes_ += bytes;
+            }
+        }
+    }
+    if (prepared.geometry.count == usize())
+        return Ok(prepared);
+
+    auto *program = entry && (*entry)->prepared ? &(*entry)->tiles[even_odd ? 1 : 0] : nullptr;
+    const auto base = words.len();
+    if (program && !program->is_empty()) {
+        const auto required = base + program->len();
+        if (required > max_words)
+            return Err(Error::limit_exceeded("path_tile_storage_words"_str, required, max_words));
+        // Shader offsets inside the program are relative to its base in this frame.
+        words.extend_from_slice(program->as_slice());
+        prepared.tile = Index(base.to_primitive());
+        prepared.tiles_reused = true;
         return Ok(prepared);
     }
 
-    const auto first = edges.len();
-    auto built = append_path_edges(edges, path, to_pixels, stroke, raster_.x, raster_.y);
-    if (built.is_err())
-        return Err(built.unwrap_err());
-    PreparedPath prepared{edges.len() - first};
-    const auto segments = edges.as_slice().subslice(first, prepared.count);
-    if (!segments.is_empty())
-        prepared.bounds = edge_bounds(segments);
-    if (entry) {
-        (*entry)->used = true;
-        const auto bytes = prepared.count * usize(sizeof(PathEdge));
-        if (bytes <= max_bytes - bytes_) {
-            (*entry)->edges = Vec<PathEdge>::from(segments);
-            (*entry)->prepared = Some(prepared);
-            (*entry)->bytes += bytes;
-            bytes_ += bytes;
-        }
-    } else if (!commands.is_empty()) {
-        const auto previous = entries_.remove(key);
-        if (previous)
-            bytes_ -= previous->bytes;
-        const auto dash_bytes = stroke && stroke->dashes
-                                    ? stroke->dashes->intervals().len() * usize(sizeof(StrokeDashValue))
-                                    : usize();
-        const auto bytes = usize(sizeof(Entry)) + commands.len() * usize(sizeof(PathCommand)) + dash_bytes;
-        // Do not copy edge data for one-off geometry, such as an animated path.
-        if (entries_.len() < max_entries && bytes <= max_bytes - bytes_) {
-            entries_.insert(key, {Path(path), stroke ? Some(stroke->clone()) : None<PathStroke>(), to_pixels, {}, {},
-                                  bytes, true});
-            bytes_ += bytes;
-        }
+    auto tile = append_path_tiles(words, edges.as_slice().subslice(first, prepared.geometry.count),
+                                  prepared.geometry.bounds, raster_.extent, even_odd, max_words);
+    if (tile.is_err())
+        return Err(tile.unwrap_err());
+    prepared.tile = tile.unwrap();
+    const auto count = words.len() - base;
+    if (program && count <= max_cached_words - tile_words_) {
+        *program = Vec<PathEdge>::from(words.as_slice().subslice(base, count));
+        tile_words_ += count;
     }
     return Ok(prepared);
 }

@@ -160,6 +160,7 @@ struct DrawStats {
     Serial effect_passes{}, effect_capture_pixels{}, effect_filter_pixels{}, effect_pending{}, effect_unavailable{},
         effect_budget_skips{};
     Serial path_edge_builds{}, path_edge_hits{};     // Painted paths only, after culling.
+    Serial path_tile_builds{}, path_tile_hits{}, path_tile_cache_bytes{};
     Serial image_prepare_visits{}, image_bindings{}; // Items scanned and distinct image bindings in this frame.
     Serial retained_resolve_hits{}, retained_cull_hits{};
     Serial retained_resolve_items{}, retained_cull_items{};

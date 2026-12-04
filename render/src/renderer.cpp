@@ -7,7 +7,6 @@ import :images;
 import :frame_resources;
 import :gradient;
 import :path;
-import :path.tiles;
 import :presentation_timing;
 import :timestamps;
 import :visibility;
@@ -1551,7 +1550,6 @@ auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, Ve
                    float scale_x, float scale_y, usize max_words) -> Result<empty, Error> {
     if (frame.paths.is_empty())
         return Ok(empty{});
-    const PixelSize extent{frame.extent.width, frame.extent.height};
     for (auto &items : frame.items) {
         usize kept{};
         auto keep = [&](usize index) {
@@ -1569,25 +1567,26 @@ auto prepare_paths(OwnedFrame &frame, PathCache &cache, Vec<PathEdge> &edges, Ve
             Transform to_pixels{Scalar(data.row0[0]) * scale_x, Scalar(data.row1[0]) * scale_y,
                                 Scalar(data.row0[1]) * scale_x, Scalar(data.row1[1]) * scale_y,
                                 Scalar(data.row0[2]) * scale_x, Scalar(data.row1[2]) * scale_y};
-            const auto first = edges.len();
             const auto &path = frame.paths[usize(item.resource_index)];
-            const auto geometry = rstd_try(cache.append(edges, path.path, to_pixels, path.stroke));
-            if (geometry.reused)
+            const auto prepared = rstd_try(
+                cache.append(edges, words, path.path, to_pixels, path.stroke, data.image_edges != 0, max_words));
+            if (prepared.edges_reused)
                 ++frame.stats->path_edge_hits;
             else
                 ++frame.stats->path_edge_builds;
-            const auto count = geometry.count;
-            if (count == usize())
+            if (prepared.geometry.count == usize())
                 continue;
-            const auto area = geometry.bounds;
-            const auto tile = rstd_try(append_path_tiles(words, edges.as_slice().subslice(first, count), area, extent,
-                                                         data.image_edges != 0, max_words));
+            if (prepared.tiles_reused)
+                ++frame.stats->path_tile_hits;
+            else
+                ++frame.stats->path_tile_builds;
+            const auto area = prepared.geometry.bounds;
             // The quad includes the antialiasing footprint of the subpixel samples.
             const RasterBounds quad{area.left - 1, area.top - 1, area.right + 1, area.bottom + 1};
             rectangle_values(data.rect, {quad.left / scale_x, quad.top / scale_y, (quad.right - quad.left) / scale_x,
                                          (quad.bottom - quad.top) / scale_y});
             transform_values(data, {});
-            data.params[0] = static_cast<float>(tile);
+            data.params[0] = static_cast<float>(prepared.tile);
             data.params[3] = 1;
             keep(index);
         }
@@ -3364,6 +3363,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     resolve.resume();
     self.path_cache.begin_frame(surface, {frame.extent.width, frame.extent.height}, raster_x, raster_y);
     rstd_try(prepare_paths(frame, self.path_cache, path_geometry, path_words, raster_x, raster_y, max_path_words));
+    frame.stats->path_tile_cache_bytes = self.path_cache.tile_bytes().to_primitive();
     // Instance references are exact integers stored in a float slot.
     const auto max_words =
         rstd::cmp::min(usize(max_storage_bytes / sizeof(GradientWord)), usize(1 << 24));
