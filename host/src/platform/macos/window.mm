@@ -105,7 +105,8 @@ struct MacosWindow {
     MacosTextState text_state;
     MacosGeometry dimensions;
     MacosDecoration decoration{MacosDecoration::System};
-    bool cancelling_text{}, pointer_inside{}, focused{}, window_drag_press{};
+    bool cancelling_text{}, pointer_inside{}, focused{}, window_drag_press{}, caption_clicked{};
+    NSEvent *pending_window_drag{};
     MacosWindow *retired_next{};
     void *retired_owner{};
     void (*destroy_owner)(void *){};
@@ -129,6 +130,7 @@ struct MacosWindow {
             [layer release];
             [window release];
             [surrounding release];
+            [pending_window_drag release];
         }
     }
     auto is_active() const -> bool { return callbacks.is_active(context); }
@@ -173,20 +175,52 @@ struct MacosWindow {
         if (is_active() && callbacks.geometry)
             callbacks.geometry(context, dimensions);
     }
+    auto in_caption(NSEvent *event) const -> bool {
+        if (!is_active() || decoration == MacosDecoration::System || dimensions.fullscreen || !callbacks.can_drag)
+            return false;
+        const auto point = [view convertPoint:event.locationInWindow fromView:nil];
+        return callbacks.can_drag(context, point.x, point.y);
+    }
+    void clear_window_drag() {
+        [pending_window_drag release];
+        pending_window_drag = nil;
+    }
     auto begin_window_move(NSEvent *event) -> bool {
         if (event.type != NSEventTypeLeftMouseDown)
             return false;
+        clear_window_drag();
+        window_drag_press = in_caption(event);
+        if (!window_drag_press) {
+            caption_clicked = false;
+            return false;
+        }
+        pending_window_drag = [event retain];
+        return true;
+    }
+    void drag_window(NSEvent *event) {
+        if (!pending_window_drag)
+            return;
+        const auto start = pending_window_drag.locationInWindow, current = event.locationInWindow;
+        const auto dx = current.x - start.x, dy = current.y - start.y;
+        if (dx * dx + dy * dy < 25)
+            return;
+        auto *press = pending_window_drag;
+        pending_window_drag = nil;
+        caption_clicked = false;
+        if (in_caption(press))
+            [window performWindowDragWithEvent:press];
+        [press release];
+    }
+    auto end_window_move(NSEvent *event) -> bool {
+        if (event.type != NSEventTypeLeftMouseUp || !window_drag_press)
+            return false;
         window_drag_press = false;
-        if (!is_active() || decoration == MacosDecoration::System || dimensions.fullscreen || !callbacks.can_drag)
-            return false;
-        auto point = [view convertPoint:event.locationInWindow fromView:nil];
-        if (!callbacks.can_drag(context, point.x, point.y))
-            return false;
-        window_drag_press = true;
-        if (event.clickCount == 2)
+        const bool clicked = pending_window_drag && in_caption(event);
+        const bool double_click = clicked && caption_clicked && pending_window_drag.clickCount == 2;
+        caption_clicked = clicked && !double_click;
+        clear_window_drag();
+        if (double_click)
             [window zoom:nil];
-        else
-            [window performWindowDragWithEvent:event];
         return true;
     }
     void pointer(NSEvent *native, MacosEventKind kind) {
@@ -210,8 +244,11 @@ struct MacosWindow {
     void focus(bool value) {
         if (focused == value)
             return;
-        if (!value)
+        if (!value) {
+            clear_window_drag();
+            caption_clicked = false;
             cancel_text();
+        }
         focused = value;
         MacosEvent event;
         event.kind = value ? MacosEventKind::FocusGained : MacosEventKind::FocusLost;
@@ -768,7 +805,9 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
         data_->pointer(event, ffi::MacosEventKind::Move);
 }
 - (void)mouseDragged:(NSEvent *)event {
-    if (data_ && !data_->window_drag_press)
+    if (data_ && data_->window_drag_press)
+        data_->drag_window(event);
+    else if (data_)
         [self mouseMoved:event];
 }
 - (void)rightMouseDragged:(NSEvent *)event {
@@ -790,10 +829,8 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
 - (void)mouseUp:(NSEvent *)event {
     if (!data_)
         return;
-    if (event.type == NSEventTypeLeftMouseUp && data_->window_drag_press) {
-        data_->window_drag_press = false;
+    if (data_->end_window_move(event))
         return;
-    }
     data_->pointer(event, ffi::MacosEventKind::Up);
 }
 - (void)rightMouseUp:(NSEvent *)event {

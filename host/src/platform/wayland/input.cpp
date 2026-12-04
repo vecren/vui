@@ -80,6 +80,7 @@ void WaylandInput::release_pointer() {
     if (!pointer_)
         return;
     flush_axis();
+    (void)chrome_input(ChromeInput::Cancel, pointer_surface_);
     InputEvent event;
     event.type = EventType::DeviceLost;
     event.device = pointer_device_;
@@ -201,6 +202,7 @@ void WaylandInput::leave(void *data, ffi::wl_pointer *, rstd::uint32_t, ffi::wl_
     if (!surface || surface != self.pointer_surface_)
         return;
     self.flush_axis();
+    (void)self.chrome_input(ChromeInput::Cancel, surface);
     if (self.pointer_focused_) {
         if (self.pointer_buttons_) {
             InputEvent cancel;
@@ -227,6 +229,8 @@ void WaylandInput::motion(void *data, ffi::wl_pointer *, rstd::uint32_t time, ff
     if (!self.pointer_surface_)
         return;
     self.position_ = {ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
+    if ((self.chrome_buttons_ & 1u) && self.chrome_input(ChromeInput::Move, self.pointer_surface_, self.position_))
+        return;
     self.update_pointer_cursor();
     if (!self.pointer_focused_)
         return;
@@ -256,9 +260,8 @@ void WaylandInput::button(void *data, ffi::wl_pointer *, rstd::uint32_t serial, 
     auto mask = 1u << (unsigned(event.button) - 1);
     if (state == ffi::WL_POINTER_BUTTON_STATE_PRESSED) {
         self.chrome_buttons_ &= ~mask;
-        if (!self.pointer_buttons_ && self.chrome_press_ &&
-            self.chrome_press_(self.chrome_context_, self.seat_, serial, self.pointer_surface_, self.position_,
-                               event.button)) {
+        if (!self.pointer_buttons_ &&
+            self.chrome_input(ChromeInput::Press, self.pointer_surface_, self.position_, event.button, serial, time)) {
             self.chrome_buttons_ |= mask;
             return;
         }
@@ -268,6 +271,8 @@ void WaylandInput::button(void *data, ffi::wl_pointer *, rstd::uint32_t serial, 
     } else {
         if (self.chrome_buttons_ & mask) {
             self.chrome_buttons_ &= ~mask;
+            (void)self.chrome_input(ChromeInput::Release, self.pointer_surface_, self.position_, event.button, serial,
+                                    time);
             self.update_pointer_cursor();
             return;
         }
@@ -332,8 +337,8 @@ void WaylandInput::touch_down(void *data, ffi::wl_touch *, rstd::uint32_t serial
     if ((!content && !self.is_resize_surface(surface)) || self.contact(id))
         return;
     Point pos{ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
-    if (self.contacts_.is_empty() && !self.pointer_buttons_ && self.chrome_press_ &&
-        self.chrome_press_(self.chrome_context_, self.seat_, serial, surface, pos, PointerButton::Primary))
+    if (self.contacts_.is_empty() && !self.pointer_buttons_ &&
+        self.chrome_input(ChromeInput::TouchPress, surface, pos, PointerButton::Primary, serial, time))
         return;
     if (!content)
         return;

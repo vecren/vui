@@ -25,6 +25,7 @@ inline constexpr auto alias_XC_bottom_right_corner = XC_bottom_right_corner;
 inline constexpr auto alias_AnyPropertyType = AnyPropertyType;
 inline constexpr auto alias_ButtonPress = ButtonPress;
 inline constexpr auto alias_ButtonPressMask = ButtonPressMask;
+inline constexpr auto alias_Button1Mask = Button1Mask;
 inline constexpr auto alias_ButtonRelease = ButtonRelease;
 inline constexpr auto alias_ButtonReleaseMask = ButtonReleaseMask;
 inline constexpr auto alias_ClientMessage = ClientMessage;
@@ -99,6 +100,7 @@ inline constexpr auto alias_XNFilterEvents = XNFilterEvents;
 #undef AnyPropertyType
 #undef ButtonPress
 #undef ButtonPressMask
+#undef Button1Mask
 #undef ButtonRelease
 #undef ButtonReleaseMask
 #undef ClientMessage
@@ -207,6 +209,7 @@ using ::XSizeHints;
 inline constexpr auto AnyPropertyType = alias_AnyPropertyType;
 inline constexpr auto ButtonPress = alias_ButtonPress;
 inline constexpr auto ButtonPressMask = alias_ButtonPressMask;
+inline constexpr auto Button1Mask = alias_Button1Mask;
 inline constexpr auto ButtonRelease = alias_ButtonRelease;
 inline constexpr auto ButtonReleaseMask = alias_ButtonReleaseMask;
 inline constexpr auto ClientMessage = alias_ClientMessage;

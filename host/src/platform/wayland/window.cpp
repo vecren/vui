@@ -332,9 +332,10 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
         resize_border_.open(connection_, surface_);
         connection_.input().set_chrome_handler(
             this,
-            [](void *data, ffi::wl_seat *seat, rstd::uint32_t serial, ffi::wl_surface *surface, Point position,
-               PointerButton button) {
-                return static_cast<WaylandWindow *>(data)->chrome_press(seat, serial, surface, position, button);
+            [](void *data, ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
+               PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) {
+                return static_cast<WaylandWindow *>(data)->chrome_input(seat, surface, type, position, button, serial,
+                                                                        time);
             },
             [](void *data, ffi::wl_surface *surface) {
                 return static_cast<WaylandWindow *>(data)->resize_border_.edges(surface) != 0;
@@ -456,6 +457,8 @@ auto WaylandWindow::set_chrome_regions(slice<WindowChromeRegion> regions, Serial
     if (generation == revision_ + 1) {
         chrome_regions_ = Vec<WindowChromeRegion>::from(regions);
         chrome_generation_ = generation;
+        if (regions.is_empty())
+            caption_.cancel();
     }
     return Ok(empty{});
 }
@@ -465,15 +468,47 @@ auto WaylandWindow::resize_edges(ffi::wl_surface *surface, Point position) const
                                allowed_resize_edges());
 }
 
-auto WaylandWindow::chrome_press(ffi::wl_seat *seat, rstd::uint32_t serial, ffi::wl_surface *surface, Point position,
-                                 PointerButton button) -> bool {
-    if (!toplevel_ || !seat || !configured_ || fullscreen_ || suspended_)
+auto WaylandWindow::chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
+                                 PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) -> bool {
+    if (type == ChromeInput::Cancel || !toplevel_ || !seat || !configured_ || fullscreen_ || suspended_) {
+        caption_.cancel();
         return false;
-    if (pending_ &&
-        (pending_->state.width != width_ || pending_->state.height != height_ ||
-         pending_->state.fullscreen != fullscreen_ || pending_->state.maximized != maximized_ ||
-         pending_->state.tiled != tiled_))
+    }
+    if (pending_ && (pending_->state.width != width_ || pending_->state.height != height_ ||
+                     pending_->state.fullscreen != fullscreen_ || pending_->state.maximized != maximized_ ||
+                     pending_->state.tiled != tiled_)) {
+        caption_.cancel();
         return false;
+    }
+
+    const bool have_regions = surface == surface_ && chrome_generation_ == revision_ + 1;
+    const bool over_caption = have_regions && Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position) &&
+                              window_chrome_role_at(chrome_regions_.as_slice(), position) == WindowChromeRole::Drag;
+    if (type == ChromeInput::Move) {
+        if (!caption_.pending())
+            return false;
+        if (!have_regions || chrome_regions_.is_empty()) {
+            caption_.cancel();
+        } else if (caption_.drag(position)) {
+            // The serial belongs to the press and is valid while its implicit grab is held.
+            ffi::xdg_toplevel_move(toplevel_, seat, caption_serial_);
+        }
+        return true;
+    }
+    if (type == ChromeInput::Release) {
+        if (button == PointerButton::Primary && caption_.release(position, time, over_caption)) {
+            if (auto value = maximized())
+                (void)set_maximized(!*value);
+        }
+        return false;
+    }
+
+    if (type == ChromeInput::Press && button == PointerButton::Primary && over_caption) {
+        caption_serial_ = serial;
+        caption_.press(position);
+        return true;
+    }
+    caption_.cancel();
 
     if (surface != surface_) {
         if (button != PointerButton::Primary)
@@ -484,21 +519,13 @@ auto WaylandWindow::chrome_press(ffi::wl_seat *seat, rstd::uint32_t serial, ffi:
         }
         return false;
     }
-    if (!Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position))
-        return false;
-
-    auto role = chrome_generation_ == revision_ + 1 ? window_chrome_role_at(chrome_regions_.as_slice(), position)
-                                                    : WindowChromeRole::Client;
-    if (button == PointerButton::Secondary && role == WindowChromeRole::Drag &&
+    if (button == PointerButton::Secondary && over_caption &&
         (ffi::xdg_toplevel_get_version(toplevel_) < 5 || menu_capability_ == Some(true))) {
         ffi::xdg_toplevel_show_window_menu(toplevel_, seat, serial, rstd::int32_t(position.x),
                                            rstd::int32_t(position.y));
         return true;
     }
-    if (button != PointerButton::Primary)
-        return false;
-
-    if (role == WindowChromeRole::Drag) {
+    if (type == ChromeInput::TouchPress && over_caption) {
         ffi::xdg_toplevel_move(toplevel_, seat, serial);
         return true;
     }
@@ -687,6 +714,7 @@ void WaylandWindow::deactivate() {
     clear_resize_frame();
     reset_frame_pacing();
     connection_.input().set_chrome_handler(nullptr, nullptr);
+    caption_.cancel();
     (void)connection_.input().set_text_input(None());
     connection_.input().clipboard().close();
 }

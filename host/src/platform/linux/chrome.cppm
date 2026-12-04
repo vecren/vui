@@ -2,6 +2,57 @@ module vui.host:platform.linux.chrome;
 import :window;
 
 namespace vui::host::detail {
+using namespace rstd::prelude;
+
+class CaptionGesture {
+    struct Click {
+        Point position;
+        rstd::uint32_t time;
+    };
+    Option<Point> press_;
+    Option<Click> click_;
+
+    static auto nearby(Point from, Point to) -> bool {
+        constexpr Scalar threshold = 5;
+        const auto dx = from.x - to.x, dy = from.y - to.y;
+        return dx * dx + dy * dy < threshold * threshold;
+    }
+
+  public:
+    auto pending() const -> bool { return bool(press_); }
+    void press(Point position) { press_ = Some(position); }
+    void cancel() {
+        press_ = None();
+        click_ = None();
+    }
+
+    auto drag(Point position) -> Option<Point> {
+        if (!press_ || nearby(*press_, position))
+            return None();
+        const auto origin = *press_;
+        cancel();
+        return Some(Point(origin));
+    }
+
+    auto release(Point position, rstd::uint32_t time, bool over_caption) -> bool {
+        constexpr rstd::uint32_t double_click_ms = 400;
+        if (!press_)
+            return false;
+        const auto origin = *press_;
+        press_ = None();
+        if (!over_caption || !nearby(origin, position)) {
+            click_ = None();
+            return false;
+        }
+        if (click_ && nearby(click_->position, position) && rstd::uint32_t(time - click_->time) <= double_click_ms) {
+            click_ = None();
+            return true;
+        }
+        click_ = Some(Click{position, time});
+        return false;
+    }
+};
+
 enum ChromeEdge : unsigned { ChromeTop = 1, ChromeBottom = 2, ChromeLeft = 4, ChromeRight = 8 };
 
 auto chrome_resize_edges(Point position, Size size) -> unsigned {

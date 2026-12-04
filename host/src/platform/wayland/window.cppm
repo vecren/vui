@@ -3,6 +3,7 @@ import :platform.wayland.connection;
 import :platform.wayland.ffi;
 import :platform.wayland.resize_border;
 import :platform.wayland.shadow;
+import :platform.linux.chrome;
 import :display;
 import :window;
 import vui.render;
@@ -37,6 +38,8 @@ class WaylandWindow {
     Scalar client_corner_radius_{default_client_corner_radius};
     Vec<WindowChromeRegion> chrome_regions_;
     Serial chrome_generation_{};
+    CaptionGesture caption_;
+    rstd::uint32_t caption_serial_{};
     rstd::uint32_t width_{}, height_{};
     rstd::uint32_t minimum_width_{}, minimum_height_{};
     rstd::uint32_t windowed_width_{}, windowed_height_{};
@@ -137,8 +140,8 @@ class WaylandWindow {
     static void bounds(void *, ffi::xdg_toplevel *, rstd::int32_t, rstd::int32_t) {}
     static void capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array *values);
     auto resize_edges(ffi::wl_surface *surface, Point position) const -> unsigned;
-    auto chrome_press(ffi::wl_seat *seat, rstd::uint32_t serial, ffi::wl_surface *surface, Point position,
-                      PointerButton button) -> bool;
+    auto chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
+                      PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) -> bool;
 
     ffi::xdg_surface_listener surface_listener_{configure};
     ffi::xdg_toplevel_listener toplevel_listener_{resize, request_close, bounds, capabilities};

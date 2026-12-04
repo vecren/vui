@@ -1,6 +1,9 @@
 export module vui.examples.gallery.desktop;
 import vui.examples.gallery;
 import vui.examples;
+import vui.compose;
+import vui.compose.window_caption;
+import vui.host.chrome;
 import rstd;
 
 using namespace vui;
@@ -9,13 +12,84 @@ using namespace rstd::literals;
 
 namespace {
 using Gallery = examples::gallery::View;
+namespace cx = vui::compose;
+constexpr Scalar caption_height = 34;
+
+auto caption_button(const cx::WindowCaptionButton &button) -> cx::Element {
+    using Action = cx::WindowCaptionAction;
+    auto glyph = "×"_str, name = "Close window"_str;
+    switch (button.action) {
+    case Action::Minimize:
+        glyph = "−"_str;
+        name = "Minimize window"_str;
+        break;
+    case Action::Maximize:
+        glyph = "□"_str;
+        name = "Maximize window"_str;
+        break;
+    case Action::Restore:
+        glyph = "❐"_str;
+        name = "Restore window"_str;
+        break;
+    case Action::Close:
+        break;
+    }
+    const auto ink = Color::from_srgba8(246, 246, 246, button.enabled ? 255 : 125).unwrap();
+    auto title = cx::text(glyph)
+                     .color(ink)
+                     .format(TextFormatBuilder{}.family("Noto Sans"_str).size(17).build())
+                     .style(NodeStyleBuilder{}
+                                .horizontal(Alignment::Center)
+                                .vertical(Alignment::Center)
+                                .hit_test_visible(false)
+                                .build());
+    const auto highlight =
+        button.action == Action::Close ? Color::from_srgba8(152, 41, 49).unwrap() : Color{.12, .12, .12, .12};
+    auto style = ButtonStyleBuilder{}.normal({0, 0, 0, 0}).pressed(highlight).focused(highlight).radius(5).build();
+    auto action =
+        cx::button(rstd::move(title), button.activate, style)
+            .style(NodeStyleBuilder{}.width(38).height(28).vertical(Alignment::Center).enabled(button.enabled).build());
+    if (button.reference)
+        action = rstd::move(action).reference(*button.reference);
+    auto semantics = Button::default_semantics();
+    semantics.label = String::make(name);
+    return cx::with_semantics(rstd::move(action), rstd::move(semantics));
+}
+
+[[vui::compose]]
+auto caption_view(cx::Borrowed<host::WindowCaption> caption) -> cx::Element {
+    const auto state = cx::read(caption->value()).value();
+    if (!state.visible)
+        return cx::Stack{}.hit_self(false);
+    auto controls = caption->controls(state);
+    Vec<cx::Element> buttons;
+    for (const auto &button : *controls.buttons)
+        buttons.push(caption_button(button));
+    auto title = cx::text("vui gallery"_str)
+                     .color(Color::from_srgba8(246, 246, 246).unwrap())
+                     .format(TextFormatBuilder{}.family("Noto Sans"_str).size(13).bold(true).build())
+                     .style(NodeStyleBuilder{}
+                                .horizontal(Alignment::Stretch)
+                                .vertical(Alignment::Center)
+                                .padding(8)
+                                .hit_test_visible(false)
+                                .build())
+                     .weight(1);
+    return cx::Row{rstd::move(title), cx::Row{rstd::move(buttons)}.gap(1).reference(controls.buttons_region)}
+        .style(
+            NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(caption_height).padding(3).hit_self(false).build())
+        .reference(controls.drag_region);
+}
 
 auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, unsigned &limit, bool &clip_elision,
-                bool &diagnostics) -> bool {
+                bool &diagnostics, bool &client_decoration) -> bool {
     int remaining = 1;
     for (int i = 1; i < argc; ++i) {
-        if (rstd::ffi::CStr::from_ptr(argv[i]).to_str().unwrap_or(""_str) == "--diagnostics"_str)
+        const auto argument = rstd::ffi::CStr::from_ptr(argv[i]).to_str().unwrap_or(""_str);
+        if (argument == "--diagnostics"_str)
             diagnostics = true;
+        else if (argument == "--csd"_str)
+            client_decoration = true;
         else
             argv[remaining++] = argv[i];
     }
@@ -64,7 +138,7 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
     }
     rstd::io::eprintln("usage: vui-gallery --canvas <256|1024|4096|fourier|cube|gradient|spirv|svg|svg-caps|svg-joins|"
                       "svg-gradients|svg-use|svg-clips|svg-composite|svg-stroke|svg-effects> "
-                      "[frame-count] [--clip-elision] [--diagnostics]");
+                      "[frame-count] [--clip-elision] [--diagnostics] [--csd]");
     return false;
 }
 
@@ -129,23 +203,34 @@ struct CanvasProfile {
 int main(int argc, char **argv) {
     unsigned limit{};
     Option<Gallery::CanvasLaunch> canvas;
-    bool clip_elision{}, diagnostics{};
-    if (!parse_args(argc, argv, canvas, limit, clip_elision, diagnostics)) return 2;
+    bool clip_elision{}, diagnostics{}, client_decoration{};
+    if (!parse_args(argc, argv, canvas, limit, clip_elision, diagnostics, client_decoration)) return 2;
     examples::Application app;
-    if (!app.open("vui gallery", 800, 600, canvas.is_none(),
-                  {.timings = true, .clip_elision = clip_elision}, diagnostics))
+    const auto decoration = client_decoration ? host::WindowDecoration::Client : host::WindowDecoration::System;
+    if (!app.open({.title = "vui gallery", .width = 800, .height = 600, .validation = canvas.is_none(),
+                   .draw = {.timings = true, .clip_elision = clip_elision}, .decoration = decoration,
+                   .diagnostics = diagnostics}))
         return 1;
     auto &ui = app.session.document();
+    state::Graph window_state;
+    host::WindowCaption caption(app.native(), window_state, decoration);
     Gallery gallery(app.session, canvas);
-    if (gallery.mount().is_err()) return 1;
+    Option<cx::Element> bar;
+    if (client_decoration) bar = Some(caption_view(cx::borrow(caption)));
+    if (gallery.mount(rstd::move(bar)).is_err()) return 1;
     Serial animation_samples{}, animation_completions{};
     Scalar opacity_min{1}, opacity_max{};
     gpu::TextCacheStats cache; gpu::ImageCacheStats images;
     CanvasProfile profile;
+    Serial surface_generation{};
     auto result = app.run(limit, [&](const SurfaceInfo &surface) {
-        auto size = surface.logical_size;
-        gallery.resize(size, {0, 0, size.width, size.height}).unwrap();
-    }, [&](const AdvanceResult &update) {
+        const auto size = surface.logical_size;
+        const auto content = client_decoration ? caption.update(size, caption_height) : size;
+        surface_generation = surface.generation;
+        gallery.resize(size, {0, size.height - content.height, content.width, content.height}).unwrap();
+    }, [&](const AdvanceResult &update) -> Result<empty, UiError> {
+        if (client_decoration && caption.publish(surface_generation, gallery.popup_open()).is_err())
+            return Err(UiError::InvalidValue);
         for (const auto &event : ui.poll_animation_events())
             if (event.reason == AnimationEndReason::Finished) ++animation_completions;
         auto node = gallery.picture();

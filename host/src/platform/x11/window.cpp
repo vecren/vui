@@ -124,12 +124,13 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
         xi_.set_chrome_handler([](void *data, const ffi::XIDeviceEvent &event) {
             auto &self = *static_cast<X11Window *>(data);
             Point position{event.event_x, event.event_y};
-            if (event.evtype == ffi::XI_Motion) {
-                self.update_chrome_cursor(self.resize_edges(position));
-                return false;
-            }
-            return self.chrome_button(position, {event.root_x, event.root_y}, event.deviceid,
-                                      event.evtype == ffi::XI_ButtonPress);
+            Point root{event.root_x, event.root_y};
+            if (event.evtype == ffi::XI_Motion)
+                return self.chrome_motion(position, root, event.deviceid,
+                                          event.buttons.mask_len > 0 && event.buttons.mask &&
+                                              (event.buttons.mask[0] & 2));
+            return self.chrome_button(position, root, event.deviceid, event.evtype == ffi::XI_ButtonPress,
+                                      rstd::uint32_t(event.time));
         });
     clipboard_.open(api(), native, root);
     (void)clipboard_owner_.open(api().XDisplayString(native));
@@ -293,6 +294,8 @@ auto X11Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial gen
     if (generation == revision_ + 1) {
         chrome_regions_ = Vec<WindowChromeRegion>::from(regions);
         chrome_generation_ = generation;
+        if (regions.is_empty())
+            cancel_caption();
     }
     return Ok(empty{});
 }
@@ -367,24 +370,72 @@ auto X11Window::send_move_resize(Point root_position, long direction) -> bool {
     return sent != 0;
 }
 
-auto X11Window::chrome_button(Point position, Point root, int device, bool pressed) -> bool {
+auto X11Window::caption_at(Point position) const -> bool {
+    return chrome_generation_ == revision_ + 1 && !resize_edges(position) &&
+           window_chrome_role_at(chrome_regions_.as_slice(), position) == WindowChromeRole::Drag;
+}
+
+void X11Window::cancel_caption() {
+    if (caption_.pending())
+        chrome_pointer_ = None();
+    caption_.cancel();
+}
+
+auto X11Window::begin_move_resize(Point root, long direction, int device) -> bool {
+    if (device > 0) {
+        auto xi = connection_.xi_dispatch();
+        if (!xi || xi->XIUngrabDevice(display(), device, ffi::CurrentTime) != ffi::Success)
+            return false;
+    } else {
+        api().XUngrabPointer(display(), ffi::CurrentTime);
+    }
+    return send_move_resize(root, direction);
+}
+
+auto X11Window::chrome_motion(Point position, Point root, int device, bool held) -> bool {
+    if (!caption_.pending() || chrome_pointer_ != Some(device)) {
+        update_chrome_cursor(resize_edges(position));
+        return false;
+    }
+    if (!held) {
+        cancel_caption();
+        return false;
+    }
+    if (auto origin = caption_.drag(root)) {
+        constexpr long move = 8;
+        if (chrome_generation_ == revision_ + 1 && !chrome_regions_.is_empty() && fullscreen() != Some(true) &&
+            state_.supports_move_resize())
+            (void)begin_move_resize(*origin, move, device);
+    }
+    return true;
+}
+
+auto X11Window::chrome_button(Point position, Point root, int device, bool pressed, rstd::uint32_t time) -> bool {
     if (!pressed) {
         if (chrome_pointer_ != Some(device))
             return false;
         chrome_pointer_ = None();
+        if (caption_.pending()) {
+            if (caption_.release(root, time, caption_at(position))) {
+                if (auto value = maximized())
+                    (void)set_maximized(!*value);
+            }
+            return true;
+        }
         // The window manager may not have acquired its grab before the release.
         constexpr long cancel = 11;
         (void)send_move_resize({}, cancel);
         return true;
     }
     chrome_pointer_ = None();
-    if (decoration_policy_ == WindowDecoration::System || !state_.supports_move_resize() ||
-        fullscreen() == Some(true) || pointer_grabbed_ || xi_.has_implicit_pointer_capture() ||
-        !Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position) || !finite(root.x) || !finite(root.y))
+    if (decoration_policy_ == WindowDecoration::System || fullscreen() == Some(true) || pointer_grabbed_ ||
+        xi_.has_implicit_pointer_capture() || !Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position) ||
+        !finite(root.x) || !finite(root.y)) {
+        caption_.cancel();
         return false;
+    }
 
-    constexpr long move = 8;
-    long direction = move;
+    long direction;
     switch (resize_edges(position)) {
     case ChromeTop | ChromeLeft:
         direction = 0;
@@ -411,19 +462,16 @@ auto X11Window::chrome_button(Point position, Point root, int device, bool press
         direction = 7;
         break;
     default:
-        break;
-    }
-    if (direction == move && (chrome_generation_ != revision_ + 1 ||
-                              window_chrome_role_at(chrome_regions_.as_slice(), position) != WindowChromeRole::Drag))
-        return false;
-    if (device > 0) {
-        auto xi = connection_.xi_dispatch();
-        if (!xi || xi->XIUngrabDevice(display(), device, ffi::CurrentTime) != ffi::Success)
+        if (!caption_at(position)) {
+            caption_.cancel();
             return false;
-    } else {
-        api().XUngrabPointer(display(), ffi::CurrentTime);
+        }
+        caption_.press(root);
+        chrome_pointer_ = Some(device);
+        return true;
     }
-    if (!send_move_resize(root, direction))
+    caption_.cancel();
+    if (!state_.supports_move_resize() || !begin_move_resize(root, direction, device))
         return false;
     chrome_pointer_ = Some(device);
     return true;
@@ -436,6 +484,7 @@ auto X11Window::capture(bool enabled) -> NativeCaptureResult {
         return NativeCaptureResult::Succeeded;
     auto display = connection_.display();
     if (enabled) {
+        cancel_caption();
         if (xi_.has_implicit_pointer_capture())
             return NativeCaptureResult::Succeeded;
         auto result = api().XGrabPointer(display, window_, 1,
@@ -516,6 +565,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             close_requested_ = true;
         } else if (event.type == ffi::UnmapNotify) {
             pointer_grabbed_ = false;
+            caption_.cancel();
             chrome_pointer_ = None();
             text_.focus(false);
             xi_.clear_contacts();
@@ -545,6 +595,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             input.type = event.type == ffi::FocusIn ? EventType::WindowFocusGained : EventType::WindowFocusLost;
             text_.focus(event.type == ffi::FocusIn);
             if (event.type == ffi::FocusOut) {
+                cancel_caption();
                 (void)capture(false);
                 for (auto &key : pressed_)
                     key = false;
@@ -604,6 +655,10 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
                                                           : EventType::WindowPointerLeave;
             if (event.type == ffi::MotionNotify) {
                 input.position = {Scalar(event.xmotion.x), Scalar(event.xmotion.y)};
+                if (!event.xmotion.send_event &&
+                    chrome_motion(input.position, {Scalar(event.xmotion.x_root), Scalar(event.xmotion.y_root)}, 0,
+                                  event.xmotion.state & ffi::Button1Mask))
+                    continue;
                 input.modifiers = modifiers(event.xmotion.state);
                 input.sample_time = native_time(rstd::uint32_t(event.xmotion.time));
             } else {
@@ -622,7 +677,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             input.modifiers = modifiers(event.xbutton.state);
             if (button == 1 && !event.xbutton.send_event &&
                 chrome_button(input.position, {Scalar(event.xbutton.x_root), Scalar(event.xbutton.y_root)}, 0,
-                              event.type == ffi::ButtonPress))
+                              event.type == ffi::ButtonPress, rstd::uint32_t(event.xbutton.time)))
                 continue;
             if (button >= 4 && button <= 7) {
                 if (event.type == ffi::ButtonRelease)
@@ -788,6 +843,7 @@ void X11Window::close() {
     connection_.close();
     close_requested_ = false;
     chrome_generation_ = 0;
+    caption_.cancel();
     chrome_regions_.clear();
     chrome_pointer_ = None();
     chrome_cursor_edges_ = 0;

@@ -138,7 +138,7 @@ auto tab(cx::Borrowed<Tabs> tabs, const TabButtons &buttons, Page page, bool sel
 }
 
 [[vui::compose]]
-auto tab_list(cx::Borrowed<Tabs> tabs, Page current, Scalar width, bool desktop) -> cx::Element {
+auto tab_list(cx::Borrowed<Tabs> tabs, Page current, Scalar width, bool desktop, bool show_wordmark) -> cx::Element {
     auto remembered = cx::remember<TabButtons>([] { return TabButtons{}; });
     auto buttons = remembered.get();
     if (buttons.is_err())
@@ -146,8 +146,6 @@ auto tab_list(cx::Borrowed<Tabs> tabs, Page current, Scalar width, bool desktop)
     constexpr Scalar padding = 12;
     constexpr Scalar spacing = 6;
     const auto tab_width = rstd::cmp::max(Scalar(0), (width - 2 * padding - (tab_count - 1) * spacing) / tab_count);
-    auto wordmark = label("vui gallery"_str, 20, foreground, true)
-        .style(label_style().horizontal(desktop ? Alignment::Start : Alignment::Center).build());
     auto items = cx::elements({
         tab(tabs, **buttons, Page::Controls, current == Page::Controls, desktop, tab_width),
         tab(tabs, **buttons, Page::Lists, current == Page::Lists, desktop, tab_width),
@@ -155,8 +153,12 @@ auto tab_list(cx::Borrowed<Tabs> tabs, Page current, Scalar width, bool desktop)
         tab(tabs, **buttons, Page::Canvas, current == Page::Canvas, desktop, tab_width),
     });
     auto group = desktop ? cx::Element{cx::Column{rstd::move(items)}} : cx::Element{cx::Row{rstd::move(items)}};
-    return cx::Column{rstd::move(wordmark),
-                      rstd::move(group).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()).gap(spacing)}
+    Vec<cx::Element> sections;
+    if (show_wordmark)
+        sections.push(label("vui gallery"_str, 20, foreground, true)
+                          .style(label_style().horizontal(desktop ? Alignment::Start : Alignment::Center).build()));
+    sections.push(rstd::move(group).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()).gap(spacing));
+    return cx::Column{rstd::move(sections)}
         .style(fill().padding(padding).background(navigation_surface).build())
         .gap(desktop ? 26 : 10);
 }
@@ -169,7 +171,8 @@ auto tab_panel(Page page, Page current, cx::Element content) -> cx::Element {
 auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::NodeRef picture,
                      cx::Borrowed<state::Cell<bool>> dialog_open, state::Value<Insets> insets,
                      const TextEdit &controls_edit, cx::Borrowed<ChoiceState> choices, state::Value<Scalar> width,
-                     state::Value<Scalar> height, cx::Borrowed<state::Cell<CanvasOptions>> canvas_options,
+                     state::Value<Scalar> height, bool show_wordmark,
+                     cx::Borrowed<state::Cell<CanvasOptions>> canvas_options,
                      cx::Borrowed<CanvasRecording> canvas_recording) -> cx::Element {
     auto selected = cx::read(tabs->selected.value());
     auto available = cx::read(width);
@@ -192,8 +195,7 @@ auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::
             tab_panel(Page::Canvas, current, rstd::move(canvas_page)),
         }
             .style(fill().hit_self(false).build());
-    auto navigation = GalleryLayout::wide(available.value()) ? tab_list(tabs, current, available.value(), true)
-                                                             : tab_list(tabs, current, available.value(), false);
+    auto navigation = tab_list(tabs, current, available.value(), GalleryLayout::wide(available.value()), show_wordmark);
     auto body = layout_part(GalleryLayout{}, cx::elements({
                                                  rstd::move(navigation),
                                                  label(page_title(current), 30, foreground, true),
@@ -211,6 +213,7 @@ export namespace examples::gallery {
 class View {
     UiSession &session_;
     UiId background_, top_bar_, root_;
+    Option<UiId> caption_root_;
     cx::NodeRef picture_;
     state::Graph graph_;
     LevelRows rows_{graph_};
@@ -223,7 +226,7 @@ class View {
     ChoiceState choices_{graph_.cell(ActiveChoice{}).unwrap()};
     state::Cell<CanvasOptions> canvas_options_;
     CanvasRecording canvas_recording_;
-    Option<cx::Composition> composition_;
+    Option<cx::Composition> composition_, caption_composition_;
 
   public:
     static constexpr Serial canvas_warmup_frames = detail::canvas_warmup;
@@ -247,7 +250,7 @@ class View {
                                                     .scene = canvas ? canvas->scene : CanvasScene::Particles,
                                                     .svg = {.sample = canvas ? canvas->svg_sample : SvgSample::Fill}}).unwrap()) {}
 
-    auto mount() -> Result<empty, UiError> {
+    auto mount(Option<cx::Element> caption = {}) -> Result<empty, UiError> {
         auto &ui = session_.document();
         auto service = Box<vectext::SystemTextService>::make();
         auto installed = ui.set_text_service(
@@ -264,6 +267,12 @@ class View {
         auto root = ui.append<Stack>(background_, fill().hit_self(false).build());
         if (root.is_err()) return Err(root.unwrap_err());
         root_ = root.unwrap();
+        if (caption) {
+            auto chrome = ui.append<Stack>(background_, fill().hit_self(false).build());
+            if (chrome.is_err())
+                return Err(chrome.unwrap_err());
+            caption_root_ = Some(chrome.unwrap());
+        }
         auto mounted = ui.mount(background_);
         if (mounted.is_err()) return mounted;
 
@@ -271,11 +280,21 @@ class View {
         if (made.is_err()) return Err(UiError::LayoutFailed);
         auto composition = made.unwrap();
         auto content = gallery_content(cx::borrow(tabs_), cx::borrow(rows_), picture_, cx::borrow(dialog_open_),
-            dialog_insets_.value(), controls_edit_, cx::borrow(choices_), width_.value(), height_.value(),
-            cx::borrow(canvas_options_), cx::borrow(canvas_recording_));
+                                       dialog_insets_.value(), controls_edit_, cx::borrow(choices_), width_.value(),
+                                       height_.value(), caption_root_.is_none(), cx::borrow(canvas_options_),
+                                       cx::borrow(canvas_recording_));
         auto applied = composition.set_content(rstd::move(content));
         if (applied.is_err()) return Err(UiError::PaintFailed);
         composition_ = Some(rstd::move(composition));
+        if (caption_root_) {
+            auto made_caption = cx::Composition::create(session_, *caption_root_);
+            if (made_caption.is_err())
+                return Err(UiError::LayoutFailed);
+            auto chrome = made_caption.unwrap();
+            if (chrome.set_content(rstd::move(caption).unwrap()).is_err())
+                return Err(UiError::PaintFailed);
+            caption_composition_ = Some(rstd::move(chrome));
+        }
         return Ok(empty{});
     }
 
@@ -285,6 +304,12 @@ class View {
         if (resized.is_err()) return resized;
         resized = ui.set_layout(top_bar_, LayoutStyleBuilder{}.width(surface.width).height(viewport.y).build());
         if (resized.is_err()) return resized;
+        if (caption_root_) {
+            resized =
+                ui.set_layout(*caption_root_, LayoutStyleBuilder{}.width(surface.width).height(viewport.y).build());
+            if (resized.is_err())
+                return resized;
+        }
         const auto width = rstd::min(Scalar(1000), viewport.width);
         resized = ui.set_layout(root_, LayoutStyleBuilder{}.width(width).height(viewport.height).build());
         if (resized.is_err()) return resized;
@@ -293,8 +318,15 @@ class View {
         if (moved.is_err()) return moved;
         if (width_.set(width).is_err()) return Err(UiError::InvalidValue);
         if (height_.set(viewport.height).is_err()) return Err(UiError::InvalidValue);
-        return dialog_insets_.set(examples::content_insets(surface, viewport)).is_ok()
-            ? Result<empty, UiError>(Ok(empty{})) : Result<empty, UiError>(Err(UiError::InvalidValue));
+        const auto insets = caption_root_ ? Insets{} : examples::content_insets(surface, viewport);
+        return dialog_insets_.set(insets).is_ok() ? Result<empty, UiError>(Ok(empty{}))
+                                                  : Result<empty, UiError>(Err(UiError::InvalidValue));
+    }
+
+    auto popup_open() const -> bool {
+        const auto dialog = state::read(dialog_open_.value());
+        const auto menu = state::read(choices_.value());
+        return (dialog.is_ok() && dialog->value()) || (menu.is_ok() && bool(menu->value().request));
     }
 
     auto dismiss_dialog() -> bool {
@@ -306,6 +338,11 @@ class View {
 
     auto status() -> Result<empty, UiError> {
         if (composition_.is_none()) return Err(UiError::InvalidValue);
+        if (caption_composition_) {
+            auto checked = examples::composition_status(*caption_composition_);
+            if (checked.is_err())
+                return checked;
+        }
         return examples::composition_status(*composition_);
     }
     auto picture() const -> cx::ComposeResult<UiId> { return picture_.id(); }

@@ -1,5 +1,6 @@
 module vui.host:platform.x11.window;
 import :platform.linux.ffi;
+import :platform.linux.chrome;
 import :platform.input;
 import :platform.x11.connection;
 import :platform.x11.input;
@@ -43,6 +44,7 @@ class X11Window {
     Vec<WindowChromeRegion> chrome_regions_;
     Serial chrome_generation_{};
     Option<int> chrome_pointer_;
+    CaptionGesture caption_;
     unsigned chrome_cursor_edges_{};
     rstd::uint32_t width_{}, height_{};
     rstd::uint32_t minimum_width_{}, minimum_height_{};
@@ -59,7 +61,11 @@ class X11Window {
     auto resize_edges(Point position) const -> unsigned;
     void update_chrome_cursor(unsigned edges);
     auto send_move_resize(Point root, long direction) -> bool;
-    auto chrome_button(Point position, Point root, int device, bool pressed) -> bool;
+    auto begin_move_resize(Point root, long direction, int device) -> bool;
+    auto caption_at(Point position) const -> bool;
+    void cancel_caption();
+    auto chrome_motion(Point position, Point root, int device, bool held) -> bool;
+    auto chrome_button(Point position, Point root, int device, bool pressed, rstd::uint32_t time) -> bool;
     auto native_time(rstd::uint32_t value) -> SampleTime;
     void expire_clipboard() {
         clipboard_.expire();

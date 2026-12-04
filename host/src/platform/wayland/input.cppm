@@ -9,6 +9,7 @@ import :platform.wayland.clipboard;
 import vui.render;
 
 namespace vui::host::detail {
+enum class ChromeInput { Press, TouchPress, Move, Release, Cancel };
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -31,10 +32,11 @@ class WaylandInput {
     rstd::uint32_t pointer_buttons_{};
     unsigned chrome_buttons_{};
     void *chrome_context_{};
-    using ChromePress = bool (*)(void *, ffi::wl_seat *, rstd::uint32_t, ffi::wl_surface *, Point, PointerButton);
+    using ChromeHandler = bool (*)(void *, ffi::wl_seat *, ffi::wl_surface *, ChromeInput, Point, PointerButton,
+                                   rstd::uint32_t serial, rstd::uint32_t time);
     using ResizeSurface = bool (*)(void *, ffi::wl_surface *);
     using ResizeEdges = unsigned (*)(void *, ffi::wl_surface *, Point);
-    ChromePress chrome_press_{};
+    ChromeHandler chrome_{};
     ResizeSurface resize_surface_{};
     ResizeEdges resize_edges_{};
     ffi::wp_cursor_shape_manager_v1 *cursor_manager_{};
@@ -49,6 +51,11 @@ class WaylandInput {
     bool repeat_composed_{};
     rstd::uint32_t key_group_{};
     Point position_{};
+    auto chrome_input(ChromeInput type, ffi::wl_surface *surface, Point position = {},
+                      PointerButton button = PointerButton::None, rstd::uint32_t serial = 0, rstd::uint32_t time = 0)
+        -> bool {
+        return chrome_ && chrome_(chrome_context_, seat_, surface, type, position, button, serial, time);
+    }
     Serial generation_{1}, clock_{new_session()}, pointer_device_{new_session()}, touch_device_{new_session()};
     NativeInputClock native_clock_;
     InputQueue input_;
@@ -205,10 +212,10 @@ class WaylandInput {
         text_.set_surface(surface);
     }
     void set_generation(Serial generation) { generation_ = generation; }
-    void set_chrome_handler(void *context, ChromePress press, ResizeSurface resize_surface = nullptr,
+    void set_chrome_handler(void *context, ChromeHandler handler, ResizeSurface resize_surface = nullptr,
                             ResizeEdges edges = nullptr) {
         chrome_context_ = context;
-        chrome_press_ = press;
+        chrome_ = handler;
         resize_surface_ = resize_surface;
         resize_edges_ = edges;
     }
