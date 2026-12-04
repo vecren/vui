@@ -154,6 +154,8 @@ struct FrameImage {
     auto content_position(Point surface, ContentBounds bounds = ContentBounds::RequireInside) const -> Option<Point>;
 };
 
+enum class FrameContentCapture { None, Original };
+
 class FramePlanner;
 class FramePlan {
     struct LocalReplay {
@@ -177,9 +179,10 @@ class FramePlan {
         Index pass;
         usize instance;
     };
-    struct AbsoluteReplay {
-        rstd::sync::OnceLock<Vec<FramePass>> passes;
-        rstd::sync::OnceLock<Vec<DisplayList>> contents;
+    struct ContentSnapshot {
+        Vec<DisplayList> direct;
+        Vec<ContentInstance> instances;
+        rstd::sync::OnceLock<Vec<DisplayList>> flattened;
     };
     struct Data {
         FrameIdentity identity;
@@ -188,10 +191,9 @@ class FramePlan {
         Vec<ClipInstance> clips;
         Option<rstd::sync::Arc<Vec<ClipInstance>>> shared_clips;
         Vec<Pass> passes;
-        Vec<DisplayList> contents;
-        Vec<ContentInstance> content_instances;
         Vec<ContentSelection> sources;
-        Option<Box<AbsoluteReplay>> absolute;
+        Option<Box<rstd::sync::OnceLock<Vec<FramePass>>>> absolute_draws;
+        Option<Box<ContentSnapshot>> content_snapshot;
         FramePlanningStats planning;
     };
     rstd::sync::Arc<Data> data_;
@@ -269,7 +271,8 @@ class FramePlan {
         });
     }
     auto draws(Index pass) const -> slice<FrameDraw>;
-    auto contents() const -> slice<DisplayList>;
+    // None means capture was disabled; an enabled snapshot may be empty.
+    auto contents() const -> Option<slice<DisplayList>>;
     auto planning_stats() const -> FramePlanningStats { return data_->planning; }
     auto sources() const -> slice<ContentSelection> { return data_->sources.as_slice(); }
     // Logical top-left bounds for scene damage. The caller supplies the actual baseline and an unchanged raster target.
@@ -312,6 +315,7 @@ class FramePlanner {
     FramePlan::Data output_;
     Index depth_limit_;
     bool retain_local_subtrees_{};
+    FrameContentCapture capture_;
     bool measure_{};
     FrameClipCulling culling_;
     struct Retained {
@@ -431,7 +435,8 @@ class FramePlanner {
                 return None();
             return Some(GradientPaint(paint->gradient, paint->transform, paint->modulation.modulate(tint)));
         };
-        output_.contents.push(DisplayList(node->content));
+        if (output_.content_snapshot)
+            (*output_.content_snapshot)->direct.push(DisplayList(node->content));
         for (const auto &op : read.operations()) {
             ++output_.planning.replayed_ops;
             const auto tint = state.masking ? Color{1, 1, 1, 1} : node->properties.content_tint;
@@ -565,8 +570,9 @@ class FramePlanner {
     }
 
   public:
-    explicit FramePlanner(Index depth_limit = 256, bool retain_local_subtrees = false)
-        : depth_limit_(depth_limit), retain_local_subtrees_(retain_local_subtrees) {}
+    explicit FramePlanner(Index depth_limit = 256, bool retain_local_subtrees = false,
+                          FrameContentCapture capture = FrameContentCapture::None)
+        : depth_limit_(depth_limit), retain_local_subtrees_(retain_local_subtrees), capture_(capture) {}
     void enable_timings() { measure_ = true; }
     void clear_retained() {
         retained_.clear();
@@ -582,6 +588,8 @@ class FramePlanner {
             return Err(FrameError::InvalidContent);
         output_ = FramePlan::Data{};
         CpuTimer total(measure_ ? &output_.planning.total : nullptr);
+        if (capture_ == FrameContentCapture::Original)
+            output_.content_snapshot = Some(Box<FramePlan::ContentSnapshot>::make());
         if (retain_local_subtrees_) {
             CpuTimer timer(measure_ ? &output_.planning.maintenance : nullptr);
             begin_replay(scene);
@@ -619,8 +627,6 @@ class FramePlanner {
             CpuTimer timer(measure_ ? &output_.planning.clips : nullptr);
             finish_clips();
         }
-        if (!output_.content_instances.is_empty())
-            output_.absolute = Some(Box<FramePlan::AbsoluteReplay>::make());
         total.pause();
         return Ok(FramePlan(rstd::move(output_)));
     }

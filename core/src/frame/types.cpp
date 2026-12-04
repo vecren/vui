@@ -115,8 +115,8 @@ auto FramePlan::draws(Index pass) const -> slice<FrameDraw> {
     const auto index = usize(pass);
     if (data_->passes[index].instances.is_empty())
         return data_->passes[index].draws.as_slice();
-    const auto &absolute = **data_->absolute;
-    const auto &passes = *absolute.passes.get_or_init([&] {
+    const auto &absolute = **data_->absolute_draws;
+    const auto &passes = *absolute.get_or_init([&] {
         Vec<FramePass> result;
         result.resize_with(pass_count(), [] { return FramePass{}; });
         for (usize i{}; i < result.len(); ++i) {
@@ -134,25 +134,27 @@ auto FramePlan::draws(Index pass) const -> slice<FrameDraw> {
     return passes[index].draws.as_slice();
 }
 
-auto FramePlan::contents() const -> slice<DisplayList> {
-    if (data_->content_instances.is_empty())
-        return data_->contents.as_slice();
-    const auto &absolute = **data_->absolute;
-    const auto &contents = *absolute.contents.get_or_init([&] {
+auto FramePlan::contents() const -> Option<slice<DisplayList>> {
+    if (!data_->content_snapshot)
+        return None();
+    const auto &snapshot = **data_->content_snapshot;
+    if (snapshot.instances.is_empty())
+        return Some(snapshot.direct.as_slice());
+    const auto &contents = *snapshot.flattened.get_or_init([&] {
         Vec<DisplayList> result;
         usize i{};
-        for (const auto &instance : data_->content_instances) {
+        for (const auto &instance : snapshot.instances) {
             for (; i < instance.before; ++i)
-                result.push(DisplayList(data_->contents[i]));
+                result.push(DisplayList(snapshot.direct[i]));
             const auto &replay = *data_->passes[usize(instance.pass)].instances[instance.instance].replay;
             for (const auto &content : replay.contents)
                 result.push(DisplayList(content));
         }
-        for (; i < data_->contents.len(); ++i)
-            result.push(DisplayList(data_->contents[i]));
+        for (; i < snapshot.direct.len(); ++i)
+            result.push(DisplayList(snapshot.direct[i]));
         return result;
     });
-    return contents.as_slice();
+    return Some(contents.as_slice());
 }
 
 auto FrameImage::content_position(Point surface, ContentBounds bounds) const -> Option<Point> {
@@ -284,6 +286,8 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
             return false;
         FramePlanner local(depth_limit_ - depth);
         local.output_.passes.push(FramePlan::Pass{});
+        if (output_.content_snapshot)
+            local.output_.content_snapshot = Some(Box<FramePlan::ContentSnapshot>::make());
         auto error = local.append(scene, read, {}, no_clip, {}, 0, 0);
         output_.planning.replayed_ops += local.output_.planning.replayed_ops;
         output_.planning.appended_nodes += local.output_.planning.appended_nodes;
@@ -293,9 +297,12 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
             bool concurrent = true;
             for (const auto &draw : pass.draws)
                 concurrent &= FramePlan::draw_is_concurrent(draw);
+            Vec<DisplayList> contents;
+            if (local.output_.content_snapshot)
+                contents = rstd::move((*local.output_.content_snapshot)->direct);
             value = Some(rstd::sync::Arc<FramePlan::LocalReplay>::make(
                 FramePlan::LocalReplay{new_session(), rstd::move(pass.draws), rstd::move(local.output_.clips),
-                                       rstd::move(local.output_.contents), concurrent}));
+                                       rstd::move(contents), concurrent}));
         }
         if (value)
             ++output_.planning.retained_builds;
@@ -315,7 +322,12 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
     output_.planning.retained_draws += replay.draws.len().to_primitive();
     const FrameDrawPlacement placement{{parent.tx, parent.ty}, inherited_clip, Index(clip_count().to_primitive())};
     auto &pass = output_.passes[usize(destination)];
-    output_.content_instances.push({output_.contents.len(), destination, pass.instances.len()});
+    if (output_.content_snapshot) {
+        auto &snapshot = **output_.content_snapshot;
+        snapshot.instances.push({snapshot.direct.len(), destination, pass.instances.len()});
+    }
+    if (!output_.absolute_draws)
+        output_.absolute_draws = Some(Box<rstd::sync::OnceLock<Vec<FramePass>>>::make());
     pass.instances.push({pass.draws.len(), stored.replay->clone(), placement});
     if (!replay.clips.is_empty()) {
         // The pass instance keeps the borrowed local clips alive through clip assembly.
