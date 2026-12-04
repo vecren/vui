@@ -11,6 +11,7 @@ export import :callables;
 export import :movable;
 export import :lifecycle;
 export import :latest;
+export import :memo_action;
 export import :state_binding;
 export import :animation;
 export import :transition;

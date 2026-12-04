@@ -112,7 +112,7 @@ template <class R, class... A> class [[clang::annotate("vui.compose.action.v2")]
   public:
     template <class F>
         requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, Action>)
-    explicit Action(F callback)
+    explicit Action([[clang::annotate("vui.compose.deferred.v2")]] F callback)
         : function_(rstd::rc::make_rc<compiler::ActionFunction<R(A...)>>(rstd::move(callback))) {}
     Action(const Action &) = default;
     Action(Action &&) = default;

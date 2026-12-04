@@ -20,7 +20,7 @@ class ActionContext {
     auto native() -> EventContext & { return native_; }
     auto document() -> UiDocument & { return native_.document(); }
     auto guard() const -> BindingGuard { return guard_; }
-    template <class F> auto defer(F callback) -> ComposeResult<Serial> {
+    template <class F> auto defer([[clang::annotate("vui.compose.deferred.v2")]] F callback) -> ComposeResult<Serial> {
         auto result = document().defer(target_, guard_, rstd::move(callback));
         return result.is_ok()
                    ? ComposeResult<Serial>(Ok(result.unwrap()))
@@ -64,7 +64,8 @@ struct ButtonElement {
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef>;
 };
 template <class F>
-auto button(Element content, F clicked, ButtonStyle appearance = {}, ButtonOptions options = {.focus_on_press = false},
+auto button(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F clicked, ButtonStyle appearance = {},
+            ButtonOptions options = {.focus_on_press = false},
             rstd::source_location source = rstd::source_location::current()) -> Element {
     Vec<Element> children;
     children.push(rstd::move(content));
@@ -73,7 +74,8 @@ auto button(Element content, F clicked, ButtonStyle appearance = {}, ButtonOptio
                      options.focus_on_press ? Focusability::Always : Focusability::SystemDefined);
 }
 template <class F>
-auto button(ref<str> title, F clicked, ButtonStyle appearance = {}, ButtonOptions options = {.focus_on_press = false},
+auto button(ref<str> title, [[clang::annotate("vui.compose.deferred.v2")]] F clicked, ButtonStyle appearance = {},
+            ButtonOptions options = {.focus_on_press = false},
             rstd::source_location source = rstd::source_location::current()) -> Element {
     auto label = with_semantics(text(title).style(NodeStyleBuilder{}
                                                       .hit_test_visible(false)
@@ -84,7 +86,8 @@ auto button(ref<str> title, F clicked, ButtonStyle appearance = {}, ButtonOption
     return button(rstd::move(label), rstd::move(clicked), appearance, options, source);
 }
 template <class F>
-auto pressable(Element content, F clicked, ButtonOptions options = {.focus_on_press = false},
+auto pressable(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F clicked,
+               ButtonOptions options = {.focus_on_press = false},
                rstd::source_location source = rstd::source_location::current()) -> Element {
     options.appearance = ButtonAppearance::Custom;
     return button(rstd::move(content), rstd::move(clicked), {}, options, source);

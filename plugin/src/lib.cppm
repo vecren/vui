@@ -20,6 +20,7 @@ constexpr llvm::StringLiteral deferred_marker = "vui.compose.deferred.v2";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
 constexpr llvm::StringLiteral read_local_marker = "vui.compose.read-local.v2";
 constexpr llvm::StringLiteral call_marker = "vui.compose.call.v4";
+constexpr llvm::StringLiteral memo_action_marker = "vui.compose.memo-action.v1";
 
 auto annotation(const clang::Decl &declaration, llvm::StringRef name) -> bool {
     for (const auto *attribute : declaration.specific_attrs<clang::AnnotateAttr>())
@@ -87,6 +88,7 @@ class Consumer final : public clang::ASTConsumer {
     std::set<std::pair<clang::SourceLocation, clang::SourceLocation>> warned_captures_;
     clang::FunctionTemplateDecl *call_{};
     clang::FunctionTemplateDecl *invoke_{};
+    clang::FunctionTemplateDecl *memo_action_input_{};
     clang::FunctionDecl *source_{};
     struct Region {
         std::uint64_t identity;
@@ -215,27 +217,118 @@ class Consumer final : public clang::ASTConsumer {
             return lambda(value->getArg(0));
         return nullptr;
     }
+    auto retained_lambda(clang::Expr *argument, unsigned depth = 0) -> clang::LambdaExpr * {
+        if (!argument || depth >= 8)
+            return nullptr;
+        auto *type = argument->getType()->getAsCXXRecordDecl();
+        if (!type || !type->isLambda())
+            return nullptr;
+        if (auto *expression = lambda(argument))
+            if (clang::ASTContext::hasSameUnqualifiedType(argument->getType(), expression->getType()))
+                return expression;
+        auto *value = argument->IgnoreParenImpCasts();
+        if (auto *cleanups = llvm::dyn_cast<clang::ExprWithCleanups>(value))
+            return retained_lambda(cleanups->getSubExpr(), depth + 1);
+        if (auto *temporary = llvm::dyn_cast<clang::MaterializeTemporaryExpr>(value))
+            return retained_lambda(temporary->getSubExpr(), depth + 1);
+        if (auto *temporary = llvm::dyn_cast<clang::CXXBindTemporaryExpr>(value))
+            return retained_lambda(temporary->getSubExpr(), depth + 1);
+        if (auto *copy = llvm::dyn_cast<clang::CXXConstructExpr>(value);
+            copy && copy->getNumArgs() == 1 && copy->getConstructor()->isCopyOrMoveConstructor())
+            return retained_lambda(copy->getArg(0), depth + 1);
+        auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(value);
+        auto *variable = reference ? llvm::dyn_cast<clang::VarDecl>(reference->getDecl()) : nullptr;
+        if (!variable || !variable->getType().isConstQualified() || variable->getType()->isReferenceType() ||
+            !variable->hasLocalStorage() || variable->getDeclContext() != compiler_.getSema().CurContext)
+            return nullptr;
+        return retained_lambda(variable->getInit(), depth + 1);
+    }
+    auto referenced_variable(const clang::Expr *value) -> const clang::VarDecl * {
+        auto *reference = value ? llvm::dyn_cast<clang::DeclRefExpr>(value->IgnoreParenImpCasts()) : nullptr;
+        return reference ? llvm::dyn_cast<clang::VarDecl>(reference->getDecl()) : nullptr;
+    }
+    auto automatic_referent(const clang::VarDecl *local) -> const clang::VarDecl * {
+        for (unsigned depth = 0; local && depth < 8; ++depth) {
+            if (!local->hasLocalStorage() || local->getDeclContext() != compiler_.getSema().CurContext)
+                return nullptr;
+            if (!local->getType()->isReferenceType())
+                return local;
+            local = referenced_variable(local->getInit());
+        }
+        return nullptr;
+    }
     void warn_retained_capture(clang::Expr &argument) {
-        auto *expression = lambda(&argument);
-        // Lowering can find lambdas inside conversions; retention of those lambdas is not guaranteed.
-        if (!expression || !clang::ASTContext::hasSameUnqualifiedType(argument.getType(), expression->getType()))
+        auto *expression = retained_lambda(&argument);
+        if (!expression)
             return;
         auto &diagnostics = compiler_.getDiagnostics();
         auto id = diagnostics.getCustomDiagID(
             clang::DiagnosticsEngine::Warning,
             "retained Vui lambda captures automatic local %0 by reference and may outlive it");
         auto start = expression->getIntroducerRange().getBegin();
+        auto initializer = expression->capture_init_begin();
         for (const auto &capture : expression->captures()) {
+            auto *init = *initializer++;
             if (capture.getCaptureKind() != clang::LCK_ByRef || !capture.capturesVariable())
                 continue;
-            auto *local = llvm::dyn_cast<clang::VarDecl>(capture.getCapturedVar());
-            if (!local || !local->hasLocalStorage() || local->getType()->isReferenceType() ||
-                local->getDeclContext() != compiler_.getSema().CurContext)
+            const auto *variable = llvm::dyn_cast<clang::VarDecl>(capture.getCapturedVar());
+            if (variable && variable->isInitCapture())
+                variable = referenced_variable(init);
+            auto *local = automatic_referent(variable);
+            if (!local)
                 continue;
             auto location = capture.getLocation();
             if (start.isValid() && location.isValid() && warned_captures_.emplace(start, location).second)
                 diagnostics.Report(location, id) << local;
         }
+    }
+    void memoize_action(clang::CallExpr &call, Region &region) {
+        if (!region.context || call.getNumArgs() != 2 || !llvm::isa<clang::CXXDefaultArgExpr>(call.getArg(1)))
+            return;
+        auto *expression = lambda(call.getArg(0));
+        if (!expression ||
+            !clang::ASTContext::hasSameUnqualifiedType(call.getArg(0)->getType(), expression->getType()) ||
+            expression->isMutable() || expression->isGenericLambda() ||
+            expression->getCaptureDefault() != clang::LCD_None)
+            return;
+
+        auto &sema = compiler_.getSema();
+        llvm::SmallVector<clang::Expr *> arguments{nullptr};
+        auto initializer = expression->capture_init_begin();
+        for (const auto &capture : expression->captures()) {
+            auto *init = *initializer++;
+            if (capture.getCaptureKind() != clang::LCK_ByCopy || !capture.capturesVariable() || capture.isImplicit() ||
+                capture.isPackExpansion() || !init)
+                return;
+            auto *variable = llvm::dyn_cast<clang::VarDecl>(capture.getCapturedVar());
+            if (!variable || variable->isInitCapture())
+                return;
+            const auto type = variable->getType();
+            if (type.isVolatileQualified() || !(type->isIntegerType() || type->isEnumeralType()) ||
+                sema.Context.getTypeSize(type) > 64 || referenced_variable(init) != variable ||
+                init->HasSideEffects(sema.Context))
+                return;
+            arguments.push_back(init);
+        }
+
+        if (!memo_action_input_)
+            memo_action_input_ = bridge("memo_action_input", "vui.compose.memo-action-input.v1");
+        if (!memo_action_input_)
+            return;
+        const auto location = call.getExprLoc();
+        clang::LookupResult lookup(sema, memo_action_input_->getDeclName(), location, clang::Sema::LookupOrdinaryName);
+        lookup.addDecl(memo_action_input_);
+        lookup.resolveKind();
+        clang::CXXScopeSpec scope;
+        auto reference = sema.BuildTemplateIdExpr(scope, {}, lookup, false, nullptr);
+        if (reference.isInvalid())
+            return;
+        arguments[0] = call_site(region, location);
+        if (!arguments[0])
+            return;
+        auto key = sema.BuildCallExpr(nullptr, reference.get(), location, arguments, call.getRParenLoc());
+        if (!key.isInvalid() && sema.Context.hasSameType(key.get()->getType(), call.getArg(1)->getType()))
+            call.setArg(1, key.get());
     }
     void lambda_body(clang::LambdaExpr &expression, Region &parent, bool content) {
         auto *function = expression.getCallOperator();
@@ -395,7 +488,9 @@ class Consumer final : public clang::ASTConsumer {
                 return statement;
             bool content_call = marked(*callee, "vui.compose.content.call.v2");
             const bool hook = marked(*callee, hook_marker);
-            if (hook || content_call || marked(*callee, read_local_marker)) {
+            if (marked(*callee, memo_action_marker)) {
+                memoize_action(*call, region);
+            } else if (hook || content_call || marked(*callee, read_local_marker)) {
                 if (hook && !region.context) {
                     diagnose(compiler_, call->getExprLoc(),
                              "compose hooks require a compose function or content lambda");
