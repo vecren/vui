@@ -20,6 +20,34 @@ struct SrgbPremultiplication {
     }
 };
 
+// Image IDs are locally issued serials. Mix them without hashing their byte representation.
+static constexpr auto image_id_hash(Serial id) noexcept -> u64 {
+    return u64(id * 0x9e3779b97f4a7c15ULL);
+}
+
+auto ImageCache::cached_index(Serial id) const -> Option<Index> {
+    if (auto cached = indices_.find(image_id_hash(id), [id](const IndexedImage &entry) { return entry.id == id; }))
+        return Some(Index((**cached).index));
+    return None();
+}
+
+auto ImageCache::index_entry(Serial id) -> decltype(indices_)::Entry {
+    return indices_.entry(image_id_hash(id), [id](const IndexedImage &entry) { return entry.id == id; },
+                          [](const IndexedImage &entry) { return image_id_hash(entry.id); });
+}
+
+void ImageCache::finish_compaction(usize previous_count) {
+    if (entries.len() == previous_count)
+        return;
+    indices_.clear();
+    for (Index index{}; usize(index) < entries.len(); ++index) {
+        const auto id = entries[usize(index)].data.id();
+        auto entry = index_entry(id);
+        rstd::move(entry.as_Vacant().value).insert({id, index});
+    }
+    index_epoch_ = new_session();
+}
+
 auto ImageCache::evict(const ImageEntry &entry) -> Serial {
     const auto bytes = entry.data.byte_size();
     --stats.entries;
@@ -59,69 +87,68 @@ void ImageCache::trim_retained() {
         bytes -= evict(entry);
         return false;
     });
-    if (entries.len() != count)
-        index_epoch_ = new_session();
+    finish_compaction(count);
 }
 
 auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Result<empty, Error> {
     if (!limits.evict_unused && retained_limit.is_none())
         return Ok(empty{});
-    Vec<ImageData> required;
+    if (!frame_demand_.is_empty())
+        frame_demand_.clear();
     Serial bytes{};
-    auto collect_image = [&](const FrameDraw &draw, const FrameDrawPlacement &) -> Result<empty, Error> {
-        if (!draw.is_Image())
-            return Ok(empty{});
-        const auto &image = draw.as_Image().data;
-        bool known{};
-        for (const auto &value : required)
-            known |= value.id() == image.id();
-        if (known)
-            return Ok(empty{});
-        if (image.width() > max_extent || image.height() > max_extent)
-            return Err(Error{Stage::ImageCacheLimit});
-        bytes += image.byte_size();
-        required.push(image.without_metadata());
+    auto total_entries = stats.entries;
+    auto total_bytes = stats.cpu_bytes;
+    auto collect_images = [&](slice<FrameDraw> draws, const FrameDrawPlacement &, Serial,
+                              slice<ClipInstance>) -> Result<empty, Error> {
+        for (const auto &draw : draws) {
+            if (!draw.is_Image())
+                continue;
+            const auto &image = draw.as_Image().data;
+            const auto id = image.id();
+            auto demand = frame_demand_.entry(image_id_hash(id), [id](Serial seen) { return seen == id; }, image_id_hash);
+            if (demand.is_Occupied())
+                continue;
+            if (image.width() > max_extent || image.height() > max_extent)
+                return Err(Error{Stage::ImageCacheLimit});
+            const auto image_bytes = image.byte_size();
+            bytes += image_bytes;
+            if (frame_demand_.len() >= usize(limits.max_entries) || bytes > limits.max_bytes)
+                return Err(Error{Stage::ImageCacheLimit});
+            rstd::move(demand.as_Vacant().value).insert(id);
+            if (!cached_index(id)) {
+                ++total_entries;
+                total_bytes += image_bytes;
+            }
+        }
         return Ok(empty{});
     };
     for (Index pass{}; pass < plan.pass_count().to_primitive(); ++pass) {
-        auto collected = plan.for_each_draw(pass, collect_image);
+        auto collected = plan.for_each_draw_block(pass, collect_images);
         if (collected.is_err())
             return collected;
     }
-    if (required.len() > usize(limits.max_entries) || bytes > limits.max_bytes)
-        return Err(Error{Stage::ImageCacheLimit});
-    Serial added_bytes{};
-    Index added_entries{};
-    for (const auto &image : required) {
-        bool cached{};
-        for (const auto &entry : entries)
-            cached |= entry.data.id() == image.id();
-        if (!cached) {
-            added_bytes += image.byte_size();
-            ++added_entries;
-        }
-    }
-    auto total_entries = stats.entries + added_entries;
-    auto total_bytes = stats.cpu_bytes + added_bytes;
+    if (total_entries <= limits.max_entries && total_bytes <= limits.max_bytes)
+        return Ok(empty{});
     const auto count = entries.len();
     // Reserve before resolving indices; completed frames retain their GPU bindings.
     entries.retain([&](const ImageEntry &entry) {
         if (total_entries <= limits.max_entries && total_bytes <= limits.max_bytes)
             return true;
-        for (const auto &image : required)
-            if (image.id() == entry.data.id())
-                return true;
+        const auto id = entry.data.id();
+        if (frame_demand_.find(image_id_hash(id), [id](Serial seen) { return seen == id; }))
+            return true;
         --total_entries;
         total_bytes -= evict(entry);
         return false;
     });
-    if (entries.len() != count)
-        index_epoch_ = new_session();
+    finish_compaction(count);
     return Ok(empty{});
 }
 
 void ImageCache::clear() {
     entries.clear();
+    indices_.clear();
+    frame_demand_.clear();
     stats.cpu_bytes = stats.gpu_bytes = 0;
     stats.entries = 0;
     ++stats.clears;
@@ -129,18 +156,20 @@ void ImageCache::clear() {
 }
 
 auto ImageCache::resolve(const ImageData &data, Index max_extent) -> Result<Index, Error> {
-    for (usize i{}; i < entries.len(); ++i)
-        if (entries[i].data.id() == data.id()) {
-            ++stats.hits;
-            return Ok(static_cast<Index>(i.to_primitive()));
-        }
+    const auto id = data.id();
+    if (auto cached = cached_index(id)) {
+        ++stats.hits;
+        return Ok(*cached);
+    }
     ++stats.misses;
     auto bytes = data.byte_size();
     if (entries.len() >= usize(limits.max_entries) || data.width() > max_extent || data.height() > max_extent ||
         bytes > limits.max_bytes || stats.cpu_bytes > limits.max_bytes - bytes)
         return Err(Error{Stage::ImageCacheLimit});
-    auto index = static_cast<Index>(entries.len().to_primitive());
+    const auto index = static_cast<Index>(entries.len().to_primitive());
+    auto entry = index_entry(id);
     entries.push(ImageEntry{data.without_metadata(), {}, false});
+    rstd::move(entry.as_Vacant().value).insert({id, index});
     stats.cpu_bytes += bytes;
     stats.entries = index + 1;
     return Ok(index);
