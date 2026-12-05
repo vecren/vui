@@ -1069,6 +1069,7 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
             return;
         const auto &behavior = draft.attached[index];
         auto slot = behavior.slot.clone();
+        auto registration_scope = context.session().input().registration_scope(slot->role.instance, slot.get()->input_group);
         BehaviorContext attached(context.session(), *draft.instance->id, slot->role, signal.downgrade());
         auto report = [&](ComposeError error) {
             error.stage = ComposeStage::Effect;
@@ -1295,6 +1296,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         claim.identity.get()->owner = signal.downgrade();
     for (auto &observation : build.observations)
         observation.batch.publish();
+    build.observations.clear();
     publish_trace(build, report.revision);
     auto input_published = session.input().publish_behaviors(rstd::move(behaviors));
     if (input_published.is_err()) {
@@ -1305,7 +1307,6 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     for (usize i = build.retired_behaviors.len(); i > usize(); --i)
         build.retired_behaviors[i - usize(1)].get()->close();
     build.retired_behaviors.clear();
-    build.observations.clear();
     auto cancelled = session.input().cancel_detached();
     if (cancelled.is_err()) {
         ComposeError error(ComposeStage::Input);
@@ -1996,7 +1997,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             }
             const auto &previous = previous_chain[i];
             retired_behaviors.push(previous.clone());
-            if (previous->input.is_some()) {
+            if (previous->input || previous->input_group) {
                 auto target = *draft.instance->id;
                 auto role = previous->role;
                 behaviors.push(Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(
@@ -2004,7 +2005,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                                    EventRouter::BehaviorEdit &,
                                    const UiDocument::PreparedEdit &)>>>::
                                    make([target, role](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &) {
-                                       return input.retire_behavior(edit, target, role);
+                                       return input.retire_behavior(edit, target, role, true);
                                    }));
             }
         }

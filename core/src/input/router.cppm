@@ -41,6 +41,8 @@ class EventContext {
     bool &stopped_;
     bool &prevented_;
     Point &remaining_scroll_;
+    Serial registration_ {};
+    bool retiring_ {};
     const Option<BindingGuard> *scroll_behavior_ {};
     using ScrollCompletion = rstd::dyn<rstd::FnMut<Point()>>;
     auto defer_scroll_completion(Box<ScrollCompletion> completion) -> Result<empty, InputError>;
@@ -95,6 +97,7 @@ class EventRouter {
     struct BehaviorEntry {
         UiId target;
         NodeStateKey role;
+        Serial registration { new_session() }, group {};
         explicit BehaviorEntry(UiId id, NodeStateKey key = {}) : target(id), role(key) {}
         Option<BindingGuard> binding;
         InputDelivery delivery { InputDelivery::EverySample };
@@ -114,6 +117,7 @@ class EventRouter {
         UiId target;
         EventType type;
         RoutePhase phase;
+        Serial registration { new_session() }, group {};
         bool active { true }, owns_binding {};
         ScopeAccess access { ScopeAccess::Scoped };
         Option<BindingGuard> binding;
@@ -129,6 +133,11 @@ class EventRouter {
             : Handler(id, target, type, phase), function(rstd::move(function)) {}
         void invoke(EventContext &context, const RoutedEvent &event) override { function(context, event); }
     };
+    struct PointerRecipient {
+        Serial registration, group;
+        UiId current, target;
+        RoutePhase phase;
+    };
     struct Pointer {
         Index id {};
         Point position {};
@@ -137,6 +146,8 @@ class EventRouter {
         Option<UiId> hover, capture, sequence_target;
         DeviceId device {};
         SequenceId sequence {};
+        Serial capture_registration {};
+        Vec<PointerRecipient> recipients;
         bool contact {}, claimed {}, relinquished {};
         SampleTime sample_time;
         NativeCaptureResult native_capture { NativeCaptureResult::Unsupported };
@@ -161,9 +172,17 @@ class EventRouter {
         bool force_focus {}, report_focus_refusal {};
         PointerCaptureMode capture_mode { PointerCaptureMode::Routed };
         Option<Serial> text_link;
+        Serial registration {};
     };
     UiDocument &document_;
     Serial owner_ { new_session() }, next_handler_ { 1 };
+    Serial registration_group_ {};
+    bool *group_registered_ {};
+    void set_registration_group(Serial group, bool *registered) {
+        registration_group_ = group;
+        group_registered_ = registered;
+        arena_.set_registration_group(group, registered);
+    }
     Vec<Box<Handler>> handlers_;
     Vec<Box<BehaviorEntry>> behaviors_;
     template <class T>
@@ -269,6 +288,7 @@ class EventRouter {
         Serial cutoff;
         Point remaining;
         bool stopped {}, prevented {};
+        Pointer *pointer {};
     };
     struct WheelCompletion {
         Box<EventContext::ScrollCompletion> complete;
@@ -370,7 +390,8 @@ class EventRouter {
     static auto local(const InputSnapshot &update, slice<UiId> route, usize index, Point point) -> Point;
     void refresh_contacts();
     auto pointer(Index id, DeviceId device = 0) -> Pointer *;
-    void behavior(EventContext &context, const RoutedEvent &event, bool prevented);
+    static void record_recipient(Pointer *, const RoutedEvent &, Serial registration, Serial group);
+    void behavior(EventContext &context, const RoutedEvent &event, bool prevented, Pointer *pointer = nullptr);
     void invoke(const InputSnapshot &update, slice<UiId> nodes, usize index, RoutePhase phase, RouteState &route);
     void bubble(const InputSnapshot &update, Vec<UiId> &nodes, usize cursor, RouteState &route);
     auto route(const InputSnapshot &update, UiId target, InputEvent input, bool direct = false) -> bool;
@@ -416,6 +437,10 @@ class EventRouter {
     void capture_native(Pointer &pointer, bool enabled);
     void release(Pointer &pointer, bool shared = true);
     void cancel(Pointer &pointer, CancelReason reason = CancelReason::Explicit);
+    auto capture_registration_alive(const Pointer &) -> bool;
+    auto refresh_arena_capture(Pointer &) -> bool;
+    auto cancel_retiring_registrations(slice<BehaviorEntry *>, slice<Handler *>, slice<Serial>)
+        -> Result<empty, InputError>;
     void dispatch_text_cancelled(UiId client, CancelReason reason);
     void change_focus(Option<UiId> target, CancelReason text_reason = CancelReason::FocusLost,
                       FocusOrigin origin = FocusOrigin::Programmatic, Option<Serial> link = {});
@@ -472,7 +497,6 @@ class EventRouter {
     }
     auto end() -> Result<empty, InputError>;
     auto command(Command value) -> Result<empty, InputError>;
-    auto lost_receiver(UiId target) -> bool;
     auto same_mount(const InputSnapshot &next, UiId id, bool pointer) const -> bool;
 
   public:
@@ -480,6 +504,7 @@ class EventRouter {
         struct Role {
             UiId target;
             NodeStateKey key;
+            bool include_group {};
         };
         struct Order {
             UiId target;
@@ -502,6 +527,21 @@ class EventRouter {
                     binding.disconnect();
         }
     };
+    class RegistrationScope {
+        EventRouter &router_;
+        Serial previous_;
+        bool *was_registered_;
+        friend class EventRouter;
+        RegistrationScope(EventRouter &router, Serial group, bool &registered)
+            : router_(router), previous_(router.registration_group_), was_registered_(router.group_registered_) {
+            router_.set_registration_group(group, &registered);
+        }
+
+      public:
+        RegistrationScope(const RegistrationScope &) = delete;
+        ~RegistrationScope() { router_.set_registration_group(previous_, was_registered_); }
+    };
+    auto registration_scope(Serial group, bool &registered) -> RegistrationScope { return RegistrationScope(*this, group, registered); }
     template <class T>
         requires rstd::Impled<T, vui::Behavior>
     auto prepare_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref,
@@ -566,7 +606,8 @@ class EventRouter {
         behaviors_.reserve(edit.entries_.len());
         return Ok(rstd::move(binding));
     }
-    auto retire_behavior(BehaviorEdit &edit, UiId target, NodeStateKey role) -> Result<empty, InputError>;
+    auto retire_behavior(BehaviorEdit &edit, UiId target, NodeStateKey role, bool include_group = false)
+        -> Result<empty, InputError>;
     auto prepare_behavior_order(BehaviorEdit &edit, UiId target, Vec<NodeStateKey> roles) -> Result<empty, InputError>;
     auto publish_behaviors(BehaviorEdit edit) -> Result<empty, InputError>;
     explicit EventRouter(UiDocument &document) : document_(document) {}
@@ -629,7 +670,10 @@ class EventRouter {
         };
         auto entry = Box<Entry>::make(target, rstd::move(receiver), binding.guard(), role);
         entry->delivery = delivery;
+        entry->group = registration_group_;
         behaviors_.push(Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
+        if (group_registered_)
+            *group_registered_ = true;
         return Ok(rstd::move(binding));
     }
     template <class T, class F>
@@ -672,7 +716,10 @@ class EventRouter {
         ConnectionId id { owner_, next_handler_++ };
         auto handler = Box<Callback<F>>::make(id, target, type, phase, rstd::move(callback));
         handler->access = access;
+        handler->group = registration_group_;
         handlers_.push(Box<Handler>::from_raw(rstd::move(handler).into_raw().template cast<Handler>()));
+        if (group_registered_)
+            *group_registered_ = true;
         return Ok(id);
     }
     template <class F>

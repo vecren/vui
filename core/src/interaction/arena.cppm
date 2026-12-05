@@ -116,6 +116,7 @@ class InputArena {
         BindingGuard guard;
         Box<rstd::dyn<InputParticipant>> participant;
         bool global {};
+        Serial registration_group {};
     };
     struct Slot {
         Serial generation { 1 };
@@ -142,6 +143,8 @@ class InputArena {
     Box<rstd::dyn<ArbitrationPolicy>> policy_ { Box<rstd::dyn<ArbitrationPolicy>>::make(PriorityArbitration {}) };
     bool busy_ {};
     Option<UiId> scope_root_;
+    Serial registration_group_ {};
+    bool *registered_ {};
     InputWork work_;
     auto entry(ParticipantId id) -> Entry * {
         if (id.session != owner_ || usize(id.slot) >= slots_.len())
@@ -211,6 +214,10 @@ class InputArena {
                 else if (match(value->target))
                     cancel_candidate(candidate, context, reason);
             }
+            stream.owners.retain([&](ParticipantId owner) {
+                const auto *value = entry(owner);
+                return value && value->guard.alive() && !match(value->target);
+            });
         }
         return Ok(empty {});
     }
@@ -218,6 +225,17 @@ class InputArena {
   public:
     explicit InputArena(UiDocument &document) : document_(document) {}
     void set_scope_root(Option<UiId> root) { scope_root_ = root; }
+    void set_registration_group(Serial group, bool *registered = nullptr) {
+        registration_group_ = group;
+        registered_ = registered;
+    }
+    auto has_registration_group(Serial group) const -> bool {
+        if (group)
+            for (const auto &slot : slots_)
+                if (slot.entry && slot.entry->registration_group == group)
+                    return true;
+        return false;
+    }
     auto work() const -> InputWork { return work_; }
     auto has_stream(PointerKey key) -> bool { return stream(key) != nullptr; }
     auto can_capture(PointerKey key) -> bool {
@@ -281,7 +299,13 @@ class InputArena {
             }
         };
         slots_[index].entry =
-            Some(Entry { target, binding.guard(), Box<rstd::dyn<InputParticipant>>::make(Adapter { rstd::move(receiver), binding.guard() }), global });
+            Some(Entry { target,
+                         binding.guard(),
+                         Box<rstd::dyn<InputParticipant>>::make(Adapter { rstd::move(receiver), binding.guard() }),
+                         global,
+                         registration_group_ });
+        if (registered_)
+            *registered_ = true;
         return Ok(ParticipantRegistration { { owner_, static_cast<Index>(index.to_primitive()), slots_[index].generation },
                                             rstd::move(binding) });
     }
@@ -312,6 +336,13 @@ class InputArena {
         Vec<UiId> result;
         owners(key, result);
         return result;
+    }
+    auto primary_owner(PointerKey key) -> Option<UiId> {
+        if (auto state = stream(key))
+            for (auto id : state->owners)
+                if (auto value = entry(id); value && value->guard.alive())
+                    return Some(UiId(value->target));
+        return None();
     }
     auto ownership_alive(PointerKey key) -> bool {
         auto state = stream(key);
@@ -367,6 +398,38 @@ class InputArena {
             },
             CancelReason::Explicit);
     }
+    auto retire_registrations(slice<Serial> groups, const InputSnapshot &snapshot, slice<PointerContact> contacts)
+        -> Result<empty, InputError> {
+        if (busy_)
+            return Err(InputError::Reentrant);
+        if (groups.is_empty())
+            return Ok(empty {});
+        busy_ = true;
+        struct Guard {
+            bool &busy;
+            ~Guard() { busy = false; }
+        } guard { busy_ };
+        const auto retired = [&](const Entry &value) {
+            for (const auto group : groups)
+                if (group && value.registration_group == group)
+                    return true;
+            return false;
+        };
+        for (auto &stream : streams_) {
+            InputContext context(snapshot, contacts, stream.key);
+            for (auto &candidate : stream.candidates)
+                if (const auto *value = entry(candidate.id); value && retired(*value))
+                    cancel_candidate(candidate, context, CancelReason::Detached);
+            stream.owners.retain([&](ParticipantId owner) {
+                const auto *value = entry(owner);
+                return !value || !retired(*value);
+            });
+        }
+        for (auto &slot : slots_)
+            if (slot.entry && retired(*slot.entry))
+                slot.entry->guard.disconnect();
+        return Ok(empty {});
+    }
     auto synchronize(const InputSnapshot &previous, const InputSnapshot &next, slice<PointerContact> contacts)
         -> Result<empty, InputError> {
         if (busy_)
@@ -376,6 +439,10 @@ class InputArena {
             bool &busy;
             ~Guard() { busy = false; }
         } guard { busy_ };
+        const auto same_mount = [&](UiId target) {
+            const auto *before = previous.get(target), *after = next.get(target);
+            return before && after && before->mount_generation == after->mount_generation && eligible(next, target);
+        };
         for (auto &stream : streams_) {
             InputContext context(previous, contacts, stream.key);
             for (auto &candidate : stream.candidates) {
@@ -384,11 +451,13 @@ class InputArena {
                     cancel_candidate(candidate, context, CancelReason::ReceiverLost);
                     continue;
                 }
-                auto before = previous.get(value->target), after = next.get(value->target);
-                if (!before || !after || before->mount_generation != after->mount_generation ||
-                    !eligible(next, value->target))
+                if (!same_mount(value->target))
                     cancel_candidate(candidate, context, scope_root_.is_some() && !input_descendant(next, *scope_root_, value->target) ? CancelReason::ScopeChanged : CancelReason::Detached);
             }
+            stream.owners.retain([&](ParticipantId owner) {
+                const auto *value = entry(owner);
+                return value && value->guard.alive() && same_mount(value->target);
+            });
         }
         return Ok(empty {});
     }
@@ -595,9 +664,16 @@ class InputArena {
                     known |= id == winner;
                 if (!known)
                     affected->owners.push(ParticipantId(winner));
+                Candidate *selected {};
                 for (auto &candidate : affected->candidates)
-                    if (candidate.id == winner)
-                        candidate.state = InputDecisionState::Accept;
+                    if (candidate.id == winner) {
+                        selected = &candidate;
+                        break;
+                    }
+                if (selected)
+                    selected->state = InputDecisionState::Accept;
+                else
+                    affected->candidates.push({ winner, InputDecisionState::Accept });
                 if (!known) {
                     bool duplicate {};
                     for (const auto &change : changes)

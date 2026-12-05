@@ -218,6 +218,131 @@ auto text_input(const TextEdit &edit) -> cx::Element {
         .behavior(FieldChrome { field_inset });
 }
 
+struct CaptureDemoState {
+    Scalar position { .25 };
+    unsigned observer_cancels {}, drag_cancels {};
+    bool observe { true }, capture { true }, dragging {};
+
+    auto operator==(const CaptureDemoState &) const -> bool = default;
+};
+
+struct PointerObserver {
+    using Node = PointerObserver;
+    cx::State<CaptureDemoState> state;
+    Option<PointerKey> pointer;
+
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { state }); }
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        node.state = state;
+        return Ok(cx::ModifierChange::None);
+    }
+
+    void handle(EventContext &, const RoutedEvent &event) {
+        const auto &input = event.input;
+        const PointerKey key { input.device, input.pointer };
+        const bool primary = input.pointer_kind == PointerKind::Touch || input.button == PointerButton::Primary;
+        if (input.type == EventType::PointerDown && primary && !pointer) {
+            pointer = Some(PointerKey(key));
+        } else if (pointer == Some(PointerKey(key))) {
+            if (input.type == EventType::PointerCancel) {
+                pointer = None();
+                state.update([](CaptureDemoState value) {
+                         ++value.observer_cancels;
+                         return value;
+                     })
+                    .unwrap();
+            } else if (input.type == EventType::PointerUp && primary) {
+                pointer = None();
+            }
+        }
+    }
+};
+
+struct DragCapture {
+    using Node = DragCapture;
+    cx::State<CaptureDemoState> state;
+    Option<PointerKey> pointer;
+
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { state }); }
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        node.state = state;
+        return Ok(cx::ModifierChange::None);
+    }
+
+    void move(EventContext &context, const RoutedEvent &event, bool dragging) {
+        const auto *visual = context.visual(event.current);
+        if (!visual || visual->layout_bounds.width <= 0)
+            return;
+        const auto position = rstd::min(Scalar(1), rstd::cmp::max(Scalar(0), event.local.x / visual->layout_bounds.width));
+        state.update([position, dragging](CaptureDemoState value) {
+                 value.position = position;
+                 value.dragging = dragging;
+                 return value;
+             })
+            .unwrap();
+    }
+
+    void handle(EventContext &context, const RoutedEvent &event) {
+        const auto &input = event.input;
+        const PointerKey key { input.device, input.pointer };
+        const bool primary = input.pointer_kind == PointerKind::Touch || input.button == PointerButton::Primary;
+        if (input.type == EventType::PointerDown && primary && !pointer && event.current == event.target) {
+            context.retain_focus_on_pointer_press();
+            if (context.capture_pointer(PointerCaptureMode::Exclusive).is_ok()) {
+                pointer = Some(PointerKey(key));
+                move(context, event, true);
+            }
+            return;
+        }
+        if (pointer != Some(PointerKey(key)))
+            return;
+        if (input.type == EventType::PointerMove) {
+            move(context, event, true);
+        } else if (input.type == EventType::PointerUp && primary) {
+            pointer = None();
+            move(context, event, false);
+            (void)context.release_pointer();
+        } else if (input.type == EventType::PointerCancel || input.type == EventType::CaptureLost) {
+            pointer = None();
+            state.update([cancelled = input.type == EventType::PointerCancel](CaptureDemoState value) {
+                     value.dragging = false;
+                     value.drag_cancels += cancelled;
+                     return value;
+                 })
+                .unwrap();
+        }
+    }
+};
+
+struct CaptureShortcuts {
+    using Node = CaptureShortcuts;
+    cx::State<CaptureDemoState> state;
+
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        node.state = state;
+        return Ok(cx::ModifierChange::None);
+    }
+
+    void handle(EventContext &context, const RoutedEvent &event) {
+        const auto &input = event.input;
+        if (input.type != EventType::KeyDown || input.repeat || !input.modifiers.control)
+            return;
+        if (input.key != Key::O && input.key != Key::D)
+            return;
+        state.update([key = input.key](CaptureDemoState value) {
+                 if (key == Key::O)
+                     value.observe = !value.observe;
+                 else
+                     value.capture = !value.capture;
+                 return value;
+             })
+            .unwrap();
+        context.prevent_default();
+        context.stop_propagation();
+    }
+};
+
 auto action_button(ref<str> name, Scalar width, bool primary, auto action, bool enabled = true,
                    ButtonOptions options = {.focus_on_press = false}) -> cx::Element {
     return control_finish(
@@ -229,6 +354,34 @@ auto action_button(ref<str> name, Scalar width, bool primary, auto action, bool 
 auto settings_panel(ref<str> name, Vec<cx::Element> items, Scalar width) -> cx::Element {
     items.insert(usize(), label(name, 18, foreground, true));
     return glass(LayoutKind::Column, rstd::move(items)).style(panel().width(width).build()).gap(10);
+}
+
+[[vui::compose]]
+auto input_panel(const TextEdit &edit, Scalar width) -> cx::Element {
+    auto state = cx::state(CaptureDemoState {});
+    const auto view = cx::read(state.value()).value();
+    auto meter = meter_track(view.position)
+                     .style(fill().height(12).vertical(Alignment::Center).hit_test_visible(false).build());
+    auto drag = cx::Stack { rstd::move(meter) }
+                    .style(NodeStyleBuilder {}
+                               .horizontal(Alignment::Stretch)
+                               .height(38)
+                               .padding(8)
+                               .radius(6)
+                               .background(view.dragging ? pressed_surface : control_surface)
+                               .build());
+    if (view.capture)
+        drag = rstd::move(drag).behavior(DragCapture { state });
+    const auto status = rstd::format("Observer {} ({})  ·  Drag {} ({})",
+                                     view.observe ? "on"_str : "off"_str,
+                                     view.observer_cancels,
+                                     view.capture ? "on"_str : "off"_str,
+                                     view.drag_cancels);
+    auto items = cx::elements({ text_input(edit), label("Ctrl+O Observer · Ctrl+D Drag"_str, 11, muted), label(status.as_str(), 12, muted), rstd::move(drag) });
+    auto panel = settings_panel("Text input"_str, rstd::move(items), width).behavior(CaptureShortcuts { state });
+    if (view.observe)
+        panel = rstd::move(panel).behavior(PointerObserver { state });
+    return panel;
 }
 } // namespace
 
@@ -257,7 +410,7 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit,
                        cx::elements({divider(), power_input(view.power, settings), output_meter(view.power),
                                      select_menu("Quality"_str, qualities[view.quality], rstd::move(quality_choices))}),
                        left_width);
-    auto input = settings_panel("Text input"_str, cx::elements({text_input(edit)}), left_width);
+    auto input = input_panel(edit, left_width);
 
     auto effects = toggle_control("Effects"_str, view.effects, SemanticsRole::Switch, cx::Action<void()>{[settings] {
                                       settings

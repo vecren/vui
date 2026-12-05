@@ -216,7 +216,7 @@ struct AttachedBehaviorSlot {
     Option<Binding> input;
     Option<Binding> modifier;
     Option<EffectLease> lease;
-    bool attempted {};
+    bool attempted {}, input_group {};
     AttachedBehaviorSlot(rstd::any::TypeId element_type, Rc<AttachedModifierNode> value)
         : type(element_type), node(rstd::move(value)) {}
     void close() {

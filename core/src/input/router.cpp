@@ -212,7 +212,29 @@ auto EventRouter::pointer(Index id, DeviceId device) -> Pointer * {
     return nullptr;
 }
 
-void EventRouter::behavior(EventContext &context, const RoutedEvent &event, bool prevented) {
+void EventRouter::record_recipient(Pointer *pointer, const RoutedEvent &event, Serial registration, Serial group) {
+    if (!pointer)
+        return;
+    if (event.input.type == EventType::PointerCancel) {
+        pointer->recipients.retain([&](const PointerRecipient &recipient) {
+            return recipient.registration != registration &&
+                   (!group || recipient.group != group || recipient.current != event.current ||
+                    recipient.phase != event.phase);
+        });
+        return;
+    }
+    if (!pointer->buttons && !pointer->contact)
+        return;
+    for (auto &recipient : pointer->recipients)
+        if (recipient.registration == registration) {
+            recipient.target = event.target;
+            recipient.phase = event.phase;
+            return;
+        }
+    pointer->recipients.push({ registration, group, event.current, event.target, event.phase });
+}
+
+void EventRouter::behavior(EventContext &context, const RoutedEvent &event, bool prevented, Pointer *pointer) {
     auto type = event.input.type;
     if (sharing_ && event.phase == RoutePhase::Bubble)
         for (auto target : shared_targets_)
@@ -240,6 +262,8 @@ void EventRouter::behavior(EventContext &context, const RoutedEvent &event, bool
                         break;
                     if (item.get() == last)
                         context.scroll_behavior_ = &item->binding;
+                    context.registration_ = item->registration;
+                    record_recipient(pointer, event, item->registration, item->group);
                     item->invoke(context, event);
                     context.scroll_behavior_ = nullptr;
                 }
@@ -277,11 +301,15 @@ void EventRouter::invoke(const InputSnapshot &update, slice<UiId> nodes, usize i
             ++work_.handlers_examined;
             if (handler->active && (handler->binding.is_none() || handler->binding->alive()) &&
                 handler->id.value < route.cutoff && handler->target == event.current && handler->type == input.type &&
-                handler->phase == phase && (allowed || handler->access == ScopeAccess::Global))
+                handler->phase == phase && (allowed || handler->access == ScopeAccess::Global)) {
+                context.registration_ = handler->registration;
+                if (handler->group)
+                    record_recipient(route.pointer, event, handler->registration, handler->group);
                 handler->invoke(context, event);
+            }
         }
     if (allowed)
-        behavior(context, event, route.prevented);
+        behavior(context, event, route.prevented, route.pointer);
 }
 
 void EventRouter::bubble(const InputSnapshot &update, Vec<UiId> &nodes, usize cursor, RouteState &route) {
@@ -301,6 +329,10 @@ auto EventRouter::route(const InputSnapshot &update, UiId target, InputEvent inp
     if (nodes.is_empty())
         return false;
     RouteState route { input, target, next_handler_, input.scroll_delta };
+    if (input.sequence && (input.type == EventType::PointerDown || input.type == EventType::PointerMove ||
+                           input.type == EventType::PointerCancel))
+        if (auto state = pointer(input.pointer, input.device); state && state->sequence == input.sequence)
+            route.pointer = state;
     auto last = nodes.len() - usize(1);
     if (!direct)
         for (usize i {}; i < last && !route.stopped; ++i)
@@ -317,7 +349,7 @@ auto EventRouter::route(const InputSnapshot &update, UiId target, InputEvent inp
                             local(update, nodes.as_slice(), last, input.position),
                             update.revision() };
         EventContext context(*this, event, route.stopped, suppressed, route.remaining);
-        behavior(context, event, true);
+        behavior(context, event, true, route.pointer);
     }
     if (!direct)
         bubble(update, nodes, last, route);
@@ -557,6 +589,7 @@ void EventRouter::capture_native(Pointer &pointer, bool enabled) {
 void EventRouter::release(Pointer &pointer, bool shared) {
     auto owners = shared ? arena_.owners({ pointer.device, pointer.id }) : Vec<UiId> {};
     auto previous = pointer.capture.take();
+    pointer.capture_registration = 0;
     if (previous.is_some()) {
         arena_.clear_capture({ pointer.device, pointer.id });
         capture_native(pointer, false);
@@ -599,6 +632,7 @@ void EventRouter::cancel(Pointer &pointer, CancelReason reason) {
     pointer.claimed = false;
     pointer.relinquished = false;
     pointer.sequence_target = None();
+    pointer.recipients.clear();
 }
 
 void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, FocusOrigin origin, Option<Serial> link) {
@@ -891,6 +925,7 @@ void EventRouter::drain() {
             arena_.release(key, *update_, contacts_.as_slice());
             state->claimed = true;
             state->relinquished = true;
+            state->recipients.clear();
         }
     }
     for (usize i {}; i < commands_.len(); ++i) {
@@ -924,6 +959,8 @@ void EventRouter::drain() {
                         continue;
                     }
                 }
+                if (changed || !state->claimed || state->relinquished)
+                    state->capture_registration = command.registration;
                 if (changed) {
                     state->capture = command.target;
                     capture_native(*state, true);
@@ -1126,11 +1163,9 @@ auto EventRouter::expired_receivers() const -> bool {
 }
 
 void EventRouter::prune_routes() {
-    // Synchronization must deliver capture/focus loss before a dead receiver's row disappears.
-    if (focus_ && lost_receiver(*focus_))
-        return;
+    // Synchronization delivers capture loss before pruning the dead receiver's route.
     for (const auto &pointer : pointers_)
-        if (pointer.capture && lost_receiver(*pointer.capture))
+        if (pointer.capture && !capture_registration_alive(pointer))
             return;
     prune_requested_ = false;
     auto probes = document_.active_work_probes_;
@@ -1228,17 +1263,41 @@ auto EventRouter::command(Command value) -> Result<empty, InputError> {
     return Ok(empty {});
 }
 
-auto EventRouter::lost_receiver(UiId target) -> bool {
-    auto row = node_routes(target);
+auto EventRouter::capture_registration_alive(const Pointer &pointer) -> bool {
+    if (!pointer.capture || !pointer.capture_registration)
+        return true;
+    auto row = node_routes(*pointer.capture);
     if (row)
         for (auto index : row->behaviors) {
             const auto &entry = behaviors_[index];
-            if (entry->target == target && entry->binding.is_some() && !entry->binding->alive()) {
-                prune_requested_ = true;
-                return true;
-            }
+            if (entry->target == *pointer.capture && entry->registration == pointer.capture_registration)
+                return !entry->binding || entry->binding->alive();
+        }
+    if (row)
+        for (auto index : row->handlers) {
+            const auto &entry = handlers_[index];
+            if (entry->target == *pointer.capture && entry->registration == pointer.capture_registration)
+                return entry->active && (!entry->binding || entry->binding->alive());
         }
     return false;
+}
+
+auto EventRouter::refresh_arena_capture(Pointer &pointer) -> bool {
+    if (!pointer.capture || !pointer.claimed || pointer.relinquished || pointer.capture_registration)
+        return true;
+    const PointerKey key { pointer.device, pointer.id };
+    const auto owner = arena_.primary_owner(key);
+    if (!owner)
+        return false;
+    if (pointer.capture != owner) {
+        const auto previous = *pointer.capture;
+        pointer.capture = owner;
+        for (auto target : arena_.owners(key))
+            if (target == previous)
+                return true;
+        route(*update_, previous, event(EventType::CaptureLost, pointer), true);
+    }
+    return true;
 }
 
 auto EventRouter::same_mount(const InputSnapshot &next, UiId id, bool pointer) const -> bool {
@@ -1247,17 +1306,29 @@ auto EventRouter::same_mount(const InputSnapshot &next, UiId id, bool pointer) c
            (pointer ? eligible(next, id, true) : focus_eligible(next, id));
 }
 
-auto EventRouter::retire_behavior(BehaviorEdit &edit, UiId target, NodeStateKey role) -> Result<empty, InputError> {
+auto EventRouter::retire_behavior(BehaviorEdit &edit, UiId target, NodeStateKey role, bool include_group)
+    -> Result<empty, InputError> {
     if (closed_)
         return Err(InputError::Unavailable);
     if (busy_ || document_.routing())
         return Err(InputError::Reentrant);
     if (!document_.valid(target))
         return Err(InputError::InvalidId);
-    for (const auto &entry : edit.retired_)
-        if (entry.target == target && entry.key == role)
+    const auto group = include_group ? role.instance : Serial {};
+    bool registered = group && arena_.has_registration_group(group);
+    for (const auto &entry : behaviors_)
+        registered |= (entry->target == target && entry->role == role) || (group && entry->group == group);
+    if (group && !registered)
+        for (const auto &entry : handlers_)
+            registered |= entry->group == group;
+    if (!registered)
+        return Ok(empty {});
+    for (auto &entry : edit.retired_)
+        if (entry.target == target && entry.key == role) {
+            entry.include_group |= include_group;
             return Ok(empty {});
-    edit.retired_.push({ target, role });
+        }
+    edit.retired_.push({ target, role, include_group });
     return Ok(empty {});
 }
 
@@ -1289,6 +1360,66 @@ auto EventRouter::prepare_behavior_order(BehaviorEdit &edit, UiId target, Vec<No
     return Ok(empty {});
 }
 
+auto EventRouter::cancel_retiring_registrations(slice<BehaviorEntry *> retiring_behaviors,
+                                                slice<Handler *> retiring_handlers, slice<Serial> groups)
+    -> Result<empty, InputError> {
+    index_routes();
+    begin();
+    if (!groups.is_empty()) {
+        auto retired = arena_.retire_registrations(groups, *update_, contacts_.as_slice());
+        if (retired.is_err())
+            failure_ = Some(retired.unwrap_err());
+    }
+    auto send_cancel = [&](auto &registration, const PointerRecipient &recipient, const Pointer &pointer) {
+        path(*update_, recipient.current, route_nodes_);
+        if (route_nodes_.is_empty())
+            return;
+        auto input = event(EventType::PointerCancel, pointer);
+        input.cancel_reason = CancelReason::Detached;
+        RoutedEvent cancelled { input, recipient.target, recipient.current, recipient.phase, local(*update_, route_nodes_.as_slice(), route_nodes_.len() - usize(1), input.position), update_->revision() };
+        bool stopped {}, prevented {};
+        Point remaining {};
+        EventContext context(*this, cancelled, stopped, prevented, remaining);
+        context.retiring_ = true;
+        registration.invoke(context, cancelled);
+    };
+    for (auto &pointer : pointers_) {
+        auto owns_capture = [&](const auto &registrations) {
+            for (const auto *entry : registrations)
+                if (entry->registration == pointer.capture_registration)
+                    return true;
+            return false;
+        };
+        if (!refresh_arena_capture(pointer) ||
+            (pointer.capture_registration && (owns_capture(retiring_behaviors) || owns_capture(retiring_handlers)))) {
+            cancel(pointer, CancelReason::Detached);
+            continue;
+        }
+        for (auto *entry : retiring_behaviors)
+            if (!entry->binding || entry->binding->alive())
+                for (const auto &recipient : pointer.recipients)
+                    if (recipient.registration == entry->registration)
+                        send_cancel(*entry, recipient, pointer);
+        for (auto *entry : retiring_handlers)
+            if (entry->active && entry->type == EventType::PointerCancel && (!entry->binding || entry->binding->alive()))
+                for (const auto &recipient : pointer.recipients)
+                    if (recipient.group == entry->group && recipient.current == entry->target && recipient.phase == entry->phase) {
+                        send_cancel(*entry, recipient, pointer);
+                        break;
+                    }
+        pointer.recipients.retain([&](const PointerRecipient &recipient) {
+            for (auto group : groups)
+                if (group == recipient.group)
+                    return false;
+            for (const auto *entry : retiring_behaviors)
+                if (entry->registration == recipient.registration)
+                    return false;
+            return true;
+        });
+    }
+    return end();
+}
+
 auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputError> {
     if (closed_)
         return Err(InputError::Unavailable);
@@ -1305,29 +1436,54 @@ auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputErr
     for (const auto &entry : edit.orders_)
         if (!document_.valid(entry.target))
             return Err(InputError::InvalidId);
+    Vec<Serial> groups;
+    for (const auto &role : edit.retired_)
+        if (role.include_group && role.key.instance)
+            groups.push(Serial(role.key.instance));
+    auto retiring_group = [&](Serial group) {
+        for (auto retired : groups)
+            if (retired == group)
+                return true;
+        return false;
+    };
+    auto retiring_behavior = [&](const BehaviorEntry &entry) {
+        if (retiring_group(entry.group))
+            return true;
+        for (const auto &role : edit.retired_)
+            if (entry.target == role.target && entry.role == role.key)
+                return true;
+        return false;
+    };
     Option<InputError> failure;
     if (!edit.retired_.is_empty() && update_.is_some()) {
-        index_routes();
-        begin();
-        for (usize i {}; i < edit.retired_.len(); ++i) {
-            bool previous {};
-            for (usize j {}; j < i; ++j)
-                previous |= edit.retired_[j].target == edit.retired_[i].target;
-            if (!previous)
-                cancel_subtree_inputs(edit.retired_[i].target, true);
-        }
-        auto cancelled = end();
+        Vec<BehaviorEntry *> retiring_behaviors;
+        Vec<Handler *> retiring_handlers;
+        for (auto &entry : behaviors_)
+            if (retiring_behavior(*entry))
+                retiring_behaviors.push(entry.get());
+        for (auto &entry : handlers_)
+            if (entry->active && retiring_group(entry->group))
+                retiring_handlers.push(entry.get());
+        auto cancelled = cancel_retiring_registrations(retiring_behaviors.as_slice(), retiring_handlers.as_slice(), groups.as_slice());
         if (cancelled.is_err())
             failure = Some(cancelled.unwrap_err());
     }
-    for (const auto &role : edit.retired_)
+    if (!edit.retired_.is_empty()) {
         behaviors_.retain([&](const auto &entry) {
-            if (entry->target != role.target || entry->role != role.key)
+            if (!retiring_behavior(*entry))
                 return true;
             if (entry->binding.is_some())
                 entry->binding->disconnect();
             return false;
         });
+        handlers_.retain([&](const auto &entry) {
+            if (!retiring_group(entry->group))
+                return true;
+            if (entry->owns_binding && entry->binding)
+                entry->binding->disconnect();
+            return false;
+        });
+    }
     for (auto &entry : edit.entries_) {
         if (entry->binding)
             watch_route_guard(*entry->binding);
@@ -1381,6 +1537,7 @@ auto EventRouter::disconnect(ConnectionId id) -> bool {
                 handlers_.retain([](const auto &item) {
                     return item->active;
                 });
+            document_.bindings().wake();
             return true;
         }
     return false;
@@ -1964,14 +2121,14 @@ auto EventRouter::cancel_detached() -> Result<empty, InputError> {
         return Ok(empty {});
     index_routes();
     begin();
+    auto cancelled = arena_.cancel_detached(*update_, contacts_.as_slice());
+    if (cancelled.is_err())
+        failure_ = Some(cancelled.unwrap_err());
     auto detached = [&](UiId id) {
         return !input_current_mount(document_, *update_, id);
     };
     for (auto &pointer : pointers_) {
-        bool lost_capture = pointer.capture.is_some() && detached(*pointer.capture);
-        if (pointer.claimed)
-            for (auto owner : arena_.owners({ pointer.device, pointer.id }))
-                lost_capture |= detached(owner);
+        const bool lost_capture = !refresh_arena_capture(pointer) || (pointer.capture && detached(*pointer.capture));
         auto lost_sequence =
             pointer.capture.is_none() && pointer.sequence_target.is_some() && detached(*pointer.sequence_target);
         auto lost_hover = pointer.hover.is_some() && detached(*pointer.hover);
@@ -1995,9 +2152,6 @@ auto EventRouter::cancel_detached() -> Result<empty, InputError> {
             }
         }
     }
-    auto cancelled = arena_.cancel_detached(*update_, contacts_.as_slice());
-    if (cancelled.is_err())
-        failure_ = Some(cancelled.unwrap_err());
     if (focus_.is_some() && detached(*focus_))
         change_focus(None(), CancelReason::Detached);
     if (text_client_.is_some() && detached(*text_client_))
@@ -2069,13 +2223,9 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
             return end();
         }
         for (auto &state : pointers_) {
-            bool lost_capture =
-                state.capture.is_some() &&
-                (!same_mount(update, *state.capture, true) || lost_receiver(*state.capture) ||
-                 (state.claimed && !state.relinquished && !arena_.ownership_alive({ state.device, state.id })));
-            if (state.claimed)
-                for (auto owner : arena_.owners({ state.device, state.id }))
-                    lost_capture |= !same_mount(update, owner, true);
+            const bool lost_registration = !capture_registration_alive(state);
+            const bool lost_arena_owner = !refresh_arena_capture(state);
+            bool lost_capture = state.capture && (!same_mount(update, *state.capture, true) || lost_registration || lost_arena_owner);
             bool lost_hover = state.hover.is_some() && !same_mount(update, *state.hover, true);
             if (state.passive_hover && !same_mount(update, *state.passive_hover, true))
                 passive_hover(state, None());
@@ -2085,13 +2235,13 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
                 bool outside =
                     (state.capture.is_some() && !scopes_.allows(update, *state.capture, true)) ||
                     (state.sequence_target.is_some() && !scopes_.allows(update, *state.sequence_target, true));
-                cancel(state, outside ? CancelReason::ScopeChanged : state.capture.is_some() && lost_receiver(*state.capture) ? CancelReason::ReceiverLost
-                                                                                                                              : CancelReason::Detached);
+                cancel(state, outside ? CancelReason::ScopeChanged : lost_registration ? CancelReason::ReceiverLost
+                                                                                       : CancelReason::Detached);
             }
             if (lost_hover)
                 hover(state, None());
         }
-        if (focus_.is_some() && (!same_mount(update, *focus_, false) || lost_receiver(*focus_)))
+        if (focus_.is_some() && !same_mount(update, *focus_, false))
             change_focus(None());
     }
     pointers_.retain([](const Pointer &pointer) {
@@ -2487,6 +2637,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                     return end();
                 }
                 state->sequence = next_sequence_++;
+                state->recipients.clear();
                 state->sequence_target = hit.is_some() ? Some(UiId(*hit)) : None<UiId>();
                 state->claimed = false;
                 state->relinquished = hit.is_none() && scopes_.pointer_root().is_some();
@@ -2570,6 +2721,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                     arena_.end({ state->device, state->id }, *update_, contacts_.as_slice());
                     state->sequence_target = None();
                     state->claimed = false;
+                    state->recipients.clear();
                 }
             }
         }
@@ -2698,9 +2850,13 @@ auto EventContext::hit_within() const -> bool {
     return false;
 }
 auto EventContext::capture_pointer(PointerCaptureMode mode) -> Result<empty, InputError> {
-    return router_.command({ .type = EventRouter::CommandType::Capture, .pointer = event_.input.pointer, .target = Some(UiId(event_.current)), .device = event_.input.device, .capture_mode = mode });
+    if (retiring_)
+        return Err(InputError::InvalidSequence);
+    return router_.command({ .type = EventRouter::CommandType::Capture, .pointer = event_.input.pointer, .target = Some(UiId(event_.current)), .device = event_.input.device, .capture_mode = mode, .registration = registration_ });
 }
 auto EventContext::release_pointer() -> Result<empty, InputError> {
+    if (retiring_)
+        return Ok(empty {});
     return router_.command(
         { EventRouter::CommandType::Release, event_.input.pointer, Some(UiId(event_.current)), {}, event_.input.device });
 }
