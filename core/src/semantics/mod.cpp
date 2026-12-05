@@ -423,7 +423,8 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         const auto password = description && description->properties.password;
         const bool in_scope = input_.allows_semantics(*snapshot, id);
         if (description && description->described && in_scope) {
-            auto bounds = project(visual->layout_bounds, transform, clip, chain);
+            const auto local = input_.modifier_focus_bounds(*snapshot, id).unwrap_or(visual->layout_bounds);
+            auto bounds = project(local, transform, clip, chain);
             auto mount = document_.mount_state(id);
             if (has_area(bounds) && mount.is_ok() && mount.unwrap().mounted &&
                 mount.unwrap().generation == visual->mount_generation) {

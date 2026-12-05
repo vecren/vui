@@ -179,11 +179,17 @@ struct UiDocument::ModifierDraw final : ModifierDrawContext {
 
 auto UiDocument::paint_modifier(UiId id, Node &node, usize index, DisplayListRecorder &recorder, Transform mapping,
                                 bool &repaint) -> Option<UiError> {
+    while (index < node.modifiers.len()) {
+        const auto &entry = node.modifiers[index];
+        if (!entry.binding.alive())
+            return Some(UiError::Cancelled);
+        if (entry.receiver->drawing() || entry.receiver->layout())
+            break;
+        ++index;
+    }
     if (index == node.modifiers.len())
         return paint_content(id, node, recorder, repaint);
     auto &entry = node.modifiers[index];
-    if (!entry.binding.alive())
-        return Some(UiError::Cancelled);
     ModifierDraw context(*this, id, node, index, recorder, mapping, repaint);
     auto result = entry.receiver->drawing() ? entry.receiver->draw(context) : context.draw_content();
     repaint |= context.context.repaint_requested();
@@ -193,7 +199,7 @@ auto UiDocument::paint_modifier(UiId id, Node &node, usize index, DisplayListRec
 }
 
 auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard binding, Box<ModifierReceiver> receiver,
-                                   bool input_position)
+                                   bool input_position, bool observe_layout)
     -> Result<empty, UiError> {
     if (!can_route())
         return Err(UiError::Routing);
@@ -214,7 +220,7 @@ auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard bind
     }
     track_binding(id, binding);
     node->modifiers.push(DocumentModifier { .role = role, .binding = rstd::move(binding), .receiver = rstd::move(receiver),
-                                             .input_position = input_position });
+                                             .input_position = input_position, .observe_layout = observe_layout });
     node->paint_dirty = true;
     changed(true, Some(id));
     return Ok(empty {});

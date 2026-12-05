@@ -10,6 +10,14 @@ struct HitResult {
     Vec<UiId> path;
 };
 class HitTest {
+    static void observe_node(auto &observe, const UiVisual &node, Point local, bool on_hit_path) {
+        if constexpr (requires { observe(node, local, on_hit_path); })
+            observe(node, local, on_hit_path);
+        else if constexpr (requires { observe(node.id); })
+            if (node.layout_bounds.contains(local))
+                observe(node.id);
+    }
+
     template <class Snapshot>
     static auto target(const Snapshot &update, UiId id, Point parent_point, const auto &include,
                        auto &observe, const auto &self)
@@ -43,20 +51,17 @@ class HitTest {
                 for (auto i = children.len(); i > usize(); --i) {
                     auto hit = target(update, children[i - usize(1)], child_point, include, observe, self);
                     if (hit.is_some()) {
-                        if constexpr (requires { observe(id); })
-                            if (node->layout_bounds.contains(local))
-                                observe(id);
+                        observe_node(observe, *node, local, true);
                         return hit;
                     }
                 }
             }
         }
-        if constexpr (requires { observe(id); })
-            if (node->layout_bounds.contains(local))
-                observe(id);
         const bool ordinary = node->hit_self && node->layout_bounds.contains(local) &&
                               (!node->text_links_revision || node->text_link_at(local).is_some());
-        return self(*node, local, ordinary) ? Some(UiId(id)) : None<UiId>();
+        const bool hit = self(*node, local, ordinary);
+        observe_node(observe, *node, local, hit);
+        return hit ? Some(UiId(id)) : None<UiId>();
     }
 
   public:
@@ -80,10 +85,19 @@ class HitTest {
                 return true;
             if (node.modifier_hit)
                 for (const auto &region : node.modifier_hit->regions)
-                    if (node.modifier_hit->contains(region, local))
+                    if (region.accepts_input && node.modifier_hit->contains(region, local))
                         return true;
             return false;
         });
+    }
+    static auto at_modifier(const InputSnapshot &update, UiId target, NodeStateKey role, Point point) -> bool {
+        const auto *node = update.get(target);
+        const auto *region = node && node->modifier_hit ? node->modifier_hit->find(role) : nullptr;
+        if (!region)
+            return false;
+        auto to_surface = update.local_to_surface(target);
+        auto to_host = to_surface ? to_surface->inverse() : None<Transform>();
+        return to_host && node->modifier_hit->contains(*region, to_host->map(point));
     }
     template <class Snapshot>
     static auto target_at_observing(const Snapshot &update, Point point, const auto &include, auto &observe,

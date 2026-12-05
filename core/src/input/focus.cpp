@@ -50,11 +50,49 @@ auto EventRouter::focus_policy(UiId id) const -> const FocusPolicy * {
     return index < focus_policies_.len() && focus_policies_[index].node == id ? &focus_policies_[index] : nullptr;
 }
 
+auto EventRouter::modifier_focus_target(const UiVisual &visual) const -> const ModifierFocusTarget * {
+    if (!visual.modifier_hit)
+        return nullptr;
+    auto targets = modifier_focus_targets_.get(visual.id.slot);
+    if (!targets || (*targets)->node != visual.id)
+        return nullptr;
+    for (const auto &position : visual.modifier_hit->regions)
+        for (const auto &target : (*targets)->targets)
+            if (target.role == position.role)
+                return &target;
+    return nullptr;
+}
+
+auto EventRouter::modifier_focus_bounds(const InputSnapshot &snapshot, UiId id) const -> Option<Rect> {
+    const auto *visual = snapshot.get(id);
+    const auto *target = visual ? modifier_focus_target(*visual) : nullptr;
+    if (!target)
+        return None();
+    const auto &geometry = *visual->modifier_hit.get();
+    const auto &position = *geometry.find(target->role);
+    const auto transform = position.node_to_local.inverse();
+    DocumentRevealRegion region({ 0, 0, position.size.width, position.size.height });
+    if (!transform || region.map(*transform).is_err())
+        return Some(Rect {});
+    for (usize i {}; i < position.enclosing_clips; ++i) {
+        const auto &clip = geometry.clips[i];
+        const auto inverse = clip.node_to_local.inverse();
+        if (!inverse || region.map(clip.node_to_local).is_err())
+            return Some(Rect {});
+        if (region.clip(clip.clip.bounds()).is_err() || region.points.is_empty() || region.map(*inverse).is_err())
+            return Some(Rect {});
+    }
+    return Some(region.bounds().unwrap_or(Rect {}));
+}
+
 auto EventRouter::focus_area(UiId id) const -> Option<Rect> {
     const auto policy = focus_policy(id);
     if (policy && policy->properties.focus_rect)
         return policy->properties.focus_rect;
-    return focus_ == Some(id) ? focused_text_link_bounds() : None<Rect>();
+    if (focus_ == Some(id))
+        if (auto link = focused_text_link_bounds())
+            return link;
+    return update_ ? modifier_focus_bounds(*update_, id) : None<Rect>();
 }
 
 auto EventRouter::focus_retention_boundary(const InputSnapshot &snapshot, UiId target) const -> UiId {
@@ -118,9 +156,57 @@ auto EventRouter::clear_focus_properties(UiId id) -> Result<empty, InputError> {
     return Ok(empty {});
 }
 
+auto EventRouter::set_modifier_focus_target(UiId id, NodeStateKey role, Focusability mode)
+    -> Result<empty, InputError> {
+    if (closed_)
+        return Err(InputError::Unavailable);
+    if (busy_ || resolving_focus_ || document_.routing())
+        return Err(InputError::Reentrant);
+    if (!document_.valid(id))
+        return Err(InputError::InvalidId);
+    if (unsigned(mode) > unsigned(Focusability::Never))
+        return Err(InputError::InvalidEvent);
+    if (auto stored = modifier_focus_targets_.get_mut(id.slot); stored && (*stored)->node == id) {
+        for (auto &entry : (*stored)->targets) {
+            if (entry.role != role)
+                continue;
+            if (entry.mode != mode) {
+                entry.mode = mode;
+                document_.bindings().wake();
+            }
+            return Ok(empty {});
+        }
+        (*stored)->targets.push({ role, mode });
+    } else {
+        Vec<ModifierFocusTarget> targets;
+        targets.push({ role, mode });
+        (void)modifier_focus_targets_.insert(id.slot, ModifierFocusTargets { id, rstd::move(targets) });
+    }
+    document_.bindings().wake();
+    return Ok(empty {});
+}
+
+void EventRouter::clear_modifier_focus_target(UiId id, NodeStateKey role) {
+    auto stored = modifier_focus_targets_.get_mut(id.slot);
+    if (!stored || (*stored)->node != id)
+        return;
+    auto &targets = (*stored)->targets;
+    const auto count = targets.len();
+    targets.retain([role](const auto &entry) { return entry.role != role; });
+    const bool changed = targets.len() != count;
+    if (targets.is_empty())
+        (void)modifier_focus_targets_.remove(id.slot);
+    if (changed)
+        document_.bindings().wake();
+}
+
 auto EventRouter::focus_eligible(const InputSnapshot &snapshot, UiId id) const -> bool {
     const auto policy = focus_policy(id);
-    const auto capability = policy ? policy->properties.focusability : Focusability::Inherit;
+    auto capability = policy ? policy->properties.focusability : Focusability::Inherit;
+    if (capability == Focusability::Inherit)
+        if (auto visual = snapshot.get(id))
+            if (auto target = modifier_focus_target(*visual))
+                capability = target->mode;
     if (capability == Focusability::Never || (capability == Focusability::SystemDefined && input_mode_ == InputMode::Touch))
         return false;
     const bool require_focus = capability == Focusability::Inherit && !text_link_view(snapshot, id);

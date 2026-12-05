@@ -122,6 +122,7 @@ struct PopupSlot {
     Insets content_insets;
     Rc<PopupPositionState> position { rstd::rc::make_rc<PopupPositionState>() };
     Option<UiId> anchor;
+    Option<NodeStateKey> anchor_modifier;
     Binding anchor_geometry, anchor_visibility;
     bool anchor_visible {};
     UiId root, panel;
@@ -190,13 +191,19 @@ auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &
             target = Some(resolved.unwrap());
     }
     const auto match_width = placement ? placement->match_width : None<PopupAnchorWidth>();
+    const auto anchor_modifier = placement ? placement->anchor_modifier : None<NodeStateKey>();
     const auto changed = bool(placement) != bool(slot->position->calculate) ||
                          (placement && !placement->position.same_instance(*slot->position->calculate)) ||
                          match_width != slot->position->match_width;
-    if (target != slot->anchor) {
+    if (target != slot->anchor || anchor_modifier != slot->anchor_modifier) {
         Binding geometry, visibility;
         if (target) {
-            auto observed = ui.on_geometry_changed(*target, slot->root, [weak = receiver.downgrade(), &ui](const Option<RelativeGeometry> &value) {
+            auto observe = [&](UiId reference, auto callback) {
+                if (anchor_modifier)
+                    return ui.on_modifier_geometry_changed(*target, *anchor_modifier, reference, rstd::move(callback));
+                return ui.on_geometry_changed(*target, reference, rstd::move(callback));
+            };
+            auto observed = observe(slot->root, [weak = receiver.downgrade(), &ui](const Option<RelativeGeometry> &value) {
                 auto live = weak.upgrade();
                 if (!live)
                     return;
@@ -220,7 +227,7 @@ auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &
                 return Err(ComposeError(ComposeStage::Effect, Some(observed.unwrap_err())));
             geometry = observed.unwrap();
             // Relative visibility includes the reference. Track the anchor independently of the hidden popup.
-            auto seen = ui.on_geometry_changed(*target, *target, [weak = receiver.downgrade()](const Option<RelativeGeometry> &value) {
+            auto seen = observe(*target, [weak = receiver.downgrade()](const Option<RelativeGeometry> &value) {
                 auto live = weak.upgrade();
                 if (!live)
                     return;
@@ -237,6 +244,7 @@ auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &
         slot->anchor_geometry = rstd::move(geometry);
         slot->anchor_visibility = rstd::move(visibility);
         slot->anchor = target;
+        slot->anchor_modifier = anchor_modifier;
         slot->anchor_visible = false;
         slot->position.get()->anchor = None();
     }

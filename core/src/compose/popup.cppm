@@ -18,6 +18,7 @@ struct PopupPlacement {
     Action<Point(Rect, Rect, Size)> position;
     bool outside_press_anchor_inside {};
     Option<PopupAnchorWidth> match_width;
+    Option<NodeStateKey> anchor_modifier;
 };
 struct PopupOptions {
     bool modal { true };

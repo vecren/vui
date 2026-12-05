@@ -132,7 +132,9 @@ class UiDocument {
             }
         };
         enum Role : unsigned { Endpoint = 1,
-                               Ancestor = 2 };
+                               Ancestor = 2,
+                               ModifierEndpoint = 4,
+                               ModifierAncestor = 8 };
         using Subscribers = rstd::collections::HashMap<Serial, unsigned>;
         rstd::collections::HashMap<Serial, Rc<GeometryObserver>> observers;
         rstd::collections::BTreeMap<NodeKey, Subscribers> by_node;
@@ -303,7 +305,7 @@ class UiDocument {
     auto arrange_modifier(UiId, usize, Size, Transform) -> Option<UiError>;
     auto paint_content(UiId, Node &, DisplayListRecorder &, bool &) -> Option<UiError>;
     auto paint_modifier(UiId, Node &, usize, DisplayListRecorder &, Transform, bool &) -> Option<UiError>;
-    auto register_modifier(UiId, NodeStateKey, BindingGuard, Box<ModifierReceiver>, bool input_position)
+    auto register_modifier(UiId, NodeStateKey, BindingGuard, Box<ModifierReceiver>, bool input_position, bool observe_layout)
         -> Result<empty, UiError>;
     auto install_subcomposition(UiId, Rc<DocumentSubcomposition>) -> Result<empty, UiError>;
     auto require_subcomposition(UiId, LayoutConstraints) -> Option<UiError>;
@@ -806,13 +808,19 @@ class UiDocument {
         return bind_modifier_receiver(id, receiver.downgrade(), role, bindings_.make(receiver), false);
     }
     template <class T>
-    auto bind_positioned_modifier(UiId id, BindingReceiver<T> &receiver, NodeStateKey role) -> Result<Binding, UiError> {
-        return bind_modifier_receiver(id, receiver.downgrade(), role, bindings_.make(receiver), true);
+    auto bind_positioned_modifier(UiId id, BindingReceiver<T> &receiver, NodeStateKey role, bool observe_layout = false)
+        -> Result<Binding, UiError> {
+        return bind_modifier_receiver(id, receiver.downgrade(), role, bindings_.make(receiver), true, observe_layout);
+    }
+    template <class T>
+    auto bind_observed_modifier(UiId id, BindingReceiver<T> &receiver, NodeStateKey role) -> Result<Binding, UiError> {
+        return bind_modifier_receiver(id, receiver.downgrade(), role, bindings_.make(receiver), false, true);
     }
 
   private:
     template <class T>
-    auto bind_modifier_receiver(UiId id, rstd::rc::Weak<T> receiver, NodeStateKey role, Binding binding, bool input_position)
+    auto bind_modifier_receiver(UiId id, rstd::rc::Weak<T> receiver, NodeStateKey role, Binding binding, bool input_position,
+                                bool observe_layout = false)
         -> Result<Binding, UiError> {
         struct Adapter final : ModifierReceiver {
             rstd::rc::Weak<T> receiver;
@@ -855,7 +863,8 @@ class UiDocument {
             role,
             binding.guard(),
             Box<ModifierReceiver>::from_raw(rstd::move(adapter).into_raw().template cast<ModifierReceiver>()),
-            input_position);
+            input_position,
+            observe_layout);
         if (installed.is_err())
             return Err(installed.unwrap_err());
         return Ok(rstd::move(binding));
@@ -1063,11 +1072,29 @@ class UiDocument {
     auto viewport_metrics(UiId id) -> Result<ViewportMetrics, UiError>;
     // Callbacks observe a completed snapshot; structural changes must be deferred.
     auto on_geometry_changed(UiId source, UiId reference, auto callback) -> Result<Binding, UiError> {
+        return observe_geometry(source, reference, {}, false, [callback = rstd::move(callback)](const DocumentGeometryValue &value) mutable {
+            callback(Option<RelativeGeometry>(value.relative));
+        });
+    }
+    auto on_modifier_geometry_changed(UiId source, NodeStateKey role, UiId reference, auto callback) -> Result<Binding, UiError> {
+        return observe_geometry(source, reference, Some(role), false, [callback = rstd::move(callback)](const DocumentGeometryValue &value) mutable {
+            callback(value.relative);
+        });
+    }
+    auto on_modifier_layout_changed(UiId source, NodeStateKey role, auto callback) -> Result<Binding, UiError> {
+        return observe_geometry(source, source, Some(role), true, [callback = rstd::move(callback)](const DocumentGeometryValue &value) mutable {
+            callback(value.coordinates);
+        });
+    }
+
+  private:
+    auto observe_geometry(UiId source, UiId reference, Option<NodeStateKey> role, bool coordinates, auto callback)
+        -> Result<Binding, UiError> {
         if (!valid(source) || !valid(reference))
             return Err(UiError::InvalidId);
         if (geometry_.observers.len() >= usize(4096) || geometry_.next == ~Serial {})
             return Err(UiError::Limit);
-        auto observer = rstd::rc::make_rc<GeometryObserver>(source, reference);
+        auto observer = rstd::rc::make_rc<GeometryObserver>(source, reference, role, coordinates);
         auto connected = observer.get()->changed.connect(bindings_, rstd::move(callback));
         if (connected.is_err())
             return Err(UiError::Limit);
@@ -1084,6 +1111,8 @@ class UiDocument {
         bindings_.wake();
         return Ok(rstd::move(binding));
     }
+
+  public:
     auto pending_geometry_callbacks() const -> bool {
         return geometry_.stale || !geometry_.pending.is_empty() || pending_text_layouts_;
     }

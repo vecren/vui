@@ -585,6 +585,8 @@ void UiDocument::GeometryObservations::index(Serial key, GeometryObserver &obser
                 entries = by_node.get_mut(node);
             }
             unsigned role = *cursor == id ? Endpoint : Ancestor;
+            if (observer.role && id == observer.source)
+                role |= *cursor == id ? ModifierEndpoint : ModifierAncestor;
             if (auto previous = (*entries)->get_mut(key)) {
                 **previous |= role;
             } else {
@@ -628,6 +630,16 @@ void UiDocument::GeometryObservations::invalidate(const UiUpdate &snapshot) {
                         affected |= Endpoint;
                     if (before->properties.child_transform != now->properties.child_transform)
                         affected |= Ancestor;
+                    const auto &a = before->properties, &b = now->properties;
+                    if ((a.opacity == 0) != (b.opacity == 0) || a.clip != b.clip || a.clip_transform != b.clip_transform ||
+                        a.layout_clip != b.layout_clip || a.layout_clip_transform != b.layout_clip_transform)
+                        affected |= ModifierEndpoint | ModifierAncestor;
+                    if (!before->modifier_hit.same_storage(now->modifier_hit)) {
+                        affected |= ModifierEndpoint;
+                        if (!before->modifier_hit || !now->modifier_hit ||
+                            before->modifier_hit->clips.as_slice() != now->modifier_hit->clips.as_slice())
+                            affected |= ModifierAncestor;
+                    }
                 }
                 if (!affected)
                     continue;
@@ -700,6 +712,25 @@ auto UiDocument::dispatch_text_layout_callbacks(const UiUpdate &snapshot) -> Res
     return Ok(empty {});
 }
 
+namespace {
+auto observed_geometry(const UiUpdate &snapshot, const DocumentGeometryObserver &observer) -> DocumentGeometryValue {
+    if (!observer.role)
+        return { relative_geometry(snapshot, observer.source, observer.reference), {} };
+    auto coordinates = modifier_coordinates(snapshot, observer.source, *observer.role);
+    if (observer.coordinates)
+        return { {}, rstd::move(coordinates) };
+    if (!coordinates)
+        return {};
+    auto relative = relative_geometry(snapshot, observer.source, observer.reference);
+    if (relative) {
+        relative->bounds = { 0, 0, coordinates->size.width, coordinates->size.height };
+        relative->local_to_reference = relative->local_to_reference * coordinates->local_to_node;
+        relative->visible = relative->visible && bool(coordinates->visible_bounds);
+    }
+    return { rstd::move(relative), {} };
+}
+} // namespace
+
 auto UiDocument::dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result<empty, UiError> {
     auto scope = acquire_route();
     if (scope.is_err())
@@ -736,7 +767,7 @@ auto UiDocument::dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result
             geometry_.index(key, *observer.get(), snapshot);
         if (counts)
             ++counts->checked;
-        auto value = relative_geometry(snapshot, observer->source, observer->reference);
+        auto value = observed_geometry(snapshot, *observer);
         if (observer->initialized && observer->published == value)
             continue;
         if (observer.get()->changed.emit(value).is_err()) {

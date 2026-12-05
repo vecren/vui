@@ -56,6 +56,8 @@ struct ModifierHitRegion {
     Transform node_to_local;
     Size size;
     usize enclosing_clips;
+    bool accepts_input { true };
+    Size measured_size;
     auto operator==(const ModifierHitRegion &) const -> bool = default;
 };
 struct ModifierHitClip {
@@ -170,6 +172,13 @@ struct RelativeGeometry {
     bool visible {};
     auto operator==(const RelativeGeometry &) const -> bool = default;
 };
+struct ModifierCoordinates {
+    Size measured_size, size;
+    Transform local_to_node, local_to_surface;
+    Option<Rect> visible_bounds;
+    Serial mount_generation {};
+    auto operator==(const ModifierCoordinates &) const -> bool = default;
+};
 struct UpdateStats {
     Serial measurements {}, recordings {}, text_layouts {}, arrangements {}, layout_passes {};
     Serial measure_cache_hits {}, arrange_cache_hits {};
@@ -215,10 +224,13 @@ auto surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, U
     return Ok(result);
 }
 template <class Snapshot>
-auto visible_surface_bounds(const Snapshot &snapshot, UiId id, Rect local) -> Option<Rect> {
+auto visible_surface_bounds(const Snapshot &snapshot, UiId id, Rect local, Transform local_to_node = {},
+                            Option<usize> modifier_clips = {}) -> Option<Rect> {
     if (!local.valid() || local.width <= 0 || local.height <= 0)
         return None();
     DocumentRevealRegion region(local);
+    if (local_to_node != Transform {} && region.map(local_to_node).is_err())
+        return None();
     for (;;) {
         const auto *node = snapshot.get(id);
         if (!node || !node->properties.visible || node->properties.opacity == 0)
@@ -231,6 +243,14 @@ auto visible_surface_bounds(const Snapshot &snapshot, UiId id, Rect local) -> Op
             return inverse && region.map(*inverse).is_ok() && region.clip(clip.bounds()).is_ok() &&
                    region.map(transform).is_ok();
         };
+        if (modifier_clips && node->modifier_hit) {
+            for (usize i {}; i < *modifier_clips; ++i) {
+                const auto &clip = node->modifier_hit->clips[i];
+                const auto transform = clip.node_to_local.inverse();
+                if (!transform || !apply(clip.clip, *transform))
+                    return None();
+            }
+        }
         if (!apply(properties.clip, properties.clip_transform) ||
             !apply(properties.layout_clip, properties.layout_clip_transform) || region.points.is_empty() ||
             region.map(visual_to_parent(snapshot, *node)).is_err())
@@ -240,6 +260,10 @@ auto visible_surface_bounds(const Snapshot &snapshot, UiId id, Rect local) -> Op
             return bounds.is_ok() && bounds->width > 0 && bounds->height > 0 ? Some(Rect(*bounds)) : None<Rect>();
         }
         id = *node->parent;
+        if (modifier_clips) {
+            const auto *parent = snapshot.get(id);
+            *modifier_clips = parent && parent->modifier_hit ? parent->modifier_hit->clips.len() : usize {};
+        }
     }
 }
 template <class Snapshot>
@@ -337,6 +361,24 @@ auto relative_geometry(const Snapshot &snapshot, UiId from, UiId to) -> Option<R
         }
     }
     return Some(RelativeGeometry { source->layout_bounds, reference->layout_bounds, transform.unwrap(), source->mount_generation, reference->mount_generation, visible });
+}
+template <class Snapshot>
+auto modifier_coordinates(const Snapshot &snapshot, UiId source, NodeStateKey role) -> Option<ModifierCoordinates> {
+    const auto *visual = snapshot.get(source);
+    const auto *position = visual && visual->modifier_hit ? visual->modifier_hit->find(role) : nullptr;
+    if (!position)
+        return None();
+    const auto local = position->node_to_local.inverse();
+    auto surface = surface_transform(snapshot, source);
+    if (!local || surface.is_err())
+        return None();
+    const auto mapping = surface.unwrap() * *local;
+    if (!mapping.valid())
+        return None();
+    const Rect bounds { 0, 0, position->size.width, position->size.height };
+    auto visible = visible_surface_bounds(snapshot, source, bounds, *local, Some(usize(position->enclosing_clips)));
+    return Some(ModifierCoordinates { position->measured_size, position->size, *local, mapping,
+                                      rstd::move(visible), visual->mount_generation });
 }
 class UiDocument;
 class UiUpdate {

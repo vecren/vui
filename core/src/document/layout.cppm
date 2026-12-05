@@ -67,14 +67,23 @@ class DocumentLayoutDiagnostics {
     }
 };
 
+struct DocumentGeometryValue {
+    Option<RelativeGeometry> relative;
+    Option<ModifierCoordinates> coordinates;
+    auto operator==(const DocumentGeometryValue &) const -> bool = default;
+};
+
 struct DocumentGeometryObserver {
     UiId source, reference;
-    Signal<void(Option<RelativeGeometry>)> changed;
+    Option<NodeStateKey> role;
+    bool coordinates {};
+    Signal<void(const DocumentGeometryValue &)> changed;
     BindingGuard subscriber;
-    Option<RelativeGeometry> published;
+    DocumentGeometryValue published;
     Vec<UiId> dependencies;
     bool initialized {};
-    DocumentGeometryObserver(UiId from, UiId to) : source(from), reference(to) {}
+    DocumentGeometryObserver(UiId from, UiId to, Option<NodeStateKey> position, bool read_coordinates)
+        : source(from), reference(to), role(position), coordinates(read_coordinates) {}
 };
 
 struct DocumentViewportObserver {

@@ -77,6 +77,7 @@ class ButtonState {
     Option<PointerKey> pointer_;
     Option<Key> key_;
     bool inside_ {}, focused_ {}, hovered_ {}, suppress_release_ {};
+    bool positioned_ {};
 
     void paint(EventContext &context, UiId id);
     static void consume(EventContext &context) {
@@ -114,8 +115,9 @@ class ButtonState {
     }
     auto configured_style(NodeStyle style) const -> NodeStyle;
     explicit ButtonState(ButtonStyle style, ButtonOptions options = {}) : ButtonState(style, options, Color {}, 0) {}
-    ButtonState(ButtonStyle style, ButtonOptions options, Color background, Scalar radius)
-        : style_(style), options_(options), original_background_(background), original_radius_(radius) {}
+    ButtonState(ButtonStyle style, ButtonOptions options, Color background, Scalar radius, bool positioned = false)
+        : style_(style), options_(options), original_background_(background), original_radius_(radius), positioned_(positioned) {}
+    void draw_background(PaintContext &);
     auto set_tint(UiSession &session, UiId id, UiId target, ButtonTintStyle style) -> Result<empty, ControlError>;
     auto set_tint_frame_interval(Serial value) -> Result<empty, UiError> {
         return tint_.is_some() ? tint_->get()->set_frame_interval(value)
@@ -170,7 +172,8 @@ class Button {
         return Ok(connected.unwrap());
     }
     static auto prepare(UiDocument &document, UiEditBatch &edit, Option<UiId> previous, NodeStyle style,
-                        ButtonStyle appearance = {}, ButtonOptions options = {}, Option<NodeStyle> before = {})
+                        ButtonStyle appearance = {}, ButtonOptions options = {}, Option<NodeStyle> before = {},
+                        bool positioned = false)
         -> Result<UiNodeRef, ControlError>;
     static auto create(UiSession &session, NodeStyle style, ButtonStyle appearance = {}, ButtonOptions options = {})
         -> Result<UiId, ControlError>;

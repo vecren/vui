@@ -44,6 +44,10 @@ class BehaviorContext {
     auto target() const -> UiId { return target_; }
     auto role() const -> NodeStateKey { return role_; }
     auto signal() const -> rstd::rc::Weak<ComposeSignal> { return signal_; }
+    // The receiver declares observes_layout. Deliver coordinates from a completed publication.
+    auto on_layout_changed(auto callback) -> Result<Binding, UiError> {
+        return document().on_modifier_layout_changed(target_, role_, rstd::move(callback));
+    }
     // Requests are applied after a successful update or attach.
     void invalidate_draw() { draw_requested_ = true; }
     void invalidate_layout() { layout_requested_ = true; }
@@ -114,6 +118,11 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
             return bool(Node::hit_test_at_modifier);
         return false;
     }();
+    static constexpr bool observes_layout = [] {
+        if constexpr (requires { Node::observes_layout; })
+            return bool(Node::observes_layout);
+        return false;
+    }();
 
     auto attach(BehaviorContext &context) -> ComposeResult<EffectLease> override {
         if constexpr (rstd::Impled<Node, ModifierNodeLifecycle>)
@@ -124,7 +133,7 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
     auto input() const -> bool override { return rstd::Impled<Node, vui::Behavior>; }
     auto layout() const -> bool override { return rstd::Impled<Node, vui::LayoutModifier>; }
     auto modifier(bool delegated) const -> bool override {
-        return positioned_input || (delegated && input()) || layout() || rstd::Impled<Node, vui::DrawModifier>;
+        return observes_layout || positioned_input || (delegated && input()) || layout() || rstd::Impled<Node, vui::DrawModifier>;
     }
     void enable_delegate_input() override {
         if (delegate_input)
@@ -141,8 +150,10 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
         -> Result<Binding, UiError> override {
         if constexpr (rstd::Impled<Node, vui::Behavior>)
             if (delegated || positioned_input)
-                return document.bind_positioned_modifier(target, receiver, role);
-        if constexpr (rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>)
+                return document.bind_positioned_modifier(target, receiver, role, observes_layout);
+        if constexpr (observes_layout)
+            return document.bind_observed_modifier(target, receiver, role);
+        else if constexpr (rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>)
             return document.bind_modifier(target, receiver, role);
         else
             return Err(UiError::InvalidValue);

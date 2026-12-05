@@ -565,17 +565,17 @@ void EventRouter::positioned_hover(Pointer &pointer) {
             notify(entry, true);
 }
 
-void EventRouter::passive_hover(Pointer &pointer, Option<UiId> target) {
+void EventRouter::passive_hover(Pointer &pointer, Option<PassiveHoverTarget> target) {
     if (pointer.passive_hover == target)
         return;
     auto previous = pointer.passive_hover;
     pointer.passive_hover = target;
-    auto notify = [&](UiId id, bool entered) {
+    auto notify = [&](PassiveHoverTarget region, bool entered) {
         for (const auto &other : pointers_)
-            if (&other != &pointer && other.passive_hover == Some(id))
+            if (&other != &pointer && other.passive_hover == Some(region))
                 return;
         for (auto &entry : passive_hover_observers_)
-            if (entry.target == id && entry.guard.alive()) {
+            if (entry.target == region && entry.guard.alive()) {
                 (*entry.changed)(entered);
                 return;
             }
@@ -597,15 +597,24 @@ void EventRouter::update_hover(Pointer &pointer) {
     pointer.hit_pending = false;
     auto probes = document_.active_work_probes_;
     auto work = UiWorkProbes::span(probes, UiWork::HoverHit);
-    Option<UiId> target, observed;
+    Option<UiId> target;
+    Option<PassiveHoverTarget> observed;
     if (pointer.kind == PointerKind::Mouse && !passive_hover_observers_.is_empty()) {
-        const auto observe = [&](UiId id) {
-            if (!observed)
-                for (const auto &entry : passive_hover_observers_)
-                    if (entry.target == id && entry.guard.alive() && scopes_.allows(*update_, id, true)) {
-                        observed = Some(UiId(id));
-                        break;
-                    }
+        const auto observe = [&](const UiVisual &node, Point local, bool on_hit_path) {
+            if (observed)
+                return;
+            for (const auto &entry : passive_hover_observers_) {
+                if (entry.target.node != node.id || !entry.guard.alive() || (entry.require_hit && !on_hit_path))
+                    continue;
+                const auto &modifier = entry.target.modifier;
+                const auto *region = modifier && node.modifier_hit ? node.modifier_hit->find(*modifier) : nullptr;
+                const bool inside = modifier ? region && node.modifier_hit->contains(*region, local)
+                                             : node.layout_bounds.contains(local);
+                if (inside && scopes_.allows(*update_, node.id, true)) {
+                    observed = Some(PassiveHoverTarget(entry.target));
+                    break;
+                }
+            }
         };
         target = HitTest::target_at_observing(*update_, pointer.position, [](UiId) {
             return true;
@@ -624,6 +633,14 @@ void EventRouter::update_hover(Pointer &pointer) {
     }
     hover(pointer, target);
     passive_hover(pointer, observed);
+}
+
+auto EventRouter::passively_hovered(UiId target, NodeStateKey role) const -> bool {
+    const PassiveHoverTarget region { target, Some(role) };
+    for (const auto &pointer : pointers_)
+        if (pointer.passive_hover == Some(region))
+            return true;
+    return false;
 }
 
 auto EventRouter::hovered(UiId id, PointerKind kind) const -> bool {
@@ -1853,10 +1870,15 @@ auto EventRouter::pass_wheel_through(UiId target) -> Result<Binding, InputError>
 auto EventRouter::hit_self(const UiVisual &node, Point local, bool ordinary) -> bool {
     if (!node.modifier_hit || node.modifier_hit->regions.is_empty())
         return ordinary;
+    const auto &geometry = *node.modifier_hit.get();
+    bool has_positioned_input {};
+    for (const auto &region : geometry.regions)
+        has_positioned_input |= region.accepts_input;
+    if (!has_positioned_input)
+        return ordinary;
     const auto row = node_routes(node.id);
     if (!row)
         return false;
-    const auto &geometry = *node.modifier_hit.get();
     for (auto index : row->behaviors) {
         const auto &entry = *behaviors_[index];
         if (entry.target != node.id || (entry.binding && !entry.binding->alive()))
@@ -2308,7 +2330,7 @@ auto EventRouter::cancel_detached() -> Result<empty, InputError> {
         auto lost_sequence =
             pointer.capture.is_none() && pointer.sequence_target.is_some() && detached(*pointer.sequence_target);
         auto lost_hover = pointer.hover.is_some() && detached(*pointer.hover);
-        if (pointer.passive_hover && detached(*pointer.passive_hover)) {
+        if (pointer.passive_hover && detached(pointer.passive_hover->node)) {
             passive_hover(pointer, None());
             pointer.hit_pending = true;
         }
@@ -2377,7 +2399,7 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
                                           destruction_revision_ != document_.destruction_revision_);
     if (hover_observers_changed)
         passive_hover_observers_.retain([&](const auto &entry) {
-            return entry.guard.alive() && document_.valid(entry.target);
+            return entry.guard.alive() && document_.valid(entry.target.node);
         });
     const bool destroyed = destruction_revision_ != document_.destruction_revision_;
     destruction_revision_ = document_.destruction_revision_;
@@ -2403,7 +2425,7 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
             const bool lost_arena_owner = !refresh_arena_capture(state);
             bool lost_capture = state.capture && (!same_mount(update, *state.capture, true) || lost_registration || lost_arena_owner);
             bool lost_hover = state.hover.is_some() && !same_mount(update, *state.hover, true);
-            if (state.passive_hover && !same_mount(update, *state.passive_hover, true))
+            if (state.passive_hover && !same_mount(update, state.passive_hover->node, true))
                 passive_hover(state, None());
             bool lost_sequence = state.capture.is_none() && state.sequence_target.is_some() &&
                                  !same_mount(update, *state.sequence_target, true);

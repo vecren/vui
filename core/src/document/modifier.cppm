@@ -12,6 +12,6 @@ struct DocumentModifier {
     Transform local_to_node;
     LayoutPlacement content_placement;
     Clip content_clip;
-    bool input_position {};
+    bool input_position {}, observe_layout {};
 };
 }

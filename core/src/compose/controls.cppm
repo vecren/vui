@@ -57,23 +57,31 @@ struct ButtonClickSlot {
     Binding action;
     rstd::source_location source;
     Serial revision {};
+    void invoke(EventContext &, const ClickEvent &);
 };
 struct ButtonElement {
     Rc<ClickFunction> clicked;
     ButtonStyle appearance;
     ButtonOptions options;
+    bool positioned_input {};
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef>;
 };
+namespace detail {
+auto ordered_button(Element content, Rc<ClickFunction>, ButtonStyle, ButtonOptions, rstd::source_location) -> Element;
+auto clickable(Rc<ClickFunction>, ButtonOptions, rstd::source_location) -> Modifier;
+}
+template <class F>
+auto clickable([[clang::annotate("vui.compose.deferred.v2")]] F clicked,
+               ButtonOptions options = { .focus_on_press = false },
+               rstd::source_location source = rstd::source_location::current()) -> Modifier {
+    return detail::clickable(rstd::rc::make_rc<ClickFunction>(rstd::move(clicked)), options, source);
+}
 template <class F>
 auto button(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F clicked, ButtonStyle appearance = {},
             ButtonOptions options = { .focus_on_press = false },
             rstd::source_location source = rstd::source_location::current()) -> Element {
-    Vec<Element> children;
-    children.push(rstd::move(content));
-    return focusable(element(ButtonElement { rstd::rc::make_rc<ClickFunction>(rstd::move(clicked)), appearance, options },
-                             rstd::move(children),
-                             source),
-                     options.focus_on_press ? Focusability::Always : Focusability::SystemDefined);
+    return detail::ordered_button(rstd::move(content), rstd::rc::make_rc<ClickFunction>(rstd::move(clicked)),
+                                  appearance, options, source);
 }
 template <class F>
 auto button(ref<str> title, [[clang::annotate("vui.compose.deferred.v2")]] F clicked, ButtonStyle appearance = {},

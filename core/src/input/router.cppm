@@ -146,6 +146,11 @@ class EventRouter {
         Serial registration;
         auto operator==(const PositionedHover &) const -> bool = default;
     };
+    struct PassiveHoverTarget {
+        UiId node;
+        Option<NodeStateKey> modifier;
+        auto operator==(const PassiveHoverTarget &) const -> bool = default;
+    };
     struct Pointer {
         Index id {};
         Point position {};
@@ -163,7 +168,7 @@ class EventRouter {
         Vec<UiId> hover_path;
         Vec<PositionedHover> positioned_hover;
         bool hover_dirty {}, hit_pending { true };
-        Option<UiId> passive_hover;
+        Option<PassiveHoverTarget> passive_hover;
     };
     enum class CommandType { Capture,
                              Release,
@@ -205,9 +210,10 @@ class EventRouter {
     Vec<AvailabilityObserver<InputAvailability>> input_observers_;
     Vec<AvailabilityObserver<FocusState>> focus_observers_;
     struct PassiveHoverObserver {
-        UiId target;
+        PassiveHoverTarget target;
         BindingGuard guard;
         Box<rstd::dyn<rstd::FnMut<void(bool)>>> changed;
+        bool require_hit {};
     };
     Vec<PassiveHoverObserver> passive_hover_observers_;
     bool availability_dirty_ {};
@@ -329,6 +335,15 @@ class EventRouter {
         Option<FocusHistory> history;
     };
     Vec<FocusPolicy> focus_policies_;
+    struct ModifierFocusTarget {
+        NodeStateKey role;
+        Focusability mode;
+    };
+    struct ModifierFocusTargets {
+        UiId node;
+        Vec<ModifierFocusTarget> targets;
+    };
+    rstd::collections::HashMap<Index, ModifierFocusTargets> modifier_focus_targets_;
     bool resolving_focus_ {};
     struct FocusSearchProvider {
         UiId root;
@@ -411,6 +426,8 @@ class EventRouter {
     auto allows_semantics(const InputSnapshot &snapshot, UiId target) const -> bool;
     auto focus_policy_index(UiId id) const -> usize;
     auto focus_policy(UiId id) const -> const FocusPolicy *;
+    auto modifier_focus_target(const UiVisual &) const -> const ModifierFocusTarget *;
+    auto modifier_focus_bounds(const InputSnapshot &, UiId) const -> Option<Rect>;
     auto focus_area(UiId id) const -> Option<Rect>;
     auto focus_eligible(const InputSnapshot &snapshot, UiId id) const -> bool;
     auto text_link_view(const InputSnapshot &snapshot, UiId id) const -> const UiVisual *;
@@ -442,7 +459,7 @@ class EventRouter {
     static auto event(EventType type, const Pointer &pointer) -> InputEvent;
     void hover(Pointer &pointer, Option<UiId> target);
     void positioned_hover(Pointer &);
-    void passive_hover(Pointer &pointer, Option<UiId> target);
+    void passive_hover(Pointer &pointer, Option<PassiveHoverTarget> target);
     void clear_hover(Pointer &pointer);
     void update_hover(Pointer &pointer);
     void refresh_pointer_cursor();
@@ -913,9 +930,11 @@ class EventRouter {
     auto pass_wheel_through(UiId target) -> Result<Binding, InputError>;
     auto pointer_available(UiId id) const -> bool;
     auto hovered(UiId id, PointerKind kind = PointerKind::Mouse) const -> bool;
+    auto passively_hovered(UiId target, NodeStateKey role) const -> bool;
     // Observe the topmost registered mouse-hover region without changing event routing or focus.
     template <class F>
-    auto on_passive_hover_changed(UiId target, F callback) -> Result<Binding, InputError> {
+    auto on_passive_hover_changed(UiId target, F callback, Option<NodeStateKey> modifier = {}, bool require_hit = false)
+        -> Result<Binding, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || document_.routing())
@@ -927,14 +946,15 @@ class EventRouter {
         });
         if (passive_hover_observers_.len() >= usize(65536))
             return Err(InputError::Limit);
+        const PassiveHoverTarget region { target, modifier };
         for (const auto &entry : passive_hover_observers_)
-            if (entry.target == target)
+            if (entry.target == region)
                 return Err(InputError::InvalidSequence);
         auto binding = document_.bindings().make();
         passive_hover_observers_.push(
-            { target, binding.guard(), Box<rstd::dyn<rstd::FnMut<void(bool)>>>::make(rstd::move(callback)) });
+            { region, binding.guard(), Box<rstd::dyn<rstd::FnMut<void(bool)>>>::make(rstd::move(callback)), require_hit });
         for (auto &pointer : pointers_) {
-            if (pointer.passive_hover == Some(target))
+            if (pointer.passive_hover == Some(region))
                 pointer.passive_hover = None();
             pointer.hit_pending = true;
         }
@@ -981,6 +1001,8 @@ class EventRouter {
     auto set_focus_properties(UiId id, FocusProperties properties, Option<Box<FocusRoute>> route = {})
         -> Result<empty, InputError>;
     auto clear_focus_properties(UiId id) -> Result<empty, InputError>;
+    auto set_modifier_focus_target(UiId id, NodeStateKey role, Focusability mode) -> Result<empty, InputError>;
+    void clear_modifier_focus_target(UiId id, NodeStateKey role);
     auto move_focus(bool backwards) -> Result<empty, InputError>;
     auto move_focus(FocusDirection direction) -> Result<empty, InputError>;
     template <class Extend, class Release, class Accepts>

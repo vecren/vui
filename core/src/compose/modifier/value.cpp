@@ -44,6 +44,27 @@ struct Padding {
     }
 };
 
+struct Background {
+    using Node = Background;
+    Color color;
+    Scalar radius;
+
+    auto eq(const Background &other) const noexcept -> bool { return color == other.color && radius == other.radius; }
+    auto ne(const Background &other) const noexcept -> bool { return !eq(other); }
+    auto create() const -> ComposeResult<Node> { return Ok(*this); }
+    auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
+        node = *this;
+        return Ok(empty {});
+    }
+
+    auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
+        auto &paint = context.paint();
+        const auto size = paint.size();
+        paint.canvas().rect({ 0, 0, size.width, size.height }, color, radius);
+        return context.draw_content();
+    }
+};
+
 struct ClipShape {
     using Node = ClipShape;
     static constexpr bool auto_invalidate = false;
@@ -115,6 +136,13 @@ auto Modifier::padding(Scalar amount) && -> Modifier {
     if (!finite(2 * amount) || amount < 0)
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
     return rstd::move(*this).then(Padding { amount });
+}
+
+auto Modifier::background(Color color, Scalar radius) const & -> Modifier { return clone().background(color, radius); }
+auto Modifier::background(Color color, Scalar radius) && -> Modifier {
+    if (!color.valid() || !finite(radius) || radius < 0)
+        fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
+    return rstd::move(*this).then(Background { color, radius });
 }
 
 auto Modifier::clip(Scalar radius) const & -> Modifier { return clone().clip(radius); }

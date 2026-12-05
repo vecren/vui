@@ -104,13 +104,14 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         visual.content_geometry = resolved_content_geometry(node);
         ModifierHitGeometry geometry;
         for (const auto &entry : node.modifiers) {
-            if ((!entry.input_position && !entry.content_clip.enabled) || !entry.binding.alive())
+            if ((!entry.input_position && !entry.observe_layout && !entry.content_clip.enabled) || !entry.binding.alive())
                 continue;
             auto inverse = entry.local_to_node.inverse();
             if (!inverse)
                 return Err(UiError::InvalidValue);
-            if (entry.input_position)
-                geometry.regions.push({ entry.role, *inverse, entry.measured, geometry.clips.len() });
+            if (entry.input_position || entry.observe_layout)
+                geometry.regions.push({ entry.role, *inverse, entry.measured, geometry.clips.len(), entry.input_position,
+                                        entry.desired });
             if (entry.content_clip.enabled)
                 geometry.clips.push({ entry.content_clip, *inverse });
         }

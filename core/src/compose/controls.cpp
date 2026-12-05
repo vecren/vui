@@ -146,6 +146,176 @@ struct BasicTextFieldElement {
 };
 } // namespace
 
+namespace detail {
+auto focus_mode(ButtonOptions options) -> Focusability {
+    return options.focus_on_press ? Focusability::Always : Focusability::SystemDefined;
+}
+
+auto configure_click_focus(BehaviorContext &context, ButtonOptions options) -> ComposeResult<empty> {
+    auto result = context.session().input().set_modifier_focus_target(context.target(), context.role(), focus_mode(options));
+    if (result.is_err()) {
+        auto error = ComposeError(ComposeStage::Effect);
+        error.input = Some(result.unwrap_err());
+        return Err(rstd::move(error));
+    }
+    return Ok(empty {});
+}
+
+struct NativeButtonModifier {
+    struct Node {
+        static constexpr bool hit_test_at_modifier = true;
+        ButtonOptions options;
+        UiDocument *document {};
+
+        auto attach(BehaviorContext &context, rstd::rc::Weak<Node> receiver) -> ComposeResult<EffectLease> {
+            auto result = configure_click_focus(context, options);
+            if (result.is_err())
+                return Err(result.unwrap_err());
+            document = &context.document();
+            return Ok(EffectLease([&input = context.session().input(), target = context.target(), role = context.role(), receiver] {
+                input.clear_modifier_focus_target(target, role);
+                if (auto node = receiver.upgrade())
+                    node->get()->document = nullptr;
+            }));
+        }
+        void handle(EventContext &context, const RoutedEvent &event) {
+            if (auto *state = context.document().state<ButtonState>(event.current))
+                state->handle(context, event);
+        }
+        auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
+            if (document)
+                if (auto *state = document->state<ButtonState>(context.paint().id()))
+                    state->draw_background(context.paint());
+            return context.draw_content();
+        }
+    };
+    ButtonStyle style;
+    ButtonOptions options;
+
+    auto create() const -> ComposeResult<Node> { return Ok(Node { options }); }
+    auto update(Node &node, BehaviorContext &context) const -> ComposeResult<empty> {
+        if (node.document && focus_mode(node.options) != focus_mode(options)) {
+            auto result = configure_click_focus(context, options);
+            if (result.is_err())
+                return Err(result.unwrap_err());
+        }
+        node.options = options;
+        return Ok(empty {});
+    }
+    auto eq(const NativeButtonModifier &other) const noexcept -> bool { return style == other.style && options == other.options; }
+    auto ne(const NativeButtonModifier &other) const noexcept -> bool { return !eq(other); }
+};
+
+struct ClickableModifier {
+    struct Node {
+        static constexpr bool hit_test_at_modifier = true;
+        ButtonState button;
+        ButtonOptions options;
+        ButtonClickSlot slot;
+        bool attached {};
+
+        auto attach(BehaviorContext &context, rstd::rc::Weak<Node> receiver) -> ComposeResult<EffectLease> {
+            auto connected = button.bind_clicked(context.document().bindings(), receiver,
+                                                 [](Node &node, EventContext &event, const ClickEvent &click) {
+                                                     node.slot.invoke(event, click);
+                                                 });
+            if (connected.is_err())
+                return Err(ComposeError(ComposeStage::Effect, Some(UiError::Limit)));
+            auto result = configure_click_focus(context, options);
+            if (result.is_err())
+                return Err(result.unwrap_err());
+            slot.binding = Some(connected.unwrap());
+            slot.action = context.document().bindings().make();
+            attached = true;
+            return Ok(EffectLease([&input = context.session().input(), target = context.target(), role = context.role(), receiver] {
+                input.clear_modifier_focus_target(target, role);
+                if (auto node = receiver.upgrade()) {
+                    auto &state = *node->get();
+                    state.slot.action.disconnect();
+                    state.slot.binding = None();
+                    state.attached = false;
+                }
+            }));
+        }
+        void handle(EventContext &context, const RoutedEvent &event) { button.handle(context, event); }
+    };
+    Rc<ClickFunction> clicked;
+    ButtonOptions options;
+    rstd::source_location source;
+
+    auto create() const -> ComposeResult<Node> {
+        return Ok(Node { ButtonState({}, options), options, { .callback = clicked, .source = source } });
+    }
+    auto update(Node &node, BehaviorContext &context) const -> ComposeResult<empty> {
+        if (node.attached && focus_mode(node.options) != focus_mode(options)) {
+            auto result = configure_click_focus(context, options);
+            if (result.is_err())
+                return Err(result.unwrap_err());
+        }
+        node.button.configure_prepared({}, options, {}, 0);
+        node.options = options;
+        node.slot.callback = clicked;
+        node.slot.source = source;
+        node.slot.signal = context.signal();
+        if (auto owner = node.slot.signal.upgrade())
+            node.slot.revision = owner->get()->committed_revision;
+        return Ok(empty {});
+    }
+};
+} // namespace detail
+} // namespace vui::compose
+
+namespace rstd {
+template <>
+struct Impl<vui::Behavior, vui::compose::detail::NativeButtonModifier::Node>
+    : ImplBase<vui::compose::detail::NativeButtonModifier::Node> {
+    void handle(vui::EventContext &context, const vui::RoutedEvent &event) { self().handle(context, event); }
+};
+template <>
+struct Impl<vui::DrawModifier, vui::compose::detail::NativeButtonModifier::Node>
+    : ImplBase<vui::compose::detail::NativeButtonModifier::Node> {
+    auto draw(vui::ModifierDrawContext &context) -> Result<empty, vui::UiError> { return self().draw(context); }
+};
+template <>
+struct Impl<vui::Behavior, vui::compose::detail::ClickableModifier::Node>
+    : ImplBase<vui::compose::detail::ClickableModifier::Node> {
+    void handle(vui::EventContext &context, const vui::RoutedEvent &event) { self().handle(context, event); }
+};
+} // namespace rstd
+
+namespace vui::compose {
+auto detail::ordered_button(Element content, Rc<ClickFunction> clicked, ButtonStyle appearance, ButtonOptions options,
+                            rstd::source_location source) -> Element {
+    Vec<Element> children;
+    children.push(rstd::move(content));
+    return element(ButtonElement { rstd::move(clicked), appearance, options, true }, rstd::move(children), source)
+        .behavior(NativeButtonModifier { appearance, options });
+}
+
+auto detail::clickable(Rc<ClickFunction> clicked, ButtonOptions options, rstd::source_location source) -> Modifier {
+    options.appearance = ButtonAppearance::Custom;
+    const auto actions = Button::default_semantics(options.activation_enabled).actions;
+    return Modifier {}.then(ClickableModifier { rstd::move(clicked), options, source })
+        .then(semantics({ .actions = actions, .merge_descendants = true }));
+}
+
+void ButtonClickSlot::invoke(EventContext &event, const ClickEvent &click) {
+    auto owner = signal.upgrade();
+    if (!owner || owner->get()->closed || !callback)
+        return;
+    auto current = callback.clone();
+    ActionContext context(event, click.target, action.guard());
+    auto result = (*current.get()->invoke)(context, click);
+    if (result.is_err()) {
+        auto error = result.unwrap_err();
+        error.stage = ComposeStage::Action;
+        error.node = Some(UiId(click.target));
+        if (!error.source.line())
+            error.source = source;
+        owner->get()->report(rstd::move(error), Some(Serial(revision)));
+    }
+}
+
 auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options, rstd::source_location source) -> Element {
     return focusable(element(BasicTextFieldElement { rstd::rc::make_rc<BasicTextFieldConfig>(model, rstd::move(options)) },
                              {},
@@ -161,7 +331,8 @@ auto ButtonElement::prepare(PrepareContext &context, Option<UiId> previous, Node
     if (runtime.is_err())
         return Err(runtime.unwrap_err());
     auto slot = runtime.unwrap();
-    auto prepared = Button::prepare(context.document(), context.edit(), previous, style, appearance, options, context.previous_style());
+    auto prepared = Button::prepare(context.document(), context.edit(), previous, style, appearance, options,
+                                    context.previous_style(), positioned_input);
     if (prepared.is_err())
         return Err(ComposeError(ComposeStage::Prepare, prepared.unwrap_err().ui));
     auto node = prepared.unwrap();
@@ -173,29 +344,15 @@ auto ButtonElement::prepare(PrepareContext &context, Option<UiId> previous, Node
             context.edit(),
             node,
             [weak](EventContext &event, const ClickEvent &click) {
-                auto value = weak.upgrade();
-                if (value.is_none())
-                    return;
-                auto owner = value->get()->signal.upgrade();
-                if (owner.is_none() || owner->get()->closed || !value->get()->callback)
-                    return;
-                auto callback = value->get()->callback.clone();
-                ActionContext context(event, click.target, value->get()->action.guard());
-                auto result = callback.get()->invoke->operator()(context, click);
-                if (result.is_err()) {
-                    auto error = result.unwrap_err();
-                    error.stage = ComposeStage::Action;
-                    error.node = Some(UiId(click.target));
-                    if (!error.source.line())
-                        error.source = value->get()->source;
-                    owner->get()->report(rstd::move(error), Some(Serial(value->get()->revision)));
-                }
+                if (auto value = weak.upgrade())
+                    value->get()->invoke(event, click);
             });
         if (connected.is_err())
             return Err(ComposeError(ComposeStage::Prepare, connected.unwrap_err().ui));
         slot.get()->binding = Some(connected.unwrap());
     }
-    context.behavior<ButtonState>(node);
+    if (!positioned_input)
+        context.behavior<ButtonState>(node);
     const auto *existing = previous ? context.document().state<ButtonState>(*previous) : nullptr;
     if (context.first_activation() || (existing && existing->activation_enabled() != options.activation_enabled)) {
         context.on_commit([target = context.target(), enabled = options.activation_enabled](CommittedContext &context) -> ComposeResult<empty> {

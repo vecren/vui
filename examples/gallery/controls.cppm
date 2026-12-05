@@ -364,82 +364,57 @@ auto settings_panel(ref<str> name, Vec<cx::Element> items, Scalar width) -> cx::
     return glass(LayoutKind::Column, rstd::move(items)).style(panel().width(width).build()).gap(10);
 }
 
-struct OrderOutline {
-    using Node = OrderOutline;
-    auto eq(const OrderOutline &) const noexcept -> bool { return true; }
-    auto ne(const OrderOutline &) const noexcept -> bool { return false; }
-    auto create() const -> cx::ComposeResult<Node> { return Ok(Node {}); }
-    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<empty> { return Ok(empty {}); }
+struct OrderLayoutProbe {
+    struct Node {
+        static constexpr bool observes_layout = true;
+        cx::State<Scalar> height;
 
-    auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
-        auto &paint = context.paint();
-        const auto size = paint.size();
-        paint.canvas().border(Shape::rounded_rect({ 0, 0, size.width, size.height }, 10), 1, white(.23f));
-        return context.draw_content();
-    }
-};
-
-struct OrderClick {
-    using Node = OrderClick;
-    static constexpr bool hit_test_at_modifier = true;
-    cx::State<unsigned> clicks;
-    Option<PointerKey> pressed;
-
-    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { clicks }); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
-        node.clicks = clicks;
-        return Ok(empty {});
-    }
-
-    void handle(EventContext &context, const RoutedEvent &event) {
-        const auto &input = event.input;
-        const bool primary = input.pointer_kind == PointerKind::Touch || input.button == PointerButton::Primary;
-        const PointerKey pointer { input.device, input.pointer };
-        if (input.type == EventType::PointerDown && primary && !pressed && context.hit_within() &&
-            context.capture_pointer().is_ok()) {
-            pressed = Some(PointerKey(pointer));
-        } else if (pressed == Some(PointerKey(pointer))) {
-            if (input.type == EventType::PointerCancel || input.type == EventType::CaptureLost) {
-                pressed = None();
-            } else if (input.type == EventType::PointerUp && primary) {
-                pressed = None();
-                if (context.hit_within())
-                    clicks.update([](unsigned count) { return count + 1; }).unwrap();
-                (void)context.release_pointer();
-            }
-        } else if (input.type == EventType::SemanticAction && input.semantic_action == SemanticsAction::Activate) {
-            clicks.update([](unsigned count) { return count + 1; }).unwrap();
+        auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node>) -> cx::ComposeResult<cx::EffectLease> {
+            auto binding = context.on_layout_changed([height = height](const Option<ModifierCoordinates> &layout) {
+                (void)height.set(layout ? layout->size.height : 0);
+            });
+            if (binding.is_err())
+                return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(binding.unwrap_err())));
+            return Ok(cx::EffectLease([binding = binding.unwrap()]() mutable { binding.disconnect(); }));
         }
-    }
+    };
+
+    cx::State<Scalar> height;
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { height }); }
+    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<empty> { return Ok(empty {}); }
 };
 
 [[vui::compose]]
 auto order_preview(ref<str> name, const cx::Modifier &frame, bool padding_first) -> cx::Element {
     const auto clicks = cx::state(0u);
+    const auto height = cx::state(Scalar(0));
     const auto count = cx::read(clicks.value()).value();
-    const auto caption = rstd::format("{} {}", count, count == 1 ? "click"_str : "clicks"_str);
-    const auto click = cx::Modifier {}.then(OrderClick { clicks });
+    const auto caption = rstd::format("{} {} · {} px", count, count == 1 ? "click"_str : "clicks"_str, Index(cx::read(height.value()).value()));
+    const auto fill_and_click = cx::Modifier {}
+        .background(white(.16f))
+        .then(OrderLayoutProbe { height })
+        .then(cx::semantics({ .role = Some(SemanticsRole::Button), .label = Some(String::make(name)) }))
+        .then(cx::clickable([clicks] {
+            clicks.update([](unsigned count) { return count + 1; }).unwrap();
+        }));
     const auto padding = cx::Modifier {}.padding(12);
-    const auto chain = frame.then(padding_first ? padding.then(click) : click.then(padding));
+    const auto chain = frame.then(padding_first ? padding.then(fill_and_click) : fill_and_click.then(padding));
     auto target = cx::Stack { button_label(caption.as_str()).align_y(Alignment::Center) }
-                      .style(NodeStyleBuilder {}.height(64).horizontal(Alignment::Stretch)
-                                 .background(selected_surface).radius(6).hit_self(false).build())
+                      .style(NodeStyleBuilder {}.height(64).horizontal(Alignment::Stretch).hit_self(false).build())
                       .modifier(chain);
-    auto semantics = Button::default_semantics();
-    semantics.label = String::make(name);
     return cx::Column {
         label(name, 12, muted),
-        cx::with_semantics(rstd::move(target), rstd::move(semantics)),
+        rstd::move(target),
     }.gap(5).weight(1).hit_self(false);
 }
 
 [[vui::compose]]
 auto modifier_order_panel(Scalar width) -> cx::Element {
-    const auto frame = cx::Modifier {}.then(OrderOutline {}).clip(10);
+    const auto frame = cx::Modifier {}.clip(10).background(field_surface);
     return settings_panel("Modifier order"_str,
                           cx::elements({ cx::Row {
-                              order_preview("Click then padding"_str, frame, false),
-                              order_preview("Padding then click"_str, frame, true),
+                              order_preview("Fill + click first"_str, frame, false),
+                              order_preview("Padding first"_str, frame, true),
                           }.gap(10).hit_self(false) }),
                           width);
 }

@@ -33,6 +33,8 @@ class Modifier {
 
     auto padding(Scalar amount) const & -> Modifier;
     auto padding(Scalar amount) && -> Modifier;
+    auto background(Color color, Scalar radius = 0) const & -> Modifier;
+    auto background(Color color, Scalar radius = 0) && -> Modifier;
     auto clip(Scalar radius = 0) const & -> Modifier;
     auto clip(Scalar radius = 0) && -> Modifier;
 };

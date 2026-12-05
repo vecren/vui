@@ -226,21 +226,30 @@ auto ButtonTintState::sample(MotionContext &context, FrameTiming) -> Result<Moti
 }
 
 void ButtonState::paint(EventContext &context, UiId id) {
-    if (options_.appearance == ButtonAppearance::Custom)
+    if (positioned_ || options_.appearance == ButtonAppearance::Custom)
         return;
     auto color = status().pressed ? style_.pressed : focused_ ? style_.focused
                                                               : style_.normal;
     context.document().set_background(id, color, style_.radius);
 }
 
+void ButtonState::draw_background(PaintContext &paint) {
+    if (options_.appearance != ButtonAppearance::Default)
+        return;
+    const auto size = paint.size();
+    const auto color = status().pressed ? style_.pressed : focused_ ? style_.focused : style_.normal;
+    paint.canvas().rect({ 0, 0, size.width, size.height }, color, style_.radius);
+}
+
 auto ButtonState::configured_style(NodeStyle style) const -> NodeStyle {
-    if (options_.appearance == ButtonAppearance::Default) {
+    if (!positioned_ && options_.appearance == ButtonAppearance::Default) {
         auto current = status();
         style.background = current.pressed ? style_.pressed : current.focused ? style_.focused
                                                                               : style_.normal;
         style.radius = style_.radius;
     }
-    style.focusable = true;
+    if (!positioned_)
+        style.focusable = true;
     return style;
 }
 
@@ -267,8 +276,8 @@ auto ButtonState::set_appearance(UiDocument &ui, UiId id, ButtonAppearance appea
                  : status().pressed                     ? style_.pressed
                  : focused_                             ? style_.focused
                                                         : style_.normal;
-    auto result =
-        ui.set_background(id, color, appearance == ButtonAppearance::Custom ? original_radius_ : style_.radius);
+    auto result = positioned_ ? ui.invalidate_paint(id)
+                              : ui.set_background(id, color, appearance == ButtonAppearance::Custom ? original_radius_ : style_.radius);
     if (result.is_ok())
         options_.appearance = appearance;
     return result;
@@ -283,7 +292,7 @@ auto ButtonState::set_style(UiDocument &document, UiId id, ButtonStyle style) ->
     }
     auto color = status().pressed ? style.pressed : focused_ ? style.focused
                                                              : style.normal;
-    auto result = document.set_background(id, color, style.radius);
+    auto result = positioned_ ? document.invalidate_paint(id) : document.set_background(id, color, style.radius);
     if (result.is_ok())
         style_ = style;
     return result;
@@ -387,7 +396,7 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
     paint(context, event.current);
     auto current = status();
     if (previous != current) {
-        if (options_.appearance == ButtonAppearance::Custom)
+        if (positioned_ || options_.appearance == ButtonAppearance::Custom)
             context.document().invalidate_paint(event.current);
         if (tint_.is_some())
             tint_->get()->update(current);
@@ -413,7 +422,7 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
 }
 
 auto Button::prepare(UiDocument &document, UiEditBatch &edit, Option<UiId> previous, NodeStyle style,
-                     ButtonStyle appearance, ButtonOptions options, Option<NodeStyle> before)
+                     ButtonStyle appearance, ButtonOptions options, Option<NodeStyle> before, bool positioned)
     -> Result<UiNodeRef, ControlError> {
     if (!appearance.valid() || unsigned(options.appearance) > unsigned(ButtonAppearance::Custom))
         return Err(ControlError { Some(UiError::InvalidValue), {} });
@@ -422,21 +431,22 @@ auto Button::prepare(UiDocument &document, UiEditBatch &edit, Option<UiId> previ
     auto state = previous.is_some() ? document.state<ButtonState>(*previous) : nullptr;
     if (previous.is_some() && !state)
         return Err(ControlError { Some(UiError::InvalidId), {} });
-    if (options.appearance == ButtonAppearance::Default) {
+    if (!positioned && options.appearance == ButtonAppearance::Default) {
         auto status = state ? state->status() : ButtonStatus {};
         style.background = status.pressed   ? appearance.pressed
                            : status.focused ? appearance.focused
                                             : appearance.normal;
         style.radius = appearance.radius;
     }
-    style.focusable = true;
+    if (!positioned)
+        style.focusable = true;
     auto node = previous.is_some() ? edit.existing(*previous) : edit.create(LayoutKind::Stack, style);
     if (state && before.is_some())
         edit.style(node, NodeStylePatch::difference(state->configured_style(*before), style));
     else
         edit.style(node, style);
     if (!state)
-        edit.state(node, ButtonState(appearance, options, background, radius));
+        edit.state(node, ButtonState(appearance, options, background, radius, positioned));
     else if (!state->configured(appearance, options, background, radius)) {
         struct Patch final : UiStatePatch {
             ButtonStyle style;
