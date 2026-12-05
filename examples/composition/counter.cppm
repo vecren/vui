@@ -20,16 +20,15 @@ auto Title(String value) -> cx::Element {
 
 auto MakeMovingBadge() -> cx::MovableContent {
     return cx::MovableContent([] [[vui::compose]] () -> cx::Element {
-        auto saved = cx::state(0);
-        auto count = saved;
-        auto value = cx::read(count.value());
+        auto count = cx::state(0);
+        auto value = cx::read(count);
         auto accent = cx::read(theme::local_accent);
         auto title = rstd::format("Count {}", value.value());
         return cx::button(
                    theme::button_label(title.as_str(), theme::surface, 12),
                    [count] { return count.update([](int value) { return value + 1; }); },
                    ButtonStyleBuilder{theme::button_style(true)}.normal(accent.value()).build())
-            .style(NodeStyleBuilder{}.width(112).height(36).horizontal(Alignment::Center).build());
+            .width(112).height(36).align_x(Alignment::Center);
     });
 }
 
@@ -42,9 +41,8 @@ auto MakeIncrement(cx::State<int> count) -> cx::Action<cx::ComposeResult<empty>(
 [[vui::compose]]
 auto Counter(int id, cx::NodeRef target) -> cx::Element {
     auto accent = cx::read(theme::local_accent);
-    auto saved = cx::state(0);
-    auto count = saved;
-    auto value = cx::read(count.value());
+    auto count = cx::state(0);
+    auto value = cx::read(count);
     cx::effect({}, [id, target](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
         auto resolved = context.resolve(target);
         if (resolved.is_err())
@@ -66,13 +64,16 @@ auto Counter(int id, cx::NodeRef target) -> cx::Element {
     auto minus = cx::button(theme::button_label("-"_str, theme::ink, 20), [count] {
         return count.update([](int current) { return current - 1; });
     }, theme::button_style()).style(NodeStyleBuilder{}.width(80).height(34).build());
-    auto plus = cx::button(theme::button_label("+"_str, theme::surface, 20), MakeIncrement(count),
+    auto plus_label = cx::with_semantics(theme::button_label("+"_str, theme::surface, 20),
+                                        {.role = SemanticsRole::Text, .label = rstd::format("Increase counter {:02}", id)});
+    auto plus = cx::button(rstd::move(plus_label), MakeIncrement(count),
                            ButtonStyleBuilder{theme::button_style(true)}.normal(accent.value()).build())
-                    .style(NodeStyleBuilder{}.width(80).height(34).build());
-    return cx::Column{
+                    .width(80).height(34);
+    auto panel = cx::Column{
         label(title.as_str(), 12, theme::muted),
         theme::label(number.as_str(), 32, theme::ink, true),
         cx::Row{rstd::move(minus), rstd::move(plus)}.gap(12),
-    };
+    }.style(NodeStyleBuilder{}.radius(12).build()).background(theme::surface).gap(9).padding(18);
+    return cx::with_semantics(rstd::move(panel), {.label = rstd::move(title), .value = rstd::move(number)});
 }
 } // namespace composition_example

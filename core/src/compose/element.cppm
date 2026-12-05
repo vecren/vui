@@ -70,7 +70,13 @@ enum class ModifierKind {
     Semantics,
     Focus,
     LinearLayout,
-    Weight
+    Weight,
+    Width,
+    Height,
+    MaxHeight,
+    AlignX,
+    AlignY,
+    Background
 };
 struct ElementModifier {
     ModifierKind kind;
@@ -106,7 +112,7 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     Rc<ElementData> data_;
     auto copy() const -> Element;
     auto owned() && -> Element;
-    template <ModifierKind Kind, class T> auto with_style_field(T NodeStyle::*field, T value) && -> Element;
+    template <ModifierKind Kind, class T, class Style> auto with_style_field(T Style::*field, T value) && -> Element;
     auto with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element;
     friend auto apply_modifiers(Element, const Vec<ElementModifier> &) -> ComposeResult<Element>;
     friend auto with_semantics(Element, SemanticsProperties) -> Element;
@@ -130,6 +136,24 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto linear_layout(LinearLayoutOptions) && -> Element;
     auto weight(Scalar) const & -> Element;
     auto weight(Scalar) && -> Element;
+    auto width(Option<Scalar>) const & -> Element;
+    auto width(Option<Scalar>) && -> Element;
+    auto width(Scalar) const & -> Element;
+    auto width(Scalar) && -> Element;
+    auto height(Option<Scalar>) const & -> Element;
+    auto height(Option<Scalar>) && -> Element;
+    auto height(Scalar) const & -> Element;
+    auto height(Scalar) && -> Element;
+    auto max_height(Option<Scalar>) const & -> Element;
+    auto max_height(Option<Scalar>) && -> Element;
+    auto max_height(Scalar) const & -> Element;
+    auto max_height(Scalar) && -> Element;
+    auto align_x(Alignment) const & -> Element;
+    auto align_x(Alignment) && -> Element;
+    auto align_y(Alignment) const & -> Element;
+    auto align_y(Alignment) && -> Element;
+    auto background(Color) const & -> Element;
+    auto background(Color) && -> Element;
     auto hit_self(bool) const & -> Element;
     auto hit_self(bool) && -> Element;
     auto hit_test_visible(bool) const & -> Element;
@@ -207,6 +231,18 @@ inline auto Element::style(NodeStyle value) const & -> Element { return copy().s
 inline auto Element::layout(LayoutStyle value) const & -> Element { return copy().layout(value); }
 inline auto Element::linear_layout(LinearLayoutOptions value) const & -> Element { return copy().linear_layout(value); }
 inline auto Element::weight(Scalar value) const & -> Element { return copy().weight(value); }
+inline auto Element::width(Option<Scalar> value) const & -> Element { return copy().width(value); }
+inline auto Element::width(Scalar value) const & -> Element { return width(Some(value)); }
+inline auto Element::width(Scalar value) && -> Element { return rstd::move(*this).width(Some(value)); }
+inline auto Element::height(Option<Scalar> value) const & -> Element { return copy().height(value); }
+inline auto Element::height(Scalar value) const & -> Element { return height(Some(value)); }
+inline auto Element::height(Scalar value) && -> Element { return rstd::move(*this).height(Some(value)); }
+inline auto Element::max_height(Option<Scalar> value) const & -> Element { return copy().max_height(value); }
+inline auto Element::max_height(Scalar value) const & -> Element { return max_height(Some(value)); }
+inline auto Element::max_height(Scalar value) && -> Element { return rstd::move(*this).max_height(Some(value)); }
+inline auto Element::align_x(Alignment value) const & -> Element { return copy().align_x(value); }
+inline auto Element::align_y(Alignment value) const & -> Element { return copy().align_y(value); }
+inline auto Element::background(Color value) const & -> Element { return copy().background(value); }
 inline auto Element::hit_self(bool value) const & -> Element { return copy().hit_self(value); }
 inline auto Element::hit_test_visible(bool value) const & -> Element { return copy().hit_test_visible(value); }
 inline auto Element::gap(Scalar value) const & -> Element { return copy().gap(value); }
@@ -262,6 +298,50 @@ inline auto stack(Vec<Element> children, rstd::source_location source = rstd::so
 inline auto stack(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
     -> Element {
     return stack(elements(children), source);
+}
+namespace detail {
+struct BuildChildren;
+}
+class Children {
+    friend struct detail::BuildChildren;
+    Vec<Element> values_;
+
+    Children() = default;
+
+  public:
+    Children(const Children &) = delete;
+    auto operator=(const Children &) -> Children & = delete;
+
+    void add(Element value) { values_.push(rstd::move(value)); }
+};
+namespace detail {
+template <class F>
+concept ChildrenBody = requires(F &body, Children &children) {
+    { body(children) } -> rstd::mtp::same_as<void>;
+};
+
+struct BuildChildren {
+    template <ChildrenBody F> static auto describe(LayoutKind kind, F &body, rstd::source_location source) -> Element {
+        Children children;
+        body(children);
+        return native(kind, rstd::move(children.values_), source);
+    }
+};
+}
+template <detail::ChildrenBody F>
+auto row([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
+         rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::BuildChildren::describe(LayoutKind::Row, body, source);
+}
+template <detail::ChildrenBody F>
+auto column([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
+            rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::BuildChildren::describe(LayoutKind::Column, body, source);
+}
+template <detail::ChildrenBody F>
+auto stack([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
+           rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::BuildChildren::describe(LayoutKind::Stack, body, source);
 }
 struct Row final : Element {
     explicit Row(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())

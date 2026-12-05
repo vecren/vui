@@ -72,6 +72,8 @@ template <class T> class ValueSnapshot {
 
   public:
     auto value() const -> const T & { return *static_cast<const T *>(value_->address()); }
+    auto operator->() const & -> const T * { return static_cast<const T *>(value_->address()); }
+    auto operator->() const && -> const T * = delete;
     auto version() const -> Version { return version_; }
     auto epoch() const -> Version { return epoch_; }
 };

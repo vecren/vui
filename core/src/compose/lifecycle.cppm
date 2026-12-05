@@ -77,6 +77,11 @@ auto read(vui::state::Value<T> value, CallSite site = {}) -> vui::state::ValueSn
     return require(compiler::context(site)->read(value), site.source);
 }
 template <class T>
+[[clang::annotate("vui.compose.hook.v2")]]
+auto read(const State<T> &state, CallSite site = {}) -> vui::state::ValueSnapshot<T> {
+    return read(state.value(), site);
+}
+template <class T>
 [[clang::annotate("vui.compose.read-local.v2")]]
 auto read(const CompositionLocal<T> &local, CallSite site = {}) -> LocalSnapshot<T> {
     return require(compiler::context(site, false)->read(local), site.source);

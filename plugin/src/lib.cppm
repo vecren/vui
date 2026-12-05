@@ -17,6 +17,7 @@ namespace vui_compose {
 constexpr llvm::StringLiteral compose_marker = "vui.compose.v2";
 constexpr llvm::StringLiteral content_marker = "vui.compose.content.v2";
 constexpr llvm::StringLiteral deferred_marker = "vui.compose.deferred.v2";
+constexpr llvm::StringLiteral synchronous_marker = "vui.compose.synchronous.v1";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
 constexpr llvm::StringLiteral read_local_marker = "vui.compose.read-local.v2";
 constexpr llvm::StringLiteral call_marker = "vui.compose.call.v4";
@@ -95,6 +96,17 @@ class Consumer final : public clang::ASTConsumer {
         unsigned next{};
         bool compose{}, context{};
     };
+    std::map<const clang::FunctionDecl *, Region> synchronous_regions_;
+    enum class LambdaRole { Ordinary, Content, Synchronous };
+    auto synchronous_region(const clang::FunctionDecl &function) const -> const Region * {
+        auto found = synchronous_regions_.find(function.getCanonicalDecl());
+        if (found != synchronous_regions_.end())
+            return &found->second;
+        auto *pattern = function.getTemplateInstantiationPattern();
+        if (pattern && pattern != &function)
+            return synchronous_region(*pattern);
+        return nullptr;
+    }
     auto runtime_owner(const clang::FunctionDecl &function) -> bool {
         for (auto *owner = function.getDeclContext(); owner; owner = owner->getParent())
             if (auto *space = llvm::dyn_cast<clang::NamespaceDecl>(owner))
@@ -124,6 +136,11 @@ class Consumer final : public clang::ASTConsumer {
                     if (value.starts_with("vui.compose.deferred.v") && value != deferred_marker) {
                         diagnose(compiler_, parameter->getLocation(),
                                  "incompatible deferred callback protocol; rebuild its producer with this plugin");
+                        return false;
+                    }
+                    if (value.starts_with("vui.compose.synchronous.v") && value != synchronous_marker) {
+                        diagnose(compiler_, parameter->getLocation(),
+                                 "incompatible synchronous callback protocol; rebuild its producer with this plugin");
                         return false;
                     }
                 }
@@ -249,8 +266,15 @@ class Consumer final : public clang::ASTConsumer {
     }
     auto automatic_referent(const clang::VarDecl *local) -> const clang::VarDecl * {
         for (unsigned depth = 0; local && depth < 8; ++depth) {
-            if (!local->hasLocalStorage() || local->getDeclContext() != compiler_.getSema().CurContext)
+            if (!local->hasLocalStorage())
                 return nullptr;
+            auto *context = compiler_.getSema().CurContext;
+            while (context != local->getDeclContext()) {
+                auto *function = llvm::dyn_cast_or_null<clang::FunctionDecl>(context);
+                if (!function || !synchronous_region(*function))
+                    return nullptr;
+                context = function->getParentFunctionOrMethod();
+            }
             if (!local->getType()->isReferenceType())
                 return local;
             local = referenced_variable(local->getInit());
@@ -330,14 +354,20 @@ class Consumer final : public clang::ASTConsumer {
         if (!key.isInvalid() && sema.Context.hasSameType(key.get()->getType(), call.getArg(1)->getType()))
             call.setArg(1, key.get());
     }
-    void lambda_body(clang::LambdaExpr &expression, Region &parent, bool content) {
+    void lambda_body(clang::LambdaExpr &expression, Region &parent, LambdaRole role) {
         auto *function = expression.getCallOperator();
+        bool content = role == LambdaRole::Content;
         bool declared_composable = content || marked(*function, compose_marker);
         if (content && !marked(*function, compose_marker))
             function->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr, 0,
                                                           function->getSourceRange()));
         bool composed = declared_composable || explicit_compose_context(*function);
         Region nested{site(parent), 0, composed, composed};
+        if (role == LambdaRole::Synchronous) {
+            nested.compose = parent.compose;
+            nested.context = parent.context;
+            synchronous_regions_.try_emplace(function->getCanonicalDecl(), nested);
+        }
         if (!function->isDependentContext() && processed_.insert(function).second) {
             clang::Sema::ContextRAII scope(compiler_.getSema(), function);
             function->setBody(transform(function->getBody(), nested));
@@ -345,6 +375,15 @@ class Consumer final : public clang::ASTConsumer {
         if (auto *pattern = function->getDescribedFunctionTemplate())
             for (auto *specialization : pattern->specializations())
                 process(*specialization);
+    }
+    void parameter_lambda(clang::Expr *argument, const clang::FunctionDecl &callee, unsigned index, Region &region) {
+        if (content_parameter(callee, index)) {
+            if (auto *expression = lambda(argument))
+                lambda_body(*expression, region, LambdaRole::Content);
+        } else if (parameter_annotation(callee, index, synchronous_marker)) {
+            if (auto *expression = lambda(argument))
+                lambda_body(*expression, region, LambdaRole::Synchronous);
+        }
     }
     auto lower(clang::CallExpr &original, clang::FunctionDecl &function, Region &region) -> clang::Expr * {
         auto location = original.getExprLoc();
@@ -445,16 +484,14 @@ class Consumer final : public clang::ASTConsumer {
             for (unsigned index = 0; index < construction->getNumArgs(); ++index) {
                 if (parameter_redecl_annotation(constructor, index, deferred_marker))
                     warn_retained_capture(*construction->getArg(index));
-                if (content_parameter(constructor, index))
-                    if (auto *expression = lambda(construction->getArg(index)))
-                        lambda_body(*expression, region, true);
+                parameter_lambda(construction->getArg(index), constructor, index, region);
             }
         }
         if (auto *expression = llvm::dyn_cast<clang::LambdaExpr>(statement)) {
             for (auto *&initializer : expression->capture_inits())
                 if (initializer)
                     initializer = llvm::cast<clang::Expr>(transform(initializer, region));
-            lambda_body(*expression, region, false);
+            lambda_body(*expression, region, LambdaRole::Ordinary);
             return statement;
         }
         if (auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(statement))
@@ -477,9 +514,8 @@ class Consumer final : public clang::ASTConsumer {
                 // The pattern's parameter positions can differ after expanding parameter packs.
                 if (callee && parameter_redecl_annotation(*callee, index - deferred_first, deferred_marker))
                     warn_retained_capture(*call->getArg(index));
-                if (index >= first && callee && content_parameter(*callee, index - first))
-                    if (auto *expression = lambda(call->getArg(index)))
-                        lambda_body(*expression, region, true);
+                if (index >= first && callee)
+                    parameter_lambda(call->getArg(index), *callee, index - first, region);
             }
             for (auto child = statement->child_begin(); child != statement->child_end(); ++child)
                 if (*child && !(*child == call->getCallee() && callee && marked(*callee, compose_marker)))
@@ -580,6 +616,8 @@ class Consumer final : public clang::ASTConsumer {
         bool closure = method && method->getParent()->isLambda();
         bool context = compose || explicit_compose_context(function);
         Region region{hash(identity), 0, !closure || context, context};
+        if (const auto *synchronous = synchronous_region(function))
+            region = {hash(identity, synchronous->identity), 0, synchronous->compose, synchronous->context};
         clang::Sema::ContextRAII scope(compiler_.getSema(), &function);
         function.setBody(transform(function.getBody(), region));
     }
