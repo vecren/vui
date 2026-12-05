@@ -15,7 +15,6 @@ auto limit_stage_name(gpu::Stage stage) -> ref<str> {
     switch (stage) {
     case gpu::Stage::DrawLimit: return "DrawLimit"_str;
     case gpu::Stage::TextCacheLimit: return "TextCacheLimit"_str;
-    case gpu::Stage::ImageCacheLimit: return "ImageCacheLimit"_str;
     case gpu::Stage::FrameResourceLimit: return "FrameResourceLimit"_str;
     default: return "unknown"_str;
     }
@@ -41,6 +40,8 @@ FrameLimitWarnings::~FrameLimitWarnings() {
 }
 
 void FrameLimitWarnings::record(const gpu::Error &error, Serial now) {
+    if (error.stage == gpu::Stage::ImageCacheLimit)
+        return;
     constexpr Serial interval_ns = 5'000'000'000;
     auto name = error.limit_name ? error.limit_name->as_str() : "unnamed_limit"_str;
     auto details = error.limit_message().unwrap_or(name);
