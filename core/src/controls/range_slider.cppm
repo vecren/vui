@@ -16,7 +16,7 @@ enum class RangeSliderThumb { Start, End };
 
 struct RangeSliderStatus {
     SliderRange values, ratios;
-    Option<RangeSliderThumb> dragging, focused;
+    Option<RangeSliderThumb> dragging, focused, pressed;
 };
 
 struct RangeSliderParts {

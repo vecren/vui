@@ -54,7 +54,8 @@ auto RangeSliderState::selected(UiId target) const -> Option<Thumb> {
 auto RangeSliderState::status() const -> RangeSliderStatus {
     const auto current = session_.input().focused();
     return {values_, {options_.ratio(values_.start), options_.ratio(values_.end)}, pointer_ ? thumb_ : None<Thumb>(),
-        current ? selected(*current) : None<Thumb>()};
+        current ? selected(*current) : None<Thumb>(),
+        pointer_ || capture_press_ || touch_.pending() ? thumb_ : None<Thumb>()};
 }
 
 auto RangeSliderState::describe() -> Result<empty, UiError> {
@@ -124,17 +125,19 @@ void RangeSliderState::start_drag(PointerKey pointer, Option<Scalar> value) {
 }
 
 void RangeSliderState::clear_press(SliderDragPhase phase) {
+    const bool was_pressed = pointer_ || capture_press_ || touch_.pending();
     capture_press_ = None();
     touch_.clear();
     touch_tap_ = None();
     const auto dragging = pointer_ && thumb_;
     thumb_ = None();
-    if (!pointer_) return;
+    if (!was_pressed) return;
+    const bool captured = pointer_.is_some();
     pointer_ = None();
     (void)refresh_presentation(false);
     if (dragging)
         drag_phase_.emit(phase).unwrap();
-    if (dragging || phase == SliderDragPhase::Finished)
+    if (dragging || (captured && phase == SliderDragPhase::Finished))
         change_finished_.emit().unwrap();
 }
 
@@ -312,10 +315,12 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
         if (touch) {
             touch_.begin(input, event.current, axis);
             touch_tap_ = value;
+            (void)refresh_presentation(false);
         } else if (session_.input().captured(pointer.pointer, pointer.device) == Some(event.current)) {
             start_drag(pointer, value);
         } else {
             capture_press_ = Some(CapturePress{pointer, input.sequence, value});
+            (void)refresh_presentation(false);
         }
     } else {
         if (!thumb_) {

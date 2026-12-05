@@ -788,7 +788,18 @@ auto UiSession::plan_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) 
         return Err(FrameError::InvalidContent);
     ContentScanStats content_work;
     observe_content(content_work);
-    return planner_.build(endpoint_.scene(), *surface_, ++frame_id_, clip_policy, rstd::move(overlay));
+    Vec<FrameDraw> draws;
+    auto recorded = frame_content_.record_overlays(*update_, *surface_, draws);
+    if (recorded.is_err())
+        return Err(recorded.unwrap_err());
+    if (!document_.frame_current(update_->revision()) || document_.pending_mutations() != usize())
+        return Err(FrameError::InvalidContent);
+    if (draws.is_empty())
+        draws = rstd::move(overlay);
+    else
+        for (auto &draw : overlay)
+            draws.push(rstd::move(draw));
+    return planner_.build(endpoint_.scene(), *surface_, ++frame_id_, clip_policy, rstd::move(draws));
 }
 
 auto UiSession::plan_ui_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) -> Result<UiFrame, FrameError> {

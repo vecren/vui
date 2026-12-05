@@ -76,7 +76,7 @@ class ButtonState {
     Signal<void(UiDocument &, const ButtonInteraction &)> interactions_;
     Option<PointerKey> pointer_;
     Option<Key> key_;
-    bool inside_{}, focused_{}, hovered_{};
+    bool inside_{}, focused_{}, hovered_{}, suppress_release_{};
 
     void paint(EventContext &context, UiId id);
     static void consume(EventContext &context) {
@@ -90,11 +90,14 @@ class ButtonState {
                original_radius_ == radius;
     }
     void configure_prepared(ButtonStyle style, ButtonOptions options, Color background, Scalar radius) {
+        if (!options.activation_enabled && (pointer_ || key_))
+            suppress_release_ = true;
         style_ = style;
         options_ = options;
         original_background_ = background;
         original_radius_ = radius;
     }
+    auto activation_enabled() const -> bool { return options_.activation_enabled; }
     auto configured_style(NodeStyle style) const -> NodeStyle;
     explicit ButtonState(ButtonStyle style, ButtonOptions options = {}) : ButtonState(style, options, Color{}, 0) {}
     ButtonState(ButtonStyle style, ButtonOptions options, Color background, Scalar radius)
@@ -138,7 +141,7 @@ class ButtonState {
 
 class Button {
   public:
-    static auto default_semantics() -> SemanticsProperties;
+    static auto default_semantics(bool activation_enabled = true) -> SemanticsProperties;
     template <class F>
     static auto prepare_clicked(UiDocument &document, UiEditBatch &edit, UiNodeRef node, F callback)
         -> Result<Binding, ControlError> {

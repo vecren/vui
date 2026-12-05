@@ -49,5 +49,7 @@ struct ButtonOptions {
     bool focus_on_press{true}, capture_on_press{true}, pointer_enabled{true};
     Key first_key{Key::Space}, second_key{Key::Enter};
     ButtonAppearance appearance{ButtonAppearance::Default};
+    // A temporary activation gate that preserves the button's focusability.
+    bool activation_enabled{true};
 };
 } // namespace vui

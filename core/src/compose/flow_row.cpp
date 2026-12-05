@@ -7,42 +7,64 @@ import :runtime;
 
 using namespace rstd::prelude;
 using rstd::cmp::max;
+using rstd::cmp::min;
 
 namespace vui::compose {
 namespace {
 struct FlowRowLayout {
     FlowRowOptions options;
 
-    auto place(usize count, Option<Scalar> width, auto &&size_at, auto &&put) const -> Result<Size, UiError> {
-        Scalar x{}, y{}, row_height{}, widest{};
-        bool row_started{};
-        for (usize i{}; i < count; ++i) {
-            const auto item = rstd_try(size_at(i));
-            auto start = row_started ? x + options.column_spacing : x;
-            if (row_started && width && start + item.width > *width) {
-                widest = max(widest, x);
-                y += row_height + options.row_spacing;
-                row_height = 0;
-                start = 0;
+    auto place(slice<Size> children, LayoutConstraints limits, auto &&put) const -> Result<Size, UiError> {
+        Scalar y{}, widest{};
+        auto bounded = [](Scalar value, Option<Scalar> limit) { return min(value, limit.unwrap_or(value)); };
+        for (usize first{}; first < children.len();) {
+            auto row_width = bounded(children[first].width, limits.max_width);
+            auto row_height = children[first].height;
+            auto end = first + usize(1);
+            for (; end < children.len(); ++end) {
+                const auto next_width = row_width + options.column_spacing + children[end].width;
+                if (limits.max_width && next_width > *limits.max_width)
+                    break;
+                row_width = next_width;
+                row_height = max(row_height, children[end].height);
             }
-            const auto left = options.right_to_left && width ? *width - start - item.width : start;
-            rstd_try(put(i, Rect{left, y, item.width, item.height}));
-            x = start + item.width;
-            row_height = max(row_height, item.height);
-            row_started = true;
+            if (first != usize{})
+                y = bounded(y + options.row_spacing, limits.max_height);
+            row_height = bounded(row_height, limits.max_height ? Some(max(Scalar(0), *limits.max_height - y))
+                                                               : None<Scalar>());
+            const auto available = limits.max_width.unwrap_or(row_width);
+            const auto spare = max(Scalar(0), available - row_width);
+            auto x = options.row_alignment == Alignment::End ? spare
+                   : options.row_alignment == Alignment::Center ? spare / 2 : 0;
+            for (auto index = first; index < end; ++index) {
+                const auto slot = options.reverse_items_in_row ? end - usize(1) - (index - first) : index;
+                const auto item = children[slot];
+                const auto width = bounded(item.width, limits.max_width);
+                const auto left = options.right_to_left ? available - x - width : x;
+                rstd_try(put(slot, Rect{left, y, width, min(item.height, row_height)}));
+                x += width + options.column_spacing;
+            }
+            widest = max(widest, row_width);
+            y += row_height;
+            first = end;
         }
-        return Ok(Size{max(widest, x), y + row_height});
+        return Ok(Size{widest, y});
     }
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
-        return place(context.child_count(), limits.max_width,
-                     [&](usize index) { return context.measure_child(index, {limits.max_width, limits.max_height}); },
-                     [](usize, Rect) -> Result<empty, UiError> { return Ok(empty{}); });
+        Vec<Size> children;
+        children.reserve(context.child_count());
+        for (usize index{}; index < context.child_count(); ++index)
+            children.push(rstd_try(context.measure_child(index, {limits.max_width, limits.max_height})));
+        return place(children.as_slice(), limits, [](usize, Rect) -> Result<empty, UiError> { return Ok(empty{}); });
     }
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
-        rstd_try(place(context.child_count(), Some(Scalar(size.width)),
-                       [&](usize index) { return context.desired_child(index); },
+        Vec<Size> children;
+        children.reserve(context.child_count());
+        for (usize index{}; index < context.child_count(); ++index)
+            children.push(rstd_try(context.desired_child(index)));
+        rstd_try(place(children.as_slice(), {Some(Scalar(size.width)), Some(Scalar(size.height))},
                        [&](usize index, Rect rect) { return context.arrange_child(index, rect); }));
         return Ok(empty{});
     }
@@ -62,7 +84,8 @@ struct FlowRowElement {
 
 auto flow_row(Vec<Element> children, FlowRowOptions options, source_location source) -> Element {
     if (!finite(options.column_spacing) || options.column_spacing < 0 ||
-        !finite(options.row_spacing) || options.row_spacing < 0)
+        !finite(options.row_spacing) || options.row_spacing < 0 ||
+        !valid_alignment(options.row_alignment) || options.row_alignment == Alignment::Stretch)
         fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
     return element(FlowRowElement{options}, rstd::move(children), source).hit_self(false);
 }

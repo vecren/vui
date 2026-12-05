@@ -120,6 +120,18 @@ auto FramePlanner::valid_overlay(slice<FrameDraw> draws) -> bool {
                 !shape.transform.valid() || !finite(shape.border_width) || shape.border_width < 0 ||
                 (shape.gradient && !shape.gradient->valid()))
                 return false;
+        } else if (draw.is_ShapeShadow()) {
+            const auto &shadow = draw.as_ShapeShadow();
+            if (shadow.node.valid() || shadow.clip != no_clip || !shadow.shape.valid() ||
+                !shadow.bounds.valid() || !shadow.color.valid() || !shadow.transform.valid() ||
+                !finite(shadow.sigma) || shadow.sigma < 0)
+                return false;
+        } else if (draw.is_Path()) {
+            const auto &path = draw.as_Path();
+            if (path.node.valid() || path.clip != no_clip || !path.color.valid() || !path.transform.valid() ||
+                (path.rule != PathFillRule::NonZero && path.rule != PathFillRule::EvenOdd) ||
+                (path.stroke && !path.stroke->valid()) || (path.gradient && !path.gradient->valid()))
+                return false;
         } else if (draw.is_Text()) {
             const auto &text = draw.as_Text();
             if (text.node.valid() || text.clip != no_clip || !text.color.valid() || !text.tint.valid() ||

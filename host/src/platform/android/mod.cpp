@@ -166,6 +166,8 @@ auto accessibility_class(SemanticsRole role) -> const char * {
         return "android.widget.ProgressBar";
     case SemanticsRole::TabList:
         return "android.widget.TabWidget";
+    case SemanticsRole::ComboBox:
+        return "android.widget.Spinner";
     default:
         return "android.view.View";
     }
@@ -276,7 +278,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     if (!type)
         return nullptr;
     auto constructor = env->GetMethodID(
-        type, "<init>", "(JIJJJJJIJJJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIZZZZZZZFFF)V");
+        type, "<init>", "(JIJJJJJIJJJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIIZZZZZZZFFF)V");
     if (!constructor || nodes.len() > usize(0x7fffffff))
         return nullptr;
     auto array = env->NewObjectArray(jsize(nodes.len().to_primitive()), type, nullptr);
@@ -327,6 +329,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
                                     collection ? collection_count(collection->columns) : -1,
                                     position ? collection_count(Some(Index(position->row))) : -1,
                                     position ? collection_count(Some(Index(position->column))) : -1,
+                                    properties.expanded ? jint(*properties.expanded ? 3 : 1) : jint(0),
                                     jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused),
                                     jboolean(properties.role == SemanticsRole::Tab),
                                     jboolean(properties.role == SemanticsRole::Link),

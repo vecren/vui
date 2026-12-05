@@ -11,6 +11,7 @@ using rstd::cmp::min;
 struct PopupPositionState {
     Option<Action<Point(Rect, Rect, Size)>> calculate;
     Option<Rect> anchor;
+    Option<PopupAnchorWidth> match_width;
 };
 
 struct PopupLayout {
@@ -27,8 +28,18 @@ struct PopupLayout {
         };
         auto horizontal = insets.left + insets.right;
         auto vertical = insets.top + insets.bottom;
-        auto panel = context.measure_child(
-            usize(), {available(constraints.max_width, horizontal), available(constraints.max_height, vertical)});
+        LayoutConstraints limits{available(constraints.max_width, horizontal),
+                                 available(constraints.max_height, vertical)};
+        if (position->match_width && position->anchor) {
+            auto width = position->anchor->width;
+            if (limits.max_width)
+                width = min(width, *limits.max_width);
+            if (position->match_width->maximum)
+                width = min(width, *position->match_width->maximum);
+            limits.min_width = width;
+            limits.max_width = Some(Scalar(width));
+        }
+        auto panel = context.measure_child(usize(), limits);
         if (panel.is_err())
             return Err(panel.unwrap_err());
         for (usize i(1); i < context.child_count(); ++i) {
@@ -181,8 +192,10 @@ auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &
         if (resolved.is_ok())
             target = Some(resolved.unwrap());
     }
+    const auto match_width = placement ? placement->match_width : None<PopupAnchorWidth>();
     const auto changed = bool(placement) != bool(slot->position->calculate) ||
-        (placement && !placement->position.same_instance(*slot->position->calculate));
+        (placement && !placement->position.same_instance(*slot->position->calculate)) ||
+        match_width != slot->position->match_width;
     if (target != slot->anchor) {
         Binding geometry, visibility;
         if (target) {
@@ -233,6 +246,7 @@ auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &
     }
     if (changed) {
         slot->position.get()->calculate = placement ? Some(Action(placement->position)) : None();
+        slot->position.get()->match_width = match_width;
         if (slot->popup) {
             auto invalidated = ui.invalidate_layout(slot->root);
             if (invalidated.is_err())
@@ -273,6 +287,11 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
     if (!options.content_insets.valid() || !finite(options.content_insets.left + options.content_insets.right) ||
         !finite(options.content_insets.top + options.content_insets.bottom))
         return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+    if (options.placement && options.placement->match_width) {
+        const auto maximum = options.placement->match_width->maximum;
+        if (maximum && (!finite(*maximum) || *maximum <= 0))
+            return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+    }
     auto made =
         context.runtime<PopupSlot>([]() -> ComposeResult<Rc<PopupSlot>> { return Ok(rstd::rc::make_rc<PopupSlot>()); });
     if (made.is_err())

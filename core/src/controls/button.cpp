@@ -296,7 +296,10 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
         if (!options_.pointer_enabled ||
             (input.pointer_kind != PointerKind::Touch && input.button != PointerButton::Primary))
             return;
+        if (!options_.activation_enabled)
+            return consume(context);
         if (pointer_.is_none() && key_.is_none() && (!options_.capture_on_press || context.capture_pointer().is_ok())) {
+            suppress_release_ = false;
             pointer_ = Some(PointerKey(pointer));
             inside_ = context.hit_within();
             if (options_.focus_on_press)
@@ -323,7 +326,7 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
         pointer_ = None();
         inside_ = false;
         context.release_pointer();
-        if (!context.default_prevented() && context.hit_within())
+        if (options_.activation_enabled && !suppress_release_ && !context.default_prevented() && context.hit_within())
             activate = true;
         consume(context);
         break;
@@ -342,8 +345,12 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
                 return;
             key_ = None();
         } else if (input.key == options_.first_key || input.key == options_.second_key) {
-            if (!input.repeat && key_.is_none() && pointer_.is_none())
+            if (!options_.activation_enabled)
+                return consume(context);
+            if (!input.repeat && key_.is_none() && pointer_.is_none()) {
+                suppress_release_ = false;
                 key_ = Some(Key(input.key));
+            }
         } else {
             return;
         }
@@ -353,13 +360,13 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
         if (key_ != Some(Key(input.key)))
             return;
         key_ = None();
-        if (!context.default_prevented())
+        if (options_.activation_enabled && !suppress_release_ && !context.default_prevented())
             activate = true;
         consume(context);
         break;
     case EventType::SemanticAction:
         if (event.target != event.current || input.semantic_action != SemanticsAction::Activate ||
-            context.default_prevented())
+            context.default_prevented() || !options_.activation_enabled)
             return;
         activate = true;
         consume(context);
@@ -446,9 +453,10 @@ auto Button::prepare(UiDocument &document, UiEditBatch &edit, Option<UiId> previ
     return Ok(node);
 }
 
-auto Button::default_semantics() -> SemanticsProperties {
+auto Button::default_semantics(bool activation_enabled) -> SemanticsProperties {
     return {.role = SemanticsRole::Button,
-            .actions = semantics_action_mask(SemanticsAction::Activate) | semantics_action_mask(SemanticsAction::Focus),
+            .actions = (activation_enabled ? semantics_action_mask(SemanticsAction::Activate) : 0u) |
+                       semantics_action_mask(SemanticsAction::Focus),
             .merge_descendants = true};
 }
 
@@ -478,7 +486,7 @@ auto Button::create(UiSession &session, NodeStyle style, ButtonStyle appearance,
         document.destroy(id);
         return Err(ControlError{{}, Some(behavior.unwrap_err())});
     }
-    auto described = session.semantics().set_default(id, default_semantics());
+    auto described = session.semantics().set_default(id, default_semantics(options.activation_enabled));
     if (described.is_err()) {
         document.destroy(id);
         return Err(ControlError{Some(described.unwrap_err()), {}});

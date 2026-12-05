@@ -5,6 +5,7 @@ import :diagnostics;
 import :modifier.protocol;
 import :persistent_index;
 import :text.links;
+import :document.reveal;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -152,6 +153,35 @@ template <class Snapshot> auto surface_transform(const Snapshot &snapshot, UiId 
     if (cursor.is_some() || !result.valid())
         return Err(UiError::InvalidValue);
     return Ok(result);
+}
+template <class Snapshot>
+auto visible_surface_bounds(const Snapshot &snapshot, UiId id, Rect local) -> Option<Rect> {
+    if (!local.valid() || local.width <= 0 || local.height <= 0)
+        return None();
+    DocumentRevealRegion region(local);
+    for (unsigned depth{}; depth < 256; ++depth) {
+        const auto *node = snapshot.get(id);
+        if (!node || !node->properties.visible || node->properties.opacity == 0)
+            return None();
+        const auto &properties = node->properties;
+        auto apply = [&](const Clip &clip, Transform transform) {
+            if (!clip.enabled)
+                return true;
+            const auto inverse = transform.inverse();
+            return inverse && region.map(*inverse).is_ok() && region.clip(clip.bounds()).is_ok() &&
+                   region.map(transform).is_ok();
+        };
+        if (!apply(properties.clip, properties.clip_transform) ||
+            !apply(properties.layout_clip, properties.layout_clip_transform) || region.points.is_empty() ||
+            region.map(visual_to_parent(snapshot, *node)).is_err())
+            return None();
+        if (!node->parent) {
+            const auto bounds = region.bounds();
+            return bounds.is_ok() && bounds->width > 0 && bounds->height > 0 ? Some(Rect(*bounds)) : None<Rect>();
+        }
+        id = *node->parent;
+    }
+    return None();
 }
 template <class Snapshot>
 auto content_surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {

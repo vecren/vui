@@ -193,12 +193,14 @@ auto ButtonElement::prepare(PrepareContext &context, Option<UiId> previous, Node
         slot.get()->binding = Some(connected.unwrap());
     }
     context.behavior<ButtonState>(node);
-    if (context.first_activation()) {
-        context.on_commit([target = context.target()](CommittedContext &context) -> ComposeResult<empty> {
+    const auto *existing = previous ? context.document().state<ButtonState>(*previous) : nullptr;
+    if (context.first_activation() || (existing && existing->activation_enabled() != options.activation_enabled)) {
+        context.on_commit([target = context.target(), enabled = options.activation_enabled]
+                          (CommittedContext &context) -> ComposeResult<empty> {
             auto id = context.resolve(target);
             if (id.is_err())
                 return Err(id.unwrap_err());
-            auto described = context.session().semantics().set_default(*id, Button::default_semantics());
+            auto described = context.session().semantics().set_default(*id, Button::default_semantics(enabled));
             if (described.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
             return Ok(empty{});

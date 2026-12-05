@@ -29,23 +29,33 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
     private static final int CONTENT_EVENT_INTERVAL_MS = 100;
     private static final int CHECKED = 1, PARTIALLY_CHECKED = 2;
     private static final String PARTIAL_DESCRIPTION = "Partially checked";
+    private static final String EXPANDED_STATE_KEY = "androidx.view.accessibility.AccessibilityNodeInfoCompat.EXPANDED_STATE_KEY";
 
     private static final class Api36 {
-        // This public overload is unavailable when compiling against older SDKs.
-        private static final Method SET_CHECKED = checkedMethod();
+        // These public methods are unavailable when compiling against older SDKs.
+        private static final Method SET_CHECKED = intMethod("setChecked");
+        private static final Method SET_EXPANDED_STATE = intMethod("setExpandedState");
 
-        private static Method checkedMethod() {
+        private static Method intMethod(String name) {
             try {
-                return AccessibilityNodeInfo.class.getMethod("setChecked", int.class);
+                return AccessibilityNodeInfo.class.getMethod(name, int.class);
             } catch (NoSuchMethodException | SecurityException unavailable) {
                 return null;
             }
         }
 
         static boolean setPartial(AccessibilityNodeInfo info) {
-            if (SET_CHECKED == null) return false;
+            return invoke(SET_CHECKED, info, PARTIALLY_CHECKED);
+        }
+
+        static boolean setExpandedState(AccessibilityNodeInfo info, int state) {
+            return invoke(SET_EXPANDED_STATE, info, state);
+        }
+
+        private static boolean invoke(Method setter, AccessibilityNodeInfo info, int value) {
+            if (setter == null) return false;
             try {
-                SET_CHECKED.invoke(info, PARTIALLY_CHECKED);
+                setter.invoke(info, value);
                 return true;
             } catch (ReflectiveOperationException unavailable) {
                 return false;
@@ -87,7 +97,8 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         private final Identity key, parent;
         final String className, label, value;
         final Rect bounds;
-        final int activate, forward, backward, focus, checked, scrollToPosition, rows, columns, itemRow, itemColumn;
+        final int activate, forward, backward, focus, checked, scrollToPosition, rows, columns, itemRow, itemColumn,
+                  expandedState;
         final boolean collection, enabled, focused, tab, linkRole, selected, password;
         final float progressMinimum, progressMaximum, progressValue;
         final ArrayList<Integer> children = new ArrayList<>();
@@ -98,7 +109,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
              long parentLinkRevision, long parentLink,
              String className, String label, String value, float left, float top, float right, float bottom,
              int activate, int forward, int backward, int focus, int checked, int scrollToPosition,
-             int rows, int columns, int itemRow, int itemColumn,
+             int rows, int columns, int itemRow, int itemColumn, int expandedState,
              boolean collection, boolean enabled, boolean focused, boolean tab, boolean linkRole, boolean selected,
              boolean password,
              float progressMinimum, float progressMaximum, float progressValue) {
@@ -119,6 +130,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             this.columns = columns;
             this.itemRow = itemRow;
             this.itemColumn = itemColumn;
+            this.expandedState = expandedState;
             this.collection = collection;
             this.enabled = enabled;
             this.focused = focused;
@@ -138,6 +150,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
                 focus == other.focus && checked == other.checked && scrollToPosition == other.scrollToPosition &&
                 rows == other.rows && columns == other.columns && collection == other.collection &&
                 itemRow == other.itemRow && itemColumn == other.itemColumn &&
+                expandedState == other.expandedState &&
                 enabled == other.enabled && focused == other.focused && tab == other.tab && linkRole == other.linkRole &&
                 selected == other.selected && password == other.password &&
                 progressMinimum == other.progressMinimum && progressMaximum == other.progressMaximum &&
@@ -304,6 +317,8 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         info.setClassName(node.className);
         info.setPassword(node.password);
         info.setSelected(node.selected);
+        if (node.expandedState != 0 && (Build.VERSION.SDK_INT < 36 || !Api36.setExpandedState(info, node.expandedState)))
+            info.getExtras().putInt(EXPANDED_STATE_KEY, node.expandedState);
         if (node.tab) info.getExtras().putCharSequence(ROLE_DESCRIPTION, "Tab");
         else if (node.linkRole) info.getExtras().putCharSequence(ROLE_DESCRIPTION, "Link");
         boolean nativePartial = false;

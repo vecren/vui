@@ -7,11 +7,17 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
+struct PopupAnchorWidth {
+    Option<Scalar> maximum;
+    friend auto operator==(const PopupAnchorWidth &, const PopupAnchorWidth &) -> bool = default;
+};
+
 struct PopupPlacement {
     NodeRef anchor;
     // Receives anchor bounds, available bounds and measured content size in popup coordinates.
     Action<Point(Rect, Rect, Size)> position;
     bool outside_press_anchor_inside{};
+    Option<PopupAnchorWidth> match_width;
 };
 struct PopupOptions {
     bool modal{true};

@@ -24,7 +24,7 @@ auto equal_properties(const SemanticsProperties &a, const SemanticsProperties &b
            a.actions == b.actions && a.merge_descendants == b.merge_descendants && a.checked == b.checked &&
            a.collection == b.collection && a.exclude_subtree == b.exclude_subtree && a.progress == b.progress &&
            a.indeterminate == b.indeterminate && a.selected == b.selected &&
-           a.collection_position == b.collection_position && a.password == b.password;
+           a.collection_position == b.collection_position && a.password == b.password && a.expanded == b.expanded;
 }
 
 auto valid_progress(const SemanticsProgress &progress) -> bool {
@@ -127,7 +127,7 @@ auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults)
     constexpr auto valid_actions = semantics_action_mask(SemanticsAction::ScrollToPosition) * 2u - 1u;
     const auto allowed_actions = properties.role == SemanticsRole::ProgressBar
         ? semantics_action_mask(SemanticsAction::Focus) : valid_actions;
-    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::Link) ||
+    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::ComboBox) ||
         (properties.actions & ~allowed_actions) || (properties.progress && !valid_progress(*properties.progress)))
         return Err(UiError::InvalidValue);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
@@ -211,6 +211,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                 auto independent = value.actions || value.role == SemanticsRole::Dialog ||
                                    value.role == SemanticsRole::ProgressBar || value.role == SemanticsRole::Tab ||
                                    value.role == SemanticsRole::TabList || value.role == SemanticsRole::Link ||
+                                   value.role == SemanticsRole::ComboBox ||
                                    value.merge_descendants;
                 if (merge.is_some() && !independent) {
                     if (merge->collect_label)
