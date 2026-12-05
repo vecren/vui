@@ -46,20 +46,9 @@ auto for_each_image_source(const FramePlan &plan, F &&visit, Vec<ImageResidentRe
 }
 
 auto ImageCache::cached_index(Serial id) const -> Option<Index> {
-    if (auto cached = indices_.find(image_id_hash(id), [id](const IndexedImage &entry) {
-            return entry.id == id;
-        }))
-        return Some(Index((**cached).index));
+    if (auto cached = indices_.peek(id))
+        return Some(Index(**cached));
     return None();
-}
-
-auto ImageCache::index_entry(Serial id) -> decltype(indices_)::Entry {
-    return indices_.entry(image_id_hash(id), [id](const IndexedImage &entry) {
-        return entry.id == id;
-    },
-                          [](const IndexedImage &entry) {
-                              return image_id_hash(entry.id);
-                          });
 }
 
 auto ImageCache::demanded(Serial id) const -> bool {
@@ -85,37 +74,54 @@ auto ImageCache::reserve_image(Serial id, Serial bytes) -> Result<empty, Error> 
     return Ok(empty {});
 }
 
-void ImageCache::finish_compaction(usize previous_count) {
-    if (entries.len() == previous_count)
+void ImageCache::finish_evictions() {
+    if (entries.len() == usize(stats.entries))
         return;
-    indices_.clear();
+    entries.retain([](const ImageEntry &entry) {
+        return entry.id != 0;
+    });
     for (Index index {}; usize(index) < entries.len(); ++index) {
         const auto id = entries[usize(index)].id;
-        auto entry = index_entry(id);
-        rstd::move(entry.as_Vacant().value).insert({ id, index });
+        *indices_.peek_mut(id).unwrap() = index;
     }
     index_epoch_ = new_session();
 }
 
-auto ImageCache::evict(const ImageEntry &entry) -> Serial {
-    const auto bytes = entry.bytes;
+void ImageCache::evict(ImageEntry &entry) {
     --stats.entries;
-    indexed_bytes_ -= bytes;
+    indexed_bytes_ -= entry.bytes;
     if (entry.gpu.is_some())
-        stats.gpu_bytes -= bytes;
+        stats.gpu_bytes -= entry.bytes;
     ++stats.evictions;
-    return bytes;
+    entry.id = 0;
+}
+
+void ImageCache::evict_lru(auto over_budget, auto select) {
+    // Admission alone does not make an undrawn image newer than a sampled one.
+    for (bool undrawn_only : { true, false }) {
+        if (!over_budget())
+            break;
+        indices_.retain([&](Serial, Index index) {
+            auto &entry = entries[usize(index)];
+            if (!over_budget() || (undrawn_only && entry.last_visible) || !select(entry))
+                return true;
+            evict(entry);
+            return false;
+        });
+    }
 }
 
 void ImageCache::reset_visibility() {
     ++visibility_;
 }
 
-void ImageCache::mark_visible(Index index, const rstd::sync::Arc<SampledImage> &image) {
-    if (usize(index) < entries.len()) {
-        auto &entry = entries[usize(index)];
-        if (entry.gpu && rstd::sync::Arc<SampledImage>::ptr_eq(*entry.gpu, image))
+void ImageCache::mark_visible(Serial id, const rstd::sync::Arc<SampledImage> &image) {
+    if (auto index = cached_index(id)) {
+        auto &entry = entries[usize(*index)];
+        if (entry.gpu && entry.last_visible != visibility_ && rstd::sync::Arc<SampledImage>::ptr_eq(*entry.gpu, image)) {
             entry.last_visible = visibility_;
+            indices_.touch(id);
+        }
     }
 }
 
@@ -136,22 +142,11 @@ void ImageCache::trim_retained() {
         return;
     const auto independent = independent_budget();
     const auto idle = [&](const ImageEntry &entry) {
-        return entry.gpu && !visible(entry) && (!independent || !held_by_frame(entry));
+        return entry.gpu && !visible(entry) && !held_by_frame(entry);
     };
     const auto unowned_metadata = [&](const ImageEntry &entry) {
         return independent && !entry.gpu && !demanded(entry.id);
     };
-    const auto count = entries.len();
-    if (*retained_limit == 0) {
-        entries.retain([&](const ImageEntry &entry) {
-            if (!idle(entry) && !unowned_metadata(entry))
-                return true;
-            evict(entry);
-            return false;
-        });
-        finish_compaction(count);
-        return;
-    }
     Serial bytes {};
     Index size {};
     bool stale_metadata {};
@@ -163,43 +158,26 @@ void ImageCache::trim_retained() {
             stale_metadata |= unowned_metadata(entry);
     }
     const auto max_entries = independent ? max_idle_entries : limits.max_entries;
-    if (bytes <= *retained_limit && size <= max_entries && !stale_metadata)
-        return;
-    struct Age {
-        Serial visible, id, bytes;
-        auto operator<(const Age &other) const -> bool {
-            return visible < other.visible || (visible == other.visible && id < other.id);
-        }
-    };
-    auto age = [](const ImageEntry &entry) {
-        return Age { entry.last_visible, entry.id, entry.bytes };
-    };
-    Option<Age> cutoff;
-    if (bytes > *retained_limit || size > max_entries) {
-        Vec<Age> candidates;
-        candidates.reserve(usize(size));
-        for (const auto &entry : entries)
-            if (idle(entry))
-                candidates.push(age(entry));
-        rstd::slice_::sort_unstable_by(candidates.as_mut_slice().as_mut_ref(),
-                                       [](const Age &a, const Age &b) {
-                                           return a < b;
-                                       });
-        for (const auto &candidate : candidates) {
-            bytes -= candidate.bytes;
+    if (stale_metadata)
+        indices_.retain([&](Serial, Index index) {
+            auto &entry = entries[usize(index)];
+            if (!unowned_metadata(entry))
+                return true;
+            evict(entry);
+            return false;
+        });
+    evict_lru(
+        [&] {
+            return bytes > *retained_limit || size > max_entries;
+        },
+        [&](const ImageEntry &entry) {
+            if (!idle(entry))
+                return false;
+            bytes -= entry.bytes;
             --size;
-            cutoff = Some(Age(candidate));
-            if (bytes <= *retained_limit && size <= max_entries)
-                break;
-        }
-    }
-    entries.retain([&](const ImageEntry &entry) {
-        if ((!cutoff || !idle(entry) || *cutoff < age(entry)) && !unowned_metadata(entry))
             return true;
-        evict(entry);
-        return false;
-    });
-    finish_compaction(count);
+        });
+    finish_evictions();
 }
 
 auto ImageCache::diagnostics() const -> ImageCacheStats {
@@ -264,18 +242,19 @@ auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Resul
     for (const auto &image : residents)
         if (resident_index(image))
             (void)reserve_image(image.id(), image.byte_size());
-    const auto count = entries.len();
     // Reserve before resolving indices; completed frames retain their GPU bindings.
-    entries.retain([&](const ImageEntry &entry) {
-        if (total_entries <= limits.max_entries && total_bytes <= limits.max_bytes)
+    evict_lru(
+        [&] {
+            return total_entries > limits.max_entries || total_bytes > limits.max_bytes;
+        },
+        [&](const ImageEntry &entry) {
+            if (demanded(entry.id))
+                return false;
+            --total_entries;
+            total_bytes -= entry.bytes;
             return true;
-        if (demanded(entry.id))
-            return true;
-        --total_entries;
-        total_bytes -= evict(entry);
-        return false;
-    });
-    finish_compaction(count);
+        });
+    finish_evictions();
     return Ok(empty {});
 }
 
@@ -312,9 +291,9 @@ auto ImageCache::resolve(const ImageData &data, Index max_extent) -> Result<Inde
             return Err(Error::limit_exceeded(Stage::ImageCacheLimit, "image_cache_bytes"_str, indexed_bytes_ + bytes, limits.max_bytes));
     }
     const auto index = static_cast<Index>(entries.len().to_primitive());
-    auto entry = index_entry(id);
+    entries.reserve(usize(1));
+    indices_.insert(id, index);
     entries.push(ImageEntry { id, bytes });
-    rstd::move(entry.as_Vacant().value).insert({ id, index });
     indexed_bytes_ += bytes;
     stats.entries = index + 1;
     return Ok(index);

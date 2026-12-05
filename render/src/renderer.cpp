@@ -3106,9 +3106,62 @@ struct Renderer::Impl {
     Option<rstd::sync::Arc<UiAssets>> assets;
     mutable GlyphCache glyph_cache;
     mutable ImageCache image_cache;
+    struct RecordedImageFrame {
+        struct Sample {
+            Serial id;
+            rstd::sync::Weak<SampledImage> image;
+        };
+        tex::SubmissionReceipt receipt;
+        Vec<Sample> samples;
+    };
+    mutable Vec<RecordedImageFrame> recorded_image_frames;
     PathCache path_cache;
     DrawBlockCache draw_blocks;
+    void track_recorded_images(OwnedFrame &frame) {
+        RecordedImageFrame recorded { *frame.gpu->receipt, {} };
+        for (const auto &sample : frame.samples)
+            if (sample.kind == DrawKind::Image)
+                recorded.samples.push({ sample.image_id, sample.gpu.downgrade() });
+        recorded_image_frames.push(rstd::move(recorded));
+    }
+    void acknowledge_recorded_images() const {
+        if (recorded_image_frames.is_empty())
+            return;
+        struct Accepted {
+            usize index;
+            Serial submission;
+        };
+        Vec<Accepted> accepted;
+        Option<tex::Identity> timeline;
+        bool comparable { true };
+        for (usize i {}; i < recorded_image_frames.len(); ++i) {
+            const auto &receipt = recorded_image_frames[i].receipt;
+            if (!receipt.submitted())
+                continue;
+            auto token = receipt.token();
+            if (token && !timeline)
+                timeline = Some(token->identity());
+            if (!token || token->identity() != *timeline)
+                comparable = false;
+            accepted.push({ i, token ? token->value() : 0 });
+        }
+        // Only tokens from the same timeline have a comparable submission order.
+        if (comparable && accepted.len() > usize(1))
+            rstd::slice_::sort_unstable_by(accepted.as_mut_slice().as_mut_ref(), [](const Accepted &a, const Accepted &b) {
+                return a.submission < b.submission || (a.submission == b.submission && a.index < b.index);
+            });
+        for (const auto &use : accepted) {
+            image_cache.reset_visibility();
+            for (const auto &sample : recorded_image_frames[use.index].samples)
+                if (auto image = sample.image.upgrade())
+                    image_cache.mark_visible(sample.id, image);
+        }
+        recorded_image_frames.retain([](const RecordedImageFrame &recorded) {
+            return recorded.receipt.status() == tex::SubmissionStatus::Recording;
+        });
+    }
     void acknowledge_uploads() const {
+        acknowledge_recorded_images();
         for (auto &page : glyph_cache.pages)
             if (!page.resident && page.gpu && (*page.gpu)->image.ready().valid()) {
                 page.resident = true;
@@ -3335,16 +3388,19 @@ struct Renderer::Impl {
                        Closed,
                        Lost } state { State::Empty };
     void accept_visible_images(const OwnedFrame &visible) {
+        acknowledge_recorded_images();
         image_cache.reset_visibility();
         for (const auto &sample : visible.samples)
             if (sample.kind == DrawKind::Image)
-                image_cache.mark_visible(sample.cache_index, sample.gpu);
+                image_cache.mark_visible(sample.image_id, sample.gpu);
     }
     void trim_retained_images() {
         // A prepared frame still uses cache indices, and a window frame may present after wait().
         if (state == State::Ready || state == State::Unavailable ||
-            (state == State::Complete && !(windowed && !(**frame).output.presented)))
+            (state == State::Complete && !(windowed && !(**frame).output.presented))) {
+            acknowledge_recorded_images();
             image_cache.trim_retained();
+        }
     }
     Serial submission {};
     bool reported {};
@@ -3376,6 +3432,7 @@ struct Renderer::Impl {
         presentation_timing.reset();
         presentation_pass = None();
         glyph_cache.clear();
+        recorded_image_frames.clear();
         image_cache.clear();
         path_cache.clear();
         draw_blocks.clear();
@@ -3568,7 +3625,7 @@ auto Renderer::record(tex::Submission &work, FramePlan plan, tex::TextureViewRef
     work.retain(frame.clone());
     auto recorded = frame->execution.program->record(work);
     if (recorded.is_ok())
-        self.accept_visible_images(*frame);
+        self.track_recorded_images(*frame);
     self.frame = None();
     self.state = Impl::State::Ready;
     self.trim_retained_images();
@@ -4979,6 +5036,7 @@ auto Renderer::clear_image_cache_impl() -> Result<empty, Error> {
     auto &self = *impl_;
     if (self.state != Impl::State::Ready && self.state != Impl::State::Complete)
         return Err(Error { Stage::State });
+    self.recorded_image_frames.clear();
     self.image_cache.clear();
     return Ok(empty {});
 }

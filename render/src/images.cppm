@@ -24,7 +24,7 @@ struct ImageCache {
     Option<Serial> retained_limit;
     auto index_epoch() const -> Serial { return index_epoch_; }
     void reset_visibility();
-    void mark_visible(Index index, const rstd::sync::Arc<SampledImage> &image);
+    void mark_visible(Serial id, const rstd::sync::Arc<SampledImage> &image);
     void trim_retained();
     auto diagnostics() const -> ImageCacheStats;
     auto contains_gpu(Serial id, const rstd::sync::Arc<SampledImage> &image) const -> bool;
@@ -36,11 +36,7 @@ struct ImageCache {
     auto prepare(Index index, vk::TextureContext &textures, const ImageData *source) -> Result<PreparedImage, Error>;
 
   private:
-    struct IndexedImage {
-        Serial id;
-        Index index;
-    };
-    rstd::collections::HashTable<IndexedImage> indices_;
+    rstd::collections::LruMap<Serial, Index> indices_;
     rstd::collections::HashTable<Serial> frame_demand_;
     Serial index_epoch_ { new_session() };
     Serial visibility_ { 1 };
@@ -48,13 +44,13 @@ struct ImageCache {
     Serial frame_demand_bytes_ {};
     auto cached_index(Serial id) const -> Option<Index>;
     auto resident_index(const ImageResidentRef &image) const -> Option<Index>;
-    auto index_entry(Serial id) -> decltype(indices_)::Entry;
     auto reserve_image(Serial id, Serial bytes) -> Result<empty, Error>;
     auto demanded(Serial id) const -> bool;
     auto visible(const ImageEntry &entry) const -> bool { return entry.last_visible == visibility_; }
     auto independent_budget() const -> bool { return retained_limit.is_some() && !explicit_limits; }
-    void finish_compaction(usize previous_count);
-    auto evict(const ImageEntry &entry) -> Serial;
+    void finish_evictions();
+    void evict(ImageEntry &entry);
+    void evict_lru(auto over_budget, auto select);
 };
 
 auto premultiply_srgb(slice<unsigned char> pixels) -> Vec<unsigned char>;
