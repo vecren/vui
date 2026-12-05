@@ -136,16 +136,19 @@ auto FramePlanner::valid_overlay(slice<FrameDraw> draws) -> bool {
 
 auto FramePlan::draws(Index pass) const -> slice<FrameDraw> {
     const auto index = usize(pass);
-    if (data_->passes[index].instances.is_empty())
-        return data_->passes[index].draws.as_slice();
-    const auto &absolute = **data_->absolute_draws;
-    const auto &passes = *absolute.get_or_init([&] {
+    const auto &recording = *data_->recording;
+    const auto needs_expansion = [&](Index target) {
+        return !recording.passes[usize(target)].instances.is_empty() || data_->edits.get(target);
+    };
+    if (!needs_expansion(pass))
+        return recording.passes[index].draws.as_slice();
+    const auto &passes = *data_->absolute_draws.get_or_init([&] {
         Vec<FramePass> result;
         result.resize_with(pass_count(), [] {
             return FramePass {};
         });
         for (usize i {}; i < result.len(); ++i) {
-            if (data_->passes[i].instances.is_empty())
+            if (!needs_expansion(Index(i.to_primitive())))
                 continue;
             for_each_draw(Index(i.to_primitive()),
                           [&](const FrameDraw &draw, const FrameDrawPlacement &at) -> Result<empty, FrameError> {
@@ -160,9 +163,10 @@ auto FramePlan::draws(Index pass) const -> slice<FrameDraw> {
 }
 
 auto FramePlan::contents() const -> Option<slice<DisplayList>> {
-    if (!data_->content_snapshot)
+    const auto &recording = *data_->recording;
+    if (!recording.content_snapshot)
         return None();
-    const auto &snapshot = **data_->content_snapshot;
+    const auto &snapshot = **recording.content_snapshot;
     if (snapshot.instances.is_empty())
         return Some(snapshot.direct.as_slice());
     const auto &contents = *snapshot.flattened.get_or_init([&] {
@@ -171,7 +175,7 @@ auto FramePlan::contents() const -> Option<slice<DisplayList>> {
         for (const auto &instance : snapshot.instances) {
             for (; i < instance.before; ++i)
                 result.push(DisplayList(snapshot.direct[i]));
-            const auto &replay = *data_->passes[usize(instance.pass)].instances[instance.instance].replay;
+            const auto &replay = *recording.passes[usize(instance.pass)].instances[instance.instance].replay;
             for (const auto &content : replay.contents)
                 result.push(DisplayList(content));
         }
@@ -255,6 +259,64 @@ auto same_planned_clip(const ClipInstance &a, const ClipInstance &b) -> bool {
            x.bottom == y.bottom;
 }
 } // namespace
+
+auto FramePlanner::try_incremental(const RenderScene &scene, FrameIdentity identity, const SurfaceInfo &surface,
+                                   FrameClipPolicy policy, FrameClipCulling culling) -> Option<FramePlan> {
+    if (!incremental_ || incremental_->scene != scene.replay_identity() || incremental_->session != identity.scene_session ||
+        incremental_->surface != surface || incremental_->policy != policy || incremental_->culling != culling)
+        return None();
+    auto &cached = *incremental_;
+    auto changes = scene.content_changes_since(cached.revision);
+    if (!changes)
+        return None();
+
+    FramePlanningStats stats;
+    stats.incremental = true;
+    CpuTimer total(measure_ ? &stats.total : nullptr);
+    CpuTimer walk(measure_ ? &stats.walk : nullptr);
+    auto edits = cached.edits;
+    const auto clips = cached.recording->all_clips();
+    for (auto id : *changes) {
+        auto found = patch_sites_.get(id.slot);
+        if (!found || (**found).node != id)
+            return None();
+        const auto &site = **found;
+        auto read = scene.read_node(id);
+        if (!read || !read.replay().local)
+            return None();
+
+        FramePlanner leaf(depth_limit_);
+        leaf.clip_offset_ = site.clip_begin;
+        leaf.culling_ = culling;
+        leaf.output_.passes.push(FramePlan::Pass {});
+        if (leaf.append(scene, read, site.parent, site.inherited_clip, site.coverage, 0, site.depth))
+            return None();
+        if (leaf.clip_count() != site.clip_end)
+            return None();
+        for (usize i {}; i < leaf.output_.clips.len(); ++i)
+            if (!same_planned_clip(leaf.output_.clips[i], clips[site.clip_begin + i]))
+                return None();
+
+        auto &draws = leaf.output_.passes[usize()].draws;
+        for (const auto &draw : draws)
+            if (!FramePlan::draw_is_concurrent(draw))
+                return None();
+
+        FramePlan::PassEdits pass;
+        if (const auto *previous = edits.get(site.pass))
+            pass = *previous;
+        pass.set(Index(site.begin.to_primitive()), { site.begin, site.end, site.preceding_instances, rstd::move(draws) });
+        edits.set(site.pass, rstd::move(pass));
+        stats.appended_nodes += leaf.output_.planning.appended_nodes;
+        stats.replayed_ops += leaf.output_.planning.replayed_ops;
+        ++stats.patched_blocks;
+    }
+    walk.pause();
+    cached.revision = identity.scene_revision;
+    cached.edits = edits;
+    total.pause();
+    return Some(FramePlan(identity, surface, cached.recording.clone(), rstd::move(edits), stats));
+}
 
 void FramePlanner::begin_replay(const RenderScene &scene) {
     if (retained_scene_ != scene.replay_identity() || retained_session_ != scene.session() || epoch_ == ~Serial {}) {
@@ -349,8 +411,6 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
         auto &snapshot = **output_.content_snapshot;
         snapshot.instances.push({ snapshot.direct.len(), destination, pass.instances.len() });
     }
-    if (!output_.absolute_draws)
-        output_.absolute_draws = Some(Box<rstd::sync::OnceLock<Vec<FramePass>>>::make());
     pass.instances.push({ pass.draws.len(), stored.replay->clone(), placement });
     if (!replay.clips.is_empty()) {
         // The pass instance keeps the borrowed local clips alive through clip assembly.

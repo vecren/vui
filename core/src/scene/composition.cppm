@@ -250,6 +250,8 @@ class RenderScene {
     Index limit_;
     Vec<Slot> slots_;
     Option<RenderId> root_;
+    Vec<RenderId> content_changes_;
+    Option<Serial> content_changes_base_;
 
     static auto resolve(Vec<Slot> &slots, RenderId id, Serial session) -> RenderNode * {
         auto index = usize(id.slot);
@@ -265,7 +267,13 @@ class RenderScene {
         return !node.children.values().is_empty() && !content.has_children();
     }
 
-    auto publish(TransactionHeader header) -> Result<Applied, ApplyError> {
+    auto publish(TransactionHeader header, bool content_only = false) -> Result<Applied, ApplyError> {
+        if (content_only) {
+            content_changes_base_ = Some(Serial(header.base_revision));
+        } else {
+            content_changes_base_ = None();
+            content_changes_.clear();
+        }
         ++replay_revision_;
         session_ = header.session;
         revision_ = header.revision;
@@ -345,19 +353,28 @@ class RenderScene {
     }
 
     auto apply_incremental(const RenderTransaction::Data &data) -> Result<Applied, ApplyError> {
+        bool content_only = true;
         Option<InvalidPatch> invalid;
         auto error = validate_patches(
             data.properties,
-            [](const RenderNode &, const RenderProperties &value) -> Option<ApplyError> {
-                return value.valid() ? None<ApplyError>() : Some(ApplyError::InvalidProperties);
+            [&](const RenderNode &node, const RenderProperties &value) -> Option<ApplyError> {
+                if (!value.valid())
+                    return Some(ApplyError::InvalidProperties);
+                content_only = content_only && node.properties == value;
+                return None();
             },
             invalid);
         if (error)
             return Err(*error);
+        usize changed_contents {};
         error = validate_patches(
             data.contents,
-            [](const RenderNode &node, const DisplayList &value) -> Option<ApplyError> {
-                return missing_children_op(node, value) ? Some(ApplyError::MissingChildrenOp) : None<ApplyError>();
+            [&](const RenderNode &node, const DisplayList &value) -> Option<ApplyError> {
+                if (missing_children_op(node, value))
+                    return Some(ApplyError::MissingChildrenOp);
+                if (!node.content.same_content(value))
+                    ++changed_contents;
+                return None();
             },
             invalid);
         if (error)
@@ -367,14 +384,20 @@ class RenderScene {
 
         // Keep replaced resources alive until the scene and its revision are committed.
         Vec<DisplayList> retired;
-        if (!data.contents.is_empty() && retired.try_reserve_exact(data.contents.len()).is_err())
+        if (retired.try_reserve_exact(changed_contents).is_err())
             return Err(ApplyError::Allocation);
+        if (content_only) {
+            if (changed_contents > content_changes_.len() &&
+                content_changes_.try_reserve_exact(changed_contents - content_changes_.len()).is_err())
+                return Err(ApplyError::Allocation);
+            content_changes_.clear();
+        }
         const auto replay_revision = replay_revision_ + 1;
         for (const auto &patch : data.properties) {
             auto &slot = slots_[usize(patch.id.slot)];
             auto &node = *slot.node;
             node.properties_version = data.header.revision;
-            if (node.properties != patch.value) {
+            if (!content_only && node.properties != patch.value) {
                 const auto before = slot.replay();
                 node.properties = patch.value;
                 propagate_replay(patch.id.slot, before, replay_revision);
@@ -385,6 +408,8 @@ class RenderScene {
             slot.node->content_version = data.header.revision;
             if (slot.node->content.same_content(patch.value))
                 continue;
+            if (content_only)
+                content_changes_.push(RenderId(slot.node->id));
             const auto replay = slot.replay();
             const auto before = slot.node->content.has_frame_queries();
             retired.push(slot.replace_content(patch.value));
@@ -393,7 +418,7 @@ class RenderScene {
                 propagate_frame_queries(patch.id.slot, after);
             propagate_replay(patch.id.slot, replay, replay_revision);
         }
-        return publish(data.header);
+        return publish(data.header, content_only);
     }
 
     auto apply_to(const RenderTransaction &transaction, bool reset) -> Result<Applied, ApplyError> {
@@ -594,6 +619,14 @@ class RenderScene {
     auto revision() const -> Serial { return revision_; }
     auto ui_revision() const -> Serial { return ui_revision_; }
     auto root() const -> Option<RenderId> { return root_; }
+    // Borrowed until the next successful apply or reset.
+    auto content_changes_since(Serial revision) const [[clang::lifetimebound]] -> Option<slice<RenderId>> {
+        if (revision == revision_)
+            return Some(slice<RenderId> {});
+        if (content_changes_base_ && revision == *content_changes_base_)
+            return Some(content_changes_.as_slice());
+        return None();
+    }
     // Borrowed until the next successful apply or reset; frame plans retain their own data.
     auto get(RenderId id) const -> const RenderNode * {
         const auto *slot = find_slot(id);

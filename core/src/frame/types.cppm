@@ -7,6 +7,7 @@ import :paint.gradient;
 import :paint.layer;
 import :paint.path;
 import :paint.path_clip;
+import :persistent_index;
 import :scene.composition;
 using namespace rstd::prelude;
 
@@ -55,10 +56,12 @@ struct FrameDamage {
 auto damage_reason_label(FrameDamageReason reason) -> ref<str>;
 struct FrameClipBounds {
     Scalar left {}, top {}, right {}, bottom {};
+    friend auto operator==(const FrameClipBounds &, const FrameClipBounds &) -> bool = default;
 };
 struct FrameClipCoverage {
     FrameClipBounds bounds;
     bool empty {};
+    friend auto operator==(const FrameClipCoverage &, const FrameClipCoverage &) -> bool = default;
 };
 struct ClipInstance {
     Shape shape;
@@ -72,7 +75,9 @@ struct FrameClipCulling {
     FrameClipCoverage surface;
     float scale_x {}, scale_y {};
     FrameClipCoverage (*restrict_bounds)(FrameClipBounds, const ClipInstance &, float, float) {};
+    friend auto operator==(const FrameClipCulling &, const FrameClipCulling &) -> bool = default;
 };
+// A policy and its restriction function derive coverage only from their arguments.
 using FrameClipPolicy = FrameClipCulling (*)(const SurfaceInfo &);
 struct FrameDrawPlacement {
     Point translation;
@@ -95,6 +100,8 @@ struct FramePlanningStats {
     // Counts retained clip entries materialized or shared, not direct clips.
     Serial retained_clip_maps {}, retained_clip_reuses {};
     CpuTiming total, maintenance, walk, clips;
+    bool incremental {};
+    Serial patched_blocks {};
 };
 class ResolvedEffectTextureSource {
     RSTD_ENUM(ResolvedEffectTextureSource, (Image, (ImageData data;)), (Frame, (TextureFrame frame;)))
@@ -208,20 +215,41 @@ class FramePlan {
         Vec<ContentInstance> instances;
         rstd::sync::OnceLock<Vec<DisplayList>> flattened;
     };
-    struct Data {
-        FrameIdentity identity;
-        SurfaceInfo surface;
+    struct Recording {
         Index surface_clip { no_clip };
         Vec<ClipInstance> clips;
         Option<rstd::sync::Arc<Vec<ClipInstance>>> shared_clips;
         Vec<Pass> passes;
         Vec<ContentSelection> sources;
-        Option<Box<rstd::sync::OnceLock<Vec<FramePass>>>> absolute_draws;
         Option<Box<ContentSnapshot>> content_snapshot;
+        bool concurrent { true };
+
+        auto all_clips() const -> slice<ClipInstance> {
+            return shared_clips ? (*shared_clips)->as_slice() : clips.as_slice();
+        }
+    };
+    struct Replacement {
+        usize begin, end, preceding_instances;
+        Vec<FrameDraw> draws;
+    };
+    using PassEdits = detail::PersistentIndex<Replacement>;
+    using Edits = detail::PersistentIndex<PassEdits>;
+    struct Data {
+        FrameIdentity identity;
+        SurfaceInfo surface;
+        rstd::sync::Arc<Recording> recording;
+        Edits edits;
+        rstd::sync::OnceLock<Vec<FramePass>> absolute_draws;
         FramePlanningStats planning;
+
+        Data(FrameIdentity id, SurfaceInfo target, rstd::sync::Arc<Recording> body, Edits changes,
+             FramePlanningStats stats)
+            : identity(id), surface(target), recording(rstd::move(body)), edits(rstd::move(changes)), planning(stats) {}
     };
     rstd::sync::Arc<Data> data_;
-    explicit FramePlan(Data data) : data_(rstd::sync::Arc<Data>::make(rstd::move(data))) {}
+    FramePlan(FrameIdentity id, SurfaceInfo target, rstd::sync::Arc<Recording> body, Edits changes,
+              FramePlanningStats stats)
+        : data_(rstd::sync::Arc<Data>::make(id, target, rstd::move(body), rstd::move(changes), stats)) {}
     friend class FramePlanner;
     static auto draw_is_concurrent(const FrameDraw &draw) -> bool;
 
@@ -235,51 +263,54 @@ class FramePlan {
     FramePlan(FramePlan &&) = default;
     auto operator=(FramePlan &&) -> FramePlan & = default;
     // Only immutable draws are consumed remotely. The producer retains this plan until release.
-    auto concurrent_rendering() const -> bool {
-        for (const auto &pass : data_->passes) {
-            for (const auto &instance : pass.instances)
-                if (!instance.replay->concurrent)
-                    return false;
-            for (const auto &draw : pass.draws)
-                if (!draw_is_concurrent(draw))
-                    return false;
-        }
-        return true;
-    }
+    auto concurrent_rendering() const -> bool { return data_->recording->concurrent; }
     auto identity() const -> FrameIdentity { return data_->identity; }
     auto surface() const -> SurfaceInfo { return data_->surface; }
     // The clip on the final surface composite, when present.
-    auto surface_clip() const -> Index { return data_->surface_clip; }
-    auto clips() const -> slice<ClipInstance> {
-        return data_->shared_clips ? (*data_->shared_clips)->as_slice() : data_->clips.as_slice();
-    }
-    auto pass_count() const -> usize { return data_->passes.len(); }
+    auto surface_clip() const -> Index { return data_->recording->surface_clip; }
+    auto clips() const -> slice<ClipInstance> { return data_->recording->all_clips(); }
+    auto pass_count() const -> usize { return data_->recording->passes.len(); }
     // Visits borrowed non-empty draw blocks in paint order. Direct blocks have ID zero and no local clips.
     // Retained IDs identify immutable replays whose draws and clips are local to the supplied placement.
     template <class F>
     auto for_each_draw_block(Index pass, F &&visit) const {
-        const auto &items = data_->passes[usize(pass)];
+        const auto &items = data_->recording->passes[usize(pass)];
         const auto draws = items.draws.as_slice();
         const FrameDrawPlacement direct {};
         using VisitResult = decltype(visit(slice<FrameDraw> {}, direct, Serial {}, slice<ClipInstance> {}));
-        usize first {};
-        for (const auto &instance : items.instances) {
-            const auto &replay = *instance.replay;
-            if (replay.draws.is_empty())
-                continue;
-            if (first < instance.before) {
-                auto result = visit(draws.subslice(first, instance.before - first), direct, Serial {}, slice<ClipInstance> {});
-                if (result.is_err())
+        usize first {}, instance_index {};
+        const auto emit_draws = [&](usize end) -> VisitResult {
+            if (first == end)
+                return Ok(empty {});
+            auto block = draws.subslice(first, end - first);
+            first = end;
+            return visit(block, direct, Serial {}, slice<ClipInstance> {});
+        };
+        const auto emit_until = [&](usize end, usize instances) -> VisitResult {
+            for (; instance_index < instances; ++instance_index) {
+                const auto &instance = items.instances[instance_index];
+                const auto &replay = *instance.replay;
+                if (replay.draws.is_empty())
+                    continue;
+                if (auto result = emit_draws(instance.before); result.is_err())
                     return result;
-                first = instance.before;
+                if (auto result = visit(replay.draws.as_slice(), instance.placement, Serial(replay.id), replay.clips.as_slice()); result.is_err())
+                    return result;
             }
-            auto result = visit(replay.draws.as_slice(), instance.placement, Serial(replay.id), replay.clips.as_slice());
+            return emit_draws(end);
+        };
+        if (const auto *edits = data_->edits.get(pass)) {
+            auto result = edits->for_each([&](const Replacement &edit) -> VisitResult {
+                if (auto unchanged = emit_until(edit.begin, edit.preceding_instances); unchanged.is_err())
+                    return unchanged;
+                first = edit.end;
+                return edit.draws.is_empty() ? VisitResult(Ok(empty {}))
+                                             : visit(edit.draws.as_slice(), direct, Serial {}, slice<ClipInstance> {});
+            });
             if (result.is_err())
                 return result;
         }
-        if (first < draws.len())
-            return visit(draws.subslice(first, draws.len() - first), direct, Serial {}, slice<ClipInstance> {});
-        return VisitResult(Ok(empty {}));
+        return emit_until(draws.len(), items.instances.len());
     }
     // Visits borrowed draws in paint order, with the placement needed to consume each one.
     template <class F>
@@ -298,13 +329,14 @@ class FramePlan {
     // None means capture was disabled; an enabled snapshot may be empty.
     auto contents() const -> Option<slice<DisplayList>>;
     auto planning_stats() const -> FramePlanningStats { return data_->planning; }
-    auto sources() const -> slice<ContentSelection> { return data_->sources.as_slice(); }
+    auto sources() const -> slice<ContentSelection> { return data_->recording->sources.as_slice(); }
     // Logical top-left bounds for scene damage. The caller supplies the actual baseline and an unchanged raster target.
     auto damage_from(const FramePlan &previous) const -> FrameDamage;
     auto image(RenderId node, Serial image_id) const -> Result<Option<FrameImage>, FrameError>;
     auto content(RenderId node, Serial source_id) const -> Result<Option<FrameContent>, FrameError> {
         Option<FrameContent> result;
-        for (const auto &pass : data_->passes)
+        // Incremental recordings never contain frame-selected external content.
+        for (const auto &pass : data_->recording->passes)
             for (const auto &draw : pass.draws)
                 if (draw.is_External()) {
                     const auto &external = draw.as_External();
@@ -337,7 +369,11 @@ class FramePlanner {
         Index mask { no_clip };
         Option<Index> layer_clip;
     };
-    FramePlan::Data output_;
+    struct Output : FramePlan::Recording {
+        SurfaceInfo surface;
+        FramePlanningStats planning;
+    };
+    Output output_;
     Option<Index> depth_limit_;
     bool retain_local_subtrees_ {};
     FrameContentCapture capture_;
@@ -370,11 +406,33 @@ class FramePlanner {
     usize retained_clip_count_ {};
     Option<CachedClips> cached_clips_;
 
+    struct PatchSite {
+        RenderId node;
+        Transform parent;
+        FrameClipCoverage coverage;
+        Index inherited_clip, depth, pass;
+        usize begin, end, preceding_instances, clip_begin, clip_end;
+    };
+    struct Incremental {
+        rstd::sync::Arc<FramePlan::Recording> recording;
+        FramePlan::Edits edits;
+        Serial scene, session, revision;
+        SurfaceInfo surface;
+        FrameClipPolicy policy;
+        FrameClipCulling culling;
+    };
+    rstd::collections::HashMap<Index, PatchSite> patch_sites_;
+    Option<Incremental> incremental_;
+    bool record_patch_sites_ {};
+    usize clip_offset_ {};
+
     void begin_replay(const RenderScene &scene);
     static auto valid_overlay(slice<FrameDraw>) -> bool;
     auto try_retain(const RenderScene &scene, RenderScene::NodeView read, Transform parent, Index inherited_clip,
                     FrameClipCoverage scope, Index destination, Index depth) -> bool;
-    auto clip_count() const -> usize { return output_.clips.len() + retained_clip_count_; }
+    auto try_incremental(const RenderScene &, FrameIdentity, const SurfaceInfo &, FrameClipPolicy, FrameClipCulling)
+        -> Option<FramePlan>;
+    auto clip_count() const -> usize { return clip_offset_ + output_.clips.len() + retained_clip_count_; }
     auto clips_match(const CachedClips &cached) const -> bool;
     void finish_clips();
 
@@ -431,6 +489,7 @@ class FramePlanner {
         ++output_.planning.appended_nodes;
         const auto *node = &read.node();
         const auto id = node->id;
+        const auto inherited_coverage = scope;
         if (!node->properties.visible || node->properties.opacity == 0)
             return None();
         auto world = parent_transform * node->properties.transform;
@@ -452,6 +511,9 @@ class FramePlanner {
         auto base_clip = isolated ? no_clip : node_clip;
         if (isolated)
             scope = culling_.surface;
+        const bool patchable = record_patch_sites_ && patch_sites_.len() < usize(4096) &&
+                               node->children.values().is_empty() && read.replay().local;
+        const auto draw_begin = patchable ? output_.passes[usize(target)].draws.len() : usize();
         State state { world, base_clip };
         Vec<Saved> stack;
         auto tint_gradient = [](const Option<GradientPaint> &paint, Color tint)
@@ -686,6 +748,13 @@ class FramePlanner {
         if (isolated)
             output_.passes[usize(destination)].draws.push(
                 FrameDraw::Composite(target, node->properties.opacity, node_clip, id));
+        if (patchable) {
+            const auto &pass = output_.passes[usize(target)];
+            if (draw_begin < pass.draws.len() && draw_begin < usize(~Index {}))
+                (void)patch_sites_.insert(id.slot, PatchSite { id, parent_transform, inherited_coverage,
+                    inherited_clip, depth, target, draw_begin, pass.draws.len(), pass.instances.len(),
+                    clip_offset_ + clips_begin + retained_clip_count_, clip_count() });
+        }
         return None();
     }
 
@@ -701,6 +770,8 @@ class FramePlanner {
         retained_.clear();
         retained_cost_ = {};
         cached_clips_ = None();
+        incremental_ = None();
+        patch_sites_.clear();
     }
     auto build(const RenderScene &scene, SurfaceInfo surface, Serial frame_id, FrameClipPolicy clip_policy = {},
                Vec<FrameDraw> overlay = {})
@@ -709,7 +780,15 @@ class FramePlanner {
             return Err(FrameError::InvalidSurface);
         if (!overlay.is_empty() && !valid_overlay(overlay.as_slice()))
             return Err(FrameError::InvalidContent);
-        output_ = FramePlan::Data {};
+        const FrameIdentity identity { frame_id, scene.session(), scene.revision(), scene.ui_revision(), surface.generation };
+        const auto culling = clip_policy ? clip_policy(surface) : FrameClipCulling {};
+        if (overlay.is_empty())
+            if (auto patched = try_incremental(scene, identity, surface, clip_policy, culling))
+                return Ok(patched.take().unwrap());
+
+        incremental_ = None();
+        patch_sites_.clear();
+        output_ = Output {};
         CpuTimer total(measure_ ? &output_.planning.total : nullptr);
         if (capture_ == FrameContentCapture::Original)
             output_.content_snapshot = Some(Box<FramePlan::ContentSnapshot>::make());
@@ -717,8 +796,8 @@ class FramePlanner {
             CpuTimer timer(measure_ ? &output_.planning.maintenance : nullptr);
             begin_replay(scene);
         }
-        culling_ = clip_policy ? clip_policy(surface) : FrameClipCulling {};
-        output_.identity = { frame_id, scene.session(), scene.revision(), scene.ui_revision(), surface.generation };
+        culling_ = culling;
+        record_patch_sites_ = retain_local_subtrees_ && capture_ == FrameContentCapture::None && overlay.is_empty();
         output_.surface = surface;
         output_.passes.push(FramePlan::Pass {});
         const auto root = scene.root();
@@ -732,7 +811,8 @@ class FramePlanner {
             if (error.is_some()) {
                 clip_runs_.clear();
                 retained_clip_count_ = {};
-                output_ = FramePlan::Data {};
+                output_ = Output {};
+                patch_sites_.clear();
                 return Err(*error);
             }
         }
@@ -751,8 +831,22 @@ class FramePlanner {
             CpuTimer timer(measure_ ? &output_.planning.clips : nullptr);
             finish_clips();
         }
+        for (const auto &pass : output_.passes) {
+            for (const auto &instance : pass.instances)
+                output_.concurrent &= instance.replay->concurrent;
+            for (const auto &draw : pass.draws)
+                output_.concurrent &= FramePlan::draw_is_concurrent(draw);
+            if (!output_.concurrent)
+                break;
+        }
+        auto recording = rstd::sync::Arc<FramePlan::Recording>::make(rstd::move(static_cast<FramePlan::Recording &>(output_)));
+        if (record_patch_sites_ && !patch_sites_.is_empty() && recording->sources.is_empty() && recording->concurrent)
+            incremental_ = Some(Incremental { recording.clone(), {}, scene.replay_identity(), identity.scene_session,
+                                              identity.scene_revision, surface, clip_policy, culling });
+        else
+            patch_sites_.clear();
         total.pause();
-        return Ok(FramePlan(rstd::move(output_)));
+        return Ok(FramePlan(identity, surface, rstd::move(recording), {}, output_.planning));
     }
 };
 } // namespace vui

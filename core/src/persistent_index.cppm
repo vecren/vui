@@ -94,6 +94,23 @@ class PersistentIndex {
             compare(child(before, before_shift, i), rstd::cmp::min(before_shift, shift - step), child(after, after_shift, i), rstd::cmp::min(after_shift, shift - step), shift - step, prefix | (i << shift), changed);
     }
 
+    template <class F>
+    static auto visit_values(const Node &node, unsigned shift, F &visit)
+        -> decltype(visit(rstd::mtp::declval<const T &>())) {
+        if (shift) {
+            for (const auto &child : node.children)
+                if (child)
+                    if (auto result = visit_values(**child, shift - step, visit); result.is_err())
+                        return result;
+        } else {
+            for (const auto &value : node.values)
+                if (value)
+                    if (auto result = visit(**value); result.is_err())
+                        return result;
+        }
+        return Ok(empty {});
+    }
+
   public:
     PersistentIndex() = default;
     PersistentIndex(const PersistentIndex &other)
@@ -146,6 +163,13 @@ class PersistentIndex {
     template <class F>
     void diff(const PersistentIndex &before, F changed) const {
         compare(before.root_, before.shift_, root_, shift_, rstd::cmp::max(before.shift_, shift_), 0, changed);
+    }
+
+    template <class F>
+    auto for_each(F &&visit) const -> decltype(visit(rstd::mtp::declval<const T &>())) {
+        if (root_)
+            return visit_values(**root_, shift_, visit);
+        return Ok(empty {});
     }
 };
 } // namespace vui::detail
