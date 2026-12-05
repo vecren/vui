@@ -12,6 +12,7 @@ using namespace rstd::literals;
 
 namespace {
 using Gallery = examples::gallery::View;
+using examples::gallery::Page;
 namespace cx = vui::compose;
 constexpr Scalar caption_height = 34;
 
@@ -82,7 +83,7 @@ auto caption_view(cx::Borrowed<host::WindowCaption> caption) -> cx::Element {
 }
 
 auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, unsigned &limit, bool &clip_elision,
-                bool &diagnostics, bool &client_decoration, bool &show_text) -> bool {
+                bool &diagnostics, bool &client_decoration, Page &initial_page) -> bool {
     int remaining = 1;
     for (int i = 1; i < argc; ++i) {
         const auto argument = rstd::ffi::CStr::from_ptr(argv[i]).to_str().unwrap_or(""_str);
@@ -90,8 +91,10 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
             diagnostics = true;
         else if (argument == "--csd"_str)
             client_decoration = true;
+        else if (argument == "--lists"_str)
+            initial_page = Page::Lists;
         else if (argument == "--text"_str || argument == "--rich-text"_str)
-            show_text = true;
+            initial_page = Page::Text;
         else
             argv[remaining++] = argv[i];
     }
@@ -99,8 +102,8 @@ auto parse_args(int argc, char **argv, Option<Gallery::CanvasLaunch> &canvas, un
     argv[argc] = nullptr;
     if (argc < 2 || rstd::ffi::CStr::from_ptr(argv[1]).to_str().unwrap_or(""_str) != "--canvas"_str)
         return examples::frame_limit(argc, argv, limit);
-    if (show_text) {
-        rstd::io::eprintln("--text and --canvas select different pages");
+    if (initial_page != Page::Controls) {
+        rstd::io::eprintln("choose one page with --canvas, --lists or --text");
         return false;
     }
     if (argc > 3 && rstd::ffi::CStr::from_ptr(argv[argc - 1]).to_str().unwrap_or(""_str) == "--clip-elision"_str) {
@@ -209,8 +212,9 @@ struct CanvasProfile {
 int main(int argc, char **argv) {
     unsigned limit{};
     Option<Gallery::CanvasLaunch> canvas;
-    bool clip_elision{}, diagnostics{}, client_decoration{}, show_text{};
-    if (!parse_args(argc, argv, canvas, limit, clip_elision, diagnostics, client_decoration, show_text)) return 2;
+    bool clip_elision{}, diagnostics{}, client_decoration{};
+    Page initial_page = Page::Controls;
+    if (!parse_args(argc, argv, canvas, limit, clip_elision, diagnostics, client_decoration, initial_page)) return 2;
     examples::Application app;
     const auto decoration = client_decoration ? host::WindowDecoration::Client : host::WindowDecoration::System;
     if (!app.open({.title = "vui gallery", .width = 800, .height = 600, .validation = canvas.is_none(),
@@ -220,7 +224,7 @@ int main(int argc, char **argv) {
     auto &ui = app.session.document();
     state::Graph window_state;
     host::WindowCaption caption(app.native(), window_state, decoration);
-    Gallery gallery(app.session, canvas, show_text);
+    Gallery gallery(app.session, canvas, initial_page);
     Option<cx::Element> bar;
     if (client_decoration) bar = Some(caption_view(cx::borrow(caption)));
     if (gallery.mount(rstd::move(bar)).is_err()) return 1;

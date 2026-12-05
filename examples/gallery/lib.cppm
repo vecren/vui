@@ -19,10 +19,14 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 namespace cx = vui::compose;
 
+export namespace examples::gallery {
+enum class Page { Controls, Lists, Motion, Canvas, Text };
+}
+
 namespace {
 using namespace examples::gallery::detail;
+using examples::gallery::Page;
 
-enum class Page { Controls, Lists, Motion, Canvas, Text };
 constexpr unsigned tab_count = unsigned(Page::Text) + 1;
 
 auto page_title(Page page) -> ref<str> {
@@ -286,9 +290,9 @@ class View {
         return false;
     }
 
-    explicit View(UiSession &session, Option<CanvasLaunch> canvas = {}, bool show_text = false)
+    explicit View(UiSession &session, Option<CanvasLaunch> canvas = {}, Page initial_page = Page::Controls)
         : session_(session),
-          tabs_{session_, graph_.cell(canvas ? Page::Canvas : show_text ? Page::Text : Page::Controls).unwrap()},
+          tabs_{session_, graph_.cell(canvas ? Page::Canvas : initial_page).unwrap()},
           canvas_options_(graph_.cell(CanvasOptions{.particles = canvas ? canvas->particles : detail::canvas_loads[1],
                                                     .scene = canvas ? canvas->scene : CanvasScene::Particles,
                                                     .svg = {.sample = canvas ? canvas->svg_sample : SvgSample::Fill}}).unwrap()) {}

@@ -52,6 +52,8 @@ namespace {
 constexpr Index levels_per_section = 128;
 constexpr Index jump_count = 64;
 constexpr Scalar section_header_height = 34;
+constexpr Scalar segment_width = 64, segment_height = 34, segment_inset = 3;
+constexpr Scalar scrollbar_width = 8, scrollbar_thumb_width = 4;
 
 auto level_title(Serial id) -> String { return rstd::format("Level {:04}", id); }
 
@@ -240,10 +242,39 @@ auto mode_button(cx::Borrowed<LevelRows> rows, LevelMode current, LevelMode targ
     properties.role = SemanticsRole::RadioButton;
     properties.label = String::make(title);
     properties.checked = Some(bool(active));
+    const auto appearance = ButtonStyleBuilder{}.normal(white(0)).focused(white(0)).pressed(pressed_surface).radius(6).build();
     auto button = finished_button(button_label(title, active ? foreground : muted),
-                                  [rows, target] { rows->mode.set(target).unwrap(); }, button_style(active), active)
-                      .style(NodeStyleBuilder{}.width(64).height(34).build());
+                                  [rows, target] { rows->mode.set(target).unwrap(); }, appearance, false)
+                      .style(NodeStyleBuilder{}.width(segment_width).height(segment_height).build());
     return cx::with_semantics(rstd::move(button), rstd::move(properties));
+}
+
+[[vui::compose]]
+auto mode_switch(cx::Borrowed<LevelRows> rows, LevelMode mode) -> cx::Element {
+    auto indicator = cx::node();
+    cx::effect({cx::Key{Serial(mode)}},
+               [indicator, mode](cx::CommittedContext &committed) -> cx::ComposeResult<cx::EffectLease> {
+                   auto id = committed.resolve(indicator);
+                   if (id.is_err())
+                       return Err(id.unwrap_err());
+                   const auto x = mode == LevelMode::Grid ? segment_width : Scalar(0);
+                   auto animation = committed.session().document().animate_transform(
+                       *id, {1, 0, 0, 1, x, 0}, {170'000'000, AnimationEasing::EaseInOut, AnimationEndPolicy::CommitFinal});
+                   if (animation.is_err())
+                       return Err(cx::ComposeError(cx::ComposeStage::Effect));
+                   return Ok(cx::EffectLease{});
+               });
+    auto highlight = cx::native(LayoutKind::Leaf)
+                         .style(NodeStyleBuilder{}.width(segment_width).height(segment_height).background(selected_surface)
+                                    .radius(6).hit_test_visible(false).build())
+                         .reference(indicator);
+    auto buttons = cx::Row{
+        mode_button(rows, mode, LevelMode::List, "List"_str),
+        mode_button(rows, mode, LevelMode::Grid, "Grid"_str),
+    }.hit_self(false);
+    return cx::Stack { rstd::move(highlight), rstd::move(buttons) }
+        .style(NodeStyleBuilder{}.height(segment_height + 2 * segment_inset).padding(segment_inset)
+                   .background(panel_surface).radius(10).hit_self(false).build());
 }
 
 auto level_search(const TextEdit &model) -> cx::Element {
@@ -254,18 +285,16 @@ auto level_search(const TextEdit &model) -> cx::Element {
     appearance.caret = foreground;
     appearance.composition = muted;
     appearance.selection = selected_surface;
-    return control_finish(cx::basic_text_field(model, {.appearance = appearance,
-                                                       .placeholder = String::make("Find a level"_str),
-                                                       .semantic_label = String::make("Find a level"_str),
-                                                       .input_action = TextInputAction::Search})
-                              .style(NodeStyleBuilder{}
-                                         .horizontal(Alignment::Stretch)
-                                         .height(40)
-                                         .padding(5)
-                                         .background(field_surface)
-                                         .radius(8)
-                                         .build()),
-                          false);
+    constexpr Scalar radius = 8;
+    auto field = cx::basic_text_field(model, {.appearance = appearance,
+                                              .placeholder = String::make("Find a level"_str),
+                                              .semantic_label = String::make("Find a level"_str),
+                                              .input_action = TextInputAction::Search})
+                     .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(40).build());
+    return rstd::move(field).modifier(cx::Modifier {}
+        .then(ControlFinish { .radius = Some(Scalar(radius)) })
+        .background(panel_surface, radius)
+        .padding(10));
 }
 
 [[vui::compose]]
@@ -300,13 +329,9 @@ auto level_view(cx::Borrowed<LevelRows> rows, String filter) -> cx::Element {
                         jump_levels(state, lazy, matches->as_slice());
                     },
                     button_style(), false)
-                    .style(NodeStyleBuilder{}.width(100).height(38).enabled(can_jump).build());
-    auto group = cx::Row{mode_button(rows, mode, LevelMode::List, "List"_str),
-                         mode_button(rows, mode, LevelMode::Grid, "Grid"_str)}
-                     .gap(2)
-                     .style(NodeStyleBuilder{}.height(38).padding(2).background(field_surface).radius(8).build());
+                    .style(NodeStyleBuilder{}.width(100).height(38).vertical(Alignment::Center).enabled(can_jump).build());
     auto spacer = cx::Stack{}.weight(1).hit_self(false);
-    auto toolbar = cx::Row{rstd::move(group), rstd::move(spacer), rstd::move(jump)}
+    auto toolbar = cx::Row{mode_switch(rows, mode), rstd::move(spacer), rstd::move(jump)}
                        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build())
                        .gap(4);
 
@@ -316,16 +341,18 @@ auto level_view(cx::Borrowed<LevelRows> rows, String filter) -> cx::Element {
                         : cx::lazy_column(rstd::move(content.lazy), options, state);
     viewport = rstd::move(viewport).style(fill().build()).reference(view).weight(1);
 
-    auto thumb = cx::native(LayoutKind::Leaf)
-                     .style(NodeStyleBuilder{}.background(muted).radius(5).hit_test_visible(false).build());
+    auto thumb_surface = cx::native(LayoutKind::Leaf)
+                            .style(NodeStyleBuilder{}.width(scrollbar_thumb_width).horizontal(Alignment::Center)
+                                       .vertical(Alignment::Stretch).background(muted).radius(scrollbar_thumb_width / 2)
+                                       .hit_test_visible(false).build());
+    auto thumb = cx::Stack { rstd::move(thumb_surface) }.hit_self(false);
     auto scrollbar = control_finish(
         cx::scrollbar(rstd::move(thumb),
-                      {.axis = ScrollbarAxis::Vertical, .minimum_handle = 36, .handle_insets = {8, 0, 8, 0}})
+                      {.axis = ScrollbarAxis::Vertical, .minimum_handle = 36, .focus_on_press = false})
             .style(NodeStyleBuilder{}
-                       .width(24)
+                       .width(scrollbar_width)
                        .vertical(Alignment::Stretch)
-                       .background(white(.02f))
-                       .radius(8)
+                       .radius(scrollbar_width / 2)
                        .visible(has_matches)
                        .build())
             .reference(rail),
