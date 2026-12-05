@@ -4,25 +4,28 @@ import rstd;
 export namespace game2048 {
 using rstd::uint32_t;
 using rstd::uint64_t;
-enum class Direction { Left, Right, Up, Down };
+enum class Direction { Left,
+                       Right,
+                       Up,
+                       Down };
 struct Board {
-    uint32_t cells[16]{};
-    uint64_t score{};
+    uint32_t cells[16] {};
+    uint64_t score {};
 };
 struct Movement {
-    unsigned from{}, to{};
+    unsigned from {}, to {};
 };
 struct Spawn {
-    unsigned cell{};
-    uint32_t value{};
+    unsigned cell {};
+    uint32_t value {};
 };
 struct MoveResult {
-    bool changed{};
-    Movement movements[16]{};
-    unsigned count{};
-    bool merged[16]{};
+    bool changed {};
+    Movement movements[16] {};
+    unsigned count {};
+    bool merged[16] {};
     Spawn spawned;
-    uint64_t score_delta{};
+    uint64_t score_delta {};
 };
 class Game {
     Board board_;
@@ -39,13 +42,13 @@ class Game {
         return value % bound;
     }
     auto spawn() -> Spawn {
-        unsigned empty[16]{}, count{};
+        unsigned empty[16] {}, count {};
         for (unsigned i = 0; i < 16; ++i)
             if (!board_.cells[i])
                 empty[count++] = i;
         if (!count)
             return {};
-        Spawn result{empty[random(count)], random(10) == 0 ? 4u : 2u};
+        Spawn result { empty[random(count)], random(10) == 0 ? 4u : 2u };
         board_.cells[result.cell] = result.value;
         return result;
     }
@@ -94,10 +97,10 @@ class Game {
     }
     auto move(Direction direction) -> MoveResult {
         MoveResult result;
-        Board next{};
+        Board next {};
         next.score = board_.score;
         for (unsigned line = 0; line < 4; ++line) {
-            unsigned occupied{};
+            unsigned occupied {};
             for (unsigned offset = 0; offset < 4; ++offset) {
                 const auto from = index(direction, line, offset);
                 const auto value = board_.cells[from];
@@ -112,7 +115,7 @@ class Game {
                     to = index(direction, line, occupied++);
                     next.cells[to] = value;
                 }
-                result.movements[result.count++] = {from, to};
+                result.movements[result.count++] = { from, to };
                 result.changed |= from != to;
             }
         }

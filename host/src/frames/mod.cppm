@@ -18,37 +18,42 @@ enum class FrameEventType {
     CaptureCancelled,
     PresentationComplete
 };
-enum class PresentationFeedback { Unsupported, Presented, Unavailable };
-enum class FrameRequestError { Busy, Closing, Faulted, Limit };
+enum class PresentationFeedback { Unsupported,
+                                  Presented,
+                                  Unavailable };
+enum class FrameRequestError { Busy,
+                               Closing,
+                               Faulted,
+                               Limit };
 struct CaptureSelection {
     Serial surface_generation;
     Serial min_ui_revision;
 };
 struct RenderSnapshot {
-    unsigned validation_errors{};
+    unsigned validation_errors {};
     Option<gpu::DrawStats> draws;
     Option<gpu::FrameTimings> timings;
     gpu::TextCacheStats text;
     gpu::ImageCacheStats images;
     Option<gpu::PresentMode> present_mode;
-    VkExtent2D extent{};
+    VkExtent2D extent {};
     gpu::SurfaceResizeStats surface_resize;
     gpu::FrameResourceStats frame_resources;
     Option<vrento::vulkan::GpuMemoryUsage> gpu_memory;
 };
 struct FrameEvent {
-    Serial request{};
-    FrameEventType type{};
+    Serial request {};
+    FrameEventType type {};
     Option<FrameIdentity> frame;
-    Serial submission{};
+    Serial submission {};
     Option<gpu::PresentStatus> present;
     Option<gpu::Error> error;
     Option<FrameError> plan_error;
-    PresentationFeedback presentation{PresentationFeedback::Unsupported};
+    PresentationFeedback presentation { PresentationFeedback::Unsupported };
     Option<InputTimings> inputs;
     Option<rstd::time::Instant> observed;
-    Serial earlier_unselected_input_batches{};
-    Serial capture{};
+    Serial earlier_unselected_input_batches {};
+    Serial capture {};
     Option<gpu::Pixels> pixels;
     Option<UiFrame> view;
     Option<Serial> presented_ns;
@@ -65,16 +70,16 @@ struct FrameEvent {
 };
 struct FrameLoopStatus {
     Option<Serial> active, pending;
-    bool submitted{}, rebuilding{}, suspended{}, closing{}, closed{}, backpressure{};
+    bool submitted {}, rebuilding {}, suspended {}, closing {}, closed {}, backpressure {};
     Option<gpu::Error> fault;
     auto clone() const -> FrameLoopStatus {
-        return {active, pending, submitted, rebuilding, suspended, closing, closed, backpressure, fault.clone()};
+        return { active, pending, submitted, rebuilding, suspended, closing, closed, backpressure, fault.clone() };
     }
 };
 struct FramePacket {
     FramePlan plan;
     Option<InputTimings> inputs;
-    bool frozen{};
+    bool frozen {};
     Option<UiFrame> view;
     FrameTiming timing;
 };
@@ -86,13 +91,13 @@ inline auto plan_frame_packet(UiSession &session, bool culling = true, Vec<Frame
     auto frame = session.plan_ui_frame(culling ? gpu::frame_clip_culling : nullptr, rstd::move(overlay));
     if (frame.is_err())
         return Err(frame.unwrap_err());
-    return Ok(FramePacket{frame->plan(), session.last_successful_input_timings(), false, Some(rstd::move(*frame))});
+    return Ok(FramePacket { frame->plan(), session.last_successful_input_timings(), false, Some(rstd::move(*frame)) });
 }
 
 inline void finish_pending_request(Option<Serial> &pending, Vec<FrameEvent> &events, FrameEventType outcome) {
     if (pending.is_none())
         return;
-    events.push({*pending, outcome});
+    events.push({ *pending, outcome });
     pending = None();
 }
 
@@ -103,13 +108,14 @@ inline auto is_terminal_frame_event(FrameEventType type) -> bool {
 } // namespace vui::host::detail
 
 export namespace vui::host {
-template <class Backend = gpu::Renderer> class FrameExecutor {
+template <class Backend = gpu::Renderer>
+class FrameExecutor {
     struct Active {
         Serial request;
         FrameIdentity frame;
-        Serial submission{};
+        Serial submission {};
         Option<InputTimings> inputs;
-        Serial earlier_unselected_input_batches{};
+        Serial earlier_unselected_input_batches {};
         Option<UiFrame> view;
         Option<gpu::PresentStatus> present;
         FrameTiming timing;
@@ -126,15 +132,15 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     Option<Serial> pending_;
     Vec<FrameEvent> events_;
     Vec<PendingPresentation> presentations_;
-    Serial frame_period_ns_{16'666'667};
-    Serial frame_interval_ns_{};
+    Serial frame_period_ns_ { 16'666'667 };
+    Serial frame_interval_ns_ {};
     Option<Serial> last_submission_ns_;
-    gpu::PresentMode presentation_{gpu::PresentMode::Fifo};
-    gpu::PresentMode configured_presentation_{gpu::PresentMode::Fifo};
-    Serial next_request_{}, generation_{}, submitted_input_sequence_{};
-    VkExtent2D extent_{}, configured_extent_{};
-    bool surface_invalid_{}, surface_check_{}, closing_{}, closed_{}, waiting_{}, externally_suspended_{};
-    bool paced_{}, feedback_delayed_{};
+    gpu::PresentMode presentation_ { gpu::PresentMode::Fifo };
+    gpu::PresentMode configured_presentation_ { gpu::PresentMode::Fifo };
+    Serial next_request_ {}, generation_ {}, submitted_input_sequence_ {};
+    VkExtent2D extent_ {}, configured_extent_ {};
+    bool surface_invalid_ {}, surface_check_ {}, closing_ {}, closed_ {}, waiting_ {}, externally_suspended_ {};
+    bool paced_ {}, feedback_delayed_ {};
     Option<gpu::Error> fault_;
 
     static auto waiting(const gpu::Error &error) -> bool {
@@ -156,8 +162,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
                presentations_.len() >= usize(2);
     }
     void observe_presentation(const PendingPresentation &pending, bool presented, Option<Serial> presented_ns) {
-        FrameEvent event{pending.request, FrameEventType::PresentationComplete, Some(FrameIdentity(pending.frame)),
-                         pending.submission};
+        FrameEvent event { pending.request, FrameEventType::PresentationComplete, Some(FrameIdentity(pending.frame)), pending.submission };
         event.presentation = presented ? PresentationFeedback::Presented : PresentationFeedback::Unavailable;
         event.presented_ns = presented_ns;
         event.platform_frame_id = pending.platform_frame_id;
@@ -187,7 +192,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     }
     auto configure_surface() -> Result<empty, gpu::Error> {
         auto configured = [&]() {
-            if constexpr (requires { renderer_.configure_surface(extent_, presentation_, Serial{}); }) {
+            if constexpr (requires { renderer_.configure_surface(extent_, presentation_, Serial {}); }) {
                 if (!surface_invalid_)
                     return renderer_.configure_surface(extent_, presentation_, 0);
             }
@@ -213,7 +218,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     }
     void notify(FrameEventType type, Option<gpu::Error> error = None(), Option<gpu::PresentStatus> present = None(),
                 Option<gpu::PresentDamage> damage = None()) {
-        FrameEvent event{active_->request, type, Some(active_->frame), active_->submission, present, rstd::move(error)};
+        FrameEvent event { active_->request, type, Some(active_->frame), active_->submission, present, rstd::move(error) };
         event.damage = rstd::move(damage);
         event.platform_frame_id = active_->timing.platform_frame_id;
         if (active_->view)
@@ -251,7 +256,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         if (!waiting(error))
             return fail(error);
         waiting_ = true;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto submit_active(auto &clock) -> Result<empty, gpu::Error> {
         auto submitted = renderer_.submit();
@@ -259,7 +264,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
             auto error = submitted.unwrap_err();
             if (windowed_ && error.stage == gpu::Stage::Acquire && error.result == VK_ERROR_OUT_OF_DATE_KHR) {
                 surface_invalid_ = true;
-                return Ok(empty{});
+                return Ok(empty {});
             }
             return retry_or_fail(error);
         }
@@ -288,17 +293,15 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
             if constexpr (requires { result.damage; })
                 if (status == gpu::PresentStatus::Queued)
                     damage = rstd::move(result.damage);
-            notify(rejected ? FrameEventType::PresentRejected : FrameEventType::PresentQueued, None(), Some(status),
-                   rstd::move(damage));
+            notify(rejected ? FrameEventType::PresentRejected : FrameEventType::PresentQueued, None(), Some(status), rstd::move(damage));
             surface_invalid_ |= status == gpu::PresentStatus::OutOfDate;
             surface_check_ |= status == gpu::PresentStatus::Suboptimal;
             if constexpr (requires { result.timing_pending; }) {
                 if (result.timing_pending)
-                    presentations_.push({active_->frame, active_->request, active_->submission, *last_submission_ns_,
-                                         active_->timing.platform_frame_id});
+                    presentations_.push({ active_->frame, active_->request, active_->submission, *last_submission_ns_, active_->timing.platform_frame_id });
             }
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
 
   public:
@@ -317,7 +320,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
             return Err(FrameRequestError::Faulted);
         if (backpressure())
             return Err(FrameRequestError::Busy);
-        if (next_request_ == ~Serial{})
+        if (next_request_ == ~Serial {})
             return Err(FrameRequestError::Limit);
         if (identity.is_some() && *identity <= next_request_)
             return Err(FrameRequestError::Limit);
@@ -354,20 +357,20 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     }
     auto poll_events() -> Vec<FrameEvent> {
         Vec<FrameEvent> result = rstd::move(events_);
-        events_ = Vec<FrameEvent>{};
+        events_ = Vec<FrameEvent> {};
         events_.reserve(usize(64));
         return result;
     }
     auto status() const -> FrameLoopStatus {
-        return {active_.is_some() ? Some(Serial(active_->request)) : None<Serial>(),
-                pending_,
-                active_.is_some() && active_->submission != 0,
-                configure_needed(),
-                suspended(),
-                closing_,
-                closed_,
-                backpressure(),
-                fault_.clone()};
+        return { active_.is_some() ? Some(Serial(active_->request)) : None<Serial>(),
+                 pending_,
+                 active_.is_some() && active_->submission != 0,
+                 configure_needed(),
+                 suspended(),
+                 closing_,
+                 closed_,
+                 backpressure(),
+                 fault_.clone() };
     }
     void set_frame_period(Serial nanoseconds) {
         if (nanoseconds)
@@ -393,17 +396,17 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     auto requested_present_mode() const -> gpu::PresentMode { return presentation_; }
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
         if (!windowed_ || closing_ || closed_ || unsigned(mode) > unsigned(gpu::PresentMode::FifoRelaxed))
-            return Err(gpu::Error{gpu::Stage::State});
+            return Err(gpu::Error { gpu::Stage::State });
         if (presentation_ != mode) {
             presentations_.clear();
             feedback_delayed_ = false;
         }
         presentation_ = mode;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto detach_surface(Serial timeout_nanoseconds = 1'000'000'000) -> Result<empty, gpu::Error> {
         if (!windowed_ || closing_ || closed_)
-            return Err(gpu::Error{gpu::Stage::State});
+            return Err(gpu::Error { gpu::Stage::State });
         externally_suspended_ = true;
         auto detached = renderer_.detach_surface(timeout_nanoseconds);
         if (detached.is_err())
@@ -417,11 +420,11 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         feedback_delayed_ = false;
         extent_ = configured_extent_ = {};
         surface_invalid_ = surface_check_ = false;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto attach_surface(gpu::SurfaceHost &host, Serial generation) -> Result<empty, gpu::Error> {
         if (!windowed_ || closing_ || closed_ || !generation)
-            return Err(gpu::Error{gpu::Stage::State});
+            return Err(gpu::Error { gpu::Stage::State });
         auto attached = renderer_.attach_surface(host);
         if (attached.is_err())
             return attached;
@@ -429,7 +432,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         generation_ = generation;
         surface_invalid_ = surface_check_ = false;
         externally_suspended_ = false;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto wait_milliseconds(bool animating = false, FrameTiming timing = {}, Option<Serial> deadline = {}) const
         -> Index {
@@ -467,11 +470,11 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
     auto pump_with_clock(auto clock, auto produce, auto synchronize) -> Result<empty, gpu::Error> {
         auto timing = clock();
         if (closed_)
-            return Ok(empty{});
+            return Ok(empty {});
         if (fault_.is_some() && !closing_)
             return Err(*fault_);
         if (backpressure())
-            return Ok(empty{});
+            return Ok(empty {});
         synchronize();
         waiting_ = false;
         collect_presentations(timing.now_ns);
@@ -483,7 +486,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
                 notify(FrameEventType::GpuComplete);
                 active_ = None();
             }
-            return Ok(empty{});
+            return Ok(empty {});
         }
         if (active_.is_some() && closing_) {
             auto stopped = renderer_.shutdown(0);
@@ -492,7 +495,7 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
             notify(FrameEventType::Cancelled);
             active_ = None();
             closed_ = true;
-            return Ok(empty{});
+            return Ok(empty {});
         }
         if (active_.is_some() && (pending_.is_some() || configure_needed() || obsolete(active_->frame))) {
             auto discarded = renderer_.discard_prepared(0);
@@ -513,26 +516,26 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
                 return retry_or_fail(error);
             }
             closed_ = true;
-            return Ok(empty{});
+            return Ok(empty {});
         }
         if (suspended())
-            return Ok(empty{});
+            return Ok(empty {});
         if (production_wait(timing.now_ns))
-            return Ok(empty{});
+            return Ok(empty {});
         if (active_.is_some())
             return submit_active(clock);
         if (pending_.is_none())
-            return Ok(empty{});
+            return Ok(empty {});
         auto id = *pending_;
         auto plan = produce();
         if (plan.is_err()) {
             if (plan.unwrap_err() == FrameError::Busy) {
                 waiting_ = true;
-                return Ok(empty{});
+                return Ok(empty {});
             }
-            events_.push({id, FrameEventType::Failed, {}, 0, {}, {}, Some(plan.unwrap_err())});
+            events_.push({ id, FrameEventType::Failed, {}, 0, {}, {}, Some(plan.unwrap_err()) });
             pending_ = None();
-            return Ok(empty{});
+            return Ok(empty {});
         }
         auto packet = rstd::move(plan).unwrap();
         auto value = rstd::move(packet.plan);
@@ -540,26 +543,26 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         auto reject_obsolete = [&] {
             if (!obsolete(identity))
                 return false;
-            events_.push({id,
-                          packet.frozen ? FrameEventType::Skipped : FrameEventType::Failed,
-                          Some(identity),
-                          0,
-                          {},
-                          {},
-                          Some(FrameError::InvalidSurface)});
+            events_.push({ id,
+                           packet.frozen ? FrameEventType::Skipped : FrameEventType::Failed,
+                           Some(identity),
+                           0,
+                           {},
+                           {},
+                           Some(FrameError::InvalidSurface) });
             pending_ = None();
             return true;
         };
         synchronize();
         if (closing_ || suspended() || reject_obsolete())
-            return Ok(empty{});
+            return Ok(empty {});
         if (configure_needed()) {
             auto configured = configure_surface();
             if (configured.is_err())
                 return retry_or_fail(configured.unwrap_err());
             synchronize();
             if (closing_ || suspended() || reject_obsolete() || configure_needed())
-                return Ok(empty{});
+                return Ok(empty {});
         }
         auto inputs = rstd::move(packet.inputs);
         if (inputs.is_some()) {
@@ -574,21 +577,21 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
             auto error = prepared.unwrap_err();
             if (windowed_ && error.stage == gpu::Stage::Surface && error.result == VK_ERROR_OUT_OF_DATE_KHR) {
                 surface_invalid_ = true;
-                return Ok(empty{});
+                return Ok(empty {});
             }
             if (waiting(error))
                 return retry_or_fail(error);
-            events_.push({id, FrameEventType::Failed, Some(identity), 0, {}, Some(gpu::Error(error))});
+            events_.push({ id, FrameEventType::Failed, Some(identity), 0, {}, Some(gpu::Error(error)) });
             pending_ = None();
             if (error.result == VK_ERROR_DEVICE_LOST)
                 return fail(error);
-            return Ok(empty{});
+            return Ok(empty {});
         }
-        active_ = Some(Active{id, identity, 0, rstd::move(inputs), 0, rstd::move(packet.view), {}, packet.timing});
+        active_ = Some(Active { id, identity, 0, rstd::move(inputs), 0, rstd::move(packet.view), {}, packet.timing });
         pending_ = None();
         synchronize();
         if (closing_ || suspended() || configure_needed() || obsolete(identity))
-            return Ok(empty{});
+            return Ok(empty {});
         return submit_active(clock);
     }
 };
@@ -600,10 +603,14 @@ class FrameLoop : public FrameExecutor<> {
     FrameLoop(UiSession &session, gpu::Renderer &renderer, bool windowed = true, gpu::DrawOptions options = {})
         : FrameExecutor<>(renderer, windowed, options), session_(session), culling_(options.culling) {}
     auto pump(FrameTiming timing = {}) -> Result<empty, gpu::Error> {
-        return pump_with_clock([timing] { return timing; });
+        return pump_with_clock([timing] {
+            return timing;
+        });
     }
     auto pump_with_clock(auto clock) -> Result<empty, gpu::Error> {
-        return FrameExecutor<>::pump_with_clock(clock, [&] { return detail::plan_frame_packet(session_, culling_); });
+        return FrameExecutor<>::pump_with_clock(clock, [&] {
+            return detail::plan_frame_packet(session_, culling_);
+        });
     }
 };
 } // namespace vui::host

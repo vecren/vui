@@ -7,12 +7,12 @@ using rstd::rc::Rc;
 
 export namespace vui {
 struct TextSelection {
-    Index anchor{}, cursor{};
-    auto range() const -> TextRange { return {rstd::cmp::min(anchor, cursor), rstd::cmp::max(anchor, cursor)}; }
+    Index anchor {}, cursor {};
+    auto range() const -> TextRange { return { rstd::cmp::min(anchor, cursor), rstd::cmp::max(anchor, cursor) }; }
     auto operator==(const TextSelection &) const -> bool = default;
 };
 struct TextOutputInsertion {
-    Index at{};
+    Index at {};
     String text;
 };
 
@@ -21,7 +21,7 @@ using TextOutputTransform = Vec<TextOutputInsertion> (*)(const TextBoundaries &s
 
 class TextDisplayProjection {
     struct Insertion {
-        Index source{}, begin{}, end{};
+        Index source {}, begin {}, end {};
     };
     TextBoundaries text_;
     Vec<Insertion> insertions_;
@@ -34,27 +34,32 @@ class TextDisplayProjection {
 };
 
 struct TextEditOptions {
-    bool single_line{true};
-    Index max_graphemes{}, max_bytes{1048576}, history_limit{64};
+    bool single_line { true };
+    Index max_graphemes {}, max_bytes { 1048576 }, history_limit { 64 };
     // When nonzero, truncate excess committed input at a Unicode scalar boundary.
-    Index max_utf16_units{};
+    Index max_utf16_units {};
     // Reject a proposed committed edit atomically. Programmatic set_text and undo/redo bypass the filter.
-    TextInputFilter input_filter{};
+    TextInputFilter input_filter {};
     // Return display-only insertions in source grapheme order, with UTF-8 byte indices.
-    TextOutputTransform output_transform{};
+    TextOutputTransform output_transform {};
 };
 struct TextEditError {
     Option<TextError> text;
     Option<state::StateError> state;
 };
-enum class TextEditMove { Previous, Next, PreviousWord, NextWord, Start, End };
+enum class TextEditMove { Previous,
+                          Next,
+                          PreviousWord,
+                          NextWord,
+                          Start,
+                          End };
 struct TextEditState {
     TextBoundaries text, display;
     TextSelection selection;
     TextRange composition;
     Option<TextInputSelection> preedit_selection;
-    Index caret{};
-    bool composing{}, can_undo{}, can_redo{};
+    Index caret {};
+    bool composing {}, can_undo {}, can_redo {};
     Option<TextPreeditCursor> preedit_cursor;
     Option<TextSelection> display_selection;
     auto operator==(const TextEditState &) const -> bool = default;

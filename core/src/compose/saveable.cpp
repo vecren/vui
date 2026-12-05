@@ -13,11 +13,13 @@ auto SavedItemValues::find(const SavedAddress &address) const -> const MemoryPay
 
 void SaveableStateHolder::trim() {
     while (inactive_.len() > usize(capacity_))
-        inactive_.remove(usize{});
+        inactive_.remove(usize {});
 }
 
 void SaveableStateHolder::discard(const Key &key) {
-    inactive_.retain([&](const Entry &entry) { return entry.key != key; });
+    inactive_.retain([&](const Entry &entry) {
+        return entry.key != key;
+    });
 }
 
 void SaveableStateHolder::set_capacity(Index capacity) {
@@ -70,7 +72,7 @@ void SaveableStateHolder::save(SavedItemActivation &item, Rc<SavedItemValues> va
     if (!capacity_ || !values || values->values.is_empty())
         return;
     discard(item.key);
-    inactive_.push({Key(item.key), rstd::move(values)});
+    inactive_.push({ Key(item.key), rstd::move(values) });
     trim();
 }
 

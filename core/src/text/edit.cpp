@@ -7,19 +7,19 @@ using rstd::rc::Rc;
 
 namespace vui {
 namespace {
-auto edit_error(TextError error) -> TextEditError { return {Some(error), {}}; }
-auto edit_error(state::StateError error) -> TextEditError { return {{}, Some(error)}; }
+auto edit_error(TextError error) -> TextEditError { return { Some(error), {} }; }
+auto edit_error(state::StateError error) -> TextEditError { return { {}, Some(error) }; }
 auto utf16_width(rstd::Char scalar) -> Index { return scalar.to_primitive() > 0xffff ? 2 : 1; }
 
 auto utf16_units(ref<str> text) -> Index {
-    Index units{};
+    Index units {};
     for (auto scalar : text->chars())
         units += utf16_width(scalar);
     return units;
 }
 
 auto utf16_prefix(ref<str> text, Index available) -> ref<str> {
-    usize end{};
+    usize end {};
     for (auto scalar : text->chars()) {
         const auto width = utf16_width(scalar);
         if (width > available)
@@ -36,7 +36,7 @@ auto limit_replacement(ref<str> text, TextRange range, ref<str> replacement, Ind
     const auto prefix = text->get(usize(), usize(range.start)).unwrap();
     const auto suffix = text->get(usize(range.end), text->len()).unwrap();
     const auto retained = utf16_units(prefix) + utf16_units(suffix);
-    return utf16_prefix(replacement, retained < cap ? cap - retained : Index{});
+    return utf16_prefix(replacement, retained < cap ? cap - retained : Index {});
 }
 
 auto trim_editing_snapshot(ref<str> previous, TextRange selection, String &snapshot, Index cap) -> TextRange {
@@ -69,11 +69,10 @@ auto trim_editing_snapshot(ref<str> previous, TextRange selection, String &snaps
         }
     }
     const auto replacement = value->get(start, new_end).unwrap();
-    const auto inserted = limit_replacement(previous, {Index(start.to_primitive()), Index(old_end.to_primitive())},
-                                            replacement, cap);
+    const auto inserted = limit_replacement(previous, { Index(start.to_primitive()), Index(old_end.to_primitive()) }, replacement, cap);
     const auto kept_end = start + inserted->len();
     snapshot.replace_range(kept_end, new_end, ""_str);
-    return {Index(kept_end.to_primitive()), Index(new_end.to_primitive())};
+    return { Index(kept_end.to_primitive()), Index(new_end.to_primitive()) };
 }
 
 auto after_removal(Index index, TextRange removed) -> Index {
@@ -86,7 +85,7 @@ auto normalized(ref<str> text, TextEditOptions options) -> Result<String, TextEd
     if (rstd::str_::from_utf8(text->as_bytes()).is_err())
         return Err(edit_error(TextError::InvalidUtf8));
     String result;
-    bool cr{};
+    bool cr {};
     auto chars = text->chars();
     for (auto item = chars.next(); item.is_some(); item = chars.next()) {
         auto cp = item->to_primitive();
@@ -130,7 +129,11 @@ struct TextEdit::Impl {
         TextBoundaries text;
         TextSelection selection;
     };
-    enum class History { None, Reset, Insert, Undo, Redo };
+    enum class History { None,
+                         Reset,
+                         Insert,
+                         Undo,
+                         Redo };
     TextEditOptions options;
     state::Graph graph;
     Option<state::Cell<TextEditState>> cell;
@@ -170,7 +173,7 @@ struct TextEdit::Impl {
                 return;
             if (list.len() == usize(options.history_limit))
                 list.remove(usize());
-            list.push(Saved{previous.text, previous.selection});
+            list.push(Saved { previous.text, previous.selection });
         };
         if (history == History::Reset) {
             undo.clear();
@@ -214,7 +217,7 @@ struct TextEdit::Impl {
         }
         auto cursor =
             next.text.snap(range.start + Index(inserted->len().to_primitive()), TextBoundaryBias::After).unwrap();
-        next.selection = {cursor, cursor};
+        next.selection = { cursor, cursor };
         clear_composition(next);
         return publish(rstd::move(next), changed ? History::Insert : History::None);
     }
@@ -237,7 +240,7 @@ auto TextEdit::create(ref<str> text, TextEditOptions options) -> Result<TextEdit
     auto prepared = rstd::move(result).unwrap();
     auto end = Index(prepared.text()->len().to_primitive());
     auto data = Box<Impl>::make(options);
-    auto cell = data->graph.cell(TextEditState{prepared, prepared, {end, end}, {}, {}, end});
+    auto cell = data->graph.cell(TextEditState { prepared, prepared, { end, end }, {}, {}, end });
     if (cell.is_err())
         return Err(edit_error(cell.unwrap_err()));
     data->cell = Some(rstd::move(cell).unwrap());
@@ -251,7 +254,7 @@ auto TextEdit::options() const -> TextEditOptions { return impl().options; }
 auto TextEdit::value() const -> state::Value<TextEditState> { return impl().cell->value(); }
 auto TextEdit::state() const -> Result<TextEditState, TextEditError> { return impl().current(); }
 auto TextDisplayProjection::layout_index(Index source, TextBoundaryBias bias) const -> Index {
-    Index offset{};
+    Index offset {};
     for (const auto &insertion : insertions_) {
         if (source < insertion.source || (source == insertion.source && bias == TextBoundaryBias::Before))
             break;
@@ -261,7 +264,7 @@ auto TextDisplayProjection::layout_index(Index source, TextBoundaryBias bias) co
 }
 
 auto TextDisplayProjection::source_index(Index projected) const -> Index {
-    Index offset{};
+    Index offset {};
     for (const auto &insertion : insertions_) {
         if (projected < insertion.begin)
             break;
@@ -288,7 +291,7 @@ auto TextEdit::display_projection(const TextBoundaries &source) const -> Result<
     if (raw->len() > limit)
         return Err(TextError::Limit);
     const auto remaining = limit - raw->len();
-    usize inserted{}, previous{};
+    usize inserted {}, previous {};
     for (const auto &insertion : insertions) {
         const auto at = usize(insertion.at);
         const auto size = insertion.text.len();
@@ -301,7 +304,7 @@ auto TextEdit::display_projection(const TextBoundaries &source) const -> Result<
         result.push_str(raw->get(previous, at).unwrap());
         const auto begin = Index(result.len().to_primitive());
         result.push_str(insertion.text.as_str());
-        projection.insertions_.push({insertion.at, begin, Index(result.len().to_primitive())});
+        projection.insertions_.push({ insertion.at, begin, Index(result.len().to_primitive()) });
         inserted += size;
         previous = at;
     }
@@ -336,7 +339,7 @@ auto TextEdit::set_text(ref<str> text) -> Result<bool, TextEditError> {
         return Err(result.unwrap_err());
     next.text = rstd::move(result).unwrap();
     auto end = Index(next.text.text()->len().to_primitive());
-    next.selection = {end, end};
+    next.selection = { end, end };
     clear_composition(next);
     return impl().publish(rstd::move(next), Impl::History::Reset);
 }
@@ -355,7 +358,7 @@ auto TextEdit::select_all() -> Result<bool, TextEditError> {
     auto read = state();
     if (read.is_err())
         return Err(read.unwrap_err());
-    return select({0, Index(read->text.text()->len().to_primitive())});
+    return select({ 0, Index(read->text.text()->len().to_primitive()) });
 }
 auto TextEdit::move(TextEditMove direction, bool extend) -> Result<bool, TextEditError> {
     if (unsigned(direction) > unsigned(TextEditMove::End))
@@ -393,7 +396,7 @@ auto TextEdit::move(TextEditMove direction, bool extend) -> Result<bool, TextEdi
         next.text
             .snap(cursor, direction == TextEditMove::PreviousWord ? TextBoundaryBias::Before : TextBoundaryBias::After)
             .unwrap();
-    next.selection = {extend ? next.selection.anchor : cursor, cursor};
+    next.selection = { extend ? next.selection.anchor : cursor, cursor };
     clear_composition(next);
     return impl().publish(rstd::move(next));
 }
@@ -434,8 +437,10 @@ auto TextEdit::preedit(const TextInput &input) -> Result<bool, TextEditError> {
     transaction.preedit = TextInput::create(input.text()).unwrap();
     if (input.selection().is_some()) {
         auto selection = *input.selection();
-        transaction.preedit_cursor = Some(TextPreeditCursor{selection.end.is_some() ? *selection.end : selection.start,
-                                                            selection.start, true, selection.end.is_some()});
+        transaction.preedit_cursor = Some(TextPreeditCursor { selection.end.is_some() ? *selection.end : selection.start,
+                                                              selection.start,
+                                                              true,
+                                                              selection.end.is_some() });
     }
     return apply_input_transaction(transaction);
 }
@@ -472,7 +477,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
                     return Err(text.unwrap_err());
                 next.text = rstd::move(text).unwrap();
             }
-            next.selection = {after_removal(editing.anchor, removed), after_removal(editing.cursor, removed)};
+            next.selection = { after_removal(editing.anchor, removed), after_removal(editing.cursor, removed) };
             clear_composition(next);
             next.caret = next.display.snap(next.selection.cursor, TextBoundaryBias::After).unwrap();
             return impl().publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
@@ -524,12 +529,12 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
                 return Err(display.unwrap_err());
             next.display = rstd::move(display).unwrap();
         }
-        next.selection = {start, finish};
+        next.selection = { start, finish };
         next.composing = true;
-        next.composition = {start, composition_end};
+        next.composition = { start, composition_end };
         next.preedit_cursor = None();
         next.preedit_selection = None();
-        next.display_selection = Some(TextSelection{display_index(editing.anchor), display_index(editing.cursor)});
+        next.display_selection = Some(TextSelection { display_index(editing.anchor), display_index(editing.cursor) });
         next.caret = next.display.snap(next.display_selection->cursor, TextBoundaryBias::After).unwrap();
         return impl().publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
     }
@@ -560,7 +565,7 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         const auto inserted = limit_replacement(value.as_str(), range, clean->as_str(), impl().options.max_utf16_units);
         value.replace_range(usize(range.start), usize(range.end), inserted);
         auto index = range.start + Index(inserted->len().to_primitive());
-        next.selection = {index, index};
+        next.selection = { index, index };
     }
     bool changed = value.as_str() != text;
     if (changed) {
@@ -590,14 +595,14 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
             return Err(analyzed.unwrap_err());
         next.display = rstd::move(analyzed).unwrap();
         next.composing = true;
-        next.composition = {selected.start, selected.start + Index(transaction.preedit.text()->len().to_primitive())};
+        next.composition = { selected.start, selected.start + Index(transaction.preedit.text()->len().to_primitive()) };
         next.preedit_cursor = transaction.preedit_cursor;
         if (transaction.preedit_cursor.is_some() && transaction.preedit_cursor->visible) {
             auto cursor = *transaction.preedit_cursor;
             auto start = rstd::cmp::min(cursor.anchor, cursor.cursor);
             auto end = rstd::cmp::max(cursor.anchor, cursor.cursor);
             next.preedit_selection =
-                Some(TextInputSelection{start, start == end && !cursor.has_range ? None<Index>() : Some(Index(end))});
+                Some(TextInputSelection { start, start == end && !cursor.has_range ? None<Index>() : Some(Index(end)) });
             next.caret = next.display.snap(selected.start + cursor.cursor, TextBoundaryBias::After).unwrap();
         } else
             next.caret = next.composition.end;

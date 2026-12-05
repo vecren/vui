@@ -71,7 +71,7 @@ auto read_bundle(ref<str> source) -> Result<Bundle, String> {
     auto contents = rstd::fs::read_to_string(path.as_path());
     if (!contents)
         return Err(rstd::format("{}: cannot read ARB: {:?}", source, contents.unwrap_err()));
-    auto parsed = json::from_str(contents->as_str(), {.reject_duplicate_keys = true});
+    auto parsed = json::from_str(contents->as_str(), { .reject_duplicate_keys = true });
     if (!parsed)
         return Err(rstd::format("{}: invalid ARB JSON: {:?}", source, parsed.unwrap_err()));
     auto root = parsed.unwrap();
@@ -83,7 +83,7 @@ auto read_bundle(ref<str> source) -> Result<Bundle, String> {
         return Err(rstd::format("{}: {}", source, locale.unwrap_err()));
     if (locale->as_str() != *requested)
         return Err(rstd::format("{}: use canonical locale tag '{}'", source, *locale));
-    return Ok(Bundle{source, locale.unwrap(), rstd::move(root)});
+    return Ok(Bundle { source, locale.unwrap(), rstd::move(root) });
 }
 
 auto placeholders(const Bundle &base, ref<str> id, ref<str> message) -> Result<Vec<l10n::MessageParameter>, String> {
@@ -156,7 +156,7 @@ auto report_error(const Bundle &bundle, ref<str> id, String reason) -> String {
 }
 
 auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Result<String, String> {
-    const auto &base = bundles[usize{}];
+    const auto &base = bundles[usize {}];
     for (const auto &bundle : bundles) {
         for (auto [key, value] : (*bundle.root.as_object())->iter()) {
             const auto id = key->as_str();
@@ -168,7 +168,8 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
     auto output = rstd::format("export module {};\nimport vui.compose;\nimport vui.l10n;\n"
                                "using namespace rstd::prelude;\nusing namespace rstd::literals;\n"
                                "namespace {} {{\n",
-                               module, name_space);
+                               module,
+                               name_space);
     output.push_str(
         "export inline auto supported_locales() -> slice<ref<str>> {\n  static constexpr ref<str> values[]{\n"_str);
     for (const auto &bundle : bundles)
@@ -193,9 +194,8 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
             return Err(report_error(base, id, result.unwrap_err()));
         auto fields = result.unwrap();
         output.push_str(rstd::format("export inline auto {}(", id).as_str());
-        for (usize i{}; i < fields.len(); ++i)
-            output.push_str(rstd::format("{}{} value{}", i == usize() ? ""_str : ", "_str,
-                                         fields[i].kind == l10n::ArgumentKind::Integer ? "i64"_str : "ref<str>"_str, i)
+        for (usize i {}; i < fields.len(); ++i)
+            output.push_str(rstd::format("{}{} value{}", i == usize() ? ""_str : ", "_str, fields[i].kind == l10n::ArgumentKind::Integer ? "i64"_str : "ref<str>"_str, i)
                                 .as_str());
         output.push_str(") -> String {\n"_str);
         if (fields.is_empty()) {
@@ -215,8 +215,9 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
             const auto source_message = pattern ? *pattern : *message;
             Vec<l10n::MessageArgument> sample;
             for (const auto &field : fields)
-                sample.push({field.name.as_str(),
-                             field.kind == l10n::ArgumentKind::Integer ? Some(i64(2)) : None<i64>(), "other"_str});
+                sample.push({ field.name.as_str(),
+                              field.kind == l10n::ArgumentKind::Integer ? Some(i64(2)) : None<i64>(),
+                              "other"_str });
             auto checked = l10n::format_message(tag, source_message, sample.as_slice());
             if (!checked)
                 return Err(report_error(bundle, id, checked.unwrap_err()));
@@ -233,7 +234,7 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
             continue;
         }
         output.push_str("  const vui::l10n::MessageArgument args[]{\n"_str);
-        for (usize i{}; i < fields.len(); ++i) {
+        for (usize i {}; i < fields.len(); ++i) {
             auto name = cxx_literal(fields[i].name.as_str());
             if (fields[i].kind == l10n::ArgumentKind::Integer)
                 output.push_str(rstd::format("    {{{}, Some(value{}), \"\"_str}},\n", name, i).as_str());
@@ -272,7 +273,7 @@ auto run(slice<String> args) -> Result<empty, String> {
     auto path = PathBuf::from(args[usize(3)].as_str());
     if (auto written = rstd::fs::write(path.as_path(), output.as_str()->as_bytes()); !written)
         return Err(rstd::format("{}: cannot write generated source: {:?}", args[usize(3)], written.unwrap_err()));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 }
 

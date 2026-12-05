@@ -5,7 +5,7 @@ using namespace rstd::literals;
 
 namespace vui {
 void UiDocument::invalidate_input_eligibility(UiId root) {
-    if (input_eligibility_revision_ == ~Serial{})
+    if (input_eligibility_revision_ == ~Serial {})
         rstd::panic("vui input eligibility revision exhausted");
     const auto index = usize(input_eligibility_revision_++ % input_eligibility_capacity);
     if (index == input_eligibility_history_.len())
@@ -21,7 +21,7 @@ auto UiDocument::input_eligibility_changes_since(Serial since, Serial through) c
     Vec<UiId> roots;
     for (auto i = since; i < through; ++i) {
         const auto root = input_eligibility_history_[usize(i % input_eligibility_capacity)];
-        bool known{};
+        bool known {};
         for (auto previous : roots)
             if (previous == root) {
                 known = true;
@@ -63,7 +63,7 @@ void UiDocument::changed(bool layout, Option<UiId> target, const char *operation
     visual_full_dirty_ |= target.is_none();
     if (target.is_some())
         invalidate_input(*target);
-    if (revision_ == ~Serial{})
+    if (revision_ == ~Serial {})
         rstd::panic("vui document revision exhausted");
     ++revision_;
     if (layout) {
@@ -88,7 +88,7 @@ auto UiDocument::children_access(UiId id, const UiTreeAccess &access) -> Result<
     if (!access.valid(session_) ||
         (node->children_owner.is_some() && node->children_owner->alive() && !access.allows(*node->children_owner)))
         return Err(UiError::PropertyOwned);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::relation_access(UiId id, const UiTreeAccess &access) -> Result<empty, UiError> {
@@ -97,7 +97,7 @@ auto UiDocument::relation_access(UiId id, const UiTreeAccess &access) -> Result<
         return Err(UiError::InvalidId);
     if (!access.valid(session_))
         return Err(UiError::PropertyOwned);
-    return node->parent.is_some() ? children_access(*node->parent, access) : Result<empty, UiError>(Ok(empty{}));
+    return node->parent.is_some() ? children_access(*node->parent, access) : Result<empty, UiError>(Ok(empty {}));
 }
 
 void UiDocument::remount(UiId id, slice<UiId> preserved) {
@@ -119,9 +119,9 @@ void UiDocument::remount(UiId id, slice<UiId> preserved) {
     node.premeasured = false;
     node.arrange_dirty = true;
     node.subtree_arrange_dirty = true;
-    if (node.mount_generation == ~Serial{})
+    if (node.mount_generation == ~Serial {})
         rstd::panic("vui mount generation exhausted");
-    for (unsigned property{}; property < static_cast<unsigned>(PresentationProperty::Count); ++property)
+    for (unsigned property {}; property < static_cast<unsigned>(PresentationProperty::Count); ++property)
         revoke_property(node, static_cast<PresentationProperty>(property));
     ++node.mount_generation;
     for (auto child : node.children)
@@ -158,11 +158,11 @@ void UiDocument::erase(UiId id) {
     for (auto child : children)
         erase(child);
     slot.node = None();
-    if (destruction_revision_ == ~Serial{})
+    if (destruction_revision_ == ~Serial {})
         rstd::panic("vui node destruction revision exhausted");
     ++destruction_revision_;
     invalidate_input_eligibility(id);
-    if (slot.generation != ~Serial{})
+    if (slot.generation != ~Serial {})
         ++slot.generation;
 }
 
@@ -177,10 +177,10 @@ auto UiDocument::claim_children(UiId id, const UiTreeOwner &owner) -> Result<emp
         (node->children_owner.is_some() && node->children_owner->alive() && !permit.same_owner(*node->children_owner)))
         return Err(UiError::PropertyOwned);
     if (node->children_owner.is_some() && permit.same_owner(*node->children_owner))
-        return Ok(empty{});
+        return Ok(empty {});
     node->children_owner = Some(rstd::move(permit));
     changed(false, Some(id));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::claim_children(UiId id) -> Result<UiTreeOwner, UiError> {
@@ -207,14 +207,14 @@ auto UiDocument::release_children(UiId id, const UiTreeOwner &owner) -> Result<e
         return Err(UiError::PropertyOwned);
     node->children_owner = None();
     changed(false, Some(id));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::parent_relation(UiId child) -> Result<Option<UiRelation>, UiError> {
     auto node = resolve(child);
     if (!node)
         return Err(UiError::InvalidId);
-    return Ok(node->parent.is_some() ? Some(UiRelation{*node->parent, child, node->relation_generation})
+    return Ok(node->parent.is_some() ? Some(UiRelation { *node->parent, child, node->relation_generation })
                                      : None<UiRelation>());
 }
 
@@ -222,7 +222,7 @@ auto UiDocument::is_descendant(UiId root, UiId child) -> Result<bool, UiError> {
     if (!resolve(root) || !resolve(child))
         return Err(UiError::InvalidId);
     auto cursor = Some(child);
-    for (Index depth{}; cursor.is_some() && depth < depth_limit_; ++depth) {
+    for (Index depth {}; cursor.is_some() && depth < depth_limit_; ++depth) {
         if (*cursor == root)
             return Ok(true);
         cursor = resolve(*cursor)->parent;
@@ -234,7 +234,7 @@ auto UiDocument::child_relation(UiId parent, UiId child) -> Result<UiRelation, U
     auto p = resolve(parent), c = resolve(child);
     if (!p || !c || c->parent != Some(parent))
         return Err(UiError::InvalidId);
-    return Ok(UiRelation{parent, child, c->relation_generation});
+    return Ok(UiRelation { parent, child, c->relation_generation });
 }
 
 auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> Result<empty, UiError> {
@@ -255,7 +255,7 @@ auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> 
         return Err(UiError::InvalidValue);
     if (root_.is_some() && child == *root_)
         return Err(UiError::Root);
-    Index ancestor_depth{};
+    Index ancestor_depth {};
     auto ancestor = Some(parent);
     while (ancestor.is_some()) {
         if (*ancestor == child)
@@ -268,21 +268,23 @@ auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> 
         Index depth;
     };
     Vec<Visit> visits;
-    visits.push({child, ancestor_depth});
-    for (usize i{}; i < visits.len(); ++i) {
+    visits.push({ child, ancestor_depth });
+    for (usize i {}; i < visits.len(); ++i) {
         auto visit = visits[i];
         if (visit.depth >= depth_limit_)
             return Err(UiError::Limit);
         for (auto descendant : resolve(visit.id)->children)
-            visits.push({descendant, visit.depth + 1});
+            visits.push({ descendant, visit.depth + 1 });
     }
     if (c->parent.is_some() && *c->parent == parent)
-        return Ok(empty{});
+        return Ok(empty {});
     if (c->parent.is_some()) {
         invalidate_children(*c->parent);
         dirty_measure(*c->parent);
         auto previous = resolve(*c->parent);
-        previous->children.retain([&](UiId value) { return value != child; });
+        previous->children.retain([&](UiId value) {
+            return value != child;
+        });
     }
     ++c->relation_generation;
     c->parent = Some(parent);
@@ -292,7 +294,7 @@ auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> 
     invalidate_input_eligibility(child);
     changed(true, Some(parent));
     notify_targets();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::mount(UiId root) -> Result<empty, UiError> {
@@ -304,7 +306,7 @@ auto UiDocument::mount(UiId root) -> Result<empty, UiError> {
     if (node->parent.is_some())
         return Err(UiError::Root);
     if (root_.is_some() && *root_ == root)
-        return Ok(empty{});
+        return Ok(empty {});
     if (root_.is_some()) {
         remount(*root_);
         invalidate_input_eligibility(*root_);
@@ -315,7 +317,7 @@ auto UiDocument::mount(UiId root) -> Result<empty, UiError> {
     node->position = {};
     changed(true, Some(root));
     notify_targets();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::detach(UiId id, const UiTreeAccess &access) -> Result<empty, UiError> {
@@ -332,7 +334,9 @@ auto UiDocument::detach(UiId id, const UiTreeAccess &access) -> Result<empty, Ui
         ++node->relation_generation;
         invalidate_children(*node->parent);
         dirty_measure(*node->parent);
-        resolve(*node->parent)->children.retain([&](UiId child) { return child != id; });
+        resolve(*node->parent)->children.retain([&](UiId child) {
+            return child != id;
+        });
         node->parent = None();
     }
     if (root_.is_some() && *root_ == id)
@@ -340,7 +344,7 @@ auto UiDocument::detach(UiId id, const UiTreeAccess &access) -> Result<empty, Ui
     invalidate_input_eligibility(id);
     changed(true, Some(id));
     notify_targets();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::destroy(UiId id, const UiTreeAccess &access) -> Result<empty, UiError> {
@@ -349,7 +353,7 @@ auto UiDocument::destroy(UiId id, const UiTreeAccess &access) -> Result<empty, U
         return result;
     erase(id);
     notify_targets();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::reorder(UiId parent, UiId child, usize destination, const UiTreeAccess &access)
@@ -364,7 +368,7 @@ auto UiDocument::reorder(UiId parent, UiId child, usize destination, const UiTre
         return allowed;
     if (destination >= node->children.len())
         return Err(UiError::MissingChild);
-    usize index{};
+    usize index {};
     while (index < node->children.len() && node->children[index] != child)
         ++index;
     if (index == node->children.len())
@@ -381,13 +385,13 @@ auto UiDocument::reorder(UiId parent, UiId child, usize destination, const UiTre
         invalidate_children(parent);
         changed(true, Some(parent));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::mount_state(UiId id) -> Result<UiMountState, UiError> {
     auto node = resolve(id);
     if (!node)
         return Err(UiError::InvalidId);
-    return Ok(UiMountState{mounted(id), node->mount_generation});
+    return Ok(UiMountState { mounted(id), node->mount_generation });
 }
 } // namespace vui

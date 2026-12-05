@@ -6,23 +6,22 @@ using namespace rstd::prelude;
 namespace vui {
 namespace {
 auto from_encoded(licolor::Alpha<licolor::Srgb> encoded) -> Color {
-    const auto [color, alpha] = licolor::premultiply(licolor::Alpha{licolor::to_linear(encoded.color), encoded.alpha});
-    return {float(color.r.to_primitive()), float(color.g.to_primitive()), float(color.b.to_primitive()),
-            float(alpha.to_primitive())};
+    const auto [color, alpha] = licolor::premultiply(licolor::Alpha { licolor::to_linear(encoded.color), encoded.alpha });
+    return { float(color.r.to_primitive()), float(color.g.to_primitive()), float(color.b.to_primitive()), float(alpha.to_primitive()) };
 }
 }
 
 auto Color::from_srgba(float r, float g, float b, float a) -> Result<Color, UiError> {
-    const licolor::Srgb color{f64(r), f64(g), f64(b)};
+    const licolor::Srgb color { f64(r), f64(g), f64(b) };
     if (!licolor::in_gamut(color) || !finite(a) || a < 0 || a > 1)
         return Err(UiError::InvalidValue);
-    return Ok(from_encoded({color, f64(a)}));
+    return Ok(from_encoded({ color, f64(a) }));
 }
 
 auto Color::from_srgba8(Index r, Index g, Index b, Index a) -> Result<Color, UiError> {
     if (r > 255 || g > 255 || b > 255 || a > 255)
         return Err(UiError::InvalidValue);
-    return Ok(from_encoded(licolor::decode_srgba8({u8(r), u8(g), u8(b), u8(a)})));
+    return Ok(from_encoded(licolor::decode_srgba8({ u8(r), u8(g), u8(b), u8(a) })));
 }
 
 auto Shape::valid() const -> bool {
@@ -32,11 +31,10 @@ auto Shape::valid() const -> bool {
 
 auto Shape::normalized() const -> Shape {
     if (kind != ShapeKind::RoundedRectangle)
-        return {bounds, {}, kind};
+        return { bounds, {}, kind };
     auto limit = rstd::cmp::min(bounds.width, bounds.height) / 2;
-    CornerRadii corners{rstd::cmp::min(radii.top_left, limit), rstd::cmp::min(radii.top_right, limit),
-                        rstd::cmp::min(radii.bottom_right, limit), rstd::cmp::min(radii.bottom_left, limit)};
-    return corners == CornerRadii{} ? rectangle(bounds) : rounded_rect(bounds, corners);
+    CornerRadii corners { rstd::cmp::min(radii.top_left, limit), rstd::cmp::min(radii.top_right, limit), rstd::cmp::min(radii.bottom_right, limit), rstd::cmp::min(radii.bottom_left, limit) };
+    return corners == CornerRadii {} ? rectangle(bounds) : rounded_rect(bounds, corners);
 }
 
 auto Shape::inset(Scalar amount) const -> Shape {
@@ -47,11 +45,11 @@ auto Shape::inset(Scalar amount) const -> Shape {
         return shape;
     auto inset_x = rstd::cmp::min(amount, bounds.width / 2);
     auto inset_y = rstd::cmp::min(amount, bounds.height / 2);
-    shape.bounds = {bounds.x + inset_x, bounds.y + inset_y, amount >= bounds.width / 2 ? 0 : bounds.width - 2 * inset_x,
-                    amount >= bounds.height / 2 ? 0 : bounds.height - 2 * inset_y};
-    auto shrink = [amount](Scalar radius) { return rstd::cmp::max(Scalar(0), radius - amount); };
-    shape.radii = {shrink(shape.radii.top_left), shrink(shape.radii.top_right), shrink(shape.radii.bottom_right),
-                   shrink(shape.radii.bottom_left)};
+    shape.bounds = { bounds.x + inset_x, bounds.y + inset_y, amount >= bounds.width / 2 ? 0 : bounds.width - 2 * inset_x, amount >= bounds.height / 2 ? 0 : bounds.height - 2 * inset_y };
+    auto shrink = [amount](Scalar radius) {
+        return rstd::cmp::max(Scalar(0), radius - amount);
+    };
+    shape.radii = { shrink(shape.radii.top_left), shrink(shape.radii.top_right), shrink(shape.radii.bottom_right), shrink(shape.radii.bottom_left) };
     return shape.normalized();
 }
 

@@ -11,8 +11,8 @@ class Win32Text {
     void *sink_;
     void (*emit_)(void *, InputEvent);
     Option<TextInputState> state_;
-    rstd::uint32_t placement_dpi_{};
-    bool focused_{}, composing_{}, preedit_{}, cancelling_{};
+    rstd::uint32_t placement_dpi_ {};
+    bool focused_ {}, composing_ {}, preedit_ {}, cancelling_ {};
 
     static auto read(ffi::HIMC context, unsigned kind) -> Option<Vec<u16>>;
     static auto text(slice<u16> units) -> Option<TextInput>;

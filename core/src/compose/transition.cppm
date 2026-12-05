@@ -5,12 +5,14 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
-enum class LayerOrder { IncomingAbove, OutgoingAbove };
-enum class ExitRendering { Live, SnapshotIfPossible };
+enum class LayerOrder { IncomingAbove,
+                        OutgoingAbove };
+enum class ExitRendering { Live,
+                           SnapshotIfPossible };
 
 struct LayerPose {
     Transform transform;
-    Scalar opacity{1};
+    Scalar opacity { 1 };
 };
 struct TransitionSample {
     Scalar progress;
@@ -21,8 +23,8 @@ struct TransitionFrame {
 };
 struct TransitionSpec {
     Action<TransitionFrame(const TransitionSample &)> sample;
-    LayerOrder order{LayerOrder::IncomingAbove};
-    ExitRendering exit_rendering{ExitRendering::Live};
+    LayerOrder order { LayerOrder::IncomingAbove };
+    ExitRendering exit_rendering { ExitRendering::Live };
 };
 struct TimedTransition {
     TransitionSpec visual;
@@ -51,10 +53,14 @@ struct AnimatedContentOptions {
 
 [[clang::annotate("vui.compose.hook.v2")]]
 auto animated_content(const Key &target, Content content, const AnimatedContentOptions &options = {},
-                      CallSite site = {0, rstd::source_location::current()}) -> Element;
+                      CallSite site = { 0, rstd::source_location::current() }) -> Element;
 
 namespace detail {
-enum class TransitionLayerRole { Current, Incoming, Outgoing, Preview, Parked };
+enum class TransitionLayerRole { Current,
+                                 Incoming,
+                                 Outgoing,
+                                 Preview,
+                                 Parked };
 struct ParkedTransitionLayer {
     Key key;
     Content content;
@@ -65,7 +71,7 @@ struct TransitionPreview {
     Key target;
     Content content;
     PredictiveTransition transition;
-    Serial request_id{};
+    Serial request_id {};
 };
 
 class TransitionPlayback {
@@ -95,7 +101,7 @@ class TransitionPlayback {
 auto transition_content(const Key &target, Content content, const AnimatedContentOptions &options,
                         Option<TransitionPreview> preview, Rc<TransitionPlayback> playback,
                         Vec<ParkedTransitionLayer> parked = {}, Option<TransitionLayerResolver> resolve = {},
-                        bool allow_preview_handoff = true, CallSite site = {0, rstd::source_location::current()})
+                        bool allow_preview_handoff = true, CallSite site = { 0, rstd::source_location::current() })
     -> Element;
 } // namespace detail
 } // namespace vui::compose

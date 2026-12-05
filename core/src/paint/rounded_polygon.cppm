@@ -12,8 +12,8 @@ struct PolygonCubic {
 };
 
 struct PolygonFeature {
-    Index first{}, count{};
-    bool corner{}, convex{};
+    Index first {}, count {};
+    bool corner {}, convex {};
 };
 
 struct RoundedPolygonData {
@@ -25,10 +25,12 @@ struct RoundedPolygonData {
 }
 
 export namespace vui {
-enum class PolygonError { InvalidValue, InvalidContour, Limit };
+enum class PolygonError { InvalidValue,
+                          InvalidContour,
+                          Limit };
 
 struct CornerRounding {
-    Scalar radius{}, smoothing{};
+    Scalar radius {}, smoothing {};
 };
 
 class Morph;
@@ -42,7 +44,8 @@ class RoundedPolygon {
   public:
     RoundedPolygon(const RoundedPolygon &other) : data_(other.data_.clone()) {}
     auto operator=(const RoundedPolygon &other) -> RoundedPolygon & {
-        if (this != &other) data_ = other.data_.clone();
+        if (this != &other)
+            data_ = other.data_.clone();
         return *this;
     }
     RoundedPolygon(RoundedPolygon &&) = default;

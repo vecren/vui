@@ -79,7 +79,7 @@ void FrameResources::release(FrameBuffer buffer, bool reusable) {
 
 auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format,
                             TargetUse use) -> Result<Target, Error> {
-    for (usize i{}; i < targets.len(); ++i) {
+    for (usize i {}; i < targets.len(); ++i) {
         if (targets[i].extent.width != extent.width || targets[i].extent.height != extent.height ||
             targets[i].use != use || targets[i].image.description().format != format)
             continue;
@@ -98,7 +98,7 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
     result.extent = extent;
     result.use = use;
     vrento::texture::TextureDesc image;
-    image.extent = {extent.width, extent.height, 1};
+    image.extent = { extent.width, extent.height, 1 };
     image.format = format;
     image.usage = vrento::texture::Usage::ColorAttachment | vrento::texture::Usage::Sampled |
                   vrento::texture::Usage::TransferSource;
@@ -114,7 +114,7 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
 auto FrameResources::buffer(const vk::Device &device, Serial bytes, FrameBufferKind kind)
     -> Result<FrameBuffer, Error> {
     auto best = buffers.len();
-    for (usize i{}; i < buffers.len(); ++i)
+    for (usize i {}; i < buffers.len(); ++i)
         if (buffers[i].kind == kind && buffers[i].capacity >= bytes &&
             (best == buffers.len() || buffers[i].capacity < buffers[best].capacity))
             best = i;
@@ -134,7 +134,7 @@ auto FrameResources::buffer(const vk::Device &device, Serial bytes, FrameBufferK
         clear_buffers();
     if (!fits(capacity, stats.buffer_bytes, limits.max_buffer_bytes))
         return Err(budget_failure());
-    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    VkBufferCreateInfo info { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
     info.size = capacity;
     info.usage = kind == FrameBufferKind::Storage   ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                  : kind == FrameBufferKind::Uniform ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
@@ -142,7 +142,7 @@ auto FrameResources::buffer(const vk::Device &device, Serial bytes, FrameBufferK
     auto request = kind == FrameBufferKind::Readback ? vvk::MemoryRequest::Readback() : vvk::MemoryRequest::Upload();
     auto allocation =
         rstd_try(device.memory_allocator().create_buffer(info, request), Err(allocation_failure(_e.api_result)));
-    FrameBuffer result{rstd::move(allocation), capacity, kind};
+    FrameBuffer result { rstd::move(allocation), capacity, kind };
     ++stats.buffer_allocations;
     stats.buffer_bytes += capacity;
     if (stats.buffer_bytes > stats.peak_buffer_bytes)

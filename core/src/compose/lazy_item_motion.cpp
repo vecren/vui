@@ -19,7 +19,7 @@ struct BoundaryItem {
     Index index;
     Rect bounds;
     bool before;
-    Scalar distance{}, position{};
+    Scalar distance {}, position {};
 };
 
 auto outside(const LazyItemViewport &viewport, Index index) -> Option<bool> {
@@ -38,13 +38,13 @@ void position_at_edges(Vec<BoundaryItem> &items, const LazyItemViewport &viewpor
     });
     const auto horizontal = viewport.horizontal;
     const auto extent = horizontal ? viewport.size.width : viewport.size.height;
-    for (usize i{}; i < items.len(); ++i) {
+    for (usize i {}; i < items.len(); ++i) {
         auto &item = items[i];
         const auto across = horizontal ? item.bounds.y : item.bounds.x;
         const auto end = across + (horizontal ? item.bounds.height : item.bounds.width);
         const auto length = horizontal ? item.bounds.width : item.bounds.height;
-        Scalar occupied{};
-        for (usize j{}; j < i; ++j) {
+        Scalar occupied {};
+        for (usize j {}; j < i; ++j) {
             const auto &other = items[j];
             if (item.before != other.before)
                 continue;
@@ -72,7 +72,7 @@ void cancel(UiDocument &doc, Option<AnimationId> id) {
         (void)doc.cancel_animation(*id);
 }
 
-auto translation(Point value) -> Transform { return {.tx = value.x, .ty = value.y}; }
+auto translation(Point value) -> Transform { return { .tx = value.x, .ty = value.y }; }
 
 auto start_placement(UiDocument &doc, UiId node, Point offset, AnimationOptions options)
     -> Result<AnimationId, UiError> {
@@ -98,15 +98,17 @@ struct LazyItemAnimator::LayerElement {
             if (id.is_err())
                 return Err(id.unwrap_err());
             state.get()->id = Some(id.unwrap());
-            return Ok(EffectLease([state = state]() mutable { state.get()->id = None(); }));
+            return Ok(EffectLease([state = state]() mutable {
+                state.get()->id = None();
+            }));
         });
         return Ok(root);
     }
 };
 
 auto LazyItemAnimator::layer(rstd::source_location source) const -> Element {
-    NodeStyle style{.hit_test_visible = false, .enabled = false, .hit_self = false};
-    return element(LayerElement{layer_.clone()}, {}, source).key(Key("$lazy-exiting-items"_str)).style(style);
+    NodeStyle style { .hit_test_visible = false, .enabled = false, .hit_self = false };
+    return element(LayerElement { layer_.clone() }, {}, source).key(Key("$lazy-exiting-items"_str)).style(style);
 }
 
 auto LazyItemAnimator::moved_items(const LazyContent &content) const -> Vec<Index> {
@@ -135,11 +137,13 @@ auto LazyItemAnimator::capture_changes(UiDocument &document, const LazyContent &
     Vec<LazyItemGhost> ghosts;
     if (!content_ || content_->identity() == content.identity())
         return ghosts;
-    Index active{};
+    Index active {};
     for (const auto &entry : exiting_)
         if (document.valid(entry.node))
             ++active;
-    const auto at_limit = [&] { return active + ghosts.len().to_primitive() >= max_ghosts; };
+    const auto at_limit = [&] {
+        return active + ghosts.len().to_primitive() >= max_ghosts;
+    };
     const auto capture = [&](const LazyAnimatedItem &geometry, AnimationOptions options, Option<Index> destination) {
         auto snapshot = document.capture_painted_subtree(geometry.node, max_ghost_nodes);
         if (snapshot.is_err())
@@ -147,11 +151,10 @@ auto LazyItemAnimator::capture_changes(UiDocument &document, const LazyContent &
         auto style = document.resolved_style(geometry.node);
         if (style.is_err())
             return;
-        const Point position{geometry.viewport_bounds.x - viewport_.origin.x + style->transform.tx,
-                             geometry.viewport_bounds.y - viewport_.origin.y + style->transform.ty};
+        const Point position { geometry.viewport_bounds.x - viewport_.origin.x + style->transform.tx,
+                               geometry.viewport_bounds.y - viewport_.origin.y + style->transform.ty };
         auto key = geometry.key ? Some(Key(*geometry.key)) : None<Key>();
-        ghosts.push({geometry.index, rstd::move(key), snapshot.unwrap(), options, geometry.viewport_bounds, position,
-                     destination});
+        ghosts.push({ geometry.index, rstd::move(key), snapshot.unwrap(), options, geometry.viewport_bounds, position, destination });
     };
     struct Move {
         const LazyAnimatedItem *item;
@@ -169,7 +172,7 @@ auto LazyItemAnimator::capture_changes(UiDocument &document, const LazyContent &
             if (fade && fade->duration_ns)
                 capture(geometry, *fade, {});
         } else if (!geometry.sticky && *index != geometry.index) {
-            bool live{};
+            bool live {};
             for (auto retained_index : retained)
                 live |= retained_index == *index;
             if (live)
@@ -177,7 +180,7 @@ auto LazyItemAnimator::capture_changes(UiDocument &document, const LazyContent &
             const auto metadata = content.describe(*index);
             const auto placement = metadata.animation ? metadata.animation->placement : None<AnimationOptions>();
             if (placement && placement->duration_ns)
-                moves.push({&geometry, *index, *placement});
+                moves.push({ &geometry, *index, *placement });
         }
     }
     for (const auto &move : moves) {
@@ -222,8 +225,8 @@ auto LazyItemAnimator::start_exiting(UiDocument &doc, LazyItemGhost ghost, Point
         return Err(ui_error(done.unwrap_err()));
     }
     auto moving_origin = edge ? Some(Point(ghost.visual_position)) : None<Point>();
-    exiting_.push({id, ghost.index, rstd::move(ghost.key), moving_origin});
-    return Ok(empty{});
+    exiting_.push({ id, ghost.index, rstd::move(ghost.key), moving_origin });
+    return Ok(empty {});
 }
 
 auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<LazyAnimatedItem> geometry,
@@ -242,7 +245,7 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
     const bool changed = content_ && content_->identity() != content.identity();
     const bool same_direction = viewport.horizontal == viewport_.horizontal && viewport.reverse == viewport_.reverse;
     for (const auto &old : items_) {
-        bool current{};
+        bool current {};
         for (const auto &item : geometry)
             current |= same(old.geometry, item);
         if (current || !doc.valid(old.geometry.node))
@@ -257,7 +260,7 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
     Vec<BoundaryItem> entering;
     Vec<Item> next;
     next.reserve(geometry.len());
-    for (usize i{}; i < geometry.len(); ++i) {
+    for (usize i {}; i < geometry.len(); ++i) {
         auto &item = geometry[i];
         if (!item.options.valid())
             return Err(UiError::InvalidValue);
@@ -268,13 +271,13 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
             before = &old;
             break;
         }
-        Item current{rstd::move(item)};
+        Item current { rstd::move(item) };
         const auto &value = current.geometry;
         if (before) {
             current.move = before->move;
             current.opacity = before->opacity;
-            Point delta{before->geometry.viewport_bounds.x - value.viewport_bounds.x,
-                        before->geometry.viewport_bounds.y - value.viewport_bounds.y};
+            Point delta { before->geometry.viewport_bounds.x - value.viewport_bounds.x,
+                          before->geometry.viewport_bounds.y - value.viewport_bounds.y };
             if (!before->geometry.leaving && !value.leaving) {
                 delta.x += viewport.origin.x - viewport_.origin.x + anchor_correction.x;
                 delta.y += viewport.origin.y - viewport_.origin.y + anchor_correction.y;
@@ -311,8 +314,8 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
                     auto style = doc.resolved_style(entry.node);
                     if (style.is_err())
                         continue;
-                    resume = Some(Point{entry.moving_origin->x + style->transform.tx - value.viewport_bounds.x,
-                                        entry.moving_origin->y + style->transform.ty - value.viewport_bounds.y});
+                    resume = Some(Point { entry.moving_origin->x + style->transform.tx - value.viewport_bounds.x,
+                                          entry.moving_origin->y + style->transform.ty - value.viewport_bounds.y });
                     break;
                 }
             }
@@ -324,7 +327,7 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
             } else if (old_index) {
                 const auto edge = outside(viewport_, *old_index);
                 if (move && *old_index != value.index && edge)
-                    entering.push({i, *old_index, value.viewport_bounds, *edge});
+                    entering.push({ i, *old_index, value.viewport_bounds, *edge });
             } else if (value.options.fade_in && value.options.fade_in->duration_ns) {
                 auto opacity = doc.set_opacity(value.node, 0);
                 if (opacity.is_err())
@@ -360,7 +363,7 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
         auto &item = next[entry.slot];
         const auto &bounds = item.geometry.viewport_bounds;
         const Point delta =
-            viewport.horizontal ? Point{entry.position - bounds.x, 0} : Point{0, entry.position - bounds.y};
+            viewport.horizontal ? Point { entry.position - bounds.x, 0 } : Point { 0, entry.position - bounds.y };
         auto animated = start_placement(doc, item.geometry.node, delta, *item.geometry.options.placement);
         if (animated.is_err())
             return Err(animated.unwrap_err());
@@ -373,14 +376,16 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
         if (destroyed.is_err())
             return destroyed;
     }
-    exiting_.retain([&](const Exiting &entry) { return doc.valid(entry.node); });
+    exiting_.retain([&](const Exiting &entry) {
+        return doc.valid(entry.node);
+    });
     if (layer_->id && (!pending_.is_empty() || !exiting_.is_empty())) {
-        auto fixed = doc.set_transform(*layer_->id, translation({-viewport.origin.x, -viewport.origin.y}));
+        auto fixed = doc.set_transform(*layer_->id, translation({ -viewport.origin.x, -viewport.origin.y }));
         if (fixed.is_err())
             return fixed;
-        const Point offset{viewport.origin.x + anchor_correction.x, viewport.origin.y + anchor_correction.y};
+        const Point offset { viewport.origin.x + anchor_correction.x, viewport.origin.y + anchor_correction.y };
         Vec<BoundaryItem> leaving;
-        for (usize i{}; i < pending_.len(); ++i) {
+        for (usize i {}; i < pending_.len(); ++i) {
             auto &ghost = pending_[i];
             if (is_visible(ghost.index, ghost.key))
                 continue;
@@ -391,13 +396,12 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
             } else if (same_direction) {
                 const auto edge = outside(viewport, *ghost.destination);
                 if (edge)
-                    leaving.push({i, *ghost.destination, ghost.bounds, *edge});
+                    leaving.push({ i, *ghost.destination, ghost.bounds, *edge });
             }
         }
         position_at_edges(leaving, viewport);
         for (const auto &entry : leaving) {
-            auto result = start_exiting(doc, rstd::move(pending_[entry.slot]), offset, Some(Scalar(entry.position)),
-                                        viewport.horizontal);
+            auto result = start_exiting(doc, rstd::move(pending_[entry.slot]), offset, Some(Scalar(entry.position)), viewport.horizontal);
             if (result.is_err())
                 return result;
         }
@@ -406,7 +410,7 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
     content_ = Some(LazyContent(content));
     items_ = rstd::move(next);
     viewport_ = viewport;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void LazyItemAnimator::reset() {

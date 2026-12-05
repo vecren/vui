@@ -6,15 +6,17 @@ using rstd::rc::make_rc;
 
 export namespace vui {
 struct PageId {
-    Serial value{};
+    Serial value {};
     auto operator==(const PageId &) const -> bool = default;
 };
 
-inline auto new_page_id() -> PageId { return {new_session()}; }
+inline auto new_page_id() -> PageId { return { new_session() }; }
 
-enum class BackStackError { InvalidTarget, StateWriteFailed };
+enum class BackStackError { InvalidTarget,
+                            StateWriteFailed };
 
-template <class Route> class BackStack {
+template <class Route>
+class BackStack {
   public:
     struct Entry {
         PageId id;
@@ -69,7 +71,7 @@ template <class Route> class BackStack {
     explicit BackStack(state::Cell<Entries> source) : source_(rstd::move(source)) {}
 
     static auto make_entry(Route &&route) -> Entry {
-        return {new_page_id(), make_rc<Route>(rstd::move(route)).to_const()};
+        return { new_page_id(), make_rc<Route>(rstd::move(route)).to_const() };
     }
 
     static auto freeze(Vec<Entry> entries) -> Entries { return make_rc<Vec<Entry>>(rstd::move(entries)).to_const(); }
@@ -77,9 +79,9 @@ template <class Route> class BackStack {
     static auto copy_prefix(const Entries &current, usize count, usize capacity) -> Vec<Entry> {
         Vec<Entry> next;
         next.reserve(capacity);
-        for (usize i{}; i < count; ++i) {
+        for (usize i {}; i < count; ++i) {
             const auto &entry = (*current)[i];
-            next.push({entry.id, entry.route});
+            next.push({ entry.id, entry.route });
         }
         return next;
     }
@@ -94,13 +96,13 @@ template <class Route> class BackStack {
         auto snapshot = update.read(source_);
         if (snapshot.is_err())
             return Err(BackStackError::StateWriteFailed);
-        return Ok(Edit{rstd::move(update), snapshot.unwrap().value()});
+        return Ok(Edit { rstd::move(update), snapshot.unwrap().value() });
     }
 
     auto publish(Edit &edit, Vec<Entry> next) -> Result<empty, BackStackError> {
         if (edit.update.set(source_, freeze(rstd::move(next))).is_err() || edit.update.commit().is_err())
             return Err(BackStackError::StateWriteFailed);
-        return Ok(empty{});
+        return Ok(empty {});
     }
 
     auto put(Route &&route, bool replace_top) -> Result<PageId, BackStackError> {

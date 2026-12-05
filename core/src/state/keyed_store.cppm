@@ -113,7 +113,7 @@ class KeyedStore {
 
     static auto create(Graph &graph, Hash hash = {}, KeyEqual key_equal = {}, Equal equal = {})
         -> Result<KeyedStore, StateError> {
-        auto root = graph.cell(Root{});
+        auto root = graph.cell(Root {});
         if (root.is_err())
             return Err(root.unwrap_err());
         return Ok(KeyedStore(root.unwrap(), rstd::move(hash), rstd::move(key_equal), rstd::move(equal)));
@@ -131,7 +131,8 @@ class KeyedStore {
             return Err(snapshot.unwrap_err());
         return Ok(lookup(snapshot.unwrap().value().shards[shard(key)].get(), key));
     }
-    template <class F> auto for_each(GraphUpdate &update, F visit) const -> Result<empty, StateError> {
+    template <class F>
+    auto for_each(GraphUpdate &update, F visit) const -> Result<empty, StateError> {
         auto snapshot = update.read(root_);
         if (snapshot.is_err())
             return Err(snapshot.unwrap_err());
@@ -142,7 +143,7 @@ class KeyedStore {
             while (auto entry = entries.next())
                 visit(*entry->template get<0>(), **entry->template get<1>());
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto observe(const K &key) -> Result<Observation, StateError> {
         auto record = find(key);
@@ -161,7 +162,7 @@ class KeyedStore {
         auto lease = rstd::rc::make_rc<Lease>(slots_.downgrade(), clone_key(key));
         auto owned = cell.unwrap();
         auto value = owned.value();
-        slots_.get()->insert(clone_key(key), {rstd::move(owned), lease.downgrade()});
+        slots_.get()->insert(clone_key(key), { rstd::move(owned), lease.downgrade() });
         batch.publish();
         return Ok(Observation(rstd::move(value), rstd::move(lease)));
     }
@@ -221,7 +222,7 @@ class KeyedStore {
             next.shards[i] = same_records(*drafts[i].get(), base) ? base : drafts[i].to_const();
         }
         if (next == before)
-            return Ok(empty{});
+            return Ok(empty {});
         Vec<GraphUpdate::Write> writes;
         for (const auto &change : changes) {
             auto slot = slots_->get(change.key_);
@@ -234,11 +235,11 @@ class KeyedStore {
             auto id = update.writable((*slot)->cell);
             if (id.is_err())
                 return Err(id.unwrap_err());
-            writes.push({.id = id.unwrap(), .value = store(rstd::move(record)), .observation = true});
+            writes.push({ .id = id.unwrap(), .value = store(rstd::move(record)), .observation = true });
         }
-        writes.push({root_id.unwrap(), store(rstd::move(next))});
+        writes.push({ root_id.unwrap(), store(rstd::move(next)) });
         update.put_all(rstd::move(writes));
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 } // namespace vui::state

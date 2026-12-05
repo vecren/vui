@@ -13,11 +13,18 @@ using namespace rstd::literals;
 
 export namespace vui {
 struct UiNodeRef {
-    Serial batch{};
-    usize index{};
+    Serial batch {};
+    usize index {};
     friend auto operator==(UiNodeRef, UiNodeRef) -> bool = default;
 };
-enum class UiEditOperation { Handle, Style, Text, Image, State, Children, Relation, Capacity };
+enum class UiEditOperation { Handle,
+                             Style,
+                             Text,
+                             Image,
+                             State,
+                             Children,
+                             Relation,
+                             Capacity };
 struct UiEditError {
     UiError code;
     Option<UiNodeRef> node;
@@ -62,7 +69,7 @@ class UiTextValue {
     Option<rstd::sync::Arc<UiTextSpans>> spans_;
 
   public:
-    Color color{0, 0, 0, 1};
+    Color color { 0, 0, 0, 1 };
     explicit UiTextValue(ref<str> text = ""_str) : text_(String::make(text)) {}
     UiTextValue(const UiTextValue &other)
         : text_(other.text_.clone()), format_(other.format_), spans_(other.spans_.clone()), color(other.color) {}
@@ -83,9 +90,9 @@ class UiTextValue {
 };
 struct UiImageValue {
     Option<ImageData> data;
-    ImageFit fit{ImageFit::Contain};
-    ImageSampling sampling{ImageSampling::Linear};
-    Color tint{1, 1, 1, 1};
+    ImageFit fit { ImageFit::Contain };
+    ImageSampling sampling { ImageSampling::Linear };
+    Color tint { 1, 1, 1, 1 };
     ImageRadialFill radial;
     Option<ImageResidentRequest> resident;
 };
@@ -93,7 +100,8 @@ struct UiNodeState {
     virtual ~UiNodeState() = default;
     virtual auto type() const -> rstd::any::TypeId = 0;
 };
-template <class T> struct UiStoredState final : UiNodeState {
+template <class T>
+struct UiStoredState final : UiNodeState {
     T value;
     explicit UiStoredState(T source) : value(rstd::move(source)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
@@ -121,7 +129,7 @@ class UiDocument;
 class UiEditBatch {
     struct Entry {
         Option<UiId> existing;
-        LayoutKind kind{LayoutKind::Item};
+        LayoutKind kind { LayoutKind::Item };
         Option<NodeStylePatch> style;
         Option<UiTextValue> text;
         Option<UiImageValue> image;
@@ -132,7 +140,7 @@ class UiEditBatch {
         Option<UiTextValue> before_text;
         Option<UiImageValue> before_image;
         Option<Box<rstd::dyn<Layout>>> layout;
-        bool preserve_mount{};
+        bool preserve_mount {};
     };
     class EntryIndex {
         struct Key {
@@ -149,17 +157,17 @@ class UiEditBatch {
 
       public:
         auto get(UiId id) const -> Option<usize> {
-            auto index = entries_.get(Key{id});
+            auto index = entries_.get(Key { id });
             return index ? Some(usize(**index)) : None<usize>();
         }
-        void insert(UiId id, usize index) { entries_.insert({id}, index); }
+        void insert(UiId id, usize index) { entries_.insert({ id }, index); }
     };
     Vec<Entry> entries_;
     EntryIndex indices_;
     Vec<UiId> removed_;
     Vec<UiId> recycled_;
     UiTreeAccess access_;
-    Serial owner_{new_session()};
+    Serial owner_ { new_session() };
     Option<UiError> error_;
     auto entry(UiNodeRef ref) -> Entry * {
         if (ref.batch != owner_ || ref.index >= entries_.len()) {
@@ -174,15 +182,15 @@ class UiEditBatch {
     explicit UiEditBatch(UiTreeAccess access = {}) : access_(rstd::move(access)) {}
     auto existing(UiId id) -> UiNodeRef {
         if (auto index = indices_.get(id))
-            return {owner_, *index};
-        UiNodeRef result{owner_, entries_.len()};
-        entries_.push({Some(id)});
+            return { owner_, *index };
+        UiNodeRef result { owner_, entries_.len() };
+        entries_.push({ Some(id) });
         indices_.insert(id, result.index);
         return result;
     }
     auto create(LayoutKind kind, NodeStyle style = {}) -> UiNodeRef {
-        UiNodeRef result{owner_, entries_.len()};
-        entries_.push({{}, kind, Some(NodeStylePatch::all(style))});
+        UiNodeRef result { owner_, entries_.len() };
+        entries_.push({ {}, kind, Some(NodeStylePatch::all(style)) });
         return result;
     }
     // Each detached root is retired at publish, with compatible native slots receiving new generations.
@@ -212,8 +220,7 @@ class UiEditBatch {
         if (!target)
             return;
         target->before_image =
-            Some(UiImageValue{before.data.is_some() ? Some(ImageData(*before.data)) : None<ImageData>(), before.fit,
-                              before.sampling, before.tint, before.radial});
+            Some(UiImageValue { before.data.is_some() ? Some(ImageData(*before.data)) : None<ImageData>(), before.fit, before.sampling, before.tint, before.radial });
         image(id, rstd::move(value));
     }
     void text(UiNodeRef id, UiTextValue value) {
@@ -232,7 +239,8 @@ class UiEditBatch {
         if (auto target = entry(id))
             target->preserve_mount = true;
     }
-    template <class T> void state(UiNodeRef id, T value, NodeStateKey key = {}) {
+    template <class T>
+    void state(UiNodeRef id, T value, NodeStateKey key = {}) {
         auto target = entry(id);
         if (!target)
             return;
@@ -242,9 +250,10 @@ class UiEditBatch {
         }
         auto stored = Box<UiStoredState<T>>::make(rstd::move(value));
         target->states.push(
-            {key, Box<UiNodeState>::from_raw(rstd::move(stored).into_raw().template cast<UiNodeState>())});
+            { key, Box<UiNodeState>::from_raw(rstd::move(stored).into_raw().template cast<UiNodeState>()) });
     }
-    template <class T> auto prepared_state(UiNodeRef id, NodeStateKey key = {}) -> T * {
+    template <class T>
+    auto prepared_state(UiNodeRef id, NodeStateKey key = {}) -> T * {
         auto target = entry(id);
         if (!target)
             return nullptr;
@@ -260,7 +269,7 @@ class UiEditBatch {
                     error_ = Some(UiError::InvalidValue);
                     return;
                 }
-            target->patches.push({key, rstd::move(value)});
+            target->patches.push({ key, rstd::move(value) });
         }
     }
     void remove(UiId id) { removed_.push(UiId(id)); }
@@ -269,9 +278,9 @@ struct UiEditRetirement {
     virtual ~UiEditRetirement() = default;
 };
 struct UiCommitReport {
-    Serial revision{};
+    Serial revision {};
     Vec<UiId> retired;
-    usize created{}, updated{};
+    usize created {}, updated {};
     Option<Box<UiEditRetirement>> retirement;
 };
 } // namespace vui

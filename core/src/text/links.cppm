@@ -6,7 +6,7 @@ using namespace rstd::prelude;
 export namespace vui {
 struct TextLinkSpan {
     TextRange range;
-    Serial id{};
+    Serial id {};
     auto operator==(const TextLinkSpan &) const -> bool = default;
 };
 
@@ -37,14 +37,14 @@ class TextLinkProjection {
         return *this;
     }
     auto links() const -> slice<VisibleTextLink> {
-        return data_ ? (*data_)->as_slice() : slice<VisibleTextLink>{};
+        return data_ ? (*data_)->as_slice() : slice<VisibleTextLink> {};
     }
     // Coordinates are local to the text layout. Ambiguous overlapping links do not activate.
     auto hit(Point point) const -> Option<Serial> {
         Option<Serial> result;
         for (const auto &link : links()) {
             for (const auto &box : link.boxes) {
-                if (!box.bounds.contains({point.x, point.y}))
+                if (!box.bounds.contains({ point.x, point.y }))
                     continue;
                 if (result)
                     return None();
@@ -80,10 +80,10 @@ class TextLinks {
         return *this;
     }
     static auto create(ref<str> text, slice<TextLinkSpan> spans) -> Result<TextLinks, TextError> {
-        if (text->len() > usize(~Index{}))
+        if (text->len() > usize(~Index {}))
             return Err(TextError::InvalidValue);
         rstd::collections::HashSet<Serial> ids;
-        Index end{};
+        Index end {};
         for (auto span : spans) {
             if (span.range.start < end || span.range.start >= span.range.end || usize(span.range.end) > text->len() ||
                 !text->is_char_boundary(usize(span.range.start)) || !text->is_char_boundary(usize(span.range.end)) ||
@@ -92,10 +92,10 @@ class TextLinks {
             end = span.range.end;
         }
         if (spans.is_empty())
-            return Ok(TextLinks{});
+            return Ok(TextLinks {});
         return Ok(TextLinks(text, Vec<TextLinkSpan>::from(spans)));
     }
-    auto spans() const -> slice<TextLinkSpan> { return data_ ? (*data_)->spans.as_slice() : slice<TextLinkSpan>{}; }
+    auto spans() const -> slice<TextLinkSpan> { return data_ ? (*data_)->spans.as_slice() : slice<TextLinkSpan> {}; }
     auto matches(ref<str> text) const -> bool { return !data_ || (*data_)->text.as_str() == text; }
 
     auto project(const TextLayout &layout) const -> Result<TextLinkProjection, TextError> {
@@ -127,18 +127,18 @@ class TextLinks {
                     auto pen = glyph.position.x - glyph.x_offset;
                     auto end = pen + glyph.advance;
                     auto left = rstd::cmp::min(pen, end), right = rstd::cmp::max(pen, end);
-                    vectext::Rect bounds{left, line.logical.y, right - left, line.logical.height};
+                    vectext::Rect bounds { left, line.logical.y, right - left, line.logical.height };
                     if (!bounds.valid())
                         return Err(TextError::Layout);
                     if (bounds.width > 0 && bounds.height > 0)
-                        placed.push({last_link_line, bounds, line.baseline});
+                        placed.push({ last_link_line, bounds, line.baseline });
                 }
             }
             auto label = layout.text()[rstd::iter::Range<usize>(usize(span.range.start), usize(span.range.end))];
-            result.push({span.id, range, String::make(label), rstd::move(placed)});
+            result.push({ span.id, range, String::make(label), rstd::move(placed) });
         }
         if (result.is_empty())
-            return Ok(TextLinkProjection{});
+            return Ok(TextLinkProjection {});
         return Ok(TextLinkProjection(rstd::move(result)));
     }
     auto operator==(const TextLinks &other) const -> bool {

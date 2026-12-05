@@ -6,12 +6,12 @@ using namespace rstd::prelude;
 
 namespace vui::gpu::detail {
 struct PresentationRequest {
-    Serial id{};
-    VkPresentTimingInfoEXT timing{VK_STRUCTURE_TYPE_PRESENT_TIMING_INFO_EXT};
-    VkPresentTimingsInfoEXT timings{VK_STRUCTURE_TYPE_PRESENT_TIMINGS_INFO_EXT};
-    VkPresentId2KHR identifier{VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR};
-    VkPresentTimeGOOGLE google_time{};
-    VkPresentTimesInfoGOOGLE google_times{VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE};
+    Serial id {};
+    VkPresentTimingInfoEXT timing { VK_STRUCTURE_TYPE_PRESENT_TIMING_INFO_EXT };
+    VkPresentTimingsInfoEXT timings { VK_STRUCTURE_TYPE_PRESENT_TIMINGS_INFO_EXT };
+    VkPresentId2KHR identifier { VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR };
+    VkPresentTimeGOOGLE google_time {};
+    VkPresentTimesInfoGOOGLE google_times { VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE };
 };
 
 class PresentationTiming {
@@ -25,15 +25,15 @@ class PresentationTiming {
     };
     static constexpr Index capacity = 32;
     Vec<Pending> pending_;
-    Serial next_id_{};
+    Serial next_id_ {};
     Option<ClockDomain> clock_;
-    Serial clock_counter_{};
-    VkPresentStageFlagsEXT stage_{};
-    bool absolute_time_{};
-    bool accepting_{};
-    PFN_vkGetSwapchainTimeDomainPropertiesEXT domains_{};
-    PFN_vkGetPastPresentationTimingEXT get_ext_{};
-    PFN_vkGetPastPresentationTimingGOOGLE get_google_{};
+    Serial clock_counter_ {};
+    VkPresentStageFlagsEXT stage_ {};
+    bool absolute_time_ {};
+    bool accepting_ {};
+    PFN_vkGetSwapchainTimeDomainPropertiesEXT domains_ {};
+    PFN_vkGetPastPresentationTimingEXT get_ext_ {};
+    PFN_vkGetPastPresentationTimingGOOGLE get_google_ {};
 
     void resolve_clock(const vrento::vulkan::Device &);
     void complete(Vec<PresentationSample> &, Serial id, Serial time, VkTimeDomainKHR);

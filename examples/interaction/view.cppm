@@ -10,26 +10,28 @@ using namespace vui;
 namespace cx = vui::compose;
 namespace theme = examples::theme;
 class Panel {
-    enum class Mode { Idle, Direct, Spring };
+    enum class Mode { Idle,
+                      Direct,
+                      Spring };
     UiSession &session_;
-    BindingGuard session_lifetime_{session_.document().lifetime()};
+    BindingGuard session_lifetime_ { session_.document().lifetime() };
     UiId root_, shade_, curtain_, content_root_, handle_;
     cx::NodeRef shade_ref_, curtain_ref_, content_ref_, handle_ref_;
     state::Graph geometry_;
-    state::Cell<Size> size_{geometry_.cell(Size{640, 520}).unwrap()};
+    state::Cell<Size> size_ { geometry_.cell(Size { 640, 520 }).unwrap() };
     [[vui::compose]]
     static auto content(rstd::rc::Weak<Panel>) -> cx::Element;
     void stop();
-    Scalar pending_delta_{};
-    Scalar height_{340};
+    Scalar pending_delta_ {};
+    Scalar height_ { 340 };
     ScalarMotion state_;
     Spring spring_;
-    Serial started_{};
-    Mode mode_{Mode::Idle};
+    Serial started_ {};
+    Mode mode_ { Mode::Idle };
     Option<PointerKey> pointer_;
-    Scalar anchor_y_{}, anchor_value_{};
+    Scalar anchor_y_ {}, anchor_value_ {};
     VelocityTracker velocity_;
-    PanRecognizer pan_{{6, PanAxis::Vertical, 0}};
+    PanRecognizer pan_ { { 6, PanAxis::Vertical, 0 } };
     PresentationLease lease_;
     Binding behavior_;
     ParticipantRegistration participant_;
@@ -40,20 +42,20 @@ class Panel {
         return rstd::min(Scalar(340), rstd::cmp::max(Scalar(180), size.height - 40));
     }
     void acquire() {
-        PropertyKey keys[] = {{shade_, PresentationProperty::Transform},
-                              {curtain_, PresentationProperty::Opacity}};
+        PropertyKey keys[] = { { shade_, PresentationProperty::Transform },
+                               { curtain_, PresentationProperty::Opacity } };
         lease_ = ui().take_over(slice<PropertyKey>::from_raw_parts(keys, usize(2))).unwrap();
     }
     auto presentation(Scalar value) const -> PresentationBatch {
         PresentationBatch batch;
-        batch.transform(shade_, {1, 0, 0, 1, 0, (value - 1) * height_ + 40});
+        batch.transform(shade_, { 1, 0, 0, 1, 0, (value - 1) * height_ + 40 });
         batch.opacity(curtain_, rstd::min(Scalar(.24), rstd::cmp::max(Scalar(0), value * .24)));
         return batch;
     }
     void grab(EventContext &context, const RoutedEvent &event) {
         acquire();
         mode_ = Mode::Direct;
-        pointer_ = Some(PointerKey{event.input.device, event.input.pointer});
+        pointer_ = Some(PointerKey { event.input.device, event.input.pointer });
         anchor_y_ = event.input.position.y;
         if (pending_delta_) {
             state_.value += pending_delta_ / height_;
@@ -67,7 +69,7 @@ class Panel {
     void settle(Scalar target, Scalar velocity) {
         if (!lease_.active())
             acquire();
-        spring_ = {{state_.value, velocity}, target, 220, 27, 1};
+        spring_ = { { state_.value, velocity }, target, 220, 27, 1 };
         started_ = ui().animation_sample_time().is_some() ? *ui().animation_sample_time() : 0;
         mode_ = Mode::Spring;
         pointer_ = None();
@@ -75,29 +77,33 @@ class Panel {
     }
     static auto label(ref<str> value, Point origin, Scalar size, Color color = theme::ink, bool bold = false) -> cx::Element {
         return theme::label(value, size, color, bold)
-            .style(NodeStyleBuilder{}.transform({1, 0, 0, 1, origin.x, origin.y}).hit_test_visible(false).build());
+            .style(NodeStyleBuilder {}.transform({ 1, 0, 0, 1, origin.x, origin.y }).hit_test_visible(false).build());
     }
 
   public:
     explicit Panel(UiSession &session) : session_(session) {
         auto service = Box<vectext::SystemTextService>::make();
         ui().set_text_service(Box<TextService>::from_raw(rstd::move(service).into_raw().template cast<TextService>())).unwrap();
-        root_ = ui().create<Stack>(NodeStyleBuilder{examples::block(640, 520, theme::canvas)}.focusable(true).build()).unwrap();
+        root_ = ui().create<Stack>(NodeStyleBuilder { examples::block(640, 520, theme::canvas) }.focusable(true).build()).unwrap();
     }
     static auto make(UiSession &session) -> Rc<Panel>;
     void close() {
-        if (!session_lifetime_.alive()) return;
-        if (auto composition = ui().state<cx::Composition>(root_)) composition->close();
+        if (!session_lifetime_.alive())
+            return;
+        if (auto composition = ui().state<cx::Composition>(root_))
+            composition->close();
     }
     auto last_result() -> Option<cx::ComposeResult<cx::CommitReport>> {
-        if (!session_lifetime_.alive()) return Some(cx::ComposeResult<cx::CommitReport>(Err(cx::ComposeError(cx::ComposeStage::Closed))));
+        if (!session_lifetime_.alive())
+            return Some(cx::ComposeResult<cx::CommitReport>(Err(cx::ComposeError(cx::ComposeStage::Closed))));
         auto composition = ui().state<cx::Composition>(root_);
         return composition ? composition->last_result() : None<cx::ComposeResult<cx::CommitReport>>();
     }
     auto check() -> Result<empty, UiError> {
-        if (!session_lifetime_.alive()) return Err(UiError::Cancelled);
+        if (!session_lifetime_.alive())
+            return Err(UiError::Cancelled);
         auto composition = ui().state<cx::Composition>(root_);
-        return composition ? examples::composition_status(*composition) : Result<empty, UiError>(Ok(empty{}));
+        return composition ? examples::composition_status(*composition) : Result<empty, UiError>(Ok(empty {}));
     }
     auto root() const -> UiId { return root_; }
     auto content_root() const -> UiId { return content_root_; }
@@ -112,14 +118,15 @@ class Panel {
     void resize(const SurfaceInfo &surface) {
         auto previous = state::read(size_.value()).unwrap();
         auto size = surface.logical_size;
-        if (previous.value() == size) return;
+        if (previous.value() == size)
+            return;
         height_ = panel_height(size);
-        ui().set_layout(root_, LayoutStyleBuilder{}.width(size.width).height(size.height).build()).unwrap();
+        ui().set_layout(root_, LayoutStyleBuilder {}.width(size.width).height(size.height).build()).unwrap();
         size_.set(size).unwrap();
     }
     auto observe(InputContext &context, const InputPacket &packet) -> InputDecision {
         const auto &input = packet.input;
-        PointerKey key{input.device, input.pointer};
+        PointerKey key { input.device, input.pointer };
         if (input.type == EventType::PointerDown) {
             if (pointer_.is_some() && *pointer_ != key)
                 return InputDecision::reject();
@@ -153,7 +160,7 @@ class Panel {
             state_.velocity = 0;
             auto batch = presentation(state_.value);
             ui().write_presentation(lease_, batch).unwrap();
-            context.consume_scroll({0, (state_.value - previous) / step}).unwrap();
+            context.consume_scroll({ 0, (state_.value - previous) / step }).unwrap();
             context.prevent_default();
             return;
         }
@@ -163,7 +170,7 @@ class Panel {
             context.prevent_default();
             return;
         }
-        PointerKey key{event.input.device, event.input.pointer};
+        PointerKey key { event.input.device, event.input.pointer };
         if (pointer_ != Some(PointerKey(key)))
             return;
         if (event.input.type == EventType::PointerCancel &&
@@ -199,7 +206,10 @@ class Panel {
                 }
             auto velocity = velocity_.velocity(key);
             auto speed = velocity.is_some() ? velocity->y / height_ : 0;
-            settle(speed > .4 ? 1 : speed < -.4 ? 0 : state_.value >= .5 ? 1 : 0, speed);
+            settle(speed > .4 ? 1 : speed < -.4      ? 0
+                                : state_.value >= .5 ? 1
+                                                     : 0,
+                   speed);
         } else if (event.input.type == EventType::PointerCancel ||
                    event.input.type == EventType::CaptureLost) {
             if (mode_ == Mode::Direct)
@@ -216,7 +226,7 @@ class Panel {
         state_ = spring_.sample(context.now_ns() >= started_ ? context.now_ns() - started_ : 0);
         auto done = spring_.settled(state_, .0005, .0005);
         if (done)
-            state_ = {spring_.target, 0};
+            state_ = { spring_.target, 0 };
         auto batch = presentation(state_.value);
         auto result = context.write(lease_, batch);
         if (result.is_err())
@@ -236,9 +246,9 @@ struct Content {
     UiId root;
     Binding behavior;
     ParticipantRegistration participant;
-    PanRecognizer pan{{6, PanAxis::Vertical, 10}};
+    PanRecognizer pan { { 6, PanAxis::Vertical, 10 } };
     Option<PointerKey> pointer;
-    Scalar last_y{};
+    Scalar last_y {};
     Content(UiSession &owner, rstd::rc::Weak<Panel> value, UiId node)
         : session(owner), parent(rstd::move(value)), root(node) {}
     auto observe(InputContext &context, const InputPacket &packet) -> InputDecision {
@@ -251,13 +261,13 @@ struct Content {
         if (event.input.type == EventType::Wheel) {
             auto remaining = context.scroll_remaining();
             auto scale = event.input.scroll_unit == ScrollUnit::Lines ? Scalar(32) : Scalar(1);
-            document.set_viewport_offset(root, {0, metrics.offset.y + remaining.y * scale})
+            document.set_viewport_offset(root, { 0, metrics.offset.y + remaining.y * scale })
                 .unwrap();
             auto next = document.viewport_metrics(root).unwrap().offset.y;
-            context.consume_scroll({0, (next - metrics.offset.y) / scale}).unwrap();
+            context.consume_scroll({ 0, (next - metrics.offset.y) / scale }).unwrap();
             return;
         }
-        PointerKey key{event.input.device, event.input.pointer};
+        PointerKey key { event.input.device, event.input.pointer };
         if (event.input.type == EventType::CaptureGained) {
             pointer = Some(PointerKey(key));
             last_y = event.input.position.y;
@@ -266,11 +276,10 @@ struct Content {
         if (pointer != Some(PointerKey(key)))
             return;
         if (event.input.type == EventType::PointerMove) {
-            DeltaOffer offer({0, last_y - event.input.position.y}, ScrollUnit::Pixels,
-                             event.input.sequence, DeltaSource::Pointer);
+            DeltaOffer offer({ 0, last_y - event.input.position.y }, ScrollUnit::Pixels, event.input.sequence, DeltaSource::Pointer);
             last_y = event.input.position.y;
-            document.set_viewport_offset(root, {0, metrics.offset.y + offer.remaining.y}).unwrap();
-            offer.consume({0, document.viewport_metrics(root).unwrap().offset.y - metrics.offset.y})
+            document.set_viewport_offset(root, { 0, metrics.offset.y + offer.remaining.y }).unwrap();
+            offer.consume({ 0, document.viewport_metrics(root).unwrap().offset.y - metrics.offset.y })
                 .unwrap();
             if (offer.remaining.y) {
                 auto owner = parent.upgrade();
@@ -286,10 +295,15 @@ struct Content {
 };
 
 void Panel::stop() {
-    if (ui().valid(root_)) session_.input().cancel_subtree(root_);
-    behavior_.disconnect(); participant_.binding.disconnect(); motion_.binding.disconnect();
-    pointer_ = None(); mode_ = Mode::Idle;
-    if (lease_.active() && ui().valid(shade_)) ui().release_presentation(lease_);
+    if (ui().valid(root_))
+        session_.input().cancel_subtree(root_);
+    behavior_.disconnect();
+    participant_.binding.disconnect();
+    motion_.binding.disconnect();
+    pointer_ = None();
+    mode_ = Mode::Idle;
+    if (lease_.active() && ui().valid(shade_))
+        ui().release_presentation(lease_);
 }
 
 auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
@@ -307,7 +321,9 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
     auto size = dimensions.value();
     auto height = panel_height(size);
     auto child =
-        cx::remember<Rc<Content>>([panel, weak] { return rstd::rc::make_rc<Content>(panel->session_, weak, UiId{}); });
+        cx::remember<Rc<Content>>([panel, weak] {
+            return rstd::rc::make_rc<Content>(panel->session_, weak, UiId {});
+        });
     auto child_owner = child.get();
     if (child_owner.is_err())
         vui::compose::fail(child_owner.unwrap_err());
@@ -327,9 +343,14 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
         target->handle_ = target->handle_ref_.id().unwrap();
         body->root = target->content_root_;
         cx::EffectLease cleanup([weak, receiver] {
-            auto panel = weak.upgrade(); auto content = receiver.upgrade();
-            if (panel.is_some()) panel->get()->stop();
-            if (content.is_some()) { content->get()->behavior.disconnect(); content->get()->participant.binding.disconnect(); }
+            auto panel = weak.upgrade();
+            auto content = receiver.upgrade();
+            if (panel.is_some())
+                panel->get()->stop();
+            if (content.is_some()) {
+                content->get()->behavior.disconnect();
+                content->get()->participant.binding.disconnect();
+            }
         });
         auto behavior = session.input().bind_behavior(target->root_, weak);
         if (behavior.is_err()) {
@@ -367,7 +388,7 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
     });
     auto size_key = rstd::format("{}x{}", size.width, size.height);
     cx::effect(
-        cx::EffectKeys{cx::Key{size_key.as_str()}},
+        cx::EffectKeys { cx::Key { size_key.as_str() } },
         [weak](cx::CommittedContext &) -> cx::ComposeResult<cx::EffectLease> {
             auto panel = weak.upgrade();
             if (panel.is_none())
@@ -378,44 +399,46 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
                 target->ui().write_presentation(target->lease_, batch).unwrap();
             else
                 target->ui().set_transform(target->shade_, batch.writes()[usize()].value.as_Matrix().value).unwrap();
-            return Ok(cx::EffectLease{});
+            return Ok(cx::EffectLease {});
         });
     Vec<cx::Element> rows;
-    for (unsigned i{}; i < 8; ++i) {
+    for (unsigned i {}; i < 8; ++i) {
         auto title = rstd::format("Item {:02}", i + 1);
-        rows.push(cx::Stack{label(title.as_str(), {16, 14}, 14)}.style(
+        rows.push(cx::Stack { label(title.as_str(), { 16, 14 }, 14) }.style(
             examples::block(rstd::cmp::max(Scalar(0), size.width - 60), 48, theme::canvas, 8)));
     }
-    auto viewport = cx::native(LayoutKind::Viewport, cx::elements({cx::Column{rstd::move(rows)}.gap(10)}))
-                        .style(NodeStyleBuilder{
-                            examples::block(rstd::cmp::max(Scalar(0), size.width - 60), height - 120, {0, 0, 0, 0})}
-                                   .transform({1, 0, 0, 1, 30, 76})
+    auto viewport = cx::native(LayoutKind::Viewport, cx::elements({ cx::Column { rstd::move(rows) }.gap(10) }))
+                        .style(NodeStyleBuilder {
+                            examples::block(rstd::cmp::max(Scalar(0), size.width - 60), height - 120, { 0, 0, 0, 0 }) }
+                                   .transform({ 1, 0, 0, 1, 30, 76 })
                                    .build())
                         .reference(panel->content_ref_);
-    auto handle = cx::native(LayoutKind::Leaf).style(NodeStyleBuilder{examples::block(64, 5, theme::accent)}
-        .transform({1, 0, 0, 1, (size.width - 64) / 2, height - 22}).radius(2.5).build()).reference(panel->handle_ref_);
+    auto handle = cx::native(LayoutKind::Leaf).style(NodeStyleBuilder { examples::block(64, 5, theme::accent) }.transform({ 1, 0, 0, 1, (size.width - 64) / 2, height - 22 }).radius(2.5).build()).reference(panel->handle_ref_);
     auto close = cx::button(theme::button_label("Close"_str), [weak] {
-        auto panel = weak.upgrade();
-        if (panel.is_some()) panel->get()->settle(0, panel->get()->state_.velocity);
-    }, theme::button_style()).style(NodeStyleBuilder{examples::block(80, 32, {0, 0, 0, 0})}
-        .transform({1, 0, 0, 1, size.width - 110, 20}).build());
-    auto shade = cx::Stack{label("Panel"_str, {30, 22}, 22, theme::ink, true), rstd::move(close), viewport, handle}
-                     .style(NodeStyleBuilder{examples::block(size.width, height, theme::surface)}
-                                .transform({1, 0, 0, 1, 0, 40 - height})
+                     auto panel = weak.upgrade();
+                     if (panel.is_some())
+                         panel->get()->settle(0, panel->get()->state_.velocity);
+                 },
+                            theme::button_style())
+                     .style(NodeStyleBuilder { examples::block(80, 32, { 0, 0, 0, 0 }) }.transform({ 1, 0, 0, 1, size.width - 110, 20 }).build());
+    auto shade = cx::Stack { label("Panel"_str, { 30, 22 }, 22, theme::ink, true), rstd::move(close), viewport, handle }
+                     .style(NodeStyleBuilder { examples::block(size.width, height, theme::surface) }
+                                .transform({ 1, 0, 0, 1, 0, 40 - height })
                                 .radius(16)
                                 .build())
-                     .key(cx::Key{"panel"_str})
+                     .key(cx::Key { "panel"_str })
                      .reference(panel->shade_ref_);
     Vec<cx::Element> page;
     auto inset = size.width < 400 ? Scalar(24) : Scalar(32);
-    page.push(label("vui interaction"_str, {inset, 88}, size.width < 400 ? 24 : 28, theme::ink, true));
+    page.push(label("vui interaction"_str, { inset, 88 }, size.width < 400 ? 24 : 28, theme::ink, true));
     page.push(cx::button(theme::button_label("Open panel"_str, theme::surface), [weak] {
-        auto panel = weak.upgrade();
-        if (panel.is_some()) panel->get()->settle(1, panel->get()->state_.velocity);
-    }, theme::button_style(true)).style(NodeStyleBuilder{examples::block(144, 36, {0, 0, 0, 0})}
-        .transform({1, 0, 0, 1, inset, 152}).build()));
-    page.push(cx::native(LayoutKind::Leaf).style(NodeStyleBuilder{examples::block(size.width, size.height, {0, 0, 0, 1})}
-        .opacity(0).hit_test_visible(false).build()).key(cx::Key{"curtain"_str}).reference(panel->curtain_ref_));
+                  auto panel = weak.upgrade();
+                  if (panel.is_some())
+                      panel->get()->settle(1, panel->get()->state_.velocity);
+              },
+                         theme::button_style(true))
+                  .style(NodeStyleBuilder { examples::block(144, 36, { 0, 0, 0, 0 }) }.transform({ 1, 0, 0, 1, inset, 152 }).build()));
+    page.push(cx::native(LayoutKind::Leaf).style(NodeStyleBuilder { examples::block(size.width, size.height, { 0, 0, 0, 1 }) }.opacity(0).hit_test_visible(false).build()).key(cx::Key { "curtain"_str }).reference(panel->curtain_ref_));
     page.push(rstd::move(shade));
     return cx::fragment(rstd::move(page));
 }

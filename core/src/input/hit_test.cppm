@@ -6,7 +6,7 @@ export namespace vui {
 struct HitResult {
     UiId target;
     Point local;
-    Serial ui_revision{};
+    Serial ui_revision {};
     Vec<UiId> path;
 };
 class HitTest {
@@ -61,8 +61,11 @@ class HitTest {
     }
 
   public:
-    template <class Snapshot> static auto target_at(const Snapshot &update, Point point) -> Option<UiId> {
-        return target_at(update, point, [](UiId) { return true; });
+    template <class Snapshot>
+    static auto target_at(const Snapshot &update, Point point) -> Option<UiId> {
+        return target_at(update, point, [](UiId) {
+            return true;
+        });
     }
     template <class Snapshot>
     static auto target_at(const Snapshot &update, Point point, const auto &include) -> Option<UiId> {
@@ -77,7 +80,8 @@ class HitTest {
             return None();
         return target(update, *update.root(), point, 0, include, observe);
     }
-    template <class Snapshot> static auto at(const Snapshot &update, Point point) -> Option<HitResult> {
+    template <class Snapshot>
+    static auto at(const Snapshot &update, Point point) -> Option<HitResult> {
         if (!finite(point.x) || !finite(point.y) || update.root().is_none())
             return None();
         auto hit = target_at(update, point);
@@ -95,9 +99,9 @@ class HitTest {
             route.push(UiId(*cursor));
             cursor = update.get(*cursor)->parent;
         }
-        for (usize i{}; i < route.len() / usize(2); ++i)
+        for (usize i {}; i < route.len() / usize(2); ++i)
             rstd::swap(route[i], route[route.len() - usize(1) - i]);
-        return Some(HitResult{*hit, inverse->map(point), update.revision(), rstd::move(route)});
+        return Some(HitResult { *hit, inverse->map(point), update.revision(), rstd::move(route) });
     }
 };
 } // namespace vui

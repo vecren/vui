@@ -9,15 +9,16 @@ import vui;
 import rstd;
 
 export namespace vui::host {
-enum class AndroidSystemBarIcons { Light, Dark };
+enum class AndroidSystemBarIcons { Light,
+                                   Dark };
 
 struct AndroidInsets {
-    Scalar left{}, top{}, right{}, bottom{};
+    Scalar left {}, top {}, right {}, bottom {};
 };
 struct AndroidMetrics {
     SurfaceInfo surface;
     AndroidInsets safe_area, keyboard;
-    Scalar font_scale{1}, refresh_hz{60};
+    Scalar font_scale { 1 }, refresh_hz { 60 };
 };
 } // namespace vui::host
 

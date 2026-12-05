@@ -6,14 +6,14 @@ export namespace vui::compose {
 using namespace rstd::prelude;
 
 struct LazyVisibleItemInfo {
-    Index index{}, line{}, lane{}, span{1};
+    Index index {}, line {}, lane {}, span { 1 };
     Option<Key> key;
     Rect bounds;
     friend auto operator==(const LazyVisibleItemInfo &, const LazyVisibleItemInfo &) -> bool = default;
 };
 
 struct LazyRangeInfo {
-    Index item_count{};
+    Index item_count {};
     // Relative to the start of the range.
     Option<Index> last_visible_index;
     auto near_end(Index remaining_items) const -> bool;
@@ -27,22 +27,22 @@ struct LazyRangeObservation {
 };
 
 struct LazyLayoutInfo {
-    Index first_visible_index{};
-    Scalar first_visible_offset{};
-    Index item_count{}, materialized_count{};
+    Index first_visible_index {};
+    Scalar first_visible_offset {};
+    Index item_count {}, materialized_count {};
     Size viewport_size;
-    Scalar before_content_padding{}, after_content_padding{};
-    bool reverse_layout{};
+    Scalar before_content_padding {}, after_content_padding {};
+    bool reverse_layout {};
     Rc<const Vec<LazyVisibleItemInfo>> visible;
     auto visible_items() const & -> slice<LazyVisibleItemInfo> {
         return visible ? visible->as_slice() : slice<LazyVisibleItemInfo>();
     }
     auto visible_items() const && -> slice<LazyVisibleItemInfo> = delete;
-    bool can_scroll_forward{}, can_scroll_backward{};
-    Index prefetched_count{}, retained_slot_count{};
+    bool can_scroll_forward {}, can_scroll_backward {};
+    Index prefetched_count {}, retained_slot_count {};
     // Exact for lists and uniform grids; estimated for grids with custom spans.
-    Index line_count_hint{};
-    Index line_count_upper_bound{};
+    Index line_count_hint {};
+    Index line_count_upper_bound {};
     Rc<const Vec<LazyRangeObservation>> range_observations;
     // Remaining logical distance from the viewport edge to the shortest masonry lane.
     // Unmeasured items use estimates; absent for other layout kinds.
@@ -55,27 +55,32 @@ struct LazyLayoutInfo {
 };
 
 struct LazyScrollPosition {
-    Index index{};
-    Scalar offset{};
+    Index index {};
+    Scalar offset {};
 };
 
 struct LazyScrollAnchor {
-    Index index{};
+    Index index {};
     Option<Key> key;
     // Negative when the anchor starts after the viewport edge (such as a gap between masonry cards).
-    Scalar offset{};
+    Scalar offset {};
 };
 
-enum class LazyScrollStatus { Idle, Requested, Animating, Finished, Cancelled };
+enum class LazyScrollStatus { Idle,
+                              Requested,
+                              Animating,
+                              Finished,
+                              Cancelled };
 // Center offsets are relative to the line's midpoint alignment, in logical scroll direction.
-enum class LazyScrollAlignment { Start, Center };
+enum class LazyScrollAlignment { Start,
+                                 Center };
 
 class LazyItemPin;
 }
 
 namespace vui::compose {
 struct LazyPinLease {
-    bool active{true};
+    bool active { true };
     Box<rstd::dyn<rstd::FnMut<void()>>> wake;
     explicit LazyPinLease(Box<rstd::dyn<rstd::FnMut<void()>>> callback) : wake(rstd::move(callback)) {}
     ~LazyPinLease() {
@@ -97,14 +102,14 @@ struct LazyStateData {
     Rc<LazyStateObservation> observation;
     Option<LazyAnchor> anchor;
     Option<LazyAnchor> pending_anchor;
-    const void *owner{};
-    bool layout_current{};
+    const void *owner {};
+    bool layout_current {};
     Option<Index> requested;
-    Scalar request_offset{};
-    Serial request_duration{};
-    LazyScrollAlignment request_alignment{};
-    Serial request_revision{};
-    LazyScrollStatus scroll_status{};
+    Scalar request_offset {};
+    Serial request_duration {};
+    LazyScrollAlignment request_alignment {};
+    Serial request_revision {};
+    LazyScrollStatus scroll_status {};
     Option<Box<rstd::dyn<rstd::FnMut<void()>>>> wake;
     Option<Box<rstd::dyn<rstd::FnMut<Result<LazyItemPin, UiError>(Index)>>>> pin;
     Option<Box<rstd::dyn<rstd::FnMut<void(const Key &)>>>> forget_item_state;
@@ -132,7 +137,7 @@ class LazyItemPin {
 
 class LazyState {
     friend struct LazyStateAccess;
-    Rc<LazyStateData> data_{rstd::rc::make_rc<LazyStateData>()};
+    Rc<LazyStateData> data_ { rstd::rc::make_rc<LazyStateData>() };
 
   public:
     auto layout_info() const -> LazyLayoutInfo { return data_->info; }
@@ -145,7 +150,7 @@ class LazyState {
     auto layout_info_value() const -> Result<state::Value<LazyLayoutInfo>, state::StateError>;
     auto first_visible_index_value() const -> Result<state::Value<Index>, state::StateError>;
     auto scroll_position() const -> LazyScrollPosition {
-        return {data_->info.first_visible_index, data_->info.first_visible_offset};
+        return { data_->info.first_visible_index, data_->info.first_visible_offset };
     }
     // The last committed item anchor, or a restored anchor still awaiting layout.
     auto scroll_anchor() const -> Option<LazyScrollAnchor>;

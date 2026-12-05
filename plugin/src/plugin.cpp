@@ -10,10 +10,11 @@ import std;
 import vui.compose.plugin;
 
 namespace {
-template <bool Content> class Attribute final : public clang::ParsedAttrInfo {
+template <bool Content>
+class Attribute final : public clang::ParsedAttrInfo {
   public:
     Attribute() {
-        static constexpr Spelling spellings[]{{clang::ParsedAttr::AS_CXX11, Content ? "vui::content" : "vui::compose"}};
+        static constexpr Spelling spellings[] { { clang::ParsedAttr::AS_CXX11, Content ? "vui::content" : "vui::compose" } };
         Spellings = spellings;
     }
     auto handleDeclAttribute(clang::Sema &sema, clang::Decl *declaration, const clang::ParsedAttr &attribute) const
@@ -45,7 +46,11 @@ template <bool Content> class Attribute final : public clang::ParsedAttrInfo {
             }
         }
         declaration->addAttr(clang::AnnotateAttr::Create(
-            sema.Context, Content ? "vui.compose.content.v2" : "vui.compose.v2", nullptr, 0, attribute.getRange()));
+            sema.Context,
+            Content ? "vui.compose.content.v2" : "vui.compose.v2",
+            nullptr,
+            0,
+            attribute.getRange()));
         return AttributeApplied;
     }
 };

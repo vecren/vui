@@ -7,7 +7,7 @@ using rstd::rc::Rc;
 export namespace vui {
 inline auto input_descendant(const InputSnapshot &snapshot, UiId root, UiId id) -> bool {
     auto cursor = Some(id);
-    for (unsigned depth{}; cursor.is_some() && depth < 256; ++depth) {
+    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
         if (*cursor == root)
             return snapshot.get(root) != nullptr;
         auto node = snapshot.get(*cursor);
@@ -24,7 +24,7 @@ inline auto input_current_mount(UiDocument &document, const InputSnapshot &snaps
 }
 inline auto input_eligible(const InputSnapshot &snapshot, UiId id, bool pointer, bool require_focus = true) -> bool {
     auto cursor = Some(id);
-    for (unsigned depth{}; cursor.is_some() && depth < 256; ++depth) {
+    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
         auto node = snapshot.get(*cursor);
         if (!node || !node->enabled || !node->properties.visible ||
             (pointer && (!node->hit_test_visible || !node->properties.transform.is_invertible())))
@@ -35,41 +35,50 @@ inline auto input_eligible(const InputSnapshot &snapshot, UiId id, bool pointer,
     }
     return false;
 }
-enum class FocusBoundary { Unrestricted, Contained };
-enum class PointerBoundary { Unrestricted, BlockOutside };
-enum class ScopeAccess { Scoped, Global };
-enum class ScopeStatus { Pending, Active, Closed, Rejected };
-enum class FocusRequestStatus { Applied, Rejected, Cancelled, Pending };
+enum class FocusBoundary { Unrestricted,
+                           Contained };
+enum class PointerBoundary { Unrestricted,
+                             BlockOutside };
+enum class ScopeAccess { Scoped,
+                         Global };
+enum class ScopeStatus { Pending,
+                         Active,
+                         Closed,
+                         Rejected };
+enum class FocusRequestStatus { Applied,
+                                Rejected,
+                                Cancelled,
+                                Pending };
 struct ScopeRestore;
 using ScopeId = Identity<struct ScopeTag>;
 using FocusRequestId = Identity<struct FocusRequestTag>;
 struct InputScopeOptions {
-    FocusBoundary focus{FocusBoundary::Contained};
-    PointerBoundary pointer{PointerBoundary::Unrestricted};
+    FocusBoundary focus { FocusBoundary::Contained };
+    PointerBoundary pointer { PointerBoundary::Unrestricted };
     Option<ScopeId> parent;
-    bool redirect_outside_press{};
-    bool restore_previous_focus{};
+    bool redirect_outside_press {};
+    bool restore_previous_focus {};
     auto operator==(const InputScopeOptions &) const -> bool = default;
 };
 class InputScopes;
 class FocusBookmark {
     Option<UiId> target_;
-    Serial mount_{};
+    Serial mount_ {};
     friend class InputScopes;
 };
 struct ScopeDiagnostics {
-    Serial omitted_scope_events{}, omitted_focus_events{}, evicted_focus_results{};
+    Serial omitted_scope_events {}, omitted_focus_events {}, evicted_focus_results {};
 };
 struct ScopeEvent {
     ScopeId id;
     ScopeStatus status;
-    Serial revision{};
+    Serial revision {};
     Option<InputError> error;
 };
 struct FocusRequestEvent {
     FocusRequestId id;
     FocusRequestStatus status;
-    Serial revision{};
+    Serial revision {};
     Option<InputError> error;
 };
 class InputScopeRegistration {
@@ -78,9 +87,9 @@ class InputScopeRegistration {
         UiId root;
         InputScopeOptions options;
         BindingGuard guard;
-        ScopeStatus status{ScopeStatus::Pending};
-        Serial mount{};
-        bool closing{}, fallback{}, options_dirty{};
+        ScopeStatus status { ScopeStatus::Pending };
+        Serial mount {};
+        bool closing {}, fallback {}, options_dirty {};
         Option<FocusBookmark> restore;
         Vec<FocusBookmark> focus_history;
     };
@@ -95,7 +104,7 @@ class InputScopeRegistration {
     InputScopeRegistration(const InputScopeRegistration &) = delete;
     InputScopeRegistration(InputScopeRegistration &&) = default;
     auto operator=(InputScopeRegistration &&) -> InputScopeRegistration & = default;
-    auto id() const -> ScopeId { return state_ ? state_.get()->id : ScopeId{}; }
+    auto id() const -> ScopeId { return state_ ? state_.get()->id : ScopeId {}; }
     auto status() const -> ScopeStatus { return state_ ? state_.get()->status : ScopeStatus::Closed; }
     void close(Option<FocusBookmark> restore = {}, bool fallback = false) {
         if (state_) {
@@ -108,7 +117,7 @@ class InputScopeRegistration {
 };
 struct ScopeRestore {
     FocusBookmark bookmark;
-    bool fallback{};
+    bool fallback {};
 };
 class InputScopes {
     using InputScopeState = InputScopeRegistration::State;
@@ -117,19 +126,19 @@ class InputScopes {
         UiId target;
         Option<ScopeId> scope;
         BindingGuard guard;
-        Serial mount{};
+        Serial mount {};
     };
     UiDocument &document_;
-    Serial owner_{new_session()}, next_{1};
+    Serial owner_ { new_session() }, next_ { 1 };
     Vec<Rc<InputScopeState>> scopes_;
     Vec<Request> requests_;
     Vec<ScopeEvent> scope_events_;
     Vec<FocusRequestEvent> focus_events_;
     Vec<FocusRequestEvent> focus_results_;
     Vec<FocusBookmark> root_focus_history_;
-    InputScopeState *focus_owner_{};
+    InputScopeState *focus_owner_ {};
     Option<UiId> pointer_root_, outside_press_target_;
-    bool closed_{};
+    bool closed_ {};
     ScopeDiagnostics diagnostics_;
     auto find(ScopeId id) -> InputScopeState * {
         for (auto &state : scopes_)
@@ -155,7 +164,7 @@ class InputScopes {
         auto contained = document_.is_descendant(direct->root, root);
         if (contained.is_err() || !contained.unwrap())
             return Some(InputError::InvalidId);
-        for (unsigned depth{}; cursor.is_some() && depth < 64; ++depth) {
+        for (unsigned depth {}; cursor.is_some() && depth < 64; ++depth) {
             if (cursor == current)
                 return Some(InputError::InvalidId);
             auto parent = find(*cursor);
@@ -166,10 +175,11 @@ class InputScopes {
         }
         return cursor.is_some() ? Some(InputError::InvalidId) : None<InputError>();
     }
-    template <class T> static void record(Vec<T> &events, T event, Serial &omitted) {
+    template <class T>
+    static void record(Vec<T> &events, T event, Serial &omitted) {
         if (events.len() == usize(256)) {
             events.remove(usize());
-            if (omitted != ~Serial{})
+            if (omitted != ~Serial {})
                 ++omitted;
         }
         events.push(rstd::move(event));
@@ -198,7 +208,7 @@ class InputScopes {
         auto &history = focus_history();
         while (!history.is_empty()) {
             const auto &entry = history[history.len() - usize(1)];
-            if (restore_target(snapshot, {entry}, can_focus))
+            if (restore_target(snapshot, { entry }, can_focus))
                 return entry;
             history.pop();
         }
@@ -216,13 +226,15 @@ class InputScopes {
         scopes_.retain([](const auto &state) {
             return state.get()->status == ScopeStatus::Pending || state.get()->status == ScopeStatus::Active;
         });
-        if (scopes_.len() >= usize(64) || next_ == ~Serial{})
+        if (scopes_.len() >= usize(64) || next_ == ~Serial {})
             return Err(InputError::Limit);
         if (auto error = validate(root, options); error.is_some())
             return Err(*error);
-        auto lifetime = document_.bindings().make([receiver] { return receiver.alive(); });
+        auto lifetime = document_.bindings().make([receiver] {
+            return receiver.alive();
+        });
         auto state = rstd::rc::make_rc<InputScopeState>();
-        state.get()->id = {owner_, static_cast<Index>(next_), next_++};
+        state.get()->id = { owner_, static_cast<Index>(next_), next_++ };
         state.get()->root = root;
         state.get()->options = options;
         state.get()->guard = lifetime.guard();
@@ -241,7 +253,7 @@ class InputScopes {
             (state->status != ScopeStatus::Pending && state->status != ScopeStatus::Active))
             return Err(InputError::InvalidId);
         if (state->options == options)
-            return Ok(empty{});
+            return Ok(empty {});
         if (auto error =
                 validate(state->root, options, Some(ScopeId(state->id)), options.parent != state->options.parent);
             error.is_some())
@@ -251,18 +263,18 @@ class InputScopes {
             state->options_dirty = true;
             document_.bindings().wake();
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto request(UiId target, Option<ScopeId> scope, BindingGuard guard) -> Result<FocusRequestId, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (!document_.valid(target) || !guard.alive() || (scope.is_some() && !find(*scope)))
             return Err(InputError::InvalidId);
-        if (requests_.len() >= usize(256) || next_ == ~Serial{})
+        if (requests_.len() >= usize(256) || next_ == ~Serial {})
             return Err(InputError::Limit);
-        FocusRequestId id{owner_, static_cast<Index>(next_), next_++};
+        FocusRequestId id { owner_, static_cast<Index>(next_), next_++ };
         auto mount = document_.mount_state(target).unwrap();
-        requests_.push({id, target, scope, guard, mount.mounted ? mount.generation : 0});
+        requests_.push({ id, target, scope, guard, mount.mounted ? mount.generation : 0 });
         document_.bindings().wake();
         return Ok(id);
     }
@@ -285,7 +297,9 @@ class InputScopes {
         if (!entry.target_)
             return;
         auto &history = focus_history();
-        history.retain([target](const FocusBookmark &item) { return item.target_ != Some(target); });
+        history.retain([target](const FocusBookmark &item) {
+            return item.target_ != Some(target);
+        });
         if (history.len() == usize(32))
             history.remove(usize());
         history.push(rstd::move(entry));
@@ -309,12 +323,12 @@ class InputScopes {
     auto synchronize(const InputSnapshot &next, auto can_focus) -> Option<ScopeRestore> {
         const auto *previous_focus_owner = focus_owner_;
         Vec<ScopeRestore> restores;
-        InputScopeState *top{};
+        InputScopeState *top {};
         for (auto &value : scopes_)
             if (value.get()->status == ScopeStatus::Active)
                 top = value.get();
-        for (usize pass{}; pass <= scopes_.len(); ++pass) {
-            bool progressed{};
+        for (usize pass {}; pass <= scopes_.len(); ++pass) {
+            bool progressed {};
             for (auto &value : scopes_) {
                 auto &state = *value.get();
                 if (state.status != ScopeStatus::Active && state.status != ScopeStatus::Pending)
@@ -335,14 +349,13 @@ class InputScopes {
                 if (!state.guard.alive() || state.closing || !valid) {
                     if (state.closing && (state.restore.is_some() || state.fallback))
                         restores.push(
-                            ScopeRestore{state.restore.is_some() ? *state.restore : FocusBookmark{}, state.fallback});
+                            ScopeRestore { state.restore.is_some() ? *state.restore : FocusBookmark {}, state.fallback });
                     state.status =
                         state.status == ScopeStatus::Pending && !valid && state.guard.alive() && !state.closing
                             ? ScopeStatus::Rejected
                             : ScopeStatus::Closed;
                     record(scope_events_,
-                           ScopeEvent{state.id, state.status, next.revision(),
-                                      !valid && !state.closing ? Some(InputError::InvalidId) : None<InputError>()},
+                           ScopeEvent { state.id, state.status, next.revision(), !valid && !state.closing ? Some(InputError::InvalidId) : None<InputError>() },
                            diagnostics_.omitted_scope_events);
                     progressed = true;
                     continue;
@@ -350,8 +363,7 @@ class InputScopes {
                 if (state.status == ScopeStatus::Pending) {
                     state.mount = node->mount_generation;
                     state.status = ScopeStatus::Active;
-                    record(scope_events_, ScopeEvent{state.id, state.status, next.revision(), {}},
-                           diagnostics_.omitted_scope_events);
+                    record(scope_events_, ScopeEvent { state.id, state.status, next.revision(), {} }, diagnostics_.omitted_scope_events);
                     progressed = true;
                 }
                 state.options_dirty = false;
@@ -363,7 +375,7 @@ class InputScopes {
         if (previous_focus_owner && previous_focus_owner->status == ScopeStatus::Closed &&
             !previous_focus_owner->restore && !previous_focus_owner->fallback) {
             if (previous_focus_owner->options.restore_previous_focus)
-                return Some(ScopeRestore{last_focus(next, can_focus)});
+                return Some(ScopeRestore { last_focus(next, can_focus) });
             forget_focus();
         }
         if (top && top->status == ScopeStatus::Active)
@@ -386,8 +398,9 @@ class InputScopes {
                     return Some(UiId(node.id));
         return None();
     }
-    template <class Apply> auto resolve_focus(const InputSnapshot &snapshot, bool available, Apply apply) -> void {
-        auto requests = rstd::exchange(requests_, Vec<Request>{});
+    template <class Apply>
+    auto resolve_focus(const InputSnapshot &snapshot, bool available, Apply apply) -> void {
+        auto requests = rstd::exchange(requests_, Vec<Request> {});
         for (const auto &request : requests) {
             auto scope = request.scope.is_some() ? find(*request.scope) : nullptr;
             auto node = snapshot.get(request.target);
@@ -399,13 +412,14 @@ class InputScopes {
             Option<InputError> error;
             if (alive && valid) {
                 auto result = apply(request.target, scope ? Some(UiId(scope->root)) : None<UiId>());
-                if (result.is_err()) error = Some(result.unwrap_err());
+                if (result.is_err())
+                    error = Some(result.unwrap_err());
             } else if (alive)
                 error = Some(InputError::InvalidId);
             auto status = !alive  ? FocusRequestStatus::Cancelled
                           : error ? FocusRequestStatus::Rejected
                                   : FocusRequestStatus::Applied;
-            FocusRequestEvent event{request.id, status, snapshot.revision(), error};
+            FocusRequestEvent event { request.id, status, snapshot.revision(), error };
             record(focus_events_, FocusRequestEvent(event), diagnostics_.omitted_focus_events);
             record(focus_results_, FocusRequestEvent(event), diagnostics_.evicted_focus_results);
         }
@@ -414,15 +428,15 @@ class InputScopes {
     auto focus_result(FocusRequestId id) const -> Option<FocusRequestEvent> {
         for (const auto &request : requests_)
             if (request.id == id)
-                return Some(FocusRequestEvent{id, FocusRequestStatus::Pending, 0, {}});
+                return Some(FocusRequestEvent { id, FocusRequestStatus::Pending, 0, {} });
         for (const auto &event : focus_results_)
             if (event.id == id)
                 return Some(FocusRequestEvent(event));
         return None();
     }
-    auto poll_events() -> Vec<ScopeEvent> { return rstd::exchange(scope_events_, Vec<ScopeEvent>{}); }
+    auto poll_events() -> Vec<ScopeEvent> { return rstd::exchange(scope_events_, Vec<ScopeEvent> {}); }
     auto poll_focus_events() -> Vec<FocusRequestEvent> {
-        return rstd::exchange(focus_events_, Vec<FocusRequestEvent>{});
+        return rstd::exchange(focus_events_, Vec<FocusRequestEvent> {});
     }
     void close() {
         closed_ = true;
@@ -431,7 +445,7 @@ class InputScopes {
             value.get()->guard.disconnect();
         }
         for (const auto &request : requests_) {
-            FocusRequestEvent event{request.id, FocusRequestStatus::Cancelled, 0, {}};
+            FocusRequestEvent event { request.id, FocusRequestStatus::Cancelled, 0, {} };
             record(focus_events_, FocusRequestEvent(event), diagnostics_.omitted_focus_events);
             record(focus_results_, FocusRequestEvent(event), diagnostics_.evicted_focus_results);
         }

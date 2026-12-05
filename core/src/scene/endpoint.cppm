@@ -6,8 +6,13 @@ import :diagnostics;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class EnqueueResult { Accepted, Busy, Closed, Empty, Allocation };
-enum class TransactionKind { Update, Snapshot };
+enum class EnqueueResult { Accepted,
+                           Busy,
+                           Closed,
+                           Empty,
+                           Allocation };
+enum class TransactionKind { Update,
+                             Snapshot };
 class ApplyEvent {
     RSTD_ENUM(ApplyEvent, (Applied, (vui::Applied value;)),
               (Rejected, (TransactionHeader header; ApplyError error;)),
@@ -23,9 +28,9 @@ struct ApplyTimings {
 class RenderEndpoint {
     RenderScene scene_;
     Option<RenderTransaction> pending_;
-    TransactionKind kind_{};
+    TransactionKind kind_ {};
     Vec<ApplyEvent> events_;
-    bool closed_{};
+    bool closed_ {};
     Option<ApplyTimings> last_timings_;
 
   public:
@@ -50,7 +55,7 @@ class RenderEndpoint {
         if (pending_.is_none())
             return false;
         auto transaction = pending_.take().unwrap();
-        ApplyTimings sample{transaction.header(), kind_, {}, {}};
+        ApplyTimings sample { transaction.header(), kind_, {}, {} };
         CpuTimer timer(options.timings ? &sample.apply : nullptr);
         auto result = kind_ == TransactionKind::Snapshot ? scene_.reset(transaction) : scene_.apply(transaction);
         timer.pause();
@@ -63,7 +68,7 @@ class RenderEndpoint {
             events_.push(ApplyEvent::Rejected(transaction.header(), result.unwrap_err()));
         return true;
     }
-    auto poll_events() -> Vec<ApplyEvent> { return rstd::exchange(events_, Vec<ApplyEvent>{}); }
+    auto poll_events() -> Vec<ApplyEvent> { return rstd::exchange(events_, Vec<ApplyEvent> {}); }
     void close() {
         if (closed_)
             return;

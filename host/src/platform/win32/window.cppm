@@ -12,10 +12,10 @@ using namespace rstd::literals;
 
 struct Win32Snapshot {
     Vec<InputEvent> input;
-    Serial revision{}, dropped{};
-    rstd::uint32_t width{}, height{}, dpi{96};
-    bool redraw{}, close_requested{}, minimized{};
-    bool maximized{};
+    Serial revision {}, dropped {};
+    rstd::uint32_t width {}, height {}, dpi { 96 };
+    bool redraw {}, close_requested {}, minimized {};
+    bool maximized {};
     CornerRadii corners;
 };
 
@@ -24,15 +24,15 @@ class Win32Window {
         InputQueue input;
         InputTraceSource trace;
         NativeInputClock clock;
-        Serial received_clock{new_session()}, revision{}, dropped{};
-        rstd::uint32_t width{}, height{}, dpi{96};
-        rstd::uint32_t minimum_width{}, minimum_height{};
+        Serial received_clock { new_session() }, revision {}, dropped {};
+        rstd::uint32_t width {}, height {}, dpi { 96 };
+        rstd::uint32_t minimum_width {}, minimum_height {};
         Vec<WindowChromeRegion> chrome_regions;
-        Serial chrome_generation{};
-        unsigned surrogate{};
+        Serial chrome_generation {};
+        unsigned surrogate {};
         Option<WindowTransparency> transparency;
-        bool ready{}, opened{}, redraw{}, close_requested{}, minimized{}, tracing{}, fullscreen{},
-            maximized{}, active{true};
+        bool ready {}, opened {}, redraw {}, close_requested {}, minimized {}, tracing {}, fullscreen {},
+            maximized {}, active { true };
     };
     struct Command {
         enum class Kind {
@@ -47,30 +47,30 @@ class Win32Window {
             Restore,
             Maximize
         } kind;
-        ffi::HANDLE done{};
-        int x{}, y{};
-        bool enabled{}, succeeded{};
-        Option<TextInputState> *text{};
-        NativeTextInputResult text_result{NativeTextInputResult::Failed};
+        ffi::HANDLE done {};
+        int x {}, y {};
+        bool enabled {}, succeeded {};
+        Option<TextInputState> *text {};
+        NativeTextInputResult text_result { NativeTextInputResult::Failed };
     };
     static void text_event(void *sink, InputEvent event);
     rstd::sync::Mutex<State> state_;
-    Win32Text text_{this, text_event};
-    rstd::sync::Mutex<Command *> pending_command_{nullptr};
+    Win32Text text_ { this, text_event };
+    rstd::sync::Mutex<Command *> pending_command_ { nullptr };
     Vec<wchar_t> title_;
-    ffi::HANDLE ready_{}, changed_{}, thread_{};
-    ffi::HWND window_{};
-    ffi::HINSTANCE instance_{};
-    ffi::DWORD thread_id_{};
-    unsigned client_buttons_{};
-    Point mouse_position_{};
-    bool tracking_mouse_{}, hovering_maximize_{}, input_capture_{}, releasing_capture_{}, maximize_pressed_{};
-    WindowDecoration decoration_{WindowDecoration::System};
-    Scalar client_corner_radius_{};
-    bool request_alpha_{}, alpha_available_{}, alpha_enabled_{};
-    ffi::WINDOWPLACEMENT windowed_placement_{};
-    ffi::LONG_PTR windowed_style_{};
-    rstd::uint32_t initial_width_{}, initial_height_{};
+    ffi::HANDLE ready_ {}, changed_ {}, thread_ {};
+    ffi::HWND window_ {};
+    ffi::HINSTANCE instance_ {};
+    ffi::DWORD thread_id_ {};
+    unsigned client_buttons_ {};
+    Point mouse_position_ {};
+    bool tracking_mouse_ {}, hovering_maximize_ {}, input_capture_ {}, releasing_capture_ {}, maximize_pressed_ {};
+    WindowDecoration decoration_ { WindowDecoration::System };
+    Scalar client_corner_radius_ {};
+    bool request_alpha_ {}, alpha_available_ {}, alpha_enabled_ {};
+    ffi::WINDOWPLACEMENT windowed_placement_ {};
+    ffi::LONG_PTR windowed_style_ {};
+    rstd::uint32_t initial_width_ {}, initial_height_ {};
     static constexpr wchar_t class_name_[] = L"vui.host.Win32Window";
 
     void changed(State &state) {
@@ -84,7 +84,7 @@ class Win32Window {
     static auto key(ffi::WPARAM value) -> Key;
     static auto point(ffi::POINT cursor, rstd::uint32_t dpi) -> Point {
         auto scale = Scalar(96) / Scalar(dpi ? dpi : 96);
-        return {Scalar(cursor.x) * scale, Scalar(cursor.y) * scale};
+        return { Scalar(cursor.x) * scale, Scalar(cursor.y) * scale };
     }
     auto adjust_frame(ffi::RECT &bounds, rstd::uint32_t dpi) const -> bool;
     auto transparency_for_frame(const State &state) const -> WindowTransparency;
@@ -134,7 +134,7 @@ class Win32Window {
     auto set_minimum_size(int width, int height) -> bool { return execute(Command::Kind::MinimumSize, width, height); }
     auto set_fullscreen(bool enabled) -> bool { return execute(Command::Kind::Fullscreen, 0, 0, enabled); }
     auto set_text_input(Option<TextInputState> value) -> NativeTextInputResult {
-        NativeTextInputResult result{NativeTextInputResult::Failed};
+        NativeTextInputResult result { NativeTextInputResult::Failed };
         return execute(Command::Kind::TextInput, 0, 0, false, &value, &result) ? result : NativeTextInputResult::Failed;
     }
     auto fullscreen() -> bool {
@@ -143,7 +143,7 @@ class Win32Window {
     }
     auto minimum_size() -> Size {
         auto state = state_.lock().unwrap();
-        return {Scalar(state->minimum_width), Scalar(state->minimum_height)};
+        return { Scalar(state->minimum_width), Scalar(state->minimum_height) };
     }
     auto capture(bool enabled) -> bool { return execute(Command::Kind::Capture, 0, 0, enabled); }
     void set_presentation_alpha(bool enabled) {

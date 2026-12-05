@@ -4,7 +4,9 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
-enum class ModifierChange { None, Draw, Layout };
+enum class ModifierChange { None,
+                            Draw,
+                            Layout };
 
 class BehaviorContext {
     UiSession &session_;
@@ -24,7 +26,8 @@ class BehaviorContext {
 struct AttachedBehaviorState {
     virtual ~AttachedBehaviorState() = default;
 };
-template <class T> struct AttachedBehaviorValue final : AttachedBehaviorState {
+template <class T>
+struct AttachedBehaviorValue final : AttachedBehaviorState {
     BindingReceiver<T> receiver;
     explicit AttachedBehaviorValue(T value) : receiver(rstd::move(value)) {}
 };
@@ -42,7 +45,8 @@ struct AttachedBehaviorConfig {
     virtual auto prepare_input(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &, UiNodeRef,
                                NodeStateKey, AttachedBehaviorState &) const -> Result<Binding, InputError> = 0;
 };
-template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
+template <class T>
+struct AttachedBehaviorModel final : AttachedBehaviorConfig {
     using State = typename T::State;
     T value;
     explicit AttachedBehaviorModel(T config) : value(rstd::move(config)) {}
@@ -63,7 +67,7 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
         if constexpr (requires { value.validate(receiver); })
             return value.validate(receiver);
         else
-            return Ok(empty{});
+            return Ok(empty {});
     }
     auto update(AttachedBehaviorState &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> override {
         auto &receiver = *static_cast<AttachedBehaviorValue<State> &>(state).receiver.get();
@@ -82,8 +86,8 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
             }
         }
         // Behaviors without an explicit change result keep their original invalidation.
-        return Ok(rstd::Impled<State, vui::LayoutModifier> ? ModifierChange::Layout :
-                  rstd::Impled<State, vui::DrawModifier> ? ModifierChange::Draw : ModifierChange::None);
+        return Ok(rstd::Impled<State, vui::LayoutModifier> ? ModifierChange::Layout : rstd::Impled<State, vui::DrawModifier> ? ModifierChange::Draw
+                                                                                                                             : ModifierChange::None);
     }
     auto attach(AttachedBehaviorState &state, BehaviorContext &context) const -> ComposeResult<EffectLease> override {
         auto &receiver = static_cast<AttachedBehaviorValue<State> &>(state).receiver;
@@ -94,7 +98,7 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
             else
                 return value.attach(*receiver.get(), context, receiver.downgrade());
         } else
-            return Ok(EffectLease{});
+            return Ok(EffectLease {});
     }
     auto input() const -> bool override { return rstd::Impled<State, vui::Behavior>; }
     auto modifier() const -> bool override {
@@ -104,7 +108,9 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
         -> Result<Binding, UiError> override {
         if constexpr (rstd::Impled<State, vui::LayoutModifier> || rstd::Impled<State, vui::DrawModifier>)
             return document.bind_modifier(
-                target, static_cast<AttachedBehaviorValue<State> &>(state).receiver, role);
+                target,
+                static_cast<AttachedBehaviorValue<State> &>(state).receiver,
+                role);
         else
             return Err(UiError::InvalidValue);
     }
@@ -112,9 +118,7 @@ template <class T> struct AttachedBehaviorModel final : AttachedBehaviorConfig {
                        UiNodeRef target, NodeStateKey role, AttachedBehaviorState &state) const
         -> Result<Binding, InputError> override {
         if constexpr (rstd::Impled<State, vui::Behavior>)
-            return input.prepare_bind_behavior(edit, document, target,
-                                               static_cast<AttachedBehaviorValue<State> &>(state).receiver.downgrade(),
-                                               InputDelivery::EverySample, role);
+            return input.prepare_bind_behavior(edit, document, target, static_cast<AttachedBehaviorValue<State> &>(state).receiver.downgrade(), InputDelivery::EverySample, role);
         else
             return Err(InputError::InvalidSequence);
     }

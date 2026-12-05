@@ -20,7 +20,7 @@ class PaintedSubtree {
 };
 
 struct MutationResult {
-    Serial id{};
+    Serial id {};
     Option<UiError> error;
 };
 class UiChildren {
@@ -41,7 +41,7 @@ class UiChildren {
     }
     UiChildren(UiChildren &&) = default;
     auto operator=(UiChildren &&) -> UiChildren & = default;
-    auto as_slice() const -> slice<UiId> { return ids_ ? (*ids_)->as_slice() : slice<UiId>{}; }
+    auto as_slice() const -> slice<UiId> { return ids_ ? (*ids_)->as_slice() : slice<UiId> {}; }
     auto begin() const { return as_slice().begin(); }
     auto end() const { return as_slice().end(); }
     auto len() const -> usize { return ids_ ? (*ids_)->len() : usize(); }
@@ -56,21 +56,21 @@ struct UiVisual {
     RenderProperties properties;
     DisplayList content;
     UiChildren children;
-    bool hit_test_visible{}, enabled{}, focusable{};
+    bool hit_test_visible {}, enabled {}, focusable {};
     Option<UiId> parent;
-    Serial mount_generation{};
+    Serial mount_generation {};
     Option<ViewportMetrics> viewport;
     Rect layout_bounds;
     Rect layout_rect;
     Option<Rect> layout_slot;
-    bool hit_self{true};
+    bool hit_self { true };
     Option<Rect> text_input_area;
     ModifierGeometry content_geometry;
     UiChildren stacked_children;
-    TextInputAction text_input_action{};
+    TextInputAction text_input_action {};
     TextLinkProjection text_links;
     Point text_links_origin;
-    Serial text_links_revision{}; // Nonzero for declared links even when none are visible.
+    Serial text_links_revision {}; // Nonzero for declared links even when none are visible.
     auto stacking_children() const -> const UiChildren & {
         return stacked_children.is_empty() ? children : stacked_children;
     }
@@ -91,29 +91,32 @@ struct UiVisual {
         return inverse ? text_links.hit(inverse->map(local)) : None<Serial>();
     }
     auto text_links_to_node() const -> Transform {
-        return content_geometry.local_to_node * Transform{.tx = text_links_origin.x, .ty = text_links_origin.y};
+        return content_geometry.local_to_node * Transform { .tx = text_links_origin.x, .ty = text_links_origin.y };
     }
 };
-enum class RevealStatus { Contained, Partial, Hidden, NonInvertible };
+enum class RevealStatus { Contained,
+                          Partial,
+                          Hidden,
+                          NonInvertible };
 struct BringIntoViewResult {
-    RevealStatus status{RevealStatus::Contained};
-    Index scrolled_viewports{};
+    RevealStatus status { RevealStatus::Contained };
+    Index scrolled_viewports {};
 };
 struct UiMountState {
-    bool mounted{};
-    Serial generation{};
+    bool mounted {};
+    Serial generation {};
 };
 struct RelativeGeometry {
     Rect bounds, reference_bounds;
     Transform local_to_reference;
-    Serial mount_generation{}, reference_generation{};
-    bool visible{};
+    Serial mount_generation {}, reference_generation {};
+    bool visible {};
     auto operator==(const RelativeGeometry &) const -> bool = default;
 };
 struct UpdateStats {
-    Serial measurements{}, recordings{}, text_layouts{}, arrangements{}, layout_passes{};
-    Serial measure_cache_hits{}, arrange_cache_hits{};
-    Serial collected_nodes{}, geometry_overrides{};
+    Serial measurements {}, recordings {}, text_layouts {}, arrangements {}, layout_passes {};
+    Serial measure_cache_hits {}, arrange_cache_hits {};
+    Serial collected_nodes {}, geometry_overrides {};
     FullCollectStats full_collect;
     void add(UpdateStats other) {
         measurements += other.measurements;
@@ -129,7 +132,7 @@ struct UpdateStats {
     }
 };
 struct UpdateTimings {
-    Serial document{}, revision{}, layout_revision{};
+    Serial document {}, revision {}, layout_revision {};
     CpuTiming update, layout, paint, collect;
     UpdateStats work;
     Option<UiError> error;
@@ -139,10 +142,11 @@ auto visual_to_parent(const Snapshot &snapshot, const UiVisual &node) -> Transfo
     const auto *parent = node.parent ? snapshot.get(*node.parent) : nullptr;
     return parent ? parent->properties.child_transform * node.properties.transform : node.properties.transform;
 }
-template <class Snapshot> auto surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {
+template <class Snapshot>
+auto surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {
     Transform result;
     auto cursor = Some(id);
-    unsigned depth{};
+    unsigned depth {};
     while (cursor.is_some() && depth++ < 256) {
         auto node = snapshot.get(*cursor);
         if (!node)
@@ -159,7 +163,7 @@ auto visible_surface_bounds(const Snapshot &snapshot, UiId id, Rect local) -> Op
     if (!local.valid() || local.width <= 0 || local.height <= 0)
         return None();
     DocumentRevealRegion region(local);
-    for (unsigned depth{}; depth < 256; ++depth) {
+    for (unsigned depth {}; depth < 256; ++depth) {
         const auto *node = snapshot.get(id);
         if (!node || !node->properties.visible || node->properties.opacity == 0)
             return None();
@@ -222,10 +226,10 @@ auto between_transform(const Snapshot &snapshot, UiId from, UiId to) -> Result<T
     }
     if (source_end != source_path.len()) {
         Transform local_source, local_target;
-        const bool share_child_space = source_end != usize{} && target_end != usize{};
+        const bool share_child_space = source_end != usize {} && target_end != usize {};
         auto accumulate = [&](const auto &path, usize count) {
             Transform local;
-            for (usize i{}; i < count; ++i) {
+            for (usize i {}; i < count; ++i) {
                 const auto &node = *snapshot.get(path[i]);
                 const auto edge = share_child_space && i + usize(1) == count
                                       ? node.properties.transform
@@ -266,10 +270,10 @@ auto relative_geometry(const Snapshot &snapshot, UiId from, UiId to) -> Option<R
     if (transform.is_err())
         return None();
     bool visible = true;
-    UiId targets[]{from, to};
+    UiId targets[] { from, to };
     for (auto id : targets) {
         auto cursor = Some(id);
-        unsigned depth{};
+        unsigned depth {};
         while (cursor.is_some() && depth++ < 256) {
             auto node = snapshot.get(*cursor);
             if (!node)
@@ -280,8 +284,7 @@ auto relative_geometry(const Snapshot &snapshot, UiId from, UiId to) -> Option<R
         if (cursor.is_some())
             return None();
     }
-    return Some(RelativeGeometry{source->layout_bounds, reference->layout_bounds, transform.unwrap(),
-                                 source->mount_generation, reference->mount_generation, visible});
+    return Some(RelativeGeometry { source->layout_bounds, reference->layout_bounds, transform.unwrap(), source->mount_generation, reference->mount_generation, visible });
 }
 class UiDocument;
 class UiUpdate {
@@ -293,19 +296,19 @@ class UiUpdate {
         rstd::sync::OnceLock<Order> order;
     };
     struct Data {
-        Serial document{}, revision{};
+        Serial document {}, revision {};
         Option<UiId> root;
         rstd::sync::Arc<Tree> tree;
         UpdateStats stats;
-        Serial layout_revision{};
+        Serial layout_revision {};
         Option<UpdateTimings> timings;
         Option<Serial> animation_time;
-        bool recorded{};
+        bool recorded {};
         detail::PersistentIndex<UiVisual> nodes;
-        Serial input_eligibility_revision{};
-        usize count{};
-        Serial full_epoch{};
-        Serial hit_revision{}, topology_revision{};
+        Serial input_eligibility_revision {};
+        usize count {};
+        Serial full_epoch {};
+        Serial hit_revision {}, topology_revision {};
 
         auto get(UiId id) const -> const UiVisual * {
             if (!id.valid() || id.session != document)
@@ -368,11 +371,14 @@ class UiUpdate {
             const Data *data;
             usize index;
             auto operator*() const -> const UiVisual & { return Visuals(*data)[index]; }
-            auto operator++() -> Iterator & { ++index; return *this; }
+            auto operator++() -> Iterator & {
+                ++index;
+                return *this;
+            }
             auto operator!=(const Iterator &other) const -> bool { return index != other.index; }
         };
-        auto begin() const -> Iterator { return {data_, {}}; }
-        auto end() const -> Iterator { return {data_, len()}; }
+        auto begin() const -> Iterator { return { data_, {} }; }
+        auto end() const -> Iterator { return { data_, len() }; }
     };
     auto visuals() const -> Visuals { return Visuals(*data_); }
     auto changes_from(const UiUpdate &base) const -> Option<Vec<UiId>> {

@@ -10,14 +10,14 @@ auto XkbDispatch::open() -> Result<rstd::sync::Arc<XkbDispatch>, rstd::dlopn::Er
     if (loaded.is_err())
         return Err(rstd::move(loaded).unwrap_err());
     XkbDispatch api(rstd::move(loaded).unwrap());
-#define LOAD(name)                                                                                                     \
-    {                                                                                                                  \
-        auto symbol = api.library_.symbol<decltype(api.name)>(rstd::ffi::CStr::from_ptr(#name));                       \
-        if (symbol.is_err())                                                                                           \
-            return Err(rstd::move(symbol).unwrap_err());                                                               \
-        api.name = symbol.unwrap();                                                                                    \
-        if (!api.name)                                                                                                 \
-            return Err(rstd::dlopn::Error(String::make("missing " #name " symbol"_str)));                              \
+#define LOAD(name)                                                                               \
+    {                                                                                            \
+        auto symbol = api.library_.symbol<decltype(api.name)>(rstd::ffi::CStr::from_ptr(#name)); \
+        if (symbol.is_err())                                                                     \
+            return Err(rstd::move(symbol).unwrap_err());                                         \
+        api.name = symbol.unwrap();                                                              \
+        if (!api.name)                                                                           \
+            return Err(rstd::dlopn::Error(String::make("missing " #name " symbol"_str)));        \
     }
     LOAD(xkb_context_new);
     LOAD(xkb_context_unref);

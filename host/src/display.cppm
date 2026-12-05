@@ -4,17 +4,19 @@ using namespace rstd::prelude;
 
 export namespace vui::host {
 struct DisplayInfo {
-    Serial id{};
+    Serial id {};
     Option<Rect> bounds;
     Option<Rect> usable_bounds;
     Option<PixelSize> pixel_size;
     Option<Scalar> refresh_hz;
     friend auto operator==(const DisplayInfo &, const DisplayInfo &) -> bool = default;
 };
-enum class DisplayStatus { Unavailable, Available, Unsupported };
+enum class DisplayStatus { Unavailable,
+                           Available,
+                           Unsupported };
 struct DisplaySnapshot {
-    DisplayStatus status{DisplayStatus::Unavailable};
-    Serial revision{};
+    DisplayStatus status { DisplayStatus::Unavailable };
+    Serial revision {};
     Vec<DisplayInfo> outputs;
 };
 }

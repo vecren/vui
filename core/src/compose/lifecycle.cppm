@@ -13,7 +13,8 @@ inline auto context(CallSite site, bool requires_site = true) -> CompositionCont
     require(scope != nullptr, "compose hook requires active evaluation"_str, site.source);
     return scope;
 }
-template <class T, class F> auto initializer(F make) {
+template <class T, class F>
+auto initializer(F make) {
     return [make = rstd::move(make)]() mutable -> ComposeResult<T> {
         if constexpr (rstd::mtp::same_as<decltype(make()), T>)
             return Ok(make());
@@ -59,8 +60,7 @@ template <class T, class F>
 [[clang::annotate("vui.compose.hook.v2")]]
 auto remember(Key key, EffectKeys keys, F make, CallSite site = {}) -> Remembered<T> {
     auto *scope = compiler::context(site);
-    return require(scope->template remember<T>(scope->slot(rstd::move(key)), rstd::move(keys),
-                                               compiler::initializer<T>(rstd::move(make))),
+    return require(scope->template remember<T>(scope->slot(rstd::move(key)), rstd::move(keys), compiler::initializer<T>(rstd::move(make))),
                    site.source);
 }
 template <class T, class F>
@@ -110,7 +110,8 @@ template <class F>
 auto effect(EffectKeys keys, [[clang::annotate("vui.compose.deferred.v2")]] F start, CallSite site = {}) -> void {
     auto *scope = compiler::context(site);
     require(scope->effect(
-                scope->slot(site.id), rstd::move(keys),
+                scope->slot(site.id),
+                rstd::move(keys),
                 [start = rstd::move(start)](CommittedContext &context) mutable -> ComposeResult<EffectLease> {
                     if constexpr (requires { start(context); }) {
                         if constexpr (rstd::mtp::same_as<decltype(start(context)), EffectLease>)

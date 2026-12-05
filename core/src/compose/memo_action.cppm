@@ -8,14 +8,14 @@ using namespace rstd::prelude;
 export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
 struct MemoActionInput {
-    CallSite site{};
+    CallSite site {};
     EffectKeys captures;
 };
 
 template <class... Values>
 [[clang::annotate("vui.compose.memo-action-input.v1")]]
 auto memo_action_input(CallSite site, Values... values) -> MemoActionInput {
-    return {site, EffectKeys{Key{static_cast<Serial>(values)}...}};
+    return { site, EffectKeys { Key { static_cast<Serial>(values) }... } };
 }
 }
 
@@ -27,10 +27,13 @@ auto memo_action([[clang::annotate("vui.compose.deferred.v2")]] F callback, comp
     using Callback = Action<Signature>;
     auto *scope = compiler::current();
     if (!input.site.id || !scope)
-        return Callback{rstd::move(callback)};
+        return Callback { rstd::move(callback) };
     auto saved = require(scope->template remember<Callback>(
-                             scope->slot(input.site.id), rstd::move(input.captures),
-                             [&callback]() -> ComposeResult<Callback> { return Ok(Callback{rstd::move(callback)}); }),
+                             scope->slot(input.site.id),
+                             rstd::move(input.captures),
+                             [&callback]() -> ComposeResult<Callback> {
+                                 return Ok(Callback { rstd::move(callback) });
+                             }),
                          input.site.source);
     return *require(saved.get(), input.site.source);
 }

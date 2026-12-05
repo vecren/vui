@@ -19,49 +19,65 @@ import rstd.dlopn;
 namespace vui::host::detail {
 using namespace rstd::prelude;
 
-enum class X11WindowError { State, InvalidSize, Connection, Window, Protocol };
+enum class X11WindowError { State,
+                            InvalidSize,
+                            Connection,
+                            Window,
+                            Protocol };
 
 class X11Window {
     friend struct X11TextTest;
     friend struct X11ConnectionTest;
     friend struct X11InputTest;
     X11Connection connection_;
-    X11Text text_{this, [](void *data, InputEvent event) { static_cast<X11Window *>(data)->emit(rstd::move(event)); },
-                  [](void *data) { ++static_cast<X11Window *>(data)->dropped_input_; }};
+    X11Text text_ { this, [](void *data, InputEvent event) {
+                       static_cast<X11Window *>(data)->emit(rstd::move(event));
+                   },
+                    [](void *data) {
+                        ++static_cast<X11Window *>(data)->dropped_input_;
+                    } };
     NativeInputClock native_clock_;
-    X11Input xi_{this, [](void *data, InputEvent event) { static_cast<X11Window *>(data)->emit(rstd::move(event)); },
-                 [](void *data) { ++static_cast<X11Window *>(data)->dropped_input_; }, native_clock_};
-    X11Clipboard clipboard_{
-        this, [](void *data, InputEvent event) { static_cast<X11Window *>(data)->emit(rstd::move(event)); }};
+    X11Input xi_ { this, [](void *data, InputEvent event) {
+                      static_cast<X11Window *>(data)->emit(rstd::move(event));
+                  },
+                   [](void *data) {
+                       ++static_cast<X11Window *>(data)->dropped_input_;
+                   },
+                   native_clock_ };
+    X11Clipboard clipboard_ {
+        this, [](void *data, InputEvent event) {
+            static_cast<X11Window *>(data)->emit(rstd::move(event));
+        }
+    };
     X11ClipboardOwner clipboard_owner_;
     X11State state_;
     X11Displays displays_;
     Vec<ffi::pollfd> pollfds_;
     Vec<X11InternalConnection> poll_connections_;
-    ffi::Window window_{};
-    ffi::Atom protocols_{}, delete_window_{}, supported_atom_{}, state_atom_{}, fullscreen_atom_{};
-    ffi::Atom maximized_horizontal_atom_{}, maximized_vertical_atom_{}, move_resize_atom_{};
-    WindowDecoration decoration_policy_{WindowDecoration::System};
+    ffi::Window window_ {};
+    ffi::Atom protocols_ {}, delete_window_ {}, supported_atom_ {}, state_atom_ {}, fullscreen_atom_ {};
+    ffi::Atom maximized_horizontal_atom_ {}, maximized_vertical_atom_ {}, move_resize_atom_ {};
+    WindowDecoration decoration_policy_ { WindowDecoration::System };
     Vec<WindowChromeRegion> chrome_regions_;
-    Serial chrome_generation_{};
+    Serial chrome_generation_ {};
     Option<int> chrome_pointer_;
     CaptionGesture caption_;
-    unsigned chrome_cursor_edges_{}, applied_cursor_edges_{};
+    unsigned chrome_cursor_edges_ {}, applied_cursor_edges_ {};
     Option<PointerCursorState> pointer_cursor_;
     Option<CursorShape> applied_control_cursor_;
     Option<rstd::dlopn::Library> cursor_library_;
     using LoadCursor = ffi::Cursor (*)(ffi::Display *, const char *);
-    LoadCursor load_cursor_{};
-    bool cursor_library_checked_{};
-    rstd::uint32_t width_{}, height_{};
-    rstd::uint32_t minimum_width_{}, minimum_height_{};
-    rstd::uint64_t revision_{};
-    bool close_requested_{};
-    bool detectable_repeat_{}, pointer_grabbed_{}, pressed_[256]{};
+    LoadCursor load_cursor_ {};
+    bool cursor_library_checked_ {};
+    rstd::uint32_t width_ {}, height_ {};
+    rstd::uint32_t minimum_width_ {}, minimum_height_ {};
+    rstd::uint64_t revision_ {};
+    bool close_requested_ {};
+    bool detectable_repeat_ {}, pointer_grabbed_ {}, pressed_[256] {};
     InputQueue input_;
     InputTraceSource input_trace_;
-    bool trace_input_{};
-    Serial dropped_input_{}, sample_clock_{new_session()};
+    bool trace_input_ {};
+    Serial dropped_input_ {}, sample_clock_ { new_session() };
 
     void emit(InputEvent input);
     auto request_wm_state(bool enabled, ffi::Atom first, ffi::Atom second = 0) -> bool;
@@ -81,8 +97,7 @@ class X11Window {
         clipboard_owner_.expire();
     }
     static auto modifiers(unsigned state) -> Modifiers {
-        return {bool(state & ffi::ShiftMask), bool(state & ffi::ControlMask), bool(state & ffi::Mod1Mask),
-                bool(state & ffi::Mod4Mask)};
+        return { bool(state & ffi::ShiftMask), bool(state & ffi::ControlMask), bool(state & ffi::Mod1Mask), bool(state & ffi::Mod4Mask) };
     }
 
     auto fail(X11WindowError error) -> Result<empty, X11WindowError> {
@@ -154,11 +169,11 @@ class X11Window {
     auto close_requested() const -> bool { return close_requested_; }
     auto width() const -> rstd::uint32_t { return width_; }
     auto height() const -> rstd::uint32_t { return height_; }
-    auto minimum_size() const -> Size { return {Scalar(minimum_width_), Scalar(minimum_height_)}; }
+    auto minimum_size() const -> Size { return { Scalar(minimum_width_), Scalar(minimum_height_) }; }
     auto revision() const -> rstd::uint64_t { return revision_; }
     auto has_input() const -> bool { return !input_.is_empty() || dropped_input_ != 0; }
     void set_input_tracing(bool enabled) { trace_input_ = enabled; }
     auto take_input() -> Vec<InputEvent> { return input_.take(); }
-    auto take_dropped_input() -> Serial { return rstd::exchange(dropped_input_, Serial{}); }
+    auto take_dropped_input() -> Serial { return rstd::exchange(dropped_input_, Serial {}); }
 };
 } // namespace vui::host::detail

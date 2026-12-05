@@ -6,7 +6,7 @@ using RasterBounds = FrameClipBounds;
 namespace visibility {
 // Bound float operations, including fused multiply-add and rounding near cancellation.
 struct Range {
-    double low{}, high{};
+    double low {}, high {};
     Range(double value);
     Range(double low, double high) : low(low), high(high) {}
     static auto rounded(double low, double high) -> Range;
@@ -24,8 +24,8 @@ auto quad_inside(const DrawData &data, VkExtent2D extent, RasterBounds bounds) -
 struct QuadMapping {
     DrawData key;
     Range a, c, b, d;
-    Range mx{0}, my{0};
-    bool valid{true};
+    Range mx { 0 }, my { 0 };
+    bool valid { true };
     explicit QuadMapping(const DrawData &data);
     auto matches(const DrawData &data) const -> bool;
     auto quad(const DrawData &data, VkExtent2D extent) const -> Option<RasterBounds>;
@@ -33,14 +33,14 @@ struct QuadMapping {
 auto outside(RasterBounds a, RasterBounds b) -> bool;
 auto intersect(RasterBounds a, RasterBounds b) -> RasterBounds;
 struct ClipTolerance {
-    double aa_margin{}, shape_magnitude{};
+    double aa_margin {}, shape_magnitude {};
 };
 struct ClipCoverage {
     RasterBounds outer;
     Option<RasterBounds> keep;
-    Index parent{no_clip};
+    Index parent { no_clip };
     ClipTolerance tolerance;
-    bool empty{};
+    bool empty {};
     Option<RasterBounds> inner;
 };
 void prepare_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, float scale_y, bool restrict_outer);

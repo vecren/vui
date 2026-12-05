@@ -513,7 +513,7 @@ inline auto set_style(HWND window, LONG_PTR style) -> bool {
     return previous != 0 || GetLastError() == 0;
 }
 inline auto configure_window_alpha(HWND window, bool enabled) -> bool {
-    DWM_BLURBEHIND blur{DWM_BB_ENABLE, enabled, nullptr, FALSE};
+    DWM_BLURBEHIND blur { DWM_BB_ENABLE, enabled, nullptr, FALSE };
     if (enabled) {
         blur.hRgnBlur = CreateRectRgn(0, 0, 0, 0);
         if (!blur.hRgnBlur)
@@ -526,7 +526,7 @@ inline auto configure_window_alpha(HWND window, bool enabled) -> bool {
     return SUCCEEDED(result);
 }
 inline void configure_client_frame(HWND window, bool frameless, bool transparent) {
-    const MARGINS margins{0, 0, 0, transparent ? 0 : 1};
+    const MARGINS margins { 0, 0, 0, transparent ? 0 : 1 };
     (void)DwmExtendFrameIntoClientArea(window, &margins);
     const DWMNCRENDERINGPOLICY policy = transparent ? DWMNCRP_DISABLED : DWMNCRP_USEWINDOWSTYLE;
     (void)DwmSetWindowAttribute(window, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));

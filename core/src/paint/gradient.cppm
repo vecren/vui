@@ -4,15 +4,19 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class GradientKind { Linear, Radial };
-enum class GradientSpread { Pad, Repeat, Reflect };
-enum class GradientInterpolation { LinearRgb, Srgb };
+enum class GradientKind { Linear,
+                          Radial };
+enum class GradientSpread { Pad,
+                            Repeat,
+                            Reflect };
+enum class GradientInterpolation { LinearRgb,
+                                   Srgb };
 
 struct GradientStop {
-    Scalar offset{};
+    Scalar offset {};
     Color color;
     // Additional alpha that preserves the stop's interpolation color.
-    float opacity{1};
+    float opacity { 1 };
 };
 
 class Gradient {
@@ -68,7 +72,7 @@ struct GradientPaint {
     Transform transform;
     Color modulation;
 
-    explicit GradientPaint(Gradient value, Transform to_local = {}, Color modulation = {1, 1, 1, 1})
+    explicit GradientPaint(Gradient value, Transform to_local = {}, Color modulation = { 1, 1, 1, 1 })
         : gradient(rstd::move(value)), transform(to_local), modulation(modulation) {}
 
     auto valid() const -> bool { return modulation.valid() && transform.inverse().is_some(); }

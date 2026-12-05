@@ -17,11 +17,11 @@ auto VisualBuilder::build_impl(UiUpdate update) -> Result<RenderTransaction, Pub
         return Err(PublishError::ForeignDocument);
     if (applied_ && update.revision() < applied_->update.revision())
         return Err(PublishError::StaleUpdate);
-    if (applied_revision_ == ~Serial{})
+    if (applied_revision_ == ~Serial {})
         return Err(PublishError::Limit);
     document_ = update.document();
-    Published next{rstd::move(update), applied_ ? applied_->generations : UiFrame::Generations{}, applied_revision_ + 1};
-    TransactionBuilder transaction({session_, applied_revision_, next.revision, next.update.revision()});
+    Published next { rstd::move(update), applied_ ? applied_->generations : UiFrame::Generations {}, applied_revision_ + 1 };
+    TransactionBuilder transaction({ session_, applied_revision_, next.revision, next.update.revision() });
     Vec<const UiVisual *> creates;
     rstd::collections::HashMap<Index, const UiVisual *> parents;
     auto destroy = [&](const UiVisual &old) {
@@ -82,7 +82,7 @@ auto VisualBuilder::build_impl(UiUpdate update) -> Result<RenderTransaction, Pub
     }
     // Resolve edges only after every replacement has its new generation.
     for (auto node : creates) {
-        if (next_generation_ == ~Serial{})
+        if (next_generation_ == ~Serial {})
             return Err(PublishError::Limit);
         next.generations.set(node->id.slot, next_generation_++);
     }

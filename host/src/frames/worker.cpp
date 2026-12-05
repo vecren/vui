@@ -9,17 +9,19 @@ void ThreadedFrames::collect() {
     Option<DiagnosticCompletion> completion;
     {
         auto lock = channel_->mutex.lock().unwrap();
-        events = rstd::exchange(channel_->events, Vec<FrameEvent>{});
-        released = rstd::exchange(channel_->released, Vec<Serial>{});
+        events = rstd::exchange(channel_->events, Vec<FrameEvent> {});
+        released = rstd::exchange(channel_->released, Vec<Serial> {});
         status_ = channel_->status.clone();
         snapshot_ = channel_->snapshot;
         if (diagnostics_)
-            completion = rstd::exchange(channel_->completion, Option<DiagnosticCompletion>{});
+            completion = rstd::exchange(channel_->completion, Option<DiagnosticCompletion> {});
     }
     if (completion)
         observe_diagnostic_completion(*completion);
     for (auto id : released)
-        leases_.retain([id](const Lease &lease) { return lease.request != id; });
+        leases_.retain([id](const Lease &lease) {
+            return lease.request != id;
+        });
     for (auto &event : events) {
         if (event.capture == capture_pending_ && event.capture)
             capture_pending_ = 0;
@@ -60,7 +62,7 @@ auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
     if (!diagnostics_)
         return {};
     auto &diagnostics = **diagnostics_;
-    detail::DiagnosticSample sample{diagnostics.intervals_ms.as_slice()};
+    detail::DiagnosticSample sample { diagnostics.intervals_ms.as_slice() };
     if (auto advance = session_.last_advance_timings(); advance && !advance->error && advance->advance.calls) {
         sample.ui_ms = Some(Scalar(advance->advance.nanoseconds / 1'000'000.));
         sample.ui_revision = Some(advance->ui_revision);
@@ -100,7 +102,7 @@ auto ThreadedFrames::request() -> Result<Serial, FrameRequestError> {
         return Err(FrameRequestError::Faulted);
     if (events_.len() >= usize(48))
         return Err(FrameRequestError::Busy);
-    if (next_request_ == ~Serial{})
+    if (next_request_ == ~Serial {})
         return Err(FrameRequestError::Limit);
     detail::finish_pending_request(pending_, events_, FrameEventType::Skipped);
     pending_ = Some(++next_request_);
@@ -109,14 +111,14 @@ auto ThreadedFrames::request() -> Result<Serial, FrameRequestError> {
 
 auto ThreadedFrames::change_surface(gpu::SurfaceHost *host, Serial generation) -> Result<empty, gpu::Error> {
     if (worker_.is_none() || closing_ || (host && !generation))
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     collect();
     detail::finish_pending_request(pending_, events_, FrameEventType::Cancelled);
     auto lock = channel_->mutex.lock().unwrap();
-    if (channel_->stopped || channel_->control.surface_request == ~Serial{})
-        return Err(gpu::Error{gpu::Stage::State});
+    if (channel_->stopped || channel_->control.surface_request == ~Serial {})
+        return Err(gpu::Error { gpu::Stage::State });
     if (channel_->packet.is_some()) {
-        channel_->events.push({channel_->request, FrameEventType::Cancelled});
+        channel_->events.push({ channel_->request, FrameEventType::Cancelled });
         channel_->released.push(Serial(channel_->request));
         channel_->packet = None();
     }
@@ -132,10 +134,10 @@ auto ThreadedFrames::change_surface(gpu::SurfaceHost *host, Serial generation) -
     while (channel_->surface_completed < request && !channel_->stopped)
         channel_->changed.wait(lock);
     if (channel_->surface_completed != request)
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     if (channel_->surface_error.is_some())
         return Err(*channel_->surface_error);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void ThreadedFrames::set_surface(VkExtent2D extent, Serial generation) {
@@ -223,20 +225,20 @@ void ThreadedFrames::set_frame_interval(Serial value) {
 
 auto ThreadedFrames::set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
     if (!windowed_ || closing_ || unsigned(mode) > unsigned(gpu::PresentMode::FifoRelaxed))
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     auto lock = channel_->mutex.lock().unwrap();
     channel_->control.mode = mode;
     ++channel_->control.revision;
     channel_->changed.notify_one();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ThreadedFrames::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error> {
     if (bytes > gpu::max_retained_image_cache_bytes)
-        return Err(gpu::Error{gpu::Stage::Unsupported});
+        return Err(gpu::Error { gpu::Stage::Unsupported });
     auto lock = channel_->mutex.lock().unwrap();
     if (closing_ || channel_->stopped || channel_->status.closing)
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     if (channel_->status.fault.is_some())
         return Err(*channel_->status.fault);
     auto &control = channel_->control;
@@ -245,7 +247,7 @@ auto ThreadedFrames::set_retained_image_cache_bytes(Serial bytes) -> Result<empt
         ++control.revision;
         channel_->changed.notify_one();
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ThreadedFrames::enqueue_capture(Option<CaptureSelection> selection) -> Result<Serial, FrameRequestError> {
@@ -254,14 +256,14 @@ auto ThreadedFrames::enqueue_capture(Option<CaptureSelection> selection) -> Resu
         return Err(FrameRequestError::Closing);
     if (capture_pending_)
         return Err(FrameRequestError::Busy);
-    if (next_capture_ == ~Serial{})
+    if (next_capture_ == ~Serial {})
         return Err(FrameRequestError::Limit);
     auto lock = channel_->mutex.lock().unwrap();
     if (channel_->stopped || channel_->status.closing)
         return Err(FrameRequestError::Closing);
     if (channel_->status.fault.is_some())
         return Err(FrameRequestError::Faulted);
-    channel_->capture = Some(CaptureRequest{++next_capture_, selection});
+    channel_->capture = Some(CaptureRequest { ++next_capture_, selection });
     capture_pending_ = next_capture_;
     channel_->changed.notify_one();
     return Ok(next_capture_);
@@ -272,36 +274,36 @@ auto ThreadedFrames::pump_pending(FrameTiming timing) -> Result<empty, gpu::Erro
     if (status_.fault.is_some() && !closing_)
         return Err(*status_.fault);
     if (closing_ || status_.closing || status_.closed || pending_.is_none() || events_.len() >= usize(48))
-        return Ok(empty{});
+        return Ok(empty {});
     auto opportunity = packet_opportunity(timing);
     if (!opportunity)
-        return Ok(empty{});
+        return Ok(empty {});
     auto planned = detail::plan_frame_packet(session_, draw_.culling, diagnostic_draws());
     if (planned.is_err()) {
         auto error = planned.unwrap_err();
         if (error == FrameError::Busy)
-            return Ok(empty{});
-        events_.push({*pending_, FrameEventType::Failed, {}, 0, {}, {}, Some(error)});
+            return Ok(empty {});
+        events_.push({ *pending_, FrameEventType::Failed, {}, 0, {}, {}, Some(error) });
         pending_ = None();
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto packet = rstd::move(planned).unwrap();
     if (!packet.plan.concurrent_rendering()) {
-        events_.push({*pending_,
-                      FrameEventType::Failed,
-                      Some(packet.plan.identity()),
-                      0,
-                      {},
-                      {},
-                      Some(FrameError::ThreadUnsafe)});
+        events_.push({ *pending_,
+                       FrameEventType::Failed,
+                       Some(packet.plan.identity()),
+                       0,
+                       {},
+                       {},
+                       Some(FrameError::ThreadUnsafe) });
         pending_ = None();
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto id = *pending_;
     if (paced_)
         consumed_opportunity_ = opportunity_;
     packet.timing = *opportunity;
-    leases_.push({id, FramePlan(packet.plan), Some(UiFrame(*packet.view))});
+    leases_.push({ id, FramePlan(packet.plan), Some(UiFrame(*packet.view)) });
     packet.frozen = true;
     {
         auto lock = channel_->mutex.lock().unwrap();
@@ -311,7 +313,7 @@ auto ThreadedFrames::pump_pending(FrameTiming timing) -> Result<empty, gpu::Erro
     }
     pending_ = None();
     channel_->changed.notify_one();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void ThreadedFrames::close() {

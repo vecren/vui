@@ -9,14 +9,14 @@ auto XlibDispatch::open() -> Option<XlibDispatch> {
     if (opened.is_err())
         return None();
     auto result = XlibDispatch(rstd::move(opened).unwrap());
-#define LOAD(name)                                                                                                     \
-    {                                                                                                                  \
-        auto symbol = result.library_.symbol<decltype(result.name)>(rstd::ffi::CStr::from_ptr(#name));                 \
-        if (symbol.is_err())                                                                                           \
-            return None();                                                                                             \
-        result.name = rstd::move(symbol).unwrap();                                                                     \
-        if (!result.name)                                                                                              \
-            return None();                                                                                             \
+#define LOAD(name)                                                                                     \
+    {                                                                                                  \
+        auto symbol = result.library_.symbol<decltype(result.name)>(rstd::ffi::CStr::from_ptr(#name)); \
+        if (symbol.is_err())                                                                           \
+            return None();                                                                             \
+        result.name = rstd::move(symbol).unwrap();                                                     \
+        if (!result.name)                                                                              \
+            return None();                                                                             \
     }
     LOAD(XCloseDisplay);
     LOAD(XSetClassHint);
@@ -105,25 +105,22 @@ auto XlibDispatch::destroy_callback(XIM im, XIMCallback *callback) const -> char
     return XSetIMValues(im, XNDestroyCallback, callback, nullptr);
 }
 auto XlibDispatch::create_context(XIM im, Window window, XIMCallback *callback) const -> XIC {
-    return XCreateIC(im, XNInputStyle, input_style, XNClientWindow, window, XNFocusWindow, window, XNDestroyCallback,
-                     callback, nullptr);
+    return XCreateIC(im, XNInputStyle, input_style, XNClientWindow, window, XNFocusWindow, window, XNDestroyCallback, callback, nullptr);
 }
 auto XlibDispatch::create_callback_context(XIM im, Window window, unsigned long style, XIMCallback *destroy,
                                            XIMCallback *start, XIMCallback *done, XIMCallback *draw,
                                            XIMCallback *caret) const -> XIC {
-    auto attrs = XVaCreateNestedList(0, XNPreeditStartCallback, start, XNPreeditDoneCallback, done,
-                                     XNPreeditDrawCallback, draw, XNPreeditCaretCallback, caret, nullptr);
+    auto attrs = XVaCreateNestedList(0, XNPreeditStartCallback, start, XNPreeditDoneCallback, done, XNPreeditDrawCallback, draw, XNPreeditCaretCallback, caret, nullptr);
     if (!attrs)
         return static_cast<XIC>(nullptr);
-    auto context = XCreateIC(im, XNInputStyle, style, XNClientWindow, window, XNFocusWindow, window, XNDestroyCallback,
-                             destroy, XNPreeditAttributes, attrs, nullptr);
+    auto context = XCreateIC(im, XNInputStyle, style, XNClientWindow, window, XNFocusWindow, window, XNDestroyCallback, destroy, XNPreeditAttributes, attrs, nullptr);
     XFree(attrs);
     return context;
 }
 auto XlibDispatch::create_fontset(Display *display) const -> XFontSet {
-    char **missing{};
-    int count{};
-    char *fallback{};
+    char **missing {};
+    int count {};
+    char *fallback {};
     auto font = XCreateFontSet(display, "fixed,*", &missing, &count, &fallback);
     if (missing)
         XFreeStringList(missing);
@@ -134,8 +131,7 @@ auto XlibDispatch::create_position_context(XIM im, Window window, unsigned long 
     auto attrs = XVaCreateNestedList(0, XNSpotLocation, spot, XNFontSet, font, nullptr);
     if (!attrs)
         return static_cast<XIC>(nullptr);
-    auto context = XCreateIC(im, XNInputStyle, style, XNClientWindow, window, XNFocusWindow, window, XNDestroyCallback,
-                             destroy, XNPreeditAttributes, attrs, nullptr);
+    auto context = XCreateIC(im, XNInputStyle, style, XNClientWindow, window, XNFocusWindow, window, XNDestroyCallback, destroy, XNPreeditAttributes, attrs, nullptr);
     XFree(attrs);
     return context;
 }
@@ -148,7 +144,7 @@ auto XlibDispatch::set_spot(XIC context, XPoint *spot) const -> bool {
     return !error;
 }
 auto XlibDispatch::get_spot(XIC context, XPoint *spot) const -> bool {
-    XPoint *result{};
+    XPoint *result {};
     auto attrs = XVaCreateNestedList(0, XNSpotLocation, &result, nullptr);
     if (!attrs)
         return false;

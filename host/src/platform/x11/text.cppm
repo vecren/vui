@@ -11,24 +11,24 @@ using namespace rstd::literals;
 
 class X11Text {
     friend struct X11TextTest;
-    void *sink_{};
-    void (*emit_)(void *, InputEvent){};
-    void (*drop_)(void *){};
-    const ffi::XlibDispatch *xlib_{};
+    void *sink_ {};
+    void (*emit_)(void *, InputEvent) {};
+    void (*drop_)(void *) {};
+    const ffi::XlibDispatch *xlib_ {};
     Option<rstd::sync::Arc<ffi::XkbDispatch>> xkb_;
-    ffi::Display *display_{};
-    ffi::Window window_{};
-    ffi::XIM im_{};
-    ffi::XIC ic_{};
-    ffi::XFontSet font_{};
-    ffi::XPoint spot_{};
-    ffi::xkb_context *key_context_{};
+    ffi::Display *display_ {};
+    ffi::Window window_ {};
+    ffi::XIM im_ {};
+    ffi::XIC ic_ {};
+    ffi::XFontSet font_ {};
+    ffi::XPoint spot_ {};
+    ffi::xkb_context *key_context_ {};
     KeyboardCompose compose_;
     X11TextCodec codec_;
     X11Preedit preedit_;
-    unsigned long event_mask_{};
-    bool registered_{}, focused_{}, ic_focused_{}, suppress_{}, preedit_live_{}, callbacks_{}, positioned_{};
-    Serial preedit_session_{};
+    unsigned long event_mask_ {};
+    bool registered_ {}, focused_ {}, ic_focused_ {}, suppress_ {}, preedit_live_ {}, callbacks_ {}, positioned_ {};
+    Serial preedit_session_ {};
     Option<TextInputState> state_;
 
     static auto spot(Rect area, ffi::XPoint &point) -> bool;

@@ -18,7 +18,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
     Option<UiNodeRef> active_ref;
     auto operation = UiEditOperation::Handle;
     auto fail = [&](UiError error) -> Result<PreparedEdit, UiEditError> {
-        return Err(UiEditError{error, active_ref, operation});
+        return Err(UiEditError { error, active_ref, operation });
     };
     if (!can_route())
         return fail(UiError::Routing);
@@ -71,7 +71,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         if (resolve(id)->parent.is_some())
             edit.existing(*resolve(id)->parent);
     }
-    for (usize i{}; i < edit.entries_.len(); ++i) {
+    for (usize i {}; i < edit.entries_.len(); ++i) {
         auto existing = edit.entries_[i].existing;
         if (existing.is_none())
             continue;
@@ -86,7 +86,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         auto node = resolve(*existing);
         if (edit.entries_[i].children.is_some())
             for (auto child : node->children) {
-                bool retired{};
+                bool retired {};
                 for (auto removed : result.retired_)
                     retired |= is_descendant(removed, child).unwrap();
                 if (!retired)
@@ -96,10 +96,10 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             edit.existing(*node->parent);
     }
     result.indices_ = rstd::move(edit.indices_);
-    usize next_slot{};
-    usize entry_index{};
+    usize next_slot {};
+    usize entry_index {};
     for (auto &entry : edit.entries_) {
-        active_ref = Some(UiNodeRef{edit.owner_, entry_index++});
+        active_ref = Some(UiNodeRef { edit.owner_, entry_index++ });
         operation = UiEditOperation::Handle;
         typename PreparedEdit::Entry prepared;
         if (entry.existing.is_some()) {
@@ -110,27 +110,26 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             for (auto child : node->children)
                 prepared.children.push(UiId(child));
         } else {
-            for (usize i{}; i < recyclable.len(); ++i) {
+            for (usize i {}; i < recyclable.len(); ++i) {
                 const auto id = recyclable[i];
-                if (id.generation >= ~Serial{} - 1 || resolve(id)->kind != entry.kind)
+                if (id.generation >= ~Serial {} - 1 || resolve(id)->kind != entry.kind)
                     continue;
-                prepared.id = {session_, id.slot, id.generation + 1};
+                prepared.id = { session_, id.slot, id.generation + 1 };
                 recyclable.remove(i);
                 break;
             }
             if (!prepared.id.valid()) {
                 while (next_slot < slots_.len() &&
-                       (slots_[next_slot].node.is_some() || slots_[next_slot].generation == ~Serial{}))
+                       (slots_[next_slot].node.is_some() || slots_[next_slot].generation == ~Serial {}))
                     ++next_slot;
                 if (next_slot >= usize(1'000'000))
                     return fail(UiError::Limit);
-                prepared.id = {session_, Index(next_slot.to_primitive()),
-                               next_slot < slots_.len() ? slots_[next_slot].generation : 1};
+                prepared.id = { session_, Index(next_slot.to_primitive()), next_slot < slots_.len() ? slots_[next_slot].generation : 1 };
                 ++next_slot;
             }
             if (unsigned(entry.kind) > unsigned(LayoutKind::Item))
                 return fail(UiError::InvalidValue);
-            prepared.fresh = Some(Node(entry.kind, NodeStyle{}));
+            prepared.fresh = Some(Node(entry.kind, NodeStyle {}));
             if (entry.kind == LayoutKind::Viewport)
                 prepared.fresh->viewport = Some(Box<ViewportLayout>::make());
             if (entry.kind == LayoutKind::Text)
@@ -171,9 +170,9 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             prepared.patches.push(rstd::move(patch));
         }
         for (const auto &state : node->states)
-            prepared.state_types.push({state.key, state.value->type()});
+            prepared.state_types.push({ state.key, state.value->type() });
         for (const auto &state : prepared.states)
-            prepared.state_types.push({state.key, state.value->type()});
+            prepared.state_types.push({ state.key, state.value->type() });
         if (entry.children_owner.is_some()) {
             operation = UiEditOperation::Children;
             auto permit = *entry.children_owner;
@@ -311,8 +310,8 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             result.indices_.insert(prepared.id, result.entries_.len());
         result.entries_.push(rstd::move(prepared));
     }
-    for (usize i{}; i < edit.entries_.len(); ++i) {
-        active_ref = Some(UiNodeRef{edit.owner_, i});
+    for (usize i {}; i < edit.entries_.len(); ++i) {
+        active_ref = Some(UiNodeRef { edit.owner_, i });
         operation = UiEditOperation::Children;
         auto &source = edit.entries_[i];
         auto &entry = result.entries_[i];
@@ -336,8 +335,8 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                 previous->parent = None();
         entry.children.clear();
     }
-    for (usize i{}; i < edit.entries_.len(); ++i) {
-        active_ref = Some(UiNodeRef{edit.owner_, i});
+    for (usize i {}; i < edit.entries_.len(); ++i) {
+        active_ref = Some(UiNodeRef { edit.owner_, i });
         operation = UiEditOperation::Children;
         auto &source = edit.entries_[i];
         auto &entry = result.entries_[i];
@@ -369,7 +368,9 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
     for (auto removed : result.retired_) {
         auto parent = resolve(removed)->parent;
         if (parent.is_some())
-            result.lookup(*parent)->children.retain([&](UiId id) { return id != removed; });
+            result.lookup(*parent)->children.retain([&](UiId id) {
+                return id != removed;
+            });
     }
     for (auto &entry : result.entries_) {
         entry.children.retain([&](UiId id) {
@@ -380,7 +381,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             entry.relation_changed = old->parent != entry.parent;
             entry.children_changed = old->children.len() != entry.children.len();
             if (!entry.children_changed)
-                for (usize i{}; i < entry.children.len(); ++i)
+                for (usize i {}; i < entry.children.len(); ++i)
                     entry.children_changed |= old->children[i] != entry.children[i];
         } else {
             entry.relation_changed = entry.parent.is_some();
@@ -403,10 +404,10 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
     };
     entry_index = usize();
     for (auto &entry : result.entries_) {
-        active_ref = Some(UiNodeRef{edit.owner_, entry_index++});
+        active_ref = Some(UiNodeRef { edit.owner_, entry_index++ });
         operation = UiEditOperation::Relation;
         auto cursor = entry.parent;
-        Index depth{};
+        Index depth {};
         while (cursor.is_some()) {
             if (*cursor == entry.id)
                 return fail(UiError::Cycle);
@@ -421,10 +422,10 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         auto node = entry.fresh.is_some() ? &*entry.fresh : resolve(entry.id);
         node->states.reserve(entry.states.len());
     }
-    for (usize i{}; i < edit.entries_.len(); ++i) {
+    for (usize i {}; i < edit.entries_.len(); ++i) {
         if (!edit.entries_[i].preserve_mount)
             continue;
-        active_ref = Some(UiNodeRef{edit.owner_, i});
+        active_ref = Some(UiNodeRef { edit.owner_, i });
         operation = UiEditOperation::Relation;
         auto &entry = result.entries_[i];
         if (entry.created || !mounted(entry.id))
@@ -433,8 +434,8 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         if (allowed.is_err())
             return fail(allowed.unwrap_err());
         auto cursor = Some(entry.id);
-        bool connected{};
-        for (Index depth{}; cursor.is_some() && depth < depth_limit_; ++depth) {
+        bool connected {};
+        for (Index depth {}; cursor.is_some() && depth < depth_limit_; ++depth) {
             for (auto retired : result.retired_)
                 if (*cursor == retired)
                     return fail(UiError::InvalidValue);
@@ -444,7 +445,8 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             }
             auto candidate = result.lookup(*cursor);
             auto live = resolve(*cursor);
-            cursor = candidate ? candidate->parent : live ? live->parent : None<UiId>();
+            cursor = candidate ? candidate->parent : live ? live->parent
+                                                          : None<UiId>();
         }
         if (!connected)
             return fail(UiError::InvalidValue);
@@ -473,10 +475,10 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
     struct Guard {
         bool &value;
         ~Guard() { value = false; }
-    } guard{editing_};
+    } guard { editing_ };
     UiCommitReport report;
     while (slots_.len() < edit.slots_)
-        slots_.push(Slot{});
+        slots_.push(Slot {});
     for (auto root : edit.recycled_) {
         erase(root);
         changed(false, Some(root));
@@ -550,12 +552,16 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
         if (entry.created || !entry.states.is_empty() || !entry.patches.is_empty() || entry.children_owner.is_some() ||
             (entry.text.is_some() && !entry.text_links_only) || entry.image.is_some() || entry.axes.is_some() ||
             entry.layout_changed || entry.children_changed || (entry.relation_changed && !measured))
-            changed(true, Some(entry.id), !collect_trace_ || layout_dirty_ ? "publish" :
-                entry.created ? "publish.create" : entry.children_changed ? "publish.children" :
-                entry.layout_changed ? "publish.layout" : entry.relation_changed ? "publish.relation" :
-                !entry.patches.is_empty() ? "publish.patch" : !entry.states.is_empty() ? "publish.state" :
-                entry.children_owner ? "publish.children_owner" : entry.axes ? "publish.axes" :
-                entry.text && !entry.text_links_only ? "publish.text" : "publish.image");
+            changed(true, Some(entry.id), !collect_trace_ || layout_dirty_ ? "publish" : entry.created                      ? "publish.create"
+                                                                                     : entry.children_changed               ? "publish.children"
+                                                                                     : entry.layout_changed                 ? "publish.layout"
+                                                                                     : entry.relation_changed               ? "publish.relation"
+                                                                                     : !entry.patches.is_empty()            ? "publish.patch"
+                                                                                     : !entry.states.is_empty()             ? "publish.state"
+                                                                                     : entry.children_owner                 ? "publish.children_owner"
+                                                                                     : entry.axes                           ? "publish.axes"
+                                                                                     : entry.text && !entry.text_links_only ? "publish.text"
+                                                                                                                            : "publish.image");
         else if (measured) {
             if (auto parent = resolve(entry.id)->parent; parent)
                 dirty_measure(*parent);

@@ -6,11 +6,13 @@ namespace vui::host::detail {
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
-enum class ComposeResult { Plain, Pending, Composed };
+enum class ComposeResult { Plain,
+                           Pending,
+                           Composed };
 
 class KeyboardCompose {
     Option<rstd::sync::Arc<ffi::XkbDispatch>> api_;
-    ffi::xkb_compose_state *state_{};
+    ffi::xkb_compose_state *state_ {};
 
   public:
     KeyboardCompose() = default;

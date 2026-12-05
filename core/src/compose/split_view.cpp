@@ -23,11 +23,10 @@ struct SplitElement {
             auto children = edit.children(node);
             if (children.len() != usize(3))
                 return Err(ComposeError(ComposeStage::Prepare, Some(UiError::MissingChild)));
-            *parts.get() = {children[usize(0)], children[usize(1)], Some(UiId(children[usize(2)]))};
-            return Ok(empty{});
+            *parts.get() = { children[usize(0)], children[usize(1)], Some(UiId(children[usize(2)])) };
+            return Ok(empty {});
         });
-        context.on_commit([target = context.target(), parts, first = context.first_activation(),
-                           options = options](CommittedContext &committed) -> ComposeResult<empty> {
+        context.on_commit([target = context.target(), parts, first = context.first_activation(), options = options](CommittedContext &committed) -> ComposeResult<empty> {
             auto id = committed.resolve(target);
             if (!id)
                 return Err(id.unwrap_err());
@@ -45,14 +44,14 @@ struct SplitElement {
             if (!leading)
                 return Err(effect_error(leading.unwrap_err()));
             auto trailing = SplitView::set_expanded(ui, *id, SplitSide::Trailing, options.trailing_expanded, spring);
-            return trailing ? ComposeResult<empty>(Ok(empty{})) : Err(effect_error(trailing.unwrap_err()));
+            return trailing ? ComposeResult<empty>(Ok(empty {})) : Err(effect_error(trailing.unwrap_err()));
         });
         return Ok(node);
     }
 };
 
 auto host(Element content, source_location source) -> Element {
-    return stack(elements({stack(elements({rstd::move(content)}), source).hit_self(false)}), source).hit_self(false);
+    return stack(elements({ stack(elements({ rstd::move(content) }), source).hit_self(false) }), source).hit_self(false);
 }
 } // namespace
 
@@ -63,8 +62,8 @@ auto split_view(Element leading, Element trailing, Option<Element> divider, Spli
     if (has_divider)
         contents.push(rstd::move(divider).unwrap().hit_test_visible(false));
     auto slot = stack(rstd::move(contents), source).hit_test_visible(has_divider);
-    return element(SplitElement{options},
-                   elements({host(rstd::move(leading), source), host(rstd::move(trailing), source), rstd::move(slot)}),
+    return element(SplitElement { options },
+                   elements({ host(rstd::move(leading), source), host(rstd::move(trailing), source), rstd::move(slot) }),
                    source);
 }
 } // namespace vui::compose

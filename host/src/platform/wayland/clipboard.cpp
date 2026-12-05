@@ -9,7 +9,7 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 void WaylandClipboard::remove_source(ffi::wl_data_source *native, Option<ClipboardError> error) {
-    for (usize i{}; i < sources_.len(); i += usize(1))
+    for (usize i {}; i < sources_.len(); i += usize(1))
         if (sources_[i]->native == native) {
             auto entry = sources_.remove(i);
             if (entry->pending) {
@@ -26,7 +26,7 @@ void WaylandClipboard::remove_offer(ffi::wl_data_offer *native) {
         return;
     if (selection_ == native)
         selection_ = nullptr;
-    for (usize i{}; i < offers_.len(); i += usize(1))
+    for (usize i {}; i < offers_.len(); i += usize(1))
         if (offers_[i].native == native) {
             ffi::destroy_offer(native);
             offers_.remove(i);
@@ -45,10 +45,10 @@ void WaylandClipboard::emit_result(Serial id, ReadResult result) {
 
 auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
     Vec<u8> bytes;
-    bool overflow{}, discard{};
+    bool overflow {}, discard {};
     auto started = now();
     Option<ClipboardError> error;
-    bool done{};
+    bool done {};
     while (!done) {
         auto current = now();
         if (current - started >= timeout_ns) {
@@ -57,7 +57,7 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
         }
         auto left = timeout_ns - (current - started);
         auto milliseconds = left / 1'000'000 + (left % 1'000'000 != 0);
-        ffi::pollfd fds[]{{fd, ffi::POLLIN, 0}, {cancel, ffi::POLLIN, 0}};
+        ffi::pollfd fds[] { { fd, ffi::POLLIN, 0 }, { cancel, ffi::POLLIN, 0 } };
         auto ready = ffi::poll(fds, 2, int(milliseconds));
         if (ready < 0) {
             if (ffi::error_number() == ffi::EINTR)
@@ -68,7 +68,7 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
         if (!ready)
             continue;
         if (fds[1].revents & ffi::POLLIN) {
-            rstd::uint64_t command{};
+            rstd::uint64_t command {};
             long count;
             do {
                 count = ffi::read(cancel, &command, sizeof(command));
@@ -92,7 +92,7 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
         if (!(fds[0].revents & (ffi::POLLIN | ffi::disconnected)))
             continue;
         unsigned char buffer[4096];
-        for (unsigned batch{}; batch < 16; ++batch) {
+        for (unsigned batch {}; batch < 16; ++batch) {
             auto count = ffi::read(fd, buffer, sizeof(buffer));
             if (count == 0) {
                 done = true;
@@ -113,7 +113,7 @@ auto WaylandClipboard::read_pipe(int fd, int cancel, bool latin) -> ReadResult {
                 overflow = true;
             }
             if (!discard && !overflow)
-                for (long j{}; j < count; ++j)
+                for (long j {}; j < count; ++j)
                     bytes.push(u8(buffer[j]));
         }
     }
@@ -182,7 +182,7 @@ auto WaylandClipboard::start(int fd, Serial id, bool latin) -> Result<empty, Cli
         return Err(ClipboardError::Failed);
     }
     reads_.push(Box<Read>::make(id, rstd::move(state), rstd::move(task).unwrap()));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void WaylandClipboard::cancel(Read &read, rstd::uint64_t value) {
@@ -197,7 +197,7 @@ void WaylandClipboard::cancel_reads() {
         if (!read->reported) {
             cancel(*read, 1);
             read->reported = true;
-            emit_result(read->id, ReadResult{TextInput{}, Some(ClipboardError::Unavailable)});
+            emit_result(read->id, ReadResult { TextInput {}, Some(ClipboardError::Unavailable) });
         }
     }
 }
@@ -208,14 +208,14 @@ void WaylandClipboard::write_pipe(int fd, int cancel, Vec<u8> bytes) {
         return;
     }
     auto started = now();
-    usize offset{};
+    usize offset {};
     while (offset < bytes.len()) {
         auto current = now();
         if (current - started >= timeout_ns)
             break;
         auto left = timeout_ns - (current - started);
         auto milliseconds = left / 1'000'000 + (left % 1'000'000 != 0);
-        ffi::pollfd fds[]{{fd, ffi::POLLOUT, 0}, {cancel, ffi::POLLIN, 0}};
+        ffi::pollfd fds[] { { fd, ffi::POLLOUT, 0 }, { cancel, ffi::POLLIN, 0 } };
         auto ready = ffi::poll(fds, 2, int(milliseconds));
         if (ready < 0) {
             if (ffi::error_number() == ffi::EINTR)
@@ -334,7 +334,7 @@ void WaylandClipboard::data_offer(void *data, ffi::wl_data_device *, ffi::wl_dat
         self.failed_ = true;
         return;
     }
-    self.offers_.push({native});
+    self.offers_.push({ native });
     if (ffi::offer_listener(native, &self.offer_listener_, &self))
         self.failed_ = true;
 }
@@ -406,7 +406,7 @@ void WaylandClipboard::remove(rstd::uint32_t name) {
 void WaylandClipboard::lost_focus() {
     remove_offer(selection_);
     cancel_reads();
-    for (usize i{}; i < sources_.len();) {
+    for (usize i {}; i < sources_.len();) {
         if (sources_[i]->pending)
             remove_source(sources_[i]->native);
         else
@@ -455,7 +455,7 @@ auto WaylandClipboard::write(Serial id, rstd::uint32_t serial, ref<str> text) ->
     for (int shift = 60; shift >= 0; shift -= 4)
         entry->marker.push(char32_t(digits[(id >> shift) & 15]));
     auto started = now();
-    entry->deadline = started > ~Serial{} - timeout_ns ? ~Serial{} : started + timeout_ns;
+    entry->deadline = started > ~Serial {} - timeout_ns ? ~Serial {} : started + timeout_ns;
     auto marker = String::make(entry->marker.as_str());
     marker.push(U'\0');
     ffi::source_offer(native, "text/plain;charset=utf-8");
@@ -465,7 +465,7 @@ auto WaylandClipboard::write(Serial id, rstd::uint32_t serial, ref<str> text) ->
     if (latin)
         ffi::source_offer(native, "STRING");
     ffi::source_offer(native, reinterpret_cast<const char *>(marker.as_str()->as_bytes().as_raw_ptr()));
-    for (usize i{}; i < sources_.len();) {
+    for (usize i {}; i < sources_.len();) {
         if (sources_[i]->pending)
             remove_source(sources_[i]->native);
         else
@@ -474,7 +474,7 @@ auto WaylandClipboard::write(Serial id, rstd::uint32_t serial, ref<str> text) ->
     sources_.push(rstd::move(entry));
     pending_sources_ += usize(1);
     ffi::set_selection(device_, native, serial);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto WaylandClipboard::request(Serial id) -> Result<empty, ClipboardError> {
@@ -515,17 +515,17 @@ auto WaylandClipboard::request(Serial id) -> Result<empty, ClipboardError> {
                                      : "STRING";
     ffi::offer_receive(entry->native, mime, fds[1]);
     ffi::close(fds[1]);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void WaylandClipboard::drain() {
-    for (usize i{}; i < sources_.len();) {
+    for (usize i {}; i < sources_.len();) {
         if (sources_[i]->pending && now() >= sources_[i]->deadline)
             remove_source(sources_[i]->native);
         else
             i += usize(1);
     }
-    for (usize i{}; i < sends_.len();) {
+    for (usize i {}; i < sends_.len();) {
         auto &send = *sends_[i];
         bool complete;
         {
@@ -538,7 +538,7 @@ void WaylandClipboard::drain() {
         } else
             i += usize(1);
     }
-    for (usize i{}; i < reads_.len();) {
+    for (usize i {}; i < reads_.len();) {
         auto &read = *reads_[i];
         Option<ReadResult> result;
         {

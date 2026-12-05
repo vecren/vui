@@ -11,19 +11,20 @@ static_assert(sizeof(PathEdge) == 16);
 } // namespace vui::gpu::detail
 
 namespace rstd {
-template <> struct Impl<Copy, vui::gpu::detail::PathEdge> {};
+template <>
+struct Impl<Copy, vui::gpu::detail::PathEdge> {};
 } // namespace rstd
 
 namespace vui::gpu::detail {
 struct PathGeometry {
-    usize count{};
+    usize count {};
     FrameClipBounds bounds;
 };
 
 struct PreparedPath {
     PathGeometry geometry;
-    Index tile{};
-    bool edges_reused{}, tiles_reused{};
+    Index tile {};
+    bool edges_reused {}, tiles_reused {};
 };
 
 class PathCache {
@@ -46,11 +47,11 @@ class PathCache {
 
         auto tile_words() const -> usize { return tiles[0].len() + tiles[1].len(); }
     };
-    Raster raster_{};
+    Raster raster_ {};
     rstd::collections::HashMap<const PathCommand *, Entry> entries_;
-    usize bytes_{};
-    usize tile_words_{};
-    usize frame_cached_edges_{};
+    usize bytes_ {};
+    usize tile_words_ {};
+    usize frame_cached_edges_ {};
 
   public:
     void clear();
@@ -62,9 +63,9 @@ class PathCache {
 };
 
 struct PathClipProgram {
-    Index first{}, count{};
+    Index first {}, count {};
     FrameClipBounds bounds;
-    bool empty{};
+    bool empty {};
 };
 auto append_path_clip(Vec<PathEdge> &edges, Vec<PathEdge> &words, const PathClip &path, Transform to_world,
                       float scale_x, float scale_y, PixelSize extent, usize max_words)

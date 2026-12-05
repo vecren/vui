@@ -87,17 +87,19 @@ class Consumer final : public clang::ASTConsumer {
     clang::CompilerInstance &compiler_;
     std::set<const clang::FunctionDecl *> processed_;
     std::set<std::pair<clang::SourceLocation, clang::SourceLocation>> warned_captures_;
-    clang::FunctionTemplateDecl *call_{};
-    clang::FunctionTemplateDecl *invoke_{};
-    clang::FunctionTemplateDecl *memo_action_input_{};
-    clang::FunctionDecl *source_{};
+    clang::FunctionTemplateDecl *call_ {};
+    clang::FunctionTemplateDecl *invoke_ {};
+    clang::FunctionTemplateDecl *memo_action_input_ {};
+    clang::FunctionDecl *source_ {};
     struct Region {
         std::uint64_t identity;
-        unsigned next{};
-        bool compose{}, context{};
+        unsigned next {};
+        bool compose {}, context {};
     };
     std::map<const clang::FunctionDecl *, Region> synchronous_regions_;
-    enum class LambdaRole { Ordinary, Content, Synchronous };
+    enum class LambdaRole { Ordinary,
+                            Content,
+                            Synchronous };
     auto synchronous_region(const clang::FunctionDecl &function) const -> const Region * {
         auto found = synchronous_regions_.find(function.getCanonicalDecl());
         if (found != synchronous_regions_.end())
@@ -120,8 +122,7 @@ class Consumer final : public clang::ASTConsumer {
             for (auto *attribute : declaration->specific_attrs<clang::AnnotateAttr>()) {
                 auto value = attribute->getAnnotation();
                 if (value.starts_with("vui.compose.v") && value != compose_marker) {
-                    diagnose(compiler_, declaration->getLocation(),
-                             "incompatible compose declaration protocol; rebuild its producer with this plugin");
+                    diagnose(compiler_, declaration->getLocation(), "incompatible compose declaration protocol; rebuild its producer with this plugin");
                     return false;
                 }
             }
@@ -129,18 +130,15 @@ class Consumer final : public clang::ASTConsumer {
                 for (auto *attribute : parameter->specific_attrs<clang::AnnotateAttr>()) {
                     auto value = attribute->getAnnotation();
                     if (value.starts_with("vui.compose.content.v") && value != content_marker) {
-                        diagnose(compiler_, parameter->getLocation(),
-                                 "incompatible compose content protocol; rebuild its producer with this plugin");
+                        diagnose(compiler_, parameter->getLocation(), "incompatible compose content protocol; rebuild its producer with this plugin");
                         return false;
                     }
                     if (value.starts_with("vui.compose.deferred.v") && value != deferred_marker) {
-                        diagnose(compiler_, parameter->getLocation(),
-                                 "incompatible deferred callback protocol; rebuild its producer with this plugin");
+                        diagnose(compiler_, parameter->getLocation(), "incompatible deferred callback protocol; rebuild its producer with this plugin");
                         return false;
                     }
                     if (value.starts_with("vui.compose.synchronous.v") && value != synchronous_marker) {
-                        diagnose(compiler_, parameter->getLocation(),
-                                 "incompatible synchronous callback protocol; rebuild its producer with this plugin");
+                        diagnose(compiler_, parameter->getLocation(), "incompatible synchronous callback protocol; rebuild its producer with this plugin");
                         return false;
                     }
                 }
@@ -152,7 +150,7 @@ class Consumer final : public clang::ASTConsumer {
     auto intrinsic(llvm::StringRef name, llvm::StringRef marker) -> clang::NamedDecl * {
         auto &sema = compiler_.getSema();
         clang::DeclContext *owner = compiler_.getASTContext().getTranslationUnitDecl();
-        for (auto part : {llvm::StringRef("vui"), llvm::StringRef("compose"), llvm::StringRef("compiler")}) {
+        for (auto part : { llvm::StringRef("vui"), llvm::StringRef("compose"), llvm::StringRef("compiler") }) {
             clang::LookupResult lookup(sema, &sema.Context.Idents.get(part), {}, clang::Sema::LookupOrdinaryName);
             if (!sema.LookupQualifiedName(lookup, owner) || !lookup.isSingleResult())
                 return nullptr;
@@ -193,21 +191,20 @@ class Consumer final : public clang::ASTConsumer {
         auto &context = sema.Context;
         auto origin = compiler_.getSourceManager().getPresumedLoc(location);
         auto literal = [&](llvm::StringRef text) -> clang::Expr * {
-            auto type = context.getConstantArrayType(context.CharTy.withConst(), llvm::APInt(64, text.size() + 1),
-                                                     nullptr, clang::ArraySizeModifier::Normal, 0);
-            return clang::StringLiteral::Create(context, text, clang::StringLiteralKind::Ordinary, false, type,
-                                                {location});
+            auto type = context.getConstantArrayType(context.CharTy.withConst(), llvm::APInt(64, text.size() + 1), nullptr, clang::ArraySizeModifier::Normal, 0);
+            return clang::StringLiteral::Create(context, text, clang::StringLiteralKind::Ordinary, false, type, { location });
         };
         auto *reference =
             new (context) clang::DeclRefExpr(context, source_, false, source_->getType(), clang::VK_LValue, location);
-        llvm::SmallVector<clang::Expr *> arguments{
+        llvm::SmallVector<clang::Expr *> arguments {
             integer(site(region), source_->getParamDecl(0)->getType(), location),
             literal(origin.isValid() ? origin.getFilename() : ""),
             literal(sema.CurContext->isFunctionOrMethod()
                         ? clang::Decl::castFromDeclContext(sema.CurContext)->getDeclKindName()
                         : "compose"),
             integer(origin.isValid() ? origin.getLine() : 0, context.UnsignedIntTy, location),
-            integer(origin.isValid() ? origin.getColumn() : 0, context.UnsignedIntTy, location)};
+            integer(origin.isValid() ? origin.getColumn() : 0, context.UnsignedIntTy, location)
+        };
         if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(clang::Decl::castFromDeclContext(sema.CurContext)))
             arguments[2] = literal(function->getQualifiedNameAsString());
         auto result = sema.BuildCallExpr(nullptr, reference, location, arguments, location);
@@ -317,7 +314,7 @@ class Consumer final : public clang::ASTConsumer {
             return;
 
         auto &sema = compiler_.getSema();
-        llvm::SmallVector<clang::Expr *> arguments{nullptr};
+        llvm::SmallVector<clang::Expr *> arguments { nullptr };
         auto initializer = expression->capture_init_begin();
         for (const auto &capture : expression->captures()) {
             auto *init = *initializer++;
@@ -359,10 +356,9 @@ class Consumer final : public clang::ASTConsumer {
         bool content = role == LambdaRole::Content;
         bool declared_composable = content || marked(*function, compose_marker);
         if (content && !marked(*function, compose_marker))
-            function->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr, 0,
-                                                          function->getSourceRange()));
+            function->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr, 0, function->getSourceRange()));
         bool composed = declared_composable || explicit_compose_context(*function);
-        Region nested{site(parent), 0, composed, composed};
+        Region nested { site(parent), 0, composed, composed };
         if (role == LambdaRole::Synchronous) {
             nested.compose = parent.compose;
             nested.context = parent.context;
@@ -392,8 +388,7 @@ class Consumer final : public clang::ASTConsumer {
             return &original;
         }
         if (!region.compose) {
-            diagnose(compiler_, location,
-                     "compose call in an ordinary lambda requires a content parameter or [[vui::compose]]");
+            diagnose(compiler_, location, "compose call in an ordinary lambda requires a content parameter or [[vui::compose]]");
             return &original;
         }
         auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(&function);
@@ -403,16 +398,14 @@ class Consumer final : public clang::ASTConsumer {
             return &original;
         }
         if (!closure && original.getCallee()->HasSideEffects(compiler_.getASTContext())) {
-            diagnose(compiler_, location,
-                     "compose calls require a callee expression without side effects; use a qualified function name");
+            diagnose(compiler_, location, "compose calls require a callee expression without side effects; use a qualified function name");
             return &original;
         }
         if (closure) {
             auto *operation = llvm::dyn_cast<clang::CXXOperatorCallExpr>(&original);
             if (operation && operation->getNumArgs() > 1 &&
                 operation->getArg(0)->HasSideEffects(compiler_.getASTContext())) {
-                diagnose(compiler_, location,
-                         "evaluate the compose callable before its arguments to preserve C++ evaluation order");
+                diagnose(compiler_, location, "evaluate the compose callable before its arguments to preserve C++ evaluation order");
                 return &original;
             }
         }
@@ -420,8 +413,7 @@ class Consumer final : public clang::ASTConsumer {
         if (!helper)
             helper = bridge(closure ? "invoke" : "call", closure ? "vui.compose.invoke.v3" : call_marker);
         if (!helper) {
-            diagnose(compiler_, location,
-                     "compose call requires the compatible vui.compose compiler bridge; import vui.compose");
+            diagnose(compiler_, location, "compose call requires the compatible vui.compose compiler bridge; import vui.compose");
             return &original;
         }
         auto &sema = compiler_.getSema();
@@ -434,11 +426,13 @@ class Consumer final : public clang::ASTConsumer {
             if (address.isInvalid())
                 return &original;
             templates.addArgument(clang::TemplateArgumentLoc(
-                clang::TemplateArgument(&function, address.get()->getType()), address.get()));
+                clang::TemplateArgument(&function, address.get()->getType()),
+                address.get()));
             for (auto *parameter : function.parameters()) {
                 const auto type = parameter->getType();
                 templates.addArgument(clang::TemplateArgumentLoc(
-                    clang::TemplateArgument(type), context.getTrivialTypeSourceInfo(type, location)));
+                    clang::TemplateArgument(type),
+                    context.getTrivialTypeSourceInfo(type, location)));
             }
         }
         clang::LookupResult lookup(sema, helper->getDeclName(), location, clang::Sema::LookupOrdinaryName);
@@ -498,7 +492,8 @@ class Consumer final : public clang::ASTConsumer {
             if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(reference->getDecl());
                 function && marked(*function, compose_marker)) {
                 diagnose(
-                    compiler_, reference->getExprLoc(),
+                    compiler_,
+                    reference->getExprLoc(),
                     "compose functions require direct calls; ordinary function pointers do not preserve the composition protocol");
                 return statement;
             }
@@ -528,8 +523,7 @@ class Consumer final : public clang::ASTConsumer {
                 memoize_action(*call, region);
             } else if (hook || content_call || marked(*callee, read_local_marker)) {
                 if (hook && !region.context) {
-                    diagnose(compiler_, call->getExprLoc(),
-                             "compose hooks require a compose function or content lambda");
+                    diagnose(compiler_, call->getExprLoc(), "compose hooks require a compose function or content lambda");
                     return statement;
                 }
                 if (!call->getNumArgs())
@@ -576,14 +570,12 @@ class Consumer final : public clang::ASTConsumer {
                                 "vui.compose.content.type.v2"))
                     continue;
                 if (!closure || !closure->isLambda()) {
-                    diagnose(compiler_, function.getParamDecl(index)->getLocation(),
-                             "compose content requires a concrete lambda type that preserves its composition protocol");
+                    diagnose(compiler_, function.getParamDecl(index)->getLocation(), "compose content requires a concrete lambda type that preserves its composition protocol");
                     return;
                 }
                 auto *operation = closure->getLambdaCallOperator();
                 if (!marked(*operation, compose_marker))
-                    operation->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr,
-                                                                   0, operation->getSourceRange()));
+                    operation->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr, 0, operation->getSourceRange()));
                 process(*operation);
             }
         auto mangler = std::unique_ptr<clang::MangleContext>(compiler_.getASTContext().createMangleContext());
@@ -591,9 +583,9 @@ class Consumer final : public clang::ASTConsumer {
         llvm::raw_string_ostream symbol(identity);
         auto declaration = [&]() -> clang::GlobalDecl {
             if (auto *constructor = llvm::dyn_cast<clang::CXXConstructorDecl>(&function))
-                return {constructor, clang::Ctor_Complete};
+                return { constructor, clang::Ctor_Complete };
             if (auto *destructor = llvm::dyn_cast<clang::CXXDestructorDecl>(&function))
-                return {destructor, clang::Dtor_Complete};
+                return { destructor, clang::Dtor_Complete };
             return &function;
         }();
         if (mangler->shouldMangleDeclName(&function))
@@ -615,9 +607,9 @@ class Consumer final : public clang::ASTConsumer {
         auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(&function);
         bool closure = method && method->getParent()->isLambda();
         bool context = compose || explicit_compose_context(function);
-        Region region{hash(identity), 0, !closure || context, context};
+        Region region { hash(identity), 0, !closure || context, context };
         if (const auto *synchronous = synchronous_region(function))
-            region = {hash(identity, synchronous->identity), 0, synchronous->compose, synchronous->context};
+            region = { hash(identity, synchronous->identity), 0, synchronous->compose, synchronous->context };
         clang::Sema::ContextRAII scope(compiler_.getSema(), &function);
         function.setBody(transform(function.getBody(), region));
     }

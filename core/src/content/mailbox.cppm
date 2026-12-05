@@ -4,15 +4,19 @@ import rstd;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class ContentSendError { Busy, Closed, Empty, WrongProducer, ThreadUnsafe };
+enum class ContentSendError { Busy,
+                              Closed,
+                              Empty,
+                              WrongProducer,
+                              ThreadUnsafe };
 class ContentMailbox;
 class ContentSender {
     struct State {
         rstd::sync::Mutex<empty> mutex;
         Option<TextureFrame> pending;
         Option<FrameWaker> waker;
-        Serial source{}, producer{};
-        bool closed{};
+        Serial source {}, producer {};
+        bool closed {};
         State(Serial source, Serial producer, Option<FrameWaker> waker)
             : waker(rstd::move(waker)), source(source), producer(producer) {}
     };
@@ -42,13 +46,13 @@ class ContentSender {
         }
         if (state_->waker.is_some())
             (void)state_->waker->request();
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 // The receiver is UI-owned; producer handles never mutate ContentSource.
 class ContentMailbox {
     rstd::sync::Arc<ContentSender::State> state_;
-    rstd::thread::ThreadId owner_{rstd::thread::current_id()};
+    rstd::thread::ThreadId owner_ { rstd::thread::current_id() };
 
   public:
     explicit ContentMailbox(const ContentSource &source, Option<FrameWaker> waker = {})

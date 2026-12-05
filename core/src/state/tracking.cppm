@@ -14,7 +14,7 @@ class ReadObserver {
 };
 
 class ReadTracking {
-    inline static thread_local ReadObserver *active_{};
+    inline static thread_local ReadObserver *active_ {};
     ReadObserver *previous_;
 
   public:

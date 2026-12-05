@@ -3,20 +3,23 @@ import :renderer;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
 namespace vk = ::vrento::vulkan;
-enum class TargetUse { Independent, WindowSized };
+enum class TargetUse { Independent,
+                       WindowSized };
 struct Target {
     vrento::texture::TextureRef image;
     vrento::texture::TextureViewRef view;
-    VkExtent2D extent{};
-    bool managed{true};
-    TargetUse use{TargetUse::Independent};
+    VkExtent2D extent {};
+    bool managed { true };
+    TargetUse use { TargetUse::Independent };
     auto bytes() const -> Serial { return Serial(extent.width) * extent.height * 4; }
 };
-enum class FrameBufferKind { Storage, Uniform, Readback };
+enum class FrameBufferKind { Storage,
+                             Uniform,
+                             Readback };
 struct FrameBuffer {
     vvk::AllocatedBuffer buffer;
-    Serial capacity{};
-    FrameBufferKind kind{FrameBufferKind::Storage};
+    Serial capacity {};
+    FrameBufferKind kind { FrameBufferKind::Storage };
     auto handle() const { return buffer.handle(); }
     auto allocation() const { return buffer.allocation(); }
 };
@@ -25,9 +28,10 @@ struct FrameResources {
     FrameResourceStats stats;
     Vec<Target> targets;
     Vec<FrameBuffer> buffers;
-    VkExtent2D window_extent{};
+    VkExtent2D window_extent {};
 
-    template <class T> static auto take(Vec<T> &values, usize index) -> T {
+    template <class T>
+    static auto take(Vec<T> &values, usize index) -> T {
         auto result = rstd::move(values[index]);
         auto last = values.pop().unwrap();
         if (index < values.len())
@@ -51,11 +55,11 @@ struct FrameResources {
     void release(FrameBuffer buffer, bool reusable);
     auto budget_failure() -> Error {
         ++stats.budget_failures;
-        return Error{Stage::FrameResourceLimit};
+        return Error { Stage::FrameResourceLimit };
     }
     auto allocation_failure(VkResult result) -> Error {
         ++stats.allocation_failures;
-        return Error{Stage::Allocation, result};
+        return Error { Stage::Allocation, result };
     }
     auto target(vk::TextureContext &textures, VkExtent2D extent,
                 vrento::TextureFormat format = vrento::TextureFormat::RGBA8_SRGB,

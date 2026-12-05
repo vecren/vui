@@ -10,36 +10,35 @@ using namespace rstd::prelude;
 
 class X11Input {
     friend struct X11InputTest;
-    void *sink_{};
-    void (*emit_)(void *, InputEvent){};
-    void (*drop_)(void *){};
-    bool (*chrome_)(void *, const ffi::XIDeviceEvent &){};
+    void *sink_ {};
+    void (*emit_)(void *, InputEvent) {};
+    void (*drop_)(void *) {};
+    bool (*chrome_)(void *, const ffi::XIDeviceEvent &) {};
     NativeInputClock &clock_;
-    ffi::Window window_{};
-    int opcode_{};
-    bool enabled_{};
+    ffi::Window window_ {};
+    int opcode_ {};
+    bool enabled_ {};
     struct Device {
-        int native{};
-        DeviceId id{};
+        int native {};
+        DeviceId id {};
     };
     struct Contact {
-        int source{}, native{};
-        DeviceId device{};
-        Index pointer{};
+        int source {}, native {};
+        DeviceId device {};
+        Index pointer {};
     };
     struct PointerButtons {
-        int master{};
-        unsigned buttons{};
+        int master {};
+        unsigned buttons {};
     };
     Vec<Device> devices_;
     Vec<Contact> contacts_;
     Vec<PointerButtons> pointer_buttons_;
-    bool pointer_buttons_unknown_{};
-    Index next_contact_{1};
+    bool pointer_buttons_unknown_ {};
+    Index next_contact_ { 1 };
 
     static auto modifiers(unsigned state) -> Modifiers {
-        return {bool(state & ffi::ShiftMask), bool(state & ffi::ControlMask), bool(state & ffi::Mod1Mask),
-                bool(state & ffi::Mod4Mask)};
+        return { bool(state & ffi::ShiftMask), bool(state & ffi::ControlMask), bool(state & ffi::Mod1Mask), bool(state & ffi::Mod4Mask) };
     }
     void stamp(InputEvent &event, rstd::uint32_t value);
     auto device(int native) -> DeviceId;

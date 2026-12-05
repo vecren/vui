@@ -4,14 +4,26 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui {
-enum class AnimationSequenceFailure { Closed, Inactive, Reentrant, InvalidValue, Limit, Animation, Ui };
+enum class AnimationSequenceFailure { Closed,
+                                      Inactive,
+                                      Reentrant,
+                                      InvalidValue,
+                                      Limit,
+                                      Animation,
+                                      Ui };
 struct AnimationSequenceError {
     AnimationSequenceFailure kind;
     Option<AnimationError> animation;
     Option<UiError> ui;
 };
-template <class T> using AnimationSequenceResult = Result<T, AnimationSequenceError>;
-enum class AnimationRunEndReason { Finished, Cancelled, Replaced, TargetDetached, Failed, ScopeClosed };
+template <class T>
+using AnimationSequenceResult = Result<T, AnimationSequenceError>;
+enum class AnimationRunEndReason { Finished,
+                                   Cancelled,
+                                   Replaced,
+                                   TargetDetached,
+                                   Failed,
+                                   ScopeClosed };
 struct AnimationRunResult {
     AnimationRunEndReason reason;
     Option<AnimationSequenceError> error;
@@ -24,25 +36,20 @@ struct AnimationTrack {
     Option<AnimationValue> from;
     static auto transform(UiId id, Transform to, AnimationOptions options = {}, Option<Transform> from = {})
         -> AnimationTrack {
-        return {id, AnimationProperty::Transform, AnimationValue::Matrix(to), options,
-                from.is_some() ? Some(AnimationValue::Matrix(*from)) : None<AnimationValue>()};
+        return { id, AnimationProperty::Transform, AnimationValue::Matrix(to), options, from.is_some() ? Some(AnimationValue::Matrix(*from)) : None<AnimationValue>() };
     }
     static auto opacity(UiId id, Scalar to, AnimationOptions options = {}, Option<Scalar> from = {}) -> AnimationTrack {
-        return {id, AnimationProperty::Opacity, AnimationValue::Number(to), options,
-                from.is_some() ? Some(AnimationValue::Number(*from)) : None<AnimationValue>()};
+        return { id, AnimationProperty::Opacity, AnimationValue::Number(to), options, from.is_some() ? Some(AnimationValue::Number(*from)) : None<AnimationValue>() };
     }
     static auto width(UiId id, Scalar to, AnimationOptions options = {}, Option<Scalar> from = {}) -> AnimationTrack {
-        return {id, AnimationProperty::Width, AnimationValue::Number(to), options,
-                from.is_some() ? Some(AnimationValue::Number(*from)) : None<AnimationValue>()};
+        return { id, AnimationProperty::Width, AnimationValue::Number(to), options, from.is_some() ? Some(AnimationValue::Number(*from)) : None<AnimationValue>() };
     }
     static auto height(UiId id, Scalar to, AnimationOptions options = {}, Option<Scalar> from = {}) -> AnimationTrack {
-        return {id, AnimationProperty::Height, AnimationValue::Number(to), options,
-                from.is_some() ? Some(AnimationValue::Number(*from)) : None<AnimationValue>()};
+        return { id, AnimationProperty::Height, AnimationValue::Number(to), options, from.is_some() ? Some(AnimationValue::Number(*from)) : None<AnimationValue>() };
     }
     static auto background(UiId id, Color to, AnimationOptions options = {}, Option<Color> from = {})
         -> AnimationTrack {
-        return {id, AnimationProperty::Background, AnimationValue::Tint(to), options,
-                from.is_some() ? Some(AnimationValue::Tint(*from)) : None<AnimationValue>()};
+        return { id, AnimationProperty::Background, AnimationValue::Tint(to), options, from.is_some() ? Some(AnimationValue::Tint(*from)) : None<AnimationValue>() };
     }
 };
 using AnimationGroup = Vec<AnimationTrack>;
@@ -51,11 +58,11 @@ struct RunState;
 }
 class AnimationGate {
     struct State {
-        Serial id{new_session()};
-        bool signaled{};
+        Serial id { new_session() };
+        bool signaled {};
         Vec<rstd::rc::Weak<animation_detail::RunState>> waiters;
     };
-    Rc<State> state_{rstd::rc::make_rc<State>()};
+    Rc<State> state_ { rstd::rc::make_rc<State>() };
     friend struct animation_detail::RunState;
 
   public:
@@ -103,13 +110,15 @@ class AnimationSequence {
             return Ok(rstd::move(group));
         });
     }
-    template <class F> void parallel(F factory) {
-        steps_.push({Some(Box<animation_detail::GroupFactory>::make(rstd::move(factory))), {}, {}});
+    template <class F>
+    void parallel(F factory) {
+        steps_.push({ Some(Box<animation_detail::GroupFactory>::make(rstd::move(factory))), {}, {} });
     }
-    template <class F> void then(F action) {
-        steps_.push({{}, Some(Box<animation_detail::Action>::make(rstd::move(action))), {}});
+    template <class F>
+    void then(F action) {
+        steps_.push({ {}, Some(Box<animation_detail::Action>::make(rstd::move(action))), {} });
     }
-    void wait(AnimationGate gate) { steps_.push({{}, {}, Some(rstd::move(gate))}); }
+    void wait(AnimationGate gate) { steps_.push({ {}, {}, Some(rstd::move(gate)) }); }
 };
 namespace animation_detail {
 struct RunState {
@@ -117,39 +126,38 @@ struct RunState {
         AnimationId id;
         UiId target;
         AnimationProperty property;
-        bool completed{};
+        bool completed {};
     };
     UiDocument *document;
     BindingGuard lifetime;
-    Serial id{new_session()};
+    Serial id { new_session() };
     AnimationSequence sequence;
     Option<Box<Completion>> completion;
     Vec<Track> tracks;
-    usize next{}, remaining{};
+    usize next {}, remaining {};
     Option<AnimationGate> waiting;
     Option<AnimationRunResult> result;
-    bool driving{};
+    bool driving {};
     RunState(UiDocument &ui, AnimationSequence value, Box<Completion> callback)
         : document(&ui), lifetime(ui.lifetime()), sequence(rstd::move(value)), completion(Some(rstd::move(callback))) {}
     auto active() const -> bool { return result.is_none() && lifetime.alive(); }
     void finish(AnimationRunEndReason reason, Option<AnimationSequenceError> error = {}) {
         if (result.is_some())
             return;
-        result = Some(AnimationRunResult{reason, error});
-        auto pending = rstd::exchange(tracks, Vec<Track>{});
+        result = Some(AnimationRunResult { reason, error });
+        auto pending = rstd::exchange(tracks, Vec<Track> {});
         remaining = usize();
         waiting = None();
         sequence.steps_.clear();
         auto callback = rstd::move(completion);
         auto stopped = *result;
-        auto cleanup = [pending = rstd::move(pending), callback = rstd::move(callback),
-                        stopped](UiDocument &ui) mutable -> Result<empty, UiError> {
+        auto cleanup = [pending = rstd::move(pending), callback = rstd::move(callback), stopped](UiDocument &ui) mutable -> Result<empty, UiError> {
             for (const auto &track : pending)
                 if (!track.completed)
                     ui.cancel_animation(track.id);
             if (callback.is_some())
                 (*callback)->invoke->operator()(stopped);
-            return Ok(empty{});
+            return Ok(empty {});
         };
         if (!lifetime.alive())
             return;
@@ -158,14 +166,14 @@ struct RunState {
         else {
             auto queued = document->defer_cleanup(rstd::move(cleanup));
             if (queued.is_err())
-                result = Some(AnimationRunResult{
+                result = Some(AnimationRunResult {
                     AnimationRunEndReason::Failed,
-                    Some(AnimationSequenceError{AnimationSequenceFailure::Ui, {}, Some(queued.unwrap_err())})});
+                    Some(AnimationSequenceError { AnimationSequenceFailure::Ui, {}, Some(queued.unwrap_err()) }) });
         }
     }
     auto write_from(const AnimationTrack &track) -> Result<empty, UiError> {
         if (track.from.is_none())
-            return Ok(empty{});
+            return Ok(empty {});
         const auto &value = *track.from;
         switch (track.property) {
         case AnimationProperty::Transform:
@@ -247,7 +255,7 @@ struct RunState {
         struct Guard {
             bool &value;
             ~Guard() { value = false; }
-        } guard{driving};
+        } guard { driving };
         while (active() && remaining == usize()) {
             if (waiting.is_some()) {
                 if (!waiting->ready())
@@ -268,7 +276,7 @@ struct RunState {
                     });
                     if (waiters.len() >= usize(4096)) {
                         finish(AnimationRunEndReason::Failed,
-                               Some(AnimationSequenceError{AnimationSequenceFailure::Limit}));
+                               Some(AnimationSequenceError { AnimationSequenceFailure::Limit }));
                         return;
                     }
                     waiting = Some(AnimationGate(*step.gate));
@@ -294,15 +302,15 @@ struct RunState {
                 auto group = made.unwrap();
                 if (group.len() > usize(4096)) {
                     finish(AnimationRunEndReason::Failed,
-                           Some(AnimationSequenceError{AnimationSequenceFailure::Limit}));
+                           Some(AnimationSequenceError { AnimationSequenceFailure::Limit }));
                     return;
                 }
-                for (usize i{}; i < group.len(); ++i) {
+                for (usize i {}; i < group.len(); ++i) {
                     const auto &track = group[i];
                     if (!track.options.valid() || !track.to.valid(track.property) ||
                         (track.from.is_some() && !track.from->valid(track.property))) {
                         finish(AnimationRunEndReason::Failed,
-                               Some(AnimationSequenceError{AnimationSequenceFailure::InvalidValue}));
+                               Some(AnimationSequenceError { AnimationSequenceFailure::InvalidValue }));
                         return;
                     }
                     auto mounted = document->mount_state(track.target);
@@ -310,10 +318,10 @@ struct RunState {
                         finish(AnimationRunEndReason::TargetDetached);
                         return;
                     }
-                    for (usize j{}; j < i; ++j)
+                    for (usize j {}; j < i; ++j)
                         if (group[j].target == track.target && group[j].property == track.property) {
                             finish(AnimationRunEndReason::Failed,
-                                   Some(AnimationSequenceError{AnimationSequenceFailure::InvalidValue}));
+                                   Some(AnimationSequenceError { AnimationSequenceFailure::InvalidValue }));
                             return;
                         }
                 }
@@ -323,18 +331,18 @@ struct RunState {
                     if (initial.is_err()) {
                         finish(
                             AnimationRunEndReason::Failed,
-                            Some(AnimationSequenceError{AnimationSequenceFailure::Ui, {}, Some(initial.unwrap_err())}));
+                            Some(AnimationSequenceError { AnimationSequenceFailure::Ui, {}, Some(initial.unwrap_err()) }));
                         return;
                     }
                     auto started = start(track);
                     if (started.is_err()) {
                         finish(AnimationRunEndReason::Failed,
-                               Some(AnimationSequenceError{AnimationSequenceFailure::Animation,
-                                                           Some(started.unwrap_err())}));
+                               Some(AnimationSequenceError { AnimationSequenceFailure::Animation,
+                                                             Some(started.unwrap_err()) }));
                         return;
                     }
                     auto id = started.unwrap();
-                    tracks.push({id, track.target, track.property});
+                    tracks.push({ id, track.target, track.property });
                     ++remaining;
                     auto registered = document->on_animation_end(id, [self](UiDocument &, const AnimationEvent &event) {
                         auto run = self.upgrade();
@@ -343,8 +351,8 @@ struct RunState {
                     });
                     if (registered.is_err()) {
                         finish(AnimationRunEndReason::Failed,
-                               Some(AnimationSequenceError{AnimationSequenceFailure::Animation,
-                                                           Some(registered.unwrap_err())}));
+                               Some(AnimationSequenceError { AnimationSequenceFailure::Animation,
+                                                             Some(registered.unwrap_err()) }));
                         return;
                     }
                 }
@@ -363,10 +371,10 @@ inline auto AnimationGate::signal() const -> AnimationSequenceResult<bool> {
         auto run = weak.upgrade();
         if (run.is_some() && run->get()->active() && run->get()->lifetime.alive() &&
             !run->get()->document->can_animate())
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Reentrant});
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Reentrant });
     }
     state.get()->signaled = true;
-    auto waiters = rstd::exchange(state.get()->waiters, Vec<rstd::rc::Weak<animation_detail::RunState>>{});
+    auto waiters = rstd::exchange(state.get()->waiters, Vec<rstd::rc::Weak<animation_detail::RunState>> {});
     for (auto &weak : waiters) {
         auto run = weak.upgrade();
         if (run.is_some())
@@ -389,38 +397,38 @@ class AnimationRun {
         if (state_->result.is_some())
             return state_->result;
         return state_->lifetime.alive() ? None<AnimationRunResult>()
-                                        : Some(AnimationRunResult{AnimationRunEndReason::ScopeClosed});
+                                        : Some(AnimationRunResult { AnimationRunEndReason::ScopeClosed });
     }
     auto cancel() const -> AnimationSequenceResult<empty> {
         if (!state_ || !state_->active())
-            return Ok(empty{});
+            return Ok(empty {});
         if (state_->lifetime.alive() && !state_->document->can_animate())
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Reentrant});
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Reentrant });
         auto state = state_.clone();
         state.get()->finish(AnimationRunEndReason::Cancelled);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto retarget(UiId target, AnimationProperty property, AnimationValue value,
                   Option<AnimationOptions> options = {}) const -> AnimationSequenceResult<empty> {
         if (!active() || !state_->lifetime.alive())
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Closed});
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Closed });
         for (const auto &track : state_->tracks)
             if (!track.completed && track.target == target && track.property == property) {
                 auto changed = options.is_some()
                                    ? state_->document->retarget_animation(track.id, rstd::move(value), *options)
                                    : state_->document->retarget_animation(track.id, rstd::move(value));
                 if (changed.is_err())
-                    return Err(AnimationSequenceError{AnimationSequenceFailure::Animation, Some(changed.unwrap_err())});
-                return Ok(empty{});
+                    return Err(AnimationSequenceError { AnimationSequenceFailure::Animation, Some(changed.unwrap_err()) });
+                return Ok(empty {});
             }
-        return Err(AnimationSequenceError{AnimationSequenceFailure::InvalidValue});
+        return Err(AnimationSequenceError { AnimationSequenceFailure::InvalidValue });
     }
 };
 class AnimationScope {
     UiDocument *document_;
     BindingGuard lifetime_;
     Vec<Rc<animation_detail::RunState>> runs_;
-    bool activated_{}, closed_{};
+    bool activated_ {}, closed_ {};
     AnimationScope(UiDocument &document, bool active)
         : document_(&document), lifetime_(document.lifetime()), activated_(active) {}
 
@@ -431,11 +439,11 @@ class AnimationScope {
     ~AnimationScope() { close(); }
     auto activate() -> AnimationSequenceResult<empty> {
         if (closed_ || !lifetime_.alive())
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Closed});
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Closed });
         if (!document_->can_animate())
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Reentrant});
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Reentrant });
         activated_ = true;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto active() const -> bool {
         for (const auto &run : runs_)
@@ -443,18 +451,23 @@ class AnimationScope {
                 return true;
         return false;
     }
-    template <class F> auto play(AnimationSequence sequence, F on_end) -> AnimationSequenceResult<AnimationRun> {
+    template <class F>
+    auto play(AnimationSequence sequence, F on_end) -> AnimationSequenceResult<AnimationRun> {
         if (closed_ || !lifetime_.alive())
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Closed});
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Closed });
         if (!activated_)
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Inactive});
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Inactive });
         if (!document_->can_animate())
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Reentrant});
-        runs_.retain([](const auto &run) { return run->active(); });
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Reentrant });
+        runs_.retain([](const auto &run) {
+            return run->active();
+        });
         if (runs_.len() >= usize(4096) || sequence.steps_.len() > usize(4096))
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Limit});
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Limit });
         auto run = rstd::rc::make_rc<animation_detail::RunState>(
-            *document_, rstd::move(sequence), Box<animation_detail::Completion>::make(rstd::move(on_end)));
+            *document_,
+            rstd::move(sequence),
+            Box<animation_detail::Completion>::make(rstd::move(on_end)));
         runs_.push(run.clone());
         run.get()->advance(run.downgrade());
         return Ok(AnimationRun(rstd::move(run)));
@@ -464,18 +477,18 @@ class AnimationScope {
     }
     auto cancel() -> AnimationSequenceResult<empty> {
         if (lifetime_.alive() && !document_->can_animate())
-            return Err(AnimationSequenceError{AnimationSequenceFailure::Reentrant});
-        auto pending = rstd::exchange(runs_, Vec<Rc<animation_detail::RunState>>{});
+            return Err(AnimationSequenceError { AnimationSequenceFailure::Reentrant });
+        auto pending = rstd::exchange(runs_, Vec<Rc<animation_detail::RunState>> {});
         for (auto &run : pending)
             run.get()->finish(AnimationRunEndReason::Cancelled);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     void close() {
         if (closed_)
             return;
         closed_ = true;
         activated_ = false;
-        auto pending = rstd::exchange(runs_, Vec<Rc<animation_detail::RunState>>{});
+        auto pending = rstd::exchange(runs_, Vec<Rc<animation_detail::RunState>> {});
         for (auto &run : pending)
             run.get()->finish(AnimationRunEndReason::ScopeClosed);
     }

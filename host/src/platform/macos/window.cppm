@@ -9,11 +9,11 @@ using namespace rstd::prelude;
 
 struct MacosSnapshot {
     Vec<InputEvent> input;
-    Serial revision{}, dropped{};
+    Serial revision {}, dropped {};
     Size logical;
-    Index pixel_width{}, pixel_height{};
-    Scalar scale{1};
-    bool redraw{}, close_requested{}, minimized{}, suspended{};
+    Index pixel_width {}, pixel_height {};
+    Scalar scale { 1 };
+    bool redraw {}, close_requested {}, minimized {}, suspended {};
 };
 
 class MacosWindow {

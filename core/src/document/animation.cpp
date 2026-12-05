@@ -5,7 +5,7 @@ using namespace rstd::literals;
 
 namespace vui {
 auto UiDocument::animation_index(AnimationId id) const -> Option<usize> {
-    for (usize i{}; i < animations_.len(); ++i)
+    for (usize i {}; i < animations_.len(); ++i)
         if (animations_[i].state.id == id)
             return Some(i);
     return None();
@@ -70,9 +70,8 @@ void UiDocument::end_animation(usize index, AnimationEndReason reason, bool clea
             apply_overlay(track.state.target, *node, track.state.property, nullptr);
     }
     animation_completions_.push(
-        AnimationCompletion{{track.state.id, track.state.target, track.state.property, reason,
-                             animation_time_.is_some() ? *animation_time_ : 0, track.state.mount_generation},
-                            rstd::move(track.callback)});
+        AnimationCompletion { { track.state.id, track.state.target, track.state.property, reason, animation_time_.is_some() ? *animation_time_ : 0, track.state.mount_generation },
+                              rstd::move(track.callback) });
 }
 
 void UiDocument::detach_animations(UiId id) {
@@ -92,7 +91,7 @@ auto UiDocument::start_animation(UiId id, AnimationProperty property, AnimationV
         return Err(AnimationError::InvalidTarget);
     if (!options.valid() || !to.valid(property))
         return Err(AnimationError::InvalidValue);
-    if (animation_reservations() >= usize(4096) || next_animation_ == ~Serial{})
+    if (animation_reservations() >= usize(4096) || next_animation_ == ~Serial {})
         return Err(AnimationError::Limit);
     revoke_property(*node, static_cast<PresentationProperty>(static_cast<unsigned>(property)));
     auto style = effective_style(*node);
@@ -118,16 +117,16 @@ auto UiDocument::start_animation(UiId id, AnimationProperty property, AnimationV
         from = AnimationValue::Number(style.layout.height.is_some() ? *style.layout.height : node->measured.height);
         break;
     }
-    for (usize i{}; i < animations_.len(); ++i)
+    for (usize i {}; i < animations_.len(); ++i)
         if (animations_[i].state.target == id && animations_[i].state.property == property) {
             end_animation(i, AnimationEndReason::Replaced, false);
             break;
         }
-    AnimationId handle{session_, next_animation_++};
-    animations_.push(RunningAnimation{
-        {handle, id, property, AnimationValue(from), rstd::move(to), options, animation_time_, node->mount_generation},
+    AnimationId handle { session_, next_animation_++ };
+    animations_.push(RunningAnimation {
+        { handle, id, property, AnimationValue(from), rstd::move(to), options, animation_time_, node->mount_generation },
         AnimationValue(from),
-        {}});
+        {} });
     apply_overlay(id, *node, property, &from);
     return Ok(handle);
 }
@@ -177,7 +176,7 @@ auto UiDocument::retarget_animation(AnimationId id, AnimationValue to, Animation
     track.state.target_value = rstd::move(to);
     track.state.options = options;
     track.state.started_ns = animation_time_;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::retarget_animation(AnimationId id, AnimationValue to) -> Result<empty, AnimationError> {
@@ -194,11 +193,11 @@ auto UiDocument::cancel_animation(AnimationId id) -> Result<empty, AnimationErro
     if (index.is_none())
         return Err(AnimationError::InvalidHandle);
     end_animation(*index, AnimationEndReason::Cancelled);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::poll_animation_events() -> Vec<AnimationEvent> {
-    return rstd::exchange(animation_events_, Vec<AnimationEvent>{});
+    return rstd::exchange(animation_events_, Vec<AnimationEvent> {});
 }
 
 auto UiDocument::sample_animations(Serial time) -> Result<empty, AnimationError> {
@@ -207,11 +206,11 @@ auto UiDocument::sample_animations(Serial time) -> Result<empty, AnimationError>
     if ((layout_active_ || painting_ || evaluating_ || editing_))
         return Err(AnimationError::Reentrant);
     if (animations_closed_)
-        return Ok(empty{});
+        return Ok(empty {});
     if (animation_time_.is_some() && time < *animation_time_)
         time = *animation_time_;
     animation_time_ = Some(time);
-    for (usize i{}; i < animations_.len();) {
+    for (usize i {}; i < animations_.len();) {
         auto &track = animations_[i];
         if (track.state.started_ns.is_none())
             track.state.started_ns = Some(time);
@@ -229,14 +228,14 @@ auto UiDocument::sample_animations(Serial time) -> Result<empty, AnimationError>
         else
             ++i;
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::dispatch_animation_callbacks() -> Result<empty, AnimationError> {
     if (routing_ || draining_ || animation_dispatching_ || (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(AnimationError::Reentrant);
     animation_dispatching_ = true;
-    auto pending = rstd::exchange(animation_completions_, Vec<AnimationCompletion>{});
+    auto pending = rstd::exchange(animation_completions_, Vec<AnimationCompletion> {});
     dispatching_animation_count_ = pending.len();
     for (auto &completion : pending) {
         --dispatching_animation_count_;
@@ -245,7 +244,7 @@ auto UiDocument::dispatch_animation_callbacks() -> Result<empty, AnimationError>
             (*completion.callback)->invoke(*this, completion.event);
     }
     animation_dispatching_ = false;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::close_animations() -> Result<empty, AnimationError> {

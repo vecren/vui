@@ -9,12 +9,12 @@ using namespace rstd::prelude;
 
 export namespace vui {
 struct ConnectionId {
-    Serial owner{}, value{};
+    Serial owner {}, value {};
     friend auto operator==(const ConnectionId &, const ConnectionId &) -> bool = default;
 };
 struct InputAvailability {
-    bool mounted{}, visible{}, enabled{}, window_focused{}, pointer{};
-    Serial mount_generation{};
+    bool mounted {}, visible {}, enabled {}, window_focused {}, pointer {};
+    Serial mount_generation {};
     auto operator==(const InputAvailability &) const -> bool = default;
 };
 struct KeyPressAlias {
@@ -22,15 +22,18 @@ struct KeyPressAlias {
     Modifiers modifiers;
     Key target;
 };
-enum class PointerCaptureMode { Routed, Exclusive };
+enum class PointerCaptureMode { Routed,
+                                Exclusive };
 class EventRouter;
 class EventContext;
 struct Behavior {
-    template <class Self, class Delegate = void> struct Api {
+    template <class Self, class Delegate = void>
+    struct Api {
         using Trait = Behavior;
         void handle(EventContext &context, const RoutedEvent &event) { rstd::trait_call<0>(this, context, event); }
     };
-    template <class T> using Funcs = rstd::TraitFuncs<&T::handle>;
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::handle>;
 };
 class EventContext {
     EventRouter &router_;
@@ -38,7 +41,7 @@ class EventContext {
     bool &stopped_;
     bool &prevented_;
     Point &remaining_scroll_;
-    const Option<BindingGuard> *scroll_behavior_{};
+    const Option<BindingGuard> *scroll_behavior_ {};
     using ScrollCompletion = rstd::dyn<rstd::FnMut<Point()>>;
     auto defer_scroll_completion(Box<ScrollCompletion> completion) -> Result<empty, InputError>;
     friend class EventRouter;
@@ -56,7 +59,8 @@ class EventContext {
     auto consume_scroll(Point amount) -> Result<empty, InputError>;
     // The final wheel behavior at a node may settle its layout before reporting consumption.
     auto can_defer_scroll() const -> bool;
-    template <class F> auto defer_scroll(F completion) -> Result<empty, InputError> {
+    template <class F>
+    auto defer_scroll(F completion) -> Result<empty, InputError> {
         if (!can_defer_scroll())
             return Err(InputError::Unavailable);
         return defer_scroll_completion(Box<ScrollCompletion>::make(rstd::move(completion)));
@@ -78,7 +82,8 @@ class EventContext {
     auto request_clipboard() -> Result<Serial, ClipboardError>;
     auto request_clipboard_write(ref<str>) -> Result<Serial, ClipboardError>;
     auto write_clipboard(ref<str>) -> Result<empty, ClipboardError>;
-    template <class F> auto defer(F callback) -> Result<Serial, UiError> {
+    template <class F>
+    auto defer(F callback) -> Result<Serial, UiError> {
         return document().defer(rstd::move(callback));
     }
 };
@@ -92,11 +97,12 @@ class EventRouter {
         NodeStateKey role;
         explicit BehaviorEntry(UiId id, NodeStateKey key = {}) : target(id), role(key) {}
         Option<BindingGuard> binding;
-        InputDelivery delivery{InputDelivery::EverySample};
+        InputDelivery delivery { InputDelivery::EverySample };
         virtual ~BehaviorEntry() = default;
         virtual void invoke(EventContext &, const RoutedEvent &) = 0;
     };
-    template <class T> struct NodeBehavior : BehaviorEntry {
+    template <class T>
+    struct NodeBehavior : BehaviorEntry {
         NodeBehavior(UiId id, NodeStateKey key) : BehaviorEntry(id, key) {}
         void invoke(EventContext &context, const RoutedEvent &event) override {
             if (auto state = context.document().template state<T>(this->target, this->role))
@@ -108,57 +114,63 @@ class EventRouter {
         UiId target;
         EventType type;
         RoutePhase phase;
-        bool active{true}, owns_binding{};
-        ScopeAccess access{ScopeAccess::Scoped};
+        bool active { true }, owns_binding {};
+        ScopeAccess access { ScopeAccess::Scoped };
         Option<BindingGuard> binding;
         Handler(ConnectionId id, UiId target, EventType type, RoutePhase phase)
             : id(id), target(target), type(type), phase(phase) {}
         virtual ~Handler() = default;
         virtual void invoke(EventContext &, const RoutedEvent &) = 0;
     };
-    template <class F> struct Callback : Handler {
+    template <class F>
+    struct Callback : Handler {
         F function;
         Callback(ConnectionId id, UiId target, EventType type, RoutePhase phase, F function)
             : Handler(id, target, type, phase), function(rstd::move(function)) {}
         void invoke(EventContext &context, const RoutedEvent &event) override { function(context, event); }
     };
     struct Pointer {
-        Index id{};
-        Point position{};
-        PointerKind kind{};
-        unsigned buttons{};
+        Index id {};
+        Point position {};
+        PointerKind kind {};
+        unsigned buttons {};
         Option<UiId> hover, capture, sequence_target;
-        DeviceId device{};
-        SequenceId sequence{};
-        bool contact{}, claimed{}, relinquished{};
+        DeviceId device {};
+        SequenceId sequence {};
+        bool contact {}, claimed {}, relinquished {};
         SampleTime sample_time;
-        NativeCaptureResult native_capture{NativeCaptureResult::Unsupported};
-        bool inside_window{true};
+        NativeCaptureResult native_capture { NativeCaptureResult::Unsupported };
+        bool inside_window { true };
         Vec<UiId> hover_path;
-        bool hover_dirty{}, hit_pending{true};
+        bool hover_dirty {}, hit_pending { true };
         Option<UiId> passive_hover;
     };
-    enum class CommandType { Capture, Release, Focus, RestartText, CancelSubtree };
+    enum class CommandType { Capture,
+                             Release,
+                             Focus,
+                             RestartText,
+                             CancelSubtree };
     struct Command {
         CommandType type;
-        Index pointer{};
+        Index pointer {};
         Option<UiId> target;
         InputEvent input;
-        DeviceId device{};
-        FocusDirection direction{FocusDirection::Enter};
-        FocusOrigin focus_origin{FocusOrigin::Programmatic};
-        bool force_focus{}, report_focus_refusal{};
-        PointerCaptureMode capture_mode{PointerCaptureMode::Routed};
+        DeviceId device {};
+        FocusDirection direction { FocusDirection::Enter };
+        FocusOrigin focus_origin { FocusOrigin::Programmatic };
+        bool force_focus {}, report_focus_refusal {};
+        PointerCaptureMode capture_mode { PointerCaptureMode::Routed };
         Option<Serial> text_link;
     };
     UiDocument &document_;
-    Serial owner_{new_session()}, next_handler_{1};
+    Serial owner_ { new_session() }, next_handler_ { 1 };
     Vec<Box<Handler>> handlers_;
     Vec<Box<BehaviorEntry>> behaviors_;
-    template <class T> struct AvailabilityObserver {
+    template <class T>
+    struct AvailabilityObserver {
         UiId target;
         BindingGuard guard;
-        T available{};
+        T available {};
         Box<rstd::dyn<rstd::FnMut<void(const T &)>>> changed;
     };
     Vec<AvailabilityObserver<bool>> pointer_observers_;
@@ -170,14 +182,14 @@ class EventRouter {
         Box<rstd::dyn<rstd::FnMut<void(bool)>>> changed;
     };
     Vec<PassiveHoverObserver> passive_hover_observers_;
-    bool availability_dirty_{};
+    bool availability_dirty_ {};
     struct ObserverIndex {
         usize index;
         bool pointer;
     };
     rstd::collections::HashMap<Index, Vec<ObserverIndex>> availability_index_;
-    bool availability_index_dirty_{true};
-    Serial disconnected_revision_{}, live_availability_revision_{};
+    bool availability_index_dirty_ { true };
+    Serial disconnected_revision_ {}, live_availability_revision_ {};
     Vec<usize> pending_pointer_, pending_input_;
     void index_availability();
     void select_availability(slice<UiId> roots, const InputSnapshot *next);
@@ -187,8 +199,8 @@ class EventRouter {
         Vec<usize> behaviors, handlers;
     };
     Vec<NodeRoutes> node_routes_;
-    bool routes_dirty_{true}, prune_requested_{true};
-    Serial route_disconnect_revision_{}, destruction_revision_{};
+    bool routes_dirty_ { true }, prune_requested_ { true };
+    Serial route_disconnect_revision_ {}, destruction_revision_ {};
     Vec<BindingGuard> polled_routes_;
     void watch_route_guard(const BindingGuard &guard) {
         if (!prune_requested_ && !document_.bindings().tracks_disconnect(guard))
@@ -196,7 +208,7 @@ class EventRouter {
     }
     auto expired_receivers() const -> bool;
     void prune_routes();
-    usize every_sample_{}, motion_handlers_{};
+    usize every_sample_ {}, motion_handlers_ {};
     void index_routes();
     auto node_routes(UiId id) -> NodeRoutes * {
         index_routes();
@@ -204,8 +216,8 @@ class EventRouter {
     }
     Vec<Pointer> pointers_;
     Vec<PointerContact> contacts_;
-    InputArena arena_{document_};
-    InputScopes scopes_{document_};
+    InputArena arena_ { document_ };
+    InputScopes scopes_ { document_ };
     using PlatformBackCallback = Box<rstd::dyn<rstd::FnMut<bool(const PlatformBackGesture &)>>>;
     struct PlatformBackTarget {
         UiId node;
@@ -214,10 +226,10 @@ class EventRouter {
     };
     Vec<PlatformBackTarget> platform_back_targets_;
     Option<PlatformBackTarget> platform_back_active_;
-    Serial platform_back_mount_{};
-    bool delivering_platform_back_{}, platform_back_invalidated_{};
+    Serial platform_back_mount_ {};
+    bool delivering_platform_back_ {}, platform_back_invalidated_ {};
     auto platform_back_available(const PlatformBackTarget &target) const -> bool;
-    SequenceId next_sequence_{1};
+    SequenceId next_sequence_ { 1 };
     Vec<Command> commands_;
     struct Transfer {
         ParticipantId participant;
@@ -228,7 +240,7 @@ class EventRouter {
     Option<InputSnapshot> update_;
     Option<UiFrame> completed_frame_;
     auto completed_node(UiId id) const -> bool;
-    Serial completed_frame_id_{};
+    Serial completed_frame_id_ {};
     Option<UiDocument::RouteScope> scope_;
     Option<UiId> focus_;
     struct TextLinkFocus {
@@ -243,12 +255,12 @@ class EventRouter {
         TextLinkActivation activate;
     };
     rstd::collections::HashMap<Index, TextLinkBinding> text_link_actions_;
-    Serial focus_revision_{};
-    InputMode input_mode_{InputMode::Keyboard};
-    AutoClearFocusBehavior auto_clear_focus_{AutoClearFocusBehavior::Default};
-    bool focus_captured_{}, focus_dirty_{}, focus_visible_{};
-    bool retain_pointer_focus_{};
-    bool sharing_{};
+    Serial focus_revision_ {};
+    InputMode input_mode_ { InputMode::Keyboard };
+    AutoClearFocusBehavior auto_clear_focus_ { AutoClearFocusBehavior::Default };
+    bool focus_captured_ {}, focus_dirty_ {}, focus_visible_ {};
+    bool retain_pointer_focus_ {};
+    bool sharing_ {};
     Vec<UiId> shared_targets_;
     Vec<UiId> route_nodes_, owner_targets_;
     struct RouteState {
@@ -256,7 +268,7 @@ class EventRouter {
         UiId target;
         Serial cutoff;
         Point remaining;
-        bool stopped{}, prevented{};
+        bool stopped {}, prevented {};
     };
     struct WheelCompletion {
         Box<EventContext::ScrollCompletion> complete;
@@ -269,10 +281,10 @@ class EventRouter {
         RouteState route;
         WheelCompletion completion;
     };
-    bool wheel_deferral_{};
+    bool wheel_deferral_ {};
     Option<WheelCompletion> wheel_completion_;
     Option<DeferredWheel> deferred_wheel_;
-    bool busy_{}, controls_{true}, window_focused_{true}, closed_{};
+    bool busy_ {}, controls_ { true }, window_focused_ { true }, closed_ {};
     Option<InputError> failure_;
     InputWork work_;
     Option<Box<rstd::dyn<rstd::FnMut<void(EventRouter &, const InputEvent &)>>>> navigation_;
@@ -288,7 +300,7 @@ class EventRouter {
         Option<FocusHistory> history;
     };
     Vec<FocusPolicy> focus_policies_;
-    bool resolving_focus_{};
+    bool resolving_focus_ {};
     struct FocusSearchProvider {
         UiId root;
         BindingGuard guard;
@@ -300,9 +312,9 @@ class EventRouter {
     struct FocusSearch {
         UiId origin, root;
         Serial revision, mount;
-        FocusDirection direction{FocusDirection::Next};
-        bool selected{};
-        Index probes{};
+        FocusDirection direction { FocusDirection::Next };
+        bool selected {};
+        Index probes {};
     };
     Option<FocusSearch> focus_search_;
     Option<Box<rstd::dyn<rstd::FnMut<NativeCaptureResult(PointerKind, bool)>>>> native_capture_;
@@ -321,14 +333,14 @@ class EventRouter {
     Option<Box<rstd::dyn<rstd::FnMut<NativeTextInputResult(Option<TextInputState>)>>>> native_text_state_;
     Option<TextInputRequest> text_request_;
     Option<UiId> text_client_;
-    NativeTextInputResult text_result_{NativeTextInputResult::Unsupported};
+    NativeTextInputResult text_result_ { NativeTextInputResult::Unsupported };
     struct TextClientEntry {
         UiId client;
         TextSurrounding surrounding;
-        TextChangeCause cause{TextChangeCause::Other};
+        TextChangeCause cause { TextChangeCause::Other };
         TextInputComposition composition;
-        bool secure{};
-        bool resend{};
+        bool secure {};
+        bool resend {};
     };
     Vec<TextClientEntry> text_clients_;
     Option<TextInputState> delivered_text_state_;
@@ -341,7 +353,7 @@ class EventRouter {
         Serial id;
         UiId target;
         Serial focus_revision;
-        bool write{};
+        bool write {};
     };
     Vec<ClipboardPending> clipboard_pending_;
     struct WheelPassThrough {
@@ -447,7 +459,9 @@ class EventRouter {
                 notify(observer);
         } else {
             rstd::slice_::sort_unstable_by(selected->as_mut_slice().as_mut_ref(),
-                                           [](usize a, usize b) { return a < b; });
+                                           [](usize a, usize b) {
+                                               return a < b;
+                                           });
             usize previous = observers.len();
             for (auto i : *selected) {
                 if (previous != i)
@@ -475,7 +489,7 @@ class EventRouter {
         Vec<BindingGuard> bindings_;
         Vec<Role> retired_;
         Vec<Order> orders_;
-        bool published_{};
+        bool published_ {};
         friend class EventRouter;
 
       public:
@@ -510,7 +524,7 @@ class EventRouter {
         auto entry = Box<NodeBehavior<T>>::make(target, role);
         edit.entries_.push(Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
         behaviors_.reserve(edit.entries_.len());
-        return Ok(empty{});
+        return Ok(empty {});
     }
     template <class T>
         requires rstd::Impled<T, vui::Behavior>
@@ -581,7 +595,7 @@ class EventRouter {
         auto behavior = Box<NodeBehavior<T>>::make(target, role);
         behaviors_.push(Box<BehaviorEntry>::from_raw(rstd::move(behavior).into_raw().template cast<BehaviorEntry>()));
         routes_dirty_ = true;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     template <class T>
         requires rstd::Impled<T, vui::Behavior>
@@ -625,14 +639,16 @@ class EventRouter {
         auto binding = document_.bindings().make(receiver);
         auto guard = binding.guard();
         auto result = on(
-            target, type,
+            target,
+            type,
             [receiver = rstd::move(receiver), guard, function = rstd::move(function)](auto &context,
                                                                                       const auto &event) mutable {
                 auto value = receiver.upgrade();
                 if (guard.alive() && value.is_some())
                     function(*value->get(), context, event);
             },
-            phase, access);
+            phase,
+            access);
         if (result.is_err())
             return Err(result.unwrap_err());
         for (auto &handler : handlers_)
@@ -650,10 +666,10 @@ class EventRouter {
             return Err(InputError::Unavailable);
         if (!document_.valid(target))
             return Err(InputError::InvalidId);
-        if (next_handler_ == ~Serial{} || handlers_.len() >= usize(65536))
+        if (next_handler_ == ~Serial {} || handlers_.len() >= usize(65536))
             return Err(InputError::Limit);
         routes_dirty_ = true;
-        ConnectionId id{owner_, next_handler_++};
+        ConnectionId id { owner_, next_handler_++ };
         auto handler = Box<Callback<F>>::make(id, target, type, phase, rstd::move(callback));
         handler->access = access;
         handlers_.push(Box<Handler>::from_raw(rstd::move(handler).into_raw().template cast<Handler>()));
@@ -663,12 +679,14 @@ class EventRouter {
     auto on(UiId target, EventType type, BindingGuard guard, F callback, RoutePhase phase = RoutePhase::Target,
             ScopeAccess access = ScopeAccess::Scoped) -> Result<ConnectionId, InputError> {
         auto result = on(
-            target, type,
+            target,
+            type,
             [guard, callback = rstd::move(callback)](auto &context, const auto &event) mutable {
                 if (guard.alive())
                     callback(context, event);
             },
-            phase, access);
+            phase,
+            access);
         if (result.is_ok())
             for (auto &handler : handlers_)
                 if (handler->id == result.unwrap()) {
@@ -678,32 +696,37 @@ class EventRouter {
         return result;
     }
     auto disconnect(ConnectionId id) -> bool;
-    template <class F> void set_native_long_press_timeout(F callback) {
+    template <class F>
+    void set_native_long_press_timeout(F callback) {
         native_long_press_timeout_ = Some(Box<rstd::dyn<rstd::Fn<Serial()>>>::make(rstd::move(callback)));
     }
     auto long_press_timeout_ns() const -> Serial;
-    template <class F> void set_native_haptic_feedback(F callback) {
+    template <class F>
+    void set_native_haptic_feedback(F callback) {
         native_haptic_feedback_ = Some(Box<rstd::dyn<rstd::Fn<bool(HapticFeedback)>>>::make(rstd::move(callback)));
     }
     auto perform_haptic_feedback(HapticFeedback feedback) const -> bool;
-    template <class F> void set_native_capture(F callback) {
+    template <class F>
+    void set_native_capture(F callback) {
         native_capture_ =
             Some(Box<rstd::dyn<rstd::FnMut<NativeCaptureResult(PointerKind, bool)>>>::make(rstd::move(callback)));
     }
     // The nearest policy on the mouse's captured or hovered path wins. Empty shapes inherit.
     auto set_pointer_cursors(UiId target, PointerCursors cursors) -> Result<empty, InputError>;
     auto pointer_cursor() const -> Option<PointerCursorState> { return pointer_cursor_; }
-    template <class F> auto set_native_pointer_cursor(F callback) -> Result<empty, InputError> {
+    template <class F>
+    auto set_native_pointer_cursor(F callback) -> Result<empty, InputError> {
         auto cleared = clear_native_pointer_cursor();
         if (!cleared)
             return cleared;
         native_pointer_cursor_ = Some(Box<NativeCursor>::make(rstd::move(callback)));
         (*native_pointer_cursor_)->operator()(pointer_cursor_);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto clear_native_pointer_cursor() -> Result<empty, InputError>;
     // Keep the host alive until this router is closed, destroyed, or explicitly unbound.
-    template <class F> auto set_native_text_input(F callback) -> Result<empty, InputError> {
+    template <class F>
+    auto set_native_text_input(F callback) -> Result<empty, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || !document_.can_route())
@@ -717,9 +740,10 @@ class EventRouter {
         native_text_input_ = Some(
             Box<rstd::dyn<rstd::FnMut<NativeTextInputResult(Option<TextInputRequest>)>>>::make(rstd::move(callback)));
         text_result_ = (*native_text_input_)->operator()(text_request_);
-        return Ok(empty{});
+        return Ok(empty {});
     }
-    template <class F> auto set_native_text_input_state(F callback) -> Result<empty, InputError> {
+    template <class F>
+    auto set_native_text_input_state(F callback) -> Result<empty, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || !document_.can_route())
@@ -733,7 +757,7 @@ class EventRouter {
         native_text_state_ = Some(
             Box<rstd::dyn<rstd::FnMut<NativeTextInputResult(Option<TextInputState>)>>>::make(rstd::move(callback)));
         notify_text_input(true);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto clear_native_text_input() -> Result<empty, InputError>;
     auto text_input_request() const -> Option<TextInputRequest> { return text_request_; }
@@ -748,9 +772,10 @@ class EventRouter {
     auto restart_text_input(UiId client) -> Result<empty, InputError> {
         if (text_client_ != Some(client))
             return Err(InputError::Unavailable);
-        return command({CommandType::RestartText, 0, Some(client)});
+        return command({ CommandType::RestartText, 0, Some(client) });
     }
-    template <class Read, class Write> auto set_clipboard(Read read, Write write) -> Result<empty, InputError> {
+    template <class Read, class Write>
+    auto set_clipboard(Read read, Write write) -> Result<empty, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || !document_.can_route())
@@ -761,28 +786,34 @@ class EventRouter {
         clipboard_read_ = Some(Box<rstd::dyn<rstd::FnMut<Result<String, ClipboardError>()>>>::make(rstd::move(read)));
         clipboard_write_ =
             Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(ref<str>)>>>::make(rstd::move(write)));
-        return Ok(empty{});
+        return Ok(empty {});
     }
-    template <class Request> auto set_clipboard_request(Request request) -> Result<empty, InputError> {
+    template <class Request>
+    auto set_clipboard_request(Request request) -> Result<empty, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || !document_.can_route())
             return Err(InputError::Reentrant);
-        clipboard_pending_.retain([](const ClipboardPending &pending) { return pending.write; });
+        clipboard_pending_.retain([](const ClipboardPending &pending) {
+            return pending.write;
+        });
         clipboard_request_ =
             Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial)>>>::make(rstd::move(request)));
-        return Ok(empty{});
+        return Ok(empty {});
     }
-    template <class Request> auto set_clipboard_write_request(Request request) -> Result<empty, InputError> {
+    template <class Request>
+    auto set_clipboard_write_request(Request request) -> Result<empty, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || !document_.can_route())
             return Err(InputError::Reentrant);
-        clipboard_pending_.retain([](const ClipboardPending &pending) { return !pending.write; });
+        clipboard_pending_.retain([](const ClipboardPending &pending) {
+            return !pending.write;
+        });
         clipboard_write_request_ =
             Some(Box<rstd::dyn<rstd::FnMut<Result<empty, ClipboardError>(Serial, Serial, ref<str>)>>>::make(
                 rstd::move(request)));
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto clear_clipboard() -> Result<empty, InputError>;
     auto read_clipboard() -> Result<String, ClipboardError>;
@@ -790,25 +821,28 @@ class EventRouter {
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(UiId target, Serial activation, ref<str> text) -> Result<Serial, ClipboardError>;
     auto native_capture(Index id, DeviceId device = 0) const -> NativeCaptureResult;
-    template <class F> void set_navigation(F policy) {
+    template <class F>
+    void set_navigation(F policy) {
         navigation_ =
             Some(Box<rstd::dyn<rstd::FnMut<void(EventRouter &, const InputEvent &)>>>::make(rstd::move(policy)));
     }
     // A successful Begin captures subsequent samples, including the terminal event, for this mounted target.
-    template <class F> auto on_platform_back(UiId target, F callback) -> Result<Binding, InputError> {
+    template <class F>
+    auto on_platform_back(UiId target, F callback) -> Result<Binding, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || delivering_platform_back_ || document_.routing())
             return Err(InputError::Reentrant);
         if (!document_.valid(target))
             return Err(InputError::InvalidId);
-        platform_back_targets_.retain([](const auto &entry) { return entry.guard.alive(); });
+        platform_back_targets_.retain([](const auto &entry) {
+            return entry.guard.alive();
+        });
         if (platform_back_targets_.len() >= usize(4096))
             return Err(InputError::Limit);
         auto binding = document_.bindings().make();
         platform_back_targets_.push(
-            {target, binding.guard(),
-             rstd::rc::make_rc<PlatformBackCallback>(PlatformBackCallback::make(rstd::move(callback)))});
+            { target, binding.guard(), rstd::rc::make_rc<PlatformBackCallback>(PlatformBackCallback::make(rstd::move(callback))) });
         return Ok(rstd::move(binding));
     }
     auto can_handle_platform_back() const -> bool;
@@ -820,14 +854,17 @@ class EventRouter {
     auto pointer_available(UiId id) const -> bool;
     auto hovered(UiId id, PointerKind kind = PointerKind::Mouse) const -> bool;
     // Observe the topmost registered mouse-hover region without changing event routing or focus.
-    template <class F> auto on_passive_hover_changed(UiId target, F callback) -> Result<Binding, InputError> {
+    template <class F>
+    auto on_passive_hover_changed(UiId target, F callback) -> Result<Binding, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || document_.routing())
             return Err(InputError::Reentrant);
         if (!document_.valid(target))
             return Err(InputError::InvalidId);
-        passive_hover_observers_.retain([](const auto &entry) { return entry.guard.alive(); });
+        passive_hover_observers_.retain([](const auto &entry) {
+            return entry.guard.alive();
+        });
         if (passive_hover_observers_.len() >= usize(65536))
             return Err(InputError::Limit);
         for (const auto &entry : passive_hover_observers_)
@@ -835,7 +872,7 @@ class EventRouter {
                 return Err(InputError::InvalidSequence);
         auto binding = document_.bindings().make();
         passive_hover_observers_.push(
-            {target, binding.guard(), Box<rstd::dyn<rstd::FnMut<void(bool)>>>::make(rstd::move(callback))});
+            { target, binding.guard(), Box<rstd::dyn<rstd::FnMut<void(bool)>>>::make(rstd::move(callback)) });
         for (auto &pointer : pointers_) {
             if (pointer.passive_hover == Some(target))
                 pointer.passive_hover = None();
@@ -844,7 +881,8 @@ class EventRouter {
         return Ok(rstd::move(binding));
     }
     auto input_availability(UiId id) -> InputAvailability;
-    template <class F> auto on_input_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {
+    template <class F>
+    auto on_input_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || document_.routing())
@@ -856,12 +894,12 @@ class EventRouter {
             return Err(InputError::Limit);
         auto binding = document_.bindings().make();
         input_observers_.push(
-            {target, binding.guard(), input_availability(target),
-             Box<rstd::dyn<rstd::FnMut<void(const InputAvailability &)>>>::make(rstd::move(callback))});
+            { target, binding.guard(), input_availability(target), Box<rstd::dyn<rstd::FnMut<void(const InputAvailability &)>>>::make(rstd::move(callback)) });
         availability_index_dirty_ = true;
         return Ok(rstd::move(binding));
     }
-    template <class F> auto on_pointer_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {
+    template <class F>
+    auto on_pointer_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || document_.routing())
@@ -873,9 +911,9 @@ class EventRouter {
             return Err(InputError::Limit);
         auto binding = document_.bindings().make();
         pointer_observers_.push(
-            {target, binding.guard(), pointer_available(target),
-             Box<rstd::dyn<rstd::FnMut<void(const bool &)>>>::make(
-                 [callback = rstd::move(callback)](const bool &value) mutable { callback(value); })});
+            { target, binding.guard(), pointer_available(target), Box<rstd::dyn<rstd::FnMut<void(const bool &)>>>::make([callback = rstd::move(callback)](const bool &value) mutable {
+                  callback(value);
+              }) });
         availability_index_dirty_ = true;
         return Ok(rstd::move(binding));
     }
@@ -893,24 +931,24 @@ class EventRouter {
             return Err(InputError::Reentrant);
         if (!document_.valid(root))
             return Err(InputError::InvalidId);
-        focus_providers_.retain([](const auto &provider) { return provider.guard.alive(); });
+        focus_providers_.retain([](const auto &provider) {
+            return provider.guard.alive();
+        });
         if (focus_provider(root))
             return Err(InputError::InvalidSequence);
         if (focus_providers_.len() >= usize(4096))
             return Err(InputError::Limit);
         auto binding = document_.bindings().make();
         focus_providers_.push(
-            {root, binding.guard(),
-             Box<rstd::dyn<rstd::FnMut<bool(const InputSnapshot &, FocusDirection)>>>::make(
-                 [extend = rstd::move(extend)](const InputSnapshot &snapshot, FocusDirection direction) mutable {
-                     if constexpr (requires { extend(snapshot, direction); })
-                         return extend(snapshot, direction);
-                     else
-                         return (direction == FocusDirection::Next || direction == FocusDirection::Previous) &&
-                                extend(direction == FocusDirection::Previous);
-                 }),
-             Box<rstd::dyn<rstd::FnMut<bool()>>>::make(rstd::move(release)),
-             Box<rstd::dyn<rstd::FnMut<bool(const InputSnapshot &, UiId)>>>::make(rstd::move(accepts))});
+            { root, binding.guard(), Box<rstd::dyn<rstd::FnMut<bool(const InputSnapshot &, FocusDirection)>>>::make([extend = rstd::move(extend)](const InputSnapshot &snapshot, FocusDirection direction) mutable {
+                  if constexpr (requires { extend(snapshot, direction); })
+                      return extend(snapshot, direction);
+                  else
+                      return (direction == FocusDirection::Next || direction == FocusDirection::Previous) &&
+                             extend(direction == FocusDirection::Previous);
+              }),
+              Box<rstd::dyn<rstd::FnMut<bool()>>>::make(rstd::move(release)),
+              Box<rstd::dyn<rstd::FnMut<bool(const InputSnapshot &, UiId)>>>::make(rstd::move(accepts)) });
         return Ok(rstd::move(binding));
     }
     auto transfer_input(ParticipantId participant, slice<PointerKey> pointers) -> Result<empty, InputError>;
@@ -927,19 +965,21 @@ class EventRouter {
     void set_auto_clear_focus_behavior(AutoClearFocusBehavior behavior) { auto_clear_focus_ = behavior; }
     auto capture_focus(UiId target) -> Result<empty, InputError> { return change_focus_capture(target, true); }
     auto free_focus(UiId target) -> Result<empty, InputError> { return change_focus_capture(target, false); }
-    template <class F> auto on_focus_changed(UiId target, F callback) -> Result<Binding, InputError> {
+    template <class F>
+    auto on_focus_changed(UiId target, F callback) -> Result<Binding, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || document_.routing())
             return Err(InputError::Reentrant);
         if (!document_.valid(target))
             return Err(InputError::InvalidId);
-        focus_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
+        focus_observers_.retain([](const auto &observer) {
+            return observer.guard.alive();
+        });
         if (focus_observers_.len() >= usize(65536))
             return Err(InputError::Limit);
         auto binding = document_.bindings().make();
-        focus_observers_.push({target, binding.guard(), focus_state(target),
-            Box<rstd::dyn<rstd::FnMut<void(const FocusState &)>>>::make(rstd::move(callback))});
+        focus_observers_.push({ target, binding.guard(), focus_state(target), Box<rstd::dyn<rstd::FnMut<void(const FocusState &)>>>::make(rstd::move(callback)) });
         return Ok(rstd::move(binding));
     }
     auto cancel_subtree(UiId root) -> Result<empty, InputError>;
@@ -965,13 +1005,12 @@ class EventRouter {
         return scopes_.request(target, Some(scope), guard);
     }
     auto bookmark_focus() const -> FocusBookmark {
-        return update_.is_some() ? scopes_.bookmark(*update_, focus_) : FocusBookmark{};
+        return update_.is_some() ? scopes_.bookmark(*update_, focus_) : FocusBookmark {};
     }
     auto restore_focus(const FocusBookmark &bookmark) -> Result<bool, InputError> {
         if (!update_ || focus_)
             return Ok(false);
-        auto target = scopes_.restore_target(*update_, {bookmark, false}, [this](const InputSnapshot &snapshot,
-                                                                                UiId id) {
+        auto target = scopes_.restore_target(*update_, { bookmark, false }, [this](const InputSnapshot &snapshot, UiId id) {
             return focus_request_eligible(snapshot, id);
         });
         if (!target)
@@ -989,13 +1028,10 @@ class EventRouter {
                        FocusOrigin origin = FocusOrigin::Programmatic) -> Result<empty, InputError> {
         if (!target && direction == FocusDirection::Enter)
             direction = FocusDirection::Exit;
-        return command({.type = CommandType::Focus, .target = target, .direction = direction,
-                        .focus_origin = origin,
-                        .report_focus_refusal = true});
+        return command({ .type = CommandType::Focus, .target = target, .direction = direction, .focus_origin = origin, .report_focus_refusal = true });
     }
     auto clear_focus(bool force = false) -> Result<empty, InputError> {
-        return command({.type = CommandType::Focus, .direction = FocusDirection::Exit, .force_focus = force,
-                        .report_focus_refusal = true});
+        return command({ .type = CommandType::Focus, .direction = FocusDirection::Exit, .force_focus = force, .report_focus_refusal = true });
     }
     auto synchronize(InputSnapshot update) -> Result<empty, InputError>;
     auto can_coalesce(const InputEvent &a, const InputEvent &b) -> bool;

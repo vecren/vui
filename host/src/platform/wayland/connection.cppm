@@ -9,30 +9,35 @@ namespace vui::host::detail {
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
-enum class WaylandConnectionError { State, Library, Connect, Registry, MissingGlobals, Protocol };
+enum class WaylandConnectionError { State,
+                                    Library,
+                                    Connect,
+                                    Registry,
+                                    MissingGlobals,
+                                    Protocol };
 
 class WaylandConnection {
     Option<rstd::sync::Arc<ffi::WaylandDispatch>> api_;
-    ffi::wl_display *display_{};
-    ffi::wl_registry *registry_{};
-    ffi::wl_compositor *compositor_{};
+    ffi::wl_display *display_ {};
+    ffi::wl_registry *registry_ {};
+    ffi::wl_compositor *compositor_ {};
     rstd::sync::Mutex<empty> subsurface_globals_;
-    ffi::wl_shm *shm_{};
-    ffi::wl_subcompositor *subcompositor_{};
-    rstd::uint32_t shm_name_{}, subcompositor_name_{};
-    ffi::xdg_wm_base *shell_{};
-    ffi::xdg_activation_v1 *activation_{};
-    rstd::uint32_t activation_name_{};
-    ffi::xdg_activation_token_v1 *activation_token_{};
-    ffi::wl_surface *activation_surface_{};
-    ffi::zxdg_decoration_manager_v1 *decoration_{};
-    rstd::uint32_t decoration_name_{};
-    ffi::wp_fractional_scale_manager_v1 *fractional_{};
-    ffi::wp_viewporter *viewporter_{};
-    rstd::uint32_t fractional_name_{}, viewporter_name_{};
-    void *scaling_sink_{};
-    void (*scaling_changed_)(void *){};
-    bool listener_failed_{};
+    ffi::wl_shm *shm_ {};
+    ffi::wl_subcompositor *subcompositor_ {};
+    rstd::uint32_t shm_name_ {}, subcompositor_name_ {};
+    ffi::xdg_wm_base *shell_ {};
+    ffi::xdg_activation_v1 *activation_ {};
+    rstd::uint32_t activation_name_ {};
+    ffi::xdg_activation_token_v1 *activation_token_ {};
+    ffi::wl_surface *activation_surface_ {};
+    ffi::zxdg_decoration_manager_v1 *decoration_ {};
+    rstd::uint32_t decoration_name_ {};
+    ffi::wp_fractional_scale_manager_v1 *fractional_ {};
+    ffi::wp_viewporter *viewporter_ {};
+    rstd::uint32_t fractional_name_ {}, viewporter_name_ {};
+    void *scaling_sink_ {};
+    void (*scaling_changed_)(void *) {};
+    bool listener_failed_ {};
     WaylandInput input_;
     WaylandOutputs outputs_;
 
@@ -41,9 +46,9 @@ class WaylandConnection {
                        rstd::uint32_t version);
     static void removed(void *data, ffi::wl_registry *, rstd::uint32_t name);
     static void activation_done(void *data, ffi::xdg_activation_token_v1 *request, const char *token);
-    ffi::wl_registry_listener registry_listener_{global, removed};
-    ffi::xdg_wm_base_listener shell_listener_{ping};
-    ffi::xdg_activation_token_v1_listener activation_listener_{activation_done};
+    ffi::wl_registry_listener registry_listener_ { global, removed };
+    ffi::xdg_wm_base_listener shell_listener_ { ping };
+    ffi::xdg_activation_token_v1_listener activation_listener_ { activation_done };
     void clear_activation();
 
     auto fail(WaylandConnectionError error) -> Result<empty, WaylandConnectionError> {

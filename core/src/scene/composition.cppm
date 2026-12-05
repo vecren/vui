@@ -23,15 +23,15 @@ struct RenderProperties {
     Transform transform;
     Rect bounds;
     Clip clip;
-    Scalar opacity{1};
-    bool visible{true};
+    Scalar opacity { 1 };
+    bool visible { true };
     Clip layout_clip;
-    Color content_tint{1, 1, 1, 1};
-    Color paint_color{1, 1, 1, 1};
+    Color content_tint { 1, 1, 1, 1 };
+    Color paint_color { 1, 1, 1, 1 };
     Transform layout_clip_transform;
     Transform clip_transform;
     Transform child_transform;
-    bool retain_children{};
+    bool retain_children {};
     auto valid() const -> bool {
         return transform.valid() && bounds.valid() && clip.valid() && clip_transform.valid() && layout_clip.valid() &&
                layout_clip_transform.valid() && content_tint.valid() && paint_color.valid() && finite(opacity) &&
@@ -44,10 +44,10 @@ struct RenderNode {
     RenderProperties properties;
     DisplayList content;
     Children children;
-    Serial properties_version{}, content_version{}, children_version{};
+    Serial properties_version {}, content_version {}, children_version {};
 };
 struct TransactionHeader {
-    Serial session{}, base_revision{}, revision{}, ui_revision{};
+    Serial session {}, base_revision {}, revision {}, ui_revision {};
 };
 enum class ApplyError {
     Session,
@@ -66,7 +66,7 @@ enum class ApplyError {
     Allocation
 };
 struct Applied {
-    Serial session{}, revision{}, ui_revision{};
+    Serial session {}, revision {}, ui_revision {};
 };
 struct SubtreeReplay {
     Serial revision;
@@ -97,7 +97,7 @@ class RenderTransaction {
         Vec<ContentUpdate> contents;
         Vec<ChildrenUpdate> children;
         Vec<RenderId> deletes;
-        bool root_changed{};
+        bool root_changed {};
         Option<RenderId> root;
     };
     rstd::sync::Arc<Data> data_;
@@ -117,12 +117,12 @@ class TransactionBuilder {
 
   public:
     explicit TransactionBuilder(TransactionHeader header) { data_.header = header; }
-    void create(RenderId id, RenderProperties properties, DisplayList content, Children children = Children{}) {
-        data_.creates.push(RenderNode{id, properties, rstd::move(content), rstd::move(children)});
+    void create(RenderId id, RenderProperties properties, DisplayList content, Children children = Children {}) {
+        data_.creates.push(RenderNode { id, properties, rstd::move(content), rstd::move(children) });
     }
-    void properties(RenderId id, RenderProperties value) { data_.properties.push({id, value}); }
-    void content(RenderId id, DisplayList value) { data_.contents.push({id, rstd::move(value)}); }
-    void children(RenderId id, Children value) { data_.children.push({id, rstd::move(value)}); }
+    void properties(RenderId id, RenderProperties value) { data_.properties.push({ id, value }); }
+    void content(RenderId id, DisplayList value) { data_.contents.push({ id, rstd::move(value) }); }
+    void children(RenderId id, Children value) { data_.children.push({ id, rstd::move(value) }); }
     void destroy(RenderId id) { data_.deletes.push(RenderId(id)); }
     void root(Option<RenderId> value) {
         data_.root_changed = true;
@@ -132,44 +132,43 @@ class TransactionBuilder {
 };
 
 class RenderScene {
-    static constexpr Index no_parent = ~Index{};
+    static constexpr Index no_parent = ~Index {};
     static constexpr Index replay_cost_cap = 8193;
     struct Slot {
-        Serial generation{};
+        Serial generation {};
         Option<RenderNode> node;
-        Index parent{no_parent};
+        Index parent { no_parent };
         // One for the node's display list and each child subtree that has queries.
-        Index query_sources{};
-        usize replay_inset{};
-        Serial replay_revision{};
+        Index query_sources {};
+        usize replay_inset {};
+        Serial replay_revision {};
         // Sum the already capped child costs without capping the sum, so removals can recover.
-        Serial child_replay_cost{};
-        Index self_replay_cost{1}, replay_depth{1}, nonlocal_children{};
-        bool content_local{true};
-        bool marked{};
+        Serial child_replay_cost {};
+        Index self_replay_cost { 1 }, replay_depth { 1 }, nonlocal_children {};
+        bool content_local { true };
+        bool marked {};
 
         auto matches(Serial value) const -> bool { return generation == value && node.is_some(); }
         auto has_frame_queries() const -> bool { return query_sources != 0; }
         auto replay() const -> SubtreeReplay {
             const auto cost = static_cast<Index>(
                 rstd::cmp::min(Serial(self_replay_cost) + child_replay_cost, Serial(replay_cost_cap)));
-            return {replay_revision, content_local && node->properties.opacity == 1 && !nonlocal_children &&
-                                         cost < replay_cost_cap,
-                    replay_depth, cost};
+            return { replay_revision, content_local && node->properties.opacity == 1 && !nonlocal_children && cost < replay_cost_cap, replay_depth, cost };
         }
 
         void prepare_content() {
             const auto ops = node->content.operations();
             self_replay_cost = static_cast<Index>(
-                rstd::cmp::min(ops.len(), usize(replay_cost_cap - 1)).to_primitive()) + 1;
+                                   rstd::cmp::min(ops.len(), usize(replay_cost_cap - 1)).to_primitive()) +
+                               1;
             content_local = node->content.local_replay();
 
-            usize outer{};
+            usize outer {};
             while (outer < ops.len() / usize(2) && ops[outer].is_Save() &&
                    ops[ops.len() - outer - usize(1)].is_Restore())
                 ++outer;
             // Do not scan a long, frequently replaced recording to save a few stack operations.
-            constexpr usize inspection_budget{32};
+            constexpr usize inspection_budget { 32 };
             if (ops.len() - outer - outer > inspection_budget) {
                 replay_inset = {};
                 return;
@@ -198,9 +197,9 @@ class RenderScene {
         Index slot;
         ApplyError error;
     };
-    Serial session_, revision_{}, ui_revision_{};
-    const Serial replay_identity_{new_session()};
-    Serial replay_revision_{};
+    Serial session_, revision_ {}, ui_revision_ {};
+    const Serial replay_identity_ { new_session() };
+    Serial replay_revision_ {};
     Index limit_;
     Vec<Slot> slots_;
     Option<RenderId> root_;
@@ -224,11 +223,11 @@ class RenderScene {
         session_ = header.session;
         revision_ = header.revision;
         ui_revision_ = header.ui_revision;
-        return Ok(Applied{session_, revision_, ui_revision_});
+        return Ok(Applied { session_, revision_, ui_revision_ });
     }
 
     auto validate_patches(const auto &patches, auto invalid_value, Option<InvalidPatch> &invalid) -> Option<ApplyError> {
-        usize marked{};
+        usize marked {};
         Option<ApplyError> error;
         for (const auto &patch : patches) {
             auto id = patch.id;
@@ -254,9 +253,9 @@ class RenderScene {
             // The structural validator reports value errors in slot order.
             if (auto value_error = invalid_value(*slot.node, patch.value);
                 value_error && (!invalid || id.slot < invalid->slot))
-                invalid = Some(InvalidPatch{id.slot, *value_error});
+                invalid = Some(InvalidPatch { id.slot, *value_error });
         }
-        for (usize i{}; i < marked; ++i)
+        for (usize i {}; i < marked; ++i)
             slots_[usize(patches[i].id.slot)].marked = false;
         return error;
     }
@@ -355,15 +354,15 @@ class RenderScene {
         const auto header = data.header;
         if (!header.session || (reset ? header.session <= session_ : header.session != session_))
             return Err(ApplyError::Session);
-        auto base = reset ? Serial{} : revision_;
-        if (header.base_revision != base || base == ~Serial{} || header.revision != base + 1 ||
-            (!reset && header.ui_revision < ui_revision_) || replay_revision_ == ~Serial{})
+        auto base = reset ? Serial {} : revision_;
+        if (header.base_revision != base || base == ~Serial {} || header.revision != base + 1 ||
+            (!reset && header.ui_revision < ui_revision_) || replay_revision_ == ~Serial {})
             return Err(ApplyError::Revision);
         if (!reset && data.creates.is_empty() && data.deletes.is_empty() && data.children.is_empty() &&
             (!data.root_changed || data.root == root_))
             return apply_incremental(data);
         const auto replay_revision = replay_revision_ + 1;
-        usize size = reset ? usize{} : slots_.len();
+        usize size = reset ? usize {} : slots_.len();
         for (const auto &node : data.creates) {
             if (!node.id.valid() || node.id.session != header.session)
                 return Err(ApplyError::InvalidId);
@@ -379,7 +378,7 @@ class RenderScene {
         if (candidate.try_reserve_exact(size).is_err() || touched.try_reserve_exact(size).is_err() ||
             queue.try_reserve_exact(size).is_err())
             return Err(ApplyError::Allocation);
-        for (usize i{}; i < size; ++i) {
+        for (usize i {}; i < size; ++i) {
             Slot slot;
             if (!reset && i < slots_.len()) {
                 const auto &old = slots_[i];
@@ -468,10 +467,10 @@ class RenderScene {
             node->children = patch.value;
             node->children_version = header.revision;
         }
-        auto root = reset ? Option<RenderId>{} : root_;
+        auto root = reset ? Option<RenderId> {} : root_;
         if (data.root_changed)
             root = data.root;
-        usize count{};
+        usize count {};
         for (auto &slot : candidate) {
             if (slot.node.is_none())
                 continue;
@@ -497,17 +496,17 @@ class RenderScene {
                 return Err(ApplyError::Root);
         } else if (count != usize())
             return Err(ApplyError::Root);
-        for (usize i{}; i < size; ++i)
+        for (usize i {}; i < size; ++i)
             if (candidate[i].node.is_some() && candidate[i].parent == no_parent)
                 queue.push(static_cast<Index>(i.to_primitive()));
-        for (usize head{}; head < queue.len(); ++head) {
+        for (usize head {}; head < queue.len(); ++head) {
             auto index = usize(queue[head]);
             for (auto child : candidate[index].node->children.values())
                 queue.push(Index(child.slot));
         }
         if (queue.len() != count)
             return Err(ApplyError::Cycle);
-        for (usize i{}; i < size; ++i)
+        for (usize i {}; i < size; ++i)
             if (candidate[i].node.is_some() && candidate[i].parent == no_parent &&
                 (root.is_none() || i != usize(root->slot)))
                 return Err(ApplyError::Unreachable);
@@ -589,7 +588,7 @@ class RenderScene {
         const auto view = read_node(id);
         if (!view)
             return None();
-        return Some(FrameNode{view.node(), view.operations(), view.has_frame_queries()});
+        return Some(FrameNode { view.node(), view.operations(), view.has_frame_queries() });
     }
     auto apply(const RenderTransaction &transaction) -> Result<Applied, ApplyError> {
         return apply_to(transaction, false);

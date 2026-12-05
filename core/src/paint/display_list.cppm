@@ -15,23 +15,24 @@ import :content.source;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class DrawColorSource { Fixed, Current };
+enum class DrawColorSource { Fixed,
+                             Current };
 inline auto valid(DrawColorSource source) -> bool {
     return source == DrawColorSource::Fixed || source == DrawColorSource::Current;
 }
 struct ShapeShadow {
     Color color;
     Point offset;
-    Scalar sigma{};
+    Scalar sigma {};
     // Exclude the original, unshifted shape from the shadow.
-    bool outer{};
+    bool outer {};
 };
 struct LinearWaveStroke {
     Point start;
-    Scalar length{}, radius{}, amplitude{}, wavelength{}, phase{};
+    Scalar length {}, radius {}, amplitude {}, wavelength {}, phase {};
 
     auto bounds() const -> Rect {
-        return {start.x - radius, start.y - amplitude - radius, length + 2 * radius, 2 * (amplitude + radius)};
+        return { start.x - radius, start.y - amplitude - radius, length + 2 * radius, 2 * (amplitude + radius) };
     }
     auto valid() const -> bool {
         if (!bounds().valid() || !finite(wavelength) || !finite(phase) || length <= 0 || radius <= 0 || amplitude < 0 ||
@@ -73,14 +74,21 @@ class DrawOp {
 };
 
 enum class RecordingError {
-    Unbalanced, InvalidValue, ChildrenScope, DuplicateChildren, Closed, Limit, InvalidProgram, InvalidBindings
+    Unbalanced,
+    InvalidValue,
+    ChildrenScope,
+    DuplicateChildren,
+    Closed,
+    Limit,
+    InvalidProgram,
+    InvalidBindings
 };
 
 class DisplayListRecorder;
 class DisplayList {
     struct Data {
         Vec<DrawOp> operations;
-        bool children{}, frame_queries{}, local_replay{true};
+        bool children {}, frame_queries {}, local_replay { true };
         Option<Rect> bounds;
         Data(Vec<DrawOp> ops, bool has_children, bool has_frame_queries, bool replay_local, Option<Rect> extent)
             : operations(rstd::move(ops)), children(has_children), frame_queries(has_frame_queries),
@@ -92,7 +100,7 @@ class DisplayList {
     friend class DisplayListRecorder;
 
   public:
-    DisplayList() : DisplayList(Vec<DrawOp>{}, false, false, true) {}
+    DisplayList() : DisplayList(Vec<DrawOp> {}, false, false, true) {}
     DisplayList(const DisplayList &other) : data_(other.data_.clone()) {}
     auto operator=(const DisplayList &other) -> DisplayList & {
         if (this != &other)
@@ -106,7 +114,8 @@ class DisplayList {
     auto has_frame_queries() const -> bool { return data_->frame_queries; }
     auto local_replay() const -> bool { return data_->local_replay; }
     auto bounds() const -> Option<Rect> { return data_->bounds; }
-    template <class F> void for_each_content_source(F &&visit) const {
+    template <class F>
+    void for_each_content_source(F &&visit) const {
         for (const auto &op : operations()) {
             if (op.is_External()) {
                 visit(op.as_External().source);
@@ -130,21 +139,19 @@ class Canvas {
     ~Canvas() = default;
 
     Vec<DrawOp> operations_;
-    usize depth_{};
-    bool children_{}, frame_queries_{}, local_replay_{true}, base_modified_{}, closed_{};
+    usize depth_ {};
+    bool children_ {}, frame_queries_ {}, local_replay_ { true }, base_modified_ {}, closed_ {};
     Option<RecordingError> error_;
     Transform coordinates_;
     struct Saved {
         Transform coordinates;
-        MaskMode mask{MaskMode::None};
-        bool mask_started{};
+        MaskMode mask { MaskMode::None };
+        bool mask_started {};
     };
     Vec<Saved> coordinates_stack_;
     Option<Rect> bounds_;
     void include(Rect rect, Transform coordinates) {
-        Point points[] = {coordinates.map({rect.x, rect.y}), coordinates.map({rect.x + rect.width, rect.y}),
-                          coordinates.map({rect.x, rect.y + rect.height}),
-                          coordinates.map({rect.x + rect.width, rect.y + rect.height})};
+        Point points[] = { coordinates.map({ rect.x, rect.y }), coordinates.map({ rect.x + rect.width, rect.y }), coordinates.map({ rect.x, rect.y + rect.height }), coordinates.map({ rect.x + rect.width, rect.y + rect.height }) };
         auto left = points[0].x, right = left, top = points[0].y, bottom = top;
         for (auto point : points) {
             if (!finite(point.x) || !finite(point.y)) {
@@ -162,7 +169,7 @@ class Canvas {
             right = rstd::cmp::max(right, bounds_->x + bounds_->width);
             bottom = rstd::cmp::max(bottom, bounds_->y + bounds_->height);
         }
-        Rect bounds{left, top, right - left, bottom - top};
+        Rect bounds { left, top, right - left, bottom - top };
         if (!bounds.valid()) {
             reject(RecordingError::InvalidValue);
             return;
@@ -188,7 +195,7 @@ class Canvas {
             return false;
         }
         ++depth_;
-        coordinates_stack_.push({coordinates_, mask});
+        coordinates_stack_.push({ coordinates_, mask });
         return true;
     }
     void draw_shape(Shape shape, Color color, Scalar width, DrawColorSource color_source, bool border,
@@ -319,7 +326,7 @@ class Canvas {
         draw_shape(shape, color, 0, color_source, false);
     }
     void fill(Shape shape, GradientPaint gradient) {
-        draw_shape(shape, {1, 1, 1, 1}, 0, DrawColorSource::Fixed, false, Some(rstd::move(gradient)));
+        draw_shape(shape, { 1, 1, 1, 1 }, 0, DrawColorSource::Fixed, false, Some(rstd::move(gradient)));
     }
     void stroke_linear_wave(LinearWaveStroke stroke, Color color) {
         if (!active())
@@ -338,15 +345,14 @@ class Canvas {
         draw_path(rstd::move(path), color, rule, color_source, None());
     }
     void fill_path(Path path, GradientPaint gradient, PathFillRule rule = PathFillRule::NonZero) {
-        draw_path(rstd::move(path), {1, 1, 1, 1}, rule, DrawColorSource::Fixed, None(), Some(rstd::move(gradient)));
+        draw_path(rstd::move(path), { 1, 1, 1, 1 }, rule, DrawColorSource::Fixed, None(), Some(rstd::move(gradient)));
     }
     void stroke_path(Path path, Color color, const PathStroke &stroke = {},
                      DrawColorSource color_source = DrawColorSource::Fixed) {
         draw_path(rstd::move(path), color, PathFillRule::NonZero, color_source, Some(stroke.clone()));
     }
     void stroke_path(Path path, GradientPaint gradient, const PathStroke &stroke = {}) {
-        draw_path(rstd::move(path), {1, 1, 1, 1}, PathFillRule::NonZero, DrawColorSource::Fixed, Some(stroke.clone()),
-                  Some(rstd::move(gradient)));
+        draw_path(rstd::move(path), { 1, 1, 1, 1 }, PathFillRule::NonZero, DrawColorSource::Fixed, Some(stroke.clone()), Some(rstd::move(gradient)));
     }
     void border(Shape shape, Scalar width, Color color, DrawColorSource color_source = DrawColorSource::Fixed) {
         draw_shape(shape, color, width, color_source, true);
@@ -370,14 +376,13 @@ class Canvas {
         caster.bounds.y += shadow.offset.y;
         const auto spread = 3 * shadow.sigma;
         const auto &box = caster.bounds;
-        const Rect bounds{box.x - spread, box.y - spread, box.width + 2 * spread, box.height + 2 * spread};
+        const Rect bounds { box.x - spread, box.y - spread, box.width + 2 * spread, box.height + 2 * spread };
         if (!box.valid() || !bounds.valid()) {
             reject(RecordingError::InvalidValue);
             return;
         }
         include(bounds);
-        operations_.push(DrawOp::ShapeShadow(shadow.outer ? shape : caster, bounds, shadow.sigma,
-                                             shadow.color, shadow.outer));
+        operations_.push(DrawOp::ShapeShadow(shadow.outer ? shape : caster, bounds, shadow.sigma, shadow.color, shadow.outer));
     }
     void backdrop_blur(Shape mask, Scalar sigma) {
         if (!active())
@@ -422,24 +427,22 @@ class Canvas {
                 rect(decoration.bounds, decoration.color);
         auto ink = layout.ink_bounds();
         auto border = effects.outline_width > 0 ? effects.outline_width + 1 : 0;
-        Rect bounds{ink.x + origin.x - border, ink.y + origin.y - border, ink.width + border * 2,
-                    ink.height + border * 2};
+        Rect bounds { ink.x + origin.x - border, ink.y + origin.y - border, ink.width + border * 2, ink.height + border * 2 };
         include(bounds);
         if (effects.shadow_color.a > 0)
             include(
-                {bounds.x + effects.shadow_offset.x, bounds.y + effects.shadow_offset.y, bounds.width, bounds.height});
+                { bounds.x + effects.shadow_offset.x, bounds.y + effects.shadow_offset.y, bounds.width, bounds.height });
         operations_.push(DrawOp::Text(rstd::move(layout), origin, color, effects, rstd::move(colors)));
         for (const auto &placed : placed_images) {
             const auto &source = inline_images.images()[usize(placed.image)];
-            image(ImageData(source.image), placed.destination, source.source, source.sampling, source.tint,
-                  ImageEdges::All, true, source.blend, {}, DrawColorSource::Fixed, source.snap_to_pixel);
+            image(ImageData(source.image), placed.destination, source.source, source.sampling, source.tint, ImageEdges::All, true, source.blend, {}, DrawColorSource::Fixed, source.snap_to_pixel);
         }
         for (const auto &decoration : geometry)
             if (decoration.foreground)
                 rect(decoration.bounds, decoration.color);
     }
     void image(ImageData data, Rect destination, Rect source, ImageSampling sampling = ImageSampling::Linear,
-               Color tint = {1, 1, 1, 1}, ImageEdges edges = ImageEdges::All, bool clamp_source = false,
+               Color tint = { 1, 1, 1, 1 }, ImageEdges edges = ImageEdges::All, bool clamp_source = false,
                ImageBlend blend = ImageBlend::SourceOver, ImageRadialFill radial = {},
                DrawColorSource color_source = DrawColorSource::Fixed, bool snap_to_pixel = false) {
         if (!active())
@@ -454,16 +457,16 @@ class Canvas {
             return;
         include(destination);
         frame_queries_ = true;
-        operations_.push(DrawOp::Image(rstd::move(data), destination, source, sampling, tint, edges, clamp_source,
-                                       blend, radial, color_source, snap_to_pixel));
+        operations_.push(DrawOp::Image(rstd::move(data), destination, source, sampling, tint, edges, clamp_source, blend, radial, color_source, snap_to_pixel));
     }
     // A missing texture contributes no pixels; the renderer reports the attempted binding by ticket.
     void resident_image(ImageResidentRequest request, Rect destination, Rect source,
-                        ImageSampling sampling = ImageSampling::Linear, Color tint = {1, 1, 1, 1},
+                        ImageSampling sampling = ImageSampling::Linear, Color tint = { 1, 1, 1, 1 },
                         ImageEdges edges = ImageEdges::All, bool clamp_source = false,
                         ImageBlend blend = ImageBlend::SourceOver, ImageRadialFill radial = {},
                         DrawColorSource color_source = DrawColorSource::Fixed, bool snap_to_pixel = false) {
-        if (!active()) return;
+        if (!active())
+            return;
         if (!request.valid() || !radial.valid() || !valid(blend) || !valid(color_source) ||
             static_cast<unsigned>(edges) > 15 || !tint.valid() || !destination.valid() ||
             !request.image.valid_source(source) ||
@@ -471,13 +474,13 @@ class Canvas {
             reject(RecordingError::InvalidValue);
             return;
         }
-        if (radial.amount == 0) return;
+        if (radial.amount == 0)
+            return;
         include(destination);
         frame_queries_ = true;
-        operations_.push(DrawOp::ResidentImage(request, destination, source, sampling, tint, edges, clamp_source,
-                                               blend, radial, color_source, snap_to_pixel));
+        operations_.push(DrawOp::ResidentImage(request, destination, source, sampling, tint, edges, clamp_source, blend, radial, color_source, snap_to_pixel));
     }
-    void nine_patch(const ImageRegion &region, const NinePatchSpec &spec, Rect destination, Color tint = {1, 1, 1, 1},
+    void nine_patch(const ImageRegion &region, const NinePatchSpec &spec, Rect destination, Color tint = { 1, 1, 1, 1 },
                     ImageSampling sampling = ImageSampling::Linear, ImageBlend blend = ImageBlend::SourceOver,
                     DrawColorSource color_source = DrawColorSource::Fixed) {
         if (!active())
@@ -492,11 +495,10 @@ class Canvas {
             return;
         }
         for (const auto &piece : pieces.unwrap())
-            image(ImageData(region.image), piece.destination, piece.source, sampling, tint, piece.edges, true, blend,
-                  {}, color_source);
+            image(ImageData(region.image), piece.destination, piece.source, sampling, tint, piece.edges, true, blend, {}, color_source);
     }
     void external(ContentSource source, Rect destination, ImageFit fit = ImageFit::Contain,
-                  ImageSampling sampling = ImageSampling::Linear, Color placeholder = {0.15, 0.15, 0.15, 1},
+                  ImageSampling sampling = ImageSampling::Linear, Color placeholder = { 0.15, 0.15, 0.15, 1 },
                   ImageBlend blend = ImageBlend::SourceOver) {
         if (!active())
             return;

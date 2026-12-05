@@ -35,12 +35,12 @@ auto X11TextCodec::decode(const ffi::XIMText &text) const -> Option<String> {
     auto previous = ffi::uselocale(locale_);
     if (!previous)
         return None();
-    ffi::mbstate_t state{};
+    ffi::mbstate_t state {};
     auto bytes = text.string.multi_byte;
     bool valid = true;
     for (unsigned i = 0; i < text.length && valid; ++i) {
-        wchar_t value{};
-        bool complete{};
+        wchar_t value {};
+        bool complete {};
         for (unsigned n = 0; n < 64; ++n) {
             auto consumed = ffi::mbrtowc(&value, bytes++, 1, &state);
             if (consumed == decltype(consumed)(-2))
@@ -68,7 +68,7 @@ auto X11Preedit::replace(Index first, Index removed, ref<str> text, slice<unsign
     Vec<Character> inserted;
     auto chars = text->chars();
     for (auto cp = chars.next(); cp.is_some(); cp = chars.next())
-        inserted.push(Character{char32_t(cp->to_primitive()), 0});
+        inserted.push(Character { char32_t(cp->to_primitive()), 0 });
     if (!feedback.is_empty() && feedback.len() != inserted.len())
         return false;
     auto next_length = characters_.len() - count + inserted.len();
@@ -77,10 +77,10 @@ auto X11Preedit::replace(Index first, Index removed, ref<str> text, slice<unsign
     auto inherited = start != usize(0)                   ? characters_[start - usize(1)].feedback
                      : start + count < characters_.len() ? characters_[start + count].feedback
                                                          : 0;
-    for (usize i{}; i < inserted.len(); i += usize(1))
+    for (usize i {}; i < inserted.len(); i += usize(1))
         inserted[i].feedback = feedback.is_empty() ? inherited : feedback[i];
     Vec<Character> next;
-    for (usize i{}; i < start; i += usize(1))
+    for (usize i {}; i < start; i += usize(1))
         next.push(Character(characters_[i]));
     for (auto ch : inserted)
         next.push(rstd::move(ch));
@@ -95,7 +95,7 @@ auto X11Preedit::update_feedback(Index first, slice<unsigned long> feedback, Ind
     auto start = usize(first);
     if (start > characters_.len() || feedback.len() > characters_.len() - start || usize(caret) > characters_.len())
         return false;
-    for (usize i{}; i < feedback.len(); i += usize(1))
+    for (usize i {}; i < feedback.len(); i += usize(1))
         characters_[start + i].feedback = feedback[i];
     caret_ = caret;
     return true;
@@ -103,9 +103,9 @@ auto X11Preedit::update_feedback(Index first, slice<unsigned long> feedback, Ind
 
 auto X11Preedit::transaction() const -> TextInputTransaction {
     String value;
-    Index cursor{}, begin{}, end{};
-    bool in_selection{}, selected{};
-    for (usize i{}; i < characters_.len(); i += usize(1)) {
+    Index cursor {}, begin {}, end {};
+    bool in_selection {}, selected {};
+    for (usize i {}; i < characters_.len(); i += usize(1)) {
         if (i == usize(caret_))
             cursor = Index(value.len().to_primitive());
         bool highlight = (characters_[i].feedback & (ffi::XIMReverse | ffi::XIMHighlight)) != 0;
@@ -132,7 +132,7 @@ auto X11Preedit::transaction() const -> TextInputTransaction {
         anchor = end;
     TextInputTransaction transaction;
     transaction.preedit = TextInput::create(value.as_str()).unwrap();
-    transaction.preedit_cursor = Some(TextPreeditCursor{anchor, cursor, visible_, anchor != cursor});
+    transaction.preedit_cursor = Some(TextPreeditCursor { anchor, cursor, visible_, anchor != cursor });
     return transaction;
 }
 } // namespace vui::host::detail

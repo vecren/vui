@@ -4,13 +4,18 @@ import rstd;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class FullCollectReason { NoBase, ViewportChanged, LayoutDirty, VisualFullDirty, UnrecordedBase, InputRequest };
+enum class FullCollectReason { NoBase,
+                               ViewportChanged,
+                               LayoutDirty,
+                               VisualFullDirty,
+                               UnrecordedBase,
+                               InputRequest };
 auto collect_label(FullCollectReason reason) -> ref<str>;
 
 struct FullCollectStats {
-    Serial no_base{}, viewport_changed{}, layout_dirty{}, visual_full_dirty{}, unrecorded_base{}, input_request{};
+    Serial no_base {}, viewport_changed {}, layout_dirty {}, visual_full_dirty {}, unrecorded_base {}, input_request {};
     // Subset of the traversals above that did not record paint.
-    Serial input_only{};
+    Serial input_only {};
     void record(FullCollectReason reason, bool recording);
     auto total() const -> Serial {
         return no_base + viewport_changed + layout_dirty + visual_full_dirty + unrecorded_base + input_request;
@@ -26,27 +31,27 @@ struct FullCollectStats {
     }
 };
 struct LayoutDirtyOrigin {
-    UiId node{};
-    const char *operation{"initial_or_unknown"}, *modifier{""};
+    UiId node {};
+    const char *operation { "initial_or_unknown" }, *modifier { "" };
     rstd::source_location element, component;
 };
 struct FullCollectSample {
-    Serial revision{}, layout_revision{}, base_revision{}, base_layout_revision{};
-    bool recording{}, base_recorded{};
+    Serial revision {}, layout_revision {}, base_revision {}, base_layout_revision {};
+    bool recording {}, base_recorded {};
     FullCollectReason reason;
-    Serial nodes{}, paints{};
+    Serial nodes {}, paints {};
     LayoutDirtyOrigin origin;
 };
 
 struct FullCollectBatch {
     Vec<FullCollectSample> samples;
-    Serial dropped{};
+    Serial dropped {};
 };
 
 class UiCollectTrace {
     friend class UiDocument;
     struct Source {
-        UiId id{};
+        UiId id {};
         rstd::source_location element, component;
     };
     Vec<Source> sources_;
@@ -64,10 +69,12 @@ class UiCollectTrace {
 } // namespace vui
 
 export namespace rstd {
-template <> struct Impl<fmt::Display, vui::FullCollectSample> : ImplBase<vui::FullCollectSample> {
+template <>
+struct Impl<fmt::Display, vui::FullCollectSample> : ImplBase<vui::FullCollectSample> {
     auto fmt(fmt::Formatter &f) const -> bool;
 };
-template <> struct Impl<fmt::Display, vui::FullCollectStats> : ImplBase<vui::FullCollectStats> {
+template <>
+struct Impl<fmt::Display, vui::FullCollectStats> : ImplBase<vui::FullCollectStats> {
     auto fmt(fmt::Formatter &f) const -> bool;
 };
 } // namespace rstd

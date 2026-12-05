@@ -18,8 +18,8 @@ auto derivative(Scalar t, Scalar control1, Scalar control2) -> Scalar {
 auto parameter(Scalar x, Scalar control1, Scalar control2) -> Scalar {
     if (x == .5 && control1 == 1 && control2 == 0)
         return .5;
-    Scalar low{}, high{1};
-    for (unsigned i{}; i < 32; ++i) {
+    Scalar low {}, high { 1 };
+    for (unsigned i {}; i < 32; ++i) {
         const auto mid = (low + high) / 2;
         if (coordinate(mid, control1, control2) < x)
             low = mid;
@@ -48,13 +48,13 @@ auto CubicBezier::sample(Scalar progress) const -> Scalar {
 
 auto CubicBezier::sample_with_derivative(Scalar progress) const -> CubicBezierSample {
     if (!(0 <= progress && progress <= 1) || (x1 == y1 && x2 == y2))
-        return {progress, 1};
+        return { progress, 1 };
     if (progress == 0)
-        return {0, start_slope(x1, y1, x2, y2)};
+        return { 0, start_slope(x1, y1, x2, y2) };
     if (progress == 1)
-        return {1, start_slope(1 - x2, 1 - y2, 1 - x1, 1 - y1)};
+        return { 1, start_slope(1 - x2, 1 - y2, 1 - x1, 1 - y1) };
     const auto t = parameter(progress, x1, x2);
-    return {coordinate(t, y1, y2), derivative(t, y1, y2) / derivative(t, x1, x2)};
+    return { coordinate(t, y1, y2), derivative(t, y1, y2) / derivative(t, x1, x2) };
 }
 
 auto CubicBezierPath::valid() const -> bool {
@@ -69,7 +69,7 @@ auto CubicBezierPath::valid() const -> bool {
             return false;
         previous = end;
     }
-    return previous == Point{1, 1};
+    return previous == Point { 1, 1 };
 }
 
 auto CubicBezierPath::sample(Scalar progress) const -> Scalar {

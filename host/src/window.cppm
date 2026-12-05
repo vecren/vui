@@ -5,39 +5,65 @@ import :display;
 using namespace rstd::prelude;
 
 export namespace vui::host {
-enum class WindowBackend { Automatic, Wayland, X11, Win32, Cocoa };
-enum class WindowDecoration { System, Client, Frameless };
-enum class WindowTransparency { Default, Opaque, Transparent };
+enum class WindowBackend { Automatic,
+                           Wayland,
+                           X11,
+                           Win32,
+                           Cocoa };
+enum class WindowDecoration { System,
+                              Client,
+                              Frameless };
+enum class WindowTransparency { Default,
+                                Opaque,
+                                Transparent };
 // Applies to shadows drawn by the host.
-enum class ClientShadow { Default, Subtle, None };
+enum class ClientShadow { Default,
+                          Subtle,
+                          None };
 inline constexpr Scalar default_client_corner_radius = 5;
-enum class WindowChromeRole { Client, Drag, Maximize };
+enum class WindowChromeRole { Client,
+                              Drag,
+                              Maximize };
 struct WindowChromeRegion {
     Rect bounds;
-    WindowChromeRole role{WindowChromeRole::Client};
+    WindowChromeRole role { WindowChromeRole::Client };
 };
-enum class WindowPositionResult { Requested, Unsupported, Failed };
-enum class WindowMode { Windowed, Fullscreen };
-enum class WindowModeError { Unavailable, Unsupported, InvalidValue, Failed };
-enum class WindowActionError { Unavailable, Unsupported, Failed };
-enum class FrameSignalError { Unavailable, Unsupported, Busy, Failed };
+enum class WindowPositionResult { Requested,
+                                  Unsupported,
+                                  Failed };
+enum class WindowMode { Windowed,
+                        Fullscreen };
+enum class WindowModeError { Unavailable,
+                             Unsupported,
+                             InvalidValue,
+                             Failed };
+enum class WindowActionError { Unavailable,
+                               Unsupported,
+                               Failed };
+enum class FrameSignalError { Unavailable,
+                              Unsupported,
+                              Busy,
+                              Failed };
 struct WindowEvents {
     Vec<InputEvent> input;
     SurfaceInfo surface;
-    bool redraw{}, close_requested{};
-    Serial dropped_input{};
+    bool redraw {}, close_requested {};
+    Serial dropped_input {};
     Option<bool> minimized, suspended;
     Option<Serial> frame_opportunity;
-    bool renderer_wake{};
+    bool renderer_wake {};
 };
 
 namespace detail {
 // Coalescing must never hide an application wake behind a renderer notification.
-enum class WindowWake { None, Renderer, Application, Redraw };
+enum class WindowWake { None,
+                        Renderer,
+                        Application,
+                        Redraw };
 }
 struct WakeStats {
-    Serial queued{}, coalesced{}, failed{};
-    bool pending{}, closed{};
+    Serial queued {}, coalesced {}, failed {};
+    bool pending {}, closed {};
 };
 
 class Window final : public gpu::SurfaceHost {

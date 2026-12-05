@@ -7,13 +7,13 @@ namespace vui::host::detail {
 using namespace rstd::prelude;
 
 auto X11ClipboardOwner::atom(const char *name) -> ffi::xcb_atom_t {
-    unsigned length{};
+    unsigned length {};
     while (name[length])
         ++length;
     auto cookie = xcb_->xcb_intern_atom(connection_, 0, length, name);
-    ffi::xcb_generic_error_t *error{};
+    ffi::xcb_generic_error_t *error {};
     auto reply = xcb_->xcb_intern_atom_reply(connection_, cookie, &error);
-    auto result = reply ? reply->atom : ffi::xcb_atom_t{};
+    auto result = reply ? reply->atom : ffi::xcb_atom_t {};
     if (reply)
         ffi::free(reply);
     if (error)
@@ -55,7 +55,7 @@ auto X11ClipboardOwner::convert(ffi::xcb_window_t window, ffi::xcb_atom_t target
     if (!property)
         return false;
     if (target == targets_) {
-        ffi::xcb_atom_t values[]{targets_, multiple_, timestamp_, utf8_, ffi::XCB_ATOM_STRING};
+        ffi::xcb_atom_t values[] { targets_, multiple_, timestamp_, utf8_, ffi::XCB_ATOM_STRING };
         change(window, property, ffi::XCB_ATOM_ATOM, 32, latin() ? 5 : 4, values);
         return true;
     }
@@ -85,7 +85,7 @@ auto X11ClipboardOwner::convert(ffi::xcb_window_t window, ffi::xcb_atom_t target
     transfer->target = target;
     transfer->data = rstd::move(data);
     auto time = now();
-    transfer->deadline = time > ~Serial{} - timeout_ns ? ~Serial{} : time + timeout_ns;
+    transfer->deadline = time > ~Serial {} - timeout_ns ? ~Serial {} : time + timeout_ns;
     transfers_.push(rstd::move(transfer));
     auto total = rstd::uint32_t(size);
     change(window, property, incr_, 32, 1, &total);
@@ -96,7 +96,7 @@ auto X11ClipboardOwner::convert_multiple(ffi::xcb_window_t window, ffi::xcb_atom
     if (!property)
         return false;
     auto cookie = xcb_->xcb_get_property(connection_, 0, window, property, atom_pair_, 0, 64);
-    ffi::xcb_generic_error_t *error{};
+    ffi::xcb_generic_error_t *error {};
     auto reply = xcb_->xcb_get_property_reply(connection_, cookie, &error);
     if (error)
         ffi::free(error);
@@ -110,13 +110,13 @@ auto X11ClipboardOwner::convert_multiple(ffi::xcb_window_t window, ffi::xcb_atom
     }
     auto values = static_cast<const ffi::xcb_atom_t *>(xcb_->xcb_get_property_value(reply));
     Vec<ffi::xcb_atom_t> pairs;
-    for (int i{}; i < count / 4; ++i)
+    for (int i {}; i < count / 4; ++i)
         pairs.push(ffi::xcb_atom_t(values[i]));
     ffi::free(reply);
-    for (usize i{}; i < pairs.len(); i += usize(2)) {
+    for (usize i {}; i < pairs.len(); i += usize(2)) {
         auto destination = pairs[i + usize(1)];
         bool valid = destination && destination != property && pairs[i] != multiple_;
-        for (usize j{}; valid && j < i; j += usize(2))
+        for (usize j {}; valid && j < i; j += usize(2))
             if (pairs[j + usize(1)] == destination)
                 valid = false;
         if (!valid || !convert(window, pairs[i], destination))
@@ -127,7 +127,7 @@ auto X11ClipboardOwner::convert_multiple(ffi::xcb_window_t window, ffi::xcb_atom
 }
 
 void X11ClipboardOwner::selection(const ffi::xcb_selection_request_event_t &event) {
-    alignas(ffi::xcb_selection_notify_event_t) char raw[32]{};
+    alignas(ffi::xcb_selection_notify_event_t) char raw[32] {};
     auto reply = reinterpret_cast<ffi::xcb_selection_notify_event_t *>(raw);
     reply->response_type = ffi::XCB_SELECTION_NOTIFY;
     reply->time = event.time;
@@ -150,7 +150,7 @@ void X11ClipboardOwner::erase_transfer(usize index) {
         if (transfer->window == window)
             return;
     if (window != window_) {
-        rstd::uint32_t mask{};
+        rstd::uint32_t mask {};
         xcb_->xcb_change_window_attributes(connection_, window, ffi::XCB_CW_EVENT_MASK, &mask);
     }
 }
@@ -161,8 +161,7 @@ void X11ClipboardOwner::send_next(usize index) {
     auto count = rstd::cmp::min(remaining, usize(chunk_size));
     auto data = transfer.data.as_slice().as_raw_ptr();
     auto offset = transfer.offset.to_primitive();
-    change(transfer.window, transfer.property, transfer.target, 8, count.to_primitive(),
-           count != usize(0) ? data + offset : nullptr);
+    change(transfer.window, transfer.property, transfer.target, 8, count.to_primitive(), count != usize(0) ? data + offset : nullptr);
     transfer.offset += count;
     if (count == usize(0))
         erase_transfer(index);
@@ -185,14 +184,14 @@ void X11ClipboardOwner::process(const ffi::xcb_generic_event_t &generic) {
             clock_sequence_ = generic.full_sequence;
         }
         if (event.state == ffi::XCB_PROPERTY_DELETE)
-            for (usize i{}; i < transfers_.len(); i += usize(1))
+            for (usize i {}; i < transfers_.len(); i += usize(1))
                 if (transfers_[i]->window == event.window && transfers_[i]->property == event.atom) {
                     send_next(i);
                     break;
                 }
     } else if (type == ffi::XCB_DESTROY_NOTIFY) {
         auto &event = *reinterpret_cast<const ffi::xcb_destroy_notify_event_t *>(&generic);
-        for (usize i{}; i < transfers_.len();)
+        for (usize i {}; i < transfers_.len();)
             if (transfers_[i]->window == event.window)
                 erase_transfer(i);
             else
@@ -201,11 +200,10 @@ void X11ClipboardOwner::process(const ffi::xcb_generic_event_t &generic) {
 }
 
 auto X11ClipboardOwner::server_timestamp() -> bool {
-    unsigned char value{};
-    auto timestamp_request = xcb_->xcb_change_property(connection_, ffi::XCB_PROP_MODE_REPLACE, window_, clock_,
-                                                       ffi::XCB_ATOM_INTEGER, 8, 1, &value);
+    unsigned char value {};
+    auto timestamp_request = xcb_->xcb_change_property(connection_, ffi::XCB_PROP_MODE_REPLACE, window_, clock_, ffi::XCB_ATOM_INTEGER, 8, 1, &value);
     auto cookie = xcb_->xcb_get_input_focus(connection_);
-    ffi::xcb_generic_error_t *error{};
+    ffi::xcb_generic_error_t *error {};
     auto reply = xcb_->xcb_get_input_focus_reply(connection_, cookie, &error);
     auto succeeded = reply != nullptr;
     if (reply)
@@ -224,7 +222,7 @@ auto X11ClipboardOwner::open(const char *display) -> bool {
     xcb_ = ffi::XcbDispatch::open();
     if (xcb_.is_none())
         return false;
-    int screen_index{};
+    int screen_index {};
     connection_ = xcb_->xcb_connect(display, &screen_index);
     if (!connection_ || xcb_->xcb_connection_has_error(connection_)) {
         close();
@@ -239,9 +237,7 @@ auto X11ClipboardOwner::open(const char *display) -> bool {
     }
     window_ = xcb_->xcb_generate_id(connection_);
     rstd::uint32_t mask = ffi::XCB_EVENT_MASK_PROPERTY_CHANGE;
-    xcb_->xcb_create_window(connection_, ffi::XCB_COPY_FROM_PARENT, window_, screens.data->root, 0, 0, 1, 1, 0,
-                            ffi::XCB_WINDOW_CLASS_INPUT_OUTPUT, ffi::XCB_COPY_FROM_PARENT, ffi::XCB_CW_EVENT_MASK,
-                            &mask);
+    xcb_->xcb_create_window(connection_, ffi::XCB_COPY_FROM_PARENT, window_, screens.data->root, 0, 0, 1, 1, 0, ffi::XCB_WINDOW_CLASS_INPUT_OUTPUT, ffi::XCB_COPY_FROM_PARENT, ffi::XCB_CW_EVENT_MASK, &mask);
     clipboard_ = atom("CLIPBOARD");
     utf8_ = atom("UTF8_STRING");
     targets_ = atom("TARGETS");
@@ -270,7 +266,7 @@ auto X11ClipboardOwner::write(ref<str> value) -> Result<empty, ClipboardError> {
     auto timestamp = server_time_;
     auto ownership = xcb_->xcb_set_selection_owner(connection_, window_, clipboard_, timestamp);
     auto cookie = xcb_->xcb_get_selection_owner(connection_, clipboard_);
-    ffi::xcb_generic_error_t *failure{};
+    ffi::xcb_generic_error_t *failure {};
     auto reply = xcb_->xcb_get_selection_owner_reply(connection_, cookie, &failure);
     auto established = reply && reply->owner == window_;
     if (reply)
@@ -283,13 +279,13 @@ auto X11ClipboardOwner::write(ref<str> value) -> Result<empty, ClipboardError> {
     ownership_time_ = timestamp;
     ownership_sequence_ = ownership.sequence;
     owned_ = true;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void X11ClipboardOwner::dispatch() {
     if (!connection_)
         return;
-    unsigned handled{};
+    unsigned handled {};
     while (handled < 32) {
         auto event = deferred_ ? rstd::exchange(deferred_, static_cast<ffi::xcb_generic_event_t *>(nullptr))
                                : xcb_->xcb_poll_for_event(connection_);
@@ -305,7 +301,7 @@ void X11ClipboardOwner::dispatch() {
 
 void X11ClipboardOwner::expire() {
     auto time = now();
-    for (usize i{}; i < transfers_.len();)
+    for (usize i {}; i < transfers_.len();)
         if (transfers_[i]->deadline <= time)
             erase_transfer(i);
         else
@@ -337,7 +333,7 @@ void X11ClipboardOwner::close() {
     connection_ = nullptr;
     window_ = 0;
     owned_ = false;
-    text_ = String{};
+    text_ = String {};
     xcb_ = None();
 }
 } // namespace vui::host::detail

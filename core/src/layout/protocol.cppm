@@ -57,7 +57,8 @@ class LayoutStrategy {
     virtual auto arrange(LayoutArrangeContext &, Size) -> Result<empty, UiError> = 0;
 };
 struct Layout {
-    template <class Self, class Delegate = void> struct Api {
+    template <class Self, class Delegate = void>
+    struct Api {
         using Trait = Layout;
         auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
             return rstd::trait_call<0>(this, context, constraints);
@@ -66,6 +67,7 @@ struct Layout {
             return rstd::trait_call<1>(this, context, size);
         }
     };
-    template <class T> using Funcs = rstd::TraitFuncs<&T::measure, &T::arrange>;
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::measure, &T::arrange>;
 };
 } // namespace vui

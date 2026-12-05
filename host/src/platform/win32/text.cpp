@@ -13,7 +13,7 @@ auto Win32Text::read(ffi::HIMC context, unsigned kind) -> Option<Vec<u16>> {
     if (bytes < 0 || bytes > 65536 || bytes % sizeof(wchar_t))
         return None();
     Vec<wchar_t> buffer;
-    buffer.resize(usize(bytes / sizeof(wchar_t)), wchar_t{});
+    buffer.resize(usize(bytes / sizeof(wchar_t)), wchar_t {});
     if (bytes &&
         ffi::ImmGetCompositionStringW(context, kind, buffer.as_mut_slice().as_raw_ptr(), unsigned(bytes)) != bytes)
         return None();
@@ -38,7 +38,7 @@ auto Win32Text::cursor(slice<u16> units, long offset) -> Option<Index> {
     auto prefix = slice<u16>::from_raw_parts(units.as_raw_ptr(), usize(offset));
     auto native = rstd::os::windows::ffi::OsStringExt::from_wide(prefix);
     auto decoded = rstd::move(native).into_string();
-    if (decoded.is_err() || decoded->len() > usize(~Index{}))
+    if (decoded.is_err() || decoded->len() > usize(~Index {}))
         return None();
     return Some(Index(decoded->len().to_primitive()));
 }
@@ -96,13 +96,13 @@ auto Win32Text::place(ffi::HWND window, Rect area, rstd::uint32_t dpi) -> Native
     auto context = ffi::ImmGetContext(window);
     if (!context)
         return NativeTextInputResult::Unsupported;
-    ffi::COMPOSITIONFORM composition{};
+    ffi::COMPOSITIONFORM composition {};
     composition.dwStyle = ffi::CFS_POINT;
-    composition.ptCurrentPos = {long(x), long(bottom)};
-    ffi::CANDIDATEFORM candidate{};
+    composition.ptCurrentPos = { long(x), long(bottom) };
+    ffi::CANDIDATEFORM candidate {};
     candidate.dwStyle = ffi::CFS_EXCLUDE;
-    candidate.ptCurrentPos = {long(x), long(bottom)};
-    candidate.rcArea = {long(x), long(y), long(right), long(bottom)};
+    candidate.ptCurrentPos = { long(x), long(bottom) };
+    candidate.rcArea = { long(x), long(y), long(right), long(bottom) };
     auto result =
         ffi::ImmSetCompositionWindow(context, &composition) && ffi::ImmSetCandidateWindow(context, &candidate);
     ffi::ImmReleaseContext(window, context);
@@ -126,7 +126,7 @@ auto Win32Text::transaction(Option<slice<u16>> result, Option<slice<u16>> preedi
         if (decoded.is_none() || caret.is_none())
             return None();
         value.preedit = rstd::move(decoded).unwrap();
-        value.preedit_cursor = Some(TextPreeditCursor{*caret, *caret, position != -1, false});
+        value.preedit_cursor = Some(TextPreeditCursor { *caret, *caret, position != -1, false });
     } else if (result.is_some() && previous_preedit) {
         value.preedit = TextInput::create(""_str).unwrap();
     }
@@ -191,7 +191,9 @@ auto Win32Text::compose(ffi::HWND window, ffi::LPARAM flags) -> bool {
         return true;
     }
     auto value = transaction(has_result ? Some(result->as_slice()) : None<slice<u16>>(),
-                             has_preedit ? Some(preedit->as_slice()) : None<slice<u16>>(), position, preedit_);
+                             has_preedit ? Some(preedit->as_slice()) : None<slice<u16>>(),
+                             position,
+                             preedit_);
     if (value.is_none()) {
         clear_preedit();
         return true;

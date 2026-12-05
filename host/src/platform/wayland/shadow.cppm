@@ -13,16 +13,16 @@ class WaylandShadow {
     static constexpr int margin = 80;
     static constexpr int vertical_offset = 12;
     struct Slice {
-        ffi::wl_surface *surface{};
-        ffi::wl_subsurface *subsurface{};
-        ffi::wp_viewport *viewport{};
-        ffi::wl_buffer *active_buffer{}, *inactive_buffer{};
-        int row{}, column{};
+        ffi::wl_surface *surface {};
+        ffi::wl_subsurface *subsurface {};
+        ffi::wp_viewport *viewport {};
+        ffi::wl_buffer *active_buffer {}, *inactive_buffer {};
+        int row {}, column {};
     };
     Slice slices_[8];
     Option<Scalar> radius_;
-    int width_{}, height_{};
-    bool visible_{}, active_{};
+    int width_ {}, height_ {};
+    bool visible_ {}, active_ {};
 
     static auto opacity(int x, int y, int tile_width, int tile_height, float radius) -> float {
         using rstd::cmp::max;
@@ -30,7 +30,7 @@ class WaylandShadow {
         struct Layer {
             float offset_y, sigma, opacity;
         };
-        constexpr Layer breeze[]{{vertical_offset, 24, .8f}, {6, 12, .2f}};
+        constexpr Layer breeze[] { { vertical_offset, 24, .8f }, { 6, 12, .2f } };
         constexpr float inset = 3;
         constexpr float inverse_sqrt_two = .70710678f;
         const auto half_width = float(tile_width - margin) - radius + .5f;
@@ -92,12 +92,12 @@ class WaylandShadow {
         auto pool = ffi::wl_shm_pool_create(shm, fd, bytes);
         ffi::close(fd);
         auto empty = ffi::wl_region_create(compositor);
-        int index{}, offset{};
+        int index {}, offset {};
         const auto strength = style == ClientShadow::Subtle ? .65f : 1.f;
-        const int widths[]{tile_width, 1, tile_width};
-        const int heights[]{tile_height, 1, tile_height};
-        const int xs[]{0, tile_width, tile_width + 1};
-        const int ys[]{0, tile_height, tile_height + 1};
+        const int widths[] { tile_width, 1, tile_width };
+        const int heights[] { tile_height, 1, tile_height };
+        const int xs[] { 0, tile_width, tile_width + 1 };
+        const int ys[] { 0, tile_height, tile_height + 1 };
         bool created = pool && empty;
         for (int row = 0; row < 3 && created; ++row) {
             for (int column = 0; column < 3; ++column) {
@@ -166,10 +166,10 @@ class WaylandShadow {
             return;
         width_ = width;
         height_ = height;
-        const int x[]{-margin, horizontal_inset, width - horizontal_inset};
-        const int y[]{-margin, vertical_inset, height - vertical_inset};
-        const int horizontal[]{tile_width, width - 2 * horizontal_inset, tile_width};
-        const int vertical[]{tile_height, height - 2 * vertical_inset, tile_height};
+        const int x[] { -margin, horizontal_inset, width - horizontal_inset };
+        const int y[] { -margin, vertical_inset, height - vertical_inset };
+        const int horizontal[] { tile_width, width - 2 * horizontal_inset, tile_width };
+        const int vertical[] { tile_height, height - 2 * vertical_inset, tile_height };
         for (auto &slice : slices_) {
             if (layout) {
                 ffi::wl_subsurface_position(slice.subsurface, x[slice.column], y[slice.row]);

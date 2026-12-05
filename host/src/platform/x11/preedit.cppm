@@ -8,7 +8,7 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 class X11TextCodec {
-    ffi::locale_t locale_{};
+    ffi::locale_t locale_ {};
     static auto scalar(wchar_t value) -> bool {
         auto cp = rstd::uint32_t(value);
         return cp != 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff);
@@ -30,12 +30,12 @@ class X11TextCodec {
 
 class X11Preedit {
     struct Character {
-        char32_t value{};
-        unsigned long feedback{};
+        char32_t value {};
+        unsigned long feedback {};
     };
     Vec<Character> characters_;
-    Index caret_{};
-    bool visible_{true};
+    Index caret_ {};
+    bool visible_ { true };
 
   public:
     void clear() {

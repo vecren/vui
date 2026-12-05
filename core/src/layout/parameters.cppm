@@ -3,7 +3,8 @@ import :layout.protocol;
 using namespace rstd::prelude;
 
 export namespace vui {
-template <class T> class LayoutParameters {
+template <class T>
+class LayoutParameters {
     struct Entry {
         UiRelation relation;
         T value;
@@ -17,7 +18,7 @@ template <class T> class LayoutParameters {
                 entry.value = rstd::move(value);
                 return;
             }
-        entries_.push({relation, rstd::move(value)});
+        entries_.push({ relation, rstd::move(value) });
     }
     auto get(UiRelation relation) -> T * {
         for (auto &entry : entries_)
@@ -25,9 +26,10 @@ template <class T> class LayoutParameters {
                 return &entry.value;
         return nullptr;
     }
-    template <class Context> void retain(const Context &context) {
+    template <class Context>
+    void retain(const Context &context) {
         entries_.retain([&](const Entry &entry) {
-            for (usize i{}; i < context.child_count(); ++i)
+            for (usize i {}; i < context.child_count(); ++i)
                 if (context.child_relation(i).unwrap() == entry.relation)
                     return true;
             return false;

@@ -7,8 +7,7 @@ namespace vui {
 static auto painted_bounds(Rect layout, const DisplayList &content) -> Rect {
     if (auto extent = content.bounds(); extent.is_some()) {
         auto left = rstd::cmp::min(Scalar(0), extent->x), top = rstd::cmp::min(Scalar(0), extent->y);
-        return {left, top, rstd::cmp::max(layout.width, extent->x + extent->width) - left,
-                rstd::cmp::max(layout.height, extent->y + extent->height) - top};
+        return { left, top, rstd::cmp::max(layout.width, extent->x + extent->width) - left, rstd::cmp::max(layout.height, extent->y + extent->height) - top };
     }
     return layout;
 }
@@ -54,10 +53,10 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         const auto offset = viewport.metrics.offset;
         child_transform.tx = -offset.x;
         child_transform.ty = -offset.y;
-        if (viewport.options.clip_when_fits || viewport.metrics.maximum != Point{} || viewport.metrics.offset != Point{}) {
+        if (viewport.options.clip_when_fits || viewport.metrics.maximum != Point {} || viewport.metrics.offset != Point {}) {
             const auto size = viewport.metrics.viewport;
             const auto padding = node.modifiers.is_empty() ? node.style.layout.padding : Scalar(0);
-            clip = {true, {padding, padding, size.width, size.height}, 0};
+            clip = { true, { padding, padding, size.width, size.height }, 0 };
             if (!node.modifiers.is_empty()) {
                 clip_transform = node.modifier_content_transform;
                 child_transform.tx = -clip_transform.a * offset.x - clip_transform.c * offset.y;
@@ -65,15 +64,12 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
             }
         }
     }
-    Rect layout_bounds{0, 0, node.measured.width, node.measured.height};
+    Rect layout_bounds { 0, 0, node.measured.width, node.measured.height };
     auto content_bounds = painted_bounds(layout_bounds, node.content);
     auto style = effective_style(node);
-    auto transform = node.layout_mapping == Transform{} ? placement * style.transform
-                                                        : placement * node.layout_mapping * style.transform;
-    RenderProperties properties{transform,          content_bounds,    clip,
-                                style.opacity,      style.visible,     node.layout_clip,
-                                style.content_tint, style.paint_color, node.layout_clip_transform,
-                                clip_transform,      child_transform};
+    auto transform = node.layout_mapping == Transform {} ? placement * style.transform
+                                                         : placement * node.layout_mapping * style.transform;
+    RenderProperties properties { transform, content_bounds, clip, style.opacity, style.visible, node.layout_clip, style.content_tint, style.paint_color, node.layout_clip_transform, clip_transform, child_transform };
     if (node.frozen_paint) {
         properties = **node.frozen_paint;
         properties.transform = transform * properties.transform;
@@ -85,22 +81,22 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         return Err(UiError::InvalidValue);
     if (inverse_changes && properties.transform.is_invertible() != node.published_input_invertible)
         inverse_changes->push(UiId(id));
-    UiVisual visual{id,
-                    properties,
-                    node.content,
-                    {},
-                    node.style.hit_test_visible,
-                    node.style.enabled,
-                    node.style.focusable,
-                    node.parent,
-                    node.mount_generation,
-                    node.viewport.is_some() ? Some(ViewportMetrics((*node.viewport)->metrics))
-                                            : None<ViewportMetrics>(),
-                    layout_bounds,
-                    {node.position.x, node.position.y, node.measured.width, node.measured.height},
-                    node.arranged_slot,
-                    node.style.hit_self,
-                    node.layout_has_text_input_area ? node.layout_text_input_area : node.style.text_input_area};
+    UiVisual visual { id,
+                      properties,
+                      node.content,
+                      {},
+                      node.style.hit_test_visible,
+                      node.style.enabled,
+                      node.style.focusable,
+                      node.parent,
+                      node.mount_generation,
+                      node.viewport.is_some() ? Some(ViewportMetrics((*node.viewport)->metrics))
+                                              : None<ViewportMetrics>(),
+                      layout_bounds,
+                      { node.position.x, node.position.y, node.measured.width, node.measured.height },
+                      node.arranged_slot,
+                      node.style.hit_self,
+                      node.layout_has_text_input_area ? node.layout_text_input_area : node.style.text_input_area };
     visual.text_input_action = node.style.text_input_action;
     if (include_geometry) {
         visual.content_geometry = resolved_content_geometry(node);
@@ -120,13 +116,15 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         return Ok(rstd::move(visual));
     }
     if (node.children.len() > usize(1)) {
-        auto z_at = [&](usize index) { return resolve(node.children[index])->style.z_index; };
+        auto z_at = [&](usize index) {
+            return resolve(node.children[index])->style.z_index;
+        };
         auto previous = z_at(usize());
         for (usize i(1); i < node.children.len(); ++i) {
             const auto z = z_at(i);
             if (previous > z) {
                 auto order = Vec<usize>::with_capacity(node.children.len());
-                for (usize logical{}; logical < node.children.len(); ++logical)
+                for (usize logical {}; logical < node.children.len(); ++logical)
                     order.push(usize(logical));
                 rstd::slice_::sort_unstable_by(order.as_mut_slice().as_mut_ref(), [&](usize a, usize b) {
                     const auto left = z_at(a), right = z_at(b);
@@ -199,7 +197,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
             document.phase_transaction_ = nullptr;
             document.discard_phase_reads(transaction);
         }
-    } phase_guard{*this, phase_transaction};
+    } phase_guard { *this, phase_transaction };
     const bool viewport_changed = viewport != viewport_;
     if (viewport_changed) {
         viewport_ = viewport;
@@ -211,21 +209,21 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
     const auto *base = input_base_ ? &*input_base_->data_ : nullptr;
     if (base && !layout_dirty_ && base->layout_revision == layout_revision_ && base->revision == revision_ &&
         (!recording || base->recorded)) {
-        return Ok(UiUpdate::Data{session_,
-                                 revision_,
-                                 root_,
-                                 base->tree.clone(),
-                                 stats_,
-                                 layout_revision_,
-                                 {},
-                                 animation_time_,
-                                 base->recorded,
-                                 base->nodes,
-                                 {},
-                                 base->count,
-                                 base->full_epoch,
-                                 base->hit_revision,
-                                 base->topology_revision});
+        return Ok(UiUpdate::Data { session_,
+                                   revision_,
+                                   root_,
+                                   base->tree.clone(),
+                                   stats_,
+                                   layout_revision_,
+                                   {},
+                                   animation_time_,
+                                   base->recorded,
+                                   base->nodes,
+                                   {},
+                                   base->count,
+                                   base->full_epoch,
+                                   base->hit_revision,
+                                   base->topology_revision });
     }
     const auto revision = revision_;
     const bool needed_layout = layout_dirty_;
@@ -235,16 +233,16 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
         struct LayoutScope {
             bool &active;
             ~LayoutScope() { active = false; }
-        } scope{layout_active_};
+        } scope { layout_active_ };
         layout_diagnostics_.clear_failures();
         layout_work_ = 0;
-        for (Index pass{}; pass < 16; ++pass) {
+        for (Index pass {}; pass < 16; ++pass) {
             ++stats_.layout_passes;
             layout_again_ = false;
             layout_requester_ = None();
-            auto error = measure(*root_, {Some(viewport.width), Some(viewport.height)}, 0);
+            auto error = measure(*root_, { Some(viewport.width), Some(viewport.height) }, 0);
             if (error.is_none())
-                error = arrange(*root_, {0, 0, viewport.width, viewport.height}, 0);
+                error = arrange(*root_, { 0, 0, viewport.width, viewport.height }, 0);
             apply_layout_requests();
             if (error.is_some())
                 return Err(*error);
@@ -254,15 +252,14 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
             }
         }
         if (layout_dirty_) {
-            layout_failure(layout_requester_.is_some() ? *layout_requester_ : *root_, LayoutIssue::Limit,
-                           UiError::Limit);
+            layout_failure(layout_requester_.is_some() ? *layout_requester_ : *root_, LayoutIssue::Limit, UiError::Limit);
             return Err(UiError::Limit);
         }
-        if (layout_revision_ == ~Serial{})
+        if (layout_revision_ == ~Serial {})
             rstd::panic("vui layout revision exhausted");
         ++layout_revision_;
     } else if (needed_layout) {
-        if (layout_revision_ == ~Serial{})
+        if (layout_revision_ == ~Serial {})
             rstd::panic("vui layout revision exhausted");
         ++layout_revision_;
         layout_dirty_ = false;
@@ -270,8 +267,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
     }
     const bool full = !base || viewport_changed || visual_full_dirty_ || base->root != root_;
     auto tree = !full ? base->tree.clone() : rstd::sync::Arc<UiUpdate::Tree>::make();
-    UiUpdate::Data output{session_,         revision, root_,           rstd::move(tree), {},
-                          layout_revision_, {},       animation_time_, recording};
+    UiUpdate::Data output { session_, revision, root_, rstd::move(tree), {}, layout_revision_, {}, animation_time_, recording };
     if (base) {
         output.full_epoch = base->full_epoch;
         output.hit_revision = base->hit_revision;
@@ -318,8 +314,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
                 else if (auto error = paint(id, *node); error.is_some())
                     return Err(*error);
             }
-            auto built = make_visual(id, *node, node->parent ? resolve(*node->parent) : nullptr, true, previous,
-                                     &inverse_changes);
+            auto built = make_visual(id, *node, node->parent ? resolve(*node->parent) : nullptr, true, previous, &inverse_changes);
             if (built.is_err())
                 return Err(built.unwrap_err());
             auto visual = rstd::move(built).unwrap();
@@ -415,16 +410,16 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
     if (collect_trace_ && full_reason) {
         const auto *base = input_base_ ? &*input_base_->data_ : nullptr;
         (**collect_trace_)
-            .record({output.revision,
-                     output.layout_revision,
-                     base ? base->revision : 0,
-                     base ? base->layout_revision : 0,
-                     recording,
-                     base && base->recorded,
-                     *full_reason,
-                     stats_.collected_nodes,
-                     stats_.recordings,
-                     {}});
+            .record({ output.revision,
+                      output.layout_revision,
+                      base ? base->revision : 0,
+                      base ? base->layout_revision : 0,
+                      recording,
+                      base && base->recorded,
+                      *full_reason,
+                      stats_.collected_nodes,
+                      stats_.recordings,
+                      {} });
     }
     publish_input_transforms(inverse_changes);
     output.input_eligibility_revision = input_eligibility_revision_;
@@ -456,8 +451,7 @@ auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<Pa
         if (snapshot.entries_.len() >= usize(node_limit))
             return Err(UiError::Limit);
         const auto &entry_node = *resolve(target);
-        auto visual = make_visual(target, entry_node, entry_node.parent ? resolve(*entry_node.parent) : nullptr,
-                                  false);
+        auto visual = make_visual(target, entry_node, entry_node.parent ? resolve(*entry_node.parent) : nullptr, false);
         if (visual.is_err())
             return Err(visual.unwrap_err());
         auto entry = visual.unwrap();
@@ -465,7 +459,7 @@ auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<Pa
             const auto &parent_node = *resolve(*entry_node.parent);
             if (parent_node.viewport) {
                 const auto offset = (*parent_node.viewport)->metrics.offset;
-                const auto basis = parent_node.modifiers.is_empty() ? Transform{} : parent_node.modifier_content_transform;
+                const auto basis = parent_node.modifiers.is_empty() ? Transform {} : parent_node.modifier_content_transform;
                 entry.properties.transform.tx -= basis.a * offset.x + basis.c * offset.y;
                 entry.properties.transform.ty -= basis.b * offset.x + basis.d * offset.y;
             }
@@ -473,13 +467,13 @@ auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<Pa
         if (entry.content.has_frame_queries())
             return Err(UiError::InvalidValue);
         auto index = Index(snapshot.entries_.len().to_primitive());
-        snapshot.entries_.push({entry.properties, rstd::move(entry.content), parent});
+        snapshot.entries_.push({ entry.properties, rstd::move(entry.content), parent });
         for (auto child : entry.stacking_order()) {
             auto copied = self(self, child, Some(Index(index)));
             if (copied.is_err())
                 return copied;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     };
     auto captured = visit(visit, id, None<Index>());
     if (captured.is_err())
@@ -496,9 +490,9 @@ auto UiDocument::append_painted_subtree(UiId parent, PaintedSubtree snapshot) ->
             (void)destroy(nodes[usize()]);
         return Err(error);
     };
-    for (usize i{}; i < snapshot.entries_.len(); ++i) {
+    for (usize i {}; i < snapshot.entries_.len(); ++i) {
         auto &entry = snapshot.entries_[i];
-        NodeStyle style{.hit_test_visible = false, .enabled = false, .hit_self = false};
+        NodeStyle style { .hit_test_visible = false, .enabled = false, .hit_self = false };
         auto made = create<Stack>(style);
         if (made.is_err())
             return fail(made.unwrap_err());

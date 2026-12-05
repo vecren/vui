@@ -6,7 +6,10 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui {
-enum class UiPhase { Measure, Placement, Paint, IntrinsicMeasure };
+enum class UiPhase { Measure,
+                     Placement,
+                     Paint,
+                     IntrinsicMeasure };
 struct UiPhaseDiagnostic {
     UiId target;
     UiPhase phase;
@@ -22,8 +25,8 @@ struct DocumentPhaseDependency {
 struct DocumentPhaseObservation {
     UiId target;
     UiPhase phase;
-    Serial mount{};
-    bool active{}, pending{};
+    Serial mount {};
+    bool active {}, pending {};
     Vec<DocumentPhaseDependency> dependencies;
     Vec<state::Subscription> subscriptions;
     DocumentPhaseObservation(UiId node, UiPhase stage, Serial generation)
@@ -36,8 +39,8 @@ struct DocumentPhaseObservation {
 };
 struct DocumentPhaseCandidate {
     Rc<DocumentPhaseObservation> observation;
-    bool completed{};
-    bool reused{};
+    bool completed {};
+    bool reused {};
 };
 class DocumentPhaseTransaction {
     struct Protection {
@@ -50,7 +53,7 @@ class DocumentPhaseTransaction {
 
   public:
     Vec<DocumentPhaseCandidate> candidates;
-    bool published{};
+    bool published {};
     explicit DocumentPhaseTransaction(Vec<UiPhaseDiagnostic> &diagnostics) : diagnostics_(diagnostics) {}
     auto protect(state::GraphView graph) -> Option<state::StateError>;
     void report(UiId node, UiPhase phase, state::StateError error);
@@ -60,9 +63,9 @@ class DocumentPhaseTransaction {
 class DocumentPhaseReadScope final : public state::ReadObserver {
     DocumentPhaseTransaction &transaction_;
     Rc<DocumentPhaseObservation> observation_;
-    bool previous_{}, finished_{};
+    bool previous_ {}, finished_ {};
     Option<state::StateError> error_;
-    state::ReadTracking tracking_{*this};
+    state::ReadTracking tracking_ { *this };
 
   public:
     DocumentPhaseReadScope(DocumentPhaseTransaction &transaction, UiId node, UiPhase phase, Serial mount, bool previous)

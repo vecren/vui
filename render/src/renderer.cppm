@@ -33,10 +33,10 @@ enum class Stage {
 };
 struct Error {
     Stage stage;
-    VkResult result{VK_SUCCESS};
-    Option<TextError> text{};
-    Option<vrento::texture::ErrorSnapshot> content{};
-    Option<vrento::vulkan::GraphExecutionErrorSnapshot> graph_error{};
+    VkResult result { VK_SUCCESS };
+    Option<TextError> text {};
+    Option<vrento::texture::ErrorSnapshot> content {};
+    Option<vrento::vulkan::GraphExecutionErrorSnapshot> graph_error {};
     Option<vrento::ErrorDiagnostic> backend;
     Option<String> draw_limit;
     Error(Stage value, VkResult native = VK_SUCCESS, Option<TextError> text_error = {},
@@ -57,12 +57,12 @@ struct Error {
     static auto graph(vrento::fg::Error cause) -> Error;
     static auto resource(Stage stage, vrento::resource::ResourceError cause) -> Error;
     static auto limit_exceeded(ref<str> limit, auto actual, auto maximum) -> Error {
-        Error error{Stage::DrawLimit};
+        Error error { Stage::DrawLimit };
         error.draw_limit = Some(rstd::format("draw_limit={} actual={} max={}", limit, actual, maximum));
         return error;
     }
     static auto texture(Stage stage, vrento::texture::Error cause) -> Error {
-        return {stage, VkResult(cause.native), {}, Some(vrento::texture::ErrorSnapshot::capture(cause))};
+        return { stage, VkResult(cause.native), {}, Some(vrento::texture::ErrorSnapshot::capture(cause)) };
     }
 };
 struct Completion {
@@ -70,7 +70,7 @@ struct Completion {
     FrameIdentity frame;
 };
 struct Pixels {
-    Index width{}, height{};
+    Index width {}, height {};
     Vec<unsigned char> rgba;
 };
 using SurfaceLifetime = vrento::vulkan::SurfaceLifetime;
@@ -92,9 +92,14 @@ class SurfaceHost {
     virtual auto presentation_timing_enabled() const -> bool { return false; }
     virtual auto prepare_presentation(VkCompositeAlphaFlagBitsKHR) -> SurfacePreparation { return {}; }
 };
-enum class PresentStatus { Queued, Suboptimal, OutOfDate, Rejected };
-enum class PresentationPath { Maintenance, Basic };
-enum class PresentationRetirement { PresentFence, CompatibilityIdle };
+enum class PresentStatus { Queued,
+                           Suboptimal,
+                           OutOfDate,
+                           Rejected };
+enum class PresentationPath { Maintenance,
+                              Basic };
+enum class PresentationRetirement { PresentFence,
+                                    CompatibilityIdle };
 struct PresentationCapabilities {
     PresentationPath path;
     PresentationRetirement retirement;
@@ -103,117 +108,122 @@ using PresentMode = vrento::vulkan::PresentationMode;
 struct PresentDamage {
     FrameDamageKind kind;
     FrameDamageReason reason;
-    VkRect2D pixels{};
-    VkExtent2D extent{};
-    bool hinted{};
+    VkRect2D pixels {};
+    VkExtent2D extent {};
+    bool hinted {};
 };
 struct PresentResult {
     FrameIdentity frame;
-    PresentStatus status{};
-    bool timing_pending{};
+    PresentStatus status {};
+    bool timing_pending {};
     Option<PresentDamage> damage;
 };
 struct PresentationSample {
     FrameIdentity frame;
-    bool presented{};
+    bool presented {};
     // Set only when the presentation timestamp shares the platform monotonic clock.
     Option<Serial> presented_ns;
 };
 struct TextCacheLimits {
-    Index page_extent{1024}, max_pages{16}, max_entries{65536};
-    Serial max_bytes{64 * 1024 * 1024};
+    Index page_extent { 1024 }, max_pages { 16 }, max_entries { 65536 };
+    Serial max_bytes { 64 * 1024 * 1024 };
 };
 struct TextCacheStats {
-    Serial hits{}, misses{}, rasterizations{}, uploaded_bytes{}, uploads{}, clears{};
-    Index pages{}, entries{};
-    Serial cpu_bytes{}, gpu_bytes{}, retained_gpu_bytes{}, staging_bytes{};
+    Serial hits {}, misses {}, rasterizations {}, uploaded_bytes {}, uploads {}, clears {};
+    Index pages {}, entries {};
+    Serial cpu_bytes {}, gpu_bytes {}, retained_gpu_bytes {}, staging_bytes {};
 };
 struct ImageCacheLimits {
-    Index max_entries{1024};
-    Serial max_bytes{64 * 1024 * 1024};
-    bool evict_unused{};
+    Index max_entries { 1024 };
+    Serial max_bytes { 64 * 1024 * 1024 };
+    bool evict_unused {};
 };
 inline constexpr Serial max_retained_image_cache_bytes = 256ull * 1024 * 1024;
 struct ImageCacheStats {
-    Serial hits{}, misses{}, uploads{}, uploaded_bytes{}, clears{};
-    Index entries{};
+    Serial hits {}, misses {}, uploads {}, uploaded_bytes {}, clears {};
+    Index entries {};
     // Decoded backing owned by this index, excluding frame plans, producers and staging.
-    Serial cpu_bytes{}, gpu_bytes{}, retained_gpu_bytes{}, staging_bytes{};
-    Serial evictions{};
-    Serial sampler_preparations{};
+    Serial cpu_bytes {}, gpu_bytes {}, retained_gpu_bytes {}, staging_bytes {};
+    Serial evictions {};
+    Serial sampler_preparations {};
     // Logical mip bytes charged to the index, even when a culled entry has no texture yet.
-    Serial indexed_bytes{};
+    Serial indexed_bytes {};
     // Indexed textures are either last displayed, still held by work, or idle. Bytes are logical mip sizes.
-    Index indexed_active_entries{}, indexed_pending_entries{}, indexed_idle_entries{};
-    Serial indexed_active_gpu_bytes{}, indexed_pending_gpu_bytes{}, indexed_idle_gpu_bytes{};
+    Index indexed_active_entries {}, indexed_pending_entries {}, indexed_idle_entries {};
+    Serial indexed_active_gpu_bytes {}, indexed_pending_gpu_bytes {}, indexed_idle_gpu_bytes {};
     // Only an explicit hard limit shares its remaining capacity with the active set after opting into retention.
     Option<Serial> requested_idle_limit_bytes;
-    Serial effective_idle_limit_bytes{};
-    Index effective_idle_limit_entries{};
-    bool independent_idle_budget{};
+    Serial effective_idle_limit_bytes {};
+    Index effective_idle_limit_entries {};
+    bool independent_idle_budget {};
 };
 struct DrawOptions {
-    bool batching{true}, culling{true}, timings{false};
-    bool scissor{true}, clip_elision{};
-    bool measure_damage{}, present_damage_hint{};
-    bool retain_draw_blocks{true};
+    bool batching { true }, culling { true }, timings { false };
+    bool scissor { true }, clip_elision {};
+    bool measure_damage {}, present_damage_hint {};
+    bool retain_draw_blocks { true };
     friend auto operator==(const DrawOptions &, const DrawOptions &) -> bool = default;
 };
 auto frame_clip_culling(const SurfaceInfo &surface) -> FrameClipCulling;
 struct DrawStats {
     FrameIdentity frame;
-    Serial items{}, batches{}, merged_items{}, instance_bytes{};
-    Serial resolved_items{}, surface_culled{}, clip_culled{}, used_external_frames{};
-    Serial pass_starts{}, pipeline_breaks{}, texture_breaks{}, sampler_breaks{}, disabled_breaks{};
-    Serial scissored_batches{}, scissor_updates{};
-    Serial clip_elided_items{};
-    Serial backdrop_captures{}, backdrop_capture_pixels{}, backdrop_filter_pixels{};
-    Serial backdrop_filter_passes{}, backdrop_downsampled{}, backdrop_unavailable{}, backdrop_budget_skips{};
-    Serial effect_passes{}, effect_capture_pixels{}, effect_filter_pixels{}, effect_pending{}, effect_unavailable{},
-        effect_budget_skips{};
-    Serial path_edge_builds{}, path_edge_hits{}, path_scratch_edges{}; // Painted paths only, after culling.
-    Serial path_tile_builds{}, path_tile_hits{}, path_tile_cache_bytes{};
-    Serial image_prepare_visits{}, image_bindings{}; // Items scanned and distinct image bindings in this frame.
-    Serial retained_resolve_hits{}, retained_cull_hits{};
-    Serial retained_resolve_items{}, retained_cull_items{};
+    Serial items {}, batches {}, merged_items {}, instance_bytes {};
+    Serial resolved_items {}, surface_culled {}, clip_culled {}, used_external_frames {};
+    Serial pass_starts {}, pipeline_breaks {}, texture_breaks {}, sampler_breaks {}, disabled_breaks {};
+    Serial scissored_batches {}, scissor_updates {};
+    Serial clip_elided_items {};
+    Serial backdrop_captures {}, backdrop_capture_pixels {}, backdrop_filter_pixels {};
+    Serial backdrop_filter_passes {}, backdrop_downsampled {}, backdrop_unavailable {}, backdrop_budget_skips {};
+    Serial effect_passes {}, effect_capture_pixels {}, effect_filter_pixels {}, effect_pending {}, effect_unavailable {},
+        effect_budget_skips {};
+    Serial path_edge_builds {}, path_edge_hits {}, path_scratch_edges {}; // Painted paths only, after culling.
+    Serial path_tile_builds {}, path_tile_hits {}, path_tile_cache_bytes {};
+    Serial image_prepare_visits {}, image_bindings {}; // Items scanned and distinct image bindings in this frame.
+    Serial retained_resolve_hits {}, retained_cull_hits {};
+    Serial retained_resolve_items {}, retained_cull_items {};
     // UI pass commands, excluding scope setup and presentation. Populated during recording.
-    Serial pipeline_bind_attempts{}, pipeline_binds_issued{}, pipeline_binds_redundant{};
-    Serial descriptor_bind_attempts{}, descriptor_binds_issued{}, descriptor_binds_redundant{};
-    Serial scissor_set_attempts{}, scissor_sets_issued{}, scissor_sets_redundant{};
+    Serial pipeline_bind_attempts {}, pipeline_binds_issued {}, pipeline_binds_redundant {};
+    Serial descriptor_bind_attempts {}, descriptor_binds_issued {}, descriptor_binds_redundant {};
+    Serial scissor_set_attempts {}, scissor_sets_issued {}, scissor_sets_redundant {};
     // Successful descriptor work during preparation, including presentation.
-    Serial descriptor_pool_creates{}, descriptor_set_allocations{}, descriptor_update_calls{}, descriptor_writes{};
-    Serial descriptor_cache_hits{};
+    Serial descriptor_pool_creates {}, descriptor_set_allocations {}, descriptor_update_calls {}, descriptor_writes {};
+    Serial descriptor_cache_hits {};
 };
 using CpuTiming = vui::CpuTiming;
-enum class GpuTimingStatus { Unsupported, Prepared, Pending, Available, Failed, Ambiguous };
+enum class GpuTimingStatus { Unsupported,
+                             Prepared,
+                             Pending,
+                             Available,
+                             Failed,
+                             Ambiguous };
 struct FrameTimings {
     FrameIdentity frame;
-    Serial submission{};
+    Serial submission {};
     CpuTiming prepare, resolve, visibility, record, acquire, present_reuse, queue_submit, poll, wait, present;
     CpuTiming graph_shape, graph_compile, graph_bind, graph_instantiate;
     CpuTiming path_prepare, instance_data, path_upload, draw_prepare, descriptor_prepare;
-    Serial acquire_unavailable{}, poll_pending{}, wait_timeouts{};
-    GpuTimingStatus gpu_status{GpuTimingStatus::Unsupported};
-    Index timestamp_valid_bits{};
-    double timestamp_period_nanoseconds{};
-    Option<double> gpu_nanoseconds{};
-    VkResult query_result{VK_SUCCESS};
+    Serial acquire_unavailable {}, poll_pending {}, wait_timeouts {};
+    GpuTimingStatus gpu_status { GpuTimingStatus::Unsupported };
+    Index timestamp_valid_bits {};
+    double timestamp_period_nanoseconds {};
+    Option<double> gpu_nanoseconds {};
+    VkResult query_result { VK_SUCCESS };
 };
 struct FrameResourceLimits {
-    Serial max_target_bytes{512 * 1024 * 1024}, max_buffer_bytes{256 * 1024 * 1024};
-    Serial max_cached_bytes{64 * 1024 * 1024};
-    Index max_cached_entries{128};
+    Serial max_target_bytes { 512 * 1024 * 1024 }, max_buffer_bytes { 256 * 1024 * 1024 };
+    Serial max_cached_bytes { 64 * 1024 * 1024 };
+    Index max_cached_entries { 128 };
 };
 struct FrameResourceStats {
-    Serial target_allocations{}, target_hits{}, buffer_allocations{}, buffer_hits{};
-    Serial evictions{}, budget_failures{}, allocation_failures{};
-    Serial target_bytes{}, buffer_bytes{}, cached_target_bytes{}, cached_buffer_bytes{};
-    Serial peak_target_bytes{}, peak_buffer_bytes{};
-    Index cached_entries{};
+    Serial target_allocations {}, target_hits {}, buffer_allocations {}, buffer_hits {};
+    Serial evictions {}, budget_failures {}, allocation_failures {};
+    Serial target_bytes {}, buffer_bytes {}, cached_target_bytes {}, cached_buffer_bytes {};
+    Serial peak_target_bytes {}, peak_buffer_bytes {};
+    Index cached_entries {};
 };
 struct SurfaceResizeStats {
-    Serial recreations{}, last_wait_nanoseconds{}, last_create_nanoseconds{};
-    Index image_count{};
+    Serial recreations {}, last_wait_nanoseconds {}, last_create_nanoseconds {};
+    Index image_count {};
 };
 class Renderer {
     struct Impl;
@@ -314,7 +324,7 @@ struct DrawData {
     float image_edges;
     float uv[4];
     // The shape pipelines use this slot for corner radii.
-    float radial[4]{0, 0, 0, 1};
+    float radial[4] { 0, 0, 0, 1 };
 };
 static_assert(sizeof(DrawData) == 128);
 struct GpuClip {

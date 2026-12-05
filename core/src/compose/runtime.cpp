@@ -29,19 +29,18 @@ void ComposeBuild::trace_scope(const ScopeState &scope, source_location source, 
     if (!tracing())
         return;
     if (trace_.entries.len() >= trace_capacity_) {
-        if (trace_.omitted != ~Serial{})
+        if (trace_.omitted != ~Serial {})
             ++trace_.omitted;
         return;
     }
     if (!scope.trace_anchor)
         scope.trace_anchor = new_session();
-    trace_.entries.push({0, 0, scope.trace_anchor, source, activity, reason, precompose || speculative});
+    trace_.entries.push({ 0, 0, scope.trace_anchor, source, activity, reason, precompose || speculative });
 }
 
 void ComposeBuild::trace_retained(const ComposeInstance &instance, RecomposeActivity activity) {
     if (tracing() && instance.scope)
-        trace_scope(*instance.scope.get(), instance.element.data().source, activity, {},
-                    instance.element.data().precompose);
+        trace_scope(*instance.scope.get(), instance.element.data().source, activity, {}, instance.element.data().precompose);
 }
 
 void CompositionRuntime::stage_trace(ComposeBuild &build) const {
@@ -54,7 +53,7 @@ void CompositionRuntime::stage_trace(ComposeBuild &build) const {
 void CompositionRuntime::publish_trace(ComposeBuild &build, Serial revision) {
     if (!build.tracing() || build.trace_generation_ != trace_generation_)
         return;
-    trace_.omitted += rstd::min(build.trace_.omitted, ~Serial{} - trace_.omitted);
+    trace_.omitted += rstd::min(build.trace_.omitted, ~Serial {} - trace_.omitted);
     for (auto &entry : build.trace_.entries) {
         entry.attempt = attempt_;
         entry.revision = revision;
@@ -84,7 +83,7 @@ auto SavedScopeCursor::address(Key key) const -> SavedAddress {
             return Key(Serial(frame->position.to_primitive()));
         };
         const auto type = data.kind == ElementKind::Custom ? data.adapter->type : data.component_type;
-        address.path.push({position(), static_cast<Index>(data.kind), static_cast<Index>(data.layout), type});
+        address.path.push({ position(), static_cast<Index>(data.kind), static_cast<Index>(data.layout), type });
     };
     append(append, path);
     return address;
@@ -97,7 +96,7 @@ auto ComposeBuild::observe(vui::state::GraphView graph) -> ComposeResult<vui::st
     auto batch = vui::state::ObservationBatch::begin(graph);
     if (batch.is_err())
         return Err(state_error(batch.unwrap_err()));
-    observations.push({graph, batch.unwrap()});
+    observations.push({ graph, batch.unwrap() });
     return Ok(&observations[observations.len() - usize(1)].batch);
 }
 
@@ -108,7 +107,7 @@ auto SlotTable::group(Serial anchor) const -> const ComposeInstance * {
 
 auto SlotTable::stamp(Serial anchor) const -> Serial {
     auto found = invalidations_.get(anchor);
-    return found ? **found : Serial{};
+    return found ? **found : Serial {};
 }
 
 void SlotTable::invalidate(ScopeState &scope, ScopeInvalidation cause) {
@@ -230,7 +229,9 @@ void ComposeBuild::index_invalidations() {
     while (auto children = routes.next())
         if ((**children).len() > usize(1))
             rstd::slice_::sort_unstable_by((**children).as_mut_slice().as_mut_ref(),
-                                          [](usize a, usize b) { return a < b; });
+                                           [](usize a, usize b) {
+                                               return a < b;
+                                           });
 }
 
 auto ComposeBuild::discards(const ComposeInstance &instance) const -> bool {
@@ -259,7 +260,7 @@ auto ComposeBuild::claim_movable(Rc<MovableIdentity> identity, Rc<ComposeInstanc
             return Err(rstd::move(error));
         }
     auto position = claims.len();
-    MovableClaim claim{rstd::move(identity), rstd::move(instance)};
+    MovableClaim claim { rstd::move(identity), rstd::move(instance) };
     claim.relocating = relocating;
     auto previous = slots->movable(claim.identity->identity);
     if (previous)
@@ -270,7 +271,7 @@ auto ComposeBuild::claim_movable(Rc<MovableIdentity> identity, Rc<ComposeInstanc
 
 auto ComposeBuild::claim_reused(const Rc<ComposeInstance> &instance, bool root_claimed) -> ComposeResult<empty> {
     if (!instance->has_movable())
-        return Ok(empty{});
+        return Ok(empty {});
     if (!root_claimed && instance->element.data().kind == ElementKind::Movable) {
         auto claimed = claim_movable(instance->element.data().movable.clone(), instance.clone());
         if (claimed.is_err())
@@ -282,7 +283,7 @@ auto ComposeBuild::claim_reused(const Rc<ComposeInstance> &instance, bool root_c
         if (claimed.is_err())
             return claimed;
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ComposeBuild::retains(const Rc<ComposeInstance> &instance) const -> bool {
@@ -302,10 +303,10 @@ auto ComposeBuild::retains_call_scope(const ScopeState *scope) const -> bool {
 auto ComposeBuild::preserve_moves() -> ComposeResult<empty> {
     for (const auto &claim : claims) {
         if (claim.relocating) {
-            bool vacated{};
+            bool vacated {};
             for (auto group = claim.instance.get(); group; group = slots->group(group->parent)) {
                 if (group != claim.instance.get()) {
-                    bool retained{};
+                    bool retained {};
                     for (const auto &other : claims)
                         retained |= other.instance.get() == group;
                     if (retained)
@@ -326,7 +327,7 @@ auto ComposeBuild::preserve_moves() -> ComposeResult<empty> {
         for (const auto &root : claim.after) {
             if (root.existing.is_none())
                 continue;
-            bool retained{};
+            bool retained {};
             for (const auto &previous : claim.before)
                 retained |= previous.existing == root.existing;
             if (!retained)
@@ -338,7 +339,7 @@ auto ComposeBuild::preserve_moves() -> ComposeResult<empty> {
                 edit.preserve_mount(edit.existing(*root.existing));
         }
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ComposeBuild::retired_roots() const -> Vec<UiId> {
@@ -349,7 +350,7 @@ auto ComposeBuild::retired_roots() const -> Vec<UiId> {
         if (instance->element.data().precompose)
             covered = false;
         if (!covered && instance->id) {
-            bool included{};
+            bool included {};
             for (auto id : roots)
                 included |= id == *instance->id;
             if (!included)
@@ -366,10 +367,10 @@ auto ComposeBuild::retired_roots() const -> Vec<UiId> {
 
 auto ComposeBuild::capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty> {
     if (!instance.saved_activation || !instance.saved_activation->valid || !instance.element.data().saved_item)
-        return Ok(empty{});
+        return Ok(empty {});
     for (const auto &saved : saved_items_)
         if (saved.activation.get() == instance.saved_activation.get())
-            return Ok(empty{});
+            return Ok(empty {});
     Rc<SavedItemValues> values;
     auto capture = [&](auto &&self, const ComposeInstance &current) -> ComposeResult<empty> {
         if (current.scope && !current.scope->precomposed) {
@@ -379,7 +380,7 @@ auto ComposeBuild::capture_item_state(const ComposeInstance &instance) -> Compos
                     return Err(payload.unwrap_err());
                 if (!values)
                     values = rstd::rc::make_rc<SavedItemValues>();
-                values.get()->values.push({SavedAddress(slot.address), payload.unwrap()});
+                values.get()->values.push({ SavedAddress(slot.address), payload.unwrap() });
             }
         }
         for (const auto &child : current.children) {
@@ -389,20 +390,20 @@ auto ComposeBuild::capture_item_state(const ComposeInstance &instance) -> Compos
             if (saved.is_err())
                 return saved;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     };
     auto captured = capture(capture, instance);
     if (captured.is_err())
         return captured;
     saved_items_.push(
-        {instance.element.data().saved_item->holder.clone(), instance.saved_activation.clone(), rstd::move(values)});
-    return Ok(empty{});
+        { instance.element.data().saved_item->holder.clone(), instance.saved_activation.clone(), rstd::move(values) });
+    return Ok(empty {});
 }
 
 auto ComposeBuild::stage_saved_items(ComposeDraft &draft) -> ComposeResult<empty> {
     auto discarded = [&](auto &&self, const Rc<ComposeInstance> &instance) -> ComposeResult<empty> {
         if (retains(instance))
-            return Ok(empty{});
+            return Ok(empty {});
         auto captured = capture_item_state(*instance);
         if (captured.is_err())
             return captured;
@@ -411,7 +412,7 @@ auto ComposeBuild::stage_saved_items(ComposeDraft &draft) -> ComposeResult<empty
             if (result.is_err())
                 return result;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     };
     for (const auto &instance : retired) {
         auto staged = discarded(discarded, instance);
@@ -426,7 +427,7 @@ auto ComposeBuild::stage_saved_items(ComposeDraft &draft) -> ComposeResult<empty
     Vec<const SavedItemSource *> writers;
     auto stage = [&](auto &&self, ComposeDraft &current) -> ComposeResult<empty> {
         if (current.reused)
-            return Ok(empty{});
+            return Ok(empty {});
         const auto &data = current.element.data();
         if (data.precompose)
             return capture_item_state(*current.instance);
@@ -446,14 +447,14 @@ auto ComposeBuild::stage_saved_items(ComposeDraft &draft) -> ComposeResult<empty
                 return Err(rstd::move(error));
             }
             writers.push(&source);
-            current.new_saved_activation = rstd::rc::make_rc<SavedItemActivation>(SavedItemActivation{Key(source.key)});
+            current.new_saved_activation = rstd::rc::make_rc<SavedItemActivation>(SavedItemActivation { Key(source.key) });
         }
         for (auto &child : current.children) {
             auto result = self(self, *child.get());
             if (result.is_err())
                 return result;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     };
     return stage(stage, draft);
 }
@@ -504,7 +505,8 @@ auto ComposeBuild::same_roots(const ComposeInstance &before, const ComposeDraft 
     if (after.roots_unchanged && &before == after.instance.get())
         return true;
     const auto count = [](const ComposeInstance &group) {
-        return group.element.data().precompose ? usize() : group.id ? usize(1) : group.roots.len();
+        return group.element.data().precompose ? usize() : group.id ? usize(1)
+                                                                    : group.roots.len();
     };
     const auto at = [](const ComposeInstance &group, usize index) -> UiId {
         return group.id ? *group.id : group.roots[index];
@@ -512,7 +514,7 @@ auto ComposeBuild::same_roots(const ComposeInstance &before, const ComposeDraft 
     auto len = count(before);
     if (len != (after.roots_unchanged ? count(*after.instance) : after.roots.len()))
         return false;
-    for (usize i{}; i < len; ++i)
+    for (usize i {}; i < len; ++i)
         if (Some(at(before, i)) != (after.roots_unchanged ? Some(at(*after.instance, i)) : after.roots[i].existing))
             return false;
     return true;
@@ -521,7 +523,7 @@ auto ComposeBuild::same_roots(const ComposeInstance &before, const ComposeDraft 
 auto ComposeBuild::same_roots(const Vec<ComposeRoot> &before, const Vec<ComposeRoot> &after) -> bool {
     if (before.len() != after.len())
         return false;
-    for (usize i{}; i < before.len(); ++i)
+    for (usize i {}; i < before.len(); ++i)
         if (after[i].existing.is_none() || before[i].existing != after[i].existing)
             return false;
     return true;
@@ -543,7 +545,7 @@ auto CompositionContext::identity(Serial site) -> CallIdentity {
             value.occurrence = entry.next++;
             return value;
         }
-    occurrences_.push({CallIdentity(value), 1});
+    occurrences_.push({ CallIdentity(value), 1 });
     return value;
 }
 
@@ -567,7 +569,7 @@ auto CompositionContext::group(Key key, Serial site, rstd::source_location sourc
             fail(rstd::move(error), source);
         }
     groups_seen_.push(rstd::move(visit));
-    groups_.push(Key{site});
+    groups_.push(Key { site });
     groups_.push(rstd::move(key));
     return GroupGuard(*this, depth);
 }
@@ -595,7 +597,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
         }
     if (!scope)
         scope = rstd::rc::make_rc<ScopeState>();
-    draft_.calls.push({CallIdentity(identity), type, scope.downgrade()});
+    draft_.calls.push({ CallIdentity(identity), type, scope.downgrade() });
 
     auto data = rstd::rc::make_rc<ElementData>();
     data.get()->kind = ElementKind::Component;
@@ -612,7 +614,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     if (invocation.comparable) {
         data.get()->parameters = invocation.parameters(invocation.arguments);
         if (auto previous = scope->instance.upgrade(); previous && previous->get()->output &&
-                (*previous)->element.data().parameters && !scope->dirty) {
+                                                       (*previous)->element.data().parameters && !scope->dirty) {
             if (environment_.changed(scope->local_reads.as_slice())) {
                 reason = reason | RecomposeReason::LocalsChanged;
             } else {
@@ -623,7 +625,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
                     build_.trace_scope(*scope.get(), source, RecomposeActivity::Skipped);
                     data.get()->children.push(Element(*(*previous)->output));
                     data.get()->evaluated_call = build_.evaluated_calls.len();
-                    build_.evaluated_calls.push({None(), rstd::move(scope)});
+                    build_.evaluated_calls.push({ None(), rstd::move(scope) });
                     return Element(rstd::move(data));
                 }
                 reason = reason | RecomposeReason::ParametersChanged;
@@ -631,7 +633,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
         }
     }
     auto staged = Box<ScopeDraft>::make(scope);
-    const SavedPathFrame frame{saved_.path, data.get(), usize()};
+    const SavedPathFrame frame { saved_.path, data.get(), usize() };
     auto saved = saved_;
     if (saved.item)
         saved.path = &frame;
@@ -654,7 +656,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     }
     data.get()->evaluated_call = build_.evaluated_calls.len();
     data.get()->children.push(rstd::move(output));
-    build_.evaluated_calls.push({Some(rstd::move(staged))});
+    build_.evaluated_calls.push({ Some(rstd::move(staged)) });
     return Element(rstd::move(data));
 }
 
@@ -716,7 +718,7 @@ auto CompositionRuntime::Resolution::validate(const ComposeBuild &build) const -
         if (owner && owner->anchor != anchor && !released.contains_key(key) && !build.discards(*owner))
             return Err(ComposeError(ComposeStage::Key));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void CompositionRuntime::Resolution::release(SlotTable &slots) const {
@@ -728,7 +730,7 @@ void CompositionRuntime::Resolution::release(SlotTable &slots) const {
 auto CompositionRuntime::resolve(ComposeDraft &draft, const UiDocument::PreparedEdit &prepared, Resolution &resolution)
     -> ComposeResult<empty> {
     if (draft.reused)
-        return Ok(empty{});
+        return Ok(empty {});
     if (!draft.sparse)
         resolution.old_elements.push(Element(draft.instance->element));
     if (draft.scope.is_some())
@@ -764,7 +766,7 @@ auto CompositionRuntime::resolve(ComposeDraft &draft, const UiDocument::Prepared
         if (result.is_err())
             return result;
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 static auto refresh_subtree(ComposeInstance &group) -> bool {
@@ -780,13 +782,13 @@ static auto refresh_subtree(ComposeInstance &group) -> bool {
     if (!data.precompose && group.scope)
         for (const auto &read : group.scope->local_reads)
             append(read);
-    for (usize i{}; i < group.children.len(); ++i) {
+    for (usize i {}; i < group.children.len(); ++i) {
         const auto &child = group.children[i];
         if (child->has_movable())
             movable_children.push(usize(i));
         if (!data.precompose)
             for (const auto &read : child->inherited_reads) {
-                bool provided{};
+                bool provided {};
                 for (const auto &binding : data.locals)
                     provided |= binding.identity() == read.fallback.identity() && binding.same_value(read.value);
                 if (!provided)
@@ -796,7 +798,7 @@ static auto refresh_subtree(ComposeInstance &group) -> bool {
     bool changed = group.movable_children.is_empty() != movable_children.is_empty() ||
                    group.inherited_reads.len() != reads.len();
     if (!changed)
-        for (usize i{}; i < reads.len(); ++i)
+        for (usize i {}; i < reads.len(); ++i)
             if (!reads[i].value.same_value(group.inherited_reads[i].value)) {
                 changed = true;
                 break;
@@ -826,7 +828,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     if (trace && draft.element.data().kind == ElementKind::Component)
         component = &draft.element.data().source;
     if (draft.sparse) {
-        bool changed{};
+        bool changed {};
         for (auto &child : draft.children) {
             auto &next = *child.get();
             changed |= commit(next, old, instance.anchor, next.position, trace, speculative, component);
@@ -839,8 +841,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     }
     if (draft.scope.is_some()) {
         auto &scope = (**draft.scope).scope;
-        old.push({scope.clone(), rstd::move(scope.get()->memories), rstd::move(scope.get()->effects),
-                  rstd::move(scope.get()->reads)});
+        old.push({ scope.clone(), rstd::move(scope.get()->memories), rstd::move(scope.get()->effects), rstd::move(scope.get()->reads) });
         scope.get()->memories = rstd::move((**draft.scope).memories);
         scope.get()->saved_slots = rstd::move((**draft.scope).saved_slots);
         scope.get()->effects = rstd::move((**draft.scope).effects);
@@ -874,7 +875,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     if (instance.element.data().reference.is_some()) {
         auto old_link = instance.element.data().reference->link();
         auto next_link =
-            draft.element.data().reference.is_some() ? draft.element.data().reference->link() : Rc<NodeLink>{};
+            draft.element.data().reference.is_some() ? draft.element.data().reference->link() : Rc<NodeLink> {};
         if (old_link.get() != next_link.get()) {
             old_link.get()->active = false;
             old_link.get()->alive = false;
@@ -895,7 +896,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     if (draft.resolved.is_some())
         instance.id = draft.resolved;
     if (trace && instance.id)
-        trace->set_source(*instance.id, instance.element.data().source, component ? *component : rstd::source_location{});
+        trace->set_source(*instance.id, instance.element.data().source, component ? *component : rstd::source_location {});
     if (!speculative && instance.id.is_some()) {
         instance.link.get()->id = *instance.id;
         instance.link.get()->active = true;
@@ -909,7 +910,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
         commit(*child.get(), old, instance.anchor, child->position, trace, speculative, component);
     }
     instance.children = rstd::move(draft.committed_children);
-    for (usize i{}; i < instance.children.len(); ++i)
+    for (usize i {}; i < instance.children.len(); ++i)
         slots.place(instance.children[i], instance.anchor, i);
     if (!draft.roots_unchanged)
         instance.roots = rstd::move(draft.resolved_roots);
@@ -935,7 +936,7 @@ void CompositionRuntime::park(const Rc<ComposeInstance> &instance, const Compose
         park(child, retained);
         return true;
     });
-    for (usize i{}; i < value.children.len(); ++i)
+    for (usize i {}; i < value.children.len(); ++i)
         slots_.get()->place(value.children[i], value.anchor, i);
     if (!value.id) {
         value.roots.clear();
@@ -1001,9 +1002,8 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
             if (output.is_err())
                 return;
             auto content = output.unwrap();
-            const SavedPathFrame path{nullptr, &content.data(), usize()};
-            const SavedScopeCursor saved{data.saved_item ? &*data.saved_item : nullptr, draft.saved_preview.get(),
-                                         &path, draft.saveable_read_only};
+            const SavedPathFrame path { nullptr, &content.data(), usize() };
+            const SavedScopeCursor saved { data.saved_item ? &*data.saved_item : nullptr, draft.saved_preview.get(), &path, draft.saveable_read_only };
             auto staged = build.reconcile(Element(content), {}, true, 0, draft.precompose_environment, saved);
             if (staged.is_err())
                 return;
@@ -1096,8 +1096,7 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
             continue;
         slot.get()->attempted = true;
         if (behavior.config->modifier() && slot->modifier.is_none()) {
-            auto bound = behavior.config->bind_modifier(attached.document(), attached.target(), slot->role,
-                                                        *slot.get()->state.get());
+            auto bound = behavior.config->bind_modifier(attached.document(), attached.target(), slot->role, *slot.get()->state.get());
             if (bound.is_err()) {
                 report(ComposeError(ComposeStage::Effect, Some(bound.unwrap_err())));
                 continue;
@@ -1171,7 +1170,7 @@ auto CompositionRuntime::locate(ComposeDraft &draft, UiNodeRef ref, ComposeError
         error.source = draft.element.data().source;
         return true;
     }
-    for (usize i{}; i < draft.children.len(); ++i) {
+    for (usize i {}; i < draft.children.len(); ++i) {
         auto &child = draft.children[i];
         if (locate(*child.get(), ref, error)) {
             const auto &key = child->element.data().key;
@@ -1189,7 +1188,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         return Err(ComposeError(ComposeStage::External, Some(UiError::InvalidId)));
     }
     if (!content_)
-        return Ok(CommitReport{session.document().revision(), attempt_});
+        return Ok(CommitReport { session.document().revision(), attempt_ });
     auto &slots = *slots_.get();
     auto &root = slots.root;
     if (slots.validated_revision != session.document().revision() && !slots.validate_detached(session.document()))
@@ -1317,14 +1316,14 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         auto &entry = old[i - usize(1)];
         for (usize i = entry.effects.len(); i > usize(); --i) {
             auto slot = entry.effects[i - usize(1)].clone();
-            bool retained{};
+            bool retained {};
             for (const auto &current : entry.scope->effects)
                 retained |= current.get() == slot.get();
             if (!retained)
                 slot.get()->lease = None();
         }
         for (auto &slot : entry.memories) {
-            bool retained{};
+            bool retained {};
             for (const auto &current : entry.scope->memories)
                 retained |= current.get() == slot.get();
             if (!retained)
@@ -1335,7 +1334,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     for (auto &instance : build.retired)
         invalidate_links(instance, &build);
     for (auto id : report.retired) {
-        bool present{};
+        bool present {};
         for (auto previous : retired_roots)
             present |= previous == id;
         if (!present)
@@ -1343,7 +1342,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     }
     Vec<UiId> removed;
     for (auto id : retired_roots) {
-        bool nested{};
+        bool nested {};
         for (auto other : retired_roots)
             if (id != other && session.document().valid(other)) {
                 auto descendant = session.document().is_descendant(other, id);
@@ -1368,8 +1367,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
             signal.get()->report(applied.unwrap_err());
     }
     activate(*draft.get(), context);
-    return Ok(CommitReport{report.revision, attempt_, build.evaluations, report.created, report.updated, removed.len(),
-                           build.comparisons, build.skipped, build.nodes + build.skipped_groups});
+    return Ok(CommitReport { report.revision, attempt_, build.evaluations, report.created, report.updated, removed.len(), build.comparisons, build.skipped, build.nodes + build.skipped_groups });
 }
 
 auto CompositionRuntime::update(UiSession &session) -> Result<empty, UiError> {
@@ -1387,7 +1385,7 @@ auto CompositionRuntime::update(UiSession &session) -> Result<empty, UiError> {
             close(session);
         signal.get()->report(rstd::move(error));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void CompositionRuntime::retry_effects() {
@@ -1461,7 +1459,10 @@ auto Composition::create(UiSession &session, UiId mount) -> ComposeResult<Compos
 }
 
 auto Composition::set_content(Element value, rstd::source_location source) -> ComposeResult<empty> {
-    return set_content([value = rstd::move(value)](CompositionContext &) { return Element(value); }, source);
+    return set_content([value = rstd::move(value)](CompositionContext &) {
+        return Element(value);
+    },
+                       source);
 }
 
 auto compatible(const ElementData &a, const ElementData &b) -> bool {
@@ -1499,11 +1500,11 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
                                       CompositionEnvironment environment, SavedScopeCursor saved)
     -> ComposeResult<empty> {
     const auto &instance = *draft.instance;
-    bool changed_roots{};
+    bool changed_roots {};
     for (auto i : positions) {
         const auto &previous = instance.children[i];
         const auto &child = previous->element.data();
-        const SavedPathFrame child_path{saved.path, &child, i};
+        const SavedPathFrame child_path { saved.path, &child, i };
         auto child_scope = saved;
         if (child_scope.item)
             child_scope.path = &child_path;
@@ -1527,8 +1528,8 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
     draft.roots_unchanged = instance.id.is_some() || !changed_roots;
     if (changed_roots) {
         Vec<ComposeRoot> roots;
-        usize next{};
-        for (usize i{}; i < instance.children.len(); ++i)
+        usize next {};
+        for (usize i {}; i < instance.children.len(); ++i)
             if (next < draft.children.len() && draft.children[next]->position == i)
                 append_roots(*draft.children[next++], roots);
             else
@@ -1538,7 +1539,7 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
         else
             draft.roots = rstd::move(roots);
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool force, Index depth,
@@ -1571,7 +1572,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             }
         }
     }
-    bool relocating_movable{};
+    bool relocating_movable {};
     if (data.kind == ElementKind::Movable) {
         if (speculative)
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::Cancelled)));
@@ -1592,7 +1593,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
     draft.invalidation = slots->stamp(draft.instance->anchor);
     if (data.saved_item) {
         draft.saved_preview = rstd::move(saved_preview);
-        saved = {&*data.saved_item, draft.saved_preview.get(), nullptr, read_only};
+        saved = { &*data.saved_item, draft.saved_preview.get(), nullptr, read_only };
     }
     Option<usize> movable_claim;
     if (data.kind == ElementKind::Movable) {
@@ -1643,7 +1644,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         auto scope = draft.instance->scope ? draft.instance->scope.clone() : rstd::rc::make_rc<ScopeState>();
         draft.scope = Some(Box<ScopeDraft>::make(rstd::move(scope)));
         (**draft.scope).precompose = true;
-        draft.output = Some(Element{});
+        draft.output = Some(Element {});
         for (const auto &child : draft.instance->children) {
             parked.push(child.clone());
             draft.committed_children.push(child.clone());
@@ -1660,8 +1661,9 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         const bool locals_changed = !scope->dirty && environment.changed(scope->local_reads.as_slice());
         const bool scope_dirty = scope->dirty || locals_changed;
         const auto activation = !data.precompose && !speculative && (draft.fresh || draft.promoted)
-                                    ? data.activation_reason : RecomposeReason::None;
-        bool parameters_changed{}, parameters_equal{};
+                                    ? data.activation_reason
+                                    : RecomposeReason::None;
+        bool parameters_changed {}, parameters_equal {};
         auto *evaluated = data.evaluation == evaluation ? &evaluated_calls[data.evaluated_call] : nullptr;
         if (evaluated) {
             if (evaluated->placed)
@@ -1755,9 +1757,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         else if (!data.precompose)
             return Err(ComposeError(ComposeStage::Type));
         if (!evaluated && !needs_evaluation)
-            trace_scope(*scope.get(), data.source,
-                        parameters_equal ? RecomposeActivity::Skipped : RecomposeActivity::Visited, activation,
-                        data.precompose);
+            trace_scope(*scope.get(), data.source, parameters_equal ? RecomposeActivity::Skipped : RecomposeActivity::Visited, activation, data.precompose);
         if (draft.scope)
             for (auto &action : (**draft.scope).actions)
                 actions.push(rstd::move(action));
@@ -1813,8 +1813,12 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 }
                 if (data.image.is_some()) {
                     auto &source = *data.image;
-                    UiImageValue value{source.data.is_some() ? Some(ImageData(*source.data)) : None<ImageData>(),
-                                       source.fit, source.sampling, source.tint, source.radial, source.resident};
+                    UiImageValue value { source.data.is_some() ? Some(ImageData(*source.data)) : None<ImageData>(),
+                                         source.fit,
+                                         source.sampling,
+                                         source.tint,
+                                         source.radial,
+                                         source.resident };
                     if (draft.fresh)
                         edit.image(node, rstd::move(value));
                     else
@@ -1865,17 +1869,17 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             recycle(recycle, *child);
     }
     Vec<bool> used;
-    for (usize i{}; i < draft.instance->children.len(); ++i)
+    for (usize i {}; i < draft.instance->children.len(); ++i)
         used.push(false);
     Vec<ComposeRoot> descendants;
-    for (usize i{}; i < children.len(); ++i) {
+    for (usize i {}; i < children.len(); ++i) {
         const auto &child = children[i].data();
         if (identified(child))
-            for (usize j{}; j < i; ++j)
+            for (usize j {}; j < i; ++j)
                 if (same_identity(child, children[j].data()))
                     return Err(ComposeError(ComposeStage::Key));
         Rc<ComposeInstance> old;
-        for (usize j{}; j < draft.instance->children.len(); ++j) {
+        for (usize j {}; j < draft.instance->children.len(); ++j) {
             if (used[j])
                 continue;
             const auto &candidate = draft.instance->children[j]->element.data();
@@ -1900,7 +1904,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             draft.committed_children.push(rstd::move(old));
             continue;
         }
-        const SavedPathFrame child_path{saved.path, &child, i};
+        const SavedPathFrame child_path { saved.path, &child, i };
         auto child_scope = saved;
         if (child_scope.item)
             child_scope.path = &child_path;
@@ -1922,14 +1926,14 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         draft.committed_children.push(child_plan->instance.clone());
         draft.children.push(rstd::move(child_plan));
     }
-    for (usize i{}; i < used.len(); ++i)
+    for (usize i {}; i < used.len(); ++i)
         if (!used[i])
             retire(draft.instance->children[i].clone());
     if (data.kind == ElementKind::Native || data.kind == ElementKind::Custom) {
         Vec<NodeStateKey> input_order;
-        for (usize i{}; i < data.behaviors.len(); ++i) {
+        for (usize i {}; i < data.behaviors.len(); ++i) {
             const auto &declaration = data.behaviors[i];
-            for (usize j{}; j < i; ++j)
+            for (usize j {}; j < i; ++j)
                 if (declaration.key == data.behaviors[j].key)
                     return Err(ComposeError(ComposeStage::Key));
             Rc<AttachedBehaviorSlot> slot;
@@ -1950,8 +1954,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                     auto made = declaration.config->create();
                     if (made.is_err())
                         return Err(made.unwrap_err());
-                    slot = rstd::rc::make_rc<AttachedBehaviorSlot>(Key(declaration.key), made.unwrap(),
-                                                                   declaration.config.clone());
+                    slot = rstd::rc::make_rc<AttachedBehaviorSlot>(Key(declaration.key), made.unwrap(), declaration.config.clone());
                 }
                 auto valid = declaration.config->validate(*slot.get()->state.get());
                 if (valid.is_err())
@@ -1963,24 +1966,21 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                     if (draft.node.is_none())
                         draft.node = Some(edit.existing(*draft.instance->id));
                     behaviors.push(
-                        Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(EventRouter &, EventRouter::BehaviorEdit &,
-                                                                            const UiDocument::PreparedEdit &)>>>::
+                        Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &)>>>::
                             make([slot = slot.clone(),
-                                  node = *draft.node](EventRouter &input, EventRouter::BehaviorEdit &edit,
-                                                      const UiDocument::PreparedEdit &document) mutable {
-                                auto binding = slot->config->prepare_input(input, edit, document, node, slot->role,
-                                                                           *slot.get()->state.get());
+                                  node = *draft.node](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &document) mutable {
+                                auto binding = slot->config->prepare_input(input, edit, document, node, slot->role, *slot.get()->state.get());
                                 if (binding.is_err())
                                     return Result<empty, InputError>(Err(binding.unwrap_err()));
                                 slot.get()->input = Some(binding.unwrap());
-                                return Result<empty, InputError>(Ok(empty{}));
+                                return Result<empty, InputError>(Ok(empty {}));
                             }));
                 }
             }
-            draft.attached.push({rstd::move(slot), declaration.config.clone()});
+            draft.attached.push({ rstd::move(slot), declaration.config.clone() });
         }
         for (const auto &previous : draft.instance->attached) {
-            bool retained{};
+            bool retained {};
             for (const auto &next : draft.attached)
                 retained |= next.slot.get() == previous.get();
             if (retained)
@@ -1990,9 +1990,10 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 auto target = *draft.instance->id;
                 auto role = previous->role;
                 behaviors.push(Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(
-                                   EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &)>>>::
-                                   make([target, role](EventRouter &input, EventRouter::BehaviorEdit &edit,
-                                                       const UiDocument::PreparedEdit &) {
+                                   EventRouter &,
+                                   EventRouter::BehaviorEdit &,
+                                   const UiDocument::PreparedEdit &)>>>::
+                                   make([target, role](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &) {
                                        return input.retire_behavior(edit, target, role);
                                    }));
             }
@@ -2001,9 +2002,12 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             if (draft.node.is_none())
                 draft.node = Some(edit.existing(*draft.instance->id));
             behaviors.push(Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(
-                               EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &)>>>::
+                               EventRouter &,
+                               EventRouter::BehaviorEdit &,
+                               const UiDocument::PreparedEdit &)>>>::
                                make([node = *draft.node, order = rstd::move(input_order)](
-                                        EventRouter &input, EventRouter::BehaviorEdit &edit,
+                                        EventRouter &input,
+                                        EventRouter::BehaviorEdit &edit,
                                         const UiDocument::PreparedEdit &document) mutable {
                                    return input.prepare_behavior_order(edit, document.id(node), rstd::move(order));
                                }));
@@ -2025,7 +2029,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 draft.node = Some(edit.existing(*draft.instance->id));
             this->children(*draft.node, descendants);
         }
-        draft.roots.push({draft.node, draft.instance->id});
+        draft.roots.push({ draft.node, draft.instance->id });
     } else
         draft.roots = rstd::move(descendants);
     if (movable_claim.is_some())

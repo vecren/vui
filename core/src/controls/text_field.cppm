@@ -13,25 +13,26 @@ struct TextFieldError {
     Option<state::StateError> state;
 };
 struct TextFieldStyle {
-    TextFormat format{.wrap = TextWrap::None};
-    Color text{1, 1, 1, 1}, placeholder{.6, .6, .6, 1};
-    Color selection{.075, .2, .4, .5}, caret{1, 1, 1, 1}, composition{1, 1, 1, 1};
-    Scalar caret_width{1}, caret_blink_rate{};
-    bool caret_with_selection{true};
+    TextFormat format { .wrap = TextWrap::None };
+    Color text { 1, 1, 1, 1 }, placeholder { .6, .6, .6, 1 };
+    Color selection { .075, .2, .4, .5 }, caret { 1, 1, 1, 1 }, composition { 1, 1, 1, 1 };
+    Scalar caret_width { 1 }, caret_blink_rate {};
+    bool caret_with_selection { true };
     TextEffects effects;
     auto valid() const -> bool;
 };
-enum class TextObfuscationMode { Hidden, Visible };
+enum class TextObfuscationMode { Hidden,
+                                 Visible };
 
 struct TextFieldOptions {
-    bool select_all_on_focus{}, restore_text_on_escape{}, blur_on_submit{}, blur_on_cancel{};
-    bool read_only{};
-    Index min_lines{1}, max_lines{};
-    bool propagate_escape{};
-    TextInputAction input_action{};
+    bool select_all_on_focus {}, restore_text_on_escape {}, blur_on_submit {}, blur_on_cancel {};
+    bool read_only {};
+    Index min_lines { 1 }, max_lines {};
+    bool propagate_escape {};
+    TextInputAction input_action {};
     // Secure input requires a single-line TextEdit.
-    bool secure{};
-    TextObfuscationMode obfuscation{TextObfuscationMode::Hidden};
+    bool secure {};
+    TextObfuscationMode obfuscation { TextObfuscationMode::Hidden };
     auto valid() const -> bool {
         return min_lines > 0 && (!max_lines || max_lines >= min_lines) && valid_text_input_action(input_action) &&
                (obfuscation == TextObfuscationMode::Hidden || obfuscation == TextObfuscationMode::Visible);
@@ -40,10 +41,10 @@ struct TextFieldOptions {
 };
 struct TextFieldMetrics {
     Rect caret;
-    Scalar offset{};
-    Serial layout{};
-    bool focused{}, caret_visible{};
-    Scalar vertical_offset{};
+    Scalar offset {};
+    Serial layout {};
+    bool focused {}, caret_visible {};
+    Scalar vertical_offset {};
 };
 class TextFieldState {
     struct Blink {
@@ -73,10 +74,10 @@ class TextFieldState {
     Vec<TextRangeBox> selection_, underline_;
     Point offset_;
     Option<Scalar> vertical_cursor_x_;
-    TextAffinity caret_affinity_{TextAffinity::Downstream};
-    bool focused_{}, native_commit_{}, reset_requested_{};
-    bool caret_visible_{true};
-    UiSession *session_{};
+    TextAffinity caret_affinity_ { TextAffinity::Downstream };
+    bool focused_ {}, native_commit_ {}, reset_requested_ {};
+    bool caret_visible_ { true };
+    UiSession *session_ {};
     UiId id_;
     Option<Serial> blink_started_;
     Rc<Blink> blink_;
@@ -86,7 +87,7 @@ class TextFieldState {
     Option<state::Version> paste_version_;
     Option<Serial> write_request_;
     Option<state::Version> write_version_;
-    bool write_cut_{};
+    bool write_cut_ {};
     Option<TextFieldError> error_;
     Signal<void(EventContext &, const TextEditState &)> submitted_, cancelled_, edited_;
     Option<StateBinding<TextEditState>> binding_;
@@ -109,7 +110,7 @@ class TextFieldState {
     }
     auto accept(Result<bool, TextEditError> result) -> bool {
         if (result.is_err()) {
-            error_ = Some(TextFieldError{.edit = Some(result.unwrap_err())});
+            error_ = Some(TextFieldError { .edit = Some(result.unwrap_err()) });
             return false;
         }
         error_ = None();
@@ -135,16 +136,18 @@ class TextFieldState {
     auto model() -> TextEdit & { return edit_; }
     auto last_error() const -> Option<TextFieldError> { return error_; }
     auto metrics() const -> TextFieldMetrics {
-        return {caret_,   offset_.x,       placement_.is_some() ? placement_->layout.id() : 0,
-                focused_, caret_visible(), offset_.y};
+        return { caret_, offset_.x, placement_.is_some() ? placement_->layout.id() : 0, focused_, caret_visible(), offset_.y };
     }
-    template <class F> auto on_submitted(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+    template <class F>
+    auto on_submitted(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return submitted_.connect(registry, rstd::move(callback));
     }
-    template <class F> auto on_cancelled(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+    template <class F>
+    auto on_cancelled(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return cancelled_.connect(registry, rstd::move(callback));
     }
-    template <class F> auto on_edited(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+    template <class F>
+    auto on_edited(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return edited_.connect(registry, rstd::move(callback));
     }
     auto bind(UiSession &session, UiId id) -> Result<empty, TextFieldError>;
@@ -170,26 +173,26 @@ class TextField {
     }
     static auto last_error(UiDocument &ui, UiId id) -> Option<TextFieldError> {
         auto field = ui.state<TextFieldState>(id);
-        return field ? field->last_error() : Some(TextFieldError{.ui = Some(UiError::InvalidId)});
+        return field ? field->last_error() : Some(TextFieldError { .ui = Some(UiError::InvalidId) });
     }
     template <class F>
     static auto on_submitted(UiDocument &ui, UiId id, F callback) -> Result<Binding, TextFieldError> {
         auto field = ui.state<TextFieldState>(id);
         if (!field)
-            return Err(TextFieldError{.ui = Some(UiError::InvalidId)});
+            return Err(TextFieldError { .ui = Some(UiError::InvalidId) });
         auto result = field->on_submitted(ui.bindings(), rstd::move(callback));
         if (result.is_err())
-            return Err(TextFieldError{.ui = Some(UiError::Limit)});
+            return Err(TextFieldError { .ui = Some(UiError::Limit) });
         return Ok(rstd::move(result).unwrap());
     }
     template <class F>
     static auto on_cancelled(UiDocument &ui, UiId id, F callback) -> Result<Binding, TextFieldError> {
         auto field = ui.state<TextFieldState>(id);
         if (!field)
-            return Err(TextFieldError{.ui = Some(UiError::InvalidId)});
+            return Err(TextFieldError { .ui = Some(UiError::InvalidId) });
         auto result = field->on_cancelled(ui.bindings(), rstd::move(callback));
         if (result.is_err())
-            return Err(TextFieldError{.ui = Some(UiError::Limit)});
+            return Err(TextFieldError { .ui = Some(UiError::Limit) });
         return Ok(rstd::move(result).unwrap());
     }
     // Reports user changes to committed text, not changes to the TextEdit model from callers.
@@ -197,10 +200,10 @@ class TextField {
     static auto on_edited(UiDocument &ui, UiId id, F callback) -> Result<Binding, TextFieldError> {
         auto field = ui.state<TextFieldState>(id);
         if (!field)
-            return Err(TextFieldError{.ui = Some(UiError::InvalidId)});
+            return Err(TextFieldError { .ui = Some(UiError::InvalidId) });
         auto result = field->on_edited(ui.bindings(), rstd::move(callback));
         if (result.is_err())
-            return Err(TextFieldError{.ui = Some(UiError::Limit)});
+            return Err(TextFieldError { .ui = Some(UiError::Limit) });
         return Ok(rstd::move(result).unwrap());
     }
 };

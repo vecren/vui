@@ -6,13 +6,13 @@ using namespace rstd::prelude;
 
 struct NativeClockSample {
     SampleTime time;
-    bool discontinuity{};
+    bool discontinuity {};
 };
 
 class NativeInputClock {
-    Serial id_{new_session()}, milliseconds_{}, received_{};
-    rstd::uint32_t last_{};
-    bool initialized_{};
+    Serial id_ { new_session() }, milliseconds_ {}, received_ {};
+    rstd::uint32_t last_ {};
+    bool initialized_ {};
     static constexpr Serial unit = 1'000'000;
     static constexpr Serial wrap = Serial(1) << 32;
     static constexpr Serial half = wrap / 2;
@@ -24,13 +24,13 @@ class NativeInputClock {
         last_ = value;
         received_ = received;
         initialized_ = true;
-        return {{id_, milliseconds_ * unit, unit, TimeOrigin::Native}, discontinuity};
+        return { { id_, milliseconds_ * unit, unit, TimeOrigin::Native }, discontinuity };
     }
 
   public:
     auto sample(rstd::uint32_t value) -> NativeClockSample {
         auto now = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
-        return sample(value, now > ~Serial{} ? ~Serial{} : Serial(now));
+        return sample(value, now > ~Serial {} ? ~Serial {} : Serial(now));
     }
     auto sample(rstd::uint32_t value, Serial received) -> NativeClockSample {
         if (!initialized_)
@@ -43,7 +43,7 @@ class NativeInputClock {
             return start(value, received, true);
         Serial result = milliseconds_;
         if (Serial(forward) < half) {
-            if (milliseconds_ > (~Serial{} / unit) - forward)
+            if (milliseconds_ > (~Serial {} / unit) - forward)
                 return start(value, received, true);
             milliseconds_ += forward;
             last_ = value;
@@ -54,7 +54,7 @@ class NativeInputClock {
                 return start(value, received, true);
             result -= backward;
         }
-        return {{id_, result * unit, unit, TimeOrigin::Native}, false};
+        return { { id_, result * unit, unit, TimeOrigin::Native }, false };
     }
     void reset() {
         id_ = new_session();

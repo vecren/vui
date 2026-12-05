@@ -3,21 +3,21 @@ module;
 
 namespace ffi {
 struct WaylandFunctions {
-    decltype(&::wl_display_connect) wl_display_connect{};
-    decltype(&::wl_display_disconnect) wl_display_disconnect{};
-    decltype(&::wl_display_dispatch_pending) wl_display_dispatch_pending{};
-    decltype(&::wl_display_flush) wl_display_flush{};
-    decltype(&::wl_display_get_fd) wl_display_get_fd{};
-    decltype(&::wl_display_prepare_read) wl_display_prepare_read{};
-    decltype(&::wl_display_read_events) wl_display_read_events{};
-    decltype(&::wl_display_cancel_read) wl_display_cancel_read{};
-    decltype(&::wl_display_roundtrip) wl_display_roundtrip{};
-    decltype(&::wl_proxy_marshal_flags) wl_proxy_marshal_flags{};
-    decltype(&::wl_proxy_add_listener) wl_proxy_add_listener{};
-    decltype(&::wl_proxy_destroy) wl_proxy_destroy{};
-    decltype(&::wl_proxy_get_version) wl_proxy_get_version{};
-    decltype(&::wl_proxy_get_user_data) wl_proxy_get_user_data{};
-    decltype(&::wl_proxy_set_user_data) wl_proxy_set_user_data{};
+    decltype(&::wl_display_connect) wl_display_connect {};
+    decltype(&::wl_display_disconnect) wl_display_disconnect {};
+    decltype(&::wl_display_dispatch_pending) wl_display_dispatch_pending {};
+    decltype(&::wl_display_flush) wl_display_flush {};
+    decltype(&::wl_display_get_fd) wl_display_get_fd {};
+    decltype(&::wl_display_prepare_read) wl_display_prepare_read {};
+    decltype(&::wl_display_read_events) wl_display_read_events {};
+    decltype(&::wl_display_cancel_read) wl_display_cancel_read {};
+    decltype(&::wl_display_roundtrip) wl_display_roundtrip {};
+    decltype(&::wl_proxy_marshal_flags) wl_proxy_marshal_flags {};
+    decltype(&::wl_proxy_add_listener) wl_proxy_add_listener {};
+    decltype(&::wl_proxy_destroy) wl_proxy_destroy {};
+    decltype(&::wl_proxy_get_version) wl_proxy_get_version {};
+    decltype(&::wl_proxy_get_user_data) wl_proxy_get_user_data {};
+    decltype(&::wl_proxy_set_user_data) wl_proxy_set_user_data {};
 };
 extern "C" {
 static auto vui_wayland_api() -> const WaylandFunctions &;
@@ -306,14 +306,14 @@ auto WaylandDispatch::open() -> rstd::Result<rstd::sync::Arc<WaylandDispatch>, r
         return Err(rstd::move(loaded).unwrap_err());
     auto shared = rstd::sync::Arc<WaylandDispatch>::make(rstd::move(loaded).unwrap());
     auto api = shared.get_mut().unwrap();
-#define LOAD(name)                                                                                                     \
-    {                                                                                                                  \
-        auto symbol = api->library_.symbol<decltype(api->functions_.name)>(rstd::ffi::CStr::from_ptr(#name));          \
-        if (symbol.is_err())                                                                                           \
-            return Err(rstd::move(symbol).unwrap_err());                                                               \
-        api->functions_.name = symbol.unwrap();                                                                        \
-        if (!api->functions_.name)                                                                                     \
-            return Err(rstd::dlopn::Error(String::make("missing " #name " symbol"_str)));                              \
+#define LOAD(name)                                                                                            \
+    {                                                                                                         \
+        auto symbol = api->library_.symbol<decltype(api->functions_.name)>(rstd::ffi::CStr::from_ptr(#name)); \
+        if (symbol.is_err())                                                                                  \
+            return Err(rstd::move(symbol).unwrap_err());                                                      \
+        api->functions_.name = symbol.unwrap();                                                               \
+        if (!api->functions_.name)                                                                            \
+            return Err(rstd::dlopn::Error(String::make("missing " #name " symbol"_str)));                     \
     }
     LOAD(wl_display_connect);
     LOAD(wl_display_disconnect);
@@ -671,9 +671,7 @@ void destroy(::zwp_text_input_v3 *t) { ::zwp_text_input_v3_destroy(t); }
 void enable(::zwp_text_input_v3 *t) { ::zwp_text_input_v3_enable(t); }
 void disable(::zwp_text_input_v3 *t) { ::zwp_text_input_v3_disable(t); }
 void password_content(::zwp_text_input_v3 *t) {
-    ::zwp_text_input_v3_set_content_type(t, ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT |
-                                               ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA,
-                                        ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD);
+    ::zwp_text_input_v3_set_content_type(t, ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT | ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA, ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD);
 }
 void surrounding(::zwp_text_input_v3 *t, const char *s, int32_t cursor, int32_t anchor) {
     ::zwp_text_input_v3_set_surrounding_text(t, s, cursor, anchor);

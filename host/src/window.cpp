@@ -12,6 +12,6 @@ void Window::set_pointer_cursor(Option<PointerCursorState>) {}
 
 auto Window::timing() const -> FrameTiming {
     auto now = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
-    return {now > ~Serial{} ? ~Serial{} : Serial(now), {}};
+    return { now > ~Serial {} ? ~Serial {} : Serial(now), {} };
 }
 } // namespace vui::host

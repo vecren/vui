@@ -23,7 +23,7 @@ auto reject(const SpirvEffectAsset &asset, ref<str> reason, EffectError error = 
 }
 
 struct Reflection {
-    SpvReflectShaderModule module{};
+    SpvReflectShaderModule module {};
     ~Reflection() { spvReflectDestroyShaderModule(&module); }
 };
 
@@ -38,9 +38,9 @@ struct Declarations {
         Word type;
         Word member;
     };
-    Word inputs{};
-    Word outputs{};
-    Word descriptors{};
+    Word inputs {};
+    Word outputs {};
+    Word descriptors {};
     Vec<MatrixStride> matrix_strides;
 
     auto has_matrix_stride(Word type, Word member) const -> bool {
@@ -60,7 +60,7 @@ auto check_instructions(SpirvEffectAsset asset, Declarations &declarations) -> O
         return Some(reject(asset, "expected native-word SPIR-V 1.0-1.3 for Vulkan 1.1"_str));
 
     bool memory_model = false;
-    Word math_import{};
+    Word math_import {};
     for (rstd::size_t offset = 5; offset < size;) {
         const auto *inst = words + offset;
         const Word count = inst[0] >> 16;
@@ -68,8 +68,7 @@ auto check_instructions(SpirvEffectAsset asset, Declarations &declarations) -> O
             return Some(reject(asset, "truncated or empty instruction"_str));
         const auto op = static_cast<SpvOp>(inst[0] & 0xffffu);
         const auto unsupported = [&] {
-            rstd::io::eprintln("Vui SPIR-V effect '{}': unsupported {} [{}] or operands at word {}", asset_name(asset),
-                               SpvOpToString(op), Word(op), offset);
+            rstd::io::eprintln("Vui SPIR-V effect '{}': unsupported {} [{}] or operands at word {}", asset_name(asset), SpvOpToString(op), Word(op), offset);
             return Some(EffectError::InvalidProgram);
         };
         if ((op >= SpvOpSpecConstantTrue && op <= SpvOpSpecConstantOp) ||
@@ -121,7 +120,7 @@ auto check_instructions(SpirvEffectAsset asset, Declarations &declarations) -> O
                 // Reflect omits the matrix stride when the decorated member is an array of matrices.
                 if (count != 5 || inst[4] != 16 || declarations.has_matrix_stride(inst[1], inst[2]))
                     return unsupported();
-                declarations.matrix_strides.push(Declarations::MatrixStride{inst[1], inst[2]});
+                declarations.matrix_strides.push(Declarations::MatrixStride { inst[1], inst[2] });
             }
             break;
         case SpvOpTypePointer:
@@ -181,8 +180,8 @@ auto is_engine_block(const SpvReflectBlockVariable &block, Word capacity) -> boo
 }
 
 struct Extent {
-    Word alignment{};
-    Word size{};
+    Word alignment {};
+    Word size {};
 };
 
 auto align_up(Word size, Word alignment) -> Word { return (size + alignment - 1) / alignment * alignment; }
@@ -192,10 +191,10 @@ auto std140(const SpvReflectBlockVariable &var, const Declarations &decl, bool m
     if (!type || var.array.dims_count > 1)
         return {};
     const auto flags = type->type_flags;
-    Extent value{};
+    Extent value {};
     if (flags & SPV_REFLECT_TYPE_FLAG_STRUCT) {
         const auto struct_id = type->struct_type_description ? type->struct_type_description->id : type->id;
-        Word end{};
+        Word end {};
         for (Word i = 0; i < var.member_count; ++i) {
             const auto &member = var.members[i];
             const auto field = std140(member, decl, decl.has_matrix_stride(struct_id, i));
@@ -204,7 +203,7 @@ auto std140(const SpvReflectBlockVariable &var, const Declarations &decl, bool m
                 return {};
             end = member.offset + field.size;
         }
-        value = {16, align_up(end, 16)};
+        value = { 16, align_up(end, 16) };
     } else {
         if (!(flags & (SPV_REFLECT_TYPE_FLAG_INT | SPV_REFLECT_TYPE_FLAG_FLOAT)) || var.numeric.scalar.width != 32)
             return {};
@@ -216,14 +215,14 @@ auto std140(const SpvReflectBlockVariable &var, const Declarations &decl, bool m
                 matrix.column_count > 4 ||
                 (major != SPV_REFLECT_DECORATION_ROW_MAJOR && major != SPV_REFLECT_DECORATION_COLUMN_MAJOR))
                 return {};
-            value = {16, 16 * (major == SPV_REFLECT_DECORATION_ROW_MAJOR ? matrix.row_count : matrix.column_count)};
+            value = { 16, 16 * (major == SPV_REFLECT_DECORATION_ROW_MAJOR ? matrix.row_count : matrix.column_count) };
         } else if (flags & SPV_REFLECT_TYPE_FLAG_VECTOR) {
             const auto n = var.numeric.vector.component_count;
             if (n < 2 || n > 4)
                 return {};
-            value = {n == 2 ? 8u : 16u, n * 4};
+            value = { n == 2 ? 8u : 16u, n * 4 };
         } else {
-            value = {4, 4};
+            value = { 4, 4 };
         }
     }
     if (var.array.dims_count) {
@@ -231,7 +230,7 @@ auto std140(const SpvReflectBlockVariable &var, const Declarations &decl, bool m
         const auto length = var.array.dims[0];
         if (!stride || var.array.stride != stride || !length || length > max_params / stride)
             return {};
-        value = {16, length * stride};
+        value = { 16, length * stride };
     }
     return value;
 }
@@ -282,7 +281,7 @@ auto check_interface(SpirvEffectAsset asset, const SpvReflectShaderModule &modul
     if (decl.descriptors != count || module.descriptor_binding_count != count)
         return Some(
             reject(asset, "descriptor count does not match the requested layout"_str, EffectError::InvalidBindings));
-    bool seen[2 + max_effect_inputs]{};
+    bool seen[2 + max_effect_inputs] {};
     for (Word i = 0; i < module.descriptor_binding_count; ++i) {
         const auto &binding = module.descriptor_bindings[i];
         const auto b = binding.binding;
@@ -290,13 +289,14 @@ auto check_interface(SpirvEffectAsset asset, const SpvReflectShaderModule &modul
             (b == 1 && !asset.layout.params_bytes) || binding.count != 1 || binding.array.dims_count) {
             rstd::io::eprintln(
                 "Vui SPIR-V effect '{}': unexpected, duplicate or array descriptor at set {}, binding {}",
-                asset_name(asset), binding.set, b);
+                asset_name(asset),
+                binding.set,
+                b);
             return Some(EffectError::InvalidBindings);
         }
         seen[b] = true;
         if (b == 0 && (!is_ubo(binding) || !is_engine_block(binding.block, asset.layout.input_capacity())))
-            return Some(reject(asset, "binding 0 does not match the requested Vui effect ABI"_str,
-                               EffectError::InvalidBindings));
+            return Some(reject(asset, "binding 0 does not match the requested Vui effect ABI"_str, EffectError::InvalidBindings));
         if (b == 1) {
             const auto reflected = is_ubo(binding) ? std140(binding.block, decl).size : 0;
             if (!reflected)
@@ -306,13 +306,14 @@ auto check_interface(SpirvEffectAsset asset, const SpvReflectShaderModule &modul
                                    EffectError::InvalidBindings));
             if (reflected != asset.layout.params_bytes || binding.block.padded_size != reflected) {
                 rstd::io::eprintln("Vui SPIR-V effect '{}': binding 1 has {} bytes (std140), expected {}",
-                                   asset_name(asset), reflected, asset.layout.params_bytes);
+                                   asset_name(asset),
+                                   reflected,
+                                   asset.layout.params_bytes);
                 return Some(EffectError::InvalidBindings);
             }
         }
         if (b >= 2 && !is_sampler(binding))
-            return Some(reject(asset, "bindings 2-5 must be consecutive combined sampler2D descriptors"_str,
-                               EffectError::InvalidBindings));
+            return Some(reject(asset, "bindings 2-5 must be consecutive combined sampler2D descriptors"_str, EffectError::InvalidBindings));
     }
     return None();
 }
@@ -320,24 +321,20 @@ auto check_interface(SpirvEffectAsset asset, const SpvReflectShaderModule &modul
 
 auto load_spirv_effect(SpirvEffectAsset asset) -> Result<EffectProgram, EffectError> {
     if (!asset.layout.valid() || asset.layout.params_bytes % 16)
-        return Err(reject(asset, "invalid ABI version, sampler count or std140 parameter byte count"_str,
-                          EffectError::InvalidBindings));
+        return Err(reject(asset, "invalid ABI version, sampler count or std140 parameter byte count"_str, EffectError::InvalidBindings));
     Declarations declarations;
     if (auto error = check_instructions(asset, declarations); error)
         return Err(*error);
 
     Reflection reflected;
     const auto result =
-        spvReflectCreateShaderModule2(SPV_REFLECT_MODULE_FLAG_NO_COPY, asset.words.len().to_primitive() * sizeof(Word),
-                                      asset.words.as_raw_ptr(), &reflected.module);
+        spvReflectCreateShaderModule2(SPV_REFLECT_MODULE_FLAG_NO_COPY, asset.words.len().to_primitive() * sizeof(Word), asset.words.as_raw_ptr(), &reflected.module);
     if (result != SPV_REFLECT_RESULT_SUCCESS) {
-        rstd::io::eprintln("Vui SPIR-V effect '{}': SPIRV-Reflect rejected the binary (error {})", asset_name(asset),
-                           int(result));
+        rstd::io::eprintln("Vui SPIR-V effect '{}': SPIRV-Reflect rejected the binary (error {})", asset_name(asset), int(result));
         return Err(EffectError::InvalidProgram);
     }
     if (auto error = check_interface(asset, reflected.module, declarations); error)
         return Err(*error);
-    return Ok(detail::EffectProgramAccess::from_validated(asset.layout, Vec<Word>::from(asset.words),
-                                                          String::make(asset.entry_point)));
+    return Ok(detail::EffectProgramAccess::from_validated(asset.layout, Vec<Word>::from(asset.words), String::make(asset.entry_point)));
 }
 } // namespace vui

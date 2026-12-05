@@ -7,7 +7,7 @@ using namespace rstd::prelude;
 export namespace vui::compose {
 struct SplitViewOptions {
     SplitLayout layout;
-    bool leading_expanded{true}, trailing_expanded{true};
+    bool leading_expanded { true }, trailing_expanded { true };
     Option<SpringSpec> transition;
     PointerCursors divider_cursors;
     auto operator==(const SplitViewOptions &) const -> bool = default;

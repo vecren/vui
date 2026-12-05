@@ -11,13 +11,13 @@ class WaylandText {
     void *sink_;
     void (*emit_)(void *, InputEvent);
     void (*drop_)(void *);
-    ffi::zwp_text_input_manager_v3 *manager_{};
-    ffi::zwp_text_input_v3 *input_{};
-    ffi::wl_seat *seat_{};
-    ffi::wl_surface *surface_{};
-    rstd::uint32_t manager_name_{}, serial_{};
-    Serial epoch_{};
-    bool focused_{}, enabled_{}, failed_{}, sent_surrounding_{}, preedit_active_{};
+    ffi::zwp_text_input_manager_v3 *manager_ {};
+    ffi::zwp_text_input_v3 *input_ {};
+    ffi::wl_seat *seat_ {};
+    ffi::wl_surface *surface_ {};
+    rstd::uint32_t manager_name_ {}, serial_ {};
+    Serial epoch_ {};
+    bool focused_ {}, enabled_ {}, failed_ {}, sent_surrounding_ {}, preedit_active_ {};
     Option<TextInputState> desired_, sent_state_;
     struct Commit {
         rstd::uint32_t serial;
@@ -26,7 +26,7 @@ class WaylandText {
     };
     Vec<Commit> commits_;
     TextInputTransaction pending_;
-    bool pending_any_{}, pending_invalid_{};
+    bool pending_any_ {}, pending_invalid_ {};
 
     void clear_pending() {
         pending_ = {};
@@ -49,7 +49,7 @@ class WaylandText {
         self.pending_.delete_after = after;
     }
     static void done(void *data, ffi::zwp_text_input_v3 *, rstd::uint32_t serial);
-    ffi::zwp_text_input_v3_listener listener_{enter, leave, preedit, commit_string, delete_surrounding, done};
+    ffi::zwp_text_input_v3_listener listener_ { enter, leave, preedit, commit_string, delete_surrounding, done };
 
   public:
     WaylandText(void *sink, void (*emit)(void *, InputEvent), void (*drop)(void *))

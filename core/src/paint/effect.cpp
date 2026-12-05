@@ -10,11 +10,11 @@ struct EffectProgram::Data {
     EffectLayout layout;
     Vec<rstd::uint32_t> words;
     String entry;
-    const Serial id{new_session()};
+    const Serial id { new_session() };
 };
 
 EffectProgram::EffectProgram(EffectLayout layout, Vec<rstd::uint32_t> words, String entry)
-    : data_(rstd::sync::Arc<Data>::make(Data{layout, rstd::move(words), rstd::move(entry)})) {}
+    : data_(rstd::sync::Arc<Data>::make(Data { layout, rstd::move(words), rstd::move(entry) })) {}
 EffectProgram::EffectProgram(const EffectProgram &other) : data_(other.data_.clone()) {}
 auto EffectProgram::operator=(const EffectProgram &other) -> EffectProgram & {
     if (this != &other)
@@ -29,7 +29,7 @@ auto EffectProgram::valid() const -> bool { return bool(data_); }
 auto EffectProgram::layout() const -> EffectLayout { return data_->layout; }
 auto EffectProgram::words() const -> slice<rstd::uint32_t> { return data_->words.as_slice(); }
 auto EffectProgram::entry_point() const -> ref<str> { return data_->entry.as_str(); }
-auto EffectProgram::id() const -> Serial { return data_ ? data_->id : Serial{}; }
+auto EffectProgram::id() const -> Serial { return data_ ? data_->id : Serial {}; }
 
 auto detail::EffectProgramAccess::from_validated(EffectLayout layout, Vec<rstd::uint32_t> words, String entry)
     -> EffectProgram {
@@ -50,7 +50,7 @@ struct BackdropEffect::Data {
 };
 
 BackdropEffect::BackdropEffect(BackdropCapture capture, Vec<BackdropPass> passes)
-    : data_(rstd::sync::Arc<Data>::make(Data{capture, rstd::move(passes)})) {}
+    : data_(rstd::sync::Arc<Data>::make(Data { capture, rstd::move(passes) })) {}
 BackdropEffect::BackdropEffect(const BackdropEffect &other) : data_(other.data_.clone()) {}
 auto BackdropEffect::operator=(const BackdropEffect &other) -> BackdropEffect & {
     if (this != &other)
@@ -67,20 +67,20 @@ auto BackdropEffect::passes() const -> slice<BackdropPass> { return data_->passe
 auto BackdropEffect::make(BackdropCapture capture, slice<BackdropPass> passes) -> Result<BackdropEffect, EffectError> {
     if (passes.len() > usize(max_backdrop_passes))
         return Err(EffectError::Limit);
-    if (passes.is_empty() || !BackdropSampling{capture.padding_x, capture.padding_y, capture.scale}.valid() ||
+    if (passes.is_empty() || !BackdropSampling { capture.padding_x, capture.padding_y, capture.scale }.valid() ||
         !capture.max_extent)
         return Err(EffectError::InvalidBindings);
     auto owned = Vec<BackdropPass>::with_capacity(passes.len());
-    for (usize i{}; i < passes.len(); ++i) {
+    for (usize i {}; i < passes.len(); ++i) {
         const auto &pass = passes[i];
         if (!pass.program.valid() || !pass.program.layout().valid())
             return Err(EffectError::InvalidProgram);
         const auto size = pass.resolution;
         const bool final = i + usize(1) == passes.len();
         if (!pass.params.matches(pass.program) || pass.inputs.count() != pass.program.layout().sampler_count ||
-            (final ? size != Size{} : !size.valid() || size.width <= 0 || size.height <= 0))
+            (final ? size != Size {} : !size.valid() || size.width <= 0 || size.height <= 0))
             return Err(EffectError::InvalidBindings);
-        for (Index j{}; j < pass.inputs.count(); ++j)
+        for (Index j {}; j < pass.inputs.count(); ++j)
             if (usize(pass.inputs[j]) > i)
                 return Err(EffectError::InvalidBindings);
         owned.push(BackdropPass(pass));
@@ -89,7 +89,7 @@ auto BackdropEffect::make(BackdropCapture capture, slice<BackdropPass> passes) -
 }
 
 auto EffectTexture::pixels_in(Size extent) const -> Option<Rect> {
-    const auto rect = source_pixels ? *source_pixels : Rect{0, 0, extent.width, extent.height};
+    const auto rect = source_pixels ? *source_pixels : Rect { 0, 0, extent.width, extent.height };
     if (!extent.valid() || !rect.valid() || rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.height <= 0 ||
         rect.x + rect.width > extent.width || rect.y + rect.height > extent.height)
         return None();
@@ -120,7 +120,7 @@ void Canvas::draw_effect(Shape shape, const EffectProgram &program, const Effect
         }
         if (input.source.is_Image()) {
             const auto &image = input.source.as_Image().data;
-            if (!image.valid() || !input.pixels_in({Scalar(image.width()), Scalar(image.height())})) {
+            if (!image.valid() || !input.pixels_in({ Scalar(image.width()), Scalar(image.height()) })) {
                 reject(RecordingError::InvalidBindings);
                 return;
             }

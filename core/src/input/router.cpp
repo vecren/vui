@@ -22,7 +22,7 @@ auto cursor_outside_layout_bounds(const InputSnapshot &snapshot, UiId target, Po
     if (!node)
         return false;
     DocumentRevealRegion region(node->layout_bounds);
-    for (unsigned depth{}; node && depth < 256; ++depth) {
+    for (unsigned depth {}; node && depth < 256; ++depth) {
         const auto &props = node->properties;
         auto clip_bounds = [&](const Clip &clip, Transform transform) {
             if (!clip.enabled)
@@ -54,14 +54,16 @@ auto focus_bounds(const InputSnapshot &snapshot, UiId id, FocusDirection directi
     if (!visual || transform.is_err())
         return None();
     const auto rect = area ? *area : visual->layout_bounds;
-    const Point corners[] = {transform->map({rect.x, rect.y}), transform->map({rect.x + rect.width, rect.y}),
-                             transform->map({rect.x, rect.y + rect.height}),
-                             transform->map({rect.x + rect.width, rect.y + rect.height})};
+    const Point corners[] = { transform->map({ rect.x, rect.y }), transform->map({ rect.x + rect.width, rect.y }), transform->map({ rect.x, rect.y + rect.height }), transform->map({ rect.x + rect.width, rect.y + rect.height }) };
     const bool horizontal = direction == FocusDirection::Left || direction == FocusDirection::Right;
     const bool reverse = direction == FocusDirection::Left || direction == FocusDirection::Up;
-    const auto along = [&](Point value) { return (reverse ? -1 : 1) * (horizontal ? value.x : value.y); };
-    const auto across = [&](Point value) { return horizontal ? value.y : value.x; };
-    FocusBounds bounds{along(corners[0]), along(corners[0]), across(corners[0]), across(corners[0])};
+    const auto along = [&](Point value) {
+        return (reverse ? -1 : 1) * (horizontal ? value.x : value.y);
+    };
+    const auto across = [&](Point value) {
+        return horizontal ? value.y : value.x;
+    };
+    FocusBounds bounds { along(corners[0]), along(corners[0]), across(corners[0]), across(corners[0]) };
     for (const auto corner : corners) {
         if (!finite(corner.x) || !finite(corner.y))
             return None();
@@ -102,17 +104,17 @@ auto EventContext::consume_scroll(Point amount) -> Result<empty, InputError> {
         return Err(InputError::InvalidEvent);
     remaining_scroll_.x -= amount.x;
     remaining_scroll_.y -= amount.y;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventContext::can_defer_scroll() const -> bool {
-    return scroll_behavior_ && !router_.wheel_completion_ && !default_prevented() && remaining_scroll_ != Point{};
+    return scroll_behavior_ && !router_.wheel_completion_ && !default_prevented() && remaining_scroll_ != Point {};
 }
 
 auto EventContext::defer_scroll_completion(Box<ScrollCompletion> completion) -> Result<empty, InputError> {
     auto guard = *scroll_behavior_ ? Some(BindingGuard(**scroll_behavior_)) : None<BindingGuard>();
-    router_.wheel_completion_ = Some(EventRouter::WheelCompletion{rstd::move(completion), rstd::move(guard)});
-    return Ok(empty{});
+    router_.wheel_completion_ = Some(EventRouter::WheelCompletion { rstd::move(completion), rstd::move(guard) });
+    return Ok(empty {});
 }
 
 void EventRouter::index_routes() {
@@ -133,16 +135,16 @@ void EventRouter::index_routes() {
     motion_handlers_ = {};
     auto row = [&](UiId id) -> NodeRoutes & {
         while (node_routes_.len() <= usize(id.slot))
-            node_routes_.push(NodeRoutes{});
+            node_routes_.push(NodeRoutes {});
         return node_routes_[usize(id.slot)];
     };
-    for (usize i{}; i < behaviors_.len(); ++i) {
+    for (usize i {}; i < behaviors_.len(); ++i) {
         const auto &entry = behaviors_[i];
         row(entry->target).behaviors.push(usize(i));
         if ((entry->binding.is_none() || entry->binding->alive()) && entry->delivery == InputDelivery::EverySample)
             ++every_sample_;
     }
-    for (usize i{}; i < handlers_.len(); ++i) {
+    for (usize i {}; i < handlers_.len(); ++i) {
         const auto &entry = handlers_[i];
         row(entry->target).handlers.push(usize(i));
         if (entry->active && (entry->binding.is_none() || entry->binding->alive()) &&
@@ -170,7 +172,7 @@ void EventRouter::path(const InputSnapshot &update, UiId id, Vec<UiId> &result) 
         result.clear();
         return;
     }
-    for (usize i{}; i < result.len() / usize(2); ++i)
+    for (usize i {}; i < result.len() / usize(2); ++i)
         rstd::swap(result[i], result[result.len() - usize(1) - i]);
 }
 
@@ -181,7 +183,7 @@ auto EventRouter::path(const InputSnapshot &update, UiId id) -> Vec<UiId> {
 }
 
 auto EventRouter::local(const InputSnapshot &update, slice<UiId> route, usize index, Point point) -> Point {
-    for (usize i{}; i <= index; ++i) {
+    for (usize i {}; i <= index; ++i) {
         auto inverse = visual_to_parent(update, *update.get(route[i])).inverse();
         if (inverse.is_none())
             return {};
@@ -195,11 +197,11 @@ void EventRouter::refresh_contacts() {
     for (const auto &value : pointers_) {
         if (!value.buttons && !value.contact)
             continue;
-        contacts_.push({{value.device, value.id},
-                        value.sequence,
-                        value.position,
-                        value.kind,
-                        value.buttons != 0 || value.contact});
+        contacts_.push({ { value.device, value.id },
+                         value.sequence,
+                         value.position,
+                         value.kind,
+                         value.buttons != 0 || value.contact });
     }
 }
 
@@ -250,8 +252,14 @@ void EventRouter::invoke(const InputSnapshot &update, slice<UiId> nodes, usize i
                          RouteState &route) {
     ++work_.routes;
     const auto &input = route.input;
-    RoutedEvent event{
-        input, route.target, nodes[index], phase, local(update, nodes, index, input.position), update.revision()};
+    RoutedEvent event {
+        input,
+        route.target,
+        nodes[index],
+        phase,
+        local(update, nodes, index, input.position),
+        update.revision()
+    };
     EventContext context(*this, event, route.stopped, route.prevented, route.remaining);
     bool cleanup = input.type == EventType::PointerCancel || input.type == EventType::CaptureLost ||
                    input.type == EventType::FocusLost || input.type == EventType::PointerLeave ||
@@ -283,7 +291,7 @@ void EventRouter::bubble(const InputSnapshot &update, Vec<UiId> &nodes, usize cu
         auto completion = wheel_completion_.unwrap();
         wheel_completion_ = None();
         deferred_wheel_ = Some(
-            DeferredWheel{InputSnapshot(update), rstd::move(nodes), cursor, rstd::move(route), rstd::move(completion)});
+            DeferredWheel { InputSnapshot(update), rstd::move(nodes), cursor, rstd::move(route), rstd::move(completion) });
     }
 }
 
@@ -292,22 +300,22 @@ auto EventRouter::route(const InputSnapshot &update, UiId target, InputEvent inp
     auto &nodes = route_nodes_;
     if (nodes.is_empty())
         return false;
-    RouteState route{input, target, next_handler_, input.scroll_delta};
+    RouteState route { input, target, next_handler_, input.scroll_delta };
     auto last = nodes.len() - usize(1);
     if (!direct)
-        for (usize i{}; i < last && !route.stopped; ++i)
+        for (usize i {}; i < last && !route.stopped; ++i)
             invoke(update, nodes.as_slice(), i, RoutePhase::Capture, route);
     if (!route.stopped)
         invoke(update, nodes.as_slice(), last, RoutePhase::Target, route);
     else if (input.type == EventType::KeyUp || input.type == EventType::PointerUp ||
              input.type == EventType::PointerCancel) {
         bool suppressed = true;
-        RoutedEvent event{input,
-                          target,
-                          target,
-                          RoutePhase::Target,
-                          local(update, nodes.as_slice(), last, input.position),
-                          update.revision()};
+        RoutedEvent event { input,
+                            target,
+                            target,
+                            RoutePhase::Target,
+                            local(update, nodes.as_slice(), last, input.position),
+                            update.revision() };
         EventContext context(*this, event, route.stopped, suppressed, route.remaining);
         behavior(context, event, true);
     }
@@ -329,13 +337,13 @@ auto EventRouter::resume_wheel() -> Result<empty, InputError> {
     const auto &owner = deferred.nodes[deferred.cursor];
     if (!update_ || !window_focused_ || !eligible(*update_, owner, true) ||
         (deferred.completion.guard && !deferred.completion.guard->alive()))
-        return Ok(empty{});
-    for (usize i{}; i <= deferred.cursor; ++i) {
+        return Ok(empty {});
+    for (usize i {}; i <= deferred.cursor; ++i) {
         const auto id = deferred.nodes[i];
         const auto *before = deferred.snapshot.get(id);
         const auto *current = update_->get(id);
         if (!current || current->mount_generation != before->mount_generation || current->parent != before->parent)
-            return Ok(empty{});
+            return Ok(empty {});
     }
     begin();
     auto &route = deferred.route;
@@ -343,7 +351,7 @@ auto EventRouter::resume_wheel() -> Result<empty, InputError> {
     if (valid_scroll_amount(consumed, route.remaining)) {
         route.remaining.x -= consumed.x;
         route.remaining.y -= consumed.y;
-        route.prevented |= route.remaining == Point{};
+        route.prevented |= route.remaining == Point {};
         wheel_deferral_ = true;
         bubble(deferred.snapshot, deferred.nodes, deferred.cursor, route);
         wheel_deferral_ = false;
@@ -371,7 +379,7 @@ void EventRouter::hover(Pointer &pointer, Option<UiId> target) {
     auto old = rstd::move(pointer.hover_path);
     if (old.is_empty() && pointer.hover.is_some())
         old = path(*update_, *pointer.hover);
-    auto next = target.is_some() ? path(*update_, *target) : Vec<UiId>{};
+    auto next = target.is_some() ? path(*update_, *target) : Vec<UiId> {};
     pointer.hover = target;
     pointer.hover_dirty = false;
     for (auto id : next)
@@ -432,7 +440,10 @@ void EventRouter::update_hover(Pointer &pointer) {
                         break;
                     }
         };
-        target = HitTest::target_at_observing(*update_, pointer.position, [](UiId) { return true; }, observe);
+        target = HitTest::target_at_observing(*update_, pointer.position, [](UiId) {
+            return true;
+        },
+                                              observe);
         if (target && !scopes_.allows(*update_, *target, true))
             target = None();
     } else
@@ -467,14 +478,14 @@ auto EventRouter::set_pointer_cursors(UiId target, PointerCursors cursors) -> Re
         return Err(InputError::InvalidEvent);
     const auto entry = pointer_cursors_.get(target.slot);
     if (entry && (*entry)->node == target && (*entry)->cursors == cursors)
-        return Ok(empty{});
+        return Ok(empty {});
     if (cursors.hover || cursors.capture)
-        (void)pointer_cursors_.insert(target.slot, CursorEntry{target, cursors});
+        (void)pointer_cursors_.insert(target.slot, CursorEntry { target, cursors });
     else if (entry && (*entry)->node == target)
         (void)pointer_cursors_.remove(target.slot);
     if (!busy_ && document_.can_route())
         refresh_pointer_cursor();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::clear_native_pointer_cursor() -> Result<empty, InputError> {
@@ -485,7 +496,7 @@ auto EventRouter::clear_native_pointer_cursor() -> Result<empty, InputError> {
     if (native_pointer_cursor_)
         (*native_pointer_cursor_)->operator()(None<PointerCursorState>());
     native_pointer_cursor_ = None();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void EventRouter::refresh_pointer_cursor() {
@@ -496,8 +507,9 @@ void EventRouter::refresh_pointer_cursor() {
         const auto *mouse = pointer(cursor_pointer_->pointer, cursor_pointer_->device);
         if (mouse && mouse->kind == PointerKind::Mouse) {
             const bool captured = mouse->capture.is_some();
-            auto target = captured ? mouse->capture : mouse->inside_window ? mouse->hover : None<UiId>();
-            for (unsigned depth{}; target && depth < 256; ++depth) {
+            auto target = captured ? mouse->capture : mouse->inside_window ? mouse->hover
+                                                                           : None<UiId>();
+            for (unsigned depth {}; target && depth < 256; ++depth) {
                 const auto *node = update_->get(*target);
                 if (!node || !document_.valid(*target))
                     break;
@@ -506,7 +518,7 @@ void EventRouter::refresh_pointer_cursor() {
                     const auto &policy = (*entry)->cursors;
                     const auto shape = captured && policy.capture ? policy.capture : policy.hover;
                     if (shape) {
-                        next = Some(PointerCursorState{*shape, captured});
+                        next = Some(PointerCursorState { *shape, captured });
                         break;
                     }
                 }
@@ -543,10 +555,10 @@ void EventRouter::capture_native(Pointer &pointer, bool enabled) {
 }
 
 void EventRouter::release(Pointer &pointer, bool shared) {
-    auto owners = shared ? arena_.owners({pointer.device, pointer.id}) : Vec<UiId>{};
+    auto owners = shared ? arena_.owners({ pointer.device, pointer.id }) : Vec<UiId> {};
     auto previous = pointer.capture.take();
     if (previous.is_some()) {
-        arena_.clear_capture({pointer.device, pointer.id});
+        arena_.clear_capture({ pointer.device, pointer.id });
         capture_native(pointer, false);
     }
     if (previous.is_some())
@@ -558,7 +570,7 @@ void EventRouter::release(Pointer &pointer, bool shared) {
 }
 
 void EventRouter::cancel(Pointer &pointer, CancelReason reason) {
-    auto owners = arena_.owners({pointer.device, pointer.id});
+    auto owners = arena_.owners({ pointer.device, pointer.id });
     auto target = pointer.relinquished                ? None<UiId>()
                   : pointer.capture.is_some()         ? pointer.capture
                   : pointer.sequence_target.is_some() ? pointer.sequence_target
@@ -583,7 +595,7 @@ void EventRouter::cancel(Pointer &pointer, CancelReason reason) {
     shared_targets_.clear();
     release(pointer);
     if (update_.is_some())
-        arena_.end({pointer.device, pointer.id}, *update_, contacts_.as_slice(), reason);
+        arena_.end({ pointer.device, pointer.id }, *update_, contacts_.as_slice(), reason);
     pointer.claimed = false;
     pointer.relinquished = false;
     pointer.sequence_target = None();
@@ -600,7 +612,7 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, Fo
         }
         return;
     }
-    if (focus_revision_ == ~Serial{})
+    if (focus_revision_ == ~Serial {})
         rstd::panic("vui focus revision exhausted");
     ++focus_revision_;
     clipboard_pending_.clear();
@@ -619,17 +631,16 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, Fo
     if (old == target)
         return;
     if (old.is_some())
-        route(*update_, *old, {EventType::FocusLost}, true);
+        route(*update_, *old, { EventType::FocusLost }, true);
     if (target.is_some())
-        route(*update_, *target, {EventType::FocusGained}, true);
+        route(*update_, *target, { EventType::FocusGained }, true);
 }
 
 auto EventRouter::focus_state(UiId target) const -> FocusState {
     if (!update_ || !focus_)
         return {};
     const bool active = *focus_ == target;
-    return {active, active || input_descendant(*update_, target, *focus_), active && focus_captured_,
-            active && focus_visible_, active ? focused_text_link(target) : None<Serial>()};
+    return { active, active || input_descendant(*update_, target, *focus_), active && focus_captured_, active && focus_visible_, active ? focused_text_link(target) : None<Serial>() };
 }
 
 auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<empty, InputError> {
@@ -640,7 +651,7 @@ auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<emp
     if (!focus_ || *focus_ != target || !focus_eligible(*update_, target))
         return Err(InputError::InvalidSequence);
     if (focus_captured_ == captured)
-        return Ok(empty{});
+        return Ok(empty {});
     const bool standalone = !busy_;
     if (standalone)
         begin();
@@ -648,11 +659,11 @@ auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<emp
     focus_dirty_ = true;
     if (standalone)
         return end();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direction, bool force, Option<UiId> scope,
-                                     FocusOrigin origin, Option<Serial> link)
+                                      FocusOrigin origin, Option<Serial> link)
     -> Result<empty, InputError> {
     if (link && (!target || !text_link_target(*target, link) || !focus_eligible(*update_, *target)))
         return Err(InputError::InvalidId);
@@ -662,7 +673,7 @@ auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direct
         if (!target)
             scopes_.forget_focus();
         change_focus(target, CancelReason::FocusLost, origin, link);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     if (focus_captured_ && !force)
         return Err(InputError::FocusCaptured);
@@ -681,7 +692,7 @@ auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direct
     if (!target)
         scopes_.forget_focus();
     change_focus(target, CancelReason::FocusLost, origin, link);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void EventRouter::update_input_mode(InputMode mode) {
@@ -704,7 +715,7 @@ void EventRouter::cancel_subtree_inputs(UiId root, bool current) {
     for (auto &pointer : pointers_) {
         bool cancel_pointer = (pointer.capture && affected(*pointer.capture)) ||
                               (pointer.sequence_target && affected(*pointer.sequence_target));
-        for (auto owner : arena_.owners({pointer.device, pointer.id}))
+        for (auto owner : arena_.owners({ pointer.device, pointer.id }))
             cancel_pointer |= affected(owner);
         if (cancel_pointer)
             cancel(pointer, CancelReason::Explicit);
@@ -732,8 +743,8 @@ auto EventRouter::current_text_state() const -> Option<TextInputState> {
         return None();
     const auto *entry = text_client_entry(*text_client_);
     if (entry && !entry->secure && !text_request_->secure)
-        return Some(TextInputState{*text_request_, TextSurrounding(entry->surrounding), entry->cause, entry->composition});
-    return Some(TextInputState{*text_request_});
+        return Some(TextInputState { *text_request_, TextSurrounding(entry->surrounding), entry->cause, entry->composition });
+    return Some(TextInputState { *text_request_ });
 }
 
 void EventRouter::notify_text_input(bool force) {
@@ -780,9 +791,7 @@ void EventRouter::refresh_text_input(bool force) {
         auto matrix = update_->local_to_surface(*focus_);
         if (matrix.is_ok() && matrix.unwrap().inverse().is_some()) {
             auto rect = *node->text_input_area;
-            Point points[]{matrix.unwrap().map({rect.x, rect.y}), matrix.unwrap().map({rect.x + rect.width, rect.y}),
-                           matrix.unwrap().map({rect.x, rect.y + rect.height}),
-                           matrix.unwrap().map({rect.x + rect.width, rect.y + rect.height})};
+            Point points[] { matrix.unwrap().map({ rect.x, rect.y }), matrix.unwrap().map({ rect.x + rect.width, rect.y }), matrix.unwrap().map({ rect.x, rect.y + rect.height }), matrix.unwrap().map({ rect.x + rect.width, rect.y + rect.height }) };
             Scalar left = points[0].x, top = points[0].y, right = left, bottom = top;
             for (auto point : points) {
                 left = rstd::cmp::min(left, point.x);
@@ -790,7 +799,7 @@ void EventRouter::refresh_text_input(bool force) {
                 right = rstd::cmp::max(right, point.x);
                 bottom = rstd::cmp::max(bottom, point.y);
             }
-            Rect mapped{left, top, right - left, bottom - top};
+            Rect mapped { left, top, right - left, bottom - top };
             if (mapped.valid()) {
                 client = focus_;
                 area = Some(mapped);
@@ -807,7 +816,7 @@ void EventRouter::refresh_text_input(bool force) {
     const bool restart = text_request_ && (text_request_->action != action || text_request_->secure != secure);
     if (restart && entry)
         entry->composition = {};
-    TextInputRequest request{text_request_ && !restart ? text_request_->session : new_session(), *area, action, secure};
+    TextInputRequest request { text_request_ && !restart ? text_request_->session : new_session(), *area, action, secure };
     if (!force && text_request_ == Some(request) && native_text_state_.is_none())
         return;
     text_client_ = client;
@@ -854,9 +863,9 @@ void EventRouter::apply_transfer(const OwnershipChange &change) {
 }
 
 void EventRouter::drain() {
-    auto releasing = rstd::exchange(releases_, Vec<Vec<PointerKey>>{});
+    auto releasing = rstd::exchange(releases_, Vec<Vec<PointerKey>> {});
     for (const auto &pointers : releasing) {
-        bool valid{true};
+        bool valid { true };
         for (auto key : pointers)
             valid &= arena_.has_stream(key) && pointer(key.pointer, key.device);
         if (!valid) {
@@ -884,13 +893,12 @@ void EventRouter::drain() {
             state->relinquished = true;
         }
     }
-    for (usize i{}; i < commands_.len(); ++i) {
+    for (usize i {}; i < commands_.len(); ++i) {
         auto command = commands_[i];
         if (command.type == CommandType::CancelSubtree) {
             cancel_subtree_inputs(*command.target);
         } else if (command.type == CommandType::Focus) {
-            auto result = apply_focus_request(command.target, command.direction, command.force_focus, {},
-                                              command.focus_origin, command.text_link);
+            auto result = apply_focus_request(command.target, command.direction, command.force_focus, {}, command.focus_origin, command.text_link);
             if (command.report_focus_refusal && result.is_err() && !failure_)
                 failure_ = Some(result.unwrap_err());
         } else if (command.type == CommandType::RestartText) {
@@ -910,7 +918,7 @@ void EventRouter::drain() {
                 if (changed)
                     release(*state);
                 if (command.capture_mode == PointerCaptureMode::Exclusive) {
-                    auto reserved = arena_.capture({command.device, command.pointer}, *update_, contacts_.as_slice());
+                    auto reserved = arena_.capture({ command.device, command.pointer }, *update_, contacts_.as_slice());
                     if (reserved.is_err()) {
                         failure_ = Some(reserved.unwrap_err());
                         continue;
@@ -925,7 +933,7 @@ void EventRouter::drain() {
         }
     }
     commands_.clear();
-    auto pending = rstd::exchange(transfers_, Vec<Transfer>{});
+    auto pending = rstd::exchange(transfers_, Vec<Transfer> {});
     for (auto &transfer : pending) {
         auto changed =
             arena_.transfer(transfer.participant, transfer.pointers.as_slice(), *update_, contacts_.as_slice());
@@ -951,12 +959,16 @@ void EventRouter::prune_availability() {
     disconnected_revision_ = revision;
     auto prune = [this](auto &observers) {
         auto before = observers.len();
-        observers.retain([](const auto &observer) { return observer.guard.alive(); });
+        observers.retain([](const auto &observer) {
+            return observer.guard.alive();
+        });
         availability_index_dirty_ |= before != observers.len();
     };
     prune(pointer_observers_);
     prune(input_observers_);
-    focus_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
+    focus_observers_.retain([](const auto &observer) {
+        return observer.guard.alive();
+    });
 }
 
 void EventRouter::index_availability() {
@@ -964,13 +976,13 @@ void EventRouter::index_availability() {
         return;
     availability_index_.clear();
     auto index = [this](const auto &observers, bool pointer) {
-        for (usize i{}; i < observers.len(); ++i) {
+        for (usize i {}; i < observers.len(); ++i) {
             auto slot = observers[i].target.slot;
             if (auto found = availability_index_.get_mut(slot))
-                (**found).push({i, pointer});
+                (**found).push({ i, pointer });
             else {
                 Vec<ObserverIndex> entries;
-                entries.push({i, pointer});
+                entries.push({ i, pointer });
                 availability_index_.insert(slot, rstd::move(entries));
             }
         }
@@ -1012,12 +1024,18 @@ void EventRouter::select_availability(slice<UiId> roots, const InputSnapshot *ne
     };
     for (auto root : roots)
         select(root); // The slot may already have been destroyed in every tree.
-    walk([&](UiId id) { return document_.resolve(id); });
+    walk([&](UiId id) {
+        return document_.resolve(id);
+    });
     if (update_)
-        walk([&](UiId id) { return update_->get(id); });
+        walk([&](UiId id) {
+            return update_->get(id);
+        });
     if (next && (!update_ || update_->input_eligibility_revision() != next->input_eligibility_revision() ||
                  update_->layout_revision() != next->layout_revision()))
-        walk([&](UiId id) { return next->get(id); });
+        walk([&](UiId id) {
+            return next->get(id);
+        });
 }
 
 void EventRouter::synchronize_availability(const InputSnapshot *next) {
@@ -1047,20 +1065,32 @@ auto EventRouter::end() -> Result<empty, InputError> {
     const bool all = rstd::exchange(availability_dirty_, false);
     if (all || !pending_pointer_.is_empty())
         dispatch_availability(
-            pointer_observers_, UiWork::PointerAvailability, [this](UiId id) { return pointer_available(id); },
+            pointer_observers_,
+            UiWork::PointerAvailability,
+            [this](UiId id) {
+                return pointer_available(id);
+            },
             all ? nullptr : &pending_pointer_);
     if (all || !pending_input_.is_empty())
         dispatch_availability(
-            input_observers_, UiWork::InputAvailability, [this](UiId id) { return input_availability(id); },
+            input_observers_,
+            UiWork::InputAvailability,
+            [this](UiId id) {
+                return input_availability(id);
+            },
             all ? nullptr : &pending_input_);
     pending_pointer_.clear();
     pending_input_.clear();
     prune_availability();
     drain();
-    for (unsigned pass{}; focus_dirty_ && pass < 256; ++pass) {
+    for (unsigned pass {}; focus_dirty_ && pass < 256; ++pass) {
         focus_dirty_ = false;
-        dispatch_availability(focus_observers_, UiWork::FocusAvailability, [this](UiId id) { return focus_state(id); });
-        focus_observers_.retain([](const auto &observer) { return observer.guard.alive(); });
+        dispatch_availability(focus_observers_, UiWork::FocusAvailability, [this](UiId id) {
+            return focus_state(id);
+        });
+        focus_observers_.retain([](const auto &observer) {
+            return observer.guard.alive();
+        });
         drain();
     }
     if (focus_dirty_) {
@@ -1073,7 +1103,7 @@ auto EventRouter::end() -> Result<empty, InputError> {
     busy_ = false;
     if (prune_requested_)
         prune_routes();
-    return failure_.is_some() ? Result<empty, InputError>(Err(*failure_)) : Result<empty, InputError>(Ok(empty{}));
+    return failure_.is_some() ? Result<empty, InputError>(Err(*failure_)) : Result<empty, InputError>(Ok(empty {}));
 }
 
 auto EventRouter::expired_receivers() const -> bool {
@@ -1129,12 +1159,18 @@ void EventRouter::prune_routes() {
             behavior->binding->disconnect();
         return document_.valid(behavior->target) && keep_binding(behavior->binding);
     });
-    text_clients_.retain([&](const auto &entry) { return document_.valid(entry.client); });
-    pointer_cursors_.retain([&](const auto &, const auto &entry) { return document_.valid(entry.node); });
+    text_clients_.retain([&](const auto &entry) {
+        return document_.valid(entry.client);
+    });
+    pointer_cursors_.retain([&](const auto &, const auto &entry) {
+        return document_.valid(entry.node);
+    });
     text_link_actions_.retain([&](const auto &, const auto &entry) {
         return entry.guard.alive() && document_.valid(entry.node);
     });
-    focus_policies_.retain([&](const auto &policy) { return document_.valid(policy.node); });
+    focus_policies_.retain([&](const auto &policy) {
+        return document_.valid(policy.node);
+    });
     focus_observers_.retain([&](const auto &observer) {
         if (!document_.valid(observer.target) && !observer.available.has_focus)
             observer.guard.disconnect();
@@ -1169,15 +1205,14 @@ auto EventRouter::command(Command value) -> Result<empty, InputError> {
         if (value.target && !focus_request_eligible(*update_, *value.target))
             return Err(InputError::InvalidId);
     } else if (value.type != CommandType::CancelSubtree && value.target.is_some() &&
-        !eligible(*update_, *value.target, value.type == CommandType::Capture || value.type == CommandType::Release,
-                  true))
+               !eligible(*update_, *value.target, value.type == CommandType::Capture || value.type == CommandType::Release, true))
         return Err(InputError::InvalidId);
     if (value.type == CommandType::Capture || value.type == CommandType::Release) {
         auto state = pointer(value.pointer, value.device);
         if (!state || (value.type == CommandType::Capture && !state->buttons && !state->contact))
             return Err(InputError::InvalidSequence);
         if (value.type == CommandType::Capture && value.capture_mode == PointerCaptureMode::Exclusive &&
-            !arena_.can_capture({value.device, value.pointer}))
+            !arena_.can_capture({ value.device, value.pointer }))
             return Err(InputError::InvalidSequence);
     }
     if (commands_.len() >= usize(256)) {
@@ -1190,7 +1225,7 @@ auto EventRouter::command(Command value) -> Result<empty, InputError> {
         begin();
         return end();
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::lost_receiver(UiId target) -> bool {
@@ -1221,9 +1256,9 @@ auto EventRouter::retire_behavior(BehaviorEdit &edit, UiId target, NodeStateKey 
         return Err(InputError::InvalidId);
     for (const auto &entry : edit.retired_)
         if (entry.target == target && entry.key == role)
-            return Ok(empty{});
-    edit.retired_.push({target, role});
-    return Ok(empty{});
+            return Ok(empty {});
+    edit.retired_.push({ target, role });
+    return Ok(empty {});
 }
 
 auto EventRouter::prepare_behavior_order(BehaviorEdit &edit, UiId target, Vec<NodeStateKey> roles)
@@ -1234,11 +1269,11 @@ auto EventRouter::prepare_behavior_order(BehaviorEdit &edit, UiId target, Vec<No
         return Err(InputError::Reentrant);
     if (target.session != document_.session())
         return Err(InputError::InvalidId);
-    for (usize i{}; i < roles.len(); ++i) {
-        for (usize j{}; j < i; ++j)
+    for (usize i {}; i < roles.len(); ++i) {
+        for (usize j {}; j < i; ++j)
             if (roles[i] == roles[j])
                 return Err(InputError::InvalidSequence);
-        bool found{};
+        bool found {};
         for (const auto &entry : edit.entries_)
             found |= entry->target == target && entry->role == roles[i];
         for (const auto &entry : behaviors_)
@@ -1250,8 +1285,8 @@ auto EventRouter::prepare_behavior_order(BehaviorEdit &edit, UiId target, Vec<No
         if (!found)
             return Err(InputError::InvalidId);
     }
-    edit.orders_.push({target, rstd::move(roles)});
-    return Ok(empty{});
+    edit.orders_.push({ target, rstd::move(roles) });
+    return Ok(empty {});
 }
 
 auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputError> {
@@ -1260,7 +1295,7 @@ auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputErr
     if (busy_ || !document_.can_route())
         return Err(InputError::Reentrant);
     if (edit.retired_.is_empty() && edit.entries_.is_empty() && edit.orders_.is_empty())
-        return Ok(empty{});
+        return Ok(empty {});
     for (const auto &entry : edit.entries_)
         if (!document_.valid(entry->target))
             return Err(InputError::InvalidId);
@@ -1274,9 +1309,9 @@ auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputErr
     if (!edit.retired_.is_empty() && update_.is_some()) {
         index_routes();
         begin();
-        for (usize i{}; i < edit.retired_.len(); ++i) {
-            bool previous{};
-            for (usize j{}; j < i; ++j)
+        for (usize i {}; i < edit.retired_.len(); ++i) {
+            bool previous {};
+            for (usize j {}; j < i; ++j)
                 previous |= edit.retired_[j].target == edit.retired_[i].target;
             if (!previous)
                 cancel_subtree_inputs(edit.retired_[i].target, true);
@@ -1299,7 +1334,7 @@ auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputErr
         behaviors_.push(rstd::move(entry));
     }
     for (const auto &order : edit.orders_) {
-        usize cursor{};
+        usize cursor {};
         auto selected = [&](const BehaviorEntry &entry) {
             if (entry.target != order.target)
                 return false;
@@ -1326,7 +1361,7 @@ auto EventRouter::publish_behaviors(BehaviorEdit edit) -> Result<empty, InputErr
     routes_dirty_ = true;
     prune_requested_ |= !edit.retired_.is_empty();
     edit.published_ = true;
-    return failure.is_some() ? Result<empty, InputError>(Err(*failure)) : Result<empty, InputError>(Ok(empty{}));
+    return failure.is_some() ? Result<empty, InputError>(Err(*failure)) : Result<empty, InputError>(Ok(empty {}));
 }
 
 EventRouter::~EventRouter() {
@@ -1343,7 +1378,9 @@ auto EventRouter::disconnect(ConnectionId id) -> bool {
             routes_dirty_ = true;
             prune_requested_ = true;
             if (!busy_)
-                handlers_.retain([](const auto &item) { return item->active; });
+                handlers_.retain([](const auto &item) {
+                    return item->active;
+                });
             return true;
         }
     return false;
@@ -1360,19 +1397,21 @@ auto EventRouter::clear_native_text_input() -> Result<empty, InputError> {
     native_text_state_ = None();
     delivered_text_state_ = None();
     text_result_ = NativeTextInputResult::Unsupported;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::text_client_changed(UiId client) -> Result<empty, InputError> {
     const auto *entry = text_client_entry(client);
     if (entry && !entry->secure && !entry->surrounding.present())
-        text_clients_.retain([&](const auto &value) { return value.client != client; });
+        text_clients_.retain([&](const auto &value) {
+            return value.client != client;
+        });
     if (!busy_ && document_.can_route()) {
         begin();
         return end();
     }
     document_.bindings().wake();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::set_text_input_secure(UiId client, bool secure) -> Result<empty, InputError> {
@@ -1382,21 +1421,21 @@ auto EventRouter::set_text_input_secure(UiId client, bool secure) -> Result<empt
         return Err(InputError::InvalidId);
     if (auto *entry = text_client_entry(client)) {
         if (entry->secure == secure)
-            return Ok(empty{});
+            return Ok(empty {});
         entry->secure = secure;
         entry->surrounding = {};
         entry->cause = TextChangeCause::Other;
         entry->composition = {};
         entry->resend = false;
     } else if (secure)
-        text_clients_.push({.client = client, .secure = true});
+        text_clients_.push({ .client = client, .secure = true });
     else
-        return Ok(empty{});
+        return Ok(empty {});
     return text_client_changed(client);
 }
 
 auto EventRouter::set_text_input_surrounding(UiId client, TextSurrounding surrounding, TextChangeCause cause,
-                                            TextInputComposition composition, bool resend)
+                                             TextInputComposition composition, bool resend)
     -> Result<empty, InputError> {
     if (closed_)
         return Err(InputError::Unavailable);
@@ -1407,15 +1446,15 @@ auto EventRouter::set_text_input_surrounding(UiId client, TextSurrounding surrou
         return Err(InputError::InvalidEvent);
     if (auto *entry = text_client_entry(client)) {
         if (entry->secure || (!resend && entry->surrounding == surrounding && entry->composition == composition))
-            return Ok(empty{});
+            return Ok(empty {});
         entry->surrounding = rstd::move(surrounding);
         entry->cause = cause;
         entry->composition = rstd::move(composition);
         entry->resend |= resend;
     } else if (surrounding.present())
-        text_clients_.push({client, rstd::move(surrounding), cause, rstd::move(composition), false, resend});
+        text_clients_.push({ client, rstd::move(surrounding), cause, rstd::move(composition), false, resend });
     else
-        return Ok(empty{});
+        return Ok(empty {});
     return text_client_changed(client);
 }
 
@@ -1427,7 +1466,7 @@ auto EventRouter::clear_clipboard() -> Result<empty, InputError> {
     clipboard_request_ = None();
     clipboard_write_request_ = None();
     clipboard_pending_.clear();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::read_clipboard() -> Result<String, ClipboardError> {
@@ -1446,10 +1485,12 @@ auto EventRouter::request_clipboard(UiId target) -> Result<Serial, ClipboardErro
     if (clipboard_pending_.len() >= usize(32))
         return Err(ClipboardError::Limit);
     auto id = new_session();
-    clipboard_pending_.push({id, target, focus_revision_});
+    clipboard_pending_.push({ id, target, focus_revision_ });
     auto result = (*clipboard_request_)->operator()(id);
     if (result.is_err()) {
-        clipboard_pending_.retain([&](const ClipboardPending &pending) { return pending.id != id; });
+        clipboard_pending_.retain([&](const ClipboardPending &pending) {
+            return pending.id != id;
+        });
         return Err(result.unwrap_err());
     }
     return Ok(id);
@@ -1472,10 +1513,12 @@ auto EventRouter::request_clipboard_write(UiId target, Serial activation, ref<st
     if (clipboard_pending_.len() >= usize(32))
         return Err(ClipboardError::Limit);
     auto id = new_session();
-    clipboard_pending_.push({id, target, focus_revision_, true});
+    clipboard_pending_.push({ id, target, focus_revision_, true });
     auto result = (*clipboard_write_request_)->operator()(id, activation, text);
     if (result.is_err()) {
-        clipboard_pending_.retain([&](const ClipboardPending &pending) { return pending.id != id; });
+        clipboard_pending_.retain([&](const ClipboardPending &pending) {
+            return pending.id != id;
+        });
         return Err(result.unwrap_err());
     }
     return Ok(id);
@@ -1495,11 +1538,13 @@ auto EventRouter::pass_wheel_through(UiId target) -> Result<Binding, InputError>
         return Err(InputError::Reentrant);
     if (!document_.valid(target))
         return Err(InputError::InvalidId);
-    wheel_pass_through_.retain([](const auto &entry) { return entry.guard.alive(); });
+    wheel_pass_through_.retain([](const auto &entry) {
+        return entry.guard.alive();
+    });
     if (wheel_pass_through_.len() >= usize(65536))
         return Err(InputError::Limit);
     auto binding = document_.bindings().make();
-    wheel_pass_through_.push({target, binding.guard()});
+    wheel_pass_through_.push({ target, binding.guard() });
     return Ok(rstd::move(binding));
 }
 
@@ -1523,7 +1568,7 @@ auto EventRouter::pointer_available(UiId id) const -> bool {
     if (mount.is_err() || !mount->mounted || !visual || visual->mount_generation != mount->generation)
         return false;
     auto cursor = Some(id);
-    for (unsigned depth{}; cursor.is_some() && depth < 256; ++depth) {
+    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
         auto style = document_.resolved_style(*cursor);
         if (style.is_err() || !style->visible || !style->enabled || !style->hit_test_visible ||
             !style->transform.is_invertible())
@@ -1542,9 +1587,9 @@ auto EventRouter::input_availability(UiId id) -> InputAvailability {
     auto mount = document_.mount_state(id);
     if (mount.is_err())
         return {};
-    InputAvailability result{mount->mounted, true, true, window_focused_, pointer_available(id), mount->generation};
+    InputAvailability result { mount->mounted, true, true, window_focused_, pointer_available(id), mount->generation };
     auto cursor = Some(id);
-    for (unsigned depth{}; cursor.is_some() && depth < 256; ++depth) {
+    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
         auto style = document_.resolved_style(*cursor);
         if (style.is_err())
             return {};
@@ -1596,7 +1641,7 @@ auto EventRouter::spatial_focus_neighbor(FocusDirection direction) -> Option<UiI
     }
     auto in_region = [&](auto &self, UiId region, Option<UiId> skip, unsigned depth) -> Option<UiId> {
         Option<UiId> best;
-        FocusBounds bounds{};
+        FocusBounds bounds {};
         if (depth >= 256)
             return best;
         const auto collect = [&](auto &walk, UiId id, unsigned level) -> void {
@@ -1612,7 +1657,7 @@ auto EventRouter::spatial_focus_neighbor(FocusDirection direction) -> Option<UiI
                      directional_score(*source, *next) >= directional_score(*source, bounds)))
                     return;
                 const auto candidate = focus_eligible(*update_, id) && focus_accepted(id) ? Some(UiId(id))
-                                                                                       : self(self, id, {}, level);
+                                                                                          : self(self, id, {}, level);
                 if (candidate) {
                     best = candidate;
                     bounds = *next;
@@ -1668,7 +1713,7 @@ auto EventRouter::focus_group_descendant(UiId root, FocusDirection direction) ->
     const bool backwards = direction == FocusDirection::Left || direction == FocusDirection::Up;
     source->cross_start = source->cross_end = backwards ? source->cross_end : source->cross_start;
     Option<UiId> best;
-    Scalar score{};
+    Scalar score {};
     for (const auto &visual : update_->visuals()) {
         if (visual.id == root || !input_descendant(*update_, root, visual.id) || !focus_eligible(*update_, visual.id) ||
             !focus_accepted(visual.id))
@@ -1706,7 +1751,7 @@ auto EventRouter::focus_neighbor(FocusDirection direction, bool wrap) -> Option<
     const bool backwards = direction == FocusDirection::Previous;
     auto candidates = focus_candidates();
     Option<UiId> first, last;
-    bool found{};
+    bool found {};
     for (const auto id : candidates) {
         if (focus_ == Some(id)) {
             found = true;
@@ -1769,12 +1814,11 @@ auto EventRouter::move_focus(bool backwards) -> Result<empty, InputError> {
 
 auto EventRouter::navigate_focus(Option<UiId> target, FocusDirection direction) -> Result<empty, InputError> {
     if (!target)
-        return Ok(empty{});
+        return Ok(empty {});
     auto link = tab_text_link(*target, direction == FocusDirection::Previous);
     if (focus_ == target && (!link || link == focused_text_link(*target)))
-        return Ok(empty{});
-    return command({.type = CommandType::Focus, .target = target, .direction = direction,
-                    .focus_origin = FocusOrigin::Keyboard, .text_link = link});
+        return Ok(empty {});
+    return command({ .type = CommandType::Focus, .target = target, .direction = direction, .focus_origin = FocusOrigin::Keyboard, .text_link = link });
 }
 
 auto EventRouter::move_focus(FocusDirection direction) -> Result<empty, InputError> {
@@ -1786,10 +1830,10 @@ auto EventRouter::move_focus(FocusDirection direction) -> Result<empty, InputErr
         return Err(InputError::InvalidEvent);
     release_focus_search();
     if (focus_captured_)
-        return Ok(empty{});
+        return Ok(empty {});
     const auto custom = focus_order(direction);
     if (custom.kind == FocusDestination::Kind::Cancel)
-        return Ok(empty{});
+        return Ok(empty {});
     if (custom.kind == FocusDestination::Kind::Target) {
         const auto target = focus_request_eligible(*update_, custom.target) ? Some(UiId(custom.target)) : None<UiId>();
         return navigate_focus(target, direction);
@@ -1797,16 +1841,15 @@ auto EventRouter::move_focus(FocusDirection direction) -> Result<empty, InputErr
     if (focus_ && (direction == FocusDirection::Next || direction == FocusDirection::Previous))
         if (auto current = focused_text_link(*focus_))
             if (auto link = tab_text_link(*focus_, direction == FocusDirection::Previous, current))
-                return command({.type = CommandType::Focus, .target = focus_, .direction = direction,
-                                .focus_origin = FocusOrigin::Keyboard, .text_link = link});
+                return command({ .type = CommandType::Focus, .target = focus_, .direction = direction, .focus_origin = FocusOrigin::Keyboard, .text_link = link });
     const auto neighbor = focus_neighbor(direction, false);
     if (focus_ && direction != FocusDirection::Enter && direction != FocusDirection::Exit) {
         if (auto provider = enclosing_focus_provider(*focus_, neighbor)) {
             const auto *root = update_->get(provider->root);
             focus_search_ =
-                Some(FocusSearch{*focus_, provider->root, focus_revision_, root->mount_generation, direction});
+                Some(FocusSearch { *focus_, provider->root, focus_revision_, root->mount_generation, direction });
             document_.bindings().wake();
-            return Ok(empty{});
+            return Ok(empty {});
         }
     }
     const auto target = neighbor ? neighbor : focus_neighbor(direction, true);
@@ -1860,7 +1903,7 @@ auto EventRouter::transfer_input(ParticipantId participant, slice<PointerKey> po
         return Err(InputError::Reentrant);
     if (transfers_.len() >= usize(256))
         return Err(InputError::Limit);
-    Transfer transfer{participant, {}};
+    Transfer transfer { participant, {} };
     for (auto key : pointers) {
         auto state = pointer(key.pointer, key.device);
         if (!state || (!state->buttons && !state->contact))
@@ -1872,7 +1915,7 @@ auto EventRouter::transfer_input(ParticipantId participant, slice<PointerKey> po
         begin();
         return end();
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::release_input(slice<PointerKey> pointers) -> Result<empty, InputError> {
@@ -1885,11 +1928,11 @@ auto EventRouter::release_input(slice<PointerKey> pointers) -> Result<empty, Inp
     if (pointers.is_empty())
         return Err(InputError::InvalidSequence);
     Vec<PointerKey> pending;
-    for (usize i{}; i < pointers.len(); ++i) {
+    for (usize i {}; i < pointers.len(); ++i) {
         auto state = pointer(pointers[i].pointer, pointers[i].device);
         if (!state || (!state->buttons && !state->contact) || !arena_.has_stream(pointers[i]))
             return Err(InputError::InvalidSequence);
-        for (usize j{}; j < i; ++j)
+        for (usize j {}; j < i; ++j)
             if (pointers[i] == pointers[j])
                 return Err(InputError::InvalidSequence);
         pending.push(PointerKey(pointers[i]));
@@ -1899,7 +1942,7 @@ auto EventRouter::release_input(slice<PointerKey> pointers) -> Result<empty, Inp
         begin();
         return end();
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::cancel_subtree(UiId root) -> Result<empty, InputError> {
@@ -1908,8 +1951,8 @@ auto EventRouter::cancel_subtree(UiId root) -> Result<empty, InputError> {
     if (!document_.valid(root))
         return Err(InputError::InvalidId);
     if (!update_ || !update_->get(root))
-        return Ok(empty{});
-    return command({CommandType::CancelSubtree, 0, Some(root)});
+        return Ok(empty {});
+    return command({ CommandType::CancelSubtree, 0, Some(root) });
 }
 
 auto EventRouter::cancel_detached() -> Result<empty, InputError> {
@@ -1918,14 +1961,16 @@ auto EventRouter::cancel_detached() -> Result<empty, InputError> {
     if (busy_ || !document_.can_route())
         return Err(InputError::Reentrant);
     if (update_.is_none())
-        return Ok(empty{});
+        return Ok(empty {});
     index_routes();
     begin();
-    auto detached = [&](UiId id) { return !input_current_mount(document_, *update_, id); };
+    auto detached = [&](UiId id) {
+        return !input_current_mount(document_, *update_, id);
+    };
     for (auto &pointer : pointers_) {
         bool lost_capture = pointer.capture.is_some() && detached(*pointer.capture);
         if (pointer.claimed)
-            for (auto owner : arena_.owners({pointer.device, pointer.id}))
+            for (auto owner : arena_.owners({ pointer.device, pointer.id }))
                 lost_capture |= detached(owner);
         auto lost_sequence =
             pointer.capture.is_none() && pointer.sequence_target.is_some() && detached(*pointer.sequence_target);
@@ -2010,7 +2055,9 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
     route_disconnect_revision_ = disconnected;
     begin();
     controls_ = false;
-    auto can_focus = [&](const InputSnapshot &snapshot, UiId id) { return focus_eligible(snapshot, id); };
+    auto can_focus = [&](const InputSnapshot &snapshot, UiId id) {
+        return focus_eligible(snapshot, id);
+    };
     auto previous_scope = scopes_.pointer_root();
     const auto previous_focus_scope = scopes_.focus_scope();
     auto restore = scopes_.synchronize(update, can_focus);
@@ -2025,9 +2072,9 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
             bool lost_capture =
                 state.capture.is_some() &&
                 (!same_mount(update, *state.capture, true) || lost_receiver(*state.capture) ||
-                 (state.claimed && !state.relinquished && !arena_.ownership_alive({state.device, state.id})));
+                 (state.claimed && !state.relinquished && !arena_.ownership_alive({ state.device, state.id })));
             if (state.claimed)
-                for (auto owner : arena_.owners({state.device, state.id}))
+                for (auto owner : arena_.owners({ state.device, state.id }))
                     lost_capture |= !same_mount(update, owner, true);
             bool lost_hover = state.hover.is_some() && !same_mount(update, *state.hover, true);
             if (state.passive_hover && !same_mount(update, *state.passive_hover, true))
@@ -2038,9 +2085,8 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
                 bool outside =
                     (state.capture.is_some() && !scopes_.allows(update, *state.capture, true)) ||
                     (state.sequence_target.is_some() && !scopes_.allows(update, *state.sequence_target, true));
-                cancel(state, outside                                                    ? CancelReason::ScopeChanged
-                              : state.capture.is_some() && lost_receiver(*state.capture) ? CancelReason::ReceiverLost
-                                                                                         : CancelReason::Detached);
+                cancel(state, outside ? CancelReason::ScopeChanged : state.capture.is_some() && lost_receiver(*state.capture) ? CancelReason::ReceiverLost
+                                                                                                                              : CancelReason::Detached);
             }
             if (lost_hover)
                 hover(state, None());
@@ -2150,8 +2196,7 @@ auto EventRouter::dispatch_semantics(UiId target, SemanticsAction action, Option
         !(focus ? focus_eligible(*update_, target) : input_eligible(*update_, target, false, false)))
         return Ok(false);
     if (focus) {
-        auto result = command({.type = CommandType::Focus, .target = Some(target),
-                               .report_focus_refusal = true, .text_link = text_link});
+        auto result = command({ .type = CommandType::Focus, .target = Some(target), .report_focus_refusal = true, .text_link = text_link });
         if (result.is_err()) {
             const auto error = result.unwrap_err();
             if (error == InputError::FocusCaptured || error == InputError::FocusCancelled)
@@ -2161,10 +2206,10 @@ auto EventRouter::dispatch_semantics(UiId target, SemanticsAction action, Option
         return Ok(focus_ == Some(target) && (!text_link || focused_text_link(target) == text_link));
     }
     begin();
-    InputEvent input{.type = EventType::SemanticAction,
-                     .semantic_action = action,
-                     .semantic_position = position,
-                     .semantic_text_link = text_link};
+    InputEvent input { .type = EventType::SemanticAction,
+                       .semantic_action = action,
+                       .semantic_position = position,
+                       .semantic_text_link = text_link };
     auto handled = route(*update_, target, input, true);
     if (!handled && text_link && action == SemanticsAction::Activate)
         handled = activate_text_link(target, *text_link);
@@ -2195,12 +2240,12 @@ auto EventRouter::platform_back(PlatformBackGesture gesture) -> bool {
         gesture.progress < 0 || gesture.progress > 1 || unsigned(gesture.phase) > unsigned(PlatformBackPhase::Commit))
         return false;
     if (!platform_back_active_ && gesture.phase == PlatformBackPhase::Commit)
-        (void)platform_back({PlatformBackPhase::Begin});
+        (void)platform_back({ PlatformBackPhase::Begin });
     delivering_platform_back_ = true;
     struct Reset {
         bool &active;
         ~Reset() { active = false; }
-    } reset{delivering_platform_back_};
+    } reset { delivering_platform_back_ };
     if (gesture.phase == PlatformBackPhase::Begin) {
         if (platform_back_active_)
             return true;
@@ -2211,7 +2256,7 @@ auto EventRouter::platform_back(PlatformBackGesture gesture) -> bool {
             const auto mount = update_->get(target.node)->mount_generation;
             auto callback = target.callback.clone();
             if ((*callback.get())->operator()(gesture)) {
-                platform_back_active_ = Some(PlatformBackTarget{target.node, target.guard, rstd::move(callback)});
+                platform_back_active_ = Some(PlatformBackTarget { target.node, target.guard, rstd::move(callback) });
                 platform_back_mount_ = mount;
                 platform_back_invalidated_ = false;
                 return true;
@@ -2222,7 +2267,7 @@ auto EventRouter::platform_back(PlatformBackGesture gesture) -> bool {
     if (!platform_back_active_)
         return false;
     const auto &active = *platform_back_active_;
-    const PlatformBackTarget target{active.node, active.guard, active.callback.clone()};
+    const PlatformBackTarget target { active.node, active.guard, active.callback.clone() };
     if (gesture.phase == PlatformBackPhase::Cancel || gesture.phase == PlatformBackPhase::Commit)
         platform_back_active_ = None();
     const bool mounted = target.guard.alive() && update_ && input_current_mount(document_, *update_, target.node) &&
@@ -2230,7 +2275,7 @@ auto EventRouter::platform_back(PlatformBackGesture gesture) -> bool {
     if (mounted && !platform_back_invalidated_) {
         if (!eligible(*update_, target.node, false, false)) {
             platform_back_invalidated_ = true;
-            gesture = {PlatformBackPhase::Cancel};
+            gesture = { PlatformBackPhase::Cancel };
         }
         auto callback = target.callback.clone();
         (void)(*callback.get())->operator()(gesture);
@@ -2283,7 +2328,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                          static_cast<unsigned>(input.scroll_unit) > static_cast<unsigned>(ScrollUnit::Lines))))
         return Err(InputError::InvalidEvent);
     if (!window_focused_ && !window_event && !reset_event)
-        return Ok(empty{});
+        return Ok(empty {});
     if (static_cast<unsigned>(input.button) > static_cast<unsigned>(PointerButton::Forward) ||
         static_cast<unsigned>(input.pointer_kind) > static_cast<unsigned>(PointerKind::Touch))
         return Err(InputError::InvalidEvent);
@@ -2291,17 +2336,17 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
     if ((input.type == EventType::PointerDown || input.type == EventType::PointerUp) && !mask &&
         input.pointer_kind != PointerKind::Touch)
         return Err(InputError::InvalidEvent);
-    Pointer *state{};
+    Pointer *state {};
     if (pointer_event) {
         state = pointer(input.pointer, input.device);
         if (!state) {
             if (input.type == EventType::PointerUp)
-                return Ok(empty{});
+                return Ok(empty {});
             if (input.type == EventType::PointerCancel)
-                return Ok(empty{});
+                return Ok(empty {});
             if (pointers_.len() >= usize(32))
                 return Err(InputError::Limit);
-            pointers_.push({input.pointer, input.position, input.pointer_kind, 0, {}, {}, {}, input.device});
+            pointers_.push({ input.pointer, input.position, input.pointer_kind, 0, {}, {}, {}, input.device });
             state = pointer(input.pointer, input.device);
         }
         if (input.type == EventType::PointerDown &&
@@ -2309,9 +2354,9 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             return Err(InputError::InvalidSequence);
         if (input.type == EventType::PointerUp && !(state->buttons & mask) &&
             !(state->kind == PointerKind::Touch && state->contact))
-            return Ok(empty{});
+            return Ok(empty {});
         if (state->kind == PointerKind::Mouse)
-            cursor_pointer_ = Some(PointerKey{state->device, state->id});
+            cursor_pointer_ = Some(PointerKey { state->device, state->id });
         if (pointer_enter) {
             state->inside_window = true;
             state->hit_pending = true;
@@ -2365,7 +2410,9 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                 cancel(value, CancelReason::DeviceLost);
                 clear_hover(value);
             }
-        pointers_.retain([&](const Pointer &value) { return value.device != input.device; });
+        pointers_.retain([&](const Pointer &value) {
+            return value.device != input.device;
+        });
         controls_ = true;
     } else if (wheel_event) {
         auto hit = hit_at(*update_, input.position, true);
@@ -2381,7 +2428,9 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             }
         if (target.is_some())
             clipboard_pending_.retain(
-                [&](const ClipboardPending &pending) { return pending.id != input.clipboard_request; });
+                [&](const ClipboardPending &pending) {
+                    return pending.id != input.clipboard_request;
+                });
         if (target.is_some())
             route(*update_, *target, input, true);
     } else if (text_event || text_key) {
@@ -2403,7 +2452,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         if (!prevented && input.type == EventType::KeyDown && !input.repeat)
             for (const auto &alias : key_press_aliases_.as_slice())
                 if (input.key == alias.source && input.modifiers == alias.modifiers) {
-                    if (input.key != alias.target || input.modifiers != Modifiers{}) {
+                    if (input.key != alias.target || input.modifiers != Modifiers {}) {
                         input.key = alias.target;
                         input.modifiers = {};
                         prevented = route_key();
@@ -2414,7 +2463,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             if (navigation_)
                 (*navigation_)->operator()(*this, input);
             else
-                TabNavigation{}(*this, input);
+                TabNavigation {}(*this, input);
         }
     } else {
         state->hit_pending |= state->position != input.position;
@@ -2428,13 +2477,12 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             controls_ = true;
         } else {
             update_hover(*state);
-            auto hit = state->kind != PointerKind::Touch ? state->hover :
-                       state->inside_window && input.type == EventType::PointerDown ? hit_at(*update_, input.position)
-                                                                                   : None<UiId>();
+            auto hit = state->kind != PointerKind::Touch ? state->hover : state->inside_window && input.type == EventType::PointerDown ? hit_at(*update_, input.position)
+                                                                                                                                       : None<UiId>();
             bool starting = input.type == EventType::PointerDown && !state->buttons && !state->contact;
             retain_pointer_focus_ = false;
             if (starting) {
-                if (next_sequence_ == ~Serial{}) {
+                if (next_sequence_ == ~Serial {}) {
                     failure_ = Some(InputError::Limit);
                     return end();
                 }
@@ -2454,8 +2502,9 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             if ((state->buttons || state->contact) && !state->relinquished &&
                 (state->sequence_target.is_some() || arena_.has_global_participants())) {
                 auto claims =
-                    arena_.process({input, state->sequence_target.is_some() ? *state->sequence_target : UiId{}},
-                                   *update_, contacts_.as_slice());
+                    arena_.process({ input, state->sequence_target.is_some() ? *state->sequence_target : UiId {} },
+                                   *update_,
+                                   contacts_.as_slice());
                 auto observed = arena_.work();
                 work_.observations += observed.observations;
                 work_.claims += observed.claims;
@@ -2483,7 +2532,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             }
             owner_targets_.clear();
             if (state->claimed)
-                arena_.owners({state->device, state->id}, owner_targets_);
+                arena_.owners({ state->device, state->id }, owner_targets_);
             auto &owners = owner_targets_;
             if (!owners.is_empty()) {
                 sharing_ = owners.len() > usize(1);
@@ -2518,7 +2567,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                     controls_ = false;
                     release(*state);
                     controls_ = true;
-                    arena_.end({state->device, state->id}, *update_, contacts_.as_slice());
+                    arena_.end({ state->device, state->id }, *update_, contacts_.as_slice());
                     state->sequence_target = None();
                     state->claimed = false;
                 }
@@ -2528,7 +2577,9 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
             (input.type == EventType::PointerUp || input.type == EventType::PointerCancel)) {
             clear_hover(*state);
             pointers_.retain(
-                [&](const Pointer &value) { return value.id != input.pointer || value.device != input.device; });
+                [&](const Pointer &value) {
+                    return value.id != input.pointer || value.device != input.device;
+                });
         }
     }
     refresh_contacts();
@@ -2537,10 +2588,10 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
 
 auto EventRouter::close() -> Result<empty, InputError> {
     if (closed_)
-        return Ok(empty{});
+        return Ok(empty {});
     if (busy_ || !document_.can_route())
         return Err(InputError::Reentrant);
-    (void)platform_back({PlatformBackPhase::Cancel});
+    (void)platform_back({ PlatformBackPhase::Cancel });
     for (auto &target : platform_back_targets_)
         target.guard.disconnect();
     platform_back_targets_.clear();
@@ -2605,7 +2656,7 @@ auto EventRouter::close() -> Result<empty, InputError> {
     delivered_text_state_ = None();
     update_ = None();
     completed_frame_ = None();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventContext::document() -> UiDocument & { return router_.document_; }
@@ -2639,7 +2690,7 @@ auto EventContext::hit_within() const -> bool {
     if (hit.is_none())
         return false;
     auto cursor = hit;
-    for (unsigned depth{}; cursor.is_some() && depth < 256; ++depth) {
+    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
         if (*cursor == event_.current)
             return true;
         cursor = router_.update_->get(*cursor)->parent;
@@ -2647,12 +2698,11 @@ auto EventContext::hit_within() const -> bool {
     return false;
 }
 auto EventContext::capture_pointer(PointerCaptureMode mode) -> Result<empty, InputError> {
-    return router_.command({.type = EventRouter::CommandType::Capture, .pointer = event_.input.pointer,
-                            .target = Some(UiId(event_.current)), .device = event_.input.device, .capture_mode = mode});
+    return router_.command({ .type = EventRouter::CommandType::Capture, .pointer = event_.input.pointer, .target = Some(UiId(event_.current)), .device = event_.input.device, .capture_mode = mode });
 }
 auto EventContext::release_pointer() -> Result<empty, InputError> {
     return router_.command(
-        {EventRouter::CommandType::Release, event_.input.pointer, Some(UiId(event_.current)), {}, event_.input.device});
+        { EventRouter::CommandType::Release, event_.input.pointer, Some(UiId(event_.current)), {}, event_.input.device });
 }
 void EventContext::retain_focus_on_pointer_press() {
     if (event_.input.type == EventType::PointerDown)

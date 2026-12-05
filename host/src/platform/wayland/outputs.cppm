@@ -9,25 +9,25 @@ using namespace rstd::prelude;
 class WaylandOutputs {
     friend struct WaylandOutputsTest;
     struct Output {
-        WaylandOutputs *owner{};
-        ffi::wl_output *native{};
-        ffi::zxdg_output_v1 *xdg{};
-        rstd::uint32_t name{};
-        rstd::int32_t scale{1}, pending_scale{1};
+        WaylandOutputs *owner {};
+        ffi::wl_output *native {};
+        ffi::zxdg_output_v1 *xdg {};
+        rstd::uint32_t name {};
+        rstd::int32_t scale { 1 }, pending_scale { 1 };
         DisplayInfo info;
         Option<PixelSize> pending_pixels;
         Option<Scalar> pending_refresh;
         Option<Point> pending_position;
         Option<Size> pending_size;
-        bool entered{};
+        bool entered {};
     };
     Vec<Box<Output>> outputs_;
-    ffi::zxdg_output_manager_v1 *manager_{};
-    rstd::uint32_t manager_name_{};
-    Serial revision_{1};
-    void *sink_{};
-    void (*changed_)(void *){};
-    bool failed_{};
+    ffi::zxdg_output_manager_v1 *manager_ {};
+    rstd::uint32_t manager_name_ {};
+    Serial revision_ { 1 };
+    void *sink_ {};
+    void (*changed_)(void *) {};
+    bool failed_ {};
 
     auto output(ffi::wl_output *native) -> Output * {
         for (auto &entry : outputs_)
@@ -57,13 +57,13 @@ class WaylandOutputs {
     static void scale(void *data, ffi::wl_output *, rstd::int32_t value);
     static void name(void *, ffi::wl_output *, const char *) {}
     static void description(void *, ffi::wl_output *, const char *) {}
-    ffi::wl_output_listener listener_{geometry, mode, done, scale, name, description};
+    ffi::wl_output_listener listener_ { geometry, mode, done, scale, name, description };
     static void logical_position(void *data, ffi::zxdg_output_v1 *, rstd::int32_t x, rstd::int32_t y) {
-        static_cast<Output *>(data)->pending_position = Some(Point{Scalar(x), Scalar(y)});
+        static_cast<Output *>(data)->pending_position = Some(Point { Scalar(x), Scalar(y) });
     }
     static void logical_size(void *data, ffi::zxdg_output_v1 *, rstd::int32_t width, rstd::int32_t height) {
         auto &output = *static_cast<Output *>(data);
-        output.pending_size = width > 0 && height > 0 ? Some(Size{Scalar(width), Scalar(height)}) : None<Size>();
+        output.pending_size = width > 0 && height > 0 ? Some(Size { Scalar(width), Scalar(height) }) : None<Size>();
     }
     static void xdg_done(void *data, ffi::zxdg_output_v1 *native) {
         if (ffi::version(native) < 3)
@@ -71,7 +71,7 @@ class WaylandOutputs {
     }
     static void xdg_name(void *, ffi::zxdg_output_v1 *, const char *) {}
     static void xdg_description(void *, ffi::zxdg_output_v1 *, const char *) {}
-    ffi::zxdg_output_v1_listener xdg_listener_{logical_position, logical_size, xdg_done, xdg_name, xdg_description};
+    ffi::zxdg_output_v1_listener xdg_listener_ { logical_position, logical_size, xdg_done, xdg_name, xdg_description };
     void create_xdg(Output &entry);
     static void destroy(ffi::wl_output *native) {
         if (ffi::wl_output_get_version(native) >= ffi::WL_OUTPUT_RELEASE_SINCE_VERSION)

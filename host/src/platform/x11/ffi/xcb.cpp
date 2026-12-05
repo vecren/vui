@@ -9,14 +9,14 @@ auto XcbDispatch::open() -> Option<XcbDispatch> {
     if (opened.is_err())
         return None();
     auto result = XcbDispatch(rstd::move(opened).unwrap());
-#define LOAD(name)                                                                                                     \
-    {                                                                                                                  \
-        auto symbol = result.library_.symbol<decltype(result.name)>(rstd::ffi::CStr::from_ptr(#name));                 \
-        if (symbol.is_err())                                                                                           \
-            return None();                                                                                             \
-        result.name = rstd::move(symbol).unwrap();                                                                     \
-        if (!result.name)                                                                                              \
-            return None();                                                                                             \
+#define LOAD(name)                                                                                     \
+    {                                                                                                  \
+        auto symbol = result.library_.symbol<decltype(result.name)>(rstd::ffi::CStr::from_ptr(#name)); \
+        if (symbol.is_err())                                                                           \
+            return None();                                                                             \
+        result.name = rstd::move(symbol).unwrap();                                                     \
+        if (!result.name)                                                                              \
+            return None();                                                                             \
     }
     LOAD(xcb_connect);
     LOAD(xcb_disconnect);

@@ -7,22 +7,24 @@ import rstd;
 namespace vui::host::detail {
 using namespace rstd::prelude;
 
-enum class X11ConnectionError { State, Connect, Watch };
+enum class X11ConnectionError { State,
+                                Connect,
+                                Watch };
 
 struct X11InternalConnection {
-    int fd{};
-    rstd::uint64_t generation{};
+    int fd {};
+    rstd::uint64_t generation {};
 };
 
 class X11Connection {
     friend struct X11ConnectionTest;
     Option<ffi::XlibDispatch> api_;
     Option<rstd::sync::Arc<ffi::XkbDispatch>> xkb_;
-    ffi::Display *display_{};
+    ffi::Display *display_ {};
     Option<XiDispatch> xi_dispatch_;
     Vec<X11InternalConnection> internal_;
-    rstd::uint64_t generation_{};
-    bool watching_{};
+    rstd::uint64_t generation_ {};
+    bool watching_ {};
 
     static void watch(ffi::Display *, char *data, int fd, int opening, char **);
 

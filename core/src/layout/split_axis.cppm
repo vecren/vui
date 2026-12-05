@@ -3,12 +3,13 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class SplitSide { Leading, Trailing };
+enum class SplitSide { Leading,
+                       Trailing };
 
 struct SplitPaneExtent {
-    Scalar minimum{}, preferred{};
+    Scalar minimum {}, preferred {};
     Option<Scalar> maximum;
-    bool visible{true};
+    bool visible { true };
 
     auto operator==(const SplitPaneExtent &) const -> bool = default;
     auto valid() const -> bool {
@@ -22,13 +23,13 @@ struct SplitPaneExtent {
 };
 
 struct SplitAxisLayout {
-    Scalar leading{}, divider{}, trailing{};
+    Scalar leading {}, divider {}, trailing {};
     auto trailing_offset() const -> Scalar { return leading + divider; }
     auto extent() const -> Scalar { return trailing_offset() + trailing; }
 };
 
 struct SplitPaneReveal {
-    Scalar progress{1};
+    Scalar progress { 1 };
     Option<Scalar> expanded_extent;
     auto operator==(const SplitPaneReveal &) const -> bool = default;
     auto valid() const -> bool {
@@ -44,8 +45,8 @@ struct SplitAxisReveal {
 };
 
 struct SplitResizeRange {
-    SplitSide side{SplitSide::Leading};
-    Scalar initial{}, minimum{}, maximum{};
+    SplitSide side { SplitSide::Leading };
+    Scalar initial {}, minimum {}, maximum {};
 
     // Delta is measured from the grab point towards the trailing edge.
     auto preferred_after(Scalar delta) const -> Result<Scalar, UiError> {
@@ -58,8 +59,8 @@ struct SplitResizeRange {
 
 struct SplitAxis {
     SplitPaneExtent leading, trailing;
-    Scalar divider{};
-    SplitSide fill{SplitSide::Trailing};
+    Scalar divider {};
+    SplitSide fill { SplitSide::Trailing };
 
     auto operator==(const SplitAxis &) const -> bool = default;
     auto layout() const -> Result<SplitAxisLayout, UiError> { return solve(None()); }
@@ -116,15 +117,15 @@ struct SplitAxis {
         if (measured.is_err())
             return Err(measured.unwrap_err());
         if (!leading.visible || !trailing.visible || divider == 0)
-            return Ok(Option<SplitResizeRange>{});
+            return Ok(Option<SplitResizeRange> {});
         auto geometry = measured.unwrap();
         const bool leading_fills = fill == SplitSide::Leading;
         const auto &fixed = leading_fills ? trailing : leading;
         const auto &flexible = leading_fills ? leading : trailing;
         auto maximum = fixed.constrain(available - divider - flexible.minimum);
         if (maximum <= fixed.minimum)
-            return Ok(Option<SplitResizeRange>{});
-        return Ok(Some(SplitResizeRange{
+            return Ok(Option<SplitResizeRange> {});
+        return Ok(Some(SplitResizeRange {
             leading_fills ? SplitSide::Trailing : SplitSide::Leading,
             leading_fills ? geometry.trailing : geometry.leading,
             fixed.minimum,
@@ -139,11 +140,11 @@ struct SplitAxis {
             (available && (!finite(*available) || *available < 0)))
             return Err(UiError::InvalidValue);
         if (!leading.visible && !trailing.visible)
-            return Ok(SplitAxisLayout{});
+            return Ok(SplitAxisLayout {});
         if (!leading.visible || !trailing.visible) {
             const auto &pane = leading.visible ? leading : trailing;
             auto extent = pane.constrain(available.unwrap_or(pane.preferred));
-            return Ok(leading.visible ? SplitAxisLayout{extent, 0, 0} : SplitAxisLayout{0, 0, extent});
+            return Ok(leading.visible ? SplitAxisLayout { extent, 0, 0 } : SplitAxisLayout { 0, 0, extent });
         }
 
         const bool leading_fills = fill == SplitSide::Leading;
@@ -154,8 +155,8 @@ struct SplitAxis {
         // Shrink the preferred pane before clipping either pane below its minimum.
         if (available)
             fixed_extent = fixed.constrain(rstd::min(fixed_extent, *available - divider - flexible_extent));
-        auto result = leading_fills ? SplitAxisLayout{flexible_extent, divider, fixed_extent}
-                                    : SplitAxisLayout{fixed_extent, divider, flexible_extent};
+        auto result = leading_fills ? SplitAxisLayout { flexible_extent, divider, fixed_extent }
+                                    : SplitAxisLayout { fixed_extent, divider, flexible_extent };
         if (!finite(result.extent()))
             return Err(UiError::InvalidValue);
         return Ok(result);

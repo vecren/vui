@@ -6,7 +6,7 @@ using namespace rstd::prelude;
 
 export namespace vui::svg {
 struct DrawOptions {
-    Color current_color{};
+    Color current_color {};
 };
 
 class Picture {

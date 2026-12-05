@@ -23,23 +23,37 @@ enum class LayerBlend {
     Luminosity,
     PlusLighter,
 };
-enum class MaskMode { None, Alpha, Luminance };
-enum class LayerColorSpace { LinearRgb, Srgb };
-enum class FilterKind { Blur, Offset, ColorMatrix, Flood, Composite, Blend, Merge };
-enum class FilterComposite { Over, In, Out, Atop, Xor, Arithmetic };
+enum class MaskMode { None,
+                      Alpha,
+                      Luminance };
+enum class LayerColorSpace { LinearRgb,
+                             Srgb };
+enum class FilterKind { Blur,
+                        Offset,
+                        ColorMatrix,
+                        Flood,
+                        Composite,
+                        Blend,
+                        Merge };
+enum class FilterComposite { Over,
+                             In,
+                             Out,
+                             Atop,
+                             Xor,
+                             Arithmetic };
 
 // Inputs 0 and 1 are the source color and its alpha. Step results start at 2.
 struct FilterStep {
     FilterKind kind;
-    Index input{}, input2{};
-    Scalar x{}, y{};
-    Color color{};
-    float matrix[20]{};
-    float arithmetic[4]{};
-    LayerBlend blend{LayerBlend::Normal};
-    FilterComposite composite{FilterComposite::Over};
+    Index input {}, input2 {};
+    Scalar x {}, y {};
+    Color color {};
+    float matrix[20] {};
+    float arithmetic[4] {};
+    LayerBlend blend { LayerBlend::Normal };
+    FilterComposite composite { FilterComposite::Over };
     Option<Rect> region;
-    bool srgb{};
+    bool srgb {};
 };
 
 class LayerFilter {
@@ -63,14 +77,14 @@ class LayerFilter {
 };
 
 struct LayerPaint {
-    Scalar opacity{1};
-    LayerBlend blend{LayerBlend::Normal};
-    MaskMode mask{MaskMode::None};
+    Scalar opacity { 1 };
+    LayerBlend blend { LayerBlend::Normal };
+    MaskMode mask { MaskMode::None };
     Option<LayerFilter> filter;
     Option<Rect> region;
     Transform effect_transform;
-    LayerColorSpace blend_space{LayerColorSpace::LinearRgb};
-    LayerColorSpace mask_space{LayerColorSpace::Srgb};
+    LayerColorSpace blend_space { LayerColorSpace::LinearRgb };
+    LayerColorSpace mask_space { LayerColorSpace::Srgb };
 
     auto valid() const -> bool;
     auto clone() const -> LayerPaint;

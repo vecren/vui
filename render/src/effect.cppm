@@ -6,8 +6,8 @@ using namespace rstd::literals;
 
 export namespace vui {
 struct SpirvEffectAsset {
-    slice<rstd::uint32_t> words{};
-    ref<str> entry_point{"main"_str};
+    slice<rstd::uint32_t> words {};
+    ref<str> entry_point { "main"_str };
     EffectLayout layout;
     ref<str> debug_name;
 };

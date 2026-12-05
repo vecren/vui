@@ -39,7 +39,8 @@ namespace {
 auto native_string(MacosBytes text) -> NSString * {
     if ((!text.data && text.size) || text.size > UINT32_MAX)
         return nil;
-    return [[[NSString alloc] initWithBytes:text.data ? text.data : "" length:text.size
+    return [[[NSString alloc] initWithBytes:text.data ? text.data : ""
+                                     length:text.size
                                    encoding:NSUTF8StringEncoding] autorelease];
 }
 auto native_boundary(NSString *text, NSUInteger offset) -> bool {
@@ -65,11 +66,12 @@ auto native_offset(NSString *text, uint32_t offset) -> NSUInteger {
     NSData *encoded = [text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
     if (!encoded || offset > encoded.length)
         return NSNotFound;
-    NSString *prefix = [[[NSString alloc] initWithBytes:encoded.bytes length:offset
+    NSString *prefix = [[[NSString alloc] initWithBytes:encoded.bytes
+                                                 length:offset
                                                encoding:NSUTF8StringEncoding] autorelease];
     return prefix ? prefix.length : NSNotFound;
 }
-auto bytes(NSData *data) -> MacosBytes { return {static_cast<const char *>(data.bytes), data.length}; }
+auto bytes(NSData *data) -> MacosBytes { return { static_cast<const char *>(data.bytes), data.length }; }
 auto modifiers(NSEventModifierFlags flags) -> unsigned {
     return unsigned(bool(flags & NSEventModifierFlagShift)) |
            (unsigned(bool(flags & NSEventModifierFlagControl)) << 1) |
@@ -95,21 +97,21 @@ auto pixel_extent(CGFloat value) -> uint32_t {
 } // namespace
 
 struct MacosWindow {
-    void *context{};
+    void *context {};
     MacosCallbacks callbacks;
-    NSWindow *window{};
-    VuiMacosView *view{};
-    VuiMacosDelegate *delegate{};
-    CAMetalLayer *layer{};
-    NSString *surrounding{};
+    NSWindow *window {};
+    VuiMacosView *view {};
+    VuiMacosDelegate *delegate {};
+    CAMetalLayer *layer {};
+    NSString *surrounding {};
     MacosTextState text_state;
     MacosGeometry dimensions;
-    MacosDecoration decoration{MacosDecoration::System};
-    bool cancelling_text{}, pointer_inside{}, focused{}, window_drag_press{}, caption_clicked{};
-    NSEvent *pending_window_drag{};
-    MacosWindow *retired_next{};
-    void *retired_owner{};
-    void (*destroy_owner)(void *){};
+    MacosDecoration decoration { MacosDecoration::System };
+    bool cancelling_text {}, pointer_inside {}, focused {}, window_drag_press {}, caption_clicked {};
+    NSEvent *pending_window_drag {};
+    MacosWindow *retired_next {};
+    void *retired_owner {};
+    void (*destroy_owner)(void *) {};
 
     ~MacosWindow() {
         @autoreleasepool {
@@ -288,7 +290,7 @@ struct MacosWindow {
         if (selection.location == NSNotFound || range.location > selection.location ||
             NSMaxRange(range) < NSMaxRange(selection))
             return false;
-        uint32_t start{}, end{};
+        uint32_t start {}, end {};
         if (!byte_offset(surrounding, range.location, start) || !byte_offset(surrounding, NSMaxRange(range), end))
             return false;
         auto low = text_state.anchor < text_state.cursor ? text_state.anchor : text_state.cursor;
@@ -334,7 +336,7 @@ struct MacosWindow {
 
 namespace {
 pthread_mutex_t retired_mutex = PTHREAD_MUTEX_INITIALIZER;
-MacosWindow *retired_head{};
+MacosWindow *retired_head {};
 void cleanup(MacosWindow *window) {
     auto owner = window->retired_owner;
     auto destroy = window->destroy_owner;
@@ -362,7 +364,7 @@ void dispatch_event(NSEvent *event) {
 auto application() -> bool {
     if (![NSThread isMainThread])
         return false;
-    static VuiMacosApplicationDelegate *delegate{};
+    static VuiMacosApplicationDelegate *delegate {};
     [NSApplication sharedApplication];
     if (!delegate) {
         delegate = [[VuiMacosApplicationDelegate alloc] init];
@@ -412,7 +414,9 @@ void macos_destroy(MacosWindow *window, void *owner, void (*destroy_owner)(void 
     window->retired_next = retired_head;
     retired_head = window;
     pthread_mutex_unlock(&retired_mutex);
-    dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void *) { macos_drain_retired(); });
+    dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void *) {
+        macos_drain_retired();
+    });
 }
 auto macos_post_empty_event() -> bool {
     @autoreleasepool {
@@ -445,7 +449,7 @@ auto macos_open(const char *title, uint32_t width, uint32_t height, MacosDecorat
         NSString *name = [NSString stringWithUTF8String:title];
         if (!name)
             return nullptr;
-        auto data = new (std::nothrow_t{}) MacosWindow;
+        auto data = new (std::nothrow_t {}) MacosWindow;
         if (!data)
             return nullptr;
         data->context = context;
@@ -528,7 +532,7 @@ auto macos_pump(MacosWindow *window, uint32_t milliseconds) -> bool {
                                               dequeue:YES];
         if (event)
             dispatch_event(event);
-        for (unsigned count{}; count < 4096; ++count) {
+        for (unsigned count {}; count < 4096; ++count) {
             event = [NSApp nextEventMatchingMask:NSEventMaskAny
                                        untilDate:[NSDate distantPast]
                                           inMode:NSDefaultRunLoopMode
@@ -947,7 +951,7 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
         return;
     NSString *text = [value isKindOfClass:[NSAttributedString class]] ? [value string] : value;
     NSData *encoded = [text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
-    uint32_t first{}, last{};
+    uint32_t first {}, last {};
     if (!encoded || encoded.length > UINT32_MAX || !ffi::byte_offset(text, selected.location, first) ||
         selected.length > NSUIntegerMax - selected.location || !ffi::byte_offset(text, NSMaxRange(selected), last))
         return;

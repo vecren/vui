@@ -10,12 +10,18 @@ using DestinationKind = FocusDestination::Kind;
 
 auto move_destination(const FocusProperties &properties, FocusDirection direction) -> FocusDestination {
     switch (direction) {
-    case FocusDirection::Next: return properties.next;
-    case FocusDirection::Previous: return properties.previous;
-    case FocusDirection::Up: return properties.up;
-    case FocusDirection::Down: return properties.down;
-    case FocusDirection::Enter: return properties.enter;
-    case FocusDirection::Exit: return properties.exit;
+    case FocusDirection::Next:
+        return properties.next;
+    case FocusDirection::Previous:
+        return properties.previous;
+    case FocusDirection::Up:
+        return properties.up;
+    case FocusDirection::Down:
+        return properties.down;
+    case FocusDirection::Enter:
+        return properties.enter;
+    case FocusDirection::Exit:
+        return properties.exit;
     case FocusDirection::Left:
     case FocusDirection::Right: {
         const bool left = direction == FocusDirection::Left;
@@ -28,7 +34,7 @@ auto move_destination(const FocusProperties &properties, FocusDirection directio
 }
 
 auto EventRouter::focus_policy_index(UiId id) const -> usize {
-    usize first{}, last = focus_policies_.len();
+    usize first {}, last = focus_policies_.len();
     while (first < last) {
         const auto middle = first + (last - first) / usize(2);
         if (focus_policies_[middle].node.slot < id.slot)
@@ -53,7 +59,7 @@ auto EventRouter::focus_area(UiId id) const -> Option<Rect> {
 
 auto EventRouter::focus_retention_boundary(const InputSnapshot &snapshot, UiId target) const -> UiId {
     auto current = target;
-    for (unsigned depth{}; depth < 256; ++depth) {
+    for (unsigned depth {}; depth < 256; ++depth) {
         if (const auto policy = focus_policy(current); policy && policy->properties.retain_on_pointer_press_inside)
             return current;
         const auto *node = snapshot.get(current);
@@ -75,9 +81,7 @@ auto EventRouter::set_focus_properties(UiId id, FocusProperties properties, Opti
     if (unsigned(properties.focusability) > unsigned(Focusability::Never) ||
         (properties.focus_rect && !properties.focus_rect->valid()))
         return Err(InputError::InvalidEvent);
-    for (const auto &destination : {properties.next, properties.previous, properties.left, properties.right,
-             properties.up, properties.down, properties.start, properties.end, properties.enter, properties.exit,
-             properties.fallback}) {
+    for (const auto &destination : { properties.next, properties.previous, properties.left, properties.right, properties.up, properties.down, properties.start, properties.end, properties.enter, properties.exit, properties.fallback }) {
         if (unsigned(destination.kind) > unsigned(DestinationKind::Target))
             return Err(InputError::InvalidEvent);
         if (destination.kind == DestinationKind::Target &&
@@ -90,15 +94,15 @@ auto EventRouter::set_focus_properties(UiId id, FocusProperties properties, Opti
         if (policy.node != id || !properties.restore)
             policy.history = None();
         if (policy.node == id && policy.properties == properties && !policy.route && !route)
-            return Ok(empty{});
+            return Ok(empty {});
         policy.node = id;
         policy.properties = properties;
         policy.route = rstd::move(route);
     } else {
-        focus_policies_.insert(index, FocusPolicy{id, properties, rstd::move(route), {}});
+        focus_policies_.insert(index, FocusPolicy { id, properties, rstd::move(route), {} });
     }
     document_.bindings().wake();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::clear_focus_properties(UiId id) -> Result<empty, InputError> {
@@ -111,7 +115,7 @@ auto EventRouter::clear_focus_properties(UiId id) -> Result<empty, InputError> {
         focus_policies_.remove(index);
         document_.bindings().wake();
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto EventRouter::focus_eligible(const InputSnapshot &snapshot, UiId id) const -> bool {
@@ -134,7 +138,7 @@ auto EventRouter::bind_text_link_action(UiId node, TextLinkActivation action) ->
         current && (*current)->node == node && (*current)->guard.alive())
         return Err(InputError::InvalidSequence);
     auto binding = document_.bindings().make();
-    (void)text_link_actions_.insert(node.slot, TextLinkBinding{node, binding.guard(), rstd::move(action)});
+    (void)text_link_actions_.insert(node.slot, TextLinkBinding { node, binding.guard(), rstd::move(action) });
     document_.bindings().wake();
     return Ok(rstd::move(binding));
 }
@@ -158,7 +162,7 @@ auto EventRouter::text_link_target(UiId node, Option<Serial> link) const -> Opti
         if (const auto *view = text_link_view(*update_, node))
             for (const auto &span : view->text_links.links())
                 if (!link || span.id == *link)
-                    return Some(TextLinkFocus{span.id, view->text_links_revision, view->mount_generation});
+                    return Some(TextLinkFocus { span.id, view->text_links_revision, view->mount_generation });
     return None();
 }
 
@@ -167,7 +171,7 @@ auto EventRouter::tab_text_link(UiId node, bool backwards, Option<Serial> after)
     if (!view)
         return None();
     const auto links = view->text_links.links();
-    for (usize offset{}; offset < links.len(); ++offset) {
+    for (usize offset {}; offset < links.len(); ++offset) {
         const auto id = links[backwards ? links.len() - offset - usize(1) : offset].id;
         if (!after)
             return Some(Serial(id));
@@ -201,7 +205,7 @@ auto EventRouter::focused_text_link_bounds() const -> Option<Rect> {
             right = rstd::cmp::max(right, box.bounds.x + box.bounds.width);
             bottom = rstd::cmp::max(bottom, box.bounds.y + box.bounds.height);
         }
-        DocumentRevealRegion region({left, top, right - left, bottom - top});
+        DocumentRevealRegion region({ left, top, right - left, bottom - top });
         if (region.map(view->text_links_to_node()).is_ok())
             if (auto bounds = region.bounds(); bounds.is_ok())
                 return Some(bounds.unwrap());
@@ -220,13 +224,13 @@ auto EventRouter::activate_text_link(UiId node, Serial link) -> bool {
 auto EventRouter::focus_request_eligible(const InputSnapshot &snapshot, UiId id) const -> bool {
     const auto policy = focus_policy(id);
     return focus_eligible(snapshot, id) ||
-        (policy && (policy->properties.group || policy->properties.restore) && eligible(snapshot, id, false, false));
+           (policy && (policy->properties.group || policy->properties.restore) && eligible(snapshot, id, false, false));
 }
 
 auto EventRouter::focus_branch(UiId id) const -> bool {
     const auto policy = focus_policy(id);
     return focus_eligible(*update_, id) || (policy && (policy->properties.group || policy->properties.restore) &&
-                                              eligible(*update_, id, false, false));
+                                            eligible(*update_, id, false, false));
 }
 
 auto EventRouter::focus_override(const FocusPolicy &policy, FocusRouteRequest request) -> FocusDestination {
@@ -240,10 +244,14 @@ auto EventRouter::focus_override(const FocusPolicy &policy, FocusRouteRequest re
             return routed;
     }
     switch (request.phase) {
-    case FocusRoutePhase::Move: return move_destination(policy.properties, request.direction);
-    case FocusRoutePhase::Enter: return policy.properties.enter;
-    case FocusRoutePhase::Exit: return policy.properties.exit;
-    case FocusRoutePhase::Restore: return policy.properties.fallback;
+    case FocusRoutePhase::Move:
+        return move_destination(policy.properties, request.direction);
+    case FocusRoutePhase::Enter:
+        return policy.properties.enter;
+    case FocusRoutePhase::Exit:
+        return policy.properties.exit;
+    case FocusRoutePhase::Restore:
+        return policy.properties.fallback;
     }
     return {};
 }
@@ -252,10 +260,10 @@ auto EventRouter::focus_order(FocusDirection direction) -> FocusDestination {
     if (!focus_)
         return {};
     if (const auto policy = focus_policy(*focus_)) {
-        const auto phase = direction == FocusDirection::Enter ? FocusRoutePhase::Enter
-                          : direction == FocusDirection::Exit ? FocusRoutePhase::Exit
+        const auto phase = direction == FocusDirection::Enter  ? FocusRoutePhase::Enter
+                           : direction == FocusDirection::Exit ? FocusRoutePhase::Exit
                                                                : FocusRoutePhase::Move;
-        return focus_override(*policy, {phase, direction, focus_, {}});
+        return focus_override(*policy, { phase, direction, focus_, {} });
     }
     return {};
 }
@@ -299,7 +307,7 @@ auto EventRouter::resolve_focus_request(Option<UiId> target, FocusDirection dire
     auto next = target ? goal(*target) : None<UiId>();
     if (target && !next)
         return FocusDestination::cancel();
-    const auto origin = focus_ ? path(*update_, *focus_) : Vec<UiId>{};
+    const auto origin = focus_ ? path(*update_, *focus_) : Vec<UiId> {};
     Vec<UiId> exited, entered, proposals;
     const auto first_visit = [](Vec<UiId> &visited, UiId id) {
         for (const auto value : visited)
@@ -310,18 +318,19 @@ auto EventRouter::resolve_focus_request(Option<UiId> target, FocusDirection dire
     };
     if (next)
         proposals.push(UiId(*next));
-    for (unsigned attempt{}; attempt < 256; ++attempt) {
+    for (unsigned attempt {}; attempt < 256; ++attempt) {
         if (next == focus_)
-            return next == target || !next ? FocusDestination{} : FocusDestination::to(*next);
+            return next == target || !next ? FocusDestination {} : FocusDestination::to(*next);
         FocusDestination redirect;
         auto i = origin.len();
-        if (i > usize()) --i;
+        if (i > usize())
+            --i;
         while (i > usize()) {
             const auto group = origin[--i];
             if (in_group(group, next))
                 break;
             if (const auto policy = focus_policy(group); policy && first_visit(exited, group)) {
-                redirect = focus_override(*policy, {FocusRoutePhase::Exit, direction, focus_, next});
+                redirect = focus_override(*policy, { FocusRoutePhase::Exit, direction, focus_, next });
                 if (redirect.kind != DestinationKind::Default)
                     break;
             }
@@ -334,7 +343,7 @@ auto EventRouter::resolve_focus_request(Option<UiId> target, FocusDirection dire
                 const auto policy = focus_policy(group);
                 if (!policy || !first_visit(entered, group))
                     continue;
-                redirect = focus_override(*policy, {FocusRoutePhase::Enter, direction, focus_, next});
+                redirect = focus_override(*policy, { FocusRoutePhase::Enter, direction, focus_, next });
                 if (redirect.kind != DestinationKind::Default)
                     break;
                 if (!policy->properties.restore)
@@ -343,7 +352,7 @@ auto EventRouter::resolve_focus_request(Option<UiId> target, FocusDirection dire
                     redirect = FocusDestination::to(*saved);
                     break;
                 }
-                redirect = focus_override(*policy, {FocusRoutePhase::Restore, direction, focus_, next});
+                redirect = focus_override(*policy, { FocusRoutePhase::Restore, direction, focus_, next });
                 if (redirect.kind == DestinationKind::Target && !goal(redirect.target))
                     redirect = {};
                 if (redirect.kind != DestinationKind::Default)
@@ -351,7 +360,7 @@ auto EventRouter::resolve_focus_request(Option<UiId> target, FocusDirection dire
             }
         }
         if (redirect.kind == DestinationKind::Default)
-            return next == target || !next ? FocusDestination{} : FocusDestination::to(*next);
+            return next == target || !next ? FocusDestination {} : FocusDestination::to(*next);
         if (redirect.kind == DestinationKind::Cancel)
             return redirect;
         const auto resolved = goal(redirect.target);
@@ -369,7 +378,7 @@ void EventRouter::remember_focus_exit(Option<UiId> from, Option<UiId> to) {
     if (!child)
         return;
     const auto child_policy = focus_policy(*from);
-    const auto key = child_policy ? child_policy->properties.restoration_key : Serial{};
+    const auto key = child_policy ? child_policy->properties.restoration_key : Serial {};
     auto ancestor = child->parent;
     while (ancestor) {
         const auto *group = update_->get(*ancestor);
@@ -379,7 +388,7 @@ void EventRouter::remember_focus_exit(Option<UiId> from, Option<UiId> to) {
         if (index < focus_policies_.len()) {
             auto &policy = focus_policies_[index];
             if (policy.node == *ancestor && policy.properties.restore)
-                policy.history = Some(FocusHistory{*from, group->mount_generation, child->mount_generation, key});
+                policy.history = Some(FocusHistory { *from, group->mount_generation, child->mount_generation, key });
         }
         ancestor = group->parent;
     }

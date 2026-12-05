@@ -9,7 +9,7 @@ struct UiDocument::ModifierMeasure final : ModifierMeasureContext {
     usize index;
     Index depth;
     bool intrinsic;
-    bool called{};
+    bool called {};
     Option<UiError> error;
     ModifierMeasure(UiDocument &owner, UiId target, usize position, Index level, bool probe)
         : document(owner), id(target), index(position), depth(level), intrinsic(probe) {}
@@ -66,7 +66,7 @@ struct UiDocument::ModifierArrange final : ModifierArrangeContext {
     usize index;
     Index depth;
     Transform local_to_node;
-    bool called{};
+    bool called {};
     Option<UiError> error;
     ModifierArrange(UiDocument &owner, UiId target, usize position, Index level, Transform mapping)
         : document(owner), id(target), index(position), depth(level), local_to_node(mapping) {}
@@ -81,12 +81,12 @@ struct UiDocument::ModifierArrange final : ModifierArrangeContext {
         called = true;
         auto &entry = document.resolve(id)->modifiers[index];
         entry.content_placement = placement;
-        Transform offset{1, 0, 0, 1, placement.slot.x, placement.slot.y};
+        Transform offset { 1, 0, 0, 1, placement.slot.x, placement.slot.y };
         auto mapping = local_to_node * offset * placement.local_to_slot;
         error = document.arrange_modifier(id, index + usize(1), placement.local_size, mapping, depth);
         if (error.is_some())
             return Err(*error);
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 
@@ -106,7 +106,7 @@ auto UiDocument::arrange_modifier(UiId id, usize index, Size size, Transform map
     ModifierArrange context(*this, id, index, depth, mapping);
     auto result = entry.receiver->layout()
                       ? entry.receiver->arrange(context, size)
-                      : context.place_content(LayoutPlacement{{0, 0, size.width, size.height}, size, {}});
+                      : context.place_content(LayoutPlacement { { 0, 0, size.width, size.height }, size, {} });
     if (context.error.is_some())
         return context.error;
     if (result.is_err())
@@ -123,7 +123,7 @@ struct UiDocument::ModifierDraw final : ModifierDrawContext {
     Transform mapping;
     bool &repaint;
     PaintContext context;
-    bool called{};
+    bool called {};
     Option<UiError> error;
     ModifierDraw(UiDocument &owner, UiId target, Node &value, usize position, DisplayListRecorder &list,
                  Transform coordinates, bool &dirty)
@@ -158,7 +158,7 @@ struct UiDocument::ModifierDraw final : ModifierDrawContext {
         recorder.restore();
         if (error.is_some())
             return Err(*error);
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 
@@ -186,7 +186,7 @@ auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard bind
         return Err(UiError::InvalidId);
     if (!binding.alive())
         return Err(UiError::Cancelled);
-    usize active{};
+    usize active {};
     for (const auto &entry : node->modifiers)
         if (entry.binding.alive()) {
             ++active;
@@ -195,7 +195,7 @@ auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard bind
         }
     if (active >= usize(256))
         return Err(UiError::Limit);
-    for (usize i{}; i < node->modifiers.len();) {
+    for (usize i {}; i < node->modifiers.len();) {
         auto &entry = node->modifiers[i];
         if (!entry.binding.alive())
             node->modifiers.remove(i);
@@ -203,10 +203,10 @@ auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard bind
             ++i;
     }
     track_binding(id, binding);
-    node->modifiers.push(DocumentModifier{role, rstd::move(binding), rstd::move(receiver)});
+    node->modifiers.push(DocumentModifier { role, rstd::move(binding), rstd::move(receiver) });
     node->paint_dirty = true;
     changed(true, Some(id));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_modifier_order(UiId id, Vec<NodeStateKey> order) -> Result<empty, UiError> {
@@ -215,17 +215,17 @@ auto UiDocument::set_modifier_order(UiId id, Vec<NodeStateKey> order) -> Result<
     auto node = resolve(id);
     if (!node)
         return Err(UiError::InvalidId);
-    for (usize i{}; i < order.len(); ++i) {
-        for (usize j{}; j < i; ++j)
+    for (usize i {}; i < order.len(); ++i) {
+        for (usize j {}; j < i; ++j)
             if (order[i] == order[j])
                 return Err(UiError::InvalidValue);
-        bool found{};
+        bool found {};
         for (const auto &entry : node->modifiers)
             found |= entry.role == order[i] && entry.binding.alive();
         if (!found)
             return Err(UiError::InvalidValue);
     }
-    usize active{};
+    usize active {};
     for (const auto &entry : node->modifiers)
         if (entry.binding.alive())
             ++active;
@@ -233,13 +233,13 @@ auto UiDocument::set_modifier_order(UiId id, Vec<NodeStateKey> order) -> Result<
         return Err(UiError::InvalidValue);
     bool reordered = node->modifiers.len() != order.len();
     if (!reordered)
-        for (usize i{}; i < order.len(); ++i)
+        for (usize i {}; i < order.len(); ++i)
             reordered |= node->modifiers[i].role != order[i];
     if (!reordered)
-        return Ok(empty{});
+        return Ok(empty {});
     Vec<DocumentModifier> entries;
     for (auto role : order)
-        for (usize i{}; i < node->modifiers.len(); ++i)
+        for (usize i {}; i < node->modifiers.len(); ++i)
             if (node->modifiers[i].role == role) {
                 auto entry = node->modifiers.remove(i);
                 entries.push(rstd::move(entry));
@@ -248,7 +248,7 @@ auto UiDocument::set_modifier_order(UiId id, Vec<NodeStateKey> order) -> Result<
     node->modifiers = rstd::move(entries);
     node->paint_dirty = true;
     changed(true, Some(id));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::invalidate_modifier(UiId id, NodeStateKey role) -> Result<empty, UiError> {
@@ -261,9 +261,8 @@ auto UiDocument::invalidate_modifier(UiId id, NodeStateKey role) -> Result<empty
         if (entry.role == role && entry.binding.alive()) {
             node->paint_dirty = true;
             const bool layout = entry.receiver->layout();
-            changed(layout, Some(id), "invalidate_modifier",
-                    layout && !layout_dirty_ && collect_trace_ ? entry.receiver->diagnostic_type() : "");
-            return Ok(empty{});
+            changed(layout, Some(id), "invalidate_modifier", layout && !layout_dirty_ && collect_trace_ ? entry.receiver->diagnostic_type() : "");
+            return Ok(empty {});
         }
     return Err(UiError::InvalidValue);
 }
@@ -276,7 +275,7 @@ auto UiDocument::modifier_geometry(UiId id, NodeStateKey role) -> Result<Modifie
         return Err(UiError::LayoutPending);
     for (const auto &entry : node->modifiers)
         if (entry.role == role && entry.binding.alive())
-            return Ok(ModifierGeometry{entry.measured, entry.local_to_node});
+            return Ok(ModifierGeometry { entry.measured, entry.local_to_node });
     return Err(UiError::InvalidValue);
 }
 
@@ -291,7 +290,7 @@ auto UiDocument::content_geometry(UiId id) -> Result<ModifierGeometry, UiError> 
 
 auto UiDocument::resolved_content_geometry(const Node &node) -> ModifierGeometry {
     return node.modifiers.is_empty()
-               ? ModifierGeometry{node.measured, {}}
-               : ModifierGeometry{node.modifier_content_size, node.modifier_content_transform};
+               ? ModifierGeometry { node.measured, {} }
+               : ModifierGeometry { node.modifier_content_size, node.modifier_content_transform };
 }
 }

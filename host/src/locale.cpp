@@ -107,7 +107,7 @@ auto preferred_locales() -> Vec<String> {
         while (!rest.is_empty())
             append_locale(locales, take_part(rest, ":"_str));
     }
-    for (auto key : {"LC_ALL"_str, "LC_MESSAGES"_str, "LANG"_str}) {
+    for (auto key : { "LC_ALL"_str, "LC_MESSAGES"_str, "LANG"_str }) {
         if (auto locale = rstd::env::var(key); locale.is_ok() && !locale->as_str().is_empty()) {
             append_locale(locales, locale->as_str());
             break;

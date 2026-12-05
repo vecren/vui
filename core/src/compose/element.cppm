@@ -15,7 +15,7 @@ struct ViewFunction {
         : invoke(Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &)>>>::make(rstd::move(callback))) {}
 };
 struct MovableIdentity {
-    Serial identity{new_session()};
+    Serial identity { new_session() };
     Rc<ViewFunction> view;
     rstd::rc::Weak<ComposeSignal> owner;
     rstd::source_location source;
@@ -30,13 +30,15 @@ struct ComponentParameters {
     virtual auto comparable() const -> bool { return true; }
 };
 struct ElementAdapter {
-    template <class Self, class Delegate = void> struct Api {
+    template <class Self, class Delegate = void>
+    struct Api {
         using Trait = ElementAdapter;
         auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
             return rstd::trait_call<0>(this, context, previous, style);
         }
     };
-    template <class T> using Funcs = rstd::TraitFuncs<&T::prepare>;
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::prepare>;
 };
 struct AdapterFunction {
     rstd::any::TypeId type;
@@ -45,7 +47,12 @@ struct AdapterFunction {
     explicit AdapterFunction(T config)
         : type(rstd::any::TypeId::of<T>()), value(Box<rstd::dyn<ElementAdapter>>::make(rstd::move(config))) {}
 };
-enum class ElementKind { Native, Fragment, Component, Custom, Provider, Movable };
+enum class ElementKind { Native,
+                         Fragment,
+                         Component,
+                         Custom,
+                         Provider,
+                         Movable };
 struct ElementFocusRoute {
     Box<FocusRoute> callback;
 };
@@ -54,7 +61,7 @@ struct ElementFocus {
     Option<Focusability> target;
     Option<FocusDestination> restorer;
     Rc<ElementFocusRoute> route, restore_route;
-    bool group{};
+    bool group {};
 };
 enum class ModifierKind {
     Style,
@@ -81,7 +88,7 @@ enum class ModifierKind {
 struct ElementModifier {
     ModifierKind kind;
     NodeStyle style;
-    Scalar scalar{};
+    Scalar scalar {};
     Option<UiTextValue> text;
     Color color;
     Option<NodeRef> reference;
@@ -93,7 +100,8 @@ struct ElementModifier {
           text(other.text.is_some() ? Some(UiTextValue(*other.text)) : None<UiTextValue>()), color(other.color),
           reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
           behavior(other.behavior.is_some() ? Some(BehaviorDeclaration(*other.behavior))
-                                            : None<BehaviorDeclaration>()), focus(other.focus) {}
+                                            : None<BehaviorDeclaration>()),
+          focus(other.focus) {}
     ElementModifier(ElementModifier &&) = default;
     auto operator=(ElementModifier other) -> ElementModifier & {
         kind = other.kind;
@@ -112,7 +120,8 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     Rc<ElementData> data_;
     auto copy() const -> Element;
     auto owned() && -> Element;
-    template <ModifierKind Kind, class T, class Style> auto with_style_field(T Style::*field, T value) && -> Element;
+    template <ModifierKind Kind, class T, class Style>
+    auto with_style_field(T Style::*field, T value) && -> Element;
     auto with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element;
     friend auto apply_modifiers(Element, const Vec<ElementModifier> &) -> ComposeResult<Element>;
     friend auto with_semantics(Element, SemanticsProperties) -> Element;
@@ -175,16 +184,18 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto behavior(BehaviorDeclaration) const & -> Element;
     auto behavior(BehaviorDeclaration) && -> Element;
     auto with_focus(ElementFocus) && -> Element;
-    template <class T> auto behavior(Key key, T value) const & -> Element {
+    template <class T>
+    auto behavior(Key key, T value) const & -> Element {
         return behavior(BehaviorDeclaration(rstd::move(key), rstd::move(value)));
     }
-    template <class T> auto behavior(Key key, T value) && -> Element {
+    template <class T>
+    auto behavior(Key key, T value) && -> Element {
         return rstd::move(*this).behavior(BehaviorDeclaration(rstd::move(key), rstd::move(value)));
     }
 };
 struct ElementData {
-    ElementKind kind{ElementKind::Fragment};
-    LayoutKind layout{LayoutKind::Item};
+    ElementKind kind { ElementKind::Fragment };
+    LayoutKind layout { LayoutKind::Item };
     NodeStyle style;
     Option<Key> key;
     Option<CallIdentity> identity;
@@ -194,22 +205,22 @@ struct ElementData {
     Option<UiTextValue> text;
     Option<UiImageValue> image;
     Vec<Element> children;
-    rstd::any::TypeId component_type{rstd::any::TypeId::of<void>()};
+    rstd::any::TypeId component_type { rstd::any::TypeId::of<void>() };
     Rc<ViewFunction> view;
     Rc<MovableIdentity> movable;
     Rc<ComponentParameters> parameters;
-    Serial evaluation{};
-    usize evaluated_call{};
+    Serial evaluation {};
+    usize evaluated_call {};
     Rc<AdapterFunction> adapter;
     Rc<ElementFocus> focus;
     Option<NodeRef> reference;
     Option<LayoutConstraints> premeasure;
     Option<SavedItemSource> saved_item;
-    RecomposeReason activation_reason{};
-    bool retain_native{};
-    bool recycle_children{};
-    bool precompose{};
-    bool invalid{};
+    RecomposeReason activation_reason {};
+    bool retain_native {};
+    bool recycle_children {};
+    bool precompose {};
+    bool invalid {};
     rstd::source_location source;
     ElementData() = default;
     ElementData(const ElementData &other);
@@ -321,7 +332,8 @@ concept ChildrenBody = requires(F &body, Children &children) {
 };
 
 struct BuildChildren {
-    template <ChildrenBody F> static auto describe(LayoutKind kind, F &body, rstd::source_location source) -> Element {
+    template <ChildrenBody F>
+    static auto describe(LayoutKind kind, F &body, rstd::source_location source) -> Element {
         Children children;
         body(children);
         return native(kind, rstd::move(children.values_), source);
@@ -406,13 +418,12 @@ auto component_data(Key key, F &&evaluate, rstd::source_location source, Rc<Comp
 template <class Tag, class F>
 auto component(Key key, F evaluate, rstd::source_location source = rstd::source_location::current(),
                Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {
-    return Element(detail::component_data<Tag>(rstd::move(key), rstd::move(evaluate), source, rstd::move(parameters),
-                                               precompose));
+    return Element(detail::component_data<Tag>(rstd::move(key), rstd::move(evaluate), source, rstd::move(parameters), precompose));
 }
 template <class Tag, class F>
 auto component(CallIdentity identity, F evaluate, rstd::source_location source = rstd::source_location::current(),
                Rc<ComponentParameters> parameters = {}) -> Element {
-    return component<Tag>(Key{Serial{}}, rstd::move(evaluate), source, rstd::move(parameters))
+    return component<Tag>(Key { Serial {} }, rstd::move(evaluate), source, rstd::move(parameters))
         .identity(rstd::move(identity));
 }
 template <class T>

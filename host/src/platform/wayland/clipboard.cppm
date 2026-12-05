@@ -12,15 +12,15 @@ class WaylandClipboard {
     static constexpr Index limit = 1'048'576;
     static constexpr Serial timeout_ns = 5'000'000'000;
     struct Offer {
-        ffi::wl_data_offer *native{};
-        bool utf8{}, upper{}, plain{}, utf8_string{}, text{}, latin{};
-        Serial marker{};
+        ffi::wl_data_offer *native {};
+        bool utf8 {}, upper {}, plain {}, utf8_string {}, text {}, latin {};
+        Serial marker {};
     };
     struct Source {
-        ffi::wl_data_source *native{};
-        Serial id{}, deadline{};
+        ffi::wl_data_source *native {};
+        Serial id {}, deadline {};
         String marker, text;
-        bool pending{}, latin{};
+        bool pending {}, latin {};
     };
     struct ReadResult {
         TextInput text;
@@ -33,8 +33,8 @@ class WaylandClipboard {
         ~ReadState() { ffi::close(cancel_fd); }
     };
     struct Read {
-        Serial id{};
-        bool reported{}, complete{};
+        Serial id {};
+        bool reported {}, complete {};
         rstd::sync::Arc<ReadState> state;
         rstd::thread::JoinHandle<void> worker;
         Read(Serial value, rstd::sync::Arc<ReadState> shared, rstd::thread::JoinHandle<void> handle)
@@ -42,7 +42,7 @@ class WaylandClipboard {
     };
     struct SendState {
         int cancel_fd;
-        rstd::sync::Mutex<bool> complete{false};
+        rstd::sync::Mutex<bool> complete { false };
         explicit SendState(int fd) : cancel_fd(fd) {}
         ~SendState() { ffi::close(cancel_fd); }
     };
@@ -52,24 +52,24 @@ class WaylandClipboard {
         Send(rstd::sync::Arc<SendState> shared, rstd::thread::JoinHandle<void> handle)
             : state(rstd::move(shared)), worker(rstd::move(handle)) {}
     };
-    ffi::wl_data_device_manager *manager_{};
-    ffi::wl_data_device *device_{};
-    ffi::wl_seat *seat_{};
-    rstd::uint32_t manager_name_{};
-    ffi::wl_data_offer *selection_{};
+    ffi::wl_data_device_manager *manager_ {};
+    ffi::wl_data_device *device_ {};
+    ffi::wl_seat *seat_ {};
+    rstd::uint32_t manager_name_ {};
+    ffi::wl_data_offer *selection_ {};
     Vec<Offer> offers_;
     Vec<Box<Read>> reads_;
     Vec<Box<Source>> sources_;
     Vec<Box<Send>> sends_;
-    usize pending_sources_{};
+    usize pending_sources_ {};
     Option<FrameWaker> waker_;
-    bool failed_{};
-    void *sink_{};
-    void (*emit_)(void *, InputEvent){};
+    bool failed_ {};
+    void *sink_ {};
+    void (*emit_)(void *, InputEvent) {};
 
     static auto now() -> Serial {
         auto value = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
-        return value > ~Serial{} ? ~Serial{} : Serial(value);
+        return value > ~Serial {} ? ~Serial {} : Serial(value);
     }
     auto offer(ffi::wl_data_offer *native) -> Offer * {
         for (auto &entry : offers_)
@@ -123,10 +123,9 @@ class WaylandClipboard {
     static void motion(void *, ffi::wl_data_device *, rstd::uint32_t, ffi::wl_fixed_t, ffi::wl_fixed_t) {}
     static void drop(void *, ffi::wl_data_device *) {}
     static void selection(void *data, ffi::wl_data_device *, ffi::wl_data_offer *native);
-    ffi::wl_data_offer_listener offer_listener_{mime, source_actions, action};
-    ffi::wl_data_device_listener device_listener_{data_offer, enter, leave, motion, drop, selection};
-    ffi::wl_data_source_listener source_listener_{source_target, source_send,     source_cancelled,
-                                                  source_drop,   source_finished, source_action};
+    ffi::wl_data_offer_listener offer_listener_ { mime, source_actions, action };
+    ffi::wl_data_device_listener device_listener_ { data_offer, enter, leave, motion, drop, selection };
+    ffi::wl_data_source_listener source_listener_ { source_target, source_send, source_cancelled, source_drop, source_finished, source_action };
     void create_device();
     void clear_device();
 

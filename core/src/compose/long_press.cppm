@@ -4,22 +4,24 @@ import :callables;
 using namespace rstd::prelude;
 
 export namespace vui::compose {
-enum class LongPressSource { Pointer, Keyboard, Accessibility };
+enum class LongPressSource { Pointer,
+                             Keyboard,
+                             Accessibility };
 struct LongPressEvent {
     UiId target;
     PointerKey pointer;
-    PointerKind kind{};
+    PointerKind kind {};
     // Position and modifiers at the start of the press.
     Point position;
     Modifiers modifiers;
-    LongPressSource source{};
+    LongPressSource source {};
     Option<vui::Key> key;
 };
 struct LongPressOptions {
     // Zero uses the platform timeout.
-    Serial delay_ns{};
-    Scalar slop{8};
-    bool haptic_feedback_enabled{true};
+    Serial delay_ns {};
+    Scalar slop { 8 };
+    bool haptic_feedback_enabled { true };
     friend auto operator==(const LongPressOptions &, const LongPressOptions &) -> bool = default;
 };
 using LongPressAction = Action<void(const LongPressEvent &)>;

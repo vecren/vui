@@ -8,31 +8,33 @@ using namespace rstd::prelude;
 class X11State {
     friend struct X11StateTest;
     struct AtomFlags {
-        bool fullscreen{}, maximized{}, move_resize{};
+        bool fullscreen {}, maximized {}, move_resize {};
         auto operator==(const AtomFlags &) const -> bool = default;
     };
-    template <class T> struct Query {
-        unsigned sequence{};
-        bool active{}, dirty{true}, ready{};
+    template <class T>
+    struct Query {
+        unsigned sequence {};
+        bool active {}, dirty { true }, ready {};
         Option<T> value;
     };
     Option<ffi::XcbDispatch> xcb_;
-    ffi::xcb_connection_t *connection_{};
-    ffi::xcb_generic_event_t *deferred_{};
-    ffi::xcb_window_t root_{}, window_{};
-    ffi::xcb_atom_t supported_{}, state_{}, fullscreen_{}, wm_state_{};
-    ffi::xcb_atom_t maximized_horizontal_{}, maximized_vertical_{}, move_resize_{};
+    ffi::xcb_connection_t *connection_ {};
+    ffi::xcb_generic_event_t *deferred_ {};
+    ffi::xcb_window_t root_ {}, window_ {};
+    ffi::xcb_atom_t supported_ {}, state_ {}, fullscreen_ {}, wm_state_ {};
+    ffi::xcb_atom_t maximized_horizontal_ {}, maximized_vertical_ {}, move_resize_ {};
     Query<AtomFlags> supported_query_, state_query_;
     Query<bool> minimized_query_;
     Option<AtomFlags> supported_flags_, state_flags_;
     Option<bool> minimized_;
-    bool changed_{}, failed_{};
+    bool changed_ {}, failed_ {};
 
     void query(Query<AtomFlags> &query, ffi::xcb_window_t window, ffi::xcb_atom_t property);
     void receive(Query<AtomFlags> &query, bool supported);
     void query_minimized();
     void receive_minimized();
-    template <class T> void finish(Query<T> &query, Option<T> &destination);
+    template <class T>
+    void finish(Query<T> &query, Option<T> &destination);
     void event(const ffi::xcb_generic_event_t &event);
     void drain_events(unsigned &count);
 

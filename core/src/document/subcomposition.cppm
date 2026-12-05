@@ -7,7 +7,7 @@ using rstd::rc::Rc;
 export namespace vui {
 struct SubcompositionRequest {
     UiId target;
-    Serial id{};
+    Serial id {};
     LayoutConstraints constraints;
     friend auto operator==(const SubcompositionRequest &, const SubcompositionRequest &) -> bool = default;
 };
@@ -22,9 +22,9 @@ struct DocumentSubcomposition {
     Option<LayoutMeasurements> measured;
     Option<LayoutMeasurements> published_measurements;
     Option<SubcompositionRequest> request;
-    Serial mount{};
-    bool dispatched{};
-    bool measurement_driven{};
+    Serial mount {};
+    bool dispatched {};
+    bool measurement_driven {};
     DocumentSubcomposition(UiId node, BindingGuard binding,
                            Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> receiver,
                            bool measurement_driven)

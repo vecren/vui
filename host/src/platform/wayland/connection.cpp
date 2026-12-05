@@ -139,10 +139,10 @@ auto WaylandConnection::request_activation(ffi::wl_surface *surface, ref<str> to
         native_token[size] = '\0';
         cancel_activation();
         ffi::activate(activation_, native_token, surface);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     if (activation_token_)
-        return Ok(empty{});
+        return Ok(empty {});
     activation_token_ = ffi::get_activation_token(activation_);
     if (!activation_token_)
         return Err(WindowActionError::Failed);
@@ -153,7 +153,7 @@ auto WaylandConnection::request_activation(ffi::wl_surface *surface, ref<str> to
     activation_surface_ = surface;
     ffi::set_surface(activation_token_, surface);
     ffi::commit(activation_token_);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void WaylandConnection::activation_done(void *data, ffi::xdg_activation_token_v1 *request, const char *token) {
@@ -200,7 +200,7 @@ auto WaylandConnection::open(const char *name) -> Result<empty, WaylandConnectio
         return fail(WaylandConnectionError::MissingGlobals);
     if (ffi::wl_display_roundtrip(display_) < 0 || input_.failed() || outputs_.failed())
         return fail(WaylandConnectionError::Protocol);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void WaylandConnection::close() {

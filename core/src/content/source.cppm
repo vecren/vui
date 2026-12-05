@@ -5,18 +5,32 @@ import :runtime.wakeup;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class ContentColorSpace { LinearSrgb, Srgb };
-enum class ContentAlpha { Opaque, Premultiplied, Straight };
-enum class ContentOrigin { TopLeft, BottomLeft };
-enum class ContentFormat { Rgba8Unorm, Rgba8Srgb, Bgra8Unorm, Bgra8Srgb, Rgba16Float, R11G11B10Float };
-enum class ContentError { InvalidValue, WrongProducer, StaleFrame, Closed, Limit, Busy };
+enum class ContentColorSpace { LinearSrgb,
+                               Srgb };
+enum class ContentAlpha { Opaque,
+                          Premultiplied,
+                          Straight };
+enum class ContentOrigin { TopLeft,
+                           BottomLeft };
+enum class ContentFormat { Rgba8Unorm,
+                           Rgba8Srgb,
+                           Bgra8Unorm,
+                           Bgra8Srgb,
+                           Rgba16Float,
+                           R11G11B10Float };
+enum class ContentError { InvalidValue,
+                          WrongProducer,
+                          StaleFrame,
+                          Closed,
+                          Limit,
+                          Busy };
 struct TextureFrameInfo {
-    Serial producer_session{}, frame_version{}, device_epoch{};
-    Index width{}, height{};
-    ContentFormat format{ContentFormat::Rgba8Unorm};
-    ContentColorSpace color_space{ContentColorSpace::LinearSrgb};
-    ContentAlpha alpha{ContentAlpha::Premultiplied};
-    ContentOrigin origin{ContentOrigin::TopLeft};
+    Serial producer_session {}, frame_version {}, device_epoch {};
+    Index width {}, height {};
+    ContentFormat format { ContentFormat::Rgba8Unorm };
+    ContentColorSpace color_space { ContentColorSpace::LinearSrgb };
+    ContentAlpha alpha { ContentAlpha::Premultiplied };
+    ContentOrigin origin { ContentOrigin::TopLeft };
     auto valid() const -> bool {
         return producer_session && frame_version && device_epoch && width && height &&
                (color_space == ContentColorSpace::LinearSrgb || color_space == ContentColorSpace::Srgb) &&
@@ -40,19 +54,21 @@ struct ScenePlacement {
     }
 };
 struct TextureResource {
-    template <class Self, class Delegate = void> struct Api {
+    template <class Self, class Delegate = void>
+    struct Api {
         using Trait = TextureResource;
         auto info() const -> TextureFrameInfo { return rstd::trait_call<0>(this); }
         auto concurrent_read() const -> bool { return rstd::trait_call<1>(this); }
     };
-    template <class T> using Funcs = rstd::TraitFuncs<&T::info, &T::concurrent_read>;
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::info, &T::concurrent_read>;
 };
 class TextureFrame {
     using Resource = Box<rstd::dyn<TextureResource>>;
     struct Data {
         TextureFrameInfo info;
         Resource resource;
-        bool concurrent_read{};
+        bool concurrent_read {};
         Data(TextureFrameInfo i, Resource value, bool shared)
             : info(i), resource(rstd::move(value)), concurrent_read(shared) {}
     };
@@ -69,7 +85,7 @@ class TextureFrame {
     auto operator=(const TextureFrame &other) -> TextureFrame & {
         if (this != &other) {
             data_ = other.data_.clone();
-            metadata_ = other.metadata_ ? Some(other.metadata_->clone()) : Option<detail::FrameMetadata>{};
+            metadata_ = other.metadata_ ? Some(other.metadata_->clone()) : Option<detail::FrameMetadata> {};
         }
         return *this;
     }
@@ -101,12 +117,14 @@ class TextureFrame {
             return nullptr;
         return static_cast<const T *>(resource.as_raw_ptr());
     }
-    template <class T> auto with_metadata(T value, bool concurrent_read = false) const -> TextureFrame {
+    template <class T>
+    auto with_metadata(T value, bool concurrent_read = false) const -> TextureFrame {
         auto result = TextureFrame(*this);
         result.metadata_ = Some(detail::FrameMetadata::make(rstd::move(value), concurrent_read));
         return result;
     }
-    template <class T> auto metadata() const -> const T * { return metadata_ ? metadata_->get<T>() : nullptr; }
+    template <class T>
+    auto metadata() const -> const T * { return metadata_ ? metadata_->get<T>() : nullptr; }
 };
 class ContentSubscription {
     friend class ContentSource;
@@ -121,18 +139,18 @@ class ContentSubscription {
 };
 class ContentSource {
     struct State {
-        Serial id{new_session()}, producer, revision{1}, last_version{};
-        bool closed{};
+        Serial id { new_session() }, producer, revision { 1 }, last_version {};
+        bool closed {};
         Option<TextureFrame> latest;
         Vec<rstd::sync::Weak<FrameWaker>> listeners;
-        Serial wake_failures{};
+        Serial wake_failures {};
         explicit State(Serial p) : producer(p) {}
         void notify() {
             listeners.retain([&](const auto &weak) {
                 auto listener = weak.upgrade();
                 if (!listener)
                     return false;
-                if (listener->request() == FrameWakeResult::Failed && wake_failures != ~Serial{})
+                if (listener->request() == FrameWakeResult::Failed && wake_failures != ~Serial {})
                     ++wake_failures;
                 return true;
             });
@@ -167,7 +185,9 @@ class ContentSource {
             return Err(ContentError::InvalidValue);
         if (closed())
             return Err(ContentError::Closed);
-        state_->listeners.retain([](const auto &weak) { return !weak.expired(); });
+        state_->listeners.retain([](const auto &weak) {
+            return !weak.expired();
+        });
         auto listener = rstd::sync::Arc<FrameWaker>::make(rstd::move(waker));
         state_->listeners.push(listener.downgrade());
         return Ok(ContentSubscription(rstd::move(listener)));
@@ -184,13 +204,13 @@ class ContentSource {
             return Err(ContentError::WrongProducer);
         if (frame.info().frame_version <= state_->last_version)
             return Err(ContentError::StaleFrame);
-        if (state_->revision == ~Serial{})
+        if (state_->revision == ~Serial {})
             return Err(ContentError::Limit);
         state_->last_version = frame.info().frame_version;
         state_->latest = Some(rstd::move(frame));
         ++state_->revision;
         state_->notify();
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto clear() -> Result<empty, ContentError> {
         if (!valid())
@@ -198,27 +218,27 @@ class ContentSource {
         if (state_->closed)
             return Err(ContentError::Closed);
         if (state_->latest.is_none())
-            return Ok(empty{});
-        if (state_->revision == ~Serial{})
+            return Ok(empty {});
+        if (state_->revision == ~Serial {})
             return Err(ContentError::Limit);
         state_->latest = None();
         ++state_->revision;
         state_->notify();
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto close() -> Result<empty, ContentError> {
         if (!valid())
             return Err(ContentError::InvalidValue);
         if (state_->closed)
-            return Ok(empty{});
-        if (state_->revision == ~Serial{})
+            return Ok(empty {});
+        if (state_->revision == ~Serial {})
             return Err(ContentError::Limit);
         state_->latest = None();
         state_->closed = true;
         ++state_->revision;
         state_->notify();
         state_->listeners.clear();
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 } // namespace vui

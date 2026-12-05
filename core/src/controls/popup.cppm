@@ -5,10 +5,15 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui {
-enum class PopupCloseReason { Escape, OutsidePress, SystemBack };
-enum class EscapePolicy { Ignore, RequestClose };
-enum class OutsidePressPolicy { Ignore, RequestClose };
-enum class RestoreFocus { None, Previous };
+enum class PopupCloseReason { Escape,
+                              OutsidePress,
+                              SystemBack };
+enum class EscapePolicy { Ignore,
+                          RequestClose };
+enum class OutsidePressPolicy { Ignore,
+                                RequestClose };
+enum class RestoreFocus { None,
+                          Previous };
 struct PopupInputOptions {
     // An omitted boundary inherits the modal setting.
     Option<FocusBoundary> focus;
@@ -26,13 +31,13 @@ struct PopupInputOptions {
     auto operator==(const PopupInputOptions &) const -> bool = default;
 };
 struct PopupOptions {
-    bool modal{true}, owns_content{};
+    bool modal { true }, owns_content {};
     Option<UiId> initial_focus;
     Option<ScopeId> parent_scope;
-    RestoreFocus restore_focus{RestoreFocus::Previous};
-    EscapePolicy escape{EscapePolicy::Ignore};
-    OutsidePressPolicy outside_press{OutsidePressPolicy::Ignore};
-    Color backdrop{0, 0, 0, 0};
+    RestoreFocus restore_focus { RestoreFocus::Previous };
+    EscapePolicy escape { EscapePolicy::Ignore };
+    OutsidePressPolicy outside_press { OutsidePressPolicy::Ignore };
+    Color backdrop { 0, 0, 0, 0 };
     // When outside pointers pass through, treat this subtree as part of the popup for dismissal.
     Option<UiId> outside_press_exempt;
     PopupInputOptions input;
@@ -49,8 +54,8 @@ class Popup {
         FocusBookmark bookmark;
         Signal<void(PopupCloseReason)> requested;
         rstd::rc::Weak<State> self;
-        Serial identity{new_session()};
-        bool opened{}, owns_root{};
+        Serial identity { new_session() };
+        bool opened {}, owns_root {};
         State(UiSession &s, UiId r, UiId c, PopupOptions o, bool owned)
             : session(s), root(r), content(c), options(o), lifetime(s.document().bindings().make()), owns_root(owned) {}
         auto connect() -> Result<empty, ControlError>;
@@ -66,7 +71,7 @@ class Popup {
     };
     struct RootBinding {
         rstd::rc::Weak<State> receiver;
-        Serial identity{};
+        Serial identity {};
     };
     Rc<State> state_;
     explicit Popup(Rc<State> state) : state_(rstd::move(state)) {}
@@ -86,12 +91,13 @@ class Popup {
         -> Result<Popup, ControlError>;
     auto set_options(PopupOptions options) -> Result<empty, ControlError>;
     auto set_content(UiId content) -> Result<empty, ControlError>;
-    auto root() const -> UiId { return state_ ? state_.get()->root : UiId{}; }
-    auto scope_id() const -> ScopeId { return state_ ? state_.get()->scope.id() : ScopeId{}; }
+    auto root() const -> UiId { return state_ ? state_.get()->root : UiId {}; }
+    auto scope_id() const -> ScopeId { return state_ ? state_.get()->scope.id() : ScopeId {}; }
     auto is_open() const -> bool;
     auto open() -> Result<empty, ControlError> { return change(true); }
     auto close() -> Result<empty, ControlError> { return change(false); }
-    template <class F> auto on_close_requested(F callback) -> Result<Binding, SignalError> {
+    template <class F>
+    auto on_close_requested(F callback) -> Result<Binding, SignalError> {
         if (!state_ || !state_.get()->lifetime.alive())
             return Err(SignalError::Closed);
         return state_.get()->requested.connect(state_.get()->session.document().bindings(), rstd::move(callback));
@@ -100,8 +106,7 @@ class Popup {
     auto bind_close_requested(rstd::rc::Weak<T> receiver, F callback) -> Result<Binding, SignalError> {
         if (!state_ || !state_.get()->lifetime.alive())
             return Err(SignalError::Closed);
-        return state_.get()->requested.bind(state_.get()->session.document().bindings(), rstd::move(receiver),
-                                            rstd::move(callback));
+        return state_.get()->requested.bind(state_.get()->session.document().bindings(), rstd::move(receiver), rstd::move(callback));
     }
 };
 } // namespace vui

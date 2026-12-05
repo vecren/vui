@@ -10,15 +10,22 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
-enum class PageRetention { SaveState, KeepMounted };
-enum class BackDisposition { Pop, Block, Bubble };
-enum class BackSource { Action, Keyboard, EdgeGesture, PlatformGesture };
-enum class PopDecision { Accepted, Rejected };
+enum class PageRetention { SaveState,
+                           KeepMounted };
+enum class BackDisposition { Pop,
+                             Block,
+                             Bubble };
+enum class BackSource { Action,
+                        Keyboard,
+                        EdgeGesture,
+                        PlatformGesture };
+enum class PopDecision { Accepted,
+                         Rejected };
 
 struct PageEntry {
     PageId id;
     Content content;
-    PageRetention retention{PageRetention::SaveState};
+    PageRetention retention { PageRetention::SaveState };
 };
 
 struct NavSnapshot {
@@ -32,8 +39,17 @@ struct PopRequest {
 };
 using PopAction = Action<PopDecision(const PopRequest &)>;
 
-enum class PagePhase { Entering, Current, Covered, Exiting, BackPreview };
-enum class BackInputError { Blocked, Bubble, NoPreview, Busy, InvalidSample, Stale };
+enum class PagePhase { Entering,
+                       Current,
+                       Covered,
+                       Exiting,
+                       BackPreview };
+enum class BackInputError { Blocked,
+                            Bubble,
+                            NoPreview,
+                            Busy,
+                            InvalidSample,
+                            Stale };
 
 class BackGesture {
     using Driver = Action<Result<empty, BackInputError>(Scalar, Option<bool>)>;
@@ -79,15 +95,15 @@ struct PageDecorator {
 
 struct NavDisplayOptions {
     NavTransitions transitions;
-    Index saved_state_capacity{128};
+    Index saved_state_capacity { 128 };
     Rc<const Vec<PageDecorator>> decorators;
 
-    auto clone() const -> NavDisplayOptions { return {transitions.clone(), saved_state_capacity, decorators}; }
+    auto clone() const -> NavDisplayOptions { return { transitions.clone(), saved_state_capacity, decorators }; }
 };
 
 [[clang::annotate("vui.compose.hook.v2")]]
 auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const NavDisplayOptions &options = {},
-                 CallSite site = {0, rstd::source_location::current()}) -> Element;
+                 CallSite site = { 0, rstd::source_location::current() }) -> Element;
 }
 
 export template <>

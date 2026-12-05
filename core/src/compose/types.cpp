@@ -21,14 +21,14 @@ void require(bool condition, ref<str> message, rstd::source_location source) {
 auto CallIdentity::same_group(const CallIdentity &other) const -> bool {
     if (site != other.site || groups.len() != other.groups.len())
         return false;
-    for (usize index{}; index < groups.len(); ++index)
+    for (usize index {}; index < groups.len(); ++index)
         if (groups[index] != other.groups[index])
             return false;
     return true;
 }
 
 auto CallIdentity::memory_key(Option<Key> explicit_key) const -> Key {
-    auto name = rstd::format("{}:{}:{}", groups.len(), site, explicit_key.is_some() ? Serial{} : occurrence);
+    auto name = rstd::format("{}:{}:{}", groups.len(), site, explicit_key.is_some() ? Serial {} : occurrence);
     for (const auto &group : groups) {
         auto value = group.encoded();
         name.push_str(rstd::format("/{}", value.as_str()).as_str());
@@ -37,7 +37,7 @@ auto CallIdentity::memory_key(Option<Key> explicit_key) const -> Key {
         auto value = explicit_key->encoded();
         name.push_str(rstd::format("/{}", value.as_str()).as_str());
     }
-    return Key{name.as_str()};
+    return Key { name.as_str() };
 }
 
 auto ComposeError::operator=(ComposeError other) -> ComposeError & {
@@ -78,7 +78,7 @@ void ComposeSignal::report(ComposeError value, Option<Serial> committed) {
         value.revision = document->revision();
     if (diagnostics.entries.len() < usize(64))
         diagnostics.entries.push(ComposeError(value));
-    else if (diagnostics.omitted != ~Serial{})
+    else if (diagnostics.omitted != ~Serial {})
         ++diagnostics.omitted;
     error = Some(rstd::move(value));
 }

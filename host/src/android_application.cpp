@@ -18,7 +18,7 @@ struct AndroidApplication::Impl {
     Option<Box<detail::AndroidHost>> host;
     Option<Box<ThreadedFrames>> frames;
     Option<Box<SessionRunner<ThreadedFrames>>> runner;
-    bool initialized{}, failed{}, closed{};
+    bool initialized {}, failed {}, closed {};
 };
 AndroidApplication::AndroidApplication() : data_(Box<Impl>::make()) {}
 AndroidApplication::~AndroidApplication() {
@@ -46,10 +46,10 @@ auto AndroidApplication::request_capture() -> Result<Serial, FrameRequestError> 
     return data_->frames.is_some() ? (*data_->frames)->request_capture() : Err(FrameRequestError::Busy);
 }
 auto AndroidApplication::snapshot() -> RenderSnapshot {
-    return data_->frames.is_some() ? (*data_->frames)->snapshot() : RenderSnapshot{};
+    return data_->frames.is_some() ? (*data_->frames)->snapshot() : RenderSnapshot {};
 }
 auto AndroidApplication::metrics() const -> AndroidMetrics {
-    return data_->host.is_some() ? (*data_->host)->metrics() : AndroidMetrics{};
+    return data_->host.is_some() ? (*data_->host)->metrics() : AndroidMetrics {};
 }
 void AndroidApplication::set_system_bar_icons(AndroidSystemBarIcons status, AndroidSystemBarIcons navigation) {
     if (data_->host.is_some())
@@ -59,9 +59,9 @@ void AndroidApplication::set_input_tracing(bool enabled) {
     if (data_->host.is_some())
         (*data_->host)->tracing(enabled);
 }
-auto AndroidApplication::before_advance(const HostEvents &) -> Result<empty, UiError> { return Ok(empty{}); }
-auto AndroidApplication::after_advance(const AdvanceResult &) -> Result<empty, UiError> { return Ok(empty{}); }
-auto AndroidApplication::on_frame_event(const FrameEvent &) -> Result<empty, UiError> { return Ok(empty{}); }
+auto AndroidApplication::before_advance(const HostEvents &) -> Result<empty, UiError> { return Ok(empty {}); }
+auto AndroidApplication::after_advance(const AdvanceResult &) -> Result<empty, UiError> { return Ok(empty {}); }
+auto AndroidApplication::on_frame_event(const FrameEvent &) -> Result<empty, UiError> { return Ok(empty {}); }
 } // namespace vui::host
 
 namespace vui::host::detail {
@@ -75,14 +75,11 @@ struct AndroidBridge {
     }
     static void failure(AndroidApplication &app, const char *operation, const gpu::Error &error) {
         app.data_->failed = true;
-        __android_log_print(ANDROID_LOG_ERROR, "Vui", "%s failed: stage=%u vk=%d", operation, unsigned(error.stage),
-                            int(error.result));
+        __android_log_print(ANDROID_LOG_ERROR, "Vui", "%s failed: stage=%u vk=%d", operation, unsigned(error.stage), int(error.result));
         if (error.text.is_some())
             __android_log_print(ANDROID_LOG_ERROR, "Vui", "text error=%u", unsigned(*error.text));
         auto message = [](const char *kind, ref<str> text) {
-            __android_log_print(ANDROID_LOG_ERROR, "Vui", "%s: %.*s", kind,
-                                int(rstd::cmp::min(text->len(), usize(2048)).to_primitive()),
-                                reinterpret_cast<const char *>(text->as_bytes().as_raw_ptr()));
+            __android_log_print(ANDROID_LOG_ERROR, "Vui", "%s: %.*s", kind, int(rstd::cmp::min(text->len(), usize(2048)).to_primitive()), reinterpret_cast<const char *>(text->as_bytes().as_raw_ptr()));
         };
         auto diagnostic = [&](const vrento::ErrorDiagnostic &value) {
             message("backend", value.message.as_str());
@@ -99,7 +96,7 @@ struct AndroidBridge {
             diagnostic(error.graph_error->diagnostic);
     }
     static auto create(JNIEnv *env, jobject view) -> jlong {
-        JavaVM *vm{};
+        JavaVM *vm {};
         if (env->GetJavaVM(&vm) != JNI_OK || !vectext::initialize_android_text(vm)) {
             __android_log_print(ANDROID_LOG_ERROR, "Vui", "initialize Android fonts failed");
             return 0;
@@ -115,16 +112,28 @@ struct AndroidBridge {
             return 0;
         }
         auto &input = data.session.input();
-        input.set_native_long_press_timeout([&host] { return host.long_press_timeout_ns(); });
-        input.set_native_haptic_feedback([&host](HapticFeedback feedback) { return host.perform_haptic_feedback(feedback); });
+        input.set_native_long_press_timeout([&host] {
+            return host.long_press_timeout_ns();
+        });
+        input.set_native_haptic_feedback([&host](HapticFeedback feedback) {
+            return host.perform_haptic_feedback(feedback);
+        });
         input.set_native_capture([](PointerKind kind, bool) {
             return kind == PointerKind::Mouse ? NativeCaptureResult::Unsupported : NativeCaptureResult::Succeeded;
         });
         (void)input.set_native_text_input_state(
-            [&host](Option<TextInputState> state) { return host.text_input(rstd::move(state)); });
-        (void)input.set_clipboard([&host] { return host.read_clipboard(); },
-                                  [&host](ref<str> text) { return host.write_clipboard(text); });
-        (void)input.set_clipboard_request([&host](Serial id) { return host.request_clipboard(id); });
+            [&host](Option<TextInputState> state) {
+                return host.text_input(rstd::move(state));
+            });
+        (void)input.set_clipboard([&host] {
+            return host.read_clipboard();
+        },
+                                  [&host](ref<str> text) {
+                                      return host.write_clipboard(text);
+                                  });
+        (void)input.set_clipboard_request([&host](Serial id) {
+            return host.request_clipboard(id);
+        });
         (void)input.set_clipboard_write_request([&host](Serial id, Serial activation, ref<str> text) {
             return host.request_clipboard_write(id, activation, text);
         });
@@ -187,14 +196,20 @@ struct AndroidBridge {
         auto &host = **data.host;
         if (data.failed || data.closed || data.runner.is_none())
             return -1;
-        auto hooks = callback_hooks([&app](const HostEvents &events) { return app.before_advance(events); },
-                                    [&app](const AdvanceResult &result) { return app.after_advance(result); },
+        auto hooks = callback_hooks([&app](const HostEvents &events) {
+            return app.before_advance(events);
+        },
+                                    [&app](const AdvanceResult &result) {
+                                        return app.after_advance(result);
+                                    },
                                     [&app, &host](const FrameEvent &event) {
                                         if (event.type == FrameEventType::PresentQueued && event.frame.is_some())
                                             host.presented(event.frame->surface_generation);
                                         return app.on_frame_event(event);
                                     },
-                                    [&app] { return app.on_close_requested(); });
+                                    [&app] {
+                                        return app.on_close_requested();
+                                    });
         auto events = host.events();
         events.frame_opportunity = Some(frame_sequence);
         events.renderer_wake = technical_wake;
@@ -225,10 +240,9 @@ struct AndroidBridge {
             return -1;
         }
         const auto now = now_ns();
-        const bool frame = (*data.frames)->can_request_platform_frame() && (*data.frames)->needs_frame_opportunity(
-                               {now}, data.session.frame_requested() || data.session.continuous_advance());
+        const bool frame = (*data.frames)->can_request_platform_frame() && (*data.frames)->needs_frame_opportunity({ now }, data.session.frame_requested() || data.session.continuous_advance());
         constexpr int request_frame = 1 << 10;
-        return int((*data.runner)->next_wait({now})) | (frame ? request_frame : 0);
+        return int((*data.runner)->next_wait({ now })) | (frame ? request_frame : 0);
     }
     static auto semantics(JNIEnv *env, jlong handle) -> jobjectArray {
         auto &data = *get(handle).data_;
@@ -242,7 +256,7 @@ struct AndroidBridge {
             action > jint(SemanticsAction::LongPress) + 1)
             return false;
         auto position =
-            row >= 0 && column >= 0 ? Some(SemanticsPosition{Index(row), Index(column)}) : None<SemanticsPosition>();
+            row >= 0 && column >= 0 ? Some(SemanticsPosition { Index(row), Index(column) }) : None<SemanticsPosition>();
         auto result = data.session.semantics().perform(id, SemanticsAction(action - 1), position);
         return result.is_ok() && result.unwrap();
     }
@@ -274,8 +288,7 @@ JNIEXPORT jint JNICALL Java_io_vui_VuiView_nativePump(JNIEnv *, jclass, jlong ha
     auto present = expected > 0 ? Some(Serial(expected)) : None<Serial>();
     auto cutoff = deadline > 0 ? Some(Serial(deadline)) : None<Serial>();
     auto frame_id = vsync_id >= 0 ? Some(Serial(vsync_id)) : None<Serial>();
-    return AndroidBridge::pump(handle, {Serial(time), present, Some(Serial(sample)), cutoff, frame_id},
-                               Serial(sequence), technical_wake == JNI_TRUE);
+    return AndroidBridge::pump(handle, { Serial(time), present, Some(Serial(sample)), cutoff, frame_id }, Serial(sequence), technical_wake == JNI_TRUE);
 }
 JNIEXPORT jobjectArray JNICALL Java_io_vui_VuiView_nativeSemantics(JNIEnv *env, jclass, jlong handle) {
     return AndroidBridge::semantics(env, handle);
@@ -287,8 +300,7 @@ JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativePerformSemantics(JNIEnv *, 
     using namespace vui;
     using namespace rstd::prelude;
     auto text_link = link_revision ? Some(Serial(link)) : None<Serial>();
-    auto id = SemanticsId{{Serial(session), Index(slot), Serial(generation)}, Serial(mount), Serial(link_revision),
-                          text_link};
+    auto id = SemanticsId { { Serial(session), Index(slot), Serial(generation) }, Serial(mount), Serial(link_revision), text_link };
     return AndroidBridge::perform_semantics(handle, id, action, row, column);
 }
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeActive(JNIEnv *, jclass, jlong handle, jboolean value) {
@@ -302,7 +314,7 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeWindowFocus(JNIEnv *, jclass, j
 }
 JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativeBack(JNIEnv *, jclass, jlong handle) {
     auto &app = AndroidBridge::get(handle);
-    return app.session().input().platform_back({vui::PlatformBackPhase::Commit, 1}) || app.on_back_requested();
+    return app.session().input().platform_back({ vui::PlatformBackPhase::Commit, 1 }) || app.on_back_requested();
 }
 JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativeCanBack(JNIEnv *, jclass, jlong handle) {
     auto &app = AndroidBridge::get(handle);
@@ -312,7 +324,7 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeBackGesture(JNIEnv *, jclass, j
     if (phase < 0 || phase > int(vui::PlatformBackPhase::Cancel))
         return;
     auto &app = AndroidBridge::get(handle);
-    if (app.session().input().platform_back({vui::PlatformBackPhase(phase), progress}))
+    if (app.session().input().platform_back({ vui::PlatformBackPhase(phase), progress }))
         app.request_redraw();
 }
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeRedraw(JNIEnv *, jclass, jlong handle) {
@@ -326,8 +338,7 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeMetrics(JNIEnv *, jclass, jlong
                                                          jint right, jint bottom, jint ime_left, jint ime_top,
                                                          jint ime_right, jint ime_bottom) {
     auto &host = AndroidBridge::host(handle);
-    host.metrics(density, font_scale, refresh, {double(left), double(top), double(right), double(bottom)},
-                 {double(ime_left), double(ime_top), double(ime_right), double(ime_bottom)});
+    host.metrics(density, font_scale, refresh, { double(left), double(top), double(right), double(bottom) }, { double(ime_left), double(ime_top), double(ime_right), double(ime_bottom) });
     AndroidBridge::get(handle).on_metrics_changed(host.metrics());
 }
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativePointer(JNIEnv *env, jclass, jlong handle, jint action, jint pointer,
@@ -338,20 +349,19 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativePointer(JNIEnv *env, jclass, jl
     if (count < 0 || count > 2048 || points != count * 3)
         return;
     Vec<jlong> times;
-    times.resize(rstd::usize(count), jlong{});
+    times.resize(rstd::usize(count), jlong {});
     Vec<float> values;
-    values.resize(rstd::usize(points), float{});
+    values.resize(rstd::usize(points), float {});
     env->GetLongArrayRegion(history_times, 0, count, times.as_mut_slice().as_raw_ptr());
     env->GetFloatArrayRegion(history, 0, points, values.as_mut_slice().as_raw_ptr());
     Vec<vui::Serial> samples;
     for (auto value : times)
         samples.push(vui::Serial(value));
-    AndroidBridge::host(handle).pointer(action, pointer, tool, device, buttons, modifiers, time, x, y, pressure,
-                                        samples.as_slice(), values.as_slice());
+    AndroidBridge::host(handle).pointer(action, pointer, tool, device, buttons, modifiers, time, x, y, pressure, samples.as_slice(), values.as_slice());
 }
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeWheel(JNIEnv *, jclass, jlong handle, jint device, jfloat x, jfloat y,
                                                        jfloat dx_pixels, jfloat dy_pixels, jlong time, jint modifiers) {
-    AndroidBridge::host(handle).wheel(device, {x, y}, {dx_pixels, dy_pixels}, time, modifiers);
+    AndroidBridge::host(handle).wheel(device, { x, y }, { dx_pixels, dy_pixels }, time, modifiers);
 }
 JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativeKey(JNIEnv *, jclass, jlong handle, jint code, jboolean down,
                                                          jboolean repeat, jint modifiers, jint device, jlong time) {

@@ -43,7 +43,7 @@ struct TextLinkState {
                 handle_key(context, input);
             return;
         }
-        const PointerKey pointer{input.device, input.pointer};
+        const PointerKey pointer { input.device, input.pointer };
         if (input.type == EventType::PointerCancel || input.type == EventType::CaptureLost) {
             if (press && press->pointer == pointer && press->sequence == input.sequence)
                 press = None();
@@ -59,7 +59,7 @@ struct TextLinkState {
                 if (auto link = view->text_link_at(event.local)) {
                     // Keep the routed pointer sequence so scrolling can still win the gesture.
                     press =
-                        Some(Press{pointer, input.sequence, *link, view->text_links_revision, view->mount_generation});
+                        Some(Press { pointer, input.sequence, *link, view->text_links_revision, view->mount_generation });
                     context.prevent_default();
                     context.stop_propagation();
                 }
@@ -82,10 +82,10 @@ struct TextLinkState {
             return;
         auto link = context.focused_text_link();
         if (input.type == EventType::KeyDown) {
-            if (!link || input.modifiers != Modifiers{} || context.default_prevented())
+            if (!link || input.modifiers != Modifiers {} || context.default_prevented())
                 return;
             if (!key_press && !input.repeat)
-                key_press = Some(KeyPress{input.key, *link, context.focus_revision()});
+                key_press = Some(KeyPress { input.key, *link, context.focus_revision() });
             context.prevent_default();
             context.stop_propagation();
             return;
@@ -107,7 +107,8 @@ struct TextLinkState {
 } // namespace vui::compose
 
 namespace rstd {
-template <> struct Impl<vui::Behavior, vui::compose::TextLinkState> : ImplBase<vui::compose::TextLinkState> {
+template <>
+struct Impl<vui::Behavior, vui::compose::TextLinkState> : ImplBase<vui::compose::TextLinkState> {
     void handle(vui::EventContext &context, const vui::RoutedEvent &event) { self().handle(context, event); }
 };
 } // namespace rstd
@@ -117,7 +118,7 @@ namespace {
 struct TextLinkBehavior {
     using State = TextLinkState;
     TextLinkAction activate;
-    auto create() const -> State { return {activate, {}, {}}; }
+    auto create() const -> State { return { activate, {}, {} }; }
     void update(State &state, BehaviorContext &) const { state.activate = activate; }
     auto attach(State &, BehaviorContext &context, rstd::rc::Weak<State> receiver) const -> ComposeResult<EffectLease> {
         auto action = Box<rstd::dyn<rstd::FnMut<bool(Serial)>>>::make(
@@ -135,12 +136,14 @@ struct TextLinkBehavior {
             error.input = Some(binding.unwrap_err());
             return Err(rstd::move(error));
         }
-        return Ok(EffectLease([binding = binding.unwrap()]() mutable { binding.disconnect(); }));
+        return Ok(EffectLease([binding = binding.unwrap()]() mutable {
+            binding.disconnect();
+        }));
     }
 };
 } // namespace
 
 auto linked_text(UiTextValue value, TextLinkAction activate, source_location source) -> Element {
-    return text(rstd::move(value), source).behavior(Key{"vui.text-links"_str}, TextLinkBehavior{rstd::move(activate)});
+    return text(rstd::move(value), source).behavior(Key { "vui.text-links"_str }, TextLinkBehavior { rstd::move(activate) });
 }
 } // namespace vui::compose

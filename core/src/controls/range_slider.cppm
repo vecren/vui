@@ -7,12 +7,13 @@ using namespace rstd::prelude;
 
 export namespace vui {
 struct SliderRange {
-    Scalar start{}, end{1};
+    Scalar start {}, end { 1 };
     auto valid(const SliderOptions &options) const -> bool;
     friend auto operator==(const SliderRange &, const SliderRange &) -> bool = default;
 };
 
-enum class RangeSliderThumb { Start, End };
+enum class RangeSliderThumb { Start,
+                              End };
 
 struct RangeSliderStatus {
     SliderRange values, ratios;
@@ -45,8 +46,8 @@ class RangeSliderState {
     detail::SliderTouchGesture touch_;
     Option<RangeSliderThumb> thumb_;
     Option<Scalar> touch_tap_;
-    bool semantics_pending_{};
-    Scalar grab_{};
+    bool semantics_pending_ {};
+    Scalar grab_ {};
 
     auto thumb_id(RangeSliderThumb thumb) const -> UiId;
     auto selected(UiId target) const -> Option<RangeSliderThumb>;
@@ -79,7 +80,7 @@ class RangeSliderState {
     auto on_changed(UiDocument &ui, auto callback) -> Result<Binding, ControlError> {
         auto connected = changed_.connect(ui.bindings(), rstd::move(callback));
         if (connected.is_err())
-            return Err(ControlError{Some(UiError::Limit), {}});
+            return Err(ControlError { Some(UiError::Limit), {} });
         return Ok(rstd::move(connected).unwrap());
     }
     void handle(EventContext &context, const RoutedEvent &event);

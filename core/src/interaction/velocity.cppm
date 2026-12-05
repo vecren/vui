@@ -8,11 +8,11 @@ class VelocityTracker {
         PointerKey key;
         SequenceId sequence;
         Vec<PointerSample> samples;
-        bool active{true};
+        bool active { true };
     };
     Vec<Track> tracks_;
-    Serial window_ns_{100'000'000};
-    Serial rejected_{};
+    Serial window_ns_ { 100'000'000 };
+    Serial rejected_ {};
     auto track(PointerKey key) -> Track * {
         for (auto &value : tracks_)
             if (value.key == key)
@@ -36,7 +36,9 @@ class VelocityTracker {
             }
         }
         track.samples.retain(
-            [&](const PointerSample &value) { return sample.time.nanoseconds - value.time.nanoseconds <= window_ns_; });
+            [&](const PointerSample &value) {
+                return sample.time.nanoseconds - value.time.nanoseconds <= window_ns_;
+            });
         if (track.samples.len() >= usize(128))
             track.samples.remove(usize());
         track.samples.push(rstd::move(sample));
@@ -45,11 +47,11 @@ class VelocityTracker {
   public:
     explicit VelocityTracker(Serial window_ns = 100'000'000) : window_ns_(window_ns) {}
     void add(const InputEvent &event) {
-        PointerKey key{event.device, event.pointer};
+        PointerKey key { event.device, event.pointer };
         auto value = track(key);
         if (!value) {
             if (tracks_.len() >= usize(32)) {
-                for (usize i{}; i < tracks_.len(); ++i)
+                for (usize i {}; i < tracks_.len(); ++i)
                     if (!tracks_[i].active) {
                         tracks_.remove(i);
                         break;
@@ -59,7 +61,7 @@ class VelocityTracker {
                     return;
                 }
             }
-            tracks_.push({key, event.sequence, {}});
+            tracks_.push({ key, event.sequence, {} });
             value = track(key);
         }
         if (value->sequence != event.sequence || event.type == EventType::PointerDown) {
@@ -68,14 +70,14 @@ class VelocityTracker {
         }
         for (const auto &sample : event.history)
             append(*value, PointerSample(sample));
-        append(*value, {event.sample_time, event.position, event.pressure});
+        append(*value, { event.sample_time, event.position, event.pressure });
         value->active = event.type != EventType::PointerUp && event.type != EventType::PointerCancel;
     }
     auto velocity(PointerKey key) const -> Option<Point> {
         for (const auto &value : tracks_)
             if (value.key == key && value.samples.len() >= usize(2)) {
                 const auto &first = value.samples[usize()];
-                Scalar sum_t{}, sum_tt{}, sum_x{}, sum_y{}, sum_tx{}, sum_ty{};
+                Scalar sum_t {}, sum_tt {}, sum_x {}, sum_y {}, sum_tx {}, sum_ty {};
                 auto count = Scalar(value.samples.len().to_primitive());
                 for (const auto &sample : value.samples) {
                     auto t = Scalar(sample.time.nanoseconds - first.time.nanoseconds) / 1'000'000'000;
@@ -90,8 +92,8 @@ class VelocityTracker {
                 auto denominator = count * sum_tt - sum_t * sum_t;
                 if (denominator <= 0)
                     return None();
-                return Some(Point{(count * sum_tx - sum_t * sum_x) / denominator,
-                                  (count * sum_ty - sum_t * sum_y) / denominator});
+                return Some(Point { (count * sum_tx - sum_t * sum_x) / denominator,
+                                    (count * sum_ty - sum_t * sum_y) / denominator });
             }
         return None();
     }
@@ -104,14 +106,18 @@ class VelocityTracker {
             }
     }
     void remove(PointerKey key) {
-        tracks_.retain([&](const Track &value) { return value.key != key; });
+        tracks_.retain([&](const Track &value) {
+            return value.key != key;
+        });
     }
 };
-enum class PanAxis { Free, Horizontal, Vertical };
+enum class PanAxis { Free,
+                     Horizontal,
+                     Vertical };
 struct PanOptions {
-    Scalar threshold{8};
-    PanAxis axis{PanAxis::Free};
-    int priority{};
+    Scalar threshold { 8 };
+    PanAxis axis { PanAxis::Free };
+    int priority {};
 };
 class PanRecognizer {
     PanOptions options_;
@@ -126,7 +132,7 @@ class PanRecognizer {
     auto displacement(PointerKey key, Point position) const -> Option<Point> {
         for (const auto &start : starts_)
             if (start.key == key)
-                return Some(Point{position.x - start.position.x, position.y - start.position.y});
+                return Some(Point { position.x - start.position.x, position.y - start.position.y });
         return None();
     }
 
@@ -134,22 +140,24 @@ class PanRecognizer {
         const auto moved = displacement(key, position);
         if (!moved)
             return {};
-        const auto along = options_.axis == PanAxis::Free ? __builtin_hypot(moved->x, moved->y)
-                         : options_.axis == PanAxis::Horizontal ? __builtin_fabs(moved->x)
-                                                               : __builtin_fabs(moved->y);
+        const auto along = options_.axis == PanAxis::Free         ? __builtin_hypot(moved->x, moved->y)
+                           : options_.axis == PanAxis::Horizontal ? __builtin_fabs(moved->x)
+                                                                  : __builtin_fabs(moved->y);
         if (along <= options_.threshold)
             return {};
         const auto fraction = 1 - options_.threshold / along;
-        return {options_.axis == PanAxis::Vertical ? 0 : moved->x * fraction,
-                options_.axis == PanAxis::Horizontal ? 0 : moved->y * fraction};
+        return { options_.axis == PanAxis::Vertical ? 0 : moved->x * fraction,
+                 options_.axis == PanAxis::Horizontal ? 0 : moved->y * fraction };
     }
     auto observe(InputContext &, const InputPacket &packet) -> InputDecision {
-        PointerKey key{packet.input.device, packet.input.pointer};
+        PointerKey key { packet.input.device, packet.input.pointer };
         if (packet.input.type == EventType::PointerDown) {
-            starts_.retain([&](const Start &start) { return start.key != key; });
+            starts_.retain([&](const Start &start) {
+                return start.key != key;
+            });
             if (starts_.len() >= usize(32))
                 return InputDecision::reject();
-            starts_.push({key, packet.input.position});
+            starts_.push({ key, packet.input.position });
             return {};
         }
         if (packet.input.type == EventType::PointerMove)
@@ -164,20 +172,26 @@ class PanRecognizer {
                     return InputDecision::accept(options_.priority);
             }
         if (packet.input.type == EventType::PointerUp || packet.input.type == EventType::PointerCancel)
-            starts_.retain([&](const Start &start) { return start.key != key; });
+            starts_.retain([&](const Start &start) {
+                return start.key != key;
+            });
         return {};
     }
     void cancel(InputContext &context, CancelReason) {
         auto key = context.pointer();
-        starts_.retain([&](const Start &start) { return start.key != key; });
+        starts_.retain([&](const Start &start) {
+            return start.key != key;
+        });
     }
 };
-enum class DeltaSource { Pointer, Wheel, User };
+enum class DeltaSource { Pointer,
+                         Wheel,
+                         User };
 struct DeltaOffer {
     Point original, remaining;
-    ScrollUnit unit{ScrollUnit::Pixels};
-    SequenceId sequence{};
-    DeltaSource source{DeltaSource::User};
+    ScrollUnit unit { ScrollUnit::Pixels };
+    SequenceId sequence {};
+    DeltaSource source { DeltaSource::User };
     // An invalid node identifies surface coordinates.
     UiId coordinate_space;
     explicit DeltaOffer(Point amount, ScrollUnit units = ScrollUnit::Pixels, SequenceId sequence_id = 0,
@@ -193,7 +207,7 @@ struct DeltaOffer {
             return Err(InputError::InvalidEvent);
         remaining.x -= amount.x;
         remaining.y -= amount.y;
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 } // namespace vui

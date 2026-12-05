@@ -12,7 +12,8 @@ struct DocumentMutation {
     virtual auto apply(UiDocument &) -> Result<empty, UiError> = 0;
 };
 
-template <class F> struct DocumentDeferred : DocumentMutation {
+template <class F>
+struct DocumentDeferred : DocumentMutation {
     F callback;
     DocumentDeferred(Serial id, F value) : DocumentMutation(id), callback(rstd::move(value)) {}
     auto apply(UiDocument &document) -> Result<empty, UiError> override { return callback(document); }

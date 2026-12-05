@@ -14,7 +14,7 @@ auto Gradient::create(GradientKind kind, Point start, Scalar start_radius, Point
         (spread != GradientSpread::Pad && spread != GradientSpread::Repeat && spread != GradientSpread::Reflect) ||
         (interpolation != GradientInterpolation::LinearRgb && interpolation != GradientInterpolation::Srgb))
         return Err(UiError::InvalidValue);
-    Scalar previous{};
+    Scalar previous {};
     for (const auto &stop : stops) {
         if (!finite(stop.offset) || stop.offset < previous || stop.offset > 1 || !stop.color.valid() ||
             !finite(stop.opacity) || stop.opacity < 0 || stop.opacity > 1)
@@ -22,7 +22,7 @@ auto Gradient::create(GradientKind kind, Point start, Scalar start_radius, Point
         previous = stop.offset;
     }
     return Ok(Gradient(rstd::sync::Arc<Data>::make(
-        Data{kind, start, end, start_radius, end_radius, Vec<GradientStop>::from(stops), spread, interpolation})));
+        Data { kind, start, end, start_radius, end_radius, Vec<GradientStop>::from(stops), spread, interpolation })));
 }
 
 auto Gradient::linear(Point start, Point end, slice<GradientStop> stops, GradientSpread spread,

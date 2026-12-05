@@ -32,14 +32,15 @@ void WaylandText::record_commit(const TextInputState *state, bool has_surroundin
     ++serial_;
     if (commits_.len() >= usize(256))
         commits_.remove(usize());
-    commits_.push({serial_, state ? state->request.session : 0, epoch_,
-                   state && has_surrounding ? TextSurrounding(state->surrounding) : TextSurrounding{}});
+    commits_.push({ serial_, state ? state->request.session : 0, epoch_, state && has_surrounding ? TextSurrounding(state->surrounding) : TextSurrounding {} });
 }
 
 auto WaylandText::rect(Rect area, rstd::int32_t &x, rstd::int32_t &y, rstd::int32_t &w, rstd::int32_t &h) -> bool {
     auto left = __builtin_floor(area.x), top = __builtin_floor(area.y);
     auto right = __builtin_ceil(area.x + area.width), bottom = __builtin_ceil(area.y + area.height);
-    auto valid = [](Scalar value) { return finite(value) && value >= -2147483648.0 && value <= 2147483647.0; };
+    auto valid = [](Scalar value) {
+        return finite(value) && value >= -2147483648.0 && value <= 2147483647.0;
+    };
     if (!valid(left) || !valid(top) || !valid(right) || !valid(bottom) || right - left > 2147483647.0 ||
         bottom - top > 2147483647.0)
         return false;
@@ -86,7 +87,7 @@ void WaylandText::apply_state() {
         clear_pending();
     }
     if (fresh) {
-        if (epoch_ == ~Serial{}) {
+        if (epoch_ == ~Serial {}) {
             failed_ = true;
             return;
         }
@@ -97,7 +98,7 @@ void WaylandText::apply_state() {
         enabled_ = true;
         sent_surrounding_ = false;
     }
-    rstd::int32_t x{}, y{}, w{}, h{};
+    rstd::int32_t x {}, y {}, w {}, h {};
     if (!rect(state.request.area, x, y, w, h)) {
         failed_ = true;
         return;
@@ -108,11 +109,8 @@ void WaylandText::apply_state() {
     if (text_changed && supports_surrounding) {
         String text = String::make(window->view());
         text.push(U'\0');
-        ffi::surrounding(input_, reinterpret_cast<const char *>(text.as_str()->as_bytes().as_ptr().as_raw_ptr()),
-                         rstd::int32_t(window->cursor), rstd::int32_t(window->anchor));
-        ffi::cause(input_, state.change_cause == TextChangeCause::Other
-                               ? ffi::ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER
-                               : ffi::ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_INPUT_METHOD);
+        ffi::surrounding(input_, reinterpret_cast<const char *>(text.as_str()->as_bytes().as_ptr().as_raw_ptr()), rstd::int32_t(window->cursor), rstd::int32_t(window->anchor));
+        ffi::cause(input_, state.change_cause == TextChangeCause::Other ? ffi::ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER : ffi::ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_INPUT_METHOD);
         sent_surrounding_ = true;
     }
     record_commit(&state, sent_surrounding_);
@@ -162,8 +160,8 @@ void WaylandText::preedit(void *data, ffi::zwp_text_input_v3 *, const char *text
         return;
     }
     self.pending_.preedit = rstd::move(payload).unwrap();
-    self.pending_.preedit_cursor = begin == -1 ? Some(TextPreeditCursor{0, 0, false})
-                                               : Some(TextPreeditCursor{Index(end), Index(begin), true, begin != end});
+    self.pending_.preedit_cursor = begin == -1 ? Some(TextPreeditCursor { 0, 0, false })
+                                               : Some(TextPreeditCursor { Index(end), Index(begin), true, begin != end });
     if (!self.pending_.valid())
         self.pending_invalid_ = true;
 }
@@ -172,7 +170,7 @@ void WaylandText::commit_string(void *data, ffi::zwp_text_input_v3 *, const char
     auto &self = *static_cast<WaylandText *>(data);
     self.pending_any_ = true;
     if (!text) {
-        self.pending_.commit = TextInput{};
+        self.pending_.commit = TextInput {};
         return;
     }
     auto decoded = rstd::ffi::CStr::from_ptr(text).to_str();
@@ -196,7 +194,7 @@ void WaylandText::done(void *data, ffi::zwp_text_input_v3 *, rstd::uint32_t seri
         self.pending_.preedit = TextInput::create(""_str).unwrap();
         self.pending_any_ = true;
     }
-    const Commit *matched{};
+    const Commit *matched {};
     for (const auto &entry : self.commits_)
         if (entry.serial == serial)
             matched = &entry;
@@ -216,8 +214,10 @@ void WaylandText::done(void *data, ffi::zwp_text_input_v3 *, rstd::uint32_t seri
                 !view->is_char_boundary(usize(high + self.pending_.delete_after)))
                 valid = false;
             else
-                self.pending_.expected_surrounding = Some(TextSurroundingRevision{
-                    matched->surrounding.text.identity(), matched->surrounding.anchor, matched->surrounding.cursor});
+                self.pending_.expected_surrounding = Some(TextSurroundingRevision {
+                    matched->surrounding.text.identity(),
+                    matched->surrounding.anchor,
+                    matched->surrounding.cursor });
         }
     }
     if (valid) {
@@ -272,7 +272,7 @@ auto WaylandText::set_state(Option<TextInputState> state) -> NativeTextInputResu
         apply_state();
         return NativeTextInputResult::Succeeded;
     }
-    rstd::int32_t x{}, y{}, w{}, h{};
+    rstd::int32_t x {}, y {}, w {}, h {};
     if (!state->valid() || !rect(state->request.area, x, y, w, h))
         return NativeTextInputResult::Failed;
     desired_ = Some(TextInputState(*state));

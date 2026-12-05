@@ -6,34 +6,45 @@ using namespace rstd::prelude;
 namespace vui::host {
 auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::Error> {
     if (session.set_frame_waker(window.event_waker()).is_err()) {
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     }
     session.input().set_native_capture(
-        [&window](PointerKind kind, bool enabled) { return window.capture(kind, enabled); });
+        [&window](PointerKind kind, bool enabled) {
+            return window.capture(kind, enabled);
+        });
     if (session.input().set_native_pointer_cursor([&window](Option<PointerCursorState> state) {
-            window.set_pointer_cursor(state);
-        }).is_err()) {
-        return Err(gpu::Error{gpu::Stage::State});
+                           window.set_pointer_cursor(state);
+                       })
+            .is_err()) {
+        return Err(gpu::Error { gpu::Stage::State });
     }
     if (session.input()
             .set_native_text_input_state(
-                [&window](Option<TextInputState> state) { return window.set_text_input(rstd::move(state)); })
+                [&window](Option<TextInputState> state) {
+                    return window.set_text_input(rstd::move(state));
+                })
             .is_err()) {
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     }
     if (session.input()
-            .set_clipboard([]() -> Result<String, ClipboardError> { return Err(ClipboardError::Unsupported); },
-                           [&window](ref<str> text) { return window.write_clipboard(text); })
+            .set_clipboard([]() -> Result<String, ClipboardError> {
+                return Err(ClipboardError::Unsupported);
+            },
+                           [&window](ref<str> text) {
+                               return window.write_clipboard(text);
+                           })
             .is_err() ||
-        session.input().set_clipboard_request([&window](Serial id) { return window.request_clipboard(id); }).is_err() ||
-        session.input()
-            .set_clipboard_write_request([&window](Serial id, Serial activation, ref<str> text) {
-                return window.request_clipboard_write(id, activation, text);
-            })
+        session.input().set_clipboard_request([&window](Serial id) {
+                           return window.request_clipboard(id);
+                       })
+            .is_err() ||
+        session.input().set_clipboard_write_request([&window](Serial id, Serial activation, ref<str> text) {
+                           return window.request_clipboard_write(id, activation, text);
+                       })
             .is_err()) {
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto WindowDriver::wait(Index milliseconds) -> HostEvents {
@@ -46,12 +57,10 @@ auto WindowDriver::wait(Index milliseconds) -> HostEvents {
     auto events = rstd::move(result).unwrap();
     auto extent = window.configured()
                       ? (events.surface.pixel_size
-                             ? VkExtent2D{events.surface.pixel_size->width, events.surface.pixel_size->height}
+                             ? VkExtent2D { events.surface.pixel_size->width, events.surface.pixel_size->height }
                              : window.pixel_extent())
-                      : VkExtent2D{};
-    return {rstd::move(events.input), events.surface,       extent, events.redraw,
-            events.close_requested,   events.dropped_input, {},     events.minimized,
-            events.suspended, events.frame_opportunity, events.renderer_wake};
+                      : VkExtent2D {};
+    return { rstd::move(events.input), events.surface, extent, events.redraw, events.close_requested, events.dropped_input, {}, events.minimized, events.suspended, events.frame_opportunity, events.renderer_wake };
 }
 
 struct Application::Execution {
@@ -59,7 +68,7 @@ struct Application::Execution {
     SessionRunner<ThreadedFrames> runner;
 
     Execution(UiSession &session, Option<FrameWaker> waker, gpu::DrawOptions draw, bool diagnostics)
-        : frames(session, true, rstd::move(waker), draw, diagnostics), runner(session, frames, {diagnostics}) {}
+        : frames(session, true, rstd::move(waker), draw, diagnostics), runner(session, frames, { diagnostics }) {}
 };
 
 Application::Application() = default;
@@ -75,10 +84,9 @@ Application::~Application() {
 
 auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> {
     if (opened_ || finished_)
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     auto opened =
-        window_.open(options.title, options.width, options.height, options.backend, options.decoration,
-                     options.client_shadow, options.client_corner_radius, options.transparency, options.app_id);
+        window_.open(options.title, options.width, options.height, options.backend, options.decoration, options.client_shadow, options.client_corner_radius, options.transparency, options.app_id);
     if (opened.is_err())
         return opened;
     auto initialized = renderer_.initialize(window_, options.validation, options.readback);
@@ -94,12 +102,11 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
         return connected;
     }
     options.draw.timings |= options.diagnostics;
-    execution_ = Some(Box<Execution>::make(session_, window_.make_waker(detail::WindowWake::Renderer), options.draw,
-                                           options.diagnostics));
+    execution_ = Some(Box<Execution>::make(session_, window_.make_waker(detail::WindowWake::Renderer), options.draw, options.diagnostics));
     (*execution_)->frames.set_frame_interval(frame_interval_ns_);
     (void)(*execution_)->frames.set_present_mode(presentation_);
     opened_ = true;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void Application::set_frame_interval(Serial value) {
@@ -113,15 +120,15 @@ void Application::set_frame_interval(Serial value) {
 
 auto Application::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error> {
     if (!opened_ || finished_)
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     return (*execution_)->frames.set_retained_image_cache_bytes(bytes);
 }
 
 auto Application::set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
     if (finished_ || unsigned(mode) > unsigned(gpu::PresentMode::FifoRelaxed))
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     if (presentation_ == mode)
-        return Ok(empty{});
+        return Ok(empty {});
     if (execution_.is_some()) {
         auto configured = (*execution_)->frames.set_present_mode(mode);
         if (configured.is_err())
@@ -129,7 +136,7 @@ auto Application::set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::
     }
     presentation_ = mode;
     request_redraw();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void Application::request_close() {
@@ -160,27 +167,35 @@ auto Application::request_capture(CaptureSelection selection) -> Result<Serial, 
 }
 
 auto Application::snapshot() -> RenderSnapshot {
-    return execution_.is_some() ? (*execution_)->frames.snapshot() : RenderSnapshot{};
+    return execution_.is_some() ? (*execution_)->frames.snapshot() : RenderSnapshot {};
 }
 
 auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake) -> Result<RunStats, RunError> {
     if (!opened_ || running_ || finished_)
-        return Err(RunError{RunStage::State});
+        return Err(RunError { RunStage::State });
     auto &execution = **execution_;
     auto started = execution.frames.start(renderer_);
     if (started.is_err())
-        return Err(RunError{RunStage::Frame, {}, Some(started.unwrap_err())});
+        return Err(RunError { RunStage::Frame, {}, Some(started.unwrap_err()) });
     auto callbacks = callback_hooks(
         [&](const HostEvents &events) {
             execution.frames.set_diagnostic_surface(events.surface);
             return hooks->before_advance(events);
         },
-        [&hooks](const AdvanceResult &result) { return hooks->after_advance(result); },
-        [&hooks](const FrameEvent &event) { return hooks->on_frame_event(event); },
-        [&hooks] { return hooks->on_close_requested(); });
-    WindowDriver driver{window_};
+        [&hooks](const AdvanceResult &result) {
+            return hooks->after_advance(result);
+        },
+        [&hooks](const FrameEvent &event) {
+            return hooks->on_frame_event(event);
+        },
+        [&hooks] {
+            return hooks->on_close_requested();
+        });
+    WindowDriver driver { window_ };
     running_ = true;
-    auto result = execution.runner.run(driver, callbacks, [&](const HostEvents &events) { return (*wake)(events); });
+    auto result = execution.runner.run(driver, callbacks, [&](const HostEvents &events) {
+        return (*wake)(events);
+    });
     running_ = false;
     execution.frames.join();
     opened_ = false;

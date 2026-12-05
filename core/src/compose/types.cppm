@@ -7,8 +7,8 @@ using rstd::rc::Rc;
 export namespace vui::compose {
 class Key {
     String name_;
-    Serial number_{};
-    bool named_{};
+    Serial number_ {};
+    bool named_ {};
 
   public:
     explicit Key(Serial number) : number_(number) {}
@@ -30,11 +30,11 @@ class Key {
     }
 };
 struct CallSite {
-    Serial id{};
+    Serial id {};
     rstd::source_location source;
 };
 struct CallIdentity {
-    Serial site{}, occurrence{};
+    Serial site {}, occurrence {};
     Vec<Key> groups;
     explicit CallIdentity(Serial value = 0, Serial index = 0) : site(value), occurrence(index) {}
     CallIdentity(const CallIdentity &other) : site(other.site), occurrence(other.occurrence) {
@@ -67,14 +67,14 @@ enum class ComposeStage {
 };
 auto compose_operation_name(ComposeStage stage) -> ref<str>;
 struct ComposeError {
-    ComposeStage stage{ComposeStage::Evaluation};
+    ComposeStage stage { ComposeStage::Evaluation };
     Option<UiError> ui;
     Option<state::StateError> state;
     Option<InputError> input;
     Option<UiId> node;
     String path, operation;
-    Serial revision{}, attempt{};
-    bool committed{};
+    Serial revision {}, attempt {};
+    bool committed {};
     rstd::source_location source;
     explicit ComposeError(ComposeStage value = ComposeStage::Evaluation, Option<UiError> error = {})
         : stage(value), ui(error) {}
@@ -85,7 +85,8 @@ struct ComposeError {
     ComposeError(ComposeError &&) = default;
     auto operator=(ComposeError other) -> ComposeError &;
 };
-template <class T> using ComposeResult = Result<T, ComposeError>;
+template <class T>
+using ComposeResult = Result<T, ComposeError>;
 [[noreturn]] void fail(ComposeError error, rstd::source_location source = rstd::source_location::current());
 void require(bool condition, ref<str> message, rstd::source_location source = rstd::source_location::current());
 
@@ -110,14 +111,14 @@ inline auto state_error(state::StateError error) -> ComposeError {
     return result;
 }
 struct CommitReport {
-    Serial revision{}, attempt{}, evaluations{};
-    usize created{}, updated{}, destroyed{};
-    Serial comparisons{}, skipped{};
-    usize visited_groups{};
+    Serial revision {}, attempt {}, evaluations {};
+    usize created {}, updated {}, destroyed {};
+    Serial comparisons {}, skipped {};
+    usize visited_groups {};
 };
 struct ComposeDiagnostics {
     Vec<ComposeError> entries;
-    Serial omitted{};
+    Serial omitted {};
 };
 class EffectKeys {
     Vec<Key> values_;
@@ -140,7 +141,7 @@ class EffectKeys {
     friend auto operator==(const EffectKeys &a, const EffectKeys &b) -> bool {
         if (a.values_.len() != b.values_.len())
             return false;
-        for (usize i{}; i < a.values_.len(); ++i)
+        for (usize i {}; i < a.values_.len(); ++i)
             if (a.values_[i] != b.values_[i])
                 return false;
         return true;
@@ -172,7 +173,7 @@ class EffectLease {
 };
 struct NodeLink {
     UiId id;
-    bool active{}, alive{true};
+    bool active {}, alive { true };
 };
 class NodeRef {
     Rc<NodeLink> link_;
@@ -188,14 +189,14 @@ class NodeRef {
     auto link() const -> Rc<NodeLink> { return link_.clone(); }
 };
 struct ComposeSignal {
-    UiDocument *document{};
+    UiDocument *document {};
     BindingGuard lifetime;
-    bool pending{true}, closed{};
+    bool pending { true }, closed {};
     Option<ComposeError> error;
-    Serial attempt{};
+    Serial attempt {};
     rstd::source_location source;
-    Serial committed_revision{};
-    bool published{};
+    Serial committed_revision {};
+    bool published {};
     ComposeDiagnostics diagnostics;
     void invalidate();
     void report(ComposeError value, Option<Serial> committed = {});

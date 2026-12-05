@@ -168,12 +168,11 @@ auto UiDocument::set_text_service(Box<TextService> service) -> Result<empty, UiE
 void UiDocument::measure_default_text_line_size() {
     default_text_line_size_ = None();
     constexpr auto alphabet = "abcdefghijklmnopqrstuvwxyz"_str;
-    if (auto layout = shape_text({.text = alphabet, .line_metrics = vectext::TextLineMetrics::PrimaryFont,
-                                .line_advance = vectext::TextLineAdvance::FontHeight}); layout.is_ok()) {
+    if (auto layout = shape_text({ .text = alphabet, .line_metrics = vectext::TextLineMetrics::PrimaryFont, .line_advance = vectext::TextLineAdvance::FontHeight }); layout.is_ok()) {
         const auto line = layout->lines()[usize()];
         if (line.logical.width > 0 && line.logical.height > 0)
-            default_text_line_size_ = Some(Size{line.logical.width / Scalar(alphabet->len().to_primitive()),
-                                               line.logical.height});
+            default_text_line_size_ = Some(Size { line.logical.width / Scalar(alphabet->len().to_primitive()),
+                                                  line.logical.height });
     }
 }
 
@@ -190,16 +189,16 @@ auto UiDocument::text_fonts_changed() -> Result<empty, UiError> {
         return Err(UiError::Routing);
     if (observes_default_text_line_size_)
         measure_default_text_line_size();
-    for (usize index{}; index < slots_.len(); ++index) {
+    for (usize index {}; index < slots_.len(); ++index) {
         auto &slot = slots_[index];
         if (slot.node.is_some() && slot.node->text.is_some()) {
             (*slot.node->text)->dirty = true;
-            dirty_measure({session_, static_cast<Index>(index.to_primitive()), slot.generation});
+            dirty_measure({ session_, static_cast<Index>(index.to_primitive()), slot.generation });
         }
     }
     mark_layout_dirty({});
     changed(false);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::shape_text(TextRequest request) -> Result<TextLayout, UiError> {
@@ -223,7 +222,7 @@ auto UiDocument::set_text(UiId id, ref<str> value) -> Result<empty, UiError> {
         return Err(UiError::PropertyOwned);
     if ((**node->text).value.as_str() != value)
         write_text(id, *node, String::make(value));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_text(UiId id, const TextBoundaries &value) -> Result<empty, UiError> {
@@ -238,7 +237,7 @@ auto UiDocument::set_text(UiId id, const TextBoundaries &value) -> Result<empty,
         return Err(UiError::PropertyOwned);
     if ((**node->text).boundaries != value)
         write_text(id, *node, String::make(value.text()), TextBoundaries(value));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_text_format(UiId id, TextFormat format) -> Result<empty, UiError> {
@@ -257,7 +256,7 @@ auto UiDocument::set_text_format(UiId id, TextFormat format) -> Result<empty, Ui
         text.dirty = true;
         changed(true, Some(id));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_text_font_spans(UiId id, TextFontSpans spans) -> Result<empty, UiError> {
@@ -274,7 +273,7 @@ auto UiDocument::set_text_font_spans(UiId id, TextFontSpans spans) -> Result<emp
         text.dirty = true;
         changed(true, Some(id));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_text_font_spans(UiId id, slice<TextFontSpan> spans) -> Result<empty, UiError> {
@@ -304,7 +303,7 @@ auto UiDocument::set_text_effects(UiId id, TextEffects effects) -> Result<empty,
         node->paint_dirty = true;
         changed(false, Some(id));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_text_character_spacing(UiId id, Scalar value) -> Result<empty, UiError> {
@@ -318,7 +317,7 @@ auto UiDocument::set_text_character_spacing(UiId id, Scalar value) -> Result<emp
     if (property_occupied(*node, PresentationProperty::CharacterSpacing))
         return Err(UiError::PropertyOwned);
     write_character_spacing(id, *node, value);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_text_color(UiId id, Color color) -> Result<empty, UiError> {
@@ -332,7 +331,7 @@ auto UiDocument::set_text_color(UiId id, Color color) -> Result<empty, UiError> 
     if (property_occupied(*node, PresentationProperty::TextColor))
         return Err(UiError::PropertyOwned);
     write_text_color(id, *node, color);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_text_colors(UiId id, TextColors colors) -> Result<empty, UiError> {
@@ -348,7 +347,7 @@ auto UiDocument::set_text_colors(UiId id, TextColors colors) -> Result<empty, Ui
         node->paint_dirty = true;
         changed(false, Some(id));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_text_colors(UiId id, slice<TextColorSpan> spans) -> Result<empty, UiError> {
@@ -378,7 +377,7 @@ auto UiDocument::set_text_decorations(UiId id, TextDecorations decorations) -> R
         node->paint_dirty = true;
         changed(false, Some(id));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_text_decorations(UiId id, slice<TextDecorationSpan> spans) -> Result<empty, UiError> {
@@ -414,7 +413,7 @@ auto UiDocument::set_text_inline_images(UiId id, TextInlineImages images) -> Res
         } else
             changed(false, Some(id));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::text_links_revision(UiId id) const -> Result<Serial, UiError> {
@@ -444,8 +443,7 @@ auto UiDocument::text_placement(UiId id) -> Result<TextPlacement, UiError> {
         return Err(result.unwrap_err());
     auto layout = rstd::move(result).unwrap();
     auto &node = *resolve(id);
-    return Ok(TextPlacement{rstd::move(layout), text_origin(node),
-                            node.modifiers.is_empty() ? Transform{} : node.modifier_content_transform});
+    return Ok(TextPlacement { rstd::move(layout), text_origin(node), node.modifiers.is_empty() ? Transform {} : node.modifier_content_transform });
 }
 
 auto UiDocument::text_error(UiId id) -> Result<Option<TextError>, UiError> {

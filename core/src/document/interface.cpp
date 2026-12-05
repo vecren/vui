@@ -100,7 +100,7 @@ auto UiDocument::patch_style(UiId id, const NodeStylePatch &patch) -> Result<emp
     auto before = node->style;
     node->style = checked.unwrap();
     style_changed(id, *node, before);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_layout(UiId id, LayoutStyle value) -> Result<empty, UiError> {
@@ -111,67 +111,67 @@ auto UiDocument::set_background(UiId id, Color value, Scalar radius) -> Result<e
     NodeStyle style;
     style.background = value;
     style.radius = radius;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::Background, NodeStyleField::Radius}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::Background, NodeStyleField::Radius }));
 }
 
 auto UiDocument::set_transform(UiId id, Transform value) -> Result<empty, UiError> {
     NodeStyle style;
     style.transform = value;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::Transform}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::Transform }));
 }
 
 auto UiDocument::set_opacity(UiId id, Scalar value) -> Result<empty, UiError> {
     NodeStyle style;
     style.opacity = value;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::Opacity}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::Opacity }));
 }
 
 auto UiDocument::set_z_index(UiId id, Scalar value) -> Result<empty, UiError> {
     NodeStyle style;
     style.z_index = value;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::ZIndex}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::ZIndex }));
 }
 
 auto UiDocument::set_content_tint(UiId id, Color value) -> Result<empty, UiError> {
     NodeStyle style;
     style.content_tint = value;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::ContentTint}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::ContentTint }));
 }
 
 auto UiDocument::set_paint_color(UiId id, Color value) -> Result<empty, UiError> {
     NodeStyle style;
     style.paint_color = value;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::PaintColor}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::PaintColor }));
 }
 
 auto UiDocument::set_clip(UiId id, Clip value) -> Result<empty, UiError> {
     NodeStyle style;
     style.clip = value;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::Clip}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::Clip }));
 }
 
 auto UiDocument::set_visible(UiId id, bool value) -> Result<empty, UiError> {
     NodeStyle style;
     style.visible = value;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::Visible}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::Visible }));
 }
 
 auto UiDocument::set_hit_self(UiId id, bool value) -> Result<empty, UiError> {
     NodeStyle style;
     style.hit_self = value;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::HitSelf}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::HitSelf }));
 }
 
 auto UiDocument::set_text_input_area(UiId id, Option<Rect> area) -> Result<empty, UiError> {
     NodeStyle style;
     style.text_input_area = area;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::TextInputArea}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::TextInputArea }));
 }
 
 auto UiDocument::set_text_input_action(UiId id, TextInputAction action) -> Result<empty, UiError> {
     NodeStyle style;
     style.text_input_action = action;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::TextInputAction}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::TextInputAction }));
 }
 
 auto UiDocument::set_interaction(UiId id, bool hit_test_visible, bool enabled, bool focusable)
@@ -180,8 +180,7 @@ auto UiDocument::set_interaction(UiId id, bool hit_test_visible, bool enabled, b
     style.hit_test_visible = hit_test_visible;
     style.enabled = enabled;
     style.focusable = focusable;
-    return patch_style(id, NodeStylePatch::select(style, {NodeStyleField::HitTestVisible, NodeStyleField::Enabled,
-                                                          NodeStyleField::Focusable}));
+    return patch_style(id, NodeStylePatch::select(style, { NodeStyleField::HitTestVisible, NodeStyleField::Enabled, NodeStyleField::Focusable }));
 }
 
 void UiDocument::revoke_property(Node &node, PresentationProperty property) {
@@ -193,7 +192,7 @@ void UiDocument::revoke_property(Node &node, PresentationProperty property) {
 
 auto UiDocument::read_property(UiId id, Node &node, PresentationProperty property, bool base) -> PropertyWrite {
     auto style = base ? node.style : effective_style(node);
-    PropertyWrite result{{id, property}};
+    PropertyWrite result { { id, property } };
     switch (property) {
     case PresentationProperty::Transform:
         result.value = AnimationValue::Matrix(style.transform);
@@ -223,7 +222,7 @@ auto UiDocument::read_property(UiId id, Node &node, PresentationProperty propert
         result.value = AnimationValue::Number(node.text.is_some() ? (*node.text)->character_spacing : Scalar(0));
         break;
     case PresentationProperty::TextColor:
-        result.value = AnimationValue::Tint(node.text.is_some() ? (*node.text)->color : Color{});
+        result.value = AnimationValue::Tint(node.text.is_some() ? (*node.text)->color : Color {});
         break;
     case PresentationProperty::Visible:
         result.value = AnimationValue::Number(style.visible ? 1 : 0);
@@ -234,7 +233,7 @@ auto UiDocument::read_property(UiId id, Node &node, PresentationProperty propert
         result.clip = style.clip;
         break;
     case PresentationProperty::ViewportOffset:
-        result.point = node.viewport.is_some() ? (*node.viewport)->requested : Point{};
+        result.point = node.viewport.is_some() ? (*node.viewport)->requested : Point {};
         break;
     }
     return result;
@@ -263,7 +262,7 @@ auto UiDocument::valid_property(const PropertyWrite &write, const Node &node) co
 
 void UiDocument::apply_property(Node &node, const PropertyWrite &write) {
     auto before = effective_style(node);
-    auto offset = node.viewport.is_some() ? (*node.viewport)->metrics.offset : Point{};
+    auto offset = node.viewport.is_some() ? (*node.viewport)->metrics.offset : Point {};
     switch (write.key.property) {
     case PresentationProperty::Transform:
         node.style.transform = write.value.as_Matrix().value;
@@ -308,7 +307,7 @@ void UiDocument::apply_property(Node &node, const PropertyWrite &write) {
     }
     }
     auto after = effective_style(node);
-    auto next_offset = node.viewport.is_some() ? (*node.viewport)->metrics.offset : Point{};
+    auto next_offset = node.viewport.is_some() ? (*node.viewport)->metrics.offset : Point {};
     input_style_changed(write.key.target, before, after);
     if (before.background != after.background)
         node.paint_dirty = true;
@@ -323,9 +322,9 @@ auto UiDocument::take_over(slice<PropertyKey> keys, TakeoverPolicy policy) -> Re
         return Err(UiError::Routing);
     if (keys.is_empty() || keys.len() > usize(256) || !lease_owner_.alive())
         return Err(UiError::InvalidValue);
-    if (next_lease_ == ~Serial{})
+    if (next_lease_ == ~Serial {})
         return Err(UiError::Limit);
-    for (usize i{}; i < keys.len(); ++i) {
+    for (usize i {}; i < keys.len(); ++i) {
         auto node = resolve(keys[i].target);
         if (!node || !mounted(keys[i].target))
             return Err(UiError::InvalidId);
@@ -337,7 +336,7 @@ auto UiDocument::take_over(slice<PropertyKey> keys, TakeoverPolicy policy) -> Re
             return Err(UiError::InvalidValue);
         if (keys[i].property == PresentationProperty::Visible && value_occupied(*node, UiValueProperty::Visible))
             return Err(UiError::PropertyOwned);
-        for (usize j{}; j < i; ++j)
+        for (usize j {}; j < i; ++j)
             if (keys[j] == keys[i])
                 return Err(UiError::InvalidValue);
         if ((keys[i].property == PresentationProperty::Width || keys[i].property == PresentationProperty::Height) &&
@@ -392,7 +391,7 @@ auto UiDocument::write_presentation(PresentationLease &lease, const Presentation
     auto state = lease.state_.get();
     if (driver.is_some() && state->driver.is_some() && !driver->same_binding(*state->driver))
         return Err(UiError::PropertyOwned);
-    for (usize i{}; i < state->keys.len(); ++i) {
+    for (usize i {}; i < state->keys.len(); ++i) {
         auto node = resolve(state->keys[i].target);
         if (!node || node->mount_generation != state->mounts[i])
             return Err(UiError::InvalidId);
@@ -400,17 +399,17 @@ auto UiDocument::write_presentation(PresentationLease &lease, const Presentation
         if (owner.is_none() || owner->get() != state)
             return Err(UiError::PropertyOwned);
     }
-    for (usize i{}; i < batch.writes().len(); ++i) {
+    for (usize i {}; i < batch.writes().len(); ++i) {
         const auto &write = batch.writes()[i];
         auto node = resolve(write.key.target);
         if (!node || !valid_property(write, *node))
             return Err(UiError::InvalidValue);
-        bool found{};
+        bool found {};
         for (const auto &key : state->keys)
             found |= key == write.key;
         if (!found)
             return Err(UiError::PropertyOwned);
-        for (usize j{}; j < i; ++j)
+        for (usize j {}; j < i; ++j)
             if (batch.writes()[j].key == write.key)
                 return Err(UiError::InvalidValue);
     }
@@ -423,7 +422,7 @@ auto UiDocument::write_presentation(PresentationLease &lease, const Presentation
             if (current.key == write.key)
                 current = write;
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::set_presentation(const PresentationBatch &batch) -> Result<empty, UiError> {
@@ -431,7 +430,7 @@ auto UiDocument::set_presentation(const PresentationBatch &batch) -> Result<empt
         return Err(UiError::Routing);
     if (batch.writes().len() > usize(256))
         return Err(UiError::Limit);
-    for (usize i{}; i < batch.writes().len(); ++i) {
+    for (usize i {}; i < batch.writes().len(); ++i) {
         const auto &write = batch.writes()[i];
         auto node = resolve(write.key.target);
         if (!node)
@@ -442,13 +441,13 @@ auto UiDocument::set_presentation(const PresentationBatch &batch) -> Result<empt
             return Err(UiError::PropertyOwned);
         if (write.key.property == PresentationProperty::Visible && value_occupied(*node, UiValueProperty::Visible))
             return Err(UiError::PropertyOwned);
-        for (usize j{}; j < i; ++j)
+        for (usize j {}; j < i; ++j)
             if (batch.writes()[j].key == write.key)
                 return Err(UiError::InvalidValue);
     }
     for (const auto &write : batch.writes())
         apply_property(*resolve(write.key.target), write);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::release_presentation(PresentationLease &lease, LeaseEndPolicy policy) -> Result<empty, UiError> {
@@ -464,7 +463,7 @@ auto UiDocument::release_presentation(PresentationLease &lease, LeaseEndPolicy p
             apply_property(*resolve(write.key.target), write);
     }
     lease.revoke();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void UiDocument::notify_targets() {
@@ -475,13 +474,15 @@ void UiDocument::notify_targets() {
             continue;
         auto &state = *target->get();
         auto node = resolve(state.node);
-        UiTargetStatus next{node != nullptr, node && mounted(state.node), node ? node->mount_generation : 0};
+        UiTargetStatus next { node != nullptr, node && mounted(state.node), node ? node->mount_generation : 0 };
         if (state.status != next) {
             state.status = next;
             changed_targets.push(rstd::move(*target));
         }
     }
-    value_targets_.retain([](const auto &weak) { return !weak.expired(); });
+    value_targets_.retain([](const auto &weak) {
+        return !weak.expired();
+    });
     for (auto &target : changed_targets) {
         auto &state = *target.get();
         Vec<Rc<UiTargetObserver>> callbacks;
@@ -491,7 +492,9 @@ void UiDocument::notify_targets() {
         for (auto &observer : callbacks)
             if (observer->guard.alive())
                 observer.get()->callback->operator()(state.status);
-        state.observers.retain([](const auto &observer) { return observer->guard.alive(); });
+        state.observers.retain([](const auto &observer) {
+            return observer->guard.alive();
+        });
     }
 }
 
@@ -523,24 +526,24 @@ auto UiDocument::image_target(UiId id) -> Result<UiPropertyTarget<Option<ImageDa
 
 auto UiDocument::apply_values(UiValueBatch batch) -> Result<usize, UiValueBatchError> {
     if (layout_active_ || painting_ || evaluating_ || editing_)
-        return Err(UiValueBatchError{usize(), UiError::Routing});
+        return Err(UiValueBatchError { usize(), UiError::Routing });
     if (batch.size() > usize(4096))
-        return Err(UiValueBatchError{usize(), UiError::Limit});
-    for (usize i{}; i < batch.entries_.len(); ++i) {
+        return Err(UiValueBatchError { usize(), UiError::Limit });
+    for (usize i {}; i < batch.entries_.len(); ++i) {
         const auto &entry = batch.entries_[i];
         if (!entry.writer || !entry.writer->active)
-            return Err(UiValueBatchError{i, UiError::Cancelled});
+            return Err(UiValueBatchError { i, UiError::Cancelled });
         const auto &target = *entry.writer->target;
         auto node = resolve(target.node);
         if (target.document != session_ || !node)
-            return Err(UiValueBatchError{i, UiError::InvalidId});
+            return Err(UiValueBatchError { i, UiError::InvalidId });
         if (!mounted(target.node) || node->mount_generation != entry.generation)
-            return Err(UiValueBatchError{i, UiError::Cancelled});
+            return Err(UiValueBatchError { i, UiError::Cancelled });
         auto owner = node->value_writer[unsigned(target.property)].upgrade();
         if (owner.is_none() || owner->get() != entry.writer.get())
-            return Err(UiValueBatchError{i, UiError::PropertyOwned});
+            return Err(UiValueBatchError { i, UiError::PropertyOwned });
     }
-    usize changed_count{};
+    usize changed_count {};
     for (auto &entry : batch.entries_) {
         const auto &target = *entry.writer->target;
         auto node = resolve(target.node);
@@ -561,24 +564,24 @@ auto UiDocument::apply_values(UiValueBatch batch) -> Result<usize, UiValueBatchE
 
 void UiDocument::GeometryObservations::unindex(Serial key, GeometryObserver &observer) {
     for (auto id : observer.dependencies) {
-        auto entries = by_node.get_mut(NodeKey{id}).unwrap();
+        auto entries = by_node.get_mut(NodeKey { id }).unwrap();
         entries->remove(key);
         if (entries->is_empty())
-            by_node.remove(NodeKey{id});
+            by_node.remove(NodeKey { id });
     }
     observer.dependencies.clear();
 }
 
 void UiDocument::GeometryObservations::index(Serial key, GeometryObserver &observer, const UiUpdate &snapshot) {
     unindex(key, observer);
-    const UiId endpoints[]{observer.source, observer.reference};
+    const UiId endpoints[] { observer.source, observer.reference };
     for (auto id : endpoints) {
         auto cursor = Some(id);
-        for (unsigned depth{}; cursor && depth < 256; ++depth) {
-            NodeKey node{*cursor};
+        for (unsigned depth {}; cursor && depth < 256; ++depth) {
+            NodeKey node { *cursor };
             auto entries = by_node.get_mut(node);
             if (!entries) {
-                by_node.insert(node, Subscribers{});
+                by_node.insert(node, Subscribers {});
                 entries = by_node.get_mut(node);
             }
             unsigned role = depth ? Ancestor : Endpoint;
@@ -611,12 +614,12 @@ void UiDocument::GeometryObservations::invalidate(const UiUpdate &snapshot) {
     if (base) {
         if (auto changes = snapshot.changes_from(*base)) {
             for (auto id : *changes) {
-                auto subscribers = by_node.get(NodeKey{id});
+                auto subscribers = by_node.get(NodeKey { id });
                 if (!subscribers)
                     continue;
                 const auto *before = base->get(id), *now = snapshot.get(id);
                 const bool path = !before || !now || before->parent != now->parent;
-                unsigned affected{};
+                unsigned affected {};
                 if (path || before->properties.transform != now->properties.transform ||
                     before->properties.visible != now->properties.visible) {
                     affected = Endpoint | Ancestor;
@@ -653,20 +656,20 @@ auto UiDocument::dispatch_text_layout_callbacks(const UiUpdate &snapshot) -> Res
     if (text_layout_observers_.is_empty() || !bindings_.open()) {
         text_layout_observers_.clear();
         pending_text_layouts_ = false;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     if (!pending_text_layouts_ && observed_text_revision_ == snapshot.revision() &&
         observed_text_layout_revision_ == snapshot.layout_revision())
-        return Ok(empty{});
+        return Ok(empty {});
     if (!frame_current(snapshot.revision())) {
         pending_text_layouts_ = true;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     observed_text_revision_ = snapshot.revision();
     observed_text_layout_revision_ = snapshot.layout_revision();
     pending_text_layouts_ = false;
     const auto count = text_layout_observers_.len();
-    for (usize i{}; i < count; ++i) {
+    for (usize i {}; i < count; ++i) {
         auto observer = text_layout_observers_[i].clone();
         if (!observer->subscriber.alive())
             continue;
@@ -678,7 +681,7 @@ auto UiDocument::dispatch_text_layout_callbacks(const UiUpdate &snapshot) -> Res
                 layout = Some(rstd::move(current).unwrap());
         }
         auto id = layout ? Some(layout->id()) : None<Serial>();
-        const auto mount = visual ? visual->mount_generation : Serial{};
+        const auto mount = visual ? visual->mount_generation : Serial {};
         if (observer->initialized && observer->published == id && observer->mount == mount)
             continue;
         if (observer.get()->changed.emit(layout).is_err())
@@ -694,7 +697,7 @@ auto UiDocument::dispatch_text_layout_callbacks(const UiUpdate &snapshot) -> Res
     text_layout_observers_.retain([&](const auto &observer) {
         return observer->subscriber.alive() && valid(observer->target);
     });
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result<empty, UiError> {
@@ -707,14 +710,14 @@ auto UiDocument::dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result
     if (text_layouts.is_err())
         return Err(text_layouts.unwrap_err());
     if (geometry_.observers.is_empty())
-        return Ok(empty{});
+        return Ok(empty {});
     if (!bindings_.open()) {
-        geometry_ = GeometryObservations{};
-        return Ok(empty{});
+        geometry_ = GeometryObservations {};
+        return Ok(empty {});
     }
     geometry_.stale = !frame_current(snapshot.revision());
     if (geometry_.stale)
-        return Ok(empty{});
+        return Ok(empty {});
     auto work = UiWorkProbes::span(active_work_probes_, UiWork::RelativeGeometry);
     auto counts = active_work_probes_ ? &active_work_probes_->counts(UiWork::RelativeGeometry) : nullptr;
     geometry_.invalidate(snapshot);
@@ -749,6 +752,6 @@ auto UiDocument::dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result
             break;
         }
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 } // namespace vui

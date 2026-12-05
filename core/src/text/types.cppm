@@ -5,10 +5,10 @@ using namespace rstd::prelude;
 
 export namespace vui {
 struct TextEffects {
-    Scalar outline_width{};
-    Color outline_color{0, 0, 0, 1};
+    Scalar outline_width {};
+    Color outline_color { 0, 0, 0, 1 };
     Point shadow_offset;
-    Color shadow_color{0, 0, 0, 0};
+    Color shadow_color { 0, 0, 0, 0 };
     auto valid() const -> bool {
         return finite(outline_width) && outline_width >= 0 && outline_width <= 16 && outline_color.valid() &&
                shadow_color.valid() && finite(shadow_offset.x) && finite(shadow_offset.y);
@@ -59,7 +59,7 @@ using vectext::TextQueries;
 using vectext::TextLayoutData;
 using vectext::TextLayout;
 class TextFormatValue {
-    static constexpr TextFormat defaults_{};
+    static constexpr TextFormat defaults_ {};
     TextFormat format_;
     Option<String> family_, language_;
 
@@ -86,8 +86,10 @@ class TextFormatValue {
     }
     auto view() const [[clang::lifetimebound]] -> TextFormat {
         auto format = format_;
-        if (family_) format.family = family_->as_str();
-        if (language_) format.language = language_->as_str();
+        if (family_)
+            format.family = family_->as_str();
+        if (language_)
+            format.language = language_->as_str();
         return format;
     }
 };
@@ -118,10 +120,10 @@ class TextColors {
     TextColors(TextColors &&) = default;
     auto operator=(TextColors &&) -> TextColors & = default;
     static auto create(ref<str> text, slice<TextColorSpan> spans) -> Result<TextColors, TextError> {
-        if (text->len() > usize(~Index{}))
+        if (text->len() > usize(~Index {}))
             return Err(TextError::InvalidValue);
         Vec<TextColorSpan> checked;
-        Index end{};
+        Index end {};
         for (auto span : spans) {
             if (span.range.start < end || span.range.start >= span.range.end || usize(span.range.end) > text->len() ||
                 !text->is_char_boundary(usize(span.range.start)) || !text->is_char_boundary(usize(span.range.end)) ||
@@ -135,17 +137,17 @@ class TextColors {
                 checked.push(rstd::move(span));
         }
         if (checked.is_empty())
-            return Ok(TextColors{});
+            return Ok(TextColors {});
         return Ok(TextColors(text, rstd::move(checked)));
     }
     auto spans() const -> slice<TextColorSpan> {
-        return data_.is_some() ? (*data_)->spans.as_slice() : slice<TextColorSpan>{};
+        return data_.is_some() ? (*data_)->spans.as_slice() : slice<TextColorSpan> {};
     }
     auto matches(ref<str> text) const -> bool { return data_.is_none() || (*data_)->text.as_str() == text; }
     // All glyphs in a shaping cluster use the color at its first byte.
     auto color(Index byte, Color fallback) const -> Color {
         auto values = spans();
-        usize first{}, last = values.len();
+        usize first {}, last = values.len();
         while (first < last) {
             auto middle = first + (last - first) / usize(2);
             const auto &span = values[middle];
@@ -167,11 +169,11 @@ class TextColors {
 };
 struct TextDecorationSpan {
     TextRange range;
-    Color background{0, 0, 0, 0}, underline{0, 0, 0, 0};
-    Scalar thickness{1}, offset{1};
-    Color strikethrough{0, 0, 0, 0};
-    Scalar strikethrough_thickness{1};
-    Option<Scalar> strikethrough_offset{}; // Baseline-relative; defaults to one third of the line ascent above it.
+    Color background { 0, 0, 0, 0 }, underline { 0, 0, 0, 0 };
+    Scalar thickness { 1 }, offset { 1 };
+    Color strikethrough { 0, 0, 0, 0 };
+    Scalar strikethrough_thickness { 1 };
+    Option<Scalar> strikethrough_offset {}; // Baseline-relative; defaults to one third of the line ascent above it.
     auto valid() const -> bool {
         return background.valid() && underline.valid() && finite(thickness) && thickness > 0 && finite(offset) &&
                strikethrough.valid() && finite(strikethrough_thickness) && strikethrough_thickness > 0 &&
@@ -182,7 +184,7 @@ struct TextDecorationSpan {
 struct TextDecorationRect {
     Rect bounds;
     Color color;
-    bool foreground{};
+    bool foreground {};
 };
 class TextDecorations {
     struct Data {
@@ -206,10 +208,10 @@ class TextDecorations {
     TextDecorations(TextDecorations &&) = default;
     auto operator=(TextDecorations &&) -> TextDecorations & = default;
     static auto create(ref<str> text, slice<TextDecorationSpan> spans) -> Result<TextDecorations, TextError> {
-        if (text->len() > usize(~Index{}))
+        if (text->len() > usize(~Index {}))
             return Err(TextError::InvalidValue);
         Vec<TextDecorationSpan> checked;
-        Index end{};
+        Index end {};
         for (auto span : spans) {
             if (span.range.start < end || span.range.start >= span.range.end || usize(span.range.end) > text->len() ||
                 !text->is_char_boundary(usize(span.range.start)) || !text->is_char_boundary(usize(span.range.end)) ||
@@ -227,11 +229,11 @@ class TextDecorations {
             checked.push(rstd::move(span));
         }
         if (checked.is_empty())
-            return Ok(TextDecorations{});
+            return Ok(TextDecorations {});
         return Ok(TextDecorations(text, rstd::move(checked)));
     }
     auto spans() const -> slice<TextDecorationSpan> {
-        return data_.is_some() ? (*data_)->spans.as_slice() : slice<TextDecorationSpan>{};
+        return data_.is_some() ? (*data_)->spans.as_slice() : slice<TextDecorationSpan> {};
     }
     auto matches(ref<str> text) const -> bool { return data_.is_none() || (*data_)->text.as_str() == text; }
     auto rects(const TextLayout &layout, Point origin = {}) const -> Result<Vec<TextDecorationRect>, TextError> {
@@ -245,16 +247,16 @@ class TextDecorations {
             if (boxes.is_err())
                 return Err(boxes.unwrap_err());
             for (const auto &box : boxes.unwrap()) {
-                Rect bounds{box.bounds.x + origin.x, box.bounds.y + origin.y, box.bounds.width, box.bounds.height};
+                Rect bounds { box.bounds.x + origin.x, box.bounds.y + origin.y, box.bounds.width, box.bounds.height };
                 if (!bounds.valid())
                     return Err(TextError::InvalidValue);
                 if (span.background.a > 0)
-                    result.push({bounds, span.background, false});
+                    result.push({ bounds, span.background, false });
                 auto append_line = [&](Color color, Scalar thickness, Scalar offset) -> bool {
-                    Rect line{bounds.x, box.baseline + origin.y + offset, bounds.width, thickness};
+                    Rect line { bounds.x, box.baseline + origin.y + offset, bounds.width, thickness };
                     if (!line.valid())
                         return false;
-                    result.push({line, color, true});
+                    result.push({ line, color, true });
                     return true;
                 };
                 if (span.underline.a > 0 && !append_line(span.underline, span.thickness, span.offset))

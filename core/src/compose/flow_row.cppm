@@ -5,10 +5,10 @@ using namespace rstd::prelude;
 
 export namespace vui::compose {
 struct FlowRowOptions {
-    Scalar column_spacing{}, row_spacing{};
-    bool right_to_left{};
-    Alignment row_alignment{Alignment::Start};
-    bool reverse_items_in_row{};
+    Scalar column_spacing {}, row_spacing {};
+    bool right_to_left {};
+    Alignment row_alignment { Alignment::Start };
+    bool reverse_items_in_row {};
 };
 
 auto flow_row(Vec<Element> children, FlowRowOptions options = {},

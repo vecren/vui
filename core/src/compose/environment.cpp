@@ -20,8 +20,8 @@ auto CompositionEnvironment::extended(slice<LocalBinding> values) const -> Compo
         return Ok(CompositionEnvironment(*this));
     if (values.len() > usize(4096))
         return Err(ComposeError(ComposeStage::Limit));
-    for (usize i{}; i < values.len(); ++i)
-        for (usize j{}; j < i; ++j)
+    for (usize i {}; i < values.len(); ++i)
+        for (usize j {}; j < i; ++j)
             if (values[i].identity_ == values[j].identity_)
                 return Err(ComposeError(ComposeStage::Key));
     CompositionEnvironment result;
@@ -30,7 +30,7 @@ auto CompositionEnvironment::extended(slice<LocalBinding> values) const -> Compo
         for (const auto &value : data_->values)
             result.data_.get()->values.push(LocalBinding(value));
     for (const auto &value : values) {
-        bool replaced{};
+        bool replaced {};
         for (auto &previous : result.data_.get()->values)
             if (previous.identity_ == value.identity_) {
                 previous = value;

@@ -8,7 +8,7 @@ using namespace rstd::prelude;
 
 void X11Connection::watch(ffi::Display *, char *data, int fd, int opening, char **) {
     auto &self = *reinterpret_cast<X11Connection *>(data);
-    for (usize i{}; i < self.internal_.len(); i += usize(1)) {
+    for (usize i {}; i < self.internal_.len(); i += usize(1)) {
         if (self.internal_[i].fd == fd) {
             self.internal_.remove(i);
             break;
@@ -17,7 +17,7 @@ void X11Connection::watch(ffi::Display *, char *data, int fd, int opening, char 
     if (opening) {
         if (++self.generation_ == 0)
             ++self.generation_;
-        self.internal_.push(X11InternalConnection{fd, self.generation_});
+        self.internal_.push(X11InternalConnection { fd, self.generation_ });
     }
 }
 
@@ -47,7 +47,7 @@ auto X11Connection::open(const char *name) -> Result<empty, X11ConnectionError> 
         return Err(X11ConnectionError::Watch);
     }
     watching_ = true;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void X11Connection::close() {

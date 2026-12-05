@@ -8,13 +8,13 @@ namespace vui::host {
 // The UI owns the session and retains every plan until the renderer releases it.
 class ThreadedFrames {
     struct Control {
-        VkExtent2D extent{};
-        Serial generation{}, interval{}, revision{};
-        gpu::SurfaceHost *replacement{};
-        Serial surface_request{}, surface_generation{};
-        gpu::PresentMode mode{gpu::PresentMode::Fifo};
+        VkExtent2D extent {};
+        Serial generation {}, interval {}, revision {};
+        gpu::SurfaceHost *replacement {};
+        Serial surface_request {}, surface_generation {};
+        gpu::PresentMode mode { gpu::PresentMode::Fifo };
         Option<Serial> retained_image_cache_bytes;
-        bool suspended{}, close{}, paced{};
+        bool suspended {}, close {}, paced {};
     };
     struct CaptureRequest {
         Serial id;
@@ -31,16 +31,16 @@ class ThreadedFrames {
         rstd::sync::Condvar changed;
         Control control;
         Option<FramePacket> packet;
-        Serial request{};
+        Serial request {};
         Option<Serial> working;
         Vec<FrameEvent> events;
         Vec<Serial> released;
         FrameLoopStatus status;
         RenderSnapshot snapshot;
         Option<DiagnosticCompletion> completion;
-        bool ready{true}, stopped{};
+        bool ready { true }, stopped {};
         Option<CaptureRequest> capture;
-        Serial surface_completed{};
+        Serial surface_completed {};
         Option<gpu::Error> surface_error;
         Option<FrameWaker> waker;
         explicit Channel(Option<FrameWaker> wake) : waker(rstd::move(wake)) {}
@@ -53,7 +53,7 @@ class ThreadedFrames {
     rstd::sync::Arc<Channel> channel_;
     Option<rstd::thread::JoinHandle<void>> worker_;
     Option<Serial> pending_;
-    Serial next_request_{}, next_capture_{};
+    Serial next_request_ {}, next_capture_ {};
     struct Lease {
         Serial request;
         FramePlan plan;
@@ -70,12 +70,12 @@ class ThreadedFrames {
         Option<DiagnosticCompletion> completion;
     };
     Option<Box<Diagnostics>> diagnostics_;
-    bool closing_{}, windowed_;
+    bool closing_ {}, windowed_;
     gpu::DrawOptions draw_;
-    Serial capture_pending_{};
-    Serial opportunity_{}, consumed_opportunity_{}, sampled_opportunity_{};
+    Serial capture_pending_ {};
+    Serial opportunity_ {}, consumed_opportunity_ {}, sampled_opportunity_ {};
     FrameTiming opportunity_timing_;
-    bool paced_{};
+    bool paced_ {};
     auto opportunity_ready(Serial now) const -> bool {
         auto cutoff = opportunity_timing_.deadline_ns;
         if (!cutoff)
@@ -91,33 +91,33 @@ class ThreadedFrames {
         FrameEvent event;
         event.type = FrameEventType::CaptureReady;
         event.capture = id;
-        event.error = fault.is_some() ? rstd::move(fault) : Some(gpu::Error{gpu::Stage::State});
+        event.error = fault.is_some() ? rstd::move(fault) : Some(gpu::Error { gpu::Stage::State });
         return event;
     }
 
     static auto clock() -> FrameTiming {
-        return {Serial(rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive()), {}};
+        return { Serial(rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive()), {} };
     }
     template <class Backend>
     static void execute(Backend &renderer, bool windowed, gpu::DrawOptions draw, bool diagnostics,
                         rstd::sync::Arc<Channel> channel) {
         FrameExecutor frames(renderer, windowed, draw);
         Option<FramePacket> packet;
-        Serial request{}, revision{}, surface_completed{};
+        Serial request {}, revision {}, surface_completed {};
         Option<Serial> retained_image_cache_bytes;
         Option<CaptureRequest> capture;
         Option<Serial> last_memory_sample_ns;
         Option<vrento::vulkan::GpuMemoryUsage> gpu_memory;
-        bool enqueued{}, release_pending{};
+        bool enqueued {}, release_pending {};
         for (;;) {
             Control control;
-            bool capacity{};
+            bool capacity {};
             {
                 auto lock = channel->mutex.lock().unwrap();
                 control = channel->control;
                 capacity = channel->events.len() < usize(48);
                 if (capture.is_none())
-                    capture = rstd::exchange(channel->capture, Option<CaptureRequest>{});
+                    capture = rstd::exchange(channel->capture, Option<CaptureRequest> {});
                 if (packet.is_none() && channel->packet.is_some() && control.surface_request == surface_completed) {
                     packet = rstd::move(channel->packet);
                     channel->packet = None();
@@ -138,16 +138,16 @@ class ThreadedFrames {
                 if (control.retained_image_cache_bytes &&
                     retained_image_cache_bytes != control.retained_image_cache_bytes) {
                     retained_image_cache_bytes = control.retained_image_cache_bytes;
-                    if constexpr (requires { renderer.set_retained_image_cache_bytes(Serial{}); })
+                    if constexpr (requires { renderer.set_retained_image_cache_bytes(Serial {}); })
                         (void)renderer.set_retained_image_cache_bytes(*retained_image_cache_bytes);
                 }
             }
             bool changing_surface = control.surface_request != surface_completed;
-            bool changed_surface{};
+            bool changed_surface {};
             if (changing_surface) {
                 auto changed = [&]() -> Result<empty, gpu::Error> {
                     if constexpr (requires {
-                                      renderer.detach_surface(Serial{});
+                                      renderer.detach_surface(Serial {});
                                       renderer.attach_surface(*control.replacement);
                                   }) {
                         auto detached = frames.detach_surface(0);
@@ -156,12 +156,12 @@ class ThreadedFrames {
                         release_pending = false;
                         if (control.replacement)
                             return frames.attach_surface(*control.replacement, control.surface_generation);
-                        return Ok(empty{});
+                        return Ok(empty {});
                     } else
-                        return Err(gpu::Error{gpu::Stage::State});
+                        return Err(gpu::Error { gpu::Stage::State });
                 }();
                 bool failed = changed.is_err();
-                Option<gpu::Error> cause = failed ? Some(changed.unwrap_err()) : Option<gpu::Error>{};
+                Option<gpu::Error> cause = failed ? Some(changed.unwrap_err()) : Option<gpu::Error> {};
                 bool waiting = cause.is_some() && (cause->result == VK_TIMEOUT || cause->result == VK_NOT_READY);
                 if (!waiting) {
                     surface_completed = control.surface_request;
@@ -171,7 +171,7 @@ class ThreadedFrames {
                         channel->surface_completed = surface_completed;
                         channel->surface_error = rstd::move(cause);
                         channel->control.extent =
-                            !failed && control.replacement ? renderer.pixel_extent() : VkExtent2D{};
+                            !failed && control.replacement ? renderer.pixel_extent() : VkExtent2D {};
                         channel->control.generation = control.surface_generation;
                         channel->control.suspended = failed || !control.replacement;
                         ++channel->control.revision;
@@ -191,9 +191,7 @@ class ThreadedFrames {
                     [&]() -> Result<FramePacket, FrameError> {
                         if (packet.is_none())
                             return Err(FrameError::Busy);
-                        return Ok(FramePacket{FramePlan(packet->plan), packet->inputs.clone(), packet->frozen,
-                                              packet->view ? Some(UiFrame(*packet->view)) : Option<UiFrame>{},
-                                              packet->timing});
+                        return Ok(FramePacket { FramePlan(packet->plan), packet->inputs.clone(), packet->frozen, packet->view ? Some(UiFrame(*packet->view)) : Option<UiFrame> {}, packet->timing });
                     },
                     [&] {
                         Control latest;
@@ -213,18 +211,18 @@ class ThreadedFrames {
             }
             auto events = frames.poll_events();
             if (packet.is_some() && changed_surface) {
-                bool terminal{};
+                bool terminal {};
                 for (const auto &event : events)
                     terminal |= event.request == request && detail::is_terminal_frame_event(event.type);
                 if (!terminal)
-                    events.push({request, FrameEventType::Cancelled});
+                    events.push({ request, FrameEventType::Cancelled });
             }
             if (packet.is_some() && !enqueued && control.close) {
-                events.push({request, FrameEventType::Cancelled});
+                events.push({ request, FrameEventType::Cancelled });
                 enqueued = true;
             }
-            const FrameEvent *completed{};
-            bool terminal{};
+            const FrameEvent *completed {};
+            bool terminal {};
             for (const auto &event : events) {
                 if (event.type == FrameEventType::GpuComplete)
                     completed = &event;
@@ -237,9 +235,9 @@ class ThreadedFrames {
             if (diagnostics && completed && completed->frame &&
                 completed->present != Some(gpu::PresentStatus::OutOfDate) &&
                 completed->present != Some(gpu::PresentStatus::Rejected)) {
-                completion = Some(DiagnosticCompletion{*completed->frame, clock().now_ns});
+                completion = Some(DiagnosticCompletion { *completed->frame, clock().now_ns });
             }
-            bool expired{};
+            bool expired {};
             if (capture.is_some() && capture->selection.is_some()) {
                 auto lock = channel->mutex.lock().unwrap();
                 expired = channel->control.generation > capture->selection->surface_generation;
@@ -269,10 +267,7 @@ class ThreadedFrames {
                     result.error = Some(pixels.unwrap_err());
                 events.push(rstd::move(result));
             }
-            RenderSnapshot snapshot{renderer.validation_errors(), renderer.draw_stats(),
-                                    renderer.frame_timings(),     renderer.text_cache_stats(),
-                                    renderer.image_cache_stats(), {},
-                                    renderer.pixel_extent()};
+            RenderSnapshot snapshot { renderer.validation_errors(), renderer.draw_stats(), renderer.frame_timings(), renderer.text_cache_stats(), renderer.image_cache_stats(), {}, renderer.pixel_extent() };
             if (diagnostics) {
                 if (changed_surface) {
                     gpu_memory = None();
@@ -309,7 +304,7 @@ class ThreadedFrames {
             if (packet.is_some() && (terminal || release_pending) && status.active.is_none() &&
                 status.pending.is_none() && status.fault.is_none() && !status.closing) {
                 auto release =
-                    release_pending ? renderer.release_completed_frame() : Result<empty, gpu::Error>(Ok(empty{}));
+                    release_pending ? renderer.release_completed_frame() : Result<empty, gpu::Error>(Ok(empty {}));
                 if (release.is_ok()) {
                     release_pending = false;
                     // The UI lease remains alive after this worker reference is dropped.
@@ -320,7 +315,7 @@ class ThreadedFrames {
                     // Acquire completion is independent of GPU submission completion.
                     if (error.stage != gpu::Stage::Timeout || error.result != VK_TIMEOUT) {
                         release_pending = false;
-                        FrameEvent failed{request, FrameEventType::Failed};
+                        FrameEvent failed { request, FrameEventType::Failed };
                         failed.error = Some(rstd::move(error));
                         events.push(rstd::move(failed));
                         frames.close();
@@ -389,7 +384,7 @@ class ThreadedFrames {
   public:
     // Renderer is exclusively borrowed until join; it must outlive this object.
     ThreadedFrames(UiSession &session, bool windowed, Option<FrameWaker> waker = {},
-                   gpu::DrawOptions draw = {.timings = true}, bool diagnostics = false)
+                   gpu::DrawOptions draw = { .timings = true }, bool diagnostics = false)
         : session_(session), channel_(rstd::sync::Arc<Channel>::make(rstd::move(waker))), windowed_(windowed),
           draw_(draw) {
         if (diagnostics)
@@ -397,18 +392,18 @@ class ThreadedFrames {
     }
     ThreadedFrames(const ThreadedFrames &) = delete;
     ~ThreadedFrames();
-    template <class Backend> auto start(Backend &renderer) -> Result<empty, gpu::Error> {
+    template <class Backend>
+    auto start(Backend &renderer) -> Result<empty, gpu::Error> {
         if (worker_.is_some() || closing_)
-            return Err(gpu::Error{gpu::Stage::State});
+            return Err(gpu::Error { gpu::Stage::State });
         auto spawned =
-            rstd::thread::spawn([&renderer, windowed = windowed_, draw = draw_, diagnostics = diagnostics_.is_some(),
-                                 channel = channel_.clone()]() mutable {
+            rstd::thread::spawn([&renderer, windowed = windowed_, draw = draw_, diagnostics = diagnostics_.is_some(), channel = channel_.clone()]() mutable {
                 execute(renderer, windowed, draw, diagnostics, rstd::move(channel));
             });
         if (spawned.is_err())
-            return Err(gpu::Error{gpu::Stage::State});
+            return Err(gpu::Error { gpu::Stage::State });
         worker_ = Some(rstd::move(spawned).unwrap());
-        return Ok(empty{});
+        return Ok(empty {});
     }
     void join();
     auto request() -> Result<Serial, FrameRequestError>;
@@ -445,7 +440,9 @@ class ThreadedFrames {
     }
     auto pump_with_clock(auto clock) -> Result<empty, gpu::Error> { return pump_pending(clock()); }
     auto pump(FrameTiming timing = {}) -> Result<empty, gpu::Error> {
-        return pump_with_clock([timing] { return timing; });
+        return pump_with_clock([timing] {
+            return timing;
+        });
     }
     void close();
     auto status() -> FrameLoopStatus;
@@ -455,7 +452,7 @@ class ThreadedFrames {
     }
     auto poll_events() -> Vec<FrameEvent> {
         collect();
-        return rstd::exchange(events_, Vec<FrameEvent>{});
+        return rstd::exchange(events_, Vec<FrameEvent> {});
     }
     auto wait_milliseconds(bool animating = false, FrameTiming timing = {}, Option<Serial> deadline = {}) -> Index;
 };

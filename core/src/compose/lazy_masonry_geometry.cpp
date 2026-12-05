@@ -21,7 +21,7 @@ void LazyMasonryGeometry::update(Index index) {
 auto LazyMasonryGeometry::correct(Index root, Index item, Scalar delta) -> Index {
     if (root == none) {
         const auto index = Index(corrections_.len().to_primitive());
-        corrections_.push(Correction{.item = item, .delta = delta, .sum = delta});
+        corrections_.push(Correction { .item = item, .delta = delta, .sum = delta });
         return index;
     }
     if (at(root).item == item) {
@@ -59,7 +59,7 @@ void LazyMasonryGeometry::record(Index item, const Measurement &value) {
 }
 
 auto LazyMasonryGeometry::lane_prefix(Index lane, Index item) const -> Scalar {
-    const auto estimated_items = item > lane ? (item - lane - 1) / lane_count() + 1 : Index{};
+    const auto estimated_items = item > lane ? (item - lane - 1) / lane_count() + 1 : Index {};
     auto prefix = Scalar(estimated_items) * (estimate_ + spacing_);
     auto root = roots_[usize(lane)];
     while (root != none) {
@@ -75,9 +75,9 @@ auto LazyMasonryGeometry::lane_prefix(Index lane, Index item) const -> Scalar {
 }
 
 auto LazyMasonryGeometry::shortest_before(Index item) const -> Index {
-    Index selected{};
+    Index selected {};
     Scalar leading = lane_prefix(0, item);
-    for (Index lane{1}; lane < lane_count(); ++lane) {
+    for (Index lane { 1 }; lane < lane_count(); ++lane) {
         const auto trailing = lane_prefix(lane, item);
         if (trailing < leading) {
             leading = trailing;
@@ -96,7 +96,7 @@ auto LazyMasonryGeometry::configure(Index next, Index lanes, Scalar estimate, Sc
         measured_ = {};
         corrections_.clear();
         roots_.clear();
-        for (Index lane{}; lane < lanes; ++lane)
+        for (Index lane {}; lane < lanes; ++lane)
             roots_.push(Index(none));
     }
     estimate_ = estimate;
@@ -116,7 +116,7 @@ auto LazyMasonryGeometry::configure(Index next, Index lanes, Scalar estimate, Sc
         }
     }
     count_ = next;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto LazyMasonryGeometry::measured_items() const -> Vec<Index> {
@@ -139,7 +139,7 @@ auto LazyMasonryGeometry::measure(Index index, Scalar extent) -> Result<bool, Ui
     const auto before = item(index).unwrap();
     const auto lane = measurement_lane(index);
     const bool changed = before.extent != extent || before.lane != lane;
-    const Measurement value{lane, extent};
+    const Measurement value { lane, extent };
     (void)measured_.insert(index, value);
     if (changed)
         record(index, value);
@@ -151,12 +151,12 @@ auto LazyMasonryGeometry::item(Index index) const -> Option<MasonryPlacement> {
         return None();
     const auto measured = measured_.get(index);
     const auto lane = measured ? (*measured)->lane : index % lane_count();
-    return Some(MasonryPlacement{lane, lane_prefix(lane, index), measured ? (*measured)->extent : estimate_});
+    return Some(MasonryPlacement { lane, lane_prefix(lane, index), measured ? (*measured)->extent : estimate_ });
 }
 
 auto LazyMasonryGeometry::extent() const -> Scalar {
-    Scalar result{};
-    for (Index lane{}; lane < lane_count(); ++lane)
+    Scalar result {};
+    for (Index lane {}; lane < lane_count(); ++lane)
         result = max(result, lane_prefix(lane, count_) - spacing_);
     return result;
 }
@@ -165,7 +165,7 @@ auto LazyMasonryGeometry::shortest_extent() const -> Scalar {
     if (!count() || !lane_count())
         return 0;
     auto result = lane_prefix(0, count_);
-    for (Index lane{1}; lane < min(count(), lane_count()); ++lane)
+    for (Index lane { 1 }; lane < min(count(), lane_count()); ++lane)
         result = min(result, lane_prefix(lane, count_));
     return max(Scalar(0), result - spacing_);
 }
@@ -228,7 +228,7 @@ auto LazyMasonryGeometry::last_item(Index lane) const -> Index {
         const auto target = lane_prefix(lane, end);
         if (target <= 0)
             break;
-        Index low{};
+        Index low {};
         auto high = end - 1;
         while (low < high) {
             const auto item = low + (high - low) / 2;
@@ -258,9 +258,9 @@ auto LazyMasonryGeometry::anchor_at(Scalar offset) const -> Option<Index> {
     if (!finite(offset))
         return None();
     Index best = none;
-    Scalar distance{};
-    bool intersects{};
-    for (Index lane{}; lane < lane_count(); ++lane) {
+    Scalar distance {};
+    bool intersects {};
+    for (Index lane {}; lane < lane_count(); ++lane) {
         const auto candidate = lane_anchor(lane, offset);
         if (!candidate)
             continue;
@@ -281,7 +281,7 @@ auto LazyMasonryGeometry::anchor_at(Scalar offset) const -> Option<Index> {
 auto LazyMasonryGeometry::intersecting(Scalar begin, Scalar end) const -> Vec<Index> {
     Vec<Index> result;
     if (finite(begin) && finite(end) && begin < end) {
-        for (Index lane{}; lane < lane_count(); ++lane)
+        for (Index lane {}; lane < lane_count(); ++lane)
             for (auto index = first_after(lane, 0, begin); index != none; index = next_in_lane(lane, index + 1)) {
                 if (lane_prefix(lane, index) >= end)
                     break;

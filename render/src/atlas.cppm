@@ -4,10 +4,10 @@ import :sampled;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
 struct AtlasPage {
-    Index width{}, height{}, x{1}, y{1}, row_height{};
+    Index width {}, height {}, x { 1 }, y { 1 }, row_height {};
     Vec<unsigned char> pixels;
     Option<rstd::sync::Arc<SampledImage>> gpu;
-    bool resident{};
+    bool resident {};
 };
 struct GlyphKey {
     Serial font;
@@ -19,7 +19,7 @@ struct GlyphKey {
 };
 struct GlyphEntry {
     GlyphKey key;
-    Index page{~Index{}}, x{}, y{}, width{}, height{};
+    Index page { ~Index {} }, x {}, y {}, width {}, height {};
     Point bearing;
 };
 struct GlyphCache {
@@ -34,7 +34,7 @@ struct GlyphCache {
                  vectext::GlyphRasterOptions options = {}) -> Result<GlyphEntry, Error>;
 
   private:
-    Serial index_epoch_{new_session()};
+    Serial index_epoch_ { new_session() };
 };
 auto glyph_scale(Transform transform, Scalar surface_scale) -> Result<Scalar, Error>;
 

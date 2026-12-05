@@ -8,11 +8,18 @@ using rstd::rc::Rc;
 
 export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
-template <auto Function> struct FunctionTag {};
-template <class Callable> struct CallableTag {};
-template <class T> struct TypeIdentity { using type = T; };
-template <class P> using ParameterValue = rstd::mtp::rm_cvf<P>;
-template <class P> auto replay_parameter(const ParameterValue<P> &value) -> decltype(auto) {
+template <auto Function>
+struct FunctionTag {};
+template <class Callable>
+struct CallableTag {};
+template <class T>
+struct TypeIdentity {
+    using type = T;
+};
+template <class P>
+using ParameterValue = rstd::mtp::rm_cvf<P>;
+template <class P>
+auto replay_parameter(const ParameterValue<P> &value) -> decltype(auto) {
     if constexpr (rstd::mtp::is_ref_lv<P>)
         return value;
     else if constexpr (rstd::mtp::init<P, const ParameterValue<P> &>)
@@ -20,26 +27,31 @@ template <class P> auto replay_parameter(const ParameterValue<P> &value) -> decl
     else
         return rstd::as<rstd::clone::Clone>(value).clone();
 }
-template <class T> struct Signature;
-template <class R, class... P> struct Signature<R (*)(P...)> {
+template <class T>
+struct Signature;
+template <class R, class... P>
+struct Signature<R (*)(P...)> {
     using Result = R;
     using Parameters = rstd::tuple<ParameterValue<P>...>;
     static constexpr bool replayable =
         ((!rstd::mtp::is_ref_rv<P> &&
           (rstd::mtp::is_ref_lv<P> ? rstd::mtp::is_const<rstd::mtp::rm_ref<P>>
-                                  : rstd::mtp::init<P, const ParameterValue<P> &> ||
-                                        rstd::Impled<ParameterValue<P>, rstd::clone::Clone>)) && ...);
+                                   : rstd::mtp::init<P, const ParameterValue<P> &> ||
+                                         rstd::Impled<ParameterValue<P>, rstd::clone::Clone>)) &&
+         ...);
     static constexpr bool comparable = (ParameterEquality<ParameterValue<P>>::comparable && ...);
 
-    template <class... A> static auto capture(A &&...args) -> Parameters {
+    template <class... A>
+    static auto capture(A &&...args) -> Parameters {
         return Parameters(compiler::retain<ParameterValue<P>>(rstd::forward<A>(args))...);
     }
     template <class F, rstd::size_t... I>
     static auto evaluate(F &callable, const Parameters &parameters, rstd::mtp::index_sequence<I...>) -> R {
         return callable(replay_parameter<P>(parameters.template get<I>())...);
     }
-    template <class F> static auto evaluate(F &callable, const Parameters &parameters) -> R {
-        return evaluate(callable, parameters, rstd::mtp::make_index_sequence<sizeof...(P)>{});
+    template <class F>
+    static auto evaluate(F &callable, const Parameters &parameters) -> R {
+        return evaluate(callable, parameters, rstd::mtp::make_index_sequence<sizeof...(P)> {});
     }
     template <rstd::size_t... I>
     static auto equal(const Parameters &a, const Parameters &b, rstd::mtp::index_sequence<I...>) -> bool {
@@ -47,16 +59,21 @@ template <class R, class... P> struct Signature<R (*)(P...)> {
     }
     static auto equal(const Parameters &a, const Parameters &b) -> bool {
         if constexpr (comparable)
-            return equal(a, b, rstd::mtp::make_index_sequence<sizeof...(P)>{});
+            return equal(a, b, rstd::mtp::make_index_sequence<sizeof...(P)> {});
         else
             return false;
     }
 };
-template <class R, class... P> struct Signature<R (*)(P...) noexcept> : Signature<R (*)(P...)> {};
-template <class R, class C, class... P> struct Signature<R (C::*)(P...)> : Signature<R (*)(P...)> {};
-template <class R, class C, class... P> struct Signature<R (C::*)(P...) const> : Signature<R (*)(P...)> {};
-template <class R, class C, class... P> struct Signature<R (C::*)(P...) noexcept> : Signature<R (*)(P...)> {};
-template <class R, class C, class... P> struct Signature<R (C::*)(P...) const noexcept> : Signature<R (*)(P...)> {};
+template <class R, class... P>
+struct Signature<R (*)(P...) noexcept> : Signature<R (*)(P...)> {};
+template <class R, class C, class... P>
+struct Signature<R (C::*)(P...)> : Signature<R (*)(P...)> {};
+template <class R, class C, class... P>
+struct Signature<R (C::*)(P...) const> : Signature<R (*)(P...)> {};
+template <class R, class C, class... P>
+struct Signature<R (C::*)(P...) noexcept> : Signature<R (*)(P...)> {};
+template <class R, class C, class... P>
+struct Signature<R (C::*)(P...) const noexcept> : Signature<R (*)(P...)> {};
 
 template <class F, class... A>
 struct CallableSignature
@@ -64,9 +81,11 @@ struct CallableSignature
 template <class F, class... A>
     requires requires { &F::operator(); }
 struct CallableSignature<F, A...> : Signature<decltype(&F::operator())> {};
-template <class R, class... P, class... A> struct CallableSignature<R (*)(P...), A...> : Signature<R (*)(P...)> {};
+template <class R, class... P, class... A>
+struct CallableSignature<R (*)(P...), A...> : Signature<R (*)(P...)> {};
 
-template <class Tag, class Signature> struct Arguments final : ComponentParameters {
+template <class Tag, class Signature>
+struct Arguments final : ComponentParameters {
     typename Signature::Parameters values;
     explicit Arguments(typename Signature::Parameters snapshot) : values(rstd::move(snapshot)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<Arguments>(); }
@@ -77,12 +96,13 @@ template <class Tag, class Signature> struct Arguments final : ComponentParamete
 };
 [[clang::annotate("vui.compose.source.v2")]]
 consteval auto source(Serial id, const char *file, const char *function, unsigned line, unsigned column) -> CallSite {
-    return {id, rstd::source_location::current(file, function, line, column)};
+    return { id, rstd::source_location::current(file, function, line, column) };
 }
 inline auto identity(CallSite site) -> CallIdentity {
-    return current() ? current()->identity(site.id) : CallIdentity{site.id, 0};
+    return current() ? current()->identity(site.id) : CallIdentity { site.id, 0 };
 }
-template <class Tag, class Signature, class F> struct Invocation {
+template <class Tag, class Signature, class F>
+struct Invocation {
     using Storage = Arguments<Tag, Signature>;
     F function;
     typename Signature::Parameters values;
@@ -97,7 +117,8 @@ template <class Tag, class Signature, class F> struct Invocation {
     static auto evaluate(void *address) -> Element {
         auto &call = *static_cast<Invocation *>(address);
         const auto &parameters = call.retained
-            ? static_cast<const Storage &>(*call.retained.get()).values : call.values;
+                                     ? static_cast<const Storage &>(*call.retained.get()).values
+                                     : call.values;
         return Signature::evaluate(call.function, parameters);
     }
     static auto restart(void *address, Rc<ComponentParameters> parameters) -> Rc<ViewFunction> {
@@ -113,8 +134,7 @@ template <class Tag, class Signature, class F> struct Invocation {
         require(site.id != 0, "compose invocation requires a compiler site"_str, site.source);
         auto *context = current();
         if (context && context->synchronous())
-            return context->invoke(context->identity(site.id), rstd::any::TypeId::of<Tag>(), site.source,
-                                   {this, evaluate, retain, restart, Signature::comparable});
+            return context->invoke(context->identity(site.id), rstd::any::TypeId::of<Tag>(), site.source, { this, evaluate, retain, restart, Signature::comparable });
         auto data = rstd::rc::make_rc<ElementData>();
         data.get()->kind = ElementKind::Component;
         data.get()->identity = Some(identity(site));
@@ -132,8 +152,11 @@ auto call(CallSite site, typename TypeIdentity<A>::type... args)
     -> typename Signature<decltype(Function)>::Result {
     using FunctionSignature = Signature<decltype(Function)>;
     static_assert(FunctionSignature::replayable, "compose function parameters must support replay");
-    return Invocation<FunctionTag<Function>, FunctionSignature, decltype(Function)>{
-        Function, FunctionSignature::capture(rstd::forward<A>(args)...), {}}.compose(site);
+    return Invocation<FunctionTag<Function>, FunctionSignature, decltype(Function)> {
+        Function,
+        FunctionSignature::capture(rstd::forward<A>(args)...),
+        {}
+    }.compose(site);
 }
 
 template <class F, class... A>
@@ -141,8 +164,11 @@ template <class F, class... A>
 auto invoke(CallSite site, F callable, A &&...args) -> typename CallableSignature<F, A...>::Result {
     using FunctionSignature = CallableSignature<F, A...>;
     static_assert(FunctionSignature::replayable, "compose callable parameters must support replay");
-    return Invocation<CallableTag<F>, FunctionSignature, F>{
-        rstd::move(callable), FunctionSignature::capture(rstd::forward<A>(args)...), {}}.compose(site);
+    return Invocation<CallableTag<F>, FunctionSignature, F> {
+        rstd::move(callable),
+        FunctionSignature::capture(rstd::forward<A>(args)...),
+        {}
+    }.compose(site);
 }
 }
 }

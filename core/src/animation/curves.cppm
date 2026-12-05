@@ -3,10 +3,10 @@ import :types;
 using namespace rstd::prelude;
 export namespace vui {
 struct CubicBezierSample {
-    Scalar value{}, derivative{};
+    Scalar value {}, derivative {};
 };
 struct CubicBezier {
-    Scalar x1{}, y1{}, x2{1}, y2{1};
+    Scalar x1 {}, y1 {}, x2 { 1 }, y2 { 1 };
     auto valid() const -> bool;
     // A valid curve leaves progress outside [0, 1] unchanged.
     auto sample(Scalar progress) const -> Scalar;
@@ -24,7 +24,8 @@ struct CubicBezierPath {
     // A valid path leaves progress outside [0, 1] unchanged.
     auto sample(Scalar progress) const -> Scalar;
 };
-enum class ScalarCurveArithmetic { Double, Float32Horner };
+enum class ScalarCurveArithmetic { Double,
+                                   Float32Horner };
 struct ScalarCurveKey {
     Scalar time, a, b, c, d;
 
@@ -52,16 +53,17 @@ struct ScalarCurveKey {
     }
 };
 struct ScalarCurveRange {
-    Scalar minimum{}, maximum{};
+    Scalar minimum {}, maximum {};
 };
 struct ScalarCurve {
-    Scalar start{}, stop{}, speed{1};
+    Scalar start {}, stop {}, speed { 1 };
     slice<ScalarCurveKey> keys;
 
   private:
     static auto polynomial(ScalarCurveKey key, Scalar delta) -> Scalar { return key.sample(delta); }
     static auto rounded(Scalar value) -> Scalar { return ScalarCurveKey::rounded(value); }
-    template <class F> void segments(Scalar begin, Scalar end, F &&visit) const {
+    template <class F>
+    void segments(Scalar begin, Scalar end, F &&visit) const {
         if (keys.is_empty())
             return;
         auto key = keys[usize()];
@@ -119,7 +121,7 @@ struct ScalarCurve {
         auto duration = (stop - start) / speed;
         if (!finite(duration))
             return Err(UiError::InvalidValue);
-        Scalar result{};
+        Scalar result {};
         if (begin < 0)
             result += (__builtin_fmin(end, Scalar(0)) - begin) * sample(0);
         if (end > duration)
@@ -140,7 +142,7 @@ struct ScalarCurve {
         if (!valid())
             return Err(UiError::InvalidValue);
         auto value = sample(0);
-        ScalarCurveRange result{value, value};
+        ScalarCurveRange result { value, value };
         bool valid_values = finite(value);
         auto take = [&](Scalar v) {
             valid_values &= finite(v);

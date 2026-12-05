@@ -12,7 +12,7 @@ using namespace rstd::prelude;
 namespace {
 auto now_ns() -> Serial {
     auto value = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
-    return value > ~Serial{} ? ~Serial{} : Serial(value);
+    return value > ~Serial {} ? ~Serial {} : Serial(value);
 }
 auto key(unsigned code) -> Key {
     switch (code) {
@@ -118,16 +118,17 @@ auto button(int value) -> PointerButton {
     }
 }
 auto text(ffi::MacosBytes value) -> Result<TextInput, InputError> {
-    if (value.size > ~Index{} || (!value.data && value.size))
+    if (value.size > ~Index {} || (!value.data && value.size))
         return Err(InputError::InvalidEvent);
     auto decoded = rstd::str_::from_utf8(slice<u8>::from_raw_parts(
-        reinterpret_cast<const rstd::byte *>(value.data ? value.data : ""), usize(value.size)));
+        reinterpret_cast<const rstd::byte *>(value.data ? value.data : ""),
+        usize(value.size)));
     if (decoded.is_err())
         return Err(InputError::InvalidEvent);
     return TextInput::create(decoded.unwrap());
 }
 auto bytes(ref<str> text) -> ffi::MacosBytes {
-    return {reinterpret_cast<const char *>(text->as_bytes().as_raw_ptr()), text->len().to_primitive()};
+    return { reinterpret_cast<const char *>(text->as_bytes().as_raw_ptr()), text->len().to_primitive() };
 }
 } // namespace
 
@@ -136,17 +137,17 @@ struct MacosWindow::Impl {
         Size logical, minimum;
         Point position;
         Vec<WindowChromeRegion> chrome_regions;
-        Index pixel_width{}, pixel_height{};
-        Scalar scale{1};
-        Serial revision{}, chrome_generation{}, dropped{};
-        bool ready{}, redraw{}, close_requested{}, minimized{}, suspended{}, fullscreen{}, maximized{}, tracing{};
+        Index pixel_width {}, pixel_height {};
+        Scalar scale { 1 };
+        Serial revision {}, chrome_generation {}, dropped {};
+        bool ready {}, redraw {}, close_requested {}, minimized {}, suspended {}, fullscreen {}, maximized {}, tracing {};
     };
-    ffi::MacosWindow *native{};
+    ffi::MacosWindow *native {};
     Atomic<bool> active;
     mutable rstd::sync::Mutex<Cache> cache;
     InputQueue input;
     InputTraceSource trace;
-    Serial native_clock{new_session()}, received_clock{new_session()}, display_revision{};
+    Serial native_clock { new_session() }, received_clock { new_session() }, display_revision {};
     Vec<DisplayInfo> previous_displays;
     Option<TextInputState> text_state;
 
@@ -183,22 +184,22 @@ struct MacosWindow::Impl {
         auto state = cache.lock().unwrap();
         if (!is_active())
             return;
-        event.sample_time = finite(timestamp) && timestamp >= 0 && timestamp * 1e9 < Scalar(~Serial{})
-                                ? SampleTime{native_clock, Serial(timestamp * 1e9), 1'000'000, TimeOrigin::Native}
-                                : SampleTime{received_clock, now_ns(), 1, TimeOrigin::Received};
+        event.sample_time = finite(timestamp) && timestamp >= 0 && timestamp * 1e9 < Scalar(~Serial {})
+                                ? SampleTime { native_clock, Serial(timestamp * 1e9), 1'000'000, TimeOrigin::Native }
+                                : SampleTime { received_clock, now_ns(), 1, TimeOrigin::Received };
         event.coordinate_generation = state->revision + 1;
         auto lost = input.push(rstd::move(event), usize(), [&](InputEvent &queued) {
             if (state->tracing)
                 queued.stamp = trace.stamp();
         });
-        state->dropped += rstd::min(lost, ~Serial{} - state->dropped);
+        state->dropped += rstd::min(lost, ~Serial {} - state->dropped);
         state->redraw = true;
     }
     static void geometry(void *context, const ffi::MacosGeometry &value) {
         auto &self = *static_cast<Impl *>(context);
         auto state = self.cache.lock().unwrap();
-        Size logical{value.width, value.height};
-        Point position{value.x, value.y};
+        Size logical { value.width, value.height };
+        Point position { value.x, value.y };
         if (!state->ready || state->logical != logical || state->position != position || state->scale != value.scale ||
             state->pixel_width != value.pixel_width || state->pixel_height != value.pixel_height ||
             state->minimized != value.minimized || state->suspended != value.suspended ||
@@ -225,7 +226,7 @@ struct MacosWindow::Impl {
         const auto &self = *static_cast<Impl *>(context);
         auto state = self.cache.lock().unwrap();
         return self.is_active() && state->chrome_generation == state->revision + 1 &&
-               window_chrome_role_at(state->chrome_regions.as_slice(), {x, y}) == WindowChromeRole::Drag;
+               window_chrome_role_at(state->chrome_regions.as_slice(), { x, y }) == WindowChromeRole::Drag;
     }
     static void event(void *context, const ffi::MacosEvent &value) {
         auto &self = *static_cast<Impl *>(context);
@@ -273,15 +274,14 @@ struct MacosWindow::Impl {
         default:
             return;
         }
-        result.position = {value.x, value.y};
+        result.position = { value.x, value.y };
         if (value.kind == Kind::Down || value.kind == Kind::Up)
             result.button = button(value.button);
         if (value.kind == Kind::KeyDown || value.kind == Kind::KeyUp)
             result.key = key(value.keycode);
-        result.modifiers = {bool(value.modifiers & 1), bool(value.modifiers & 2), bool(value.modifiers & 4),
-                            bool(value.modifiers & 8)};
+        result.modifiers = { bool(value.modifiers & 1), bool(value.modifiers & 2), bool(value.modifiers & 4), bool(value.modifiers & 8) };
         result.repeat = value.repeat;
-        result.scroll_delta = {value.delta_x, value.delta_y};
+        result.scroll_delta = { value.delta_x, value.delta_y };
         result.scroll_unit = value.precise ? ScrollUnit::Pixels : ScrollUnit::Lines;
         switch (value.phase) {
         case ffi::MacosScrollPhase::Begin:
@@ -317,12 +317,12 @@ struct MacosWindow::Impl {
         }
         if (value.has_cursor)
             result.preedit_cursor =
-                Some(TextPreeditCursor{value.anchor, value.cursor, value.cursor_visible, value.cursor_range});
+                Some(TextPreeditCursor { value.anchor, value.cursor, value.cursor_visible, value.cursor_range });
         result.delete_before = value.delete_before;
         result.delete_after = value.delete_after;
         if (value.has_expected)
             result.expected_surrounding =
-                Some(TextSurroundingRevision{value.expected_text, value.expected_anchor, value.expected_cursor});
+                Some(TextSurroundingRevision { value.expected_text, value.expected_anchor, value.expected_cursor });
         auto transaction = TextTransaction::create(rstd::move(result));
         if (transaction.is_err())
             return;
@@ -355,9 +355,9 @@ auto MacosWindow::open(const char *title, Index width, Index height, WindowDecor
     else if (decoration == WindowDecoration::Frameless)
         native_decoration = ffi::MacosDecoration::Frameless;
     impl_.get()->native =
-        ffi::macos_open(title, width, height, native_decoration, impl_.get(),
-                        {Impl::event, Impl::geometry, Impl::transaction, Impl::can_drag,
-                         [](const void *context) { return static_cast<const Impl *>(context)->is_active(); }});
+        ffi::macos_open(title, width, height, native_decoration, impl_.get(), { Impl::event, Impl::geometry, Impl::transaction, Impl::can_drag, [](const void *context) {
+                                                                                   return static_cast<const Impl *>(context)->is_active();
+                                                                               } });
     if (!impl_->native) {
         auto state = impl_->cache.lock().unwrap();
         impl_.get()->active.store(false, Ordering::Release);
@@ -393,7 +393,7 @@ auto MacosWindow::set_minimum_size(Index width, Index height) -> bool {
     if (!ffi::macos_set_minimum_size(impl_->native, width, height))
         return false;
     auto state = impl_->cache.lock().unwrap();
-    state->minimum = {Scalar(width), Scalar(height)};
+    state->minimum = { Scalar(width), Scalar(height) };
     return true;
 }
 auto MacosWindow::minimum_size() const -> Size {
@@ -422,10 +422,10 @@ auto MacosWindow::set_chrome_regions(slice<WindowChromeRegion> regions, Serial g
     if (!generation || generation > state->revision + 1)
         return Err(WindowActionError::Failed);
     if (generation < state->revision + 1)
-        return Ok(empty{});
+        return Ok(empty {});
     state->chrome_regions = Vec<WindowChromeRegion>::from(regions);
     state->chrome_generation = generation;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 auto MacosWindow::maximized() const -> bool {
     auto state = impl_->cache.lock().unwrap();
@@ -441,9 +441,9 @@ auto MacosWindow::displays() const -> DisplaySnapshot {
     if (!ffi::macos_displays(impl_->native, &result, [](void *context, const ffi::MacosDisplay &value) {
             DisplayInfo info;
             info.id = value.id;
-            info.bounds = Some(Rect{value.x, value.y, value.width, value.height});
-            info.usable_bounds = Some(Rect{value.usable_x, value.usable_y, value.usable_width, value.usable_height});
-            info.pixel_size = Some(PixelSize{value.pixel_width, value.pixel_height});
+            info.bounds = Some(Rect { value.x, value.y, value.width, value.height });
+            info.usable_bounds = Some(Rect { value.usable_x, value.usable_y, value.usable_width, value.usable_height });
+            info.pixel_size = Some(PixelSize { value.pixel_width, value.pixel_height });
             if (finite(value.refresh_hz) && value.refresh_hz > 0)
                 info.refresh_hz = Some(Scalar(value.refresh_hz));
             static_cast<DisplaySnapshot *>(context)->outputs.push(rstd::move(info));
@@ -451,7 +451,7 @@ auto MacosWindow::displays() const -> DisplaySnapshot {
         return {};
     bool same = impl_->previous_displays.len() == result.outputs.len();
     if (same)
-        for (usize i{}; i < result.outputs.len(); ++i)
+        for (usize i {}; i < result.outputs.len(); ++i)
             same &= impl_->previous_displays[i] == result.outputs[i];
     if (!same || !impl_->display_revision) {
         ++impl_.get()->display_revision;
@@ -499,7 +499,7 @@ auto MacosWindow::request_clipboard_write(Serial, Serial, ref<str>) -> Result<em
 auto MacosWindow::write_clipboard(ref<str> text) -> Result<empty, ClipboardError> {
     if (!on_main_thread() || !alive())
         return Err(ClipboardError::Unavailable);
-    return ffi::macos_write_clipboard(impl_->native, bytes(text)) ? Result<empty, ClipboardError>(Ok(empty{}))
+    return ffi::macos_write_clipboard(impl_->native, bytes(text)) ? Result<empty, ClipboardError>(Ok(empty {}))
                                                                   : Err(ClipboardError::Failed);
 }
 } // namespace vui::host::detail

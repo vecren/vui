@@ -27,7 +27,7 @@ struct ConstraintBody {
     template <class F>
     explicit ConstraintBody(F body)
         : invoke(Function::make([body = rstd::move(body)](CompositionContext &context,
-                                                         LayoutConstraints constraints) mutable -> Element {
+                                                          LayoutConstraints constraints) mutable -> Element {
               return body(context, constraints);
           })) {}
 };
@@ -37,7 +37,6 @@ auto constraint_element(Key, Rc<ConstraintBody>, rstd::source_location) -> Eleme
 template <class F>
 auto with_constraints(Key key, [[clang::annotate("vui.compose.content.v2")]] F body,
                       rstd::source_location source = rstd::source_location::current()) -> Element {
-    return compiler::constraint_element(rstd::move(key), rstd::rc::make_rc<compiler::ConstraintBody>(rstd::move(body)),
-                                        source);
+    return compiler::constraint_element(rstd::move(key), rstd::rc::make_rc<compiler::ConstraintBody>(rstd::move(body)), source);
 }
 }

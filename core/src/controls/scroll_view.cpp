@@ -8,9 +8,9 @@ namespace vui {
 namespace {
 constexpr Serial wheel_quiet_ns = 160'000'000;
 
-auto wheel_deadline(Serial time) -> Serial { return time + rstd::cmp::min(wheel_quiet_ns, ~Serial{} - time); }
-auto difference(Point a, Point b) -> Point { return {a.x - b.x, a.y - b.y}; }
-auto sum(Point a, Point b) -> Point { return {a.x + b.x, a.y + b.y}; }
+auto wheel_deadline(Serial time) -> Serial { return time + rstd::cmp::min(wheel_quiet_ns, ~Serial {} - time); }
+auto difference(Point a, Point b) -> Point { return { a.x - b.x, a.y - b.y }; }
+auto sum(Point a, Point b) -> Point { return { a.x + b.x, a.y + b.y }; }
 
 struct NestedConnection {
     rstd::rc::Weak<ScrollNestedReceiver> callback;
@@ -18,12 +18,12 @@ struct NestedConnection {
 };
 
 auto nested_connection(UiDocument &document, UiId node) -> NestedConnection * {
-    auto value = document.state<NestedConnection>(node, {rstd::any::TypeId::of<NestedConnection>(), 0});
+    auto value = document.state<NestedConnection>(node, { rstd::any::TypeId::of<NestedConnection>(), 0 });
     return value && value->guard.alive() ? value : nullptr;
 }
 
 auto map_delta(const Transform &transform, Point delta) -> Point {
-    return {transform.a * delta.x + transform.c * delta.y, transform.b * delta.x + transform.d * delta.y};
+    return { transform.a * delta.x + transform.c * delta.y, transform.b * delta.x + transform.d * delta.y };
 }
 
 auto same_linear(const Transform &a, const Transform &b) -> bool {
@@ -49,18 +49,18 @@ auto ScrollDeltaLease::write(Point offset, const ViewportMetrics &metrics) const
         return Err(UiError::Cancelled);
     if (!owner->get()->write(offset, metrics))
         return Err(owner->get()->error_.unwrap_or(UiError::PropertyOwned));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ScrollDeltaLease::reached_boundary(Point remaining, const ViewportMetrics &metrics) const
     -> Result<empty, UiError> {
     auto owner = owner_.upgrade();
     if (!owner || !owner->get()->owns_delta(gesture_))
-        return Ok(empty{});
+        return Ok(empty {});
     auto &interaction = *owner->get();
     if (!interaction.reached_boundary(remaining, metrics, interaction.pending_decay_time_))
         return Err(interaction.error_.unwrap_or(UiError::PropertyOwned));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 ScrollInteraction::~ScrollInteraction() {
@@ -104,7 +104,7 @@ void ScrollbarActivity::start(const Rc<ScrollInteraction> &owner) {
 }
 
 void ScrollbarActivity::reset() {
-    auto owner = rstd::exchange(owner_, rstd::rc::Weak<ScrollInteraction>{}).upgrade();
+    auto owner = rstd::exchange(owner_, rstd::rc::Weak<ScrollInteraction> {}).upgrade();
     if (!owner)
         return;
     auto &interaction = *owner->get();
@@ -173,7 +173,7 @@ void ScrollInteraction::wheel_ended(DeviceId device, ScrollPhase phase, Option<b
 auto ScrollInteraction::acquire(TakeoverPolicy policy) -> bool {
     if (lease_.active())
         return true;
-    PropertyKey key{viewport_, PresentationProperty::ViewportOffset};
+    PropertyKey key { viewport_, PresentationProperty::ViewportOffset };
     auto value = ui().take_over(slice<PropertyKey>::from_raw_parts(&key, usize(1)), policy);
     if (value.is_err()) {
         error_ = Some(value.unwrap_err());
@@ -215,17 +215,16 @@ auto ScrollInteraction::local_event(const InputSnapshot &snapshot, const InputEv
             anchor_ = local;
             last_local_ = uses_scroll_deltas() ? map_delta(*inverse, input.position) : local;
         }
-        tracker_.remove({input.device, input.pointer});
+        tracker_.remove({ input.device, input.pointer });
         if (mode_ == Mode::Pending) {
             pan_ =
-                PanRecognizer({style_.motion.threshold, style_.axes.horizontal && style_.axes.vertical ? PanAxis::Free
-                                                        : style_.axes.horizontal ? PanAxis::Horizontal
-                                                                                 : PanAxis::Vertical});
+                PanRecognizer({ style_.motion.threshold, style_.axes.horizontal && style_.axes.vertical ? PanAxis::Free : style_.axes.horizontal ? PanAxis::Horizontal
+                                                                                                                                                 : PanAxis::Vertical });
             auto down = input;
             down.type = EventType::PointerDown;
             down.position = local;
-            InputContext context(snapshot, {}, {input.device, input.pointer});
-            pan_.observe(context, {rstd::move(down), root_});
+            InputContext context(snapshot, {}, { input.device, input.pointer });
+            pan_.observe(context, { rstd::move(down), root_ });
         }
     }
     inverse_ = inverse;
@@ -237,7 +236,7 @@ auto ScrollInteraction::local_event(const InputSnapshot &snapshot, const InputEv
 }
 
 auto ScrollInteraction::drag_value(Point position, const ViewportMetrics &metrics) const -> Point {
-    auto raw = masked({origin_.x - (position.x - anchor_.x), origin_.y - (position.y - anchor_.y)});
+    auto raw = masked({ origin_.x - (position.x - anchor_.x), origin_.y - (position.y - anchor_.y) });
     auto result = bounded(raw, metrics.maximum);
     if (style_.motion.movement == ScrollMovement::Elastic) {
         result.x += rubber(raw.x - result.x, metrics.viewport.width);
@@ -286,9 +285,9 @@ auto ScrollInteraction::drag_by(Point delta, const ViewportMetrics &before) -> b
         delta = pre_nested(ScrollNestedPhase::PreScroll, delta);
     if (gesture != gesture_)
         return true;
-    if (delta == Point{}) {
+    if (delta == Point {}) {
         if (nested_scroll_) {
-            NestedRoute route{ScrollNestedPhase::PostScroll, root_, {}, {}, this};
+            NestedRoute route { ScrollNestedPhase::PostScroll, root_, {}, {}, this };
             (void)ancestor({}, this, true, &route);
         }
         return true;
@@ -332,15 +331,15 @@ auto ScrollInteraction::consume_drag(Point delta, ViewportMetrics metrics) -> bo
             return true;
         }
         const auto moved = resolved->consumed;
-        const Point offset{metrics.offset.x + moved.x, metrics.offset.y + moved.y};
-        if (moved != Point{} && !write(offset, metrics))
+        const Point offset { metrics.offset.x + moved.x, metrics.offset.y + moved.y };
+        if (moved != Point {} && !write(offset, metrics))
             return false;
         if (gesture != gesture_)
             return true;
         metrics.offset = offset;
         return reached_boundary(difference(delta, moved), metrics, 0);
     }
-    const auto offset = bounded({metrics.offset.x + delta.x, metrics.offset.y + delta.y}, metrics.maximum);
+    const auto offset = bounded({ metrics.offset.x + delta.x, metrics.offset.y + delta.y }, metrics.maximum);
     return offset == metrics.offset || write(offset, metrics);
 }
 
@@ -350,14 +349,14 @@ void ScrollInteraction::track(InputEvent event, const ViewportMetrics &metrics, 
         const auto local = inverse_->map(sample.position);
         if (measured) {
             const auto vector = map_delta(*inverse_, sample.position);
-            sample.position = {-vector.x, -vector.y};
+            sample.position = { -vector.x, -vector.y };
         } else {
             sample.position = drag_value(local, metrics);
         }
         history.push(rstd::move(sample));
     }
     event.history = history.as_slice();
-    event.position = measured ? Point{inverse_->tx - event.position.x, inverse_->ty - event.position.y} : actual;
+    event.position = measured ? Point { inverse_->tx - event.position.x, inverse_->ty - event.position.y } : actual;
     tracker_.add(event);
     tracked_offset_ = actual;
 }
@@ -374,7 +373,7 @@ auto ScrollInteraction::write(Point value, const ViewportMetrics &metrics) -> bo
     if (value != metrics.offset && mode_ != Mode::WheelDelta) {
         if (mode_ == Mode::NestedDrag)
             set_user_activity(UserActivity::Drag);
-        changed_.emit({value, metrics.maximum}).unwrap();
+        changed_.emit({ value, metrics.maximum }).unwrap();
     }
     return true;
 }
@@ -385,8 +384,8 @@ auto ScrollInteraction::resolve_delta(Point delta, const ViewportMetrics &metric
         return Ok(None<ScrollDeltaResolution>());
     if (resolve_delta_)
         return (**resolve_delta_)(masked(delta), metrics, true, Some(ScrollDeltaLease(owner_, gesture_)));
-    const auto target = bounded(masked({metrics.offset.x + delta.x, metrics.offset.y + delta.y}), metrics.maximum);
-    return Ok(Some(ScrollDeltaResolution{difference(target, metrics.offset), {}}));
+    const auto target = bounded(masked({ metrics.offset.x + delta.x, metrics.offset.y + delta.y }), metrics.maximum);
+    return Ok(Some(ScrollDeltaResolution { difference(target, metrics.offset), {} }));
 }
 
 auto ScrollInteraction::matches_origin(const ScrollInteraction &origin) const -> bool {
@@ -419,9 +418,9 @@ void ScrollInteraction::notify_nested(const InputSnapshot &snapshot, UiId node, 
             }
         }
         if (!tracked)
-            listeners.push(NestedDragListener{node, connection->guard, connection->callback.clone()});
+            listeners.push(NestedDragListener { node, connection->guard, connection->callback.clone() });
     }
-    const ScrollNestedOffer offer{route.source, *consumed, *available};
+    const ScrollNestedOffer offer { route.source, *consumed, *available };
     const auto taken = (*callback->get()->invoke)(route.phase, offer);
     DeltaOffer valid(*available);
     if (valid.consume(taken).is_err())
@@ -435,7 +434,7 @@ void ScrollInteraction::notify_nested(const InputSnapshot &snapshot, UiId node, 
 
 auto ScrollInteraction::has_nested_connection() -> bool {
     auto cursor = root_;
-    for (unsigned depth{}; depth < 256; ++depth) {
+    for (unsigned depth {}; depth < 256; ++depth) {
         auto relation = ui().parent_relation(cursor);
         if (relation.is_err() || !*relation)
             break;
@@ -452,7 +451,7 @@ auto ScrollInteraction::pre_nested(ScrollNestedPhase phase, Point amount) -> Poi
         return amount;
     Vec<UiId> connections;
     auto cursor = root_;
-    for (unsigned depth{}; depth < 256; ++depth) {
+    for (unsigned depth {}; depth < 256; ++depth) {
         auto relation = ui().parent_relation(cursor);
         if (relation.is_err() || !*relation)
             break;
@@ -460,8 +459,7 @@ auto ScrollInteraction::pre_nested(ScrollNestedPhase phase, Point amount) -> Poi
         if (nested_connection(ui(), cursor))
             connections.push(UiId(cursor));
     }
-    NestedRoute route{phase, root_, {}, amount,
-                      phase == ScrollNestedPhase::PreScroll && mode_ == Mode::Drag ? this : nullptr};
+    NestedRoute route { phase, root_, {}, amount, phase == ScrollNestedPhase::PreScroll && mode_ == Mode::Drag ? this : nullptr };
     const auto gesture = gesture_;
     for (auto i = connections.len(); i != usize() && gesture_ == gesture;)
         notify_nested(*snapshot, connections[--i], route);
@@ -470,14 +468,14 @@ auto ScrollInteraction::pre_nested(ScrollNestedPhase phase, Point amount) -> Poi
 
 auto ScrollInteraction::ancestor(Point delta, const ScrollInteraction *drag, bool test_range, NestedRoute *route)
     -> Option<Ancestor> {
-    if (delta == Point{} && !route)
+    if (delta == Point {} && !route)
         return None();
     const auto snapshot = session_.input().snapshot();
     if (!snapshot || !session_.input().pointer_available(root_))
         return None();
     const auto gesture = gesture_;
     auto cursor = root_;
-    for (unsigned depth{}; depth < 256; ++depth) {
+    for (unsigned depth {}; depth < 256; ++depth) {
         auto relation = ui().parent_relation(cursor);
         if (relation.is_err() || !*relation)
             break;
@@ -488,7 +486,7 @@ auto ScrollInteraction::ancestor(Point delta, const ScrollInteraction *drag, boo
                 return None();
             delta = route->remaining;
         }
-        if (delta == Point{})
+        if (delta == Point {})
             continue;
         auto state = ui().state<ScrollState>(cursor);
         if (!state || !state->interaction_ || !state->style_.user_scroll_enabled || !state->style_.motion.enabled ||
@@ -511,7 +509,7 @@ auto ScrollInteraction::ancestor(Point delta, const ScrollInteraction *drag, boo
         if (test_range) {
             if (parent->resolve_delta_) {
                 auto resolved = (**parent->resolve_delta_)(projected, *metrics, false, {});
-                if (resolved.is_err() || (*resolved && (*resolved)->consumed == Point{}))
+                if (resolved.is_err() || (*resolved && (*resolved)->consumed == Point {}))
                     continue;
             } else {
                 const auto offset = bounded(metrics->offset, metrics->maximum);
@@ -520,8 +518,8 @@ auto ScrollInteraction::ancestor(Point delta, const ScrollInteraction *drag, boo
             }
         }
         const auto consumed =
-            route ? transfer_delta(*snapshot, root_, cursor, route->consumed).unwrap_or(Point{}) : Point{};
-        return Some(Ancestor{rstd::move(parent), projected, difference(*mapped, projected), consumed, *metrics});
+            route ? transfer_delta(*snapshot, root_, cursor, route->consumed).unwrap_or(Point {}) : Point {};
+        return Some(Ancestor { rstd::move(parent), projected, difference(*mapped, projected), consumed, *metrics });
     }
     return None();
 }
@@ -535,7 +533,7 @@ auto ScrollInteraction::offer_drag(Point remaining, const ViewportMetrics &metri
     nested_remaining_ = {};
     nested_consumed_ = {};
     const auto gesture = gesture_;
-    NestedRoute route{ScrollNestedPhase::PostScroll, (*source)->root_, consumed, remaining, source->get()};
+    NestedRoute route { ScrollNestedPhase::PostScroll, (*source)->root_, consumed, remaining, source->get() };
     auto next = nested_scroll_ || mode_ == Mode::NestedDrag ? ancestor(remaining, source->get(), true, &route)
                                                             : None<Ancestor>();
     if (gesture_ != gesture || (*source)->mode_ != Mode::Drag)
@@ -549,7 +547,7 @@ auto ScrollInteraction::offer_drag(Point remaining, const ViewportMetrics &metri
             if (!parent.acquire())
                 return false;
             parent.mode_ = Mode::NestedDrag;
-            parent.nested_origin_ = Some(NestedOrigin{(*source)->owner_, (*source)->root_, (*source)->gesture_});
+            parent.nested_origin_ = Some(NestedOrigin { (*source)->owner_, (*source)->root_, (*source)->gesture_ });
             source->get()->nested_drag_members_.push(next->owner.downgrade());
             next->metrics.offset = bounded(next->metrics.offset, next->metrics.maximum);
             next->metrics.boundary = ViewportBoundary::Clamped;
@@ -574,22 +572,24 @@ auto ScrollInteraction::offer_drag(Point remaining, const ViewportMetrics &metri
 }
 
 void ScrollInteraction::release_nested_drag() {
-    auto members = rstd::exchange(nested_drag_members_, Vec<rstd::rc::Weak<ScrollInteraction>>{});
+    auto members = rstd::exchange(nested_drag_members_, Vec<rstd::rc::Weak<ScrollInteraction>> {});
     for (const auto &member : members)
         if (auto owner = member.upgrade(); owner && (*owner)->matches_origin(*this))
             owner->get()->stop(true, false, false);
 }
 
 void ScrollInteraction::finish_nested_drag(ScrollNestedDragEnd end) {
-    auto listeners = rstd::exchange(nested_drag_listeners_, Vec<NestedDragListener>{});
+    auto listeners = rstd::exchange(nested_drag_listeners_, Vec<NestedDragListener> {});
     for (const auto &listener : listeners) {
         if (!listener.guard.alive())
             continue;
         auto receiver = listener.receiver.upgrade();
         if (!receiver)
             continue;
-        const ScrollNestedDragFinish event{
-            root_, session_.input().pointer_available(listener.node) ? end : ScrollNestedDragEnd::Cancelled};
+        const ScrollNestedDragFinish event {
+            root_,
+            session_.input().pointer_available(listener.node) ? end : ScrollNestedDragEnd::Cancelled
+        };
         (**receiver->get()->finish)(event);
     }
 }
@@ -616,7 +616,7 @@ auto ScrollInteraction::animate_offset(Point value, Serial duration_ns) -> Resul
     if (!finite(value.x) || !finite(value.y) || !duration_ns)
         return Err(UiError::InvalidValue);
     if (status().user_active)
-        return Ok(ScrollAnimation(Rc<ScrollAnimationStatus>{}));
+        return Ok(ScrollAnimation(Rc<ScrollAnimationStatus> {}));
     auto metrics = ui().viewport_metrics(viewport_);
     if (metrics.is_err())
         return Err(metrics.unwrap_err());
@@ -629,7 +629,7 @@ auto ScrollInteraction::animate_offset(Point value, Serial duration_ns) -> Resul
         return Err(*error_);
     auto status = rstd::rc::make_rc<ScrollAnimationStatus>(ScrollAnimationStatus::Running);
     animation_ = Some(
-        OffsetAnimation{status.clone(), bounded(metrics->offset, metrics->maximum), masked(value), now(), duration_ns});
+        OffsetAnimation { status.clone(), bounded(metrics->offset, metrics->maximum), masked(value), now(), duration_ns });
     mode_ = Mode::Programmatic;
     written_ = animation_->from;
     rebase_ = false;
@@ -638,15 +638,15 @@ auto ScrollInteraction::animate_offset(Point value, Serial duration_ns) -> Resul
 }
 
 auto ScrollInteraction::animate_wheel(Point delta, const ViewportMetrics &metrics) -> Result<Point, UiError> {
-    if (delta == Point{})
-        return Ok(Point{});
+    if (delta == Point {})
+        return Ok(Point {});
     const auto from = bounded(metrics.offset, metrics.maximum);
     const auto continuing = mode_ == Mode::Wheel && lease_.active();
     const auto planned = continuing ? bounded(wheel_->target(), metrics.maximum) : from;
-    const auto target = bounded({planned.x + delta.x, planned.y + delta.y}, metrics.maximum);
+    const auto target = bounded({ planned.x + delta.x, planned.y + delta.y }, metrics.maximum);
     if (!continuing) {
         if (target == from)
-            return Ok(Point{});
+            return Ok(Point {});
         if (!interrupt_for_wheel())
             return Err(UiError::Cancelled);
         error_ = None();
@@ -664,7 +664,7 @@ auto ScrollInteraction::animate_wheel(Point delta, const ViewportMetrics &metric
 
 void ScrollInteraction::restart_animation(Point from, Serial time) {
     auto &animation = *animation_;
-    const auto elapsed = time > animation.started ? time - animation.started : Serial{};
+    const auto elapsed = time > animation.started ? time - animation.started : Serial {};
     if (elapsed >= animation.duration)
         return;
     animation.duration -= elapsed;
@@ -679,13 +679,13 @@ auto ScrollInteraction::retarget_offset(const ScrollAnimation &animation, Point 
         return Err(UiError::Cancelled);
     const auto target = masked(value);
     if (target == animation_->to)
-        return Ok(empty{});
+        return Ok(empty {});
     auto metrics = ui().viewport_metrics(viewport_);
     if (metrics.is_err())
         return Err(metrics.unwrap_err());
     restart_animation(metrics->offset, now());
     animation_->to = target;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ScrollInteraction::sample_animation(MotionContext &context, const ViewportMetrics &metrics)
@@ -693,14 +693,14 @@ auto ScrollInteraction::sample_animation(MotionContext &context, const ViewportM
     const auto time = context.now_ns();
     auto &animation = *animation_;
     const auto target = bounded(animation.to, metrics.maximum);
-    const auto elapsed = time > animation.started ? time - animation.started : Serial{};
+    const auto elapsed = time > animation.started ? time - animation.started : Serial {};
     const bool finished = elapsed >= animation.duration;
     auto value = target;
     if (!finished) {
         const auto progress = Scalar(elapsed) / Scalar(animation.duration);
         const auto eased = progress * progress * (3 - 2 * progress);
-        value = bounded({animation.from.x + (target.x - animation.from.x) * eased,
-                         animation.from.y + (target.y - animation.from.y) * eased},
+        value = bounded({ animation.from.x + (target.x - animation.from.x) * eased,
+                          animation.from.y + (target.y - animation.from.y) * eased },
                         metrics.maximum);
     }
     PresentationBatch batch;
@@ -713,11 +713,11 @@ auto ScrollInteraction::sample_animation(MotionContext &context, const ViewportM
     written_ = value;
     if (animation.user_scroll && value != metrics.offset) {
         const auto gesture = gesture_;
-        changed_.emit({value, metrics.maximum}).unwrap();
+        changed_.emit({ value, metrics.maximum }).unwrap();
         if (gesture != gesture_) {
             if (!moving())
                 return Ok(MotionStatus::Idle);
-            context.request_tick(time + rstd::cmp::min(Serial(8'333'333), ~Serial{} - time)).unwrap();
+            context.request_tick(time + rstd::cmp::min(Serial(8'333'333), ~Serial {} - time)).unwrap();
             return Ok(MotionStatus::Running);
         }
     }
@@ -728,7 +728,7 @@ auto ScrollInteraction::sample_animation(MotionContext &context, const ViewportM
     }
     const auto remaining = animation.duration - elapsed;
     const auto step = remaining < Serial(8'333'333) ? remaining : Serial(8'333'333);
-    context.request_tick(time + (step <= ~Serial{} - time ? step : ~Serial{} - time)).unwrap();
+    context.request_tick(time + (step <= ~Serial {} - time ? step : ~Serial {} - time)).unwrap();
     return Ok(MotionStatus::Running);
 }
 
@@ -740,8 +740,8 @@ auto ScrollInteraction::sample_wheel(MotionContext &context, const ViewportMetri
         wheel_->constrain_target(time, target);
     const auto sampled = wheel_->sample(time);
     const auto value = bounded(sampled.offset, metrics.maximum);
-    velocity_ = {value.x == sampled.offset.x ? sampled.velocity.x : 0,
-                 value.y == sampled.offset.y ? sampled.velocity.y : 0};
+    velocity_ = { value.x == sampled.offset.x ? sampled.velocity.x : 0,
+                  value.y == sampled.offset.y ? sampled.velocity.y : 0 };
     if (value != metrics.offset) {
         PresentationBatch batch;
         batch.viewport_offset(viewport_, value);
@@ -754,7 +754,7 @@ auto ScrollInteraction::sample_wheel(MotionContext &context, const ViewportMetri
     written_ = value;
     const auto gesture = gesture_;
     if (value != metrics.offset)
-        changed_.emit({value, metrics.maximum}).unwrap();
+        changed_.emit({ value, metrics.maximum }).unwrap();
     if (gesture == gesture_ && sampled.finished) {
         reset_motion(true, false, false);
         return Ok(MotionStatus::Idle);
@@ -763,7 +763,7 @@ auto ScrollInteraction::sample_wheel(MotionContext &context, const ViewportMetri
         return Ok(MotionStatus::Idle);
     const auto step = Serial(8'333'333);
     const auto delay = gesture == gesture_ && sampled.remaining_ns ? rstd::cmp::min(step, *sampled.remaining_ns) : step;
-    context.request_tick(time + rstd::cmp::min(delay, ~Serial{} - time)).unwrap();
+    context.request_tick(time + rstd::cmp::min(delay, ~Serial {} - time)).unwrap();
     return Ok(MotionStatus::Running);
 }
 
@@ -772,7 +772,7 @@ auto ScrollInteraction::describe_semantics() const -> Result<empty, UiError> {
     if (style_.user_scroll_enabled)
         actions |= semantics_action_mask(SemanticsAction::ScrollForward) |
                    semantics_action_mask(SemanticsAction::ScrollBackward);
-    return session_.semantics().set_default(root_, {.role = SemanticsRole::ScrollArea, .actions = actions});
+    return session_.semantics().set_default(root_, { .role = SemanticsRole::ScrollArea, .actions = actions });
 }
 
 void ScrollInteraction::begin_axis(Axis &axis, Scalar value, Scalar velocity, Scalar maximum, bool enabled,
@@ -786,27 +786,27 @@ void ScrollInteraction::begin_axis(Axis &axis, Scalar value, Scalar velocity, Sc
         spring(axis, value, velocity, target, started);
     else if (style_.motion.inertia && (style_.motion.fling || style_.motion.deceleration_rate > 0) &&
              __builtin_fabs(velocity) >= 1)
-        axis = {Phase::Decay, {value, velocity}, 0, started};
+        axis = { Phase::Decay, { value, velocity }, 0, started };
     else
-        axis = {Phase::Rest, {target, 0}, target, started};
+        axis = { Phase::Rest, { target, 0 }, target, started };
 }
 
 void ScrollInteraction::begin_motion(const ViewportMetrics &metrics, Point velocity, Serial started, bool transferred) {
     const auto settle_drag = mode_ == Mode::Drag;
     const auto gesture = gesture_;
     auto available = masked(velocity);
-    const auto offer_fling = !transferred && nested_scroll_ && (settle_drag || available != Point{});
+    const auto offer_fling = !transferred && nested_scroll_ && (settle_drag || available != Point {});
     if (offer_fling)
         available = masked(pre_nested(ScrollNestedPhase::PreFling, available));
     if (gesture != gesture_)
         return;
-    velocity_ = style_.motion.inertia ? available : Point{};
+    velocity_ = style_.motion.inertia ? available : Point {};
     fling_velocity_ = velocity_;
     post_fling_delivered_ = false;
     begin_axis(x_, metrics.offset.x, velocity_.x, metrics.maximum.x, style_.axes.horizontal, started);
     begin_axis(y_, metrics.offset.y, velocity_.y, metrics.maximum.y, style_.axes.vertical, started);
     const auto at_rest = x_.phase == Phase::Rest && y_.phase == Phase::Rest;
-    if (offer_fling && (at_rest || velocity_ == Point{})) {
+    if (offer_fling && (at_rest || velocity_ == Point {})) {
         post_fling_delivered_ = true;
         auto dispatched = dispatch_post_fling({}, available, started);
         if (gesture != gesture_)
@@ -839,7 +839,7 @@ void ScrollInteraction::begin_motion(const ViewportMetrics &metrics, Point veloc
             const auto slope = extent > 0 ? 1 + __builtin_fabs(pull) * .55 / extent : 1;
             Axis axis;
             spring(axis, stretch, along(velocity_) * .55 * style_.motion.rubber_scale / (slope * slope), 0, started);
-            edge_spring_ = Some(EdgeSpring{axis, stretch > 0});
+            edge_spring_ = Some(EdgeSpring { axis, stretch > 0 });
         }
         edge_pull_ = 0;
     }
@@ -856,13 +856,13 @@ auto ScrollInteraction::decay_sample(const Axis &axis, Serial elapsed) const -> 
         return curve(axis.initial, style_.motion.deceleration_rate, elapsed);
     const auto drag = -__builtin_log(style_.motion.deceleration_rate);
     if (drag > 0)
-        return Decay{axis.initial, drag}.sample(elapsed);
-    return {axis.initial.value + axis.initial.velocity * Scalar(elapsed) / 1e9, axis.initial.velocity};
+        return Decay { axis.initial, drag }.sample(elapsed);
+    return { axis.initial.value + axis.initial.velocity * Scalar(elapsed) / 1e9, axis.initial.velocity };
 }
 
 auto ScrollInteraction::decay_hit_time(const Axis &axis, Scalar edge, Serial elapsed) const -> Serial {
     if (style_.motion.fling) {
-        Serial first{}, last = elapsed;
+        Serial first {}, last = elapsed;
         const auto forward = axis.initial.velocity > 0;
         while (first < last && last - first > 1'000) {
             const auto mid = first + (last - first) / 2;
@@ -886,18 +886,18 @@ auto ScrollInteraction::begin_snap(const ViewportMetrics &metrics, Serial time) 
     if (!snap.enabled())
         return false;
     const auto from = bounded(metrics.offset, metrics.maximum);
-    const ScrollSnapRequest request{metrics, from, fling_velocity_, snap.alignment};
+    const ScrollSnapRequest request { metrics, from, fling_velocity_, snap.alignment };
     const auto gesture = gesture_;
     Option<Point> chosen;
     if (snap.target)
         chosen = snap.target(request);
     else if (snap_layout_ && snap.alignment != ScrollSnapAlignment::None)
         chosen = (**snap_layout_)(request);
-    if (!chosen && !snap.target && snap.interval != Point{}) {
+    if (!chosen && !snap.target && snap.interval != Point {}) {
         const auto nearest = [](Scalar value, Scalar step) {
             return step > 0 ? __builtin_round(value / step) * step : value;
         };
-        chosen = Some(Point{nearest(from.x, snap.interval.x), nearest(from.y, snap.interval.y)});
+        chosen = Some(Point { nearest(from.x, snap.interval.x), nearest(from.y, snap.interval.y) });
     }
     if (gesture != gesture_ || !chosen || !finite(chosen->x) || !finite(chosen->y))
         return false;
@@ -905,7 +905,7 @@ auto ScrollInteraction::begin_snap(const ViewportMetrics &metrics, Serial time) 
     if (target == from || !acquire())
         return false;
     auto status = rstd::rc::make_rc<ScrollAnimationStatus>(ScrollAnimationStatus::Running);
-    animation_ = Some(OffsetAnimation{rstd::move(status), from, target, time, snap.duration_ns, true});
+    animation_ = Some(OffsetAnimation { rstd::move(status), from, target, time, snap.duration_ns, true });
     mode_ = Mode::Programmatic;
     velocity_ = {};
     written_ = metrics.offset;
@@ -913,10 +913,10 @@ auto ScrollInteraction::begin_snap(const ViewportMetrics &metrics, Serial time) 
 }
 
 void ScrollInteraction::finish_fling() {
-    if (!nested_scroll_ || post_fling_delivered_ || fling_velocity_ == Point{})
+    if (!nested_scroll_ || post_fling_delivered_ || fling_velocity_ == Point {})
         return;
     post_fling_delivered_ = true;
-    NestedRoute route{ScrollNestedPhase::PostFling, root_, fling_velocity_, {}};
+    NestedRoute route { ScrollNestedPhase::PostFling, root_, fling_velocity_, {} };
     (void)ancestor({}, nullptr, true, &route);
 }
 
@@ -926,13 +926,13 @@ auto ScrollInteraction::sample_axis(Axis &axis, Scalar maximum, Serial time) -> 
         auto result = decay_sample(axis, elapsed);
         if (!finite(result.value) || !finite(result.velocity)) {
             error_ = Some(UiError::InvalidValue);
-            axis = {Phase::Rest, {bounded(axis.initial.value, maximum), 0}, 0, time};
+            axis = { Phase::Rest, { bounded(axis.initial.value, maximum), 0 }, 0, time };
             return axis.initial;
         }
         if (result.value < 0 || result.value > maximum) {
             auto target = bounded(result.value, maximum);
             if (style_.motion.movement == ScrollMovement::Clamped) {
-                axis = {Phase::Rest, {target, 0}, target, time};
+                axis = { Phase::Rest, { target, 0 }, target, time };
                 return axis.initial;
             }
             const auto hit = decay_hit_time(axis, target, elapsed);
@@ -941,7 +941,7 @@ auto ScrollInteraction::sample_axis(Axis &axis, Scalar maximum, Serial time) -> 
             elapsed = time - axis.started;
         } else {
             if (__builtin_fabs(result.velocity) < 1) {
-                axis = {Phase::Rest, {result.value, 0}, result.value, time};
+                axis = { Phase::Rest, { result.value, 0 }, result.value, time };
                 result.velocity = 0;
             }
             return result;
@@ -949,10 +949,10 @@ auto ScrollInteraction::sample_axis(Axis &axis, Scalar maximum, Serial time) -> 
     }
     if (axis.phase == Phase::Spring) {
         auto omega = 2 / style_.motion.elasticity;
-        Spring value{axis.initial, axis.target, omega * omega, 2 * omega, 1};
+        Spring value { axis.initial, axis.target, omega * omega, 2 * omega, 1 };
         auto result = value.sample(elapsed);
         if (value.settled(result, .05, 1)) {
-            axis = {Phase::Rest, {axis.target, 0}, axis.target, time};
+            axis = { Phase::Rest, { axis.target, 0 }, axis.target, time };
             return axis.initial;
         }
         return result;
@@ -974,32 +974,32 @@ auto ScrollInteraction::sample_edge_spring(const ViewportMetrics &metrics, Seria
         edge.axis.phase = Phase::Rest;
     const auto capacity = .99 * along(metrics.viewport) * style_.motion.rubber_scale;
     const auto position = base + (edge.trailing ? 1 : -1) * bounded(stretch, capacity);
-    velocity_ = edge.axis.phase == Phase::Rest ? Point{} : main_axis(sample.velocity);
+    velocity_ = edge.axis.phase == Phase::Rest ? Point {} : main_axis(sample.velocity);
     return position == offset || write(main_axis(position), metrics);
 }
 
 auto ScrollInteraction::boundary_hit(const Axis &axis, Scalar edge, Serial time) const -> BoundaryHit {
     if (axis.phase != Phase::Decay)
-        return {0, time};
+        return { 0, time };
     const auto elapsed = time >= axis.started ? time - axis.started : 0;
     const auto hit = decay_hit_time(axis, edge, elapsed);
-    return {decay_sample(axis, hit).velocity, axis.started + hit};
+    return { decay_sample(axis, hit).velocity, axis.started + hit };
 }
 
 auto ScrollInteraction::start_boundary_spring(Scalar remaining, const ViewportMetrics &metrics, BoundaryHit hit,
                                               Serial time) -> bool {
     Axis axis;
     spring(axis, 0, hit.velocity, 0, hit.time);
-    edge_spring_ = Some(EdgeSpring{axis, remaining > 0});
+    edge_spring_ = Some(EdgeSpring { axis, remaining > 0 });
     return sample_edge_spring(metrics, time);
 }
 
 auto ScrollInteraction::dispatch_post_fling(Point consumed, Point available, Serial hit) -> Result<Point, UiError> {
-    NestedRoute route{ScrollNestedPhase::PostFling, root_, consumed, available};
+    NestedRoute route { ScrollNestedPhase::PostFling, root_, consumed, available };
     const auto gesture = gesture_;
     auto next = ancestor(available, nullptr, true, &route);
     UiId basis = root_;
-    for (unsigned depth{}; next && depth < 256 && gesture_ == gesture; ++depth) {
+    for (unsigned depth {}; next && depth < 256 && gesture_ == gesture; ++depth) {
         auto &target = *next->owner.get();
         basis = target.root_;
         const auto delta = next->delta;
@@ -1019,38 +1019,37 @@ auto ScrollInteraction::dispatch_post_fling(Point consumed, Point available, Ser
     if (basis == root_)
         return Ok(route.remaining);
     auto snapshot = session_.input().snapshot();
-    return Ok(snapshot ? transfer_delta(*snapshot, basis, root_, route.remaining).unwrap_or(Point{}) : Point{});
+    return Ok(snapshot ? transfer_delta(*snapshot, basis, root_, route.remaining).unwrap_or(Point {}) : Point {});
 }
 
 auto ScrollInteraction::handoff_fling(Point velocity, Point remaining, const ViewportMetrics &metrics, Serial hit,
                                       Serial time, bool complete) -> bool {
     if (!nested_scroll_ || (!ancestor(velocity, nullptr) && !has_nested_connection()))
         return false;
-    auto queued = ui().defer([weak = owner_, gesture = gesture_, remaining, metrics, hit, time, velocity,
-                              complete](UiDocument &) -> Result<empty, UiError> {
+    auto queued = ui().defer([weak = owner_, gesture = gesture_, remaining, metrics, hit, time, velocity, complete](UiDocument &) -> Result<empty, UiError> {
         auto live = weak.upgrade();
         if (!live || (*live)->gesture_ != gesture || (*live)->mode_ != Mode::Animate || !(*live)->lease_.active())
-            return Ok(empty{});
+            return Ok(empty {});
         auto &source = *live->get();
         source.handoff_pending_ = false;
         if (!source.session_.input().pointer_available(source.root_)) {
             source.stop(true, false, false);
-            return Ok(empty{});
+            return Ok(empty {});
         }
         source.post_fling_delivered_ = true;
         auto available = source.dispatch_post_fling(difference(source.fling_velocity_, velocity), velocity, hit);
         if (available.is_err())
             return Err(available.unwrap_err());
         if (source.gesture_ != gesture || !complete)
-            return Ok(empty{});
+            return Ok(empty {});
         if (source.uses_elastic_deltas() && __builtin_fabs(source.along(*available)) >= 1 &&
-            source.start_boundary_spring(source.along(remaining), metrics, {source.along(*available), hit}, time))
-            return Ok(empty{});
+            source.start_boundary_spring(source.along(remaining), metrics, { source.along(*available), hit }, time))
+            return Ok(empty {});
         if (source.begin_snap(metrics, time))
             source.wake();
         else if (source.gesture_ == gesture)
             source.stop(true, false, false);
-        return Ok(empty{});
+        return Ok(empty {});
     });
     handoff_pending_ = queued.is_ok();
     return handoff_pending_;
@@ -1059,10 +1058,10 @@ auto ScrollInteraction::handoff_fling(Point velocity, Point remaining, const Vie
 auto ScrollInteraction::reached_boundary(Point remaining, const ViewportMetrics &metrics, Serial time) -> bool {
     if (mode_ == Mode::Drag || mode_ == Mode::NestedDrag) {
         if (!nested_scroll_ && mode_ != Mode::NestedDrag)
-            return !uses_elastic_deltas() || remaining == Point{} || write_pull(along(remaining), metrics);
+            return !uses_elastic_deltas() || remaining == Point {} || write_pull(along(remaining), metrics);
         return offer_drag(remaining, metrics);
     }
-    if (mode_ != Mode::Animate || remaining == Point{})
+    if (mode_ != Mode::Animate || remaining == Point {})
         return true;
     if (single_axis()) {
         const auto delta = along(remaining);
@@ -1084,14 +1083,13 @@ auto ScrollInteraction::reached_boundary(Point remaining, const ViewportMetrics 
         const auto boundary = boundary_hit(axis, position - remainder, time);
         available = boundary.velocity;
         hit = rstd::cmp::min(hit, boundary.time);
-        axis = {Phase::Rest, {offset, 0}, offset, time};
+        axis = { Phase::Rest, { offset, 0 }, offset, time };
         position = offset;
     };
     cut_axis(x_, remaining.x, decay_position_.x, metrics.offset.x, velocity.x);
     cut_axis(y_, remaining.y, decay_position_.y, metrics.offset.y, velocity.y);
-    if (velocity != Point{})
-        (void)handoff_fling(velocity, remaining, metrics, hit, time,
-                            x_.phase == Phase::Rest && y_.phase == Phase::Rest);
+    if (velocity != Point {})
+        (void)handoff_fling(velocity, remaining, metrics, hit, time, x_.phase == Phase::Rest && y_.phase == Phase::Rest);
     return true;
 }
 
@@ -1100,7 +1098,7 @@ auto ScrollInteraction::sample_scroll_deltas(MotionContext &context, const Viewp
     const auto time = context.now_ns();
     const auto gesture = gesture_;
     const auto tick = [&] {
-        context.request_tick(time + rstd::cmp::min(Serial(8'333'333), ~Serial{} - time)).unwrap();
+        context.request_tick(time + rstd::cmp::min(Serial(8'333'333), ~Serial {} - time)).unwrap();
         return Ok(MotionStatus::Running);
     };
     const auto finish = [&] {
@@ -1144,9 +1142,9 @@ auto ScrollInteraction::sample_scroll_deltas(MotionContext &context, const Viewp
         error_ = Some(UiError::InvalidValue);
         return finish();
     }
-    const auto value = masked({x.value, y.value});
-    velocity_ = masked({x.velocity, y.velocity});
-    const Point delta{value.x - decay_position_.x, value.y - decay_position_.y};
+    const auto value = masked({ x.value, y.value });
+    velocity_ = masked({ x.velocity, y.velocity });
+    const Point delta { value.x - decay_position_.x, value.y - decay_position_.y };
     decay_position_ = value;
     auto resolution = resolve_delta(delta, metrics);
     if (gesture != gesture_)
@@ -1163,8 +1161,8 @@ auto ScrollInteraction::sample_scroll_deltas(MotionContext &context, const Viewp
             return tick();
         }
         const auto moved = resolved->consumed;
-        const Point offset{metrics.offset.x + moved.x, metrics.offset.y + moved.y};
-        if (moved != Point{} && !write(offset, metrics))
+        const Point offset { metrics.offset.x + moved.x, metrics.offset.y + moved.y };
+        if (moved != Point {} && !write(offset, metrics))
             return finish();
         if (gesture != gesture_)
             return Ok(MotionStatus::Idle);
@@ -1179,7 +1177,7 @@ auto ScrollInteraction::sample_scroll_deltas(MotionContext &context, const Viewp
                 return finish();
         }
     } else {
-        const auto offset = bounded({metrics.offset.x + delta.x, metrics.offset.y + delta.y}, metrics.maximum);
+        const auto offset = bounded({ metrics.offset.x + delta.x, metrics.offset.y + delta.y }, metrics.maximum);
         if (offset != metrics.offset && !write(offset, metrics))
             return finish();
         if (gesture != gesture_)
@@ -1199,13 +1197,13 @@ void ScrollInteraction::press(EventContext &, const RoutedEvent &event) {
     stop(false, false);
     if (!style_.motion.enabled || mode_ != Mode::Idle)
         return;
-    pointer_ = Some(PointerKey{event.input.device, event.input.pointer});
+    pointer_ = Some(PointerKey { event.input.device, event.input.pointer });
     mode_ = Mode::Pending;
     error_ = None();
 }
 
 void ScrollInteraction::pending_up(EventContext &, const RoutedEvent &event) {
-    if (mode_ != Mode::Pending || pointer_ != Some(PointerKey{event.input.device, event.input.pointer}))
+    if (mode_ != Mode::Pending || pointer_ != Some(PointerKey { event.input.device, event.input.pointer }))
         return;
     pointer_ = None();
     auto metrics = ui().viewport_metrics(viewport_);
@@ -1220,33 +1218,43 @@ auto ScrollInteraction::make(UiSession &session, UiId root, UiId viewport, Scrol
                              Option<Box<ScrollDeltaResolver>> &resolve_delta,
                              Option<Box<ScrollSnapLayout>> &snap_layout)
     -> Result<Rc<ScrollInteraction>, ControlError> {
-    auto owner = rstd::rc::make_rc<ScrollInteraction>(session, root, viewport, style, focus_on_pointer, changed,
-                                                      activity_changed, resolve_delta, snap_layout);
+    auto owner = rstd::rc::make_rc<ScrollInteraction>(session, root, viewport, style, focus_on_pointer, changed, activity_changed, resolve_delta, snap_layout);
     auto self = owner.downgrade();
     owner.get()->owner_ = self;
     auto participant = session.input().arena().bind(root, self);
     if (participant.is_err())
-        return Err(ControlError{{}, Some(participant.unwrap_err())});
+        return Err(ControlError { {}, Some(participant.unwrap_err()) });
     owner.get()->participant_ = rstd::move(participant).unwrap();
     auto motion = session.motion().bind(self);
     if (motion.is_err())
-        return Err(ControlError{Some(UiError::Limit), {}});
+        return Err(ControlError { Some(UiError::Limit), {} });
     owner.get()->motion_ = rstd::move(motion).unwrap();
     auto press = session.input().bind_on(
-        root, EventType::PointerDown, self,
-        [](auto &owner, auto &context, const auto &event) { owner.press(context, event); }, RoutePhase::Capture);
+        root,
+        EventType::PointerDown,
+        self,
+        [](auto &owner, auto &context, const auto &event) {
+            owner.press(context, event);
+        },
+        RoutePhase::Capture);
     if (press.is_err())
-        return Err(ControlError{{}, Some(press.unwrap_err())});
+        return Err(ControlError { {}, Some(press.unwrap_err()) });
     owner.get()->press_ = rstd::move(press).unwrap();
     auto up = session.input().bind_on(
-        root, EventType::PointerUp, self,
-        [](auto &owner, auto &context, const auto &event) { owner.pending_up(context, event); }, RoutePhase::Capture);
+        root,
+        EventType::PointerUp,
+        self,
+        [](auto &owner, auto &context, const auto &event) {
+            owner.pending_up(context, event);
+        },
+        RoutePhase::Capture);
     if (up.is_err())
-        return Err(ControlError{{}, Some(up.unwrap_err())});
+        return Err(ControlError { {}, Some(up.unwrap_err()) });
     owner.get()->up_ = rstd::move(up).unwrap();
     auto availability = session.input().on_input_availability_changed(
-        root, [self, generation = session.input().input_availability(root).mount_generation](
-                  const InputAvailability &available) mutable {
+        root,
+        [self, generation = session.input().input_availability(root).mount_generation](
+            const InputAvailability &available) mutable {
             const bool remounted = generation != available.mount_generation;
             generation = available.mount_generation;
             if (!available.pointer || remounted)
@@ -1254,7 +1262,7 @@ auto ScrollInteraction::make(UiSession &session, UiId root, UiId viewport, Scrol
                     value->get()->stop(true, false);
         });
     if (availability.is_err())
-        return Err(ControlError{{}, Some(availability.unwrap_err())});
+        return Err(ControlError { {}, Some(availability.unwrap_err()) });
     owner.get()->availability_ = rstd::move(availability).unwrap();
     owner.get()->metrics_ =
         session.document()
@@ -1353,14 +1361,14 @@ auto ScrollInteraction::observe(InputContext &context, const InputPacket &packet
     if (!style_.user_scroll_enabled || !style_.motion.enabled || (!style_.axes.horizontal && !style_.axes.vertical) ||
         (packet.input.pointer_kind != PointerKind::Touch && packet.input.type == EventType::PointerDown &&
          packet.input.button != PointerButton::Primary) ||
-        (pointer_.is_some() && *pointer_ != PointerKey{packet.input.device, packet.input.pointer}))
+        (pointer_.is_some() && *pointer_ != PointerKey { packet.input.device, packet.input.pointer }))
         return InputDecision::reject();
     if (mode_ == Mode::Drag && packet.input.type == EventType::PointerMove)
         return {};
     auto local = local_event(context.snapshot(), packet.input);
     if (local.is_none())
         return InputDecision::reject();
-    return pan_.observe(context, {rstd::move(local).unwrap(), packet.target});
+    return pan_.observe(context, { rstd::move(local).unwrap(), packet.target });
 }
 
 auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) -> bool {
@@ -1384,14 +1392,14 @@ auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) 
         }
         if (!acquire())
             return true;
-        pointer_ = Some(PointerKey{event.input.device, event.input.pointer});
-        nested_scroll_ = has_nested_connection() || ancestor(masked({1, 1}), this, false).is_some();
+        pointer_ = Some(PointerKey { event.input.device, event.input.pointer });
+        nested_scroll_ = has_nested_connection() || ancestor(masked({ 1, 1 }), this, false).is_some();
         mode_ = Mode::Drag;
         const auto initial_delta =
             style_.motion.synchronous_drag
-                ? masked(pan_.displacement(*pointer_, local->position).unwrap_or(Point{}))
-                : event.input.pointer_kind == PointerKind::Touch ? pan_.over_slop(*pointer_, local->position)
-                                                                  : Point{};
+                ? masked(pan_.displacement(*pointer_, local->position).unwrap_or(Point {}))
+            : event.input.pointer_kind == PointerKind::Touch ? pan_.over_slop(*pointer_, local->position)
+                                                             : Point {};
         anchor_ = difference(local->position, initial_delta);
         last_local_ = uses_scroll_deltas() ? difference(map_delta(*inverse_, event.input.position), initial_delta)
                                            : anchor_;
@@ -1408,7 +1416,7 @@ auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) 
         set_user_activity(UserActivity::Drag);
         return true;
     }
-    auto key = PointerKey{event.input.device, event.input.pointer};
+    auto key = PointerKey { event.input.device, event.input.pointer };
     if (pointer_ != Some(PointerKey(key)))
         return false;
     if (event.input.type == EventType::PointerCancel || event.input.type == EventType::CaptureLost) {
@@ -1430,7 +1438,7 @@ auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) 
     const bool measured = uses_scroll_deltas();
     if (rebase_) {
         if (!measured)
-            tracker_.translate(key, {metrics->offset.x - tracked_offset_.x, metrics->offset.y - tracked_offset_.y});
+            tracker_.translate(key, { metrics->offset.x - tracked_offset_.x, metrics->offset.y - tracked_offset_.y });
         origin_ = tracked_offset_ = metrics->offset;
         anchor_ = last_local_;
         rebase_ = false;
@@ -1462,7 +1470,7 @@ auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) 
             return true;
         pending_delta_ = None();
         track(rstd::move(local).unwrap(), *metrics, metrics->offset, measured);
-        const auto velocity = tracker_.velocity(key).unwrap_or(Point{});
+        const auto velocity = tracker_.velocity(key).unwrap_or(Point {});
         tracker_.remove(key);
         pointer_ = None();
         begin_motion(*metrics, velocity, now());
@@ -1486,7 +1494,7 @@ auto ScrollInteraction::sample(MotionContext &context, FrameTiming) -> Result<Mo
     }
     // A callback can replace completed motion while the runtime is sampling.
     if (moving()) {
-        context.request_tick(time + rstd::cmp::min(Serial(8'333'333), ~Serial{} - time)).unwrap();
+        context.request_tick(time + rstd::cmp::min(Serial(8'333'333), ~Serial {} - time)).unwrap();
         return Ok(MotionStatus::Running);
     }
     return sampled;
@@ -1524,9 +1532,9 @@ auto ScrollInteraction::sample_motion(MotionContext &context) -> Result<MotionSt
     }
     auto x = sample_axis(x_, metrics->maximum.x, context.now_ns()),
          y = sample_axis(y_, metrics->maximum.y, context.now_ns());
-    velocity_ = {x.velocity, y.velocity};
+    velocity_ = { x.velocity, y.velocity };
     PresentationBatch batch;
-    Point value{x.value, y.value};
+    Point value { x.value, y.value };
     batch.viewport_offset(viewport_, value);
     auto written = context.write(lease_, batch);
     if (written.is_err()) {
@@ -1537,7 +1545,7 @@ auto ScrollInteraction::sample_motion(MotionContext &context) -> Result<MotionSt
     written_ = value;
     const auto gesture = gesture_;
     if (value != metrics->offset)
-        changed_.emit({value, metrics->maximum}).unwrap();
+        changed_.emit({ value, metrics->maximum }).unwrap();
     if (gesture != gesture_)
         return Ok(MotionStatus::Idle);
     if (x_.phase == Phase::Rest && y_.phase == Phase::Rest) {
@@ -1582,22 +1590,21 @@ auto ScrollState::set_style(UiDocument &ui, ScrollStyle style) -> Result<empty, 
 auto ScrollState::finish_configuration() -> Result<empty, UiError> {
     stop();
     if (interaction_.is_none())
-        return Ok(empty{});
+        return Ok(empty {});
     interaction_->get()->configure();
     return (*interaction_)->describe_semantics();
 }
 
 auto ScrollState::connect(UiSession &session, UiId root) -> Result<empty, ControlError> {
-    auto value = ScrollInteraction::make(session, root, viewport_, style_, focus_on_pointer_, user_scrolled_,
-                                         user_scroll_activity_, resolve_delta_, snap_layout_);
+    auto value = ScrollInteraction::make(session, root, viewport_, style_, focus_on_pointer_, user_scrolled_, user_scroll_activity_, resolve_delta_, snap_layout_);
     if (value.is_err())
         return Err(value.unwrap_err());
     auto described = (*value)->describe_semantics();
     if (described.is_err())
-        return Err(ControlError{Some(described.unwrap_err()), {}});
+        return Err(ControlError { Some(described.unwrap_err()), {} });
     stop();
     interaction_ = Some(rstd::move(value).unwrap());
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, ViewportMetrics metrics) -> bool {
@@ -1606,30 +1613,32 @@ auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, 
                             !style_.axes.vertical && __builtin_fabs(remaining.y) > __builtin_fabs(remaining.x);
     const bool vertical = style_.wheel_mode == ScrollWheelMode::SingleAxis && style_.axes.vertical &&
                           !style_.axes.horizontal && __builtin_fabs(remaining.x) > __builtin_fabs(remaining.y);
-    const auto amount = horizontal ? Point{remaining.y, 0} : vertical ? Point{0, remaining.x} : remaining;
-    Point step{1, 1};
+    const auto amount = horizontal ? Point { remaining.y, 0 } : vertical ? Point { 0, remaining.x }
+                                                                         : remaining;
+    Point step { 1, 1 };
     const bool lines = event.input.scroll_unit == ScrollUnit::Lines;
     if (lines) {
         const auto line_step = style_.line_step > 0 ? style_.line_step : Scalar(40);
-        step = {line_step, line_step};
+        step = { line_step, line_step };
         if (style_.line_step == ScrollStyle::automatic_line_step)
             if (auto line = context.document().default_text_line_size())
-                step = {3 * rstd::cmp::max(Scalar(5), line->width), 3 * rstd::cmp::max(Scalar(5), line->height)};
+                step = { 3 * rstd::cmp::max(Scalar(5), line->width), 3 * rstd::cmp::max(Scalar(5), line->height) };
     }
     const auto direction = style_.wheel_direction;
     const auto to_input = [direction, amount, step, horizontal, vertical](Point delta) {
-        Point used{consumed(delta.x * direction.x, step.x, amount.x),
-                   consumed(delta.y * direction.y, step.y, amount.y)};
-        return horizontal ? Point{0, used.x} : vertical ? Point{used.y, 0} : used;
+        Point used { consumed(delta.x * direction.x, step.x, amount.x),
+                     consumed(delta.y * direction.y, step.y, amount.y) };
+        return horizontal ? Point { 0, used.x } : vertical ? Point { used.y, 0 }
+                                                           : used;
     };
-    const Point delta{style_.axes.horizontal ? amount.x * direction.x * step.x : 0,
-                      style_.axes.vertical ? amount.y * direction.y * step.y : 0};
-    if (delta == Point{})
+    const Point delta { style_.axes.horizontal ? amount.x * direction.x * step.x : 0,
+                        style_.axes.vertical ? amount.y * direction.y * step.y : 0 };
+    if (delta == Point {})
         return false;
     const auto device = event.input.device;
     const auto consume = [&](Point moved) {
         context.consume_scroll(to_input(moved));
-        if (context.scroll_remaining() == Point{})
+        if (context.scroll_remaining() == Point {})
             context.prevent_default();
         if (interaction_)
             interaction_->get()->wheel_moved(device);
@@ -1637,16 +1646,16 @@ auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, 
     if ((lines || event.input.scroll_discrete) && style_.wheel_animation != ScrollWheelAnimation::Immediate &&
         interaction_ && !resolve_delta_) {
         auto moved = interaction_->get()->animate_wheel(delta, metrics);
-        if (moved.is_ok() && *moved != Point{})
+        if (moved.is_ok() && *moved != Point {})
             consume(*moved);
         return false;
     }
 
     auto wheel_target = [&](const ViewportMetrics &current) -> Point {
-        return {style_.axes.horizontal ? shift(current.offset.x, amount.x * direction.x, step.x, current.maximum.x)
-                                       : current.offset.x,
-                style_.axes.vertical ? shift(current.offset.y, amount.y * direction.y, step.y, current.maximum.y)
-                                     : current.offset.y};
+        return { style_.axes.horizontal ? shift(current.offset.x, amount.x * direction.x, step.x, current.maximum.x)
+                                        : current.offset.x,
+                 style_.axes.vertical ? shift(current.offset.y, amount.y * direction.y, step.y, current.maximum.y)
+                                      : current.offset.y };
     };
     if (wheel_target(metrics) == metrics.offset)
         return false;
@@ -1662,13 +1671,13 @@ auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, 
             if (next == metrics.offset)
                 return;
             consume(difference(next, metrics.offset));
-            user_scrolled_.emit({next, metrics.maximum}).unwrap();
+            user_scrolled_.emit({ next, metrics.maximum }).unwrap();
         }
     };
     if (resolve_delta_) {
         const bool can_defer = context.can_defer_scroll();
         auto *interaction = interaction_ ? interaction_->get() : nullptr;
-        const auto gesture = interaction ? interaction->gesture_ : Serial{};
+        const auto gesture = interaction ? interaction->gesture_ : Serial {};
         // A deferred writer must not go through set_offset(), which cancels user activity.
         auto lease = can_defer && interaction ? Some(interaction->reserve_wheel_delta()) : None<ScrollDeltaLease>();
         auto result = (**resolve_delta_)(delta, metrics, can_defer, rstd::move(lease));
@@ -1684,7 +1693,8 @@ auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, 
             if (interaction && !interaction->begin_wheel_delta(gesture))
                 return false;
             auto pending = rstd::rc::make_rc<ScrollInteraction::WheelDelta>(
-                interaction ? interaction->owner_ : rstd::rc::Weak<ScrollInteraction>{}, gesture,
+                interaction ? interaction->owner_ : rstd::rc::Weak<ScrollInteraction> {},
+                gesture,
                 resolved->after_layout.unwrap());
             const auto id = event.current;
             const auto phase = event.input.scroll_phase;
@@ -1694,12 +1704,12 @@ auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, 
                     const auto moved = (*pending.get()->complete)().consumed;
                     auto live = pending->finish();
                     auto state = document.state<ScrollState>(id);
-                    if (state && moved != Point{}) {
+                    if (state && moved != Point {}) {
                         auto settled = document.viewport_metrics(state->viewport_);
                         if (live)
                             live->get()->wheel_moved(device);
                         if (settled.is_ok())
-                            state->user_scrolled_.emit({settled->offset, settled->maximum}).unwrap();
+                            state->user_scrolled_.emit({ settled->offset, settled->maximum }).unwrap();
                     }
                     if (live)
                         live->get()->wheel_ended(device, phase, momentum);
@@ -1722,8 +1732,8 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
                           (event.input.semantic_action == SemanticsAction::ScrollForward ||
                            event.input.semantic_action == SemanticsAction::ScrollBackward);
     const bool key_scroll = event.input.type == EventType::KeyDown &&
-        (event.target == event.current || (!event.input.modifiers.control &&
-            (event.input.key == Key::PageUp || event.input.key == Key::PageDown)));
+                            (event.target == event.current || (!event.input.modifiers.control &&
+                                                               (event.input.key == Key::PageUp || event.input.key == Key::PageDown)));
     if ((semantic || key_scroll) && context.default_prevented())
         return;
     const auto wheel = event.input.type == EventType::Wheel;
@@ -1793,7 +1803,7 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
             if (next != metrics.offset) {
                 if (interaction_)
                     interaction_->get()->set_user_activity(ScrollInteraction::UserActivity::Discrete);
-                user_scrolled_.emit({next, metrics.maximum}).unwrap();
+                user_scrolled_.emit({ next, metrics.maximum }).unwrap();
                 if (interaction_)
                     interaction_->get()->set_user_activity(ScrollInteraction::UserActivity::None);
             }
@@ -1852,7 +1862,7 @@ auto ScrollView::prepare(UiDocument &ui, UiEditBatch &edit, Option<UiId> previou
         auto patch = Box<Patch>::make(scroll);
         edit.patch(node, Box<UiStatePatch>::from_raw(rstd::move(patch).into_raw().template cast<UiStatePatch>()));
     }
-    return Ok(Prepared{node, previous.is_none(), changed});
+    return Ok(Prepared { node, previous.is_none(), changed });
 }
 
 auto ScrollView::prepare_state(UiDocument::PreparedEdit &edit, Prepared prepared, ScrollStyle scroll)
@@ -1867,24 +1877,24 @@ auto ScrollView::prepare_state(UiDocument::PreparedEdit &edit, Prepared prepared
     }
     if (prepared.created || prepared.changed)
         return edit.viewport_layout(children[usize()], scroll.axes, Some(ViewportLayoutOptions(scroll.viewport_layout)));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ScrollView::create(UiSession &session, UiId content, NodeStyle style, ScrollStyle scroll)
     -> Result<UiId, ControlError> {
     auto &ui = session.document();
     if (!scroll.valid())
-        return Err(ControlError{Some(UiError::InvalidValue), {}});
+        return Err(ControlError { Some(UiError::InvalidValue), {} });
     if (!ui.valid(content))
-        return Err(ControlError{Some(UiError::InvalidId), {}});
+        return Err(ControlError { Some(UiError::InvalidId), {} });
     style.focusable = true;
     auto root = ui.create<Stack>(style);
     if (root.is_err())
-        return Err(ControlError{Some(root.unwrap_err()), {}});
+        return Err(ControlError { Some(root.unwrap_err()), {} });
     auto id = root.unwrap();
     auto failure = [&](UiError error) -> Result<UiId, ControlError> {
         ui.destroy(id);
-        return Err(ControlError{Some(error), {}});
+        return Err(ControlError { Some(error), {} });
     };
     auto viewport = ui.append<Viewport>(id);
     if (viewport.is_err())
@@ -1897,7 +1907,7 @@ auto ScrollView::create(UiSession &session, UiId content, NodeStyle style, Scrol
     auto behavior = session.input().attach_behavior<ScrollState>(id);
     if (behavior.is_err()) {
         ui.destroy(id);
-        return Err(ControlError{{}, Some(behavior.unwrap_err())});
+        return Err(ControlError { {}, Some(behavior.unwrap_err()) });
     }
     auto attached = ui.attach(view, content);
     if (attached.is_err())
@@ -1934,15 +1944,15 @@ auto ScrollView::scroll_from_scrollbar(UiDocument &ui, UiId id, bool vertical, S
     else
         offset.x = position * before->maximum.x;
     if (offset == before->offset)
-        return Ok(empty{});
+        return Ok(empty {});
 
     auto written = ui.set_viewport_offset(viewport, offset);
     if (written.is_err())
         return written;
     auto after = ui.viewport_metrics(viewport);
     if (after.is_ok() && after->offset != before->offset)
-        state->user_scrolled_.emit({after->offset, after->maximum}).unwrap();
-    return Ok(empty{});
+        state->user_scrolled_.emit({ after->offset, after->maximum }).unwrap();
+    return Ok(empty {});
 }
 
 auto ScrollView::set_offset(UiDocument &ui, UiId id, Point value) -> Result<empty, UiError> {
@@ -1958,7 +1968,7 @@ auto ScrollView::set_delta_resolver(UiDocument &ui, UiId id, Option<Box<ScrollDe
     if (!state)
         return Err(UiError::InvalidId);
     state->resolve_delta_ = rstd::move(resolver);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ScrollView::set_snap_layout(UiDocument &ui, UiId id, Option<Box<ScrollSnapLayout>> layout)
@@ -1967,19 +1977,19 @@ auto ScrollView::set_snap_layout(UiDocument &ui, UiId id, Option<Box<ScrollSnapL
     if (!state)
         return Err(UiError::InvalidId);
     state->snap_layout_ = rstd::move(layout);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto ScrollView::bind_nested_scroll(UiDocument &ui, UiId id, Box<ScrollNestedCallback> callback,
                                     Option<Box<ScrollNestedDragCallback>> finish)
     -> Result<ScrollNestedBinding, UiError> {
-    const NodeStateKey key{rstd::any::TypeId::of<NestedConnection>(), 0};
+    const NodeStateKey key { rstd::any::TypeId::of<NestedConnection>(), 0 };
     auto previous = ui.state<NestedConnection>(id, key);
     if (previous && previous->guard.alive())
         return Err(UiError::PropertyOwned);
     auto owner = rstd::rc::make_rc<ScrollNestedReceiver>(rstd::move(callback), rstd::move(finish));
     auto binding = ui.bindings().make();
-    NestedConnection entry{owner.downgrade(), binding.guard()};
+    NestedConnection entry { owner.downgrade(), binding.guard() };
     if (previous)
         *previous = rstd::move(entry);
     else {

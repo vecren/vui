@@ -14,7 +14,7 @@ constexpr Index subrows_per_pixel = 4;
 constexpr Index subrows_per_tile = tile_size * subrows_per_pixel;
 
 struct TileGrid {
-    Index left{}, top{}, width{}, height{};
+    Index left {}, top {}, width {}, height {};
 
     auto from_bounds(FrameClipBounds bounds, PixelSize extent) -> void {
         auto clamped = [](Scalar coordinate, Index limit) {
@@ -36,7 +36,7 @@ struct TileGrid {
 struct Words {
     Vec<PathEdge> &output;
     usize first, limit;
-    bool keep{};
+    bool keep {};
 
     ~Words() {
         if (!keep)
@@ -74,22 +74,24 @@ auto visible_rows(slice<PathEdge> geometry, TileGrid grid) -> Vec<EdgeRows> {
     const auto last = (grid.top + grid.height) * subrows_per_tile;
     Vec<EdgeRows> rows;
     rows.reserve(geometry.len());
-    for (usize i{}; i < geometry.len(); ++i) {
+    for (usize i {}; i < geometry.len(); ++i) {
         const auto &edge = geometry[i];
         const auto a = sample_boundary(edge.start_y, first, last);
         const auto b = sample_boundary(edge.end_y, first, last);
         if (a != b)
-            rows.push({Index(i.to_primitive()), rstd::cmp::min(a, b), rstd::cmp::max(a, b)});
+            rows.push({ Index(i.to_primitive()), rstd::cmp::min(a, b), rstd::cmp::max(a, b) });
     }
     rstd::slice_::sort_unstable_by(rows.as_mut_slice().as_mut_ref(),
-                                   [](const EdgeRows &a, const EdgeRows &b) { return a.first < b.first; });
+                                   [](const EdgeRows &a, const EdgeRows &b) {
+                                       return a.first < b.first;
+                                   });
     return rows;
 }
 
 struct ColumnEvent {
     Index column, edge, first_row, last_row;
-    int remove_winding{};
-    bool enter{};
+    int remove_winding {};
+    bool enter {};
 };
 
 struct TileColumnRange {
@@ -107,15 +109,15 @@ auto tile_columns(const PathEdge &edge, Index sample_first, Index sample_last) -
     constexpr Scalar crossing_halo = 4;
     const auto left = rstd::cmp::min(a, b) - crossing_halo;
     const auto right = rstd::cmp::max(a, b) + crossing_halo;
-    return {int(f64(left / tile_size).floor().to_primitive()), int(f64(right / tile_size).floor().to_primitive())};
+    return { int(f64(left / tile_size).floor().to_primitive()), int(f64(right / tile_size).floor().to_primitive()) };
 }
 
 struct Backdrop {
-    int deltas[subrows_per_tile + 1]{};
-    int winding[subrows_per_tile]{};
-    bool scalar{};
-    bool uniform_coverage{};
-    bool filled{};
+    int deltas[subrows_per_tile + 1] {};
+    int winding[subrows_per_tile] {};
+    bool scalar {};
+    bool uniform_coverage {};
+    bool filled {};
     Option<usize> encoded;
 
     void add(Index start, Index end, int value) {
@@ -124,11 +126,13 @@ struct Backdrop {
     }
 
     void summarize(bool even_odd) {
-        auto inside = [even_odd](int value) { return even_odd ? value % 2 != 0 : value != 0; };
+        auto inside = [even_odd](int value) {
+            return even_odd ? value % 2 != 0 : value != 0;
+        };
         scalar = uniform_coverage = true;
         filled = inside(deltas[0]);
-        int count{};
-        for (Index i{}; i < subrows_per_tile; ++i) {
+        int count {};
+        for (Index i {}; i < subrows_per_tile; ++i) {
             count += deltas[i];
             winding[i] = count;
             scalar &= count == winding[0];
@@ -139,29 +143,27 @@ struct Backdrop {
 
     auto tile(Words &words, usize edge_list, usize edge_count) -> Result<PathEdge, Error> {
         if (edge_count == usize() && uniform_coverage)
-            return Ok(PathEdge{filled ? 1.f : 0.f, 0, 0, 0});
+            return Ok(PathEdge { filled ? 1.f : 0.f, 0, 0, 0 });
         if (scalar)
             return Ok(
-                PathEdge{2, float(edge_list.to_primitive()), float(edge_count.to_primitive()), float(winding[0])});
+                PathEdge { 2, float(edge_list.to_primitive()), float(edge_count.to_primitive()), float(winding[0]) });
         if (!encoded) {
             const auto first = rstd_try(words.append(usize(tile_size)));
-            for (Index i{}; i < tile_size; ++i) {
+            for (Index i {}; i < tile_size; ++i) {
                 const auto row = i * subrows_per_pixel;
-                words[first + usize(i)] = {float(winding[row]), float(winding[row + 1]), float(winding[row + 2]),
-                                           float(winding[row + 3])};
+                words[first + usize(i)] = { float(winding[row]), float(winding[row + 1]), float(winding[row + 2]), float(winding[row + 3]) };
             }
             encoded = Some(usize(first));
         }
-        return Ok(PathEdge{3, float(edge_list.to_primitive()), float(edge_count.to_primitive()),
-                           float(encoded->to_primitive())});
+        return Ok(PathEdge { 3, float(edge_list.to_primitive()), float(edge_count.to_primitive()), float(encoded->to_primitive()) });
     }
 };
 
 struct ActiveEdges {
     Vec<Index> active;
     Vec<usize> slots;
-    usize first{};
-    bool changed{};
+    usize first {};
+    bool changed {};
 
     explicit ActiveEdges(usize edge_count) { slots.resize(edge_count, {}); }
 
@@ -184,10 +186,12 @@ struct ActiveEdges {
         if (changed) {
             const auto count = (active.len() + usize(3)) / usize(4);
             first = rstd_try(words.append(count));
-            auto index = [&](usize i) { return i < active.len() ? float(active[i]) : 0.f; };
-            for (usize i{}; i < count; ++i) {
+            auto index = [&](usize i) {
+                return i < active.len() ? float(active[i]) : 0.f;
+            };
+            for (usize i {}; i < count; ++i) {
                 const auto at = i * usize(4);
-                words[first + i] = {index(at), index(at + usize(1)), index(at + usize(2)), index(at + usize(3))};
+                words[first + i] = { index(at), index(at + usize(1)), index(at + usize(2)), index(at + usize(3)) };
             }
             changed = false;
         }
@@ -208,22 +212,24 @@ void add_events(Vec<ColumnEvent> &events, Backdrop &backdrop, const EdgeRows &sp
         backdrop.add(first - base, last - base, initial);
     if (range.last < left || range.first >= right)
         return;
-    events.push({Index(rstd::cmp::max(range.first, left)), span.edge, first - base, last - base, initial, true});
+    events.push({ Index(rstd::cmp::max(range.first, left)), span.edge, first - base, last - base, initial, true });
     if (range.last + 1 < right)
-        events.push({Index(range.last + 1), span.edge});
+        events.push({ Index(range.last + 1), span.edge });
 }
 
 auto encode_row(Words &words, Vec<ColumnEvent> &events, Backdrop &backdrop, ActiveEdges &local, TileGrid grid,
                 Index row, bool even_odd) -> Result<empty, Error> {
     rstd::slice_::sort_unstable_by(events.as_mut_slice().as_mut_ref(),
-                                   [](const ColumnEvent &a, const ColumnEvent &b) { return a.column < b.column; });
+                                   [](const ColumnEvent &a, const ColumnEvent &b) {
+                                       return a.column < b.column;
+                                   });
     local.active.clear();
     local.first = {};
     local.changed = false;
     backdrop.summarize(even_odd);
-    usize cursor{};
+    usize cursor {};
     for (Index column = grid.left; column < grid.left + grid.width; ++column) {
-        bool winding_changed{};
+        bool winding_changed {};
         while (cursor < events.len() && events[cursor].column == column) {
             const auto &event = events[cursor++];
             local.update(event);
@@ -238,14 +244,14 @@ auto encode_row(Words &words, Vec<ColumnEvent> &events, Backdrop &backdrop, Acti
         const auto tile = usize(1) + usize(row - grid.top) * usize(grid.width) + usize(column - grid.left);
         words[tile] = rstd_try(backdrop.tile(words, first, local.active.len()));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 } // namespace
 
 auto append_path_tiles(Vec<PathEdge> &output, slice<PathEdge> geometry, FrameClipBounds bounds, PixelSize extent,
                        bool even_odd, usize max_words) -> Result<Index, Error> {
-    Words words{output, output.len(), max_words};
-    TileGrid grid{};
+    Words words { output, output.len(), max_words };
+    TileGrid grid {};
     if (!geometry.is_empty())
         grid.from_bounds(bounds, extent);
     const Serial table_words = 1 + Serial(grid.width) * grid.height;
@@ -253,17 +259,19 @@ auto append_path_tiles(Vec<PathEdge> &output, slice<PathEdge> geometry, FrameCli
     const auto count = table_words + (empty_grid ? 0 : geometry.len().to_primitive());
     (void)rstd_try(words.required(count));
     (void)rstd_try(words.append(usize(table_words)));
-    words[usize()] = {float(grid.left), float(grid.top), float(grid.width), float(grid.height)};
+    words[usize()] = { float(grid.left), float(grid.top), float(grid.width), float(grid.height) };
     if (!empty_grid) {
         output.extend_from_slice(geometry);
         const auto spans = visible_rows(geometry, grid);
         Vec<EdgeRows> active_rows;
         Vec<ColumnEvent> events;
         ActiveEdges local(geometry.len());
-        usize next{};
+        usize next {};
         for (Index row = grid.top; row < grid.top + grid.height; ++row) {
             const auto first = row * subrows_per_tile;
-            active_rows.retain([first](const EdgeRows &span) { return span.last > first; });
+            active_rows.retain([first](const EdgeRows &span) {
+                return span.last > first;
+            });
             while (next < spans.len() && spans[next].first < first + subrows_per_tile)
                 active_rows.push(EdgeRows(spans[next++]));
             events.clear();

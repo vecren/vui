@@ -26,7 +26,7 @@ auto ImagePlacement::content_position(Point local, ContentBounds bounds) const -
         (bounds == ContentBounds::RequireInside &&
          (local.x < d.x || local.y < d.y || local.x >= d.x + d.width || local.y >= d.y + d.height)))
         return None();
-    auto result = Point{s.x + (local.x - d.x) * s.width / d.width, s.y + (local.y - d.y) * s.height / d.height};
+    auto result = Point { s.x + (local.x - d.x) * s.width / d.width, s.y + (local.y - d.y) * s.height / d.height };
     return finite(result.x) && finite(result.y) ? Some(result) : None<Point>();
 }
 }

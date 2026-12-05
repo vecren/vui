@@ -9,84 +9,95 @@ import :platform.wayland.clipboard;
 import vui.render;
 
 namespace vui::host::detail {
-enum class ChromeInput { Press, TouchPress, Move, Release, Cancel };
+enum class ChromeInput { Press,
+                         TouchPress,
+                         Move,
+                         Release,
+                         Cancel };
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
 class WaylandInput {
     friend struct WaylandInputTest;
-    ffi::wl_seat *seat_{};
-    ffi::wl_pointer *pointer_{};
-    ffi::wl_touch *touch_{};
-    ffi::wl_keyboard *keyboard_{};
+    ffi::wl_seat *seat_ {};
+    ffi::wl_pointer *pointer_ {};
+    ffi::wl_touch *touch_ {};
+    ffi::wl_keyboard *keyboard_ {};
     Option<rstd::sync::Arc<ffi::XkbDispatch>> xkb_api_;
     auto xkb() const -> const ffi::XkbDispatch & { return **xkb_api_; }
-    ffi::xkb_context *key_context_{};
-    ffi::xkb_keymap *keymap_{};
-    ffi::xkb_state *key_state_{};
+    ffi::xkb_context *key_context_ {};
+    ffi::xkb_keymap *keymap_ {};
+    ffi::xkb_state *key_state_ {};
     KeyboardCompose compose_;
-    ffi::wl_surface *surface_{};
-    ffi::wl_surface *pointer_surface_{};
-    rstd::uint32_t seat_name_{};
-    bool failed_{}, pointer_focused_{}, keyboard_focused_{};
-    rstd::uint32_t pointer_buttons_{};
-    unsigned chrome_buttons_{};
-    void *chrome_context_{};
+    ffi::wl_surface *surface_ {};
+    ffi::wl_surface *pointer_surface_ {};
+    rstd::uint32_t seat_name_ {};
+    bool failed_ {}, pointer_focused_ {}, keyboard_focused_ {};
+    rstd::uint32_t pointer_buttons_ {};
+    unsigned chrome_buttons_ {};
+    void *chrome_context_ {};
     using ChromeHandler = bool (*)(void *, ffi::wl_seat *, ffi::wl_surface *, ChromeInput, Point, PointerButton,
                                    rstd::uint32_t serial, rstd::uint32_t time);
     using ResizeSurface = bool (*)(void *, ffi::wl_surface *);
     using ResizeEdges = unsigned (*)(void *, ffi::wl_surface *, Point);
-    ChromeHandler chrome_{};
-    ResizeSurface resize_surface_{};
-    ResizeEdges resize_edges_{};
-    ffi::wp_cursor_shape_manager_v1 *cursor_manager_{};
-    ffi::wp_cursor_shape_device_v1 *cursor_device_{};
-    rstd::uint32_t cursor_manager_name_{}, pointer_enter_serial_{}, cursor_shape_{};
+    ChromeHandler chrome_ {};
+    ResizeSurface resize_surface_ {};
+    ResizeEdges resize_edges_ {};
+    ffi::wp_cursor_shape_manager_v1 *cursor_manager_ {};
+    ffi::wp_cursor_shape_device_v1 *cursor_device_ {};
+    rstd::uint32_t cursor_manager_name_ {}, pointer_enter_serial_ {}, cursor_shape_ {};
     Option<PointerCursorState> pointer_cursor_;
-    Modifiers modifiers_{};
-    rstd::int32_t repeat_rate_{4}, repeat_delay_{500};
-    rstd::uint32_t repeat_key_{};
+    Modifiers modifiers_ {};
+    rstd::int32_t repeat_rate_ { 4 }, repeat_delay_ { 500 };
+    rstd::uint32_t repeat_key_ {};
     Option<Serial> repeat_at_;
     TextInput repeat_text_;
     Option<Serial> repeat_text_session_;
-    bool repeat_composed_{};
-    rstd::uint32_t key_group_{};
-    Point position_{};
+    bool repeat_composed_ {};
+    rstd::uint32_t key_group_ {};
+    Point position_ {};
     auto chrome_input(ChromeInput type, ffi::wl_surface *surface, Point position = {},
                       PointerButton button = PointerButton::None, rstd::uint32_t serial = 0, rstd::uint32_t time = 0)
         -> bool {
         return chrome_ && chrome_(chrome_context_, seat_, surface, type, position, button, serial, time);
     }
-    Serial generation_{1}, clock_{new_session()}, pointer_device_{new_session()}, touch_device_{new_session()};
+    Serial generation_ { 1 }, clock_ { new_session() }, pointer_device_ { new_session() }, touch_device_ { new_session() };
     NativeInputClock native_clock_;
     InputQueue input_;
     InputTraceSource input_trace_;
-    bool trace_input_{};
+    bool trace_input_ {};
     struct Activation {
         Serial token;
         rstd::uint32_t serial;
     };
     Vec<Activation> queued_activations_, delivered_activations_;
-    Serial dropped_{};
+    Serial dropped_ {};
     struct Contact {
         rstd::int32_t native;
         Index pointer;
         Point position;
     };
     Vec<Contact> contacts_;
-    Index next_contact_{1};
-    Point axis_pixels_{}, axis_steps_{};
+    Index next_contact_ { 1 };
+    Point axis_pixels_ {}, axis_steps_ {};
     Option<SampleTime> axis_time_;
-    bool axis_pending_{}, axis_discrete_{}, axis_value120_{}, axis_wheel_{};
-    WaylandText text_{this,
-                      [](void *data, InputEvent event) { static_cast<WaylandInput *>(data)->emit(rstd::move(event)); },
-                      [](void *data) { ++static_cast<WaylandInput *>(data)->dropped_; }};
-    WaylandClipboard clipboard_{
-        this, [](void *data, InputEvent event) { static_cast<WaylandInput *>(data)->emit(rstd::move(event)); }};
+    bool axis_pending_ {}, axis_discrete_ {}, axis_value120_ {}, axis_wheel_ {};
+    WaylandText text_ { this,
+                        [](void *data, InputEvent event) {
+                            static_cast<WaylandInput *>(data)->emit(rstd::move(event));
+                        },
+                        [](void *data) {
+                            ++static_cast<WaylandInput *>(data)->dropped_;
+                        } };
+    WaylandClipboard clipboard_ {
+        this, [](void *data, InputEvent event) {
+            static_cast<WaylandInput *>(data)->emit(rstd::move(event));
+        }
+    };
 
     static auto now_ns() -> Serial {
         auto now = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
-        return now > ~Serial{} ? ~Serial{} : Serial(now);
+        return now > ~Serial {} ? ~Serial {} : Serial(now);
     }
     void emit(InputEvent event);
     auto native_time(rstd::uint32_t value) -> SampleTime;
@@ -94,7 +105,7 @@ class WaylandInput {
         if (!input_.can_reserve(clipboard_.pending()))
             return 0;
         auto token = new_session();
-        queued_activations_.push({token, serial});
+        queued_activations_.push({ token, serial });
         return token;
     }
     void flush_axis();
@@ -160,13 +171,10 @@ class WaylandInput {
     static void keyboard_modifiers(void *data, ffi::wl_keyboard *, rstd::uint32_t, rstd::uint32_t depressed,
                                    rstd::uint32_t latched, rstd::uint32_t locked, rstd::uint32_t group);
     static void keyboard_repeat_info(void *data, ffi::wl_keyboard *, rstd::int32_t rate, rstd::int32_t delay);
-    ffi::wl_seat_listener seat_listener_{capabilities, seat_name};
-    ffi::wl_pointer_listener pointer_listener_{enter, leave,       motion,    button,        axis,
-                                               frame, axis_source, axis_stop, axis_discrete, axis_value120};
-    ffi::wl_touch_listener touch_listener_{touch_down,   touch_up,    touch_motion,     touch_frame,
-                                           touch_cancel, touch_shape, touch_orientation};
-    ffi::wl_keyboard_listener keyboard_listener_{keyboard_keymap, keyboard_enter,     keyboard_leave,
-                                                 keyboard_key,    keyboard_modifiers, keyboard_repeat_info};
+    ffi::wl_seat_listener seat_listener_ { capabilities, seat_name };
+    ffi::wl_pointer_listener pointer_listener_ { enter, leave, motion, button, axis, frame, axis_source, axis_stop, axis_discrete, axis_value120 };
+    ffi::wl_touch_listener touch_listener_ { touch_down, touch_up, touch_motion, touch_frame, touch_cancel, touch_shape, touch_orientation };
+    ffi::wl_keyboard_listener keyboard_listener_ { keyboard_keymap, keyboard_enter, keyboard_leave, keyboard_key, keyboard_modifiers, keyboard_repeat_info };
 
   public:
     WaylandInput() = default;
@@ -231,10 +239,10 @@ class WaylandInput {
     auto has_input() const -> bool { return !input_.is_empty() || dropped_ != 0; }
     void set_input_tracing(bool enabled) { trace_input_ = enabled; }
     auto take_input() -> Vec<InputEvent> {
-        delivered_activations_ = rstd::exchange(queued_activations_, Vec<Activation>{});
+        delivered_activations_ = rstd::exchange(queued_activations_, Vec<Activation> {});
         return input_.take();
     }
-    auto take_dropped_input() -> Serial { return rstd::exchange(dropped_, Serial{}); }
+    auto take_dropped_input() -> Serial { return rstd::exchange(dropped_, Serial {}); }
     auto has_seat() const -> bool { return seat_ != nullptr; }
     auto has_pointer() const -> bool { return pointer_ != nullptr; }
     auto has_touch() const -> bool { return touch_ != nullptr; }

@@ -42,7 +42,14 @@ auto LayerPaint::valid() const -> bool {
 
 auto LayerPaint::clone() const -> LayerPaint {
     return {
-        opacity,          blend,       mask,      filter ? Some(LayerFilter(*filter)) : Option<LayerFilter>{}, region,
-        effect_transform, blend_space, mask_space};
+        opacity,
+        blend,
+        mask,
+        filter ? Some(LayerFilter(*filter)) : Option<LayerFilter> {},
+        region,
+        effect_transform,
+        blend_space,
+        mask_space
+    };
 }
 } // namespace vui

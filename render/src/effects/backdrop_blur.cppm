@@ -6,13 +6,13 @@ using namespace rstd::prelude;
 namespace vui::gpu::detail {
 struct BackdropBlur {
     struct Kernel {
-        float sigma{};
-        Index radius{};
+        float sigma {};
+        Index radius {};
     };
-    VkExtent2D capture{}, filtered{};
-    Index x{}, y{};
+    VkExtent2D capture {}, filtered {};
+    Index x {}, y {};
     Kernel horizontal, vertical;
-    Serial samples{};
+    Serial samples {};
 
     static auto plan(const DrawData &, Scalar sigma, Size logical, VkExtent2D target, slice<GpuClip> clips,
                      slice<visibility::ClipCoverage> coverage, Index clip) -> Option<BackdropBlur>;

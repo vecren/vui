@@ -35,8 +35,8 @@ enum class NodeStyleField {
 };
 class NodeStylePatch {
     NodeStyle value_;
-    uint32_t fields_{};
-    bool valid_{true};
+    uint32_t fields_ {};
+    bool valid_ { true };
     static constexpr auto bit(NodeStyleField field) -> uint32_t { return uint32_t(1) << unsigned(field); }
 
   public:

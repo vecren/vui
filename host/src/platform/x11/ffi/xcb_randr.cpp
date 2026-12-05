@@ -9,14 +9,14 @@ auto RandrDispatch::open() -> Option<RandrDispatch> {
     if (opened.is_err())
         return None();
     auto result = RandrDispatch(rstd::move(opened).unwrap());
-#define LOAD(name)                                                                                                     \
-    {                                                                                                                  \
-        auto symbol = result.library_.symbol<decltype(result.name)>(rstd::ffi::CStr::from_ptr(#name));                 \
-        if (symbol.is_err())                                                                                           \
-            return None();                                                                                             \
-        result.name = rstd::move(symbol).unwrap();                                                                     \
-        if (!result.name)                                                                                              \
-            return None();                                                                                             \
+#define LOAD(name)                                                                                     \
+    {                                                                                                  \
+        auto symbol = result.library_.symbol<decltype(result.name)>(rstd::ffi::CStr::from_ptr(#name)); \
+        if (symbol.is_err())                                                                           \
+            return None();                                                                             \
+        result.name = rstd::move(symbol).unwrap();                                                     \
+        if (!result.name)                                                                              \
+            return None();                                                                             \
     }
     LOAD(xcb_randr_id);
     LOAD(xcb_randr_query_version);

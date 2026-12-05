@@ -15,8 +15,8 @@ using namespace rstd::literals;
 namespace vui::l10n {
 namespace {
 auto bytes(ref<str> value) -> icu::StringPiece {
-    return {reinterpret_cast<const char *>(value->as_bytes().as_raw_ptr()),
-            static_cast<int32_t>(value->len().to_primitive())};
+    return { reinterpret_cast<const char *>(value->as_bytes().as_raw_ptr()),
+             static_cast<int32_t>(value->len().to_primitive()) };
 }
 
 auto utf8(const std::string &value) -> String {
@@ -56,8 +56,8 @@ auto match(slice<ref<str>> supported, ref<str> preference) -> Option<usize> {
         return None();
 
     Option<usize> best;
-    unsigned rank{};
-    for (usize i{}; i < supported.len(); ++i) {
+    unsigned rank {};
+    for (usize i {}; i < supported.len(); ++i) {
         auto candidate = parse_locale(supported[i]);
         if (!candidate)
             continue;
@@ -107,7 +107,7 @@ auto canonical_locale(ref<str> tag) -> Result<String, String> {
 }
 
 auto resolve_locale(slice<ref<str>> supported, slice<String> preferred) -> LocaleSelection {
-    usize index{};
+    usize index {};
     for (const auto &preference : preferred)
         if (auto found = match(supported, preference.as_str())) {
             index = *found;
@@ -116,21 +116,21 @@ auto resolve_locale(slice<ref<str>> supported, slice<String> preferred) -> Local
     if (supported.is_empty())
         return {};
     const auto locale = parse_locale(supported[index]);
-    return {index, locale && uloc_isRightToLeft(locale->getName())};
+    return { index, locale && uloc_isRightToLeft(locale->getName()) };
 }
 
 auto message_locale_index(slice<ref<str>> supported, ref<str> requested) -> usize {
-    for (usize i{}; i < supported.len(); ++i)
+    for (usize i {}; i < supported.len(); ++i)
         if (supported[i] == requested)
             return i;
-    return match(supported, requested).unwrap_or(usize{});
+    return match(supported, requested).unwrap_or(usize {});
 }
 
 auto inspect_message(ref<str> pattern) -> Result<Vec<MessageParameter>, String> {
     if (pattern->len() > usize(INT_MAX))
         return Err("message exceeds ICU size limit"_Str);
     UErrorCode status = U_ZERO_ERROR;
-    UParseError error{};
+    UParseError error {};
     const auto text = icu::UnicodeString::fromUTF8(bytes(pattern));
     const icu::MessagePattern parsed(text, &error, status);
     if (U_FAILURE(status))
@@ -160,7 +160,7 @@ auto inspect_message(ref<str> pattern) -> Result<Vec<MessageParameter>, String> 
             break;
         }
         if (!seen)
-            parameters.push({rstd::move(name), *kind});
+            parameters.push({ rstd::move(name), *kind });
     }
     return Ok(rstd::move(parameters));
 }
@@ -186,8 +186,7 @@ auto format_message(ref<str> tag, ref<str> pattern, slice<MessageArgument> argum
                                 : icu::Formattable(icu::UnicodeString::fromUTF8(bytes(arg.text))));
     }
     icu::UnicodeString rendered;
-    formatter.format(names.as_ptr().as_raw_ptr(), values.as_ptr().as_raw_ptr(),
-                     static_cast<int32_t>(arguments.len().to_primitive()), rendered, status);
+    formatter.format(names.as_ptr().as_raw_ptr(), values.as_ptr().as_raw_ptr(), static_cast<int32_t>(arguments.len().to_primitive()), rendered, status);
     if (U_FAILURE(status))
         return Err(rstd::format("message format failed: {}", u_errorName(status)));
     std::string output;

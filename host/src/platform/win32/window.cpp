@@ -26,19 +26,19 @@ void Win32Window::emit(State &state, InputEvent event, bool native_time) {
                 if (state.tracing)
                     value.stamp = state.trace.stamp();
             });
-            state.dropped += rstd::min(dropped, ~Serial{} - state.dropped);
+            state.dropped += rstd::min(dropped, ~Serial {} - state.dropped);
         }
         event.sample_time = sample.time;
     } else {
         auto now = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
-        event.sample_time = {state.received_clock, now > ~Serial{} ? ~Serial{} : Serial(now), 1, TimeOrigin::Received};
+        event.sample_time = { state.received_clock, now > ~Serial {} ? ~Serial {} : Serial(now), 1, TimeOrigin::Received };
     }
     event.coordinate_generation = state.revision + 1;
     auto dropped = state.input.push(rstd::move(event), usize(0), [&](InputEvent &value) {
         if (state.tracing)
             value.stamp = state.trace.stamp();
     });
-    state.dropped += rstd::min(dropped, ~Serial{} - state.dropped);
+    state.dropped += rstd::min(dropped, ~Serial {} - state.dropped);
     changed(state);
 }
 
@@ -66,9 +66,10 @@ void Win32Window::mouse_leave() {
 }
 
 auto Win32Window::modifiers() -> Modifiers {
-    auto pressed = [](int key) { return (ffi::GetKeyState(key) & 0x8000) != 0; };
-    return {pressed(ffi::VK_SHIFT), pressed(ffi::VK_CONTROL), pressed(ffi::VK_MENU),
-            pressed(ffi::VK_LWIN) || pressed(ffi::VK_RWIN)};
+    auto pressed = [](int key) {
+        return (ffi::GetKeyState(key) & 0x8000) != 0;
+    };
+    return { pressed(ffi::VK_SHIFT), pressed(ffi::VK_CONTROL), pressed(ffi::VK_MENU), pressed(ffi::VK_LWIN) || pressed(ffi::VK_RWIN) };
 }
 
 auto Win32Window::key(ffi::WPARAM value) -> Key {
@@ -137,11 +138,11 @@ auto Win32Window::corners(const State &state) const -> CornerRadii {
     const auto scale = Scalar(state.dpi) / 96;
     const auto radius =
         rstd::cmp::min(client_corner_radius_, Scalar(rstd::cmp::min(state.width, state.height)) / (2 * scale));
-    return {radius, radius, radius, radius};
+    return { radius, radius, radius, radius };
 }
 
 auto Win32Window::hit_test(ffi::HWND window, ffi::POINT position) -> ffi::LRESULT {
-    ffi::RECT bounds{};
+    ffi::RECT bounds {};
     if (!ffi::GetClientRect(window, &bounds) || ffi::GetCapture() == window)
         return ffi::HTCLIENT;
     auto state = state_.lock().unwrap();
@@ -180,7 +181,7 @@ auto Win32Window::hit_test(ffi::HWND window, ffi::POINT position) -> ffi::LRESUL
     if (state->chrome_generation == state->revision + 1) {
         auto scale = Scalar(96) / Scalar(state->dpi);
         auto role = window_chrome_role_at(state->chrome_regions.as_slice(),
-                                          {Scalar(position.x) * scale, Scalar(position.y) * scale});
+                                          { Scalar(position.x) * scale, Scalar(position.y) * scale });
         if (role == WindowChromeRole::Drag)
             return ffi::HTCAPTION;
         if (role == WindowChromeRole::Maximize)
@@ -196,7 +197,7 @@ void Win32Window::apply_presentation_alpha(bool enabled) {
     const bool transparent = requested && alpha_enabled_;
     auto next = transparent ? WindowTransparency::Transparent : WindowTransparency::Opaque;
     bool frame_changed, client_size_changed, windowed;
-    ffi::RECT bounds{};
+    ffi::RECT bounds {};
     rstd::uint32_t dpi;
     {
         auto state = state_.lock().unwrap();
@@ -289,11 +290,10 @@ void Win32Window::command(Command &value) {
         }
         auto width = (rstd::uint64_t(value.x) * dpi + 48) / 96;
         auto height = (rstd::uint64_t(value.y) * dpi + 48) / 96;
-        ffi::RECT bounds{0, 0, long(width), long(height)};
+        ffi::RECT bounds { 0, 0, long(width), long(height) };
         value.succeeded =
             adjust_frame(bounds, dpi) &&
-            ffi::SetWindowPos(window_, nullptr, 0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top,
-                              ffi::SWP_NOMOVE | ffi::SWP_NOZORDER | ffi::SWP_NOACTIVATE);
+            ffi::SetWindowPos(window_, nullptr, 0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top, ffi::SWP_NOMOVE | ffi::SWP_NOZORDER | ffi::SWP_NOACTIVATE);
         break;
     }
     case Command::Kind::MinimumSize: {
@@ -313,7 +313,7 @@ void Win32Window::command(Command &value) {
             value.succeeded = true;
             break;
         }
-        ffi::MONITORINFO monitor{};
+        ffi::MONITORINFO monitor {};
         monitor.cbSize = sizeof(monitor);
         auto handle = ffi::MonitorFromWindow(window_, ffi::MONITOR_DEFAULTTONEAREST);
         if (!handle || !ffi::GetMonitorInfoW(handle, &monitor))
@@ -321,7 +321,7 @@ void Win32Window::command(Command &value) {
         auto bounds = monitor.rcMonitor;
         auto frame_flags = ffi::SWP_NOZORDER | ffi::SWP_NOACTIVATE | ffi::SWP_FRAMECHANGED;
         if (value.enabled) {
-            ffi::WINDOWPLACEMENT placement{};
+            ffi::WINDOWPLACEMENT placement {};
             placement.length = sizeof(placement);
             if (!ffi::GetWindowPlacement(window_, &placement))
                 break;
@@ -332,8 +332,7 @@ void Win32Window::command(Command &value) {
                 auto state = state_.lock().unwrap();
                 state->fullscreen = true;
             }
-            if (!ffi::SetWindowPos(window_, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
-                                   bounds.bottom - bounds.top, frame_flags)) {
+            if (!ffi::SetWindowPos(window_, nullptr, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, frame_flags)) {
                 {
                     auto state = state_.lock().unwrap();
                     state->fullscreen = false;
@@ -361,8 +360,7 @@ void Win32Window::command(Command &value) {
                     state->fullscreen = true;
                 }
                 (void)ffi::set_style(window_, style);
-                (void)ffi::SetWindowPos(window_, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
-                                        bounds.bottom - bounds.top, frame_flags);
+                (void)ffi::SetWindowPos(window_, nullptr, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, frame_flags);
                 break;
             }
             value.succeeded = true;
@@ -434,7 +432,7 @@ void Win32Window::text(State &state, unsigned value) {
     auto scalar = rstd::Char::from_u32(u32(value));
     if (scalar.is_none())
         return;
-    rstd::byte bytes[4]{};
+    rstd::byte bytes[4] {};
     auto count = scalar->encode_utf8(bytes);
     auto decoded = rstd::str_::from_utf8(slice<u8>::from_raw_parts(bytes, count));
     if (decoded.is_err())
@@ -480,13 +478,12 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
     if (decoration_ != WindowDecoration::System) {
         const bool over_maximize = message == ffi::WM_NCMOUSEMOVE && wparam == ffi::HTMAXBUTTON;
         if (over_maximize) {
-            ffi::POINT cursor{ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam)};
+            ffi::POINT cursor { ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam) };
             if (ffi::ScreenToClient(window, &cursor)) {
                 const bool entered = !rstd::exchange(hovering_maximize_, true);
                 mouse_move(cursor, entered);
                 if (entered) {
-                    ffi::TRACKMOUSEEVENT track{sizeof(ffi::TRACKMOUSEEVENT), ffi::TME_LEAVE | ffi::TME_NONCLIENT,
-                                               window, 0};
+                    ffi::TRACKMOUSEEVENT track { sizeof(ffi::TRACKMOUSEEVENT), ffi::TME_LEAVE | ffi::TME_NONCLIENT, window, 0 };
                     (void)ffi::TrackMouseEvent(&track);
                 }
             }
@@ -501,7 +498,7 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
                 return ffi::DefWindowProcW(window, message, wparam, -1);
             if (over_maximize || message == ffi::WM_NCMOUSELEAVE) {
                 // Keep the DWM hover path without letting User32 draw a legacy caption button.
-                ffi::LRESULT result{};
+                ffi::LRESULT result {};
                 (void)ffi::DwmDefWindowProc(window, message, wparam, lparam, &result);
                 return result;
             }
@@ -516,11 +513,11 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
             }
             if (ffi::IsZoomed(window)) {
                 // The outer maximized frame can extend beyond the monitor work area.
-                ffi::MONITORINFO monitor{};
+                ffi::MONITORINFO monitor {};
                 monitor.cbSize = sizeof(monitor);
                 auto handle = ffi::MonitorFromRect(&proposed, ffi::MONITOR_DEFAULTTONEAREST);
                 if (handle && ffi::GetMonitorInfoW(handle, &monitor)) {
-                    ffi::RECT visible{};
+                    ffi::RECT visible {};
                     if (ffi::IntersectRect(&visible, &bounds, &monitor.rcWork))
                         bounds = visible;
                 }
@@ -528,7 +525,7 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
             return 0;
         }
         if (message == ffi::WM_NCHITTEST) {
-            ffi::POINT position{ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam)};
+            ffi::POINT position { ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam) };
             return ffi::ScreenToClient(window, &position) ? hit_test(window, position) : ffi::HTCLIENT;
         }
         if ((message == ffi::WM_NCLBUTTONDOWN || message == ffi::WM_NCLBUTTONDBLCLK) && wparam == ffi::HTMAXBUTTON) {
@@ -539,7 +536,7 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
         if (message == ffi::WM_LBUTTONUP && maximize_pressed_) {
             maximize_pressed_ = false;
             (void)update_mouse_capture(window);
-            ffi::POINT position{ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam)};
+            ffi::POINT position { ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam) };
             if (hit_test(window, position) == ffi::HTMAXBUTTON)
                 ffi::ShowWindow(window, ffi::IsZoomed(window) ? ffi::SW_RESTORE : ffi::SW_MAXIMIZE);
             return 0;
@@ -557,7 +554,7 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
         }
         if (fullscreen)
             return ffi::DefWindowProcW(window, message, wparam, lparam);
-        ffi::RECT frame{};
+        ffi::RECT frame {};
         if ((width || height) && adjust_frame(frame, dpi)) {
             auto limits = reinterpret_cast<ffi::MINMAXINFO *>(lparam);
             if (width)
@@ -586,20 +583,19 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
             ++state->revision;
             changed(*state);
         }
-        ffi::MONITORINFO monitor{};
+        ffi::MONITORINFO monitor {};
         monitor.cbSize = sizeof(monitor);
         if (fullscreen) {
             auto handle = ffi::MonitorFromWindow(window, ffi::MONITOR_DEFAULTTONEAREST);
             bounds = handle && ffi::GetMonitorInfoW(handle, &monitor) ? &monitor.rcMonitor : nullptr;
         }
         if (bounds)
-            ffi::SetWindowPos(window, nullptr, bounds->left, bounds->top, bounds->right - bounds->left,
-                              bounds->bottom - bounds->top, ffi::SWP_NOZORDER | ffi::SWP_NOACTIVATE);
+            ffi::SetWindowPos(window, nullptr, bounds->left, bounds->top, bounds->right - bounds->left, bounds->bottom - bounds->top, ffi::SWP_NOZORDER | ffi::SWP_NOACTIVATE);
         text_.reposition(window, dpi);
         return 0;
     }
     if (message == ffi::WM_SIZE) {
-        ffi::RECT bounds{};
+        ffi::RECT bounds {};
         auto has_bounds = ffi::GetClientRect(window, &bounds);
         auto state = state_.lock().unwrap();
         state->minimized = wparam == ffi::SIZE_MINIMIZED;
@@ -678,12 +674,12 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
     }
     if (message == ffi::WM_MOUSEMOVE) {
         hovering_maximize_ = false;
-        ffi::RECT client{};
-        const ffi::POINT cursor{ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam)};
+        ffi::RECT client {};
+        const ffi::POINT cursor { ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam) };
         const bool entered = !tracking_mouse_ && ffi::GetClientRect(window, &client) && ffi::PtInRect(&client, cursor);
         if (entered) {
             reconcile_mouse_buttons(window, wparam);
-            ffi::TRACKMOUSEEVENT track{sizeof(ffi::TRACKMOUSEEVENT), ffi::TME_LEAVE, window, 0};
+            ffi::TRACKMOUSEEVENT track { sizeof(ffi::TRACKMOUSEEVENT), ffi::TME_LEAVE, window, 0 };
             tracking_mouse_ = ffi::TrackMouseEvent(&track);
         }
         mouse_move(cursor, entered);
@@ -703,8 +699,7 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
                        : ffi::GET_XBUTTON_WPARAM(wparam) == ffi::XBUTTON1               ? PointerButton::Back
                                                                                         : PointerButton::Forward;
         const auto down = event.type == EventType::PointerDown;
-        constexpr unsigned masks[]{0, ffi::MK_LBUTTON, ffi::MK_RBUTTON, ffi::MK_MBUTTON, ffi::MK_XBUTTON1,
-                                   ffi::MK_XBUTTON2};
+        constexpr unsigned masks[] { 0, ffi::MK_LBUTTON, ffi::MK_RBUTTON, ffi::MK_MBUTTON, ffi::MK_XBUTTON1, ffi::MK_XBUTTON2 };
         const auto mask = masks[unsigned(event.button)];
         const auto result = message == ffi::WM_XBUTTONDOWN || message == ffi::WM_XBUTTONUP ? 1 : 0;
         if (down) {
@@ -717,7 +712,7 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
         }
         {
             auto state = state_.lock().unwrap();
-            mouse_position_ = point({ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam)}, state->dpi);
+            mouse_position_ = point({ ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam) }, state->dpi);
             event.position = mouse_position_;
             event.modifiers = modifiers();
             emit(*state, rstd::move(event), true);
@@ -729,7 +724,7 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
         return result;
     }
     if (message == ffi::WM_MOUSEWHEEL || message == ffi::WM_MOUSEHWHEEL) {
-        ffi::POINT position{ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam)};
+        ffi::POINT position { ffi::GET_X_LPARAM(lparam), ffi::GET_Y_LPARAM(lparam) };
         if (!ffi::ScreenToClient(window, &position))
             return 0;
         auto state = state_.lock().unwrap();
@@ -737,9 +732,9 @@ auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wpara
         event.type = EventType::Wheel;
         event.scroll_unit = ScrollUnit::Lines;
         auto delta = Scalar(ffi::GET_WHEEL_DELTA_WPARAM(wparam)) / Scalar(ffi::WHEEL_DELTA);
-        event.scroll_delta = message == ffi::WM_MOUSEWHEEL ? Point{0, -delta} : Point{delta, 0};
+        event.scroll_delta = message == ffi::WM_MOUSEWHEEL ? Point { 0, -delta } : Point { delta, 0 };
         auto scale = Scalar(96) / Scalar(state->dpi);
-        event.position = {Scalar(position.x) * scale, Scalar(position.y) * scale};
+        event.position = { Scalar(position.x) * scale, Scalar(position.y) * scale };
         event.modifiers = modifiers();
         emit(*state, rstd::move(event), true);
         return 0;
@@ -788,10 +783,10 @@ auto __stdcall Win32Window::window_proc(ffi::HWND window, ffi::UINT message, ffi
 auto __stdcall Win32Window::thread_main(void *data) -> ffi::DWORD {
     auto &self = *static_cast<Win32Window *>(data);
     ffi::SetThreadDpiAwarenessContext(ffi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    ffi::MSG message{};
+    ffi::MSG message {};
     ffi::PeekMessageW(&message, nullptr, 0, 0, ffi::PM_NOREMOVE);
     self.instance_ = ffi::GetModuleHandleW(nullptr);
-    ffi::WNDCLASSEXW cls{};
+    ffi::WNDCLASSEXW cls {};
     cls.cbSize = sizeof(cls);
     cls.lpfnWndProc = window_proc;
     cls.hInstance = self.instance_;
@@ -801,17 +796,13 @@ auto __stdcall Win32Window::thread_main(void *data) -> ffi::DWORD {
     auto dpi = ffi::GetDpiForSystem();
     if (!dpi)
         dpi = 96;
-    ffi::RECT bounds{0, 0, long((rstd::uint64_t(self.initial_width_) * dpi + 48) / 96),
-                     long((rstd::uint64_t(self.initial_height_) * dpi + 48) / 96)};
+    ffi::RECT bounds { 0, 0, long((rstd::uint64_t(self.initial_width_) * dpi + 48) / 96), long((rstd::uint64_t(self.initial_height_) * dpi + 48) / 96) };
     if (registered && self.adjust_frame(bounds, dpi))
         self.window_ =
-            ffi::CreateWindowExW(0, class_name_, self.title_.as_slice().as_raw_ptr(), ffi::WS_OVERLAPPEDWINDOW,
-                                 ffi::CW_USEDEFAULT, ffi::CW_USEDEFAULT, bounds.right - bounds.left,
-                                 bounds.bottom - bounds.top, nullptr, nullptr, self.instance_, &self);
+            ffi::CreateWindowExW(0, class_name_, self.title_.as_slice().as_raw_ptr(), ffi::WS_OVERLAPPEDWINDOW, ffi::CW_USEDEFAULT, ffi::CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top, nullptr, nullptr, self.instance_, &self);
     if (self.window_) {
         if (self.decoration_ != WindowDecoration::System)
-            ffi::configure_client_frame(self.window_, self.decoration_ == WindowDecoration::Frameless,
-                                        self.request_alpha_);
+            ffi::configure_client_frame(self.window_, self.decoration_ == WindowDecoration::Frameless, self.request_alpha_);
         self.alpha_available_ = self.request_alpha_ && ffi::configure_window_alpha(self.window_, true);
         self.alpha_enabled_ = self.alpha_available_;
         ffi::ShowWindow(self.window_, ffi::SW_SHOWNORMAL);
@@ -874,9 +865,7 @@ auto Win32Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t h
 
 auto Win32Window::snapshot() -> Win32Snapshot {
     auto state = state_.lock().unwrap();
-    Win32Snapshot result{state->input.take(), state->revision,  state->dropped, state->width,
-                         state->height,       state->dpi,       state->redraw,  state->close_requested,
-                         state->minimized,    state->maximized, corners(*state)};
+    Win32Snapshot result { state->input.take(), state->revision, state->dropped, state->width, state->height, state->dpi, state->redraw, state->close_requested, state->minimized, state->maximized, corners(*state) };
     state->dropped = 0;
     state->redraw = false;
     ffi::ResetEvent(changed_);
@@ -885,8 +874,7 @@ auto Win32Window::snapshot() -> Win32Snapshot {
 
 auto Win32Window::view() -> Win32Snapshot {
     auto state = state_.lock().unwrap();
-    return {{},         state->revision, state->dropped,         state->width,     state->height,
-            state->dpi, state->redraw,   state->close_requested, state->minimized, state->maximized};
+    return { {}, state->revision, state->dropped, state->width, state->height, state->dpi, state->redraw, state->close_requested, state->minimized, state->maximized };
 }
 
 auto Win32Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation)
@@ -901,7 +889,7 @@ auto Win32Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial g
         state->chrome_regions = rstd::move(copy);
         state->chrome_generation = generation;
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto Win32Window::execute(Command::Kind kind, int x, int y, bool enabled, Option<TextInputState> *text,
@@ -911,9 +899,9 @@ auto Win32Window::execute(Command::Kind kind, int x, int y, bool enabled, Option
     auto done = ffi::CreateEventW(nullptr, true, false, nullptr);
     if (!done)
         return false;
-    Command command{kind, done, x, y, enabled};
+    Command command { kind, done, x, y, enabled };
     command.text = text;
-    bool queued{};
+    bool queued {};
     {
         auto pending = pending_command_.lock().unwrap();
         if (!*pending) {
@@ -923,7 +911,7 @@ auto Win32Window::execute(Command::Kind kind, int x, int y, bool enabled, Option
                 *pending = nullptr;
         }
     }
-    ffi::HANDLE events[]{done, thread_};
+    ffi::HANDLE events[] { done, thread_ };
     bool completed = queued && ffi::WaitForMultipleObjects(2, events, false, ffi::INFINITE) == ffi::WAIT_OBJECT_0;
     if (queued && !completed) {
         auto pending = pending_command_.lock().unwrap();

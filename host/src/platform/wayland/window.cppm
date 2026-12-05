@@ -13,56 +13,61 @@ import rstd;
 namespace vui::host::detail {
 using namespace rstd::prelude;
 
-enum class WaylandWindowError { State, InvalidSize, Connection, Surface, Listener, Protocol };
+enum class WaylandWindowError { State,
+                                InvalidSize,
+                                Connection,
+                                Surface,
+                                Listener,
+                                Protocol };
 
 class WaylandWindow {
     friend struct WaylandWindowTest;
     WaylandConnection connection_;
-    ffi::wl_surface *surface_{};
-    ffi::wl_callback *frame_signal_{};
-    ffi::wl_callback *resize_frame_{};
-    Serial frame_signal_token_{};
-    bool frame_signal_ready_{};
+    ffi::wl_surface *surface_ {};
+    ffi::wl_callback *frame_signal_ {};
+    ffi::wl_callback *resize_frame_ {};
+    Serial frame_signal_token_ {};
+    bool frame_signal_ready_ {};
     struct FramePacing {
-        ffi::wl_callback *callback{};
-        Serial generation{}, opportunity{};
-        bool rejected{}, failed{};
+        ffi::wl_callback *callback {};
+        Serial generation {}, opportunity {};
+        bool rejected {}, failed {};
     };
     mutable rstd::sync::Mutex<FramePacing> frame_pacing_;
-    ffi::xdg_surface *xdg_{};
-    ffi::xdg_toplevel *toplevel_{};
-    ffi::zxdg_toplevel_decoration_v1 *decoration_{};
-    rstd::uint32_t decoration_mode_{};
-    WindowDecoration decoration_policy_{WindowDecoration::System};
-    ClientShadow shadow_style_{ClientShadow::Default};
-    Scalar client_corner_radius_{default_client_corner_radius};
+    ffi::xdg_surface *xdg_ {};
+    ffi::xdg_toplevel *toplevel_ {};
+    ffi::zxdg_toplevel_decoration_v1 *decoration_ {};
+    rstd::uint32_t decoration_mode_ {};
+    WindowDecoration decoration_policy_ { WindowDecoration::System };
+    ClientShadow shadow_style_ { ClientShadow::Default };
+    Scalar client_corner_radius_ { default_client_corner_radius };
     Vec<WindowChromeRegion> chrome_regions_;
-    Serial chrome_generation_{};
+    Serial chrome_generation_ {};
     CaptionGesture caption_;
-    rstd::uint32_t caption_serial_{};
-    rstd::uint32_t width_{}, height_{};
-    rstd::uint32_t minimum_width_{}, minimum_height_{};
-    rstd::uint32_t windowed_width_{}, windowed_height_{};
-    ffi::wp_viewport *viewport_{};
-    ffi::wp_fractional_scale_v1 *fractional_{};
-    rstd::uint32_t scale_numerator_{120};
-    rstd::uint64_t revision_{};
-    bool configured_{}, close_requested_{}, fullscreen_{}, mode_known_{}, scale_failed_{}, suspended_{};
-    bool maximized_{};
-    rstd::uint32_t tiled_{};
+    rstd::uint32_t caption_serial_ {};
+    rstd::uint32_t width_ {}, height_ {};
+    rstd::uint32_t minimum_width_ {}, minimum_height_ {};
+    rstd::uint32_t windowed_width_ {}, windowed_height_ {};
+    ffi::wp_viewport *viewport_ {};
+    ffi::wp_fractional_scale_v1 *fractional_ {};
+    rstd::uint32_t scale_numerator_ { 120 };
+    rstd::uint64_t revision_ {};
+    bool configured_ {}, close_requested_ {}, fullscreen_ {}, mode_known_ {}, scale_failed_ {}, suspended_ {};
+    bool maximized_ {};
+    rstd::uint32_t tiled_ {};
     Option<bool> minimize_capability_, maximize_capability_, menu_capability_;
     WaylandResizeBorder resize_border_;
     WaylandShadow shadow_;
-    bool appearance_enabled_{};
-    ffi::wp_viewport *appearance_viewport_{};
+    bool appearance_enabled_ {};
+    ffi::wp_viewport *appearance_viewport_ {};
     struct Appearance {
-        rstd::int32_t width{}, height{};
-        Scalar radius{};
+        rstd::int32_t width {}, height {};
+        Scalar radius {};
         auto operator==(const Appearance &) const -> bool = default;
     };
     Appearance presented_appearance_;
-    bool presented_activated_{}, presented_floating_{};
-    unsigned presented_resize_edges_{};
+    bool presented_activated_ {}, presented_floating_ {};
+    unsigned presented_resize_edges_ {};
     struct ConfigureAck {
         Serial generation;
         rstd::uint32_t serial;
@@ -70,12 +75,12 @@ class WaylandWindow {
         unsigned resize_edges;
     };
     rstd::sync::Mutex<Option<ConfigureAck>> appearance_ack_;
-    bool configure_redraw_{};
+    bool configure_redraw_ {};
     struct Configure {
-        rstd::uint32_t width{}, height{}, decoration_mode{};
-        bool fullscreen{}, suspended{}, resizing{}, mode_known{}, maximized{};
-        bool activated{};
-        rstd::uint32_t tiled{};
+        rstd::uint32_t width {}, height {}, decoration_mode {};
+        bool fullscreen {}, suspended {}, resizing {}, mode_known {}, maximized {};
+        bool activated {};
+        rstd::uint32_t tiled {};
         Option<bool> minimize_capability, maximize_capability, menu_capability;
     };
     struct Configuration {
@@ -95,14 +100,14 @@ class WaylandWindow {
     }
     auto valid_scale(rstd::uint32_t numerator, rstd::uint32_t width, rstd::uint32_t height) const -> bool {
         return numerator && pixels(width, numerator) && pixels(height, numerator) &&
-               pixels(width, numerator) <= ~rstd::uint32_t{} && pixels(height, numerator) <= ~rstd::uint32_t{};
+               pixels(width, numerator) <= ~rstd::uint32_t {} && pixels(height, numerator) <= ~rstd::uint32_t {};
     }
     void mark_geometry_changed() {
         ++revision_;
         connection_.input().set_generation(revision_ + 1);
     }
     static void preferred_scale(void *data, ffi::wp_fractional_scale_v1 *, rstd::uint32_t numerator);
-    ffi::wp_fractional_scale_v1_listener fractional_listener_{preferred_scale};
+    ffi::wp_fractional_scale_v1_listener fractional_listener_ { preferred_scale };
     void setup_fractional();
     void update_scale();
     static void enter_output(void *data, ffi::wl_surface *, ffi::wl_output *output) {
@@ -111,22 +116,22 @@ class WaylandWindow {
     static void leave_output(void *data, ffi::wl_surface *, ffi::wl_output *output) {
         static_cast<WaylandWindow *>(data)->connection_.outputs().leave(output);
     }
-    ffi::wl_surface_listener surface_output_listener_{enter_output, leave_output};
+    ffi::wl_surface_listener surface_output_listener_ { enter_output, leave_output };
     static void frame_done(void *data, ffi::wl_callback *callback, rstd::uint32_t);
-    ffi::wl_callback_listener frame_listener_{frame_done};
+    ffi::wl_callback_listener frame_listener_ { frame_done };
     static void paced_frame_done(void *data, ffi::wl_callback *callback, rstd::uint32_t);
-    ffi::wl_callback_listener paced_frame_listener_{paced_frame_done};
+    ffi::wl_callback_listener paced_frame_listener_ { paced_frame_done };
     static void clear_paced_frame(FramePacing &pacing);
     void reset_frame_pacing();
     static void resize_frame_done(void *data, ffi::wl_callback *callback, rstd::uint32_t);
-    ffi::wl_callback_listener resize_frame_listener_{resize_frame_done};
+    ffi::wl_callback_listener resize_frame_listener_ { resize_frame_done };
     void clear_resize_frame();
     void request_resize_frame();
 
     static void decoration_configure(void *data, ffi::zxdg_toplevel_decoration_v1 *, rstd::uint32_t mode) {
         static_cast<WaylandWindow *>(data)->incoming_.decoration_mode = mode;
     }
-    ffi::zxdg_toplevel_decoration_v1_listener decoration_listener_{decoration_configure};
+    ffi::zxdg_toplevel_decoration_v1_listener decoration_listener_ { decoration_configure };
 
     void apply_configure(bool pace = true);
     void apply_geometry(const Configure &);
@@ -143,8 +148,8 @@ class WaylandWindow {
     auto chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
                       PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) -> bool;
 
-    ffi::xdg_surface_listener surface_listener_{configure};
-    ffi::xdg_toplevel_listener toplevel_listener_{resize, request_close, bounds, capabilities};
+    ffi::xdg_surface_listener surface_listener_ { configure };
+    ffi::xdg_toplevel_listener toplevel_listener_ { resize, request_close, bounds, capabilities };
 
     auto fail(WaylandWindowError error) -> Result<empty, WaylandWindowError> {
         close();
@@ -231,7 +236,7 @@ class WaylandWindow {
     }
     auto displays() const -> DisplaySnapshot { return connection_.outputs().snapshot(); }
     auto display_revision() const -> Serial { return connection_.outputs().revision(); }
-    auto minimum_size() const -> Size { return {Scalar(minimum_width_), Scalar(minimum_height_)}; }
+    auto minimum_size() const -> Size { return { Scalar(minimum_width_), Scalar(minimum_height_) }; }
     auto revision() const -> rstd::uint64_t { return revision_; }
     auto input() -> WaylandInput & { return connection_.input(); }
 };

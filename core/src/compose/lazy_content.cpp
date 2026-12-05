@@ -27,8 +27,7 @@ auto LazyContent::writable_data() -> Data & {
     if (!data_.is_unique()) {
         const auto &old = *data_;
         data_ = rstd::rc::make_rc<Data>(
-            Data{Vec<Interval>::from(old.intervals.as_slice()), Vec<Index>::from(old.headers.as_slice()),
-                 Vec<LazyRangeSpec>::from(old.ranges.as_slice()), old.count, old.has_spans});
+            Data { Vec<Interval>::from(old.intervals.as_slice()), Vec<Index>::from(old.headers.as_slice()), Vec<LazyRangeSpec>::from(old.ranges.as_slice()), old.count, old.has_spans });
     }
     return *data_.get();
 }
@@ -40,21 +39,21 @@ auto LazyContent::insert_range(usize position, LazyRangeSpec spec) -> ComposeRes
         if (range.key == spec.key)
             return Err(ComposeError(ComposeStage::Key));
     writable_data().ranges.insert(position, rstd::move(spec));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto LazyContent::append(Index count, Builder build, Option<Box<Metadata>> describe, Option<Box<Span>> span,
                          bool sticky) -> ComposeResult<empty> {
-    if (count > ~Index{} - data_->count)
+    if (count > ~Index {} - data_->count)
         return Err(ComposeError(ComposeStage::Limit, Some(UiError::Limit)));
     auto &data = writable_data();
     if (sticky)
         data.headers.push(Index(data.count));
     data.has_spans |= span.is_some();
-    auto provider = rstd::rc::make_rc<Provider>(Provider{rstd::move(build), rstd::move(describe), rstd::move(span)});
-    data.intervals.push({data.count, count, rstd::move(provider)});
+    auto provider = rstd::rc::make_rc<Provider>(Provider { rstd::move(build), rstd::move(describe), rstd::move(span) });
+    data.intervals.push({ data.count, count, rstd::move(provider) });
     data.count += count;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto LazyContent::interval(Index index) const -> const Interval * {
@@ -131,27 +130,29 @@ auto LazyContent::append_item(Builder build, Option<Key> key, Option<Key> conten
         return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
     auto describe =
         Box<Metadata>::make([key = rstd::move(key), type = rstd::move(content_type), animation](Index) -> LazyItemInfo {
-            return {key ? Some(Key(*key)) : None<Key>(), type ? Some(Key(*type)) : None<Key>(), animation};
+            return { key ? Some(Key(*key)) : None<Key>(), type ? Some(Key(*type)) : None<Key>(), animation };
         });
     Option<Box<Span>> grid_span;
     if (span != 1)
-        grid_span = Some(Box<Span>::make([span](Index, LazyGridSpanScope) { return span; }));
+        grid_span = Some(Box<Span>::make([span](Index, LazyGridSpanScope) {
+            return span;
+        }));
     return append(1, rstd::move(build), Some(rstd::move(describe)), rstd::move(grid_span), sticky);
 }
 
 auto LazyContent::item(Content content, Option<Key> key, Option<Key> content_type, Index span,
                        Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
-    auto build = Builder{[content = rstd::move(content)](CompositionContext &context, Index) {
+    auto build = Builder { [content = rstd::move(content)](CompositionContext &context, Index) {
         return content.evaluate(context);
-    }};
+    } };
     return append_item(rstd::move(build), rstd::move(key), rstd::move(content_type), span, false, animation);
 }
 
 auto LazyContent::sticky_header(Content content, Option<Key> key, Option<Key> content_type,
                                 Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
-    auto build = Builder{[content = rstd::move(content)](CompositionContext &context, Index) {
+    auto build = Builder { [content = rstd::move(content)](CompositionContext &context, Index) {
         return content.evaluate(context);
-    }};
+    } };
     return append_item(rstd::move(build), rstd::move(key), rstd::move(content_type), 0, true, animation);
 }
 } // namespace vui::compose

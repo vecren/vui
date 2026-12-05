@@ -5,10 +5,10 @@ using namespace rstd::prelude;
 
 namespace vui::host::detail {
 struct DiagnosticSample {
-    slice<Scalar> frame_intervals_ms{};
-    Option<Scalar> ui_ms{}, gpu_ms{};
-    Option<Serial> ui_revision{}, render_revision{}, items{}, batches{}, gpu_bytes{};
-    bool allocator_memory{};
+    slice<Scalar> frame_intervals_ms {};
+    Option<Scalar> ui_ms {}, gpu_ms {};
+    Option<Serial> ui_revision {}, render_revision {}, items {}, batches {}, gpu_bytes {};
+    bool allocator_memory {};
 };
 
 class DiagnosticsOverlay {

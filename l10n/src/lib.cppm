@@ -6,7 +6,7 @@ using namespace rstd::prelude;
 export namespace vui::l10n {
 struct LocaleSelection {
     usize index;
-    bool right_to_left{};
+    bool right_to_left {};
 };
 
 // The first supported tag is the default. Unrelated languages and scripts do not match.
@@ -14,7 +14,9 @@ auto resolve_locale(slice<ref<str>> supported, slice<String> preferred) -> Local
 auto message_locale_index(slice<ref<str>> supported, ref<str> requested) -> usize;
 auto canonical_locale(ref<str> tag) -> Result<String, String>;
 
-enum class ArgumentKind { Any, Integer, Text };
+enum class ArgumentKind { Any,
+                          Integer,
+                          Text };
 struct MessageParameter {
     String name;
     ArgumentKind kind;

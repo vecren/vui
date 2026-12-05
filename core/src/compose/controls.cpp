@@ -27,16 +27,16 @@ struct BasicTextFieldConfig {
         return value;
     }
     auto behavior() const -> TextFieldOptions {
-        return {.select_all_on_focus = options.select_all_on_focus,
-                .blur_on_submit = options.blur_on_submit,
-                .blur_on_cancel = options.blur_on_cancel,
-                .read_only = options.read_only,
-                .min_lines = options.min_lines,
-                .max_lines = options.max_lines,
-                .propagate_escape = options.propagate_escape,
-                .input_action = options.input_action,
-                .secure = options.secure,
-                .obfuscation = options.obfuscation};
+        return { .select_all_on_focus = options.select_all_on_focus,
+                 .blur_on_submit = options.blur_on_submit,
+                 .blur_on_cancel = options.blur_on_cancel,
+                 .read_only = options.read_only,
+                 .min_lines = options.min_lines,
+                 .max_lines = options.max_lines,
+                 .propagate_escape = options.propagate_escape,
+                 .input_action = options.input_action,
+                 .secure = options.secure,
+                 .obfuscation = options.obfuscation };
     }
 };
 
@@ -51,7 +51,9 @@ struct BasicTextFieldElement {
             (edit_options.single_line && appearance.format.wrap != TextWrap::None))
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
         auto runtime = context.runtime<TextFieldActions>(
-            []() -> ComposeResult<Rc<TextFieldActions>> { return Ok(rstd::rc::make_rc<TextFieldActions>()); });
+            []() -> ComposeResult<Rc<TextFieldActions>> {
+                return Ok(rstd::rc::make_rc<TextFieldActions>());
+            });
         if (runtime.is_err())
             return Err(runtime.unwrap_err());
         auto slot = runtime.unwrap();
@@ -76,18 +78,15 @@ struct BasicTextFieldElement {
             context.edit().children(node, rstd::move(children));
             context.on_prepared(
                 [node, label, hint, config = config.clone()](UiDocument::PreparedEdit &edit) -> ComposeResult<empty> {
-                    auto state = edit.state(node, TextFieldState(config->model.clone(), config->appearance(),
-                                                                 edit.id(label), edit.id(hint), config->behavior(),
-                                                                 config->options.semantic_label.as_str()));
+                    auto state = edit.state(node, TextFieldState(config->model.clone(), config->appearance(), edit.id(label), edit.id(hint), config->behavior(), config->options.semantic_label.as_str()));
                     if (state.is_err())
                         return Err(ComposeError(ComposeStage::Prepare, Some(state.unwrap_err())));
-                    return Ok(empty{});
+                    return Ok(empty {});
                 });
         }
         context.behavior<TextFieldState>(node);
         auto target = context.target();
-        context.on_commit([target, first = context.first_activation(), slot,
-                           config = config.clone()](CommittedContext &committed) mutable -> ComposeResult<empty> {
+        context.on_commit([target, first = context.first_activation(), slot, config = config.clone()](CommittedContext &committed) mutable -> ComposeResult<empty> {
             auto id = committed.resolve(target);
             if (id.is_err())
                 return Err(id.unwrap_err());
@@ -112,13 +111,12 @@ struct BasicTextFieldElement {
                 if (bound.is_err())
                     return Err(effect_error(bound.unwrap_err()));
             }
-            auto updated = field->configure(config->model, config->appearance(), config->options.placeholder.as_str(),
-                                            config->behavior(), config->options.semantic_label.as_str());
+            auto updated = field->configure(config->model, config->appearance(), config->options.placeholder.as_str(), config->behavior(), config->options.semantic_label.as_str());
             if (updated.is_err())
                 return Err(effect_error(updated.unwrap_err()));
             slot.get()->submitted = config->options.submitted.clone();
             slot.get()->edited = config->options.edited.clone();
-            return Ok(empty{});
+            return Ok(empty {});
         });
         context.on_mount([target, weak = slot.downgrade()](CommittedContext &committed) -> ComposeResult<EffectLease> {
             auto id = committed.resolve(target);
@@ -149,19 +147,21 @@ struct BasicTextFieldElement {
 } // namespace
 
 auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options, rstd::source_location source) -> Element {
-    return focusable(element(BasicTextFieldElement{rstd::rc::make_rc<BasicTextFieldConfig>(model, rstd::move(options))},
-                             {}, source));
+    return focusable(element(BasicTextFieldElement { rstd::rc::make_rc<BasicTextFieldConfig>(model, rstd::move(options)) },
+                             {},
+                             source));
 }
 
 auto ButtonElement::prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style)
     -> ComposeResult<UiNodeRef> {
     auto runtime = context.runtime<ButtonClickSlot>(
-        []() -> ComposeResult<Rc<ButtonClickSlot>> { return Ok(rstd::rc::make_rc<ButtonClickSlot>()); });
+        []() -> ComposeResult<Rc<ButtonClickSlot>> {
+            return Ok(rstd::rc::make_rc<ButtonClickSlot>());
+        });
     if (runtime.is_err())
         return Err(runtime.unwrap_err());
     auto slot = runtime.unwrap();
-    auto prepared = Button::prepare(context.document(), context.edit(), previous, style, appearance, options,
-                                    context.previous_style());
+    auto prepared = Button::prepare(context.document(), context.edit(), previous, style, appearance, options, context.previous_style());
     if (prepared.is_err())
         return Err(ComposeError(ComposeStage::Prepare, prepared.unwrap_err().ui));
     auto node = prepared.unwrap();
@@ -169,7 +169,10 @@ auto ButtonElement::prepare(PrepareContext &context, Option<UiId> previous, Node
         slot.get()->signal = context.signal();
         auto weak = slot.downgrade();
         auto connected = Button::prepare_clicked(
-            context.document(), context.edit(), node, [weak](EventContext &event, const ClickEvent &click) {
+            context.document(),
+            context.edit(),
+            node,
+            [weak](EventContext &event, const ClickEvent &click) {
                 auto value = weak.upgrade();
                 if (value.is_none())
                     return;
@@ -195,27 +198,25 @@ auto ButtonElement::prepare(PrepareContext &context, Option<UiId> previous, Node
     context.behavior<ButtonState>(node);
     const auto *existing = previous ? context.document().state<ButtonState>(*previous) : nullptr;
     if (context.first_activation() || (existing && existing->activation_enabled() != options.activation_enabled)) {
-        context.on_commit([target = context.target(), enabled = options.activation_enabled]
-                          (CommittedContext &context) -> ComposeResult<empty> {
+        context.on_commit([target = context.target(), enabled = options.activation_enabled](CommittedContext &context) -> ComposeResult<empty> {
             auto id = context.resolve(target);
             if (id.is_err())
                 return Err(id.unwrap_err());
             auto described = context.session().semantics().set_default(*id, Button::default_semantics(enabled));
             if (described.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
-            return Ok(empty{});
+            return Ok(empty {});
         });
     }
     auto action = context.document().bindings().make();
-    context.on_commit([slot, callback = clicked, action = rstd::move(action),
-                       source = context.source()](CommittedContext &) mutable -> ComposeResult<empty> {
+    context.on_commit([slot, callback = clicked, action = rstd::move(action), source = context.source()](CommittedContext &) mutable -> ComposeResult<empty> {
         slot.get()->action = rstd::move(action);
         slot.get()->source = source;
         auto owner = slot.get()->signal.upgrade();
         if (owner.is_some())
             slot.get()->revision = owner->get()->committed_revision;
         slot.get()->callback = rstd::move(callback);
-        return Ok(empty{});
+        return Ok(empty {});
     });
     return Ok(node);
 }
@@ -230,7 +231,7 @@ auto ScrollElement::prepare(PrepareContext &context, Option<UiId> previous, Node
     context.on_prepared([prepared, scroll = scroll](UiDocument::PreparedEdit &edit) -> ComposeResult<empty> {
         auto result = ScrollView::prepare_state(edit, prepared, scroll);
         return result.is_ok()
-                   ? ComposeResult<empty>(Ok(empty{}))
+                   ? ComposeResult<empty>(Ok(empty {}))
                    : ComposeResult<empty>(Err(ComposeError(ComposeStage::Prepare, Some(result.unwrap_err()))));
     });
     context.behavior<ScrollState>(prepared.node);
@@ -258,7 +259,7 @@ auto ScrollElement::prepare(PrepareContext &context, Option<UiId> previous, Node
             auto configured = ScrollView::finish_configuration(context.session().document(), id.unwrap());
             if (configured.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(configured.unwrap_err())));
-            return Ok(empty{});
+            return Ok(empty {});
         });
     return Ok(prepared.node);
 }
@@ -269,18 +270,19 @@ auto scroll_view(Element content, ScrollStyle scroll, rstd::source_location sour
     auto viewport = native(LayoutKind::Viewport, rstd::move(children));
     Vec<Element> nodes;
     nodes.push(rstd::move(viewport));
-    return focus_group(element(ScrollElement{scroll}, rstd::move(nodes), source));
+    return focus_group(element(ScrollElement { scroll }, rstd::move(nodes), source));
 }
 
 auto bind_saveable_scroll(Key key, NodeRef viewport, SaveableScrollOptions options, CallSite site)
     -> vui::state::Value<bool> {
     auto *scope = compiler::context(site);
     auto group = scope->group(rstd::move(key), site.id, site.source);
-    const auto saved = require(scope->saved_state(scope->slot(Key{1}), Point{}), site.source);
-    const auto scrolled = require(scope->state(scope->slot(Key{2}), false), site.source);
-    const auto keys = EffectKeys{Key{Serial(options.content_ready)}, Key{Serial(options.write)}};
+    const auto saved = require(scope->saved_state(scope->slot(Key { 1 }), Point {}), site.source);
+    const auto scrolled = require(scope->state(scope->slot(Key { 2 }), false), site.source);
+    const auto keys = EffectKeys { Key { Serial(options.content_ready) }, Key { Serial(options.write) } };
     require(scope->effect(
-                scope->slot(Key{3}), keys,
+                scope->slot(Key { 3 }),
+                keys,
                 [viewport, saved, scrolled, options](CommittedContext &context) -> ComposeResult<EffectLease> {
                     auto resolved = context.resolve(viewport);
                     if (!resolved)
@@ -289,16 +291,16 @@ auto bind_saveable_scroll(Key key, NodeRef viewport, SaveableScrollOptions optio
                     auto lease = document.bindings().make();
                     const auto id = resolved.unwrap();
                     auto snapshot = vui::state::read(saved.value());
-                    const auto restore = snapshot && options.content_ready ? snapshot->value() : Point{};
+                    const auto restore = snapshot && options.content_ready ? snapshot->value() : Point {};
                     auto bound = ScrollView::on_metrics_changed(
-                        document, id,
-                        [saved, scrolled, options, &document, id, guard = lease.guard(),
-                         restore = Some(Point(restore))](ViewportMetrics metrics) mutable {
+                        document,
+                        id,
+                        [saved, scrolled, options, &document, id, guard = lease.guard(), restore = Some(Point(restore))](ViewportMetrics metrics) mutable {
                             if (metrics.viewport.width <= 0 || metrics.viewport.height <= 0)
                                 return;
                             const auto constrain = [&](Point point) {
-                                return Point{rstd::cmp::min(rstd::cmp::max(Scalar(0), point.x), metrics.maximum.x),
-                                             rstd::cmp::min(rstd::cmp::max(Scalar(0), point.y), metrics.maximum.y)};
+                                return Point { rstd::cmp::min(rstd::cmp::max(Scalar(0), point.x), metrics.maximum.x),
+                                               rstd::cmp::min(rstd::cmp::max(Scalar(0), point.y), metrics.maximum.y) };
                             };
                             const auto position = constrain(metrics.offset);
                             const auto remember = [saved, scrolled, options](Point point) {
@@ -311,7 +313,9 @@ auto bind_saveable_scroll(Key key, NodeRef viewport, SaveableScrollOptions optio
                                 initial && constrain(*initial) != position && options.content_ready) {
                                 const auto target = constrain(*initial);
                                 auto queued = document.defer(
-                                    id, guard, [id, target, remember](UiDocument &doc) -> Result<empty, UiError> {
+                                    id,
+                                    guard,
+                                    [id, target, remember](UiDocument &doc) -> Result<empty, UiError> {
                                         auto placed = ScrollView::set_offset(doc, id, target);
                                         if (placed.is_ok())
                                             remember(target);
@@ -347,8 +351,7 @@ auto ScrollbarElement::prepare(PrepareContext &context, Option<UiId> previous, N
     } else
         context.edit().style(node, style);
     auto thumb = rstd::rc::make_rc<UiId>();
-    context.on_prepared([node, thumb, created, options = options,
-                         &session = context.session()](UiDocument::PreparedEdit &edit) mutable -> ComposeResult<empty> {
+    context.on_prepared([node, thumb, created, options = options, &session = context.session()](UiDocument::PreparedEdit &edit) mutable -> ComposeResult<empty> {
         auto children = edit.children(node);
         if (children.len() != usize(1))
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::MissingChild)));
@@ -358,12 +361,11 @@ auto ScrollbarElement::prepare(PrepareContext &context, Option<UiId> previous, N
             if (stored.is_err())
                 return Err(ComposeError(ComposeStage::Prepare, Some(stored.unwrap_err())));
         }
-        return Ok(empty{});
+        return Ok(empty {});
     });
     context.behavior<ScrollbarState>(node);
     auto target = context.target();
-    context.on_commit([target, thumb, first = context.first_activation(),
-                       options = options](CommittedContext &committed) -> ComposeResult<empty> {
+    context.on_commit([target, thumb, first = context.first_activation(), options = options](CommittedContext &committed) -> ComposeResult<empty> {
         auto id = committed.resolve(target);
         if (id.is_err())
             return Err(id.unwrap_err());
@@ -380,7 +382,7 @@ auto ScrollbarElement::prepare(PrepareContext &context, Option<UiId> previous, N
             error.input = failure.input;
             return Err(error);
         }
-        return Ok(empty{});
+        return Ok(empty {});
     });
     return Ok(node);
 }
@@ -388,6 +390,6 @@ auto ScrollbarElement::prepare(PrepareContext &context, Option<UiId> previous, N
 auto scrollbar(Element thumb, ScrollbarOptions options, rstd::source_location source) -> Element {
     Vec<Element> children;
     children.push(rstd::move(thumb));
-    return element(ScrollbarElement{options}, rstd::move(children), source);
+    return element(ScrollbarElement { options }, rstd::move(children), source);
 }
 } // namespace vui::compose

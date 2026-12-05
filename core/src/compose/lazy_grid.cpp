@@ -48,7 +48,7 @@ auto GridCells::slots(Scalar available, Scalar spacing, Index max_slots, LazyArr
     const auto distribute = kind_ != Kind::FixedSize;
     const auto space = rstd::cmp::max(Scalar(0), size_without_spacing);
     auto width = distribute ? space / count : rstd::cmp::min(available, value_);
-    Scalar remainder{};
+    Scalar remainder {};
     if (distribute && __builtin_floor(space) == space && __builtin_floor(spacing) == spacing) {
         width = __builtin_floor(width);
         remainder = space - width * count;
@@ -57,9 +57,9 @@ auto GridCells::slots(Scalar available, Scalar spacing, Index max_slots, LazyArr
     LazyGridSlots result;
     result.sizes.reserve(usize(lane_count));
     result.positions.reserve(usize(lane_count));
-    Scalar position{};
+    Scalar position {};
     const auto spare = available - (width * count + remainder + (count - 1) * spacing);
-    for (Index lane{}; lane < lane_count; ++lane) {
+    for (Index lane {}; lane < lane_count; ++lane) {
         const auto lane_width = width + (Scalar(lane) < remainder ? Scalar(1) : Scalar(0));
         if (!finite(position + lane_width) || (lane + 1 < lane_count && lane_width + spacing < 0))
             return Err(UiError::InvalidValue);
@@ -82,7 +82,7 @@ void LazyGridLines::reset(Index count, Index slots, bool has_custom_spans) {
     measured_ = None();
     measured_spans_.clear();
     if (custom_)
-        buckets_.push(Cursor{});
+        buckets_.push(Cursor {});
 }
 
 auto LazyGridLines::line_count_hint() const -> Index {
@@ -119,7 +119,7 @@ void LazyGridLines::remember(Cursor cursor) {
 }
 
 auto LazyGridLines::preceding(slice<Cursor> cursors, Index value, Index Cursor::*field) -> Option<Cursor> {
-    usize first{}, last = cursors.len();
+    usize first {}, last = cursors.len();
     while (first < last) {
         const auto middle = first + (last - first) / usize(2);
         if (cursors[middle].*field <= value)
@@ -188,15 +188,15 @@ auto LazyGridLines::line_at(Index line, SpanReader span) -> Result<LazyGridLine,
     if (!slots_)
         return Err(UiError::InvalidValue);
     if (line >= count_ || (farthest_.item == count_ && line >= farthest_.line))
-        return Ok(LazyGridLine{count_});
+        return Ok(LazyGridLine { count_ });
     if (!custom_) {
         if (line >= line_count_hint())
-            return Ok(LazyGridLine{count_});
+            return Ok(LazyGridLine { count_ });
         const auto first = line * slots_;
         const auto length = rstd::cmp::min(slots_, count_ - first);
         Vec<Index> spans;
         spans.resize(usize(length), 1);
-        return Ok(LazyGridLine{first, rstd::move(spans)});
+        return Ok(LazyGridLine { first, rstd::move(spans) });
     }
     auto cursor = start_for_line(line);
     while (cursor.item < count_) {
@@ -204,10 +204,10 @@ auto LazyGridLines::line_at(Index line, SpanReader span) -> Result<LazyGridLine,
         if (next.is_err())
             return Err(next.unwrap_err());
         if (cursor.line == line)
-            return Ok(LazyGridLine{cursor.item, Vec<Index>::from(measured_spans_.as_slice())});
+            return Ok(LazyGridLine { cursor.item, Vec<Index>::from(measured_spans_.as_slice()) });
         cursor = next.unwrap();
     }
-    return Ok(LazyGridLine{count_});
+    return Ok(LazyGridLine { count_ });
 }
 
 auto LazyGridLines::line_for_item(Index item, SpanReader span) -> Result<Index, UiError> {

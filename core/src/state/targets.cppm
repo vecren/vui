@@ -5,10 +5,12 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui {
-enum class UiValueProperty { Text, Visible, Image };
+enum class UiValueProperty { Text,
+                             Visible,
+                             Image };
 struct UiTargetStatus {
-    bool valid{}, mounted{};
-    Serial generation{};
+    bool valid {}, mounted {};
+    Serial generation {};
     friend bool operator==(UiTargetStatus, UiTargetStatus) = default;
 };
 struct UiTargetObserver {
@@ -25,25 +27,27 @@ struct UiTargetState {
 };
 struct UiValueWriterState {
     Rc<UiTargetState> target;
-    bool active{true};
+    bool active { true };
     explicit UiValueWriterState(Rc<UiTargetState> value) : target(rstd::move(value)) {}
 };
 class UiDocument;
 class UiValueBatch;
-template <class T> class UiPropertyTarget {
+template <class T>
+class UiPropertyTarget {
     Rc<UiTargetState> state_;
     friend class UiDocument;
     explicit UiPropertyTarget(Rc<UiTargetState> state) : state_(rstd::move(state)) {}
 
   public:
     UiPropertyTarget() = default;
-    auto node() const -> UiId { return state_ ? state_->node : UiId{}; }
+    auto node() const -> UiId { return state_ ? state_->node : UiId {}; }
     auto document() const -> Serial { return state_ ? state_->document : 0; }
     auto status() const -> UiTargetStatus {
-        return state_ && state_->owner.alive() ? state_->status : UiTargetStatus{};
+        return state_ && state_->owner.alive() ? state_->status : UiTargetStatus {};
     }
 };
-template <class T> class UiValueWriter {
+template <class T>
+class UiValueWriter {
     Rc<UiValueWriterState> state_;
     friend class UiDocument;
     friend class UiValueBatch;
@@ -77,15 +81,16 @@ struct UiValueBatchError {
 class UiValueBatch {
     struct Entry {
         Rc<UiValueWriterState> writer;
-        Serial generation{};
+        Serial generation {};
         String text;
-        bool visible{};
+        bool visible {};
         Option<ImageData> image;
     };
     Vec<Entry> entries_;
     friend class UiDocument;
-    template <class T> auto entry(const UiValueWriter<T> &writer) -> Entry {
-        return {writer.state_, writer.state_ ? writer.state_->target->status.generation : 0, {}, false, {}};
+    template <class T>
+    auto entry(const UiValueWriter<T> &writer) -> Entry {
+        return { writer.state_, writer.state_ ? writer.state_->target->status.generation : 0, {}, false, {} };
     }
 
   public:

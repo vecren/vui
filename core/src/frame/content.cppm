@@ -4,42 +4,47 @@ import :frame.types;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class FrameContentStatus { Running, Idle };
+enum class FrameContentStatus { Running,
+                                Idle };
 struct FrameContentDriver {
-    template <class Self, class Delegate = void> struct Api {
+    template <class Self, class Delegate = void>
+    struct Api {
         using Trait = FrameContentDriver;
         auto prepare(const UiUpdate &accepted, SurfaceInfo surface) -> Result<FrameContentStatus, FrameError> {
             return rstd::trait_call<0>(this, accepted, surface);
         }
     };
-    template <class T> using Funcs = rstd::TraitFuncs<&T::prepare>;
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::prepare>;
 };
 struct FrameOverlayDriver {
-    template <class Self, class Delegate = void> struct Api {
+    template <class Self, class Delegate = void>
+    struct Api {
         using Trait = FrameOverlayDriver;
         auto record(const UiUpdate &accepted, SurfaceInfo surface, Vec<FrameDraw> &draws)
             -> Result<FrameContentStatus, FrameError> {
             return rstd::trait_call<0>(this, accepted, surface, draws);
         }
     };
-    template <class T> using Funcs = rstd::TraitFuncs<&T::record>;
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::record>;
 };
 class FrameContentRuntime {
     struct Entry {
         BindingGuard guard;
         Box<rstd::dyn<FrameContentDriver>> driver;
-        FrameContentStatus status{FrameContentStatus::Running};
+        FrameContentStatus status { FrameContentStatus::Running };
     };
     struct Overlay {
         BindingGuard guard;
         Box<rstd::dyn<FrameOverlayDriver>> driver;
-        FrameContentStatus status{FrameContentStatus::Running};
-        bool drew{};
+        FrameContentStatus status { FrameContentStatus::Running };
+        bool drew {};
     };
     UiDocument &document_;
     Vec<Entry> entries_;
     Vec<Overlay> overlays_;
-    bool busy_{}, closed_{};
+    bool busy_ {}, closed_ {};
 
   public:
     explicit FrameContentRuntime(UiDocument &document) : document_(document) {}
@@ -60,7 +65,7 @@ class FrameContentRuntime {
                 return rstd::as<FrameContentDriver>(*value->get()).prepare(accepted, surface);
             }
         };
-        entries_.push({binding.guard(), Box<rstd::dyn<FrameContentDriver>>::make(Adapter{rstd::move(receiver)})});
+        entries_.push({ binding.guard(), Box<rstd::dyn<FrameContentDriver>>::make(Adapter { rstd::move(receiver) }) });
         document_.bindings().wake();
         return Ok(rstd::move(binding));
     }
@@ -83,7 +88,7 @@ class FrameContentRuntime {
                 return rstd::as<FrameOverlayDriver>(*value->get()).record(accepted, surface, draws);
             }
         };
-        overlays_.push({binding.guard(), Box<rstd::dyn<FrameOverlayDriver>>::make(Adapter{rstd::move(receiver)})});
+        overlays_.push({ binding.guard(), Box<rstd::dyn<FrameOverlayDriver>>::make(Adapter { rstd::move(receiver) }) });
         document_.bindings().wake();
         return Ok(rstd::move(binding));
     }
@@ -94,13 +99,13 @@ class FrameContentRuntime {
             if (entry.guard.alive() && entry.guard.same_binding(guard)) {
                 entry.status = FrameContentStatus::Running;
                 document_.bindings().wake();
-                return Ok(empty{});
+                return Ok(empty {});
             }
         for (auto &overlay : overlays_)
             if (overlay.guard.alive() && overlay.guard.same_binding(guard)) {
                 overlay.status = FrameContentStatus::Running;
                 document_.bindings().wake();
-                return Ok(empty{});
+                return Ok(empty {});
             }
         return Err(FrameError::InvalidContent);
     }
@@ -111,8 +116,10 @@ class FrameContentRuntime {
         struct Guard {
             bool &value;
             ~Guard() { value = false; }
-        } guard{busy_};
-        entries_.retain([](const Entry &entry) { return entry.guard.alive(); });
+        } guard { busy_ };
+        entries_.retain([](const Entry &entry) {
+            return entry.guard.alive();
+        });
         for (auto &entry : entries_) {
             if (!entry.guard.alive())
                 continue;
@@ -128,20 +135,22 @@ class FrameContentRuntime {
             }
             entry.status = *result;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto record_overlays(const UiUpdate &accepted, SurfaceInfo surface, Vec<FrameDraw> &draws)
         -> Result<empty, FrameError> {
         if (closed_ || busy_)
             return Err(FrameError::InvalidContent);
         if (overlays_.is_empty())
-            return Ok(empty{});
+            return Ok(empty {});
         busy_ = true;
         struct Guard {
             bool &value;
             ~Guard() { value = false; }
-        } guard{busy_};
-        overlays_.retain([](const Overlay &overlay) { return overlay.guard.alive(); });
+        } guard { busy_ };
+        overlays_.retain([](const Overlay &overlay) {
+            return overlay.guard.alive();
+        });
         for (auto &overlay : overlays_) {
             if (!overlay.guard.alive())
                 continue;
@@ -156,7 +165,7 @@ class FrameContentRuntime {
             overlay.status = *result;
             overlay.drew = draws.len() != begin;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto active() const -> bool {
         for (const auto &entry : entries_)

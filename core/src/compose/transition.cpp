@@ -7,9 +7,14 @@ using rstd::rc::Rc;
 
 namespace vui::compose::detail {
 namespace {
-template <class T> auto copy_some(const Option<T> &value) -> Option<T> { return value ? Some(T(*value)) : None(); }
+template <class T>
+auto copy_some(const Option<T> &value) -> Option<T> { return value ? Some(T(*value)) : None(); }
 
-enum class PlaybackPhase { Timed, Seeking, AwaitingCommit, Cancelling, Committing };
+enum class PlaybackPhase { Timed,
+                           Seeking,
+                           AwaitingCommit,
+                           Cancelling,
+                           Committing };
 
 struct PageLayer {
     Key key;
@@ -19,7 +24,7 @@ struct PageLayer {
 struct GhostPaint {
     Option<PaintedSubtree> paint;
     Size size;
-    bool mounted{};
+    bool mounted {};
 };
 
 struct Segment {
@@ -27,28 +32,28 @@ struct Segment {
     PageLayer from, to;
     TransitionSpec visual;
     Option<Action<void(const ContentTransitionEvent &)>> on_end;
-    Serial duration{};
+    Serial duration {};
     Option<Serial> preview;
     SpringSpec settle;
     Rc<GhostPaint> ghost;
 
     auto clone() const -> Segment {
-        return {id, from, to, visual, copy_some(on_end), duration, preview, settle, ghost};
+        return { id, from, to, visual, copy_some(on_end), duration, preview, settle, ghost };
     }
 };
 
 struct SegmentPlan {
     PageLayer current;
     Option<Segment> pair;
-    PlaybackPhase phase{PlaybackPhase::Timed};
+    PlaybackPhase phase { PlaybackPhase::Timed };
 
-    auto clone() const -> SegmentPlan { return {current, pair ? Some(pair->clone()) : None<Segment>(), phase}; }
+    auto clone() const -> SegmentPlan { return { current, pair ? Some(pair->clone()) : None<Segment>(), phase }; }
 };
 
 struct PendingSeek {
     Serial id;
-    Scalar progress{}, velocity{};
-    bool committing{};
+    Scalar progress {}, velocity {};
+    bool committing {};
 };
 
 auto unit(Scalar value) -> Scalar { return rstd::cmp::min(Scalar(1), rstd::cmp::max(Scalar(0), value)); }
@@ -61,10 +66,8 @@ auto resume_pose(LayerPose pose, LayerPose initial, LayerPose previous, Scalar w
     const auto &p = pose.transform;
     const auto &i = initial.transform;
     const auto &o = previous.transform;
-    return {{interpolate(p.a, i.a, o.a, weight), interpolate(p.b, i.b, o.b, weight), interpolate(p.c, i.c, o.c, weight),
-             interpolate(p.d, i.d, o.d, weight), interpolate(p.tx, i.tx, o.tx, weight),
-             interpolate(p.ty, i.ty, o.ty, weight)},
-            interpolate(pose.opacity, initial.opacity, previous.opacity, weight)};
+    return { { interpolate(p.a, i.a, o.a, weight), interpolate(p.b, i.b, o.b, weight), interpolate(p.c, i.c, o.c, weight), interpolate(p.d, i.d, o.d, weight), interpolate(p.tx, i.tx, o.tx, weight), interpolate(p.ty, i.ty, o.ty, weight) },
+             interpolate(pose.opacity, initial.opacity, previous.opacity, weight) };
 }
 
 auto valid(const TransitionFrame &frame) -> bool {
@@ -93,13 +96,13 @@ struct TransitionLayout {
     }
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
-        for (usize i{}; i < context.child_count(); ++i) {
+        for (usize i {}; i < context.child_count(); ++i) {
             auto placed =
-                i < visible ? context.arrange_child(i, {0, 0, size.width, size.height}) : context.skip_hidden_child(i);
+                i < visible ? context.arrange_child(i, { 0, 0, size.width, size.height }) : context.skip_hidden_child(i);
             if (placed.is_err())
                 return placed;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 
@@ -108,7 +111,7 @@ struct TransitionLayerLayout {
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
         Size size;
-        for (usize i{}; i < context.child_count(); ++i) {
+        for (usize i {}; i < context.child_count(); ++i) {
             // A presentation layer must not loosen constraints needed by subcomposition.
             auto desired = context.measure_child(i, constraints);
             if (!desired)
@@ -120,12 +123,12 @@ struct TransitionLayerLayout {
     }
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
-        for (usize i{}; i < context.child_count(); ++i) {
-            auto placed = context.arrange_child(i, {0, 0, size.width, size.height});
+        for (usize i {}; i < context.child_count(); ++i) {
+            auto placed = context.arrange_child(i, { 0, 0, size.width, size.height });
             if (!placed)
                 return placed;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
 
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
@@ -150,7 +153,7 @@ struct SnapshotElement {
                 auto &document = committed.session().document();
                 ghost.get()->mounted = document.append_painted_subtree(id.unwrap(), rstd::move(*paint)).is_ok();
             }
-            return Ok(EffectLease{});
+            return Ok(EffectLease {});
         });
         return Ok(node);
     }
@@ -161,7 +164,7 @@ auto snapshot(UiSession &session, UiId node) -> Rc<GhostPaint> {
     if (!published || !session.document().frame_current(published->revision()))
         return {};
     constexpr Index max_nodes = 128;
-    usize nodes{}, commands{}, resources{};
+    usize nodes {}, commands {}, resources {};
     auto budget = [&](auto &visit, UiId id) -> bool {
         const auto *item = published->get(id);
         if (!item || ++nodes > usize(max_nodes) || item->content.has_frame_queries())
@@ -189,13 +192,13 @@ auto snapshot(UiSession &session, UiId node) -> Rc<GhostPaint> {
     if (captured.is_err())
         return {};
     return rstd::rc::make_rc<GhostPaint>(Some(captured.unwrap()),
-                                         Size{root->layout_slot->width, root->layout_slot->height});
+                                         Size { root->layout_slot->width, root->layout_slot->height });
 }
 } // namespace
 
 struct TransitionPlayback::State {
-    const Serial identity{new_session()};
-    UiSession *session{};
+    const Serial identity { new_session() };
+    UiSession *session {};
     UiId owner, primary, incoming, outgoing;
     Option<PageLayer> current;
     Option<Segment> run;
@@ -205,9 +208,9 @@ struct TransitionPlayback::State {
     Option<compose::State<Serial>> restage;
     Option<MotionRegistration> driver;
     PresentationLease lease;
-    PlaybackPhase phase{PlaybackPhase::Timed};
+    PlaybackPhase phase { PlaybackPhase::Timed };
     Option<Serial> start;
-    Scalar progress{}, sampled_progress{}, velocity{};
+    Scalar progress {}, sampled_progress {}, velocity {};
     Option<LayerPose> resume_from, resume_to;
     Option<TransitionFrame> first, presented;
 
@@ -223,7 +226,7 @@ struct TransitionPlayback::State {
             lease.revoke();
             PresentationBatch reset;
             auto &document = session->document();
-            for (auto id : {incoming, outgoing}) {
+            for (auto id : { incoming, outgoing }) {
                 if (!document.valid(id))
                     continue;
                 reset.transform(id, {});
@@ -242,7 +245,7 @@ struct TransitionPlayback::State {
         terminal = None();
         if (segment->preview && pending && pending->id == *segment->preview)
             pending = None();
-        return Some(ContentTransitionEvent{rstd::move(segment->from.key), rstd::move(segment->to.key), reason});
+        return Some(ContentTransitionEvent { rstd::move(segment->from.key), rstd::move(segment->to.key), reason });
     }
 
     void close() {
@@ -263,7 +266,9 @@ struct TransitionPlayback::State {
     auto stop(AnimationEndReason reason) -> Result<MotionStatus, MotionError> {
         terminal = Some(reason);
         if (restage)
-            (void)restage->update([](Serial value) { return value + 1; });
+            (void)restage->update([](Serial value) {
+                return value + 1;
+            });
         return Ok(MotionStatus::Idle);
     }
 
@@ -282,7 +287,7 @@ struct TransitionPlayback::State {
             return stop(AnimationEndReason::Cancelled);
         if (!in || !out)
             return Ok(MotionStatus::Running);
-        const Size in_size{in->width, in->height}, out_size{out->width, out->height};
+        const Size in_size { in->width, in->height }, out_size { out->width, out->height };
         if (run->ghost && run->ghost->size != out_size)
             return stop(AnimationEndReason::Finished);
         const auto now = timing.sample_time_ns();
@@ -290,13 +295,13 @@ struct TransitionPlayback::State {
             start = Some(Serial(now));
         const auto elapsed = now >= *start ? now - *start : 0;
         auto position = progress;
-        bool done{};
+        bool done {};
         if (phase == PlaybackPhase::Timed) {
             done = elapsed >= run->duration;
             position = done ? 1 : Scalar(elapsed) / Scalar(run->duration);
         } else if (phase == PlaybackPhase::Cancelling || phase == PlaybackPhase::Committing) {
             const Scalar goal = phase == PlaybackPhase::Cancelling ? 0 : 1;
-            auto spring = run->settle.make({progress, velocity}, goal);
+            auto spring = run->settle.make({ progress, velocity }, goal);
             if (spring.valid()) {
                 auto value = spring.sample(elapsed);
                 done = spring.settled(value) || elapsed >= 5'000'000'000;
@@ -307,16 +312,16 @@ struct TransitionPlayback::State {
             }
         }
         if (!lease.active()) {
-            PropertyKey keys[] = {{incoming, PresentationProperty::Transform},
-                                  {incoming, PresentationProperty::Opacity},
-                                  {outgoing, PresentationProperty::Transform},
-                                  {outgoing, PresentationProperty::Opacity}};
+            PropertyKey keys[] = { { incoming, PresentationProperty::Transform },
+                                   { incoming, PresentationProperty::Opacity },
+                                   { outgoing, PresentationProperty::Transform },
+                                   { outgoing, PresentationProperty::Opacity } };
             auto acquired = document.take_over(slice<PropertyKey>::from_array(keys), TakeoverPolicy::RejectOccupied);
             if (acquired.is_err())
                 return stop(AnimationEndReason::Cancelled);
             lease = acquired.unwrap();
         }
-        auto frame = run->visual.sample({unit(position), in_size, out_size});
+        auto frame = run->visual.sample({ unit(position), in_size, out_size });
         if (resume_from || resume_to) {
             if (!first)
                 first = Some(TransitionFrame(frame));
@@ -363,7 +368,7 @@ auto TransitionPlayback::expect_preview(Serial request_id) -> bool {
     auto &state = *state_.get();
     if (!request_id || state.served_preview == Some(Serial(request_id)))
         return false;
-    state.pending = Some(PendingSeek{request_id});
+    state.pending = Some(PendingSeek { request_id });
     return true;
 }
 
@@ -456,7 +461,7 @@ struct TransitionHost {
     static auto project(UiSession &session, const State &state, PageLayer target, const AnimatedContentOptions &options,
                         const Option<TransitionPreview> &preview, const Vec<ParkedTransitionLayer> &parked,
                         bool allow_preview_handoff) -> SegmentPlan {
-        SegmentPlan next{rstd::move(target), {}};
+        SegmentPlan next { rstd::move(target), {} };
         if (!state.current)
             return next;
         const auto changed = state.current->key != next.current.key;
@@ -471,7 +476,7 @@ struct TransitionHost {
                 const auto &transition = *options.transition;
                 auto peer = *state.current;
                 Rc<GhostPaint> ghost;
-                bool keep{};
+                bool keep {};
                 for (const auto &layer : parked)
                     keep |= layer.key == peer.key;
                 if (!keep && transition.visual.exit_rendering == ExitRendering::SnapshotIfPossible) {
@@ -481,15 +486,15 @@ struct TransitionHost {
                     if (!ghost)
                         return next;
                 }
-                next.pair = Some(Segment{new_session(),
-                                         rstd::move(peer),
-                                         next.current,
-                                         transition.visual,
-                                         copy_some(options.on_end),
-                                         transition.duration_ns,
-                                         {},
-                                         {},
-                                         rstd::move(ghost)});
+                next.pair = Some(Segment { new_session(),
+                                           rstd::move(peer),
+                                           next.current,
+                                           transition.visual,
+                                           copy_some(options.on_end),
+                                           transition.duration_ns,
+                                           {},
+                                           {},
+                                           rstd::move(ghost) });
             }
             return next;
         }
@@ -498,15 +503,15 @@ struct TransitionHost {
         if (requested && state.served_preview != Some(Serial(preview->request_id))) {
             const auto prepared = state.pending && state.pending->id == preview->request_id;
             next.phase = prepared && state.pending->committing ? PlaybackPhase::AwaitingCommit : PlaybackPhase::Seeking;
-            next.pair = Some(Segment{new_session(),
-                                     next.current,
-                                     {preview->target, preview->content},
-                                     preview->transition.visual,
-                                     copy_some(options.on_end),
-                                     0,
-                                     Some(Serial(preview->request_id)),
-                                     preview->transition.settle,
-                                     {}});
+            next.pair = Some(Segment { new_session(),
+                                       next.current,
+                                       { preview->target, preview->content },
+                                       preview->transition.visual,
+                                       copy_some(options.on_end),
+                                       0,
+                                       Some(Serial(preview->request_id)),
+                                       preview->transition.settle,
+                                       {} });
         } else if (running) {
             const auto old_phase = state.phase;
             const auto matched = requested && state.run->preview == Some(Serial(preview->request_id)) &&
@@ -535,17 +540,17 @@ struct TransitionHost {
             if (auto replacement = (*resolve)(page.key, role))
                 page.content = rstd::move(*replacement);
         }
-        auto child = ghost ? element(SnapshotElement{rstd::move(ghost)}, {}, source) : page.content.compose(page.key);
-        auto node = element(TransitionLayerLayout{}, elements({rstd::move(child)}), source)
+        auto child = ghost ? element(SnapshotElement { rstd::move(ghost) }, {}, source) : page.content.compose(page.key);
+        auto node = element(TransitionLayerLayout {}, elements({ rstd::move(child) }), source)
                         .key(rstd::move(page.key))
-                        .style(NodeStyle{.layout = {.horizontal = Alignment::Stretch, .vertical = Alignment::Stretch},
-                                         .visible = visible,
-                                         .hit_test_visible = live,
-                                         .enabled = live,
-                                         .hit_self = false,
-                                         .z_index = z});
+                        .style(NodeStyle { .layout = { .horizontal = Alignment::Stretch, .vertical = Alignment::Stretch },
+                                           .visible = visible,
+                                           .hit_test_visible = live,
+                                           .enabled = live,
+                                           .hit_self = false,
+                                           .z_index = z });
         if (!live && visible)
-            return with_semantics(rstd::move(node), SemanticsProperties{.exclude_subtree = true});
+            return with_semantics(rstd::move(node), SemanticsProperties { .exclude_subtree = true });
         return node;
     }
 
@@ -554,11 +559,11 @@ struct TransitionHost {
                         const Rc<TransitionPlayback> &playback, const Vec<ParkedTransitionLayer> &parked,
                         const Option<TransitionLayerResolver> &resolve, bool allow_preview_handoff,
                         rstd::source_location source) -> Element {
-        auto invalidation = require(context.state<Serial>(Key{2}, 0), source);
+        auto invalidation = require(context.state<Serial>(Key { 2 }, 0), source);
         (void)require(context.read(invalidation.value()), source);
         auto state = playback->state_.clone();
         auto next =
-            project(context.session(), *state, {target, content}, options, preview, parked, allow_preview_handoff);
+            project(context.session(), *state, { target, content }, options, preview, parked, allow_preview_handoff);
         const auto committed = next.phase == PlaybackPhase::Timed || next.phase == PlaybackPhase::Committing;
         const auto above = next.pair && next.pair->visual.order == LayerOrder::IncomingAbove;
         const auto primary_z = next.pair && above == committed ? Scalar(1) : Scalar(0);
@@ -575,14 +580,15 @@ struct TransitionHost {
         for (const auto &entry : parked) {
             const auto *peer = next.pair ? &(committed ? next.pair->from.key : next.pair->to.key) : nullptr;
             if (entry.key != target && (!peer || *peer != entry.key))
-                layers.push(layer({entry.key, entry.content}, TransitionLayerRole::Parked, 0, {}, resolve, source));
+                layers.push(layer({ entry.key, entry.content }, TransitionLayerRole::Parked, 0, {}, resolve, source));
         }
         const auto identity = state->identity;
-        return element(TransitionHost{rstd::move(state), rstd::move(next), rstd::move(invalidation)},
-                       rstd::move(layers), source)
-            .key(Key{identity})
-            .style(NodeStyle{.layout = {.horizontal = Alignment::Stretch, .vertical = Alignment::Stretch},
-                             .hit_self = false});
+        return element(TransitionHost { rstd::move(state), rstd::move(next), rstd::move(invalidation) },
+                       rstd::move(layers),
+                       source)
+            .key(Key { identity })
+            .style(NodeStyle { .layout = { .horizontal = Alignment::Stretch, .vertical = Alignment::Stretch },
+                               .hit_self = false });
     }
 
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
@@ -590,7 +596,7 @@ struct TransitionHost {
             previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
         context.style(node, style);
         if (!previous || !context.same_adapter(*this))
-            context.edit().layout(node, TransitionLayout{usize(plan.pair ? 2 : 1)});
+            context.edit().layout(node, TransitionLayout { usize(plan.pair ? 2 : 1) });
         auto target = context.target();
         auto ids = rstd::rc::make_rc<Layers>();
         context.on_prepared(
@@ -601,10 +607,9 @@ struct TransitionHost {
                 ids.get()->primary = children[usize()];
                 if (paired)
                     ids.get()->peer = children[usize(1)];
-                return Ok(empty{});
+                return Ok(empty {});
             });
-        context.on_commit([state = state, target, ids, plan = plan.clone(),
-                           invalidation = invalidation](CommittedContext &committed) mutable -> ComposeResult<empty> {
+        context.on_commit([state = state, target, ids, plan = plan.clone(), invalidation = invalidation](CommittedContext &committed) mutable -> ComposeResult<empty> {
             auto root = target.id();
             if (root.is_err())
                 return Err(root.unwrap_err());
@@ -673,7 +678,7 @@ struct TransitionHost {
             }
             if (callback && event)
                 (*callback)(*event);
-            return Ok(empty{});
+            return Ok(empty {});
         });
         context.on_mount([state = state, target](CommittedContext &) -> ComposeResult<EffectLease> {
             auto mounted = target.id();
@@ -695,23 +700,19 @@ auto describe(const Key &target, Content content, const AnimatedContentOptions &
         site.id = (Serial(site.source.line()) << 32) | Serial(site.source.column());
     return component<TransitionTag>(
         compiler::identity(site),
-        [target = Key(target), content = rstd::move(content), options = options.clone(), preview = rstd::move(preview),
-         playback = rstd::move(playback), parked = rstd::move(parked), resolve = rstd::move(resolve),
-         allow_preview_handoff, source = site.source](CompositionContext &context) mutable -> Element {
+        [target = Key(target), content = rstd::move(content), options = options.clone(), preview = rstd::move(preview), playback = rstd::move(playback), parked = rstd::move(parked), resolve = rstd::move(resolve), allow_preview_handoff, source = site.source](CompositionContext &context) mutable -> Element {
             if (!playback) {
                 auto memory = require(
-                    context.remember<Rc<TransitionPlayback>>(Key{1},
+                    context.remember<Rc<TransitionPlayback>>(Key { 1 },
                                                              []() -> ComposeResult<Rc<TransitionPlayback>> {
                                                                  return Ok(rstd::rc::make_rc<TransitionPlayback>());
                                                              }),
                     source);
                 // Keep speculative descriptions from modifying the mounted playback.
                 auto local = require(memory.get(), source)->clone();
-                return TransitionHost::compose(context, target, content, options, preview, local, parked, resolve,
-                                               allow_preview_handoff, source);
+                return TransitionHost::compose(context, target, content, options, preview, local, parked, resolve, allow_preview_handoff, source);
             }
-            return TransitionHost::compose(context, target, content, options, preview, playback, parked, resolve,
-                                           allow_preview_handoff, source);
+            return TransitionHost::compose(context, target, content, options, preview, playback, parked, resolve, allow_preview_handoff, source);
         },
         site.source);
 }
@@ -721,19 +722,17 @@ auto transition_content(const Key &target, Content content, const AnimatedConten
                         Option<TransitionPreview> preview, Rc<TransitionPlayback> playback,
                         Vec<ParkedTransitionLayer> parked, Option<TransitionLayerResolver> resolve,
                         bool allow_preview_handoff, CallSite site) -> Element {
-    return describe(target, rstd::move(content), options, rstd::move(preview), rstd::move(playback), rstd::move(parked),
-                    rstd::move(resolve), allow_preview_handoff, site);
+    return describe(target, rstd::move(content), options, rstd::move(preview), rstd::move(playback), rstd::move(parked), rstd::move(resolve), allow_preview_handoff, site);
 }
 } // namespace vui::compose::detail
 
 namespace vui::compose {
 auto NavTransitions::clone() const -> NavTransitions {
-    return {detail::copy_some(push), detail::copy_some(pop), detail::copy_some(replace), detail::copy_some(reset),
-            detail::copy_some(predictive_pop)};
+    return { detail::copy_some(push), detail::copy_some(pop), detail::copy_some(replace), detail::copy_some(reset), detail::copy_some(predictive_pop) };
 }
 
 auto AnimatedContentOptions::clone() const -> AnimatedContentOptions {
-    return {detail::copy_some(transition), detail::copy_some(on_end)};
+    return { detail::copy_some(transition), detail::copy_some(on_end) };
 }
 
 auto animated_content(const Key &target, Content content, const AnimatedContentOptions &options, CallSite site)

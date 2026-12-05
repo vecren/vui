@@ -16,22 +16,22 @@ auto DocumentPhaseTransaction::protect(state::GraphView graph) -> Option<state::
     auto guard = state::protect_writes(graph);
     if (guard.is_err())
         return Some(guard.unwrap_err());
-    protections_.push({graph, guard.unwrap(), epoch.unwrap()});
+    protections_.push({ graph, guard.unwrap(), epoch.unwrap() });
     return None();
 }
 
 void DocumentPhaseTransaction::report(UiId node, UiPhase phase, state::StateError error) {
     if (diagnostics_.len() < usize(256))
-        diagnostics_.push({node, phase, error});
+        diagnostics_.push({ node, phase, error });
 }
 
 void DocumentPhaseTransaction::stage(Rc<DocumentPhaseObservation> observation, bool completed) {
     for (auto &entry : candidates)
         if (entry.observation->target == observation->target && entry.observation->phase == observation->phase) {
-            entry = {rstd::move(observation), completed};
+            entry = { rstd::move(observation), completed };
             return;
         }
-    candidates.push({rstd::move(observation), completed});
+    candidates.push({ rstd::move(observation), completed });
 }
 
 auto DocumentPhaseTransaction::ready() const -> Option<state::StateError> {
@@ -64,7 +64,7 @@ auto DocumentPhaseReadScope::observed(const state::GraphView &graph, const state
         transaction_.report(observation_->target, observation_->phase, *error);
         return error;
     }
-    observation_.get()->dependencies.push({graph, value});
+    observation_.get()->dependencies.push({ graph, value });
     return None();
 }
 
@@ -79,8 +79,7 @@ auto DocumentPhaseReadScope::finish(bool executed) -> Option<UiError> {
 
 auto UiDocument::observe_phase(UiId id, UiPhase phase) -> DocumentPhaseReadScope {
     auto &node = *resolve(id);
-    return DocumentPhaseReadScope(*phase_transaction_, id, phase, node.mount_generation,
-                                  bool(node.phase_observations[static_cast<unsigned>(phase)]));
+    return DocumentPhaseReadScope(*phase_transaction_, id, phase, node.mount_generation, bool(node.phase_observations[static_cast<unsigned>(phase)]));
 }
 
 void UiDocument::schedule_phase(Rc<DocumentPhaseObservation> observation) {
@@ -95,7 +94,7 @@ void UiDocument::schedule_phase(Rc<DocumentPhaseObservation> observation) {
 }
 
 void UiDocument::apply_phase_invalidations() {
-    auto pending = rstd::exchange(phase_invalidations_, Vec<rstd::rc::Weak<DocumentPhaseObservation>>{});
+    auto pending = rstd::exchange(phase_invalidations_, Vec<rstd::rc::Weak<DocumentPhaseObservation>> {});
     for (const auto &weak : pending) {
         auto observation = weak.upgrade();
         if (observation.is_none())
@@ -134,7 +133,7 @@ auto UiDocument::publish_phase_reads(DocumentPhaseTransaction &transaction) -> O
         for (const auto &dependency : observation->dependencies) {
             if (!same)
                 break;
-            bool found{};
+            bool found {};
             for (const auto &old : previous->dependencies)
                 found |= old.value == dependency.value;
             same = found;
@@ -146,7 +145,8 @@ auto UiDocument::publish_phase_reads(DocumentPhaseTransaction &transaction) -> O
         }
         for (const auto &dependency : observation->dependencies) {
             auto subscription = dependency.graph.watch(
-                dependency.value, [this, guard = lifetime(), weak = observation.downgrade()](state::Invalidation) {
+                dependency.value,
+                [this, guard = lifetime(), weak = observation.downgrade()](state::Invalidation) {
                     auto value = weak.upgrade();
                     if (guard.alive() && value.is_some())
                         schedule_phase(rstd::move(*value));
@@ -165,7 +165,7 @@ auto UiDocument::publish_phase_reads(DocumentPhaseTransaction &transaction) -> O
         auto &slot = resolve(observation->target)->phase_observations[static_cast<unsigned>(observation->phase)];
         if (slot)
             slot.get()->close();
-        slot = observation->dependencies.is_empty() ? Rc<DocumentPhaseObservation>{} : observation;
+        slot = observation->dependencies.is_empty() ? Rc<DocumentPhaseObservation> {} : observation;
         observation.get()->active = true;
     }
     transaction.published = true;
@@ -199,7 +199,7 @@ auto UiDocument::invalidate_placement(UiId id) -> Result<empty, UiError> {
     mark_layout_dirty(Some(id));
     changed(false, Some(id));
     bindings_.wake();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void UiDocument::clear_phase_observations() {

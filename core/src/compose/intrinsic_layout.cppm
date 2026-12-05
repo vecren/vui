@@ -8,9 +8,9 @@ using rstd::cmp::min;
 
 namespace vui::compose {
 export struct IntrinsicInsetOptions {
-    Scalar horizontal{};
+    Scalar horizontal {};
     Option<Scalar> height;
-    bool ceil_content_width{};
+    bool ceil_content_width {};
 };
 
 namespace {
@@ -18,7 +18,7 @@ auto bounded(Scalar value, Scalar minimum, Option<Scalar> maximum) -> Scalar {
     return max(minimum, min(value, maximum.unwrap_or(value)));
 }
 
-template<class Layout>
+template <class Layout>
 auto prepare_layout(const Layout &layout, PrepareContext &context, Option<UiId> previous, NodeStyle style)
     -> ComposeResult<UiNodeRef> {
     const auto node = previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
@@ -31,29 +31,33 @@ struct TrailingClipRow {
     Scalar spacing;
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
-        Size result{};
+        Size result {};
         for (usize i; i < context.child_count(); ++i) {
-            auto child = context.measure_child(i, {limits.max_width, limits.max_height});
-            if (!child) return Err(child.unwrap_err());
+            auto child = context.measure_child(i, { limits.max_width, limits.max_height });
+            if (!child)
+                return Err(child.unwrap_err());
             result.width += child->width + (i == usize() ? 0 : spacing);
             result.height = max(result.height, child->height);
         }
-        return Ok(Size{bounded(result.width, limits.min_width, limits.max_width),
-                       bounded(result.height, limits.min_height, limits.max_height)});
+        return Ok(Size { bounded(result.width, limits.min_width, limits.max_width),
+                         bounded(result.height, limits.min_height, limits.max_height) });
     }
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
-        if (auto clip = context.set_clip({true, Rect{0, 0, size.width, size.height}}); !clip) return clip;
+        if (auto clip = context.set_clip({ true, Rect { 0, 0, size.width, size.height } }); !clip)
+            return clip;
         auto right = size.width;
         for (auto i = context.child_count(); i > usize();) {
             i -= usize(1);
             auto child = context.desired_child(i);
-            if (!child) return Err(child.unwrap_err());
-            if (auto result = context.place_child(i, {{right - child->width, 0, child->width, child->height}, *child, {}});
-                !result) return result;
+            if (!child)
+                return Err(child.unwrap_err());
+            if (auto result = context.place_child(i, { { right - child->width, 0, child->width, child->height }, *child, {} });
+                !result)
+                return result;
             right -= child->width + spacing;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
 
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
@@ -65,24 +69,28 @@ struct IntrinsicInset {
     IntrinsicInsetOptions options;
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
-        if (context.child_count() != usize(1)) return Err(UiError::InvalidValue);
+        if (context.child_count() != usize(1))
+            return Err(UiError::InvalidValue);
         auto natural = context.measure_intrinsic_child(usize());
-        if (!natural) return Err(natural.unwrap_err());
+        if (!natural)
+            return Err(natural.unwrap_err());
         const auto content_width = options.ceil_content_width ? Scalar(f64(natural->width).ceil().to_primitive())
-                                                               : natural->width;
+                                                              : natural->width;
         const auto width = bounded(content_width + 2 * options.horizontal, limits.min_width, limits.max_width);
         const auto limit = options.height ? Some(bounded(*options.height, limits.min_height, limits.max_height))
                                           : limits.max_height;
-        auto child = context.measure_child(usize(), {Some(max(Scalar(0), width - 2 * options.horizontal)), limit});
-        if (!child) return Err(child.unwrap_err());
+        auto child = context.measure_child(usize(), { Some(max(Scalar(0), width - 2 * options.horizontal)), limit });
+        if (!child)
+            return Err(child.unwrap_err());
         const auto height = bounded(options.height.unwrap_or(child->height), limits.min_height, limits.max_height);
-        return Ok(Size{width, height});
+        return Ok(Size { width, height });
     }
 
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         const auto start = min(options.horizontal, size.width / 2);
-        if (auto clip = context.set_clip({true, Rect{0, 0, size.width, size.height}}); !clip) return clip;
-        return context.arrange_child(usize(), {start, 0, size.width - 2 * start, size.height});
+        if (auto clip = context.set_clip({ true, Rect { 0, 0, size.width, size.height } }); !clip)
+            return clip;
+        return context.arrange_child(usize(), { start, 0, size.width - 2 * start, size.height });
     }
 
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
@@ -93,20 +101,20 @@ struct IntrinsicInset {
 
 // Keep each child's measured width; clip overflow at the leading edge of the row.
 export auto trailing_clip_row(Vec<Element> children, Scalar spacing = 0,
-                             source_location source = source_location::current()) -> Element {
+                              source_location source = source_location::current()) -> Element {
     if (!finite(spacing) || spacing < 0)
         fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
-    return element(TrailingClipRow{spacing}, rstd::move(children), source).hit_self(false);
+    return element(TrailingClipRow { spacing }, rstd::move(children), source).hit_self(false);
 }
 
 // Size from one child's intrinsic width before applying inset and the parent constraints.
 export auto intrinsic_inset(Element child, IntrinsicInsetOptions options = {},
-                           source_location source = source_location::current()) -> Element {
+                            source_location source = source_location::current()) -> Element {
     if (!finite(options.horizontal) || options.horizontal < 0 ||
         (options.height && (!finite(*options.height) || *options.height < 0)))
         fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
     Vec<Element> children;
     children.push(rstd::move(child));
-    return element(IntrinsicInset{options}, rstd::move(children), source).hit_self(false);
+    return element(IntrinsicInset { options }, rstd::move(children), source).hit_self(false);
 }
 } // namespace vui::compose

@@ -6,24 +6,26 @@ using rstd::rc::Rc;
 export namespace vui {
 class UiSession;
 struct UiUpdateParticipant {
-    template <class Self, class Delegate = void> struct Api {
+    template <class Self, class Delegate = void>
+    struct Api {
         using Trait = UiUpdateParticipant;
         auto pending() const -> bool { return rstd::trait_call<0>(this); }
         auto update(UiSession &session) -> Result<empty, UiError> { return rstd::trait_call<1>(this, session); }
         void close(UiSession &session) { rstd::trait_call<2>(this, session); }
     };
-    template <class T> using Funcs = rstd::TraitFuncs<&T::pending, &T::update, &T::close>;
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::pending, &T::update, &T::close>;
 };
 class UiUpdates {
     struct Entry {
         BindingGuard guard;
         Box<rstd::dyn<UiUpdateParticipant>> participant;
-        bool closed{};
+        bool closed {};
     };
     UiDocument &document_;
     Vec<Entry> entries_;
     Vec<Entry> incoming_;
-    bool busy_{}, closed_{};
+    bool busy_ {}, closed_ {};
 
   public:
     explicit UiUpdates(UiDocument &document) : document_(document) {}
@@ -45,7 +47,7 @@ class UiUpdates {
             void close(UiSession &session) { rstd::as<UiUpdateParticipant>(*receiver.get()).close(session); }
         };
         auto binding = document_.bindings().make();
-        Entry entry{binding.guard(), Box<rstd::dyn<UiUpdateParticipant>>::make(Adapter{rstd::move(receiver)})};
+        Entry entry { binding.guard(), Box<rstd::dyn<UiUpdateParticipant>>::make(Adapter { rstd::move(receiver) }) };
         if (busy_)
             incoming_.push(rstd::move(entry));
         else
@@ -68,14 +70,14 @@ class UiUpdates {
     friend class UiSession;
     auto drain(UiSession &session) -> Result<empty, UiError> {
         if (closed_)
-            return Ok(empty{});
+            return Ok(empty {});
         if (busy_)
             return Err(UiError::Routing);
         busy_ = true;
         struct Guard {
             bool &value;
             ~Guard() { value = false; }
-        } guard{busy_};
+        } guard { busy_ };
         for (auto &entry : entries_) {
             if (entry.closed)
                 continue;
@@ -88,11 +90,13 @@ class UiUpdates {
                     return result;
             }
         }
-        entries_.retain([](const auto &entry) { return !entry.closed; });
+        entries_.retain([](const auto &entry) {
+            return !entry.closed;
+        });
         for (auto &entry : incoming_)
             entries_.push(rstd::move(entry));
         incoming_.clear();
-        return Ok(empty{});
+        return Ok(empty {});
     }
     void close(UiSession &session) {
         if (closed_)

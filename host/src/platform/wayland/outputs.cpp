@@ -12,15 +12,14 @@ void WaylandOutputs::mode(void *data, ffi::wl_output *, rstd::uint32_t flags, rs
     if (!(flags & ffi::WL_OUTPUT_MODE_CURRENT))
         return;
     auto &output = *static_cast<Output *>(data);
-    output.pending_pixels = width > 0 && height > 0 ? Some(PixelSize{Index(width), Index(height)}) : None<PixelSize>();
+    output.pending_pixels = width > 0 && height > 0 ? Some(PixelSize { Index(width), Index(height) }) : None<PixelSize>();
     output.pending_refresh = refresh > 0 ? Some(Scalar(refresh) / 1000) : None<Scalar>();
 }
 
 auto WaylandOutputs::pending_bounds(const Output &output) -> Option<Rect> {
     if (output.pending_position.is_none() || output.pending_size.is_none())
         return None();
-    return Some(Rect{output.pending_position->x, output.pending_position->y, output.pending_size->width,
-                     output.pending_size->height});
+    return Some(Rect { output.pending_position->x, output.pending_position->y, output.pending_size->width, output.pending_size->height });
 }
 
 void WaylandOutputs::done(void *data, ffi::wl_output *) {
@@ -102,7 +101,7 @@ void WaylandOutputs::bind_manager(ffi::wl_registry *registry, rstd::uint32_t nam
 }
 
 void WaylandOutputs::remove(rstd::uint32_t name) {
-    for (usize i{}; i < outputs_.len(); i += usize(1))
+    for (usize i {}; i < outputs_.len(); i += usize(1))
         if (outputs_[i]->name == name) {
             auto entry = outputs_.remove(i);
             bool entered = entry->entered;

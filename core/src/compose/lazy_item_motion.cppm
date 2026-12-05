@@ -12,8 +12,8 @@ struct LazyAnimatedItem {
     Rect viewport_bounds;
     Option<Key> key;
     LazyItemAnimationOptions options;
-    bool sticky{};
-    bool leaving{};
+    bool sticky {};
+    bool leaving {};
 };
 
 using LazyMoveCompletion = rstd::dyn<rstd::FnMut<void(UiId)>>;
@@ -32,7 +32,7 @@ struct LazyItemViewport {
     Size size;
     Point origin;
     Option<Index> first, last;
-    bool horizontal{}, reverse{};
+    bool horizontal {}, reverse {};
 };
 
 class LazyItemAnimator {
@@ -51,7 +51,7 @@ class LazyItemAnimator {
     };
     struct LayerElement;
 
-    Rc<Layer> layer_{rstd::rc::make_rc<Layer>()};
+    Rc<Layer> layer_ { rstd::rc::make_rc<Layer>() };
     Vec<Exiting> exiting_;
     Vec<Item> items_;
     Vec<LazyItemGhost> pending_;

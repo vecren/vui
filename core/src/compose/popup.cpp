@@ -28,8 +28,8 @@ struct PopupLayout {
         };
         auto horizontal = insets.left + insets.right;
         auto vertical = insets.top + insets.bottom;
-        LayoutConstraints limits{available(constraints.max_width, horizontal),
-                                 available(constraints.max_height, vertical)};
+        LayoutConstraints limits { available(constraints.max_width, horizontal),
+                                   available(constraints.max_height, vertical) };
         if (position->match_width && position->anchor) {
             auto width = position->anchor->width;
             if (limits.max_width)
@@ -47,8 +47,8 @@ struct PopupLayout {
             if (overlay.is_err())
                 return Err(overlay.unwrap_err());
         }
-        return Ok(Size{constraints.max_width.unwrap_or(panel->width + horizontal),
-                       constraints.max_height.unwrap_or(panel->height + vertical)});
+        return Ok(Size { constraints.max_width.unwrap_or(panel->width + horizontal),
+                         constraints.max_height.unwrap_or(panel->height + vertical) });
     }
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         auto desired = context.desired_child(usize());
@@ -60,26 +60,24 @@ struct PopupLayout {
         auto bottom = max(top, size.height - insets.bottom);
         Rect panel;
         if (!position->calculate || !position->anchor) {
-            panel = {left + (right - left - desired->width) / 2, top + (bottom - top - desired->height) / 2,
-                     desired->width, desired->height};
+            panel = { left + (right - left - desired->width) / 2, top + (bottom - top - desired->height) / 2, desired->width, desired->height };
         } else {
-            Rect area{left, top, right - left, bottom - top};
-            Size content{min(desired->width, area.width), min(desired->height, area.height)};
+            Rect area { left, top, right - left, bottom - top };
+            Size content { min(desired->width, area.width), min(desired->height, area.height) };
             auto at = (*position->calculate)(*position->anchor, area, content);
             if (!finite(at.x) || !finite(at.y))
                 return Err(UiError::InvalidValue);
-            panel = {min(max(at.x, left), right - content.width), min(max(at.y, top), bottom - content.height),
-                     content.width, content.height};
+            panel = { min(max(at.x, left), right - content.width), min(max(at.y, top), bottom - content.height), content.width, content.height };
         }
         auto placed_panel = context.arrange_child(usize(), panel);
         if (placed_panel.is_err())
             return placed_panel;
         for (usize i(1); i < context.child_count(); ++i) {
-            auto placed = context.arrange_child(i, {0, 0, size.width, size.height});
+            auto placed = context.arrange_child(i, { 0, 0, size.width, size.height });
             if (placed.is_err())
                 return placed;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 
@@ -89,7 +87,7 @@ struct WindowPopupLayout {
         if (body.is_err())
             return Err(body.unwrap_err());
         for (usize i(1); i < context.child_count(); ++i) {
-            auto overlay = context.measure_child(i, {constraints.max_width, constraints.max_height});
+            auto overlay = context.measure_child(i, { constraints.max_width, constraints.max_height });
             if (overlay.is_err())
                 return Err(overlay.unwrap_err());
         }
@@ -97,11 +95,11 @@ struct WindowPopupLayout {
     }
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         for (usize i; i < context.child_count(); ++i) {
-            auto placed = context.arrange_child(i, {0, 0, size.width, size.height});
+            auto placed = context.arrange_child(i, { 0, 0, size.width, size.height });
             if (placed.is_err())
                 return placed;
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 
@@ -110,7 +108,7 @@ struct WindowPopupHost {
         auto node = previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
         context.style(node, style);
         if (!previous)
-            context.edit().layout(node, WindowPopupLayout{});
+            context.edit().layout(node, WindowPopupLayout {});
         return Ok(node);
     }
 };
@@ -122,13 +120,13 @@ struct PopupSlot {
     Option<Binding> binding;
     vui::PopupOptions options;
     Insets content_insets;
-    Rc<PopupPositionState> position{rstd::rc::make_rc<PopupPositionState>()};
+    Rc<PopupPositionState> position { rstd::rc::make_rc<PopupPositionState>() };
     Option<UiId> anchor;
     Binding anchor_geometry, anchor_visibility;
-    bool anchor_visible{};
+    bool anchor_visible {};
     UiId root, panel;
     rstd::source_location source;
-    Serial revision{};
+    Serial revision {};
 };
 struct PopupCandidate {
     UiId root, panel;
@@ -141,14 +139,14 @@ auto popup_error(ControlError error) -> ComposeError {
 
 auto sync_popup(PopupSlot &slot) -> ComposeResult<empty> {
     if (!slot.popup)
-        return Ok(empty{});
+        return Ok(empty {});
     const auto open = !slot.position->calculate || (slot.anchor_visible && slot.position->anchor);
     if (open == slot.popup->is_open())
-        return Ok(empty{});
+        return Ok(empty {});
     auto result = open ? slot.popup->open() : slot.popup->close();
     if (result.is_err())
         return Err(popup_error(result.unwrap_err()));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void report_popup_error(PopupSlot &slot, ComposeError error) {
@@ -165,12 +163,11 @@ auto anchor_bounds(const Option<RelativeGeometry> &geometry) -> Option<Rect> {
         return None();
     const auto &bounds = geometry->bounds;
     const auto &map = geometry->local_to_reference;
-    const auto origin = map.map({bounds.x, bounds.y});
+    const auto origin = map.map({ bounds.x, bounds.y });
     if (!finite(origin.x) || !finite(origin.y))
         return None();
     auto left = origin.x, right = origin.x, top = origin.y, bottom = origin.y;
-    for (auto point : {map.map({bounds.x + bounds.width, bounds.y}), map.map({bounds.x, bounds.y + bounds.height}),
-                      map.map({bounds.x + bounds.width, bounds.y + bounds.height})}) {
+    for (auto point : { map.map({ bounds.x + bounds.width, bounds.y }), map.map({ bounds.x, bounds.y + bounds.height }), map.map({ bounds.x + bounds.width, bounds.y + bounds.height }) }) {
         if (!finite(point.x) || !finite(point.y))
             return None();
         left = min(left, point.x);
@@ -178,7 +175,7 @@ auto anchor_bounds(const Option<RelativeGeometry> &geometry) -> Option<Rect> {
         top = min(top, point.y);
         bottom = max(bottom, point.y);
     }
-    Rect rect{left, top, right - left, bottom - top};
+    Rect rect { left, top, right - left, bottom - top };
     return rect.valid() ? Some(rect) : None<Rect>();
 }
 
@@ -194,46 +191,45 @@ auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &
     }
     const auto match_width = placement ? placement->match_width : None<PopupAnchorWidth>();
     const auto changed = bool(placement) != bool(slot->position->calculate) ||
-        (placement && !placement->position.same_instance(*slot->position->calculate)) ||
-        match_width != slot->position->match_width;
+                         (placement && !placement->position.same_instance(*slot->position->calculate)) ||
+                         match_width != slot->position->match_width;
     if (target != slot->anchor) {
         Binding geometry, visibility;
         if (target) {
-            auto observed = ui.on_geometry_changed(*target, slot->root,
-                [weak = receiver.downgrade(), &ui](const Option<RelativeGeometry> &value) {
-                    auto live = weak.upgrade();
-                    if (!live)
-                        return;
-                    auto &slot = *live->get();
-                    auto bounds = anchor_bounds(value);
-                    if (bounds == slot.position->anchor)
-                        return;
-                    slot.position.get()->anchor = bounds;
-                    auto invalidated = ui.defer(slot.root, slot.anchor_geometry.guard(),
-                        [root = slot.root](UiDocument &document) { return document.invalidate_layout(root); });
-                    if (invalidated.is_err()) {
-                        report_popup_error(slot, ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
-                        return;
-                    }
-                    auto synced = sync_popup(slot);
-                    if (synced.is_err())
-                        report_popup_error(slot, synced.unwrap_err());
+            auto observed = ui.on_geometry_changed(*target, slot->root, [weak = receiver.downgrade(), &ui](const Option<RelativeGeometry> &value) {
+                auto live = weak.upgrade();
+                if (!live)
+                    return;
+                auto &slot = *live->get();
+                auto bounds = anchor_bounds(value);
+                if (bounds == slot.position->anchor)
+                    return;
+                slot.position.get()->anchor = bounds;
+                auto invalidated = ui.defer(slot.root, slot.anchor_geometry.guard(), [root = slot.root](UiDocument &document) {
+                    return document.invalidate_layout(root);
                 });
+                if (invalidated.is_err()) {
+                    report_popup_error(slot, ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
+                    return;
+                }
+                auto synced = sync_popup(slot);
+                if (synced.is_err())
+                    report_popup_error(slot, synced.unwrap_err());
+            });
             if (observed.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(observed.unwrap_err())));
             geometry = observed.unwrap();
             // Relative visibility includes the reference. Track the anchor independently of the hidden popup.
-            auto seen = ui.on_geometry_changed(*target, *target,
-                [weak = receiver.downgrade()](const Option<RelativeGeometry> &value) {
-                    auto live = weak.upgrade();
-                    if (!live)
-                        return;
-                    auto &slot = *live->get();
-                    slot.anchor_visible = value && value->visible;
-                    auto synced = sync_popup(slot);
-                    if (synced.is_err())
-                        report_popup_error(slot, synced.unwrap_err());
-                });
+            auto seen = ui.on_geometry_changed(*target, *target, [weak = receiver.downgrade()](const Option<RelativeGeometry> &value) {
+                auto live = weak.upgrade();
+                if (!live)
+                    return;
+                auto &slot = *live->get();
+                slot.anchor_visible = value && value->visible;
+                auto synced = sync_popup(slot);
+                if (synced.is_err())
+                    report_popup_error(slot, synced.unwrap_err());
+            });
             if (seen.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(seen.unwrap_err())));
             visibility = seen.unwrap();
@@ -293,7 +289,9 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
     }
     auto made =
-        context.runtime<PopupSlot>([]() -> ComposeResult<Rc<PopupSlot>> { return Ok(rstd::rc::make_rc<PopupSlot>()); });
+        context.runtime<PopupSlot>([]() -> ComposeResult<Rc<PopupSlot>> {
+            return Ok(rstd::rc::make_rc<PopupSlot>());
+        });
     if (made.is_err())
         return Err(made.unwrap_err());
     auto slot = made.unwrap();
@@ -308,11 +306,10 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
                 return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
             candidate.get()->root = edit.id(node);
             candidate.get()->panel = children[usize()];
-            return Ok(empty{});
+            return Ok(empty {});
         });
     auto signal = context.signal();
-    context.on_commit([slot, candidate, callback = callback, options = options, signal,
-                       source = context.source()](CommittedContext &committed) mutable -> ComposeResult<empty> {
+    context.on_commit([slot, candidate, callback = callback, options = options, signal, source = context.source()](CommittedContext &committed) mutable -> ComposeResult<empty> {
         slot.get()->callback = rstd::move(callback);
         slot.get()->signal = signal;
         slot.get()->source = source;
@@ -338,7 +335,8 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
             }
             if (slot->content_insets != options.content_insets) {
                 auto layout = committed.session().document().install_layout(
-                    candidate->root, PopupLayout{options.content_insets, slot->position.clone()});
+                    candidate->root,
+                    PopupLayout { options.content_insets, slot->position.clone() });
                 if (layout.is_err())
                     return Err(ComposeError(ComposeStage::Effect, Some(layout.unwrap_err())));
             }
@@ -355,7 +353,8 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
         if (root.is_err())
             return Err(root.unwrap_err());
         auto layout = committed.session().document().install_layout(
-            root.unwrap(), PopupLayout{slot->content_insets, slot->position.clone()});
+            root.unwrap(),
+            PopupLayout { slot->content_insets, slot->position.clone() });
         if (layout.is_err())
             return Err(ComposeError(ComposeStage::Effect, Some(layout.unwrap_err())));
         auto bound = vui::Popup::bind(committed.session(), root.unwrap(), slot->panel, slot->options);
@@ -412,15 +411,15 @@ auto popup_host(Element body, Vec<Element> overlays, rstd::source_location sourc
     children.push(rstd::move(body));
     for (auto &overlay : overlays)
         children.push(rstd::move(overlay));
-    return stack(rstd::move(children), source).style(NodeStyleBuilder{}.hit_self(false).build());
+    return stack(rstd::move(children), source).style(NodeStyleBuilder {}.hit_self(false).build());
 }
 
 auto window_popup_host(Element body, Vec<Element> overlays, rstd::source_location source) -> Element {
-    auto stretch = NodeStyleBuilder{}.horizontal(Alignment::Stretch).vertical(Alignment::Stretch).hit_self(false).build();
+    auto stretch = NodeStyleBuilder {}.horizontal(Alignment::Stretch).vertical(Alignment::Stretch).hit_self(false).build();
     Vec<Element> children;
-    children.push(stack({rstd::move(body)}, source).style(stretch));
+    children.push(stack({ rstd::move(body) }, source).style(stretch));
     for (auto &overlay : overlays)
         children.push(rstd::move(overlay));
-    return element(WindowPopupHost{}, rstd::move(children), source).style(stretch);
+    return element(WindowPopupHost {}, rstd::move(children), source).style(stretch);
 }
 }

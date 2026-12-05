@@ -15,20 +15,28 @@ struct LazyGridSlots {
 }
 
 export namespace vui::compose {
-enum class LazyArrangement { Default, Start, Center, End, SpaceBetween, SpaceAround, SpaceEvenly };
+enum class LazyArrangement { Default,
+                             Start,
+                             Center,
+                             End,
+                             SpaceBetween,
+                             SpaceAround,
+                             SpaceEvenly };
 
 class GridCells {
-    enum class Kind { Fixed, Adaptive, FixedSize };
-    Kind kind_{Kind::Fixed};
-    Scalar value_{1};
+    enum class Kind { Fixed,
+                      Adaptive,
+                      FixedSize };
+    Kind kind_ { Kind::Fixed };
+    Scalar value_ { 1 };
 
     GridCells(Kind kind, Scalar value) : kind_(kind), value_(value) {}
 
   public:
     GridCells() = default;
-    static auto fixed(Index count) -> GridCells { return {Kind::Fixed, Scalar(count)}; }
-    static auto adaptive(Scalar minimum) -> GridCells { return {Kind::Adaptive, minimum}; }
-    static auto fixed_size(Scalar size) -> GridCells { return {Kind::FixedSize, size}; }
+    static auto fixed(Index count) -> GridCells { return { Kind::Fixed, Scalar(count) }; }
+    static auto adaptive(Scalar minimum) -> GridCells { return { Kind::Adaptive, minimum }; }
+    static auto fixed_size(Scalar size) -> GridCells { return { Kind::FixedSize, size }; }
     auto valid() const -> bool { return finite(value_) && value_ > 0; }
     auto slots(Scalar available, Scalar spacing, Index max_slots = 4096,
                LazyArrangement arrangement = LazyArrangement::Start) const -> Result<LazyGridSlots, UiError>;
@@ -44,25 +52,25 @@ inline auto valid_arrangement(LazyArrangement arrangement) -> bool {
 auto arrangement_offset(LazyArrangement, Scalar spare, Index rank, Index count, bool reverse = false) -> Scalar;
 
 struct LazyGridLine {
-    Index first{};
+    Index first {};
     Vec<Index> spans;
 };
 
 class LazyGridLines {
     struct Cursor {
-        Index line{}, item{}, pending_span{};
+        Index line {}, item {}, pending_span {};
         friend auto operator==(const Cursor &, const Cursor &) -> bool = default;
     };
     struct SpanReader {
         void *context;
         Index (*read)(void *, Index item, Index remaining);
     };
-    Index count_{}, slots_{1}, bucket_size_{1};
-    bool custom_{};
+    Index count_ {}, slots_ { 1 }, bucket_size_ { 1 };
+    bool custom_ {};
     Vec<Cursor> buckets_, recent_;
-    Cursor farthest_{};
+    Cursor farthest_ {};
     Option<Cursor> measured_;
-    Cursor measured_next_{};
+    Cursor measured_next_ {};
     Vec<Index> measured_spans_;
 
     static auto preceding(slice<Cursor> cursors, Index value, Index Cursor::*field) -> Option<Cursor>;
@@ -78,17 +86,23 @@ class LazyGridLines {
     auto line_count_hint() const -> Index;
     auto line_count_upper_bound() const -> Index;
 
-    template <class F> auto line_at(Index line, F &&span) -> Result<LazyGridLine, UiError> {
-        auto callback = [&](Index item, Index remaining) { return Index(span(item, remaining)); };
-        return line_at(line, SpanReader{&callback, [](void *context, Index item, Index remaining) {
-                                            return (*static_cast<decltype(callback) *>(context))(item, remaining);
-                                        }});
+    template <class F>
+    auto line_at(Index line, F &&span) -> Result<LazyGridLine, UiError> {
+        auto callback = [&](Index item, Index remaining) {
+            return Index(span(item, remaining));
+        };
+        return line_at(line, SpanReader { &callback, [](void *context, Index item, Index remaining) {
+                                             return (*static_cast<decltype(callback) *>(context))(item, remaining);
+                                         } });
     }
-    template <class F> auto line_for_item(Index item, F &&span) -> Result<Index, UiError> {
-        auto callback = [&](Index item, Index remaining) { return Index(span(item, remaining)); };
-        return line_for_item(item, SpanReader{&callback, [](void *context, Index item, Index remaining) {
-                                                  return (*static_cast<decltype(callback) *>(context))(item, remaining);
-                                              }});
+    template <class F>
+    auto line_for_item(Index item, F &&span) -> Result<Index, UiError> {
+        auto callback = [&](Index item, Index remaining) {
+            return Index(span(item, remaining));
+        };
+        return line_for_item(item, SpanReader { &callback, [](void *context, Index item, Index remaining) {
+                                                   return (*static_cast<decltype(callback) *>(context))(item, remaining);
+                                               } });
     }
 };
 } // namespace vui::compose

@@ -25,58 +25,58 @@ enum class SessionStage {
 };
 struct SessionError {
     SessionStage stage;
-    Option<UiError> ui{};
-    Option<InputError> input{};
-    Option<PublishError> publish{};
-    Option<ApplyError> apply{};
-    usize processed_events{};
-    Option<AnimationError> animation{};
+    Option<UiError> ui {};
+    Option<InputError> input {};
+    Option<PublishError> publish {};
+    Option<ApplyError> apply {};
+    usize processed_events {};
+    Option<AnimationError> animation {};
 };
 struct ContentScanStats {
-    Serial checked{}, lists{}, operations{}, notified_sources{}, initial_scans{}, full_fallbacks{};
+    Serial checked {}, lists {}, operations {}, notified_sources {}, initial_scans {}, full_fallbacks {};
 };
 struct AdvanceResult {
-    Serial ui_revision{}, render_revision{};
+    Serial ui_revision {}, render_revision {};
     UpdateStats stats;
-    bool frame_needed{};
-    usize processed_events{};
-    bool animations_active{};
-    bool state_pending{};
-    SceneBuildStats scene{};
-    ContentScanStats content{};
-    bool paint_only{};
+    bool frame_needed {};
+    usize processed_events {};
+    bool animations_active {};
+    bool state_pending {};
+    SceneBuildStats scene {};
+    ContentScanStats content {};
+    bool paint_only {};
 };
 struct AdvanceScheduling {
-    bool frame_opportunity{true};
-    bool allow_paint_only{true};
+    bool frame_opportunity { true };
+    bool allow_paint_only { true };
 };
 struct AdvanceSchedule {
     Option<Serial> next_tick;
-    bool continuous{};
+    bool continuous {};
 };
 struct AdvanceTimings {
-    Serial document{}, ui_revision{}, render_revision{};
+    Serial document {}, ui_revision {}, render_revision {};
     FrameTiming requested;
     CpuTiming advance, geometry, update, layout, paint, collect, input, build, apply;
     UpdateStats work;
-    usize processed_events{};
+    usize processed_events {};
     Option<SessionStage> error;
 };
 struct InputSample {
-    usize index{};
+    usize index {};
     InputStamp stamp;
     Option<rstd::time::Instant> dispatch_started, dispatch_finished;
-    bool dispatched{}, coalesced{};
+    bool dispatched {}, coalesced {};
     SampleTime sample_time;
     Option<Serial> age_at_receipt_ns;
-    Serial history_count{}, history_lost{};
+    Serial history_count {}, history_lost {};
     InputWork work;
 };
 struct InputBatchTiming {
-    Serial document{}, sequence{}, successful_sequence{}, scene_session{}, ui_revision{}, render_revision{};
-    usize input_count{}, untraced{}, omitted{};
+    Serial document {}, sequence {}, successful_sequence {}, scene_session {}, ui_revision {}, render_revision {};
+    usize input_count {}, untraced {}, omitted {};
     Option<rstd::time::Instant> applied;
-    rstd::time::Instant finished{};
+    rstd::time::Instant finished {};
     Option<SessionStage> error;
 };
 class InputTimings {
@@ -103,16 +103,16 @@ class InputTimings {
 class UiSession {
     Option<Box<UiWorkProbes>> work_probes_;
     UiDocument document_;
-    MotionRuntime motion_{document_};
-    FrameContentRuntime frame_content_{document_};
-    EventRouter input_{document_};
-    Semantics semantics_{document_, input_};
-    UiStateBindings state_bindings_{document_};
-    UiUpdates updates_{document_};
-    Serial render_session_{new_session()};
-    VisualBuilder visual_{render_session_};
-    RenderEndpoint endpoint_{render_session_};
-    FramePlanner planner_{256, true};
+    MotionRuntime motion_ { document_ };
+    FrameContentRuntime frame_content_ { document_ };
+    EventRouter input_ { document_ };
+    Semantics semantics_ { document_, input_ };
+    UiStateBindings state_bindings_ { document_ };
+    UiUpdates updates_ { document_ };
+    Serial render_session_ { new_session() };
+    VisualBuilder visual_ { render_session_ };
+    RenderEndpoint endpoint_ { render_session_ };
+    FramePlanner planner_ { 256, true };
     Option<UiUpdate> update_;
     Option<SurfaceInfo> surface_;
     Vec<MutationResult> mutations_;
@@ -120,14 +120,14 @@ class UiSession {
     FrameTiming last_timing_;
     Vec<Box<rstd::dyn<rstd::FnMut<bool()>>>> idle_work_;
     Vec<Box<rstd::dyn<rstd::FnMut<bool()>>>> after_input_work_;
-    Serial published_ui_{}, frame_id_{}, revealed_focus_{};
-    bool advancing_{}, planning_{}, closing_{}, closed_{};
-    AdvanceTimings *active_timings_{};
+    Serial published_ui_ {}, frame_id_ {}, revealed_focus_ {};
+    bool advancing_ {}, planning_ {}, closing_ {}, closed_ {};
+    AdvanceTimings *active_timings_ {};
     Option<AdvanceTimings> last_timings_;
-    InputTimings::Data *active_inputs_{};
+    InputTimings::Data *active_inputs_ {};
     Option<InputTimings> last_inputs_, applied_inputs_;
-    Serial input_sequence_{}, successful_input_sequence_{};
-    usize input_cursor_{};
+    Serial input_sequence_ {}, successful_input_sequence_ {};
+    usize input_cursor_ {};
     auto begin_input_timings(slice<InputEvent> events) -> Option<InputTimings::Data>;
     void finish_input_timings(Option<InputTimings::Data> data, Option<SessionStage> error, bool has_events);
     class ContentInbox {
@@ -136,7 +136,7 @@ class UiSession {
             Option<FrameWaker> waker;
         };
         using Shared = rstd::sync::Arc<rstd::sync::Mutex<Mail>>;
-        Shared mail_{Shared::make()};
+        Shared mail_ { Shared::make() };
 
       public:
         auto subscribe(const ContentSource &source) -> ContentSubscription;
@@ -163,7 +163,7 @@ class UiSession {
                 return Ok(false);
             auto searched = input_.continue_focus_search();
             if (searched.is_err())
-                return Err(SessionError{SessionStage::Input, {}, Some(searched.unwrap_err())});
+                return Err(SessionError { SessionStage::Input, {}, Some(searched.unwrap_err()) });
             if (searched.unwrap())
                 return Ok(true);
         }
@@ -171,7 +171,7 @@ class UiSession {
             if (auto target = input_.focused(); target.is_some()) {
                 auto revealed = document_.bring_into_view(snapshot, *target, input_.focused_text_link_bounds());
                 if (revealed.is_err())
-                    return Err(SessionError{SessionStage::Update, Some(revealed.unwrap_err())});
+                    return Err(SessionError { SessionStage::Update, Some(revealed.unwrap_err()) });
             }
             revealed_focus_ = input_.focus_revision();
             if (!document_.frame_current(snapshot.revision()))
@@ -208,17 +208,19 @@ class UiSession {
     auto frame_content() -> FrameContentRuntime & { return frame_content_; }
     auto state_bindings() -> UiStateBindings & { return state_bindings_; }
     auto updates() -> UiUpdates & { return updates_; }
-    template <class F> auto defer_idle(F callback) -> Result<empty, UiError> {
+    template <class F>
+    auto defer_idle(F callback) -> Result<empty, UiError> {
         if (closed_ || closing_)
             return Err(UiError::Cancelled);
         if (idle_work_.len() >= usize(4096))
             return Err(UiError::Limit);
         idle_work_.push(Box<rstd::dyn<rstd::FnMut<bool()>>>::make(rstd::move(callback)));
         document_.bindings().wake();
-        return Ok(empty{});
+        return Ok(empty {});
     }
     // Runs outside input routing after the batch has settled. Return true to settle changes before publishing.
-    template <class F> auto defer_after_input(F callback) -> Result<empty, UiError> {
+    template <class F>
+    auto defer_after_input(F callback) -> Result<empty, UiError> {
         if (closed_ || closing_)
             return Err(UiError::Cancelled);
         if (after_input_work_.len() >= usize(4096))
@@ -226,7 +228,7 @@ class UiSession {
         after_input_work_.push(Box<rstd::dyn<rstd::FnMut<bool()>>>::make(rstd::move(callback)));
         if (!advancing_)
             document_.bindings().wake();
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto next_tick() const -> Option<Serial> { return motion_.next_tick(); }
     auto frame_requested() const -> bool { return motion_.frame_requested(); }
@@ -240,7 +242,7 @@ class UiSession {
     auto content_pending() const -> bool;
     auto visual_update() const -> const UiUpdate * { return update_.is_some() ? &*update_ : nullptr; }
     auto render_id(UiId id) const -> Option<RenderId> { return visual_.render_id(id); }
-    auto poll_mutations() -> Vec<MutationResult> { return rstd::exchange(mutations_, Vec<MutationResult>{}); }
+    auto poll_mutations() -> Vec<MutationResult> { return rstd::exchange(mutations_, Vec<MutationResult> {}); }
     auto last_advance_timings() const -> Option<AdvanceTimings> { return last_timings_; }
     auto last_input_timings() const -> Option<InputTimings> {
         return last_inputs_.is_some() ? Some(InputTimings(*last_inputs_)) : None<InputTimings>();

@@ -9,7 +9,7 @@ auto timestamp_duration(Index bits, double period, Serial observation_nanosecond
     if (!bits || bits > 64 || !tick.is_finite() || period <= 0 ||
         static_cast<double>(observation_nanoseconds) >= tick.ldexp(i32(bits)).to_primitive())
         return None();
-    Serial mask = bits == 64 ? ~Serial{} : (Serial{1} << bits) - 1;
+    Serial mask = bits == 64 ? ~Serial {} : (Serial { 1 } << bits) - 1;
     return Some(static_cast<double>((end - begin) & mask) * period);
 }
 } // namespace vui::gpu::detail

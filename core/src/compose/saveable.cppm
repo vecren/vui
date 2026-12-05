@@ -4,7 +4,8 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
-enum class SaveableAccess { ReadWrite, ReadOnly };
+enum class SaveableAccess { ReadWrite,
+                            ReadOnly };
 
 template <class T>
 concept SaveableStateValue =
@@ -16,7 +17,8 @@ struct MemoryPayload {
     virtual auto type() const -> rstd::any::TypeId = 0;
 };
 
-template <class T> struct MemoryValue final : MemoryPayload {
+template <class T>
+struct MemoryValue final : MemoryPayload {
     T value;
     explicit MemoryValue(T source) : value(rstd::move(source)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
@@ -42,7 +44,7 @@ struct SavedAddress {
     friend auto operator==(const SavedAddress &a, const SavedAddress &b) -> bool {
         if (a.hook != b.hook || a.path.len() != b.path.len())
             return false;
-        for (usize i{}; i < a.path.len(); ++i)
+        for (usize i {}; i < a.path.len(); ++i)
             if (a.path[i] != b.path[i])
                 return false;
         return true;
@@ -62,7 +64,7 @@ struct SavedItemValues {
 
 struct SavedItemActivation {
     Key key;
-    bool valid{true};
+    bool valid { true };
 };
 
 class SaveableStateHolder {
@@ -72,7 +74,7 @@ class SaveableStateHolder {
     };
     Vec<Entry> inactive_;
     Vec<rstd::rc::Weak<SavedItemActivation>> active_;
-    Index capacity_{128};
+    Index capacity_ { 128 };
 
     void trim();
     void discard(const Key &key);
@@ -89,7 +91,7 @@ class SaveableStateHolder {
 struct SavedItemSource {
     Rc<SaveableStateHolder> holder;
     Key key;
-    SaveableAccess access{SaveableAccess::ReadWrite};
+    SaveableAccess access { SaveableAccess::ReadWrite };
 
     auto same(const SavedItemSource &other) const -> bool {
         return holder.get() == other.holder.get() && key == other.key && access == other.access;
@@ -97,7 +99,8 @@ struct SavedItemSource {
 };
 
 class Element;
-template <class... A> class ContentFor;
+template <class... A>
+class ContentFor;
 using Content = ContentFor<>;
 
 // Copies share one UI-thread store. Capacity limits inactive snapshots only.

@@ -37,17 +37,20 @@ struct ConstraintBoundaryElement {
                 if (id.is_err())
                     return Err(id.unwrap_err());
                 auto bound = committed.session().document().bind_subcomposition(
-                    id.unwrap(), [state](SubcompositionRequest request) -> Result<empty, UiError> {
+                    id.unwrap(),
+                    [state](SubcompositionRequest request) -> Result<empty, UiError> {
                         auto written = state.set(Some(request));
                         if (written.is_err())
                             return Err(written.unwrap_err().stage == ComposeStage::Closed ? UiError::Cancelled
                                                                                           : UiError::InvalidValue);
-                        return Ok(empty{});
+                        return Ok(empty {});
                     });
                 if (bound.is_err())
                     return Err(ComposeError(ComposeStage::Effect, Some(bound.unwrap_err())));
                 owner.get()->lease = Some(bound.unwrap());
-                return Ok(EffectLease([owner]() mutable { owner.get()->lease = None(); }));
+                return Ok(EffectLease([owner]() mutable {
+                    owner.get()->lease = None();
+                }));
             });
         return Ok(node);
     }
@@ -58,9 +61,9 @@ auto constraint_element(Key key, Rc<ConstraintBody> body, rstd::source_location 
     return component<ConstraintsTag>(
         rstd::move(key),
         [body = rstd::move(body), source](CompositionContext &context) mutable -> Element {
-            auto state = require(context.state<Option<SubcompositionRequest>>(Key{1}, None()));
+            auto state = require(context.state<Option<SubcompositionRequest>>(Key { 1 }, None()));
             auto boundary =
-                require(context.remember<Rc<ConstraintBoundary>>(Key{2}, []() -> ComposeResult<Rc<ConstraintBoundary>> {
+                require(context.remember<Rc<ConstraintBoundary>>(Key { 2 }, []() -> ComposeResult<Rc<ConstraintBoundary>> {
                     return Ok(rstd::rc::make_rc<ConstraintBoundary>());
                 }));
             auto owner = require(boundary.get())->clone();
@@ -68,23 +71,25 @@ auto constraint_element(Key key, Rc<ConstraintBody> body, rstd::source_location 
             Vec<Element> children;
             if (request.is_some()) {
                 children.push(component<ConstraintContentTag>(
-                    Key{1},
+                    Key { 1 },
                     [body, constraints = request->constraints](CompositionContext &child) mutable {
                         return body.get()->invoke->operator()(child, constraints);
                     },
-                    source, Rc<ComponentParameters>(new ConstraintParameters(body, Some(request->constraints)))));
+                    source,
+                    Rc<ComponentParameters>(new ConstraintParameters(body, Some(request->constraints)))));
                 context.on_commit([owner, request = *request](CommittedContext &committed) -> ComposeResult<empty> {
                     if (owner->lease.is_none())
                         return Err(ComposeError(ComposeStage::Action, Some(UiError::Cancelled)));
                     auto completed = committed.session().document().complete_subcomposition(*owner->lease, request);
                     if (completed.is_err())
                         return Err(ComposeError(ComposeStage::Action, Some(completed.unwrap_err())));
-                    return Ok(empty{});
+                    return Ok(empty {});
                 });
             }
-            return element(ConstraintBoundaryElement{owner, state}, rstd::move(children), source);
+            return element(ConstraintBoundaryElement { owner, state }, rstd::move(children), source);
         },
-        source, rstd::move(parameters));
+        source,
+        rstd::move(parameters));
 }
 }
 
@@ -103,18 +108,21 @@ struct MeasureBinding {
     auto create() const -> State { return owner.clone(); }
     auto attach(State &state, BehaviorContext &context, rstd::rc::Weak<State>) const -> ComposeResult<EffectLease> {
         auto lease = context.document().bind_measurement_subcomposition(
-            context.target(), [requested = requested](SubcompositionRequest request, const LayoutMeasurements &measured)
+            context.target(),
+            [requested = requested](SubcompositionRequest request, const LayoutMeasurements &measured)
                 -> Result<empty, UiError> {
-                auto written = requested.set(Some(MeasureRequest{request, measured}));
+                auto written = requested.set(Some(MeasureRequest { request, measured }));
                 if (written.is_err())
                     return Err(written.unwrap_err().stage == ComposeStage::Closed ? UiError::Cancelled
                                                                                   : UiError::InvalidValue);
-                return Ok(empty{});
+                return Ok(empty {});
             });
         if (lease.is_err())
             return Err(ComposeError(ComposeStage::Effect, Some(lease.unwrap_err())));
         state.get()->lease = Some(lease.unwrap());
-        return Ok(EffectLease([owner = state.clone()]() mutable { owner.get()->lease = None(); }));
+        return Ok(EffectLease([owner = state.clone()]() mutable {
+            owner.get()->lease = None();
+        }));
     }
 };
 } // namespace
@@ -125,7 +133,8 @@ auto layout_measurements(CompositionContext &context, Key key) -> ComposeResult<
         return Err(requested.unwrap_err());
     auto state = requested.unwrap();
     auto boundary = context.remember<Rc<compiler::ConstraintBoundary>>(
-        Key(key), []() -> ComposeResult<Rc<compiler::ConstraintBoundary>> {
+        Key(key),
+        []() -> ComposeResult<Rc<compiler::ConstraintBoundary>> {
             return Ok(rstd::rc::make_rc<compiler::ConstraintBoundary>());
         });
     if (boundary.is_err())
@@ -141,15 +150,15 @@ auto layout_measurements(CompositionContext &context, Key key) -> ComposeResult<
     if (current) {
         context.on_commit([owner, request = current->request](CommittedContext &committed) -> ComposeResult<empty> {
             if (!owner->lease || owner->lease->request() != Some(request))
-                return Ok(empty{});
+                return Ok(empty {});
             auto completed = committed.session().document().complete_subcomposition(*owner->lease, request);
             if (completed.is_err())
                 return Err(ComposeError(ComposeStage::Action, Some(completed.unwrap_err())));
-            return Ok(empty{});
+            return Ok(empty {});
         });
     }
     auto measured = current ? Some(LayoutMeasurements(current->measurements)) : None<LayoutMeasurements>();
     return Ok(LayoutMeasurementFeedback(rstd::move(measured),
-        BehaviorDeclaration(rstd::move(key), MeasureBinding{rstd::move(owner), state})));
+                                        BehaviorDeclaration(rstd::move(key), MeasureBinding { rstd::move(owner), state })));
 }
 }

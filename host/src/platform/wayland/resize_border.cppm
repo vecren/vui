@@ -15,25 +15,30 @@ auto resize_region_bounds(unsigned edges, Size size, unsigned enabled) -> Rect {
     if ((edges & enabled) != edges || size.width <= 0 || size.height <= 0)
         return {};
     switch (edges) {
-    case ChromeTop: return {0, -resize_border_width, size.width, resize_border_width};
-    case ChromeBottom: return {0, size.height, size.width, resize_border_width};
-    case ChromeLeft: return {-resize_border_width, 0, resize_border_width, size.height};
-    case ChromeRight: return {size.width, 0, resize_border_width, size.height};
+    case ChromeTop:
+        return { 0, -resize_border_width, size.width, resize_border_width };
+    case ChromeBottom:
+        return { 0, size.height, size.width, resize_border_width };
+    case ChromeLeft:
+        return { -resize_border_width, 0, resize_border_width, size.height };
+    case ChromeRight:
+        return { size.width, 0, resize_border_width, size.height };
     case ChromeTop | ChromeLeft:
-        return {-resize_corner_extent, -resize_corner_extent, resize_corner_extent, resize_corner_extent};
+        return { -resize_corner_extent, -resize_corner_extent, resize_corner_extent, resize_corner_extent };
     case ChromeTop | ChromeRight:
-        return {size.width, -resize_corner_extent, resize_corner_extent, resize_corner_extent};
+        return { size.width, -resize_corner_extent, resize_corner_extent, resize_corner_extent };
     case ChromeBottom | ChromeLeft:
-        return {-resize_corner_extent, size.height, resize_corner_extent, resize_corner_extent};
+        return { -resize_corner_extent, size.height, resize_corner_extent, resize_corner_extent };
     case ChromeBottom | ChromeRight:
-        return {size.width, size.height, resize_corner_extent, resize_corner_extent};
-    default: return {};
+        return { size.width, size.height, resize_corner_extent, resize_corner_extent };
+    default:
+        return {};
     }
 }
 
 auto resize_region_edges(unsigned edges, Point local, Size size, unsigned enabled) -> unsigned {
     const auto region = resize_region_bounds(edges, size, enabled);
-    if (!region.width || !region.height || !Rect{0, 0, region.width, region.height}.contains(local))
+    if (!region.width || !region.height || !Rect { 0, 0, region.width, region.height }.contains(local))
         return 0;
     if ((edges & (ChromeTop | ChromeBottom)) && (edges & (ChromeLeft | ChromeRight)))
         return edges;
@@ -51,15 +56,13 @@ auto resize_region_edges(unsigned edges, Point local, Size size, unsigned enable
 class WaylandResizeBorder {
     struct Region {
         unsigned edges;
-        ffi::wl_surface *surface{};
-        ffi::wl_subsurface *subsurface{};
-        ffi::wp_viewport *viewport{};
-        ffi::wl_buffer *buffer{};
+        ffi::wl_surface *surface {};
+        ffi::wl_subsurface *subsurface {};
+        ffi::wp_viewport *viewport {};
+        ffi::wl_buffer *buffer {};
         Rect bounds;
     };
-    Region regions_[8]{{ChromeTop}, {ChromeBottom}, {ChromeLeft}, {ChromeRight},
-                       {ChromeTop | ChromeLeft}, {ChromeTop | ChromeRight},
-                       {ChromeBottom | ChromeLeft}, {ChromeBottom | ChromeRight}};
+    Region regions_[8] { { ChromeTop }, { ChromeBottom }, { ChromeLeft }, { ChromeRight }, { ChromeTop | ChromeLeft }, { ChromeTop | ChromeRight }, { ChromeBottom | ChromeLeft }, { ChromeBottom | ChromeRight } };
 
   public:
     WaylandResizeBorder() = default;
@@ -103,7 +106,7 @@ class WaylandResizeBorder {
                 ffi::wl_surface_destroy(region.surface);
             if (region.buffer)
                 ffi::wl_buffer_destroy(region.buffer);
-            region = {region.edges};
+            region = { region.edges };
         }
     }
 

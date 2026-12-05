@@ -4,15 +4,15 @@ using namespace rstd::prelude;
 
 namespace vui {
 DocumentRevealRegion::DocumentRevealRegion(Rect value) {
-    points.push({value.x, value.y});
-    points.push({value.x + value.width, value.y});
-    points.push({value.x + value.width, value.y + value.height});
-    points.push({value.x, value.y + value.height});
+    points.push({ value.x, value.y });
+    points.push({ value.x + value.width, value.y });
+    points.push({ value.x + value.width, value.y + value.height });
+    points.push({ value.x, value.y + value.height });
 }
 
 auto DocumentRevealRegion::bounds() const -> Result<Rect, UiError> {
     if (points.is_empty())
-        return Ok(Rect{});
+        return Ok(Rect {});
     auto left = points[usize()].x, right = left, top = points[usize()].y, bottom = top;
     for (auto point : points) {
         left = rstd::cmp::min(left, point.x);
@@ -20,7 +20,7 @@ auto DocumentRevealRegion::bounds() const -> Result<Rect, UiError> {
         top = rstd::cmp::min(top, point.y);
         bottom = rstd::cmp::max(bottom, point.y);
     }
-    Rect result{left, top, right - left, bottom - top};
+    Rect result { left, top, right - left, bottom - top };
     return result.valid() ? Result<Rect, UiError>(Ok(result)) : Result<Rect, UiError>(Err(UiError::InvalidValue));
 }
 
@@ -30,11 +30,11 @@ auto DocumentRevealRegion::map(Transform transform) -> Result<empty, UiError> {
         if (!finite(point.x) || !finite(point.y))
             return Err(UiError::InvalidValue);
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto DocumentRevealRegion::clip(Rect rect) -> Result<bool, UiError> {
-    bool clipped{};
+    bool clipped {};
     for (unsigned edge = 0; edge < 4 && !points.is_empty(); ++edge) {
         auto distance = [&](Point point) -> Scalar {
             switch (edge) {
@@ -55,7 +55,7 @@ auto DocumentRevealRegion::clip(Rect rect) -> Result<bool, UiError> {
             auto after = distance(point);
             if ((before >= 0) != (after >= 0)) {
                 auto t = before / (before - after);
-                Point intersection{previous.x * (1 - t) + point.x * t, previous.y * (1 - t) + point.y * t};
+                Point intersection { previous.x * (1 - t) + point.x * t, previous.y * (1 - t) + point.y * t };
                 if (!finite(intersection.x) || !finite(intersection.y))
                     return Err(UiError::InvalidValue);
                 output.push(rstd::move(intersection));

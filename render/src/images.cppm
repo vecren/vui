@@ -10,15 +10,15 @@ struct PreparedImage {
 struct ImageEntry {
     Serial id, bytes;
     Option<rstd::sync::Arc<SampledImage>> gpu;
-    bool resident{};
-    Serial last_visible{};
+    bool resident {};
+    Serial last_visible {};
 };
 struct ImageCache {
     static constexpr Index max_idle_entries = 65536;
     using UploadSources = rstd::collections::HashMap<Serial, const ImageData *>;
     ImageCacheLimits limits;
     ImageCacheStats stats;
-    bool explicit_limits{};
+    bool explicit_limits {};
     // Structural changes go through ImageCache to keep vector indices in sync.
     Vec<ImageEntry> entries;
     Option<Serial> retained_limit;
@@ -42,10 +42,10 @@ struct ImageCache {
     };
     rstd::collections::HashTable<IndexedImage> indices_;
     rstd::collections::HashTable<Serial> frame_demand_;
-    Serial index_epoch_{new_session()};
-    Serial visibility_{1};
-    Serial indexed_bytes_{};
-    Serial frame_demand_bytes_{};
+    Serial index_epoch_ { new_session() };
+    Serial visibility_ { 1 };
+    Serial indexed_bytes_ {};
+    Serial frame_demand_bytes_ {};
     auto cached_index(Serial id) const -> Option<Index>;
     auto resident_index(const ImageResidentRef &image) const -> Option<Index>;
     auto index_entry(Serial id) -> decltype(indices_)::Entry;

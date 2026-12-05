@@ -18,8 +18,8 @@ auto StrokeDash::create(slice<Scalar> intervals, Scalar offset) -> Result<Stroke
     Vec<StrokeDashValue> values;
     values.reserve(intervals.len());
     for (const auto length : intervals)
-        values.push({length});
-    return create(values.as_slice(), {offset});
+        values.push({ length });
+    return create(values.as_slice(), { offset });
 }
 
 auto StrokeDash::create(slice<StrokeDashValue> intervals, StrokeDashValue offset) -> Result<StrokeDash, PathError> {
@@ -27,7 +27,7 @@ auto StrokeDash::create(slice<StrokeDashValue> intervals, StrokeDashValue offset
         return Err(PathError::Limit);
     if (intervals.is_empty() || !finite(offset.length))
         return Err(PathError::InvalidValue);
-    Scalar sum{};
+    Scalar sum {};
     for (const auto &interval : intervals) {
         if (!finite(interval.length) || interval.length < 0)
             return Err(PathError::InvalidValue);
@@ -35,12 +35,11 @@ auto StrokeDash::create(slice<StrokeDashValue> intervals, StrokeDashValue offset
     }
     if (!finite(2 * sum))
         return Err(PathError::InvalidValue);
-    return Ok(StrokeDash(rstd::sync::Arc<Data>::make(Data{Vec<StrokeDashValue>::from(intervals), offset})));
+    return Ok(StrokeDash(rstd::sync::Arc<Data>::make(Data { Vec<StrokeDashValue>::from(intervals), offset })));
 }
 
 auto PathStroke::clone() const -> PathStroke {
-    return {width,       cap,        join, miter_limit, dashes ? Some(StrokeDash(*dashes)) : Option<StrokeDash>{},
-            path_length, non_scaling};
+    return { width, cap, join, miter_limit, dashes ? Some(StrokeDash(*dashes)) : Option<StrokeDash> {}, path_length, non_scaling };
 }
 
 auto PathStroke::bounds(Rect path_bounds, Transform to_world) const -> Rect {
@@ -55,21 +54,23 @@ auto PathStroke::bounds(Rect path_bounds, Transform to_world) const -> Rect {
             y *= f64(inverse->b).hypot(f64(inverse->d)).to_primitive();
         }
     }
-    return {path_bounds.x - x, path_bounds.y - y, path_bounds.width + 2 * x, path_bounds.height + 2 * y};
+    return { path_bounds.x - x, path_bounds.y - y, path_bounds.width + 2 * x, path_bounds.height + 2 * y };
 }
 
 auto Path::create(slice<PathCommand> commands) -> Result<Path, PathError> {
     if (commands.len() > usize(max_commands))
         return Err(PathError::Limit);
-    auto valid_point = [](Point point) { return finite(point.x) && finite(point.y); };
-    Point minimum{}, maximum{};
+    auto valid_point = [](Point point) {
+        return finite(point.x) && finite(point.y);
+    };
+    Point minimum {}, maximum {};
     if (!commands.is_empty())
         minimum = maximum = commands[usize()].end;
     auto include = [&](Point point) {
-        minimum = {min(minimum.x, point.x), min(minimum.y, point.y)};
-        maximum = {max(maximum.x, point.x), max(maximum.y, point.y)};
+        minimum = { min(minimum.x, point.x), min(minimum.y, point.y) };
+        maximum = { max(maximum.x, point.x), max(maximum.y, point.y) };
     };
-    bool started{};
+    bool started {};
     for (const auto &command : commands) {
         if (!valid_point(command.end) || !valid_point(command.control1) || !valid_point(command.control2))
             return Err(PathError::InvalidValue);
@@ -98,9 +99,9 @@ auto Path::create(slice<PathCommand> commands) -> Result<Path, PathError> {
             return Err(PathError::InvalidCommand);
         }
     }
-    const Rect bounds{minimum.x, minimum.y, maximum.x - minimum.x, maximum.y - minimum.y};
+    const Rect bounds { minimum.x, minimum.y, maximum.x - minimum.x, maximum.y - minimum.y };
     if (!bounds.valid())
         return Err(PathError::InvalidValue);
-    return Ok(Path(rstd::sync::Arc<Data>::make(Data{Vec<PathCommand>::from(commands), bounds})));
+    return Ok(Path(rstd::sync::Arc<Data>::make(Data { Vec<PathCommand>::from(commands), bounds })));
 }
 } // namespace vui

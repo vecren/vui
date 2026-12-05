@@ -5,7 +5,10 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class PathClipKind { Empty, Path, Union, Intersect };
+enum class PathClipKind { Empty,
+                          Path,
+                          Union,
+                          Intersect };
 
 class PathClip {
     struct Data;

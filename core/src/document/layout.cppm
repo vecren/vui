@@ -58,7 +58,7 @@ class DocumentLayoutDiagnostics {
             auto result = Vec<LayoutDiagnostic>::with_capacity(conflicts_.len() + failures_.len());
             auto conflicts = conflicts_.values();
             while (auto id = conflicts.next())
-                result.push({**id, LayoutIssue::ConstraintConflict});
+                result.push({ **id, LayoutIssue::ConstraintConflict });
             for (const auto &diagnostic : failures_)
                 result.push(LayoutDiagnostic(diagnostic));
             combined_ = Some(rstd::move(result));
@@ -73,7 +73,7 @@ struct DocumentGeometryObserver {
     BindingGuard subscriber;
     Option<RelativeGeometry> published;
     Vec<UiId> dependencies;
-    bool initialized{};
+    bool initialized {};
     DocumentGeometryObserver(UiId from, UiId to) : source(from), reference(to) {}
 };
 
@@ -81,7 +81,7 @@ struct DocumentViewportObserver {
     Signal<void(ViewportMetrics)> changed;
     Vec<BindingGuard> subscribers;
     Option<ViewportMetrics> published;
-    Serial mount{};
+    Serial mount {};
 };
 
 struct DocumentViewportLayout {
@@ -91,7 +91,7 @@ struct DocumentViewportLayout {
     ViewportMetrics metrics;
     Option<Rc<DocumentViewportObserver>> observer;
     Option<LayoutConstraints> measure_bounds;
-    bool child_measures_bounds{};
-    bool requires_bounds{};
+    bool child_measures_bounds {};
+    bool requires_bounds {};
 };
 } // namespace vui

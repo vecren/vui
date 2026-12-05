@@ -6,12 +6,15 @@ using rstd::rc::Rc;
 export namespace vui {
 using namespace rstd::prelude;
 using namespace rstd::literals;
-enum class SliderAxis { Horizontal, Vertical };
-enum class SliderDragPhase { Started, Finished, Cancelled };
+enum class SliderAxis { Horizontal,
+                        Vertical };
+enum class SliderDragPhase { Started,
+                             Finished,
+                             Cancelled };
 struct SliderOptions {
-    Scalar minimum{}, maximum{1}, step{}, keyboard_step{.1};
-    SliderAxis axis{SliderAxis::Horizontal};
-    bool reversed{}, focus_on_press{};
+    Scalar minimum {}, maximum { 1 }, step {}, keyboard_step { .1 };
+    SliderAxis axis { SliderAxis::Horizontal };
+    bool reversed {}, focus_on_press {};
     auto valid() const -> bool;
     auto ratio(Scalar value) const -> Scalar { return (value - minimum) / (maximum - minimum); }
     auto bounded(Scalar value) const -> Scalar;
@@ -20,8 +23,8 @@ struct SliderParts {
     UiId range, handle;
 };
 struct SliderStatus {
-    Scalar value{}, ratio{};
-    bool dragging{}, pressed{};
+    Scalar value {}, ratio {};
+    bool dragging {}, pressed {};
 };
 }
 
@@ -33,7 +36,7 @@ class SliderTouchGesture {
             Point origin;
             UiId coordinates;
             SliderAxis axis;
-            bool claiming{};
+            bool claiming {};
         };
         Option<Press> press;
         auto observe(InputContext &context, const InputPacket &packet) -> InputDecision;
@@ -59,11 +62,11 @@ class SliderState {
     UiSession &session_;
     SliderOptions options_;
     SliderParts parts_;
-    Scalar value_, grab_{};
+    Scalar value_, grab_ {};
     Option<Scalar> composed_value_;
     UiId id_;
     String label_;
-    bool semantics_pending_{}, presented_pressed_{};
+    bool semantics_pending_ {}, presented_pressed_ {};
     Option<PointerKey> pointer_;
     struct CapturePress {
         PointerKey pointer;
@@ -79,7 +82,7 @@ class SliderState {
     Signal<void()> change_finished_;
     struct Geometry {
         Point point;
-        Scalar length{}, handle_length{};
+        Scalar length {}, handle_length {};
         Rect handle;
     };
     auto geometry(UiId id, Point local) const -> Option<Geometry>;
@@ -118,11 +121,11 @@ class SliderState {
     void layout_parts(SliderParts parts) { parts_ = parts; }
     auto parts(UiDocument &ui, SliderParts value) -> Result<empty, UiError>;
     auto set(Scalar value) -> Result<empty, UiError>;
-    auto status() const -> SliderStatus { return {value_, options_.ratio(value_), pointer_.is_some(), pressed()}; }
+    auto status() const -> SliderStatus { return { value_, options_.ratio(value_), pointer_.is_some(), pressed() }; }
     auto on_changed(UiDocument &ui, auto callback) -> Result<Binding, ControlError> {
         auto connected = changed_.connect(ui.bindings(), rstd::move(callback));
         if (connected.is_err())
-            return Err(ControlError{Some(UiError::Limit), {}});
+            return Err(ControlError { Some(UiError::Limit), {} });
         return Ok(rstd::move(connected).unwrap());
     }
     void handle(EventContext &context, const RoutedEvent &event);
@@ -156,7 +159,7 @@ class Slider {
     static auto on_changed(UiDocument &ui, UiId id, auto callback) -> Result<Binding, ControlError> {
         auto state = ui.state<SliderState>(id);
         return state ? state->on_changed(ui, rstd::move(callback))
-                     : Result<Binding, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
+                     : Result<Binding, ControlError>(Err(ControlError { Some(UiError::InvalidId), {} }));
     }
     // Notifies drag transitions only; connecting does not replay the current drag.
     static auto on_drag_phase(UiDocument &ui, UiId id, auto callback) -> Result<Binding, UiError> {

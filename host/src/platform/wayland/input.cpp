@@ -17,7 +17,7 @@ using namespace rstd::literals;
 void WaylandInput::emit(InputEvent event) {
     dropped_ += input_.push(rstd::move(event), clipboard_.pending(), [&](InputEvent &queued) {
         if (!queued.sample_time.clock)
-            queued.sample_time = {clock_, now_ns(), 1, TimeOrigin::Received};
+            queued.sample_time = { clock_, now_ns(), 1, TimeOrigin::Received };
         queued.modifiers = modifiers_;
         queued.coordinate_generation = generation_;
         if (trace_input_)
@@ -48,7 +48,7 @@ void WaylandInput::flush_axis() {
             event.scroll_delta = axis_steps_;
         } else if (axis_wheel_) {
             event.scroll_unit = ScrollUnit::Lines;
-            event.scroll_delta = {axis_pixels_.x / 10, axis_pixels_.y / 10};
+            event.scroll_delta = { axis_pixels_.x / 10, axis_pixels_.y / 10 };
         } else {
             event.scroll_unit = ScrollUnit::Pixels;
             event.scroll_delta = axis_pixels_;
@@ -123,7 +123,7 @@ void WaylandInput::release_touch() {
 
 void WaylandInput::release_keyboard() {
     repeat_at_ = None();
-    repeat_text_ = TextInput{};
+    repeat_text_ = TextInput {};
     repeat_text_session_ = None();
     if (keyboard_focused_) {
         InputEvent event;
@@ -185,7 +185,7 @@ void WaylandInput::enter(void *data, ffi::wl_pointer *, rstd::uint32_t serial, f
     self.pointer_surface_ = self.pointer_focused_ || self.is_resize_surface(surface) ? surface : nullptr;
     if (!self.pointer_surface_)
         return;
-    self.position_ = {ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
+    self.position_ = { ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y) };
     self.pointer_enter_serial_ = serial;
     self.cursor_shape_ = 0;
     self.pointer_cursor_ = None();
@@ -231,7 +231,7 @@ void WaylandInput::motion(void *data, ffi::wl_pointer *, rstd::uint32_t time, ff
     auto &self = *static_cast<WaylandInput *>(data);
     if (!self.pointer_surface_)
         return;
-    self.position_ = {ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
+    self.position_ = { ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y) };
     if ((self.chrome_buttons_ & 1u) && self.chrome_input(ChromeInput::Move, self.pointer_surface_, self.position_))
         return;
     self.update_pointer_cursor();
@@ -274,8 +274,7 @@ void WaylandInput::button(void *data, ffi::wl_pointer *, rstd::uint32_t serial, 
     } else {
         if (self.chrome_buttons_ & mask) {
             self.chrome_buttons_ &= ~mask;
-            (void)self.chrome_input(ChromeInput::Release, self.pointer_surface_, self.position_, event.button, serial,
-                                    time);
+            (void)self.chrome_input(ChromeInput::Release, self.pointer_surface_, self.position_, event.button, serial, time);
             self.update_pointer_cursor();
             return;
         }
@@ -339,18 +338,18 @@ void WaylandInput::touch_down(void *data, ffi::wl_touch *, rstd::uint32_t serial
     const bool content = surface && surface == self.surface_;
     if ((!content && !self.is_resize_surface(surface)) || self.contact(id))
         return;
-    Point pos{ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
+    Point pos { ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y) };
     if (self.contacts_.is_empty() && !self.pointer_buttons_ &&
         self.chrome_input(ChromeInput::TouchPress, surface, pos, PointerButton::Primary, serial, time))
         return;
     if (!content)
         return;
-    if (self.contacts_.len() >= usize(32) || self.next_contact_ == ~Index{}) {
+    if (self.contacts_.len() >= usize(32) || self.next_contact_ == ~Index {}) {
         ++self.dropped_;
         return;
     }
     auto pointer = self.next_contact_++;
-    self.contacts_.push({id, pointer, pos});
+    self.contacts_.push({ id, pointer, pos });
     InputEvent event;
     event.type = EventType::PointerDown;
     event.pointer_kind = PointerKind::Touch;
@@ -376,7 +375,9 @@ void WaylandInput::touch_up(void *data, ffi::wl_touch *, rstd::uint32_t serial, 
     event.sample_time = self.native_time(time);
     event.activation = self.activation(serial);
     self.emit(rstd::move(event));
-    self.contacts_.retain([&](const Contact &item) { return item.native != id; });
+    self.contacts_.retain([&](const Contact &item) {
+        return item.native != id;
+    });
 }
 
 void WaylandInput::touch_motion(void *data, ffi::wl_touch *, rstd::uint32_t time, rstd::int32_t id, ffi::wl_fixed_t x,
@@ -385,7 +386,7 @@ void WaylandInput::touch_motion(void *data, ffi::wl_touch *, rstd::uint32_t time
     auto contact = self.contact(id);
     if (!contact)
         return;
-    contact->position = {ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
+    contact->position = { ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y) };
     InputEvent event;
     event.type = EventType::PointerMove;
     event.pointer_kind = PointerKind::Touch;
@@ -411,12 +412,12 @@ auto WaylandInput::keyboard_text(rstd::uint32_t code, bool feed_compose, bool &c
             return {};
         composed = status == ComposeResult::Composed;
     }
-    char bytes[4096]{};
+    char bytes[4096] {};
     int size = composed ? compose_.utf8(bytes, sizeof(bytes))
                         : xkb().xkb_state_key_get_utf8(key_state_, code + 8, bytes, sizeof(bytes));
     if (size <= 0 || size >= int(sizeof(bytes)))
         return {};
-    bool invalid{};
+    bool invalid {};
     auto result = keyboard_text_from_utf8(bytes, size, invalid);
     if (invalid)
         ++dropped_;
@@ -457,8 +458,7 @@ void WaylandInput::keyboard_keymap(void *data, ffi::wl_keyboard *, rstd::uint32_
         self.key_context_ = self.xkb().xkb_context_new(ffi::XKB_CONTEXT_NO_FLAGS);
     auto keymap =
         self.key_context_
-            ? self.xkb().xkb_keymap_new_from_buffer(self.key_context_, static_cast<const char *>(mapping), size,
-                                                    ffi::XKB_KEYMAP_FORMAT_TEXT_V1, ffi::XKB_KEYMAP_COMPILE_NO_FLAGS)
+            ? self.xkb().xkb_keymap_new_from_buffer(self.key_context_, static_cast<const char *>(mapping), size, ffi::XKB_KEYMAP_FORMAT_TEXT_V1, ffi::XKB_KEYMAP_COMPILE_NO_FLAGS)
             : nullptr;
     ffi::munmap(mapping, size);
     if (!keymap) {
@@ -479,7 +479,7 @@ void WaylandInput::keyboard_keymap(void *data, ffi::wl_keyboard *, rstd::uint32_
     self.key_state_ = state;
     self.repeat_at_ = None();
     self.modifiers_ = {};
-    self.repeat_text_ = TextInput{};
+    self.repeat_text_ = TextInput {};
     self.repeat_text_session_ = None();
     self.key_group_ = 0;
     self.create_compose();
@@ -504,7 +504,7 @@ void WaylandInput::keyboard_leave(void *data, ffi::wl_keyboard *, rstd::uint32_t
     self.keyboard_focused_ = false;
     self.queued_activations_.clear();
     self.delivered_activations_.clear();
-    self.repeat_text_ = TextInput{};
+    self.repeat_text_ = TextInput {};
     self.repeat_text_session_ = None();
     self.reset_compose();
     InputEvent event;
@@ -529,13 +529,13 @@ void WaylandInput::emit_key(rstd::uint32_t code, bool pressed, bool repeat, Seri
 void WaylandInput::keyboard_key(void *data, ffi::wl_keyboard *, rstd::uint32_t serial, rstd::uint32_t time,
                                 rstd::uint32_t code, rstd::uint32_t state) {
     auto &self = *static_cast<WaylandInput *>(data);
-    if (!self.keyboard_focused_ || code > ~rstd::uint32_t{} - 8 ||
+    if (!self.keyboard_focused_ || code > ~rstd::uint32_t {} - 8 ||
         (state != ffi::WL_KEYBOARD_KEY_STATE_PRESSED && state != ffi::WL_KEYBOARD_KEY_STATE_RELEASED))
         return;
     bool pressed = state == ffi::WL_KEYBOARD_KEY_STATE_PRESSED;
     auto sample = self.native_time(time);
     self.emit_key(code, pressed, false, self.activation(serial), Some(sample));
-    bool composed{};
+    bool composed {};
     TextInput text;
     auto text_session = self.text_.session();
     if (pressed) {
@@ -549,10 +549,10 @@ void WaylandInput::keyboard_key(void *data, ffi::wl_keyboard *, rstd::uint32_t s
         self.repeat_composed_ = composed;
         auto now = now_ns();
         auto delay = Serial(self.repeat_delay_ > 0 ? self.repeat_delay_ : 0) * 1'000'000;
-        self.repeat_at_ = Some(delay > ~Serial{} - now ? ~Serial{} : now + delay);
+        self.repeat_at_ = Some(delay > ~Serial {} - now ? ~Serial {} : now + delay);
     } else if (!pressed && self.repeat_at_.is_some() && self.repeat_key_ == code) {
         self.repeat_at_ = None();
-        self.repeat_text_ = TextInput{};
+        self.repeat_text_ = TextInput {};
         self.repeat_text_session_ = None();
     }
 }
@@ -566,14 +566,13 @@ void WaylandInput::keyboard_modifiers(void *data, ffi::wl_keyboard *, rstd::uint
     auto active = [&](const char *name) {
         return self.xkb().xkb_state_mod_name_is_active(self.key_state_, name, ffi::XKB_STATE_MODS_EFFECTIVE) > 0;
     };
-    self.modifiers_ = {active(ffi::XKB_MOD_NAME_SHIFT), active(ffi::XKB_MOD_NAME_CTRL), active(ffi::XKB_MOD_NAME_ALT),
-                       active(ffi::XKB_MOD_NAME_LOGO)};
+    self.modifiers_ = { active(ffi::XKB_MOD_NAME_SHIFT), active(ffi::XKB_MOD_NAME_CTRL), active(ffi::XKB_MOD_NAME_ALT), active(ffi::XKB_MOD_NAME_LOGO) };
     if (group != self.key_group_) {
         self.key_group_ = group;
         self.reset_compose();
     }
     if (self.repeat_at_.is_some() && !self.repeat_composed_ && self.repeat_text_session_ == self.text_.session()) {
-        bool composed{};
+        bool composed {};
         self.repeat_text_ = self.keyboard_text(self.repeat_key_, false, composed);
     }
 }
@@ -638,12 +637,20 @@ void WaylandInput::update_pointer_cursor() {
     }
     const auto edges = !pointer_focused_ && resize_edges_ ? resize_edges_(chrome_context_, pointer_surface_, position_) : 0u;
     switch (edges) {
-    case ChromeTop: case ChromeBottom: shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE; break;
-    case ChromeLeft: case ChromeRight: shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE; break;
-    case ChromeTop | ChromeRight: case ChromeBottom | ChromeLeft:
+    case ChromeTop:
+    case ChromeBottom:
+        shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE;
+        break;
+    case ChromeLeft:
+    case ChromeRight:
+        shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE;
+        break;
+    case ChromeTop | ChromeRight:
+    case ChromeBottom | ChromeLeft:
         shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE;
         break;
-    case ChromeTop | ChromeLeft: case ChromeBottom | ChromeRight:
+    case ChromeTop | ChromeLeft:
+    case ChromeBottom | ChromeRight:
         shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE;
         break;
     }
@@ -707,7 +714,7 @@ auto WaylandInput::set_text_input(Option<TextInputState> state) -> NativeTextInp
     auto result = text_.set_state(rstd::move(state));
     if (previous != text_.session()) {
         reset_compose();
-        repeat_text_ = TextInput{};
+        repeat_text_ = TextInput {};
         repeat_text_session_ = None();
     }
     if (result == NativeTextInputResult::Unsupported && keyboard_ && key_state_ && text_.session().is_some())
@@ -740,23 +747,23 @@ void WaylandInput::pump_repeat() {
     auto interval = Serial(1'000'000'000) / Serial(repeat_rate_);
     if (!interval)
         interval = 1;
-    unsigned count{};
+    unsigned count {};
     while (repeat_at_.is_some() && *repeat_at_ <= now && count++ < 32) {
         emit_key(repeat_key_, true, true);
         if (text_.composing()) {
             reset_compose();
-            repeat_text_ = TextInput{};
+            repeat_text_ = TextInput {};
             repeat_text_session_ = None();
         }
         if (repeat_text_session_ == text_.session())
             emit_keyboard_text(repeat_text_, repeat_text_session_);
         auto previous = *repeat_at_;
-        repeat_at_ = previous > ~Serial{} - interval ? None<Serial>() : Some(previous + interval);
+        repeat_at_ = previous > ~Serial {} - interval ? None<Serial>() : Some(previous + interval);
     }
     if (repeat_at_.is_some() && *repeat_at_ <= now) {
         auto skipped = (now - *repeat_at_) / interval + 1;
-        dropped_ += rstd::min(skipped, ~Serial{} - dropped_);
-        repeat_at_ = now > ~Serial{} - interval ? None<Serial>() : Some(now + interval);
+        dropped_ += rstd::min(skipped, ~Serial {} - dropped_);
+        repeat_at_ = now > ~Serial {} - interval ? None<Serial>() : Some(now + interval);
     }
 }
 } // namespace vui::host::detail

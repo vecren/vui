@@ -11,20 +11,20 @@ struct MasonryPlacement {
 };
 
 class LazyMasonryGeometry {
-    static constexpr Index none = ~Index{};
+    static constexpr Index none = ~Index {};
     struct Correction {
-        Index item, left{none}, right{none};
-        Scalar delta{}, sum{};
+        Index item, left { none }, right { none };
+        Scalar delta {}, sum {};
     };
     struct Measurement {
         Index lane;
         Scalar extent;
     };
-    Index count_{};
+    Index count_ {};
     rstd::collections::BTreeMap<Index, Measurement> measured_;
     Vec<Correction> corrections_;
     Vec<Index> roots_;
-    Scalar estimate_{}, spacing_{};
+    Scalar estimate_ {}, spacing_ {};
 
     static auto priority(Index index) -> Index;
     auto at(Index index) const -> const Correction & { return corrections_[usize(index)]; }

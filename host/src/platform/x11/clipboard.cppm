@@ -10,23 +10,23 @@ class X11Clipboard {
     static constexpr Index limit = 1'048'576;
     static constexpr Serial timeout_ns = 5'000'000'000;
     struct Request {
-        Serial id{}, deadline{};
-        ffi::Window window{};
-        ffi::Atom target{};
-        bool incremental{}, overflow{};
+        Serial id {}, deadline {};
+        ffi::Window window {};
+        ffi::Atom target {};
+        bool incremental {}, overflow {};
         Vec<u8> bytes;
     };
-    const ffi::XlibDispatch *xlib_{};
-    ffi::Display *display_{};
-    ffi::Window root_{};
-    ffi::Atom clipboard_{}, utf8_{}, property_{}, incr_{};
+    const ffi::XlibDispatch *xlib_ {};
+    ffi::Display *display_ {};
+    ffi::Window root_ {};
+    ffi::Atom clipboard_ {}, utf8_ {}, property_ {}, incr_ {};
     Vec<Box<Request>> requests_;
-    void *sink_{};
-    void (*emit_)(void *, InputEvent){};
+    void *sink_ {};
+    void (*emit_)(void *, InputEvent) {};
 
     static auto now() -> Serial {
         auto value = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
-        return value > ~Serial{} ? ~Serial{} : Serial(value);
+        return value > ~Serial {} ? ~Serial {} : Serial(value);
     }
     void finish(usize index, Option<ClipboardError> error = None());
     void convert(Request &request) {

@@ -7,52 +7,66 @@ using namespace rstd::prelude;
 
 export namespace vui {
 enum class SemanticsRole {
-    Generic, Text, Button, Slider, TextField, ScrollArea, Dialog, Switch, Image, RadioButton, Checkbox, ProgressBar,
-    Tab, TabList, Link, ComboBox
+    Generic,
+    Text,
+    Button,
+    Slider,
+    TextField,
+    ScrollArea,
+    Dialog,
+    Switch,
+    Image,
+    RadioButton,
+    Checkbox,
+    ProgressBar,
+    Tab,
+    TabList,
+    Link,
+    ComboBox
 };
 
-enum class SemanticsLiveRegion { None, Polite, Assertive };
+enum class SemanticsLiveRegion { None,
+                                 Polite,
+                                 Assertive };
 
 struct SemanticsCollection {
     Option<Index> rows, columns;
-    bool horizontal{};
+    bool horizontal {};
     friend auto operator==(const SemanticsCollection &, const SemanticsCollection &) -> bool = default;
 };
 
 struct SemanticsProgress {
-    Scalar minimum{}, maximum{1};
+    Scalar minimum {}, maximum { 1 };
     Option<Scalar> value;
     friend auto operator==(const SemanticsProgress &, const SemanticsProgress &) -> bool = default;
 };
 
 struct SemanticsProperties {
-    SemanticsRole role{};
+    SemanticsRole role {};
     String label, value;
-    unsigned actions{};
-    bool merge_descendants{};
+    unsigned actions {};
+    bool merge_descendants {};
     Option<bool> checked;
     Option<SemanticsCollection> collection;
-    bool exclude_subtree{};
+    bool exclude_subtree {};
     Option<SemanticsProgress> progress;
-    bool indeterminate{};
+    bool indeterminate {};
     Option<bool> selected;
     Option<SemanticsPosition> collection_position;
-    bool password{};
+    bool password {};
     Option<bool> expanded;
-    SemanticsLiveRegion live_region{};
+    SemanticsLiveRegion live_region {};
     String long_press_label;
 
     auto clone() const -> SemanticsProperties {
-        return {role,     label.clone(),       value.clone(),   actions,  merge_descendants,
-                checked,  collection,          exclude_subtree, progress, indeterminate,
-                selected, collection_position, password,        expanded, live_region, long_press_label.clone()};
+        return { role, label.clone(), value.clone(), actions, merge_descendants, checked, collection, exclude_subtree, progress, indeterminate, selected, collection_position, password, expanded, live_region, long_press_label.clone() };
     }
 };
 
 struct SemanticsId {
     UiId node;
-    Serial mount_generation{};
-    Serial text_links_revision{};
+    Serial mount_generation {};
+    Serial text_links_revision {};
     Option<Serial> text_link;
     friend auto operator==(const SemanticsId &, const SemanticsId &) -> bool = default;
 };
@@ -62,7 +76,7 @@ struct SemanticsNode {
     Option<SemanticsId> parent;
     Rect bounds;
     SemanticsProperties properties;
-    bool enabled{}, focused{};
+    bool enabled {}, focused {};
 };
 
 class SemanticsSnapshot {
@@ -72,7 +86,7 @@ class SemanticsSnapshot {
     friend class Semantics;
 
   public:
-    SemanticsSnapshot() : SemanticsSnapshot(Vec<SemanticsNode>{}) {}
+    SemanticsSnapshot() : SemanticsSnapshot(Vec<SemanticsNode> {}) {}
     SemanticsSnapshot(const SemanticsSnapshot &other) : data_(other.data_.clone()) {}
     auto operator=(const SemanticsSnapshot &other) -> SemanticsSnapshot & {
         if (this != &other)

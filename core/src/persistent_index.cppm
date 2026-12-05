@@ -3,7 +3,8 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui::detail {
-template <class T> class PersistentIndex {
+template <class T>
+class PersistentIndex {
     using Value = rstd::sync::Arc<T>;
     static constexpr Index mask = 15;
     static constexpr unsigned step = 4;
@@ -15,7 +16,7 @@ template <class T> class PersistentIndex {
         Option<Value> values[mask + 1];
     };
     Option<Link> root_;
-    unsigned shift_{};
+    unsigned shift_ {};
 
     static auto writable(Option<Link> &node, unsigned shift) -> Node & {
         Node next;
@@ -24,11 +25,11 @@ template <class T> class PersistentIndex {
                 return **unique;
             const auto &previous = **node;
             if (shift) {
-                for (Index i{}; i <= mask; ++i)
+                for (Index i {}; i <= mask; ++i)
                     if (previous.children[i])
                         next.children[i] = Some(previous.children[i]->clone());
             } else {
-                for (Index i{}; i <= mask; ++i)
+                for (Index i {}; i <= mask; ++i)
                     if (previous.values[i])
                         next.values[i] = Some(previous.values[i]->clone());
             }
@@ -72,7 +73,7 @@ template <class T> class PersistentIndex {
             return;
         if (shift == 0) {
             const Option<Value> empty_value;
-            for (Index i{}; i <= mask; ++i) {
+            for (Index i {}; i <= mask; ++i) {
                 const auto &old_value = before ? (*before)->values[i] : empty_value;
                 const auto &new_value = after ? (*after)->values[i] : empty_value;
                 if (bool(old_value) != bool(new_value) ||
@@ -89,10 +90,8 @@ template <class T> class PersistentIndex {
                 return part == 0 ? link : empty_link;
             return (*link)->children[part];
         };
-        for (Index i{}; i <= mask; ++i)
-            compare(child(before, before_shift, i), rstd::cmp::min(before_shift, shift - step),
-                    child(after, after_shift, i), rstd::cmp::min(after_shift, shift - step),
-                    shift - step, prefix | (i << shift), changed);
+        for (Index i {}; i <= mask; ++i)
+            compare(child(before, before_shift, i), rstd::cmp::min(before_shift, shift - step), child(after, after_shift, i), rstd::cmp::min(after_shift, shift - step), shift - step, prefix | (i << shift), changed);
     }
 
   public:
@@ -144,7 +143,8 @@ template <class T> class PersistentIndex {
         return true;
     }
 
-    template <class F> void diff(const PersistentIndex &before, F changed) const {
+    template <class F>
+    void diff(const PersistentIndex &before, F changed) const {
         compare(before.root_, before.shift_, root_, shift_, rstd::cmp::max(before.shift_, shift_), 0, changed);
     }
 };

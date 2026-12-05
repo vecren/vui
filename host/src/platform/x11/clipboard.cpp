@@ -52,12 +52,11 @@ void X11Clipboard::finish(usize index, Option<ClipboardError> error) {
 
 void X11Clipboard::property(usize index, bool initial) {
     auto &request = *requests_[index];
-    ffi::Atom type{};
-    int format{};
-    unsigned long count{}, after{};
-    unsigned char *data{};
-    auto result = xlib_->XGetWindowProperty(display_, request.window, property_, 0, long((limit + 3) / 4 + 1), 1,
-                                            ffi::AnyPropertyType, &type, &format, &count, &after, &data);
+    ffi::Atom type {};
+    int format {};
+    unsigned long count {}, after {};
+    unsigned char *data {};
+    auto result = xlib_->XGetWindowProperty(display_, request.window, property_, 0, long((limit + 3) / 4 + 1), 1, ffi::AnyPropertyType, &type, &format, &count, &after, &data);
     if (result != ffi::Success) {
         if (data)
             xlib_->XFree(data);
@@ -102,7 +101,7 @@ void X11Clipboard::property(usize index, bool initial) {
             finish(index, Some(ClipboardError::Limit));
         return;
     }
-    for (unsigned long i{}; i < count; ++i)
+    for (unsigned long i {}; i < count; ++i)
         request.bytes.push(u8(data[i]));
     if (data)
         xlib_->XFree(data);
@@ -141,16 +140,16 @@ auto X11Clipboard::request(Serial id) -> Result<empty, ClipboardError> {
     request->window = window;
     request->target = utf8_;
     auto time = now();
-    request->deadline = time > ~Serial{} - timeout_ns ? ~Serial{} : time + timeout_ns;
+    request->deadline = time > ~Serial {} - timeout_ns ? ~Serial {} : time + timeout_ns;
     convert(*request);
     requests_.push(rstd::move(request));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto X11Clipboard::event(const ffi::XEvent &event) -> bool {
     if (event.type != ffi::SelectionNotify && event.type != ffi::PropertyNotify)
         return false;
-    for (usize i{}; i < requests_.len(); i += usize(1)) {
+    for (usize i {}; i < requests_.len(); i += usize(1)) {
         auto &request = *requests_[i];
         if (event.xany.window != request.window)
             continue;
@@ -176,7 +175,7 @@ auto X11Clipboard::event(const ffi::XEvent &event) -> bool {
 
 void X11Clipboard::expire() {
     auto time = now();
-    for (usize i{}; i < requests_.len();)
+    for (usize i {}; i < requests_.len();)
         if (requests_[i]->deadline <= time)
             finish(i, Some(requests_[i]->overflow ? ClipboardError::Limit : ClipboardError::Unavailable));
         else

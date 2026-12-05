@@ -1,6 +1,11 @@
 BasedOnStyle: LLVM
 IndentWidth: 4
-ColumnLimit: 120
+ColumnLimit: 0
+Cpp11BracedListStyle: Block
+SpaceBeforeCpp11BracedList: true
+BinPackArguments: false
+AllowAllArgumentsOnNextLine: false
+AllowShortLambdasOnASingleLine: Empty
 SortIncludes: Never
 SortUsingDeclarations: Never
 ReflowComments: Never

@@ -10,14 +10,14 @@ struct SplitViewParts {
 };
 
 struct SplitViewStatus {
-    SplitOrientation orientation{SplitOrientation::Horizontal};
-    bool resizable{}, resizing{}, hovered{};
+    SplitOrientation orientation { SplitOrientation::Horizontal };
+    bool resizable {}, resizing {}, hovered {};
     auto operator==(const SplitViewStatus &) const -> bool = default;
 };
 
 struct SplitPaneStatus {
-    bool expanded{true}, transitioning{};
-    Scalar progress{1};
+    bool expanded { true }, transitioning {};
+    Scalar progress { 1 };
 };
 
 struct SplitPaneCompletion {

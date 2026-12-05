@@ -7,7 +7,7 @@ using namespace rstd::prelude;
 
 export namespace vui::host {
 struct WindowCaptionState {
-    bool visible{};
+    bool visible {};
     Option<bool> maximized;
     auto operator==(const WindowCaptionState &) const -> bool = default;
 };
@@ -18,8 +18,8 @@ class WindowCaption {
     WindowCaptionState current_;
     state::Cell<WindowCaptionState> state_;
     compose::NodeRef bar_, actions_, maximize_;
-    Serial generation_{}, layout_revision_{};
-    bool regions_visible_{};
+    Serial generation_ {}, layout_revision_ {};
+    bool regions_visible_ {};
 
   public:
     WindowCaption(Application &app, state::Graph &graph, WindowDecoration requested);

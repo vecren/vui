@@ -5,11 +5,14 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 export namespace vui {
-enum class PlatformBackPhase { Begin, Progress, Cancel, Commit };
+enum class PlatformBackPhase { Begin,
+                               Progress,
+                               Cancel,
+                               Commit };
 
 struct PlatformBackGesture {
     PlatformBackPhase phase;
-    Scalar progress{};
+    Scalar progress {};
 };
 
 enum class EventType {
@@ -41,28 +44,48 @@ enum class EventType {
     InputReset,
     SemanticAction
 };
-enum class SemanticsAction { Activate, Increment, Decrement, ScrollForward, ScrollBackward, Focus, ScrollToPosition, LongPress };
+enum class SemanticsAction { Activate,
+                             Increment,
+                             Decrement,
+                             ScrollForward,
+                             ScrollBackward,
+                             Focus,
+                             ScrollToPosition,
+                             LongPress };
 enum class HapticFeedback { LongPress };
 struct SemanticsPosition {
-    Index row{}, column{};
+    Index row {}, column {};
     friend auto operator==(const SemanticsPosition &, const SemanticsPosition &) -> bool = default;
 };
 constexpr auto semantics_action_mask(SemanticsAction action) -> unsigned {
     auto index = static_cast<unsigned>(action);
     return index <= static_cast<unsigned>(SemanticsAction::LongPress) ? 1u << index : 0u;
 }
-enum class InputDelivery { EverySample, LatestWithHistory };
-enum class RoutePhase { Capture, Target, Bubble };
-enum class PointerButton { None, Primary, Secondary, Middle, Back, Forward };
-enum class PointerKind { Mouse, Pen, Touch };
-enum class CursorShape { Arrow, Grab, Grabbing, PointingHand };
+enum class InputDelivery { EverySample,
+                           LatestWithHistory };
+enum class RoutePhase { Capture,
+                        Target,
+                        Bubble };
+enum class PointerButton { None,
+                           Primary,
+                           Secondary,
+                           Middle,
+                           Back,
+                           Forward };
+enum class PointerKind { Mouse,
+                         Pen,
+                         Touch };
+enum class CursorShape { Arrow,
+                         Grab,
+                         Grabbing,
+                         PointingHand };
 struct PointerCursors {
     Option<CursorShape> hover, capture;
     auto operator==(const PointerCursors &) const -> bool = default;
 };
 struct PointerCursorState {
     CursorShape shape;
-    bool captured{};
+    bool captured {};
     auto operator==(const PointerCursorState &) const -> bool = default;
 };
 enum class Key {
@@ -113,18 +136,20 @@ enum class Key {
     Close,
     Exit
 };
-enum class ScrollUnit { Pixels, Lines };
+enum class ScrollUnit { Pixels,
+                        Lines };
 struct Modifiers {
-    bool shift{}, control{}, alt{}, meta{};
+    bool shift {}, control {}, alt {}, meta {};
     auto operator==(const Modifiers &) const -> bool = default;
 };
 using DeviceId = Serial;
 using SequenceId = Serial;
-enum class TimeOrigin { Native, Received };
+enum class TimeOrigin { Native,
+                        Received };
 struct SampleTime {
-    Serial clock{}, nanoseconds{};
-    Serial precision_ns{1'000'000};
-    TimeOrigin origin{TimeOrigin::Received};
+    Serial clock {}, nanoseconds {};
+    Serial precision_ns { 1'000'000 };
+    TimeOrigin origin { TimeOrigin::Received };
 };
 enum class CancelReason {
     None,
@@ -139,12 +164,27 @@ enum class CancelReason {
     ScopeChanged,
     InputLost
 };
-enum class NativeCaptureResult { Succeeded, Failed, Unsupported };
-enum class NativeTextInputResult { Succeeded, Failed, Unsupported };
-enum class ClipboardError { Unavailable, Failed, Unsupported, InvalidText, Limit };
-enum class InputError { InvalidId, InvalidEvent, InvalidSequence, Unavailable, Reentrant, Limit, FocusCaptured, FocusCancelled };
+enum class NativeCaptureResult { Succeeded,
+                                 Failed,
+                                 Unsupported };
+enum class NativeTextInputResult { Succeeded,
+                                   Failed,
+                                   Unsupported };
+enum class ClipboardError { Unavailable,
+                            Failed,
+                            Unsupported,
+                            InvalidText,
+                            Limit };
+enum class InputError { InvalidId,
+                        InvalidEvent,
+                        InvalidSequence,
+                        Unavailable,
+                        Reentrant,
+                        Limit,
+                        FocusCaptured,
+                        FocusCancelled };
 struct TextInputSelection {
-    Index start{};
+    Index start {};
     Option<Index> end;
     auto operator==(const TextInputSelection &) const -> bool = default;
 };
@@ -170,7 +210,7 @@ class TextInput {
     TextInput(TextInput &&) = default;
     auto operator=(TextInput &&) -> TextInput & = default;
     static auto create(ref<str> text, Option<TextInputSelection> selection = {}) -> Result<TextInput, InputError> {
-        if (text->len() > usize(~Index{}))
+        if (text->len() > usize(~Index {}))
             return Err(InputError::Limit);
         if (selection.is_some() &&
             (usize(selection->start) > text->len() || !text->is_char_boundary(usize(selection->start)) ||
@@ -186,19 +226,19 @@ class TextInput {
     }
 };
 struct TextPreeditCursor {
-    Index anchor{}, cursor{};
-    bool visible{true};
-    bool has_range{};
+    Index anchor {}, cursor {};
+    bool visible { true };
+    bool has_range {};
     auto operator==(const TextPreeditCursor &) const -> bool = default;
 };
 struct TextSurroundingRevision {
-    Serial text{};
-    Index anchor{}, cursor{};
+    Serial text {};
+    Index anchor {}, cursor {};
     auto operator==(const TextSurroundingRevision &) const -> bool = default;
 };
 struct TextInputEditing {
     TextInput text;
-    Index anchor{}, cursor{};
+    Index anchor {}, cursor {};
     Option<TextInputSelection> composition;
     auto present() const -> bool { return text.present(); }
     auto valid() const -> bool {
@@ -221,7 +261,7 @@ struct TextInputTransaction {
     TextInput commit;
     TextInput preedit;
     Option<TextPreeditCursor> preedit_cursor;
-    Index delete_before{}, delete_after{};
+    Index delete_before {}, delete_after {};
     Option<TextSurroundingRevision> expected_surrounding;
     TextInputEditing editing;
     auto valid() const -> bool {
@@ -269,21 +309,22 @@ class TextTransaction {
         return data_.is_some() ? data_->as_ptr().as_raw_ptr() : nullptr;
     }
 };
-enum class TextChangeCause { InputMethod, Other };
+enum class TextChangeCause { InputMethod,
+                             Other };
 struct TextSurroundingRange {
     TextBoundaries text;
-    Index start{}, end{}, anchor{}, cursor{};
+    Index start {}, end {}, anchor {}, cursor {};
     auto view() const -> ref<str> { return text.text()->get(usize(start), usize(end)).unwrap(); }
 };
 struct TextSurrounding {
     TextBoundaries text;
-    Index anchor{}, cursor{};
+    Index anchor {}, cursor {};
     auto present() const -> bool { return text.present(); }
     auto valid() const -> bool {
         if (!present())
             return anchor == 0 && cursor == 0;
         auto content = text.text();
-        return content->len() <= usize(~Index{}) && usize(anchor) <= content->len() &&
+        return content->len() <= usize(~Index {}) && usize(anchor) <= content->len() &&
                usize(cursor) <= content->len() && content->is_char_boundary(usize(anchor)) &&
                content->is_char_boundary(usize(cursor));
     }
@@ -304,13 +345,13 @@ struct TextSurrounding {
             ++start;
         while (end > high && !content->is_char_boundary(usize(end)))
             --end;
-        return Some(TextSurroundingRange{TextBoundaries(text), start, end, anchor - start, cursor - start});
+        return Some(TextSurroundingRange { TextBoundaries(text), start, end, anchor - start, cursor - start });
     }
     auto operator==(const TextSurrounding &) const -> bool = default;
 };
 struct TextInputComposition {
     TextSurrounding display;
-    Index start{}, end{};
+    Index start {}, end {};
     auto present() const -> bool { return display.present(); }
     auto valid() const -> bool {
         if (!present())
@@ -320,22 +361,23 @@ struct TextInputComposition {
     }
     auto operator==(const TextInputComposition &) const -> bool = default;
 };
-enum class TextInputAction { Default, Search };
+enum class TextInputAction { Default,
+                             Search };
 constexpr auto valid_text_input_action(TextInputAction action) -> bool {
     return action == TextInputAction::Default || action == TextInputAction::Search;
 }
 struct TextInputRequest {
-    Serial session{};
+    Serial session {};
     Rect area;
-    TextInputAction action{};
-    bool secure{};
+    TextInputAction action {};
+    bool secure {};
     auto valid() const -> bool { return session != 0 && area.valid() && valid_text_input_action(action); }
     auto operator==(const TextInputRequest &) const -> bool = default;
 };
 struct TextInputState {
     TextInputRequest request;
     TextSurrounding surrounding;
-    TextChangeCause change_cause{TextChangeCause::Other};
+    TextChangeCause change_cause { TextChangeCause::Other };
     TextInputComposition composition;
     auto valid() const -> bool {
         return request.valid() && surrounding.valid() && (!request.secure || !surrounding.present()) &&
@@ -344,7 +386,10 @@ struct TextInputState {
     }
     auto operator==(const TextInputState &) const -> bool = default;
 };
-enum class ScrollPhase { Unknown, Begin, Update, End };
+enum class ScrollPhase { Unknown,
+                         Begin,
+                         Update,
+                         End };
 struct PointerSample {
     SampleTime time;
     Point position;
@@ -353,52 +398,52 @@ struct PointerSample {
     Option<Scalar> twist;
 };
 struct InputWork {
-    Serial routes{}, observations{}, claims{}, handlers_examined{}, behaviors_examined{};
+    Serial routes {}, observations {}, claims {}, handlers_examined {}, behaviors_examined {};
 };
 struct InputEvent {
-    EventType type{EventType::PointerMove};
-    Index pointer{};
-    Point position{};
-    PointerButton button{};
-    PointerKind pointer_kind{};
-    Key key{};
-    Modifiers modifiers{};
-    bool repeat{};
+    EventType type { EventType::PointerMove };
+    Index pointer {};
+    Point position {};
+    PointerButton button {};
+    PointerKind pointer_kind {};
+    Key key {};
+    Modifiers modifiers {};
+    bool repeat {};
     Point scroll_delta;
-    ScrollUnit scroll_unit{ScrollUnit::Pixels};
+    ScrollUnit scroll_unit { ScrollUnit::Pixels };
     Option<InputStamp> stamp;
-    DeviceId device{};
-    SequenceId sequence{};
+    DeviceId device {};
+    SequenceId sequence {};
     SampleTime sample_time;
     // Borrowed for the current input batch and callbacks.
     slice<PointerSample> history;
     Option<Scalar> pressure;
-    ScrollPhase scroll_phase{ScrollPhase::Unknown};
+    ScrollPhase scroll_phase { ScrollPhase::Unknown };
     Option<bool> momentum;
-    Serial coordinate_generation{};
-    CancelReason cancel_reason{CancelReason::None};
+    Serial coordinate_generation {};
+    CancelReason cancel_reason { CancelReason::None };
     Option<Serial> age_at_receipt_ns;
-    Serial history_lost{};
+    Serial history_lost {};
     Option<Point> tilt;
     Option<Scalar> twist;
     TextInput text;
-    Serial text_session{};
+    Serial text_session {};
     TextTransaction transaction;
-    Serial clipboard_request{};
+    Serial clipboard_request {};
     Option<ClipboardError> clipboard_error;
-    Serial activation{};
+    Serial activation {};
     Option<bool> window_focused;
-    SemanticsAction semantic_action{};
+    SemanticsAction semantic_action {};
     Option<SemanticsPosition> semantic_position;
     Option<Serial> semantic_text_link;
-    bool scroll_discrete{};
+    bool scroll_discrete {};
 };
 struct RoutedEvent {
     InputEvent input;
     UiId target, current;
-    RoutePhase phase{};
+    RoutePhase phase {};
     Point local;
-    Serial ui_revision{};
+    Serial ui_revision {};
 };
 struct InputPacket {
     const InputEvent &input;

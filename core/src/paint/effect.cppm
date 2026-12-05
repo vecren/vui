@@ -11,18 +11,20 @@ export namespace vui {
 inline constexpr Index max_effect_inputs = 8;
 inline constexpr Index max_backdrop_passes = 8;
 struct EffectLayout {
-    Index abi_version{1}, sampler_count{1}, params_bytes{};
-    auto input_capacity() const -> Index { return abi_version == 1 ? 4 : abi_version == 2 ? max_effect_inputs : 0; }
+    Index abi_version { 1 }, sampler_count { 1 }, params_bytes {};
+    auto input_capacity() const -> Index { return abi_version == 1 ? 4 : abi_version == 2 ? max_effect_inputs
+                                                                                          : 0; }
     auto valid() const -> bool {
         return sampler_count >= 1 && sampler_count <= input_capacity() && params_bytes <= 1024;
     }
     friend auto operator==(const EffectLayout &, const EffectLayout &) -> bool = default;
 };
 
-enum class EffectScale { Full, Half };
+enum class EffectScale { Full,
+                         Half };
 struct BackdropSampling {
-    Scalar padding_x{}, padding_y{};
-    EffectScale scale{EffectScale::Full};
+    Scalar padding_x {}, padding_y {};
+    EffectScale scale { EffectScale::Full };
     auto valid() const -> bool {
         return finite(padding_x) && finite(padding_y) && padding_x >= 0 && padding_y >= 0 &&
                (scale == EffectScale::Full || scale == EffectScale::Half);
@@ -30,7 +32,10 @@ struct BackdropSampling {
     friend auto operator==(const BackdropSampling &, const BackdropSampling &) -> bool = default;
 };
 
-enum class EffectError { InvalidProgram, InvalidBindings, UnsupportedTarget, Limit };
+enum class EffectError { InvalidProgram,
+                         InvalidBindings,
+                         UnsupportedTarget,
+                         Limit };
 
 namespace detail {
 struct EffectProgramAccess;
@@ -64,7 +69,7 @@ struct EffectProgramAccess {
 }
 
 class EffectParams {
-    Serial program_id_{};
+    Serial program_id_ {};
     Bytes bytes_;
     EffectParams(Serial program_id, Bytes bytes) : program_id_(program_id), bytes_(rstd::move(bytes)) {}
     friend auto effect_params(const EffectProgram &, Bytes) -> Result<EffectParams, EffectError>;
@@ -77,10 +82,10 @@ class EffectParams {
         return *this;
     }
     EffectParams(EffectParams &&other) noexcept
-        : EffectParams(rstd::exchange(other.program_id_, Serial{}), rstd::move(other.bytes_)) {}
+        : EffectParams(rstd::exchange(other.program_id_, Serial {}), rstd::move(other.bytes_)) {}
     auto operator=(EffectParams &&other) noexcept -> EffectParams & {
         if (this != &other) {
-            program_id_ = rstd::exchange(other.program_id_, Serial{});
+            program_id_ = rstd::exchange(other.program_id_, Serial {});
             bytes_ = rstd::move(other.bytes_);
         }
         return *this;
@@ -92,22 +97,22 @@ class EffectParams {
 auto effect_params(const EffectProgram &program, Bytes uniforms) -> Result<EffectParams, EffectError>;
 
 struct BackdropCapture {
-    Scalar padding_x{}, padding_y{};
-    EffectScale scale{EffectScale::Full};
-    Index max_extent{2048};
+    Scalar padding_x {}, padding_y {};
+    EffectScale scale { EffectScale::Full };
+    Index max_extent { 2048 };
     friend auto operator==(const BackdropCapture &, const BackdropCapture &) -> bool = default;
 };
 
 struct BackdropPass {
     class Inputs {
-        Index count_{};
-        Index slots_[max_effect_inputs]{};
+        Index count_ {};
+        Index slots_[max_effect_inputs] {};
 
       public:
         constexpr Inputs() = default;
         template <class... I>
             requires(sizeof...(I) < max_effect_inputs)
-        constexpr Inputs(Index first, I... rest) : count_(1 + sizeof...(I)), slots_{first, Index(rest)...} {}
+        constexpr Inputs(Index first, I... rest) : count_(1 + sizeof...(I)), slots_ { first, Index(rest)... } {}
         constexpr auto count() const -> Index { return count_; }
         constexpr auto operator[](Index i) const -> Index { return slots_[i]; }
     };
@@ -144,15 +149,15 @@ class EffectTextureSource {
 struct EffectTexture {
     EffectTextureSource source;
     Option<Rect> source_pixels;
-    ImageSampling sampling{ImageSampling::Linear};
+    ImageSampling sampling { ImageSampling::Linear };
 
     static auto image(ImageData data, Option<Rect> source_pixels = None(),
                       ImageSampling sampling = ImageSampling::Linear) -> EffectTexture {
-        return {EffectTextureSource::Image(rstd::move(data)), source_pixels, sampling};
+        return { EffectTextureSource::Image(rstd::move(data)), source_pixels, sampling };
     }
     static auto content(ContentSource source, Option<Rect> source_pixels = None(),
                         ImageSampling sampling = ImageSampling::Linear) -> EffectTexture {
-        return {EffectTextureSource::Content(rstd::move(source)), source_pixels, sampling};
+        return { EffectTextureSource::Content(rstd::move(source)), source_pixels, sampling };
     }
     auto pixels_in(Size extent) const -> Option<Rect>;
 };

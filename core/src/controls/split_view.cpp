@@ -8,8 +8,8 @@ namespace {
 struct SplitState;
 auto state_key() -> NodeStateKey;
 auto state_for(UiDocument &, UiId) -> Rc<SplitState>;
-auto ui_error(UiError error) -> ControlError { return {Some(error), {}}; }
-auto input_error(InputError error) -> ControlError { return {{}, Some(error)}; }
+auto ui_error(UiError error) -> ControlError { return { Some(error), {} }; }
+auto input_error(InputError error) -> ControlError { return { {}, Some(error) }; }
 
 struct SplitState {
     struct Grab {
@@ -19,14 +19,14 @@ struct SplitState {
         Scalar origin;
         Size viewport;
         Transform content_to_surface;
-        bool captured{};
+        bool captured {};
     };
     struct Pane {
-        SpringTransition spring{1};
-        Scalar progress{1};
+        SpringTransition spring { 1 };
+        Scalar progress { 1 };
         Option<Scalar> expanded_extent;
-        bool expanded{true}, running{}, clipped_to_zero{}, enabled{true};
-        Serial generation{};
+        bool expanded { true }, running {}, clipped_to_zero {}, enabled { true };
+        Serial generation {};
         Binding completion;
     };
 
@@ -39,7 +39,7 @@ struct SplitState {
     Option<Size> viewport;
     Option<Grab> grab;
     Vec<PointerKey> hovered;
-    bool pointer_available{}, presented{};
+    bool pointer_available {}, presented {};
     SplitViewStatus published;
     PointerCursors divider_cursors;
     Signal<void(SplitViewStatus)> changed;
@@ -76,9 +76,11 @@ struct SplitState {
             value.axis.trailing.preferred = *previous[1];
         value.axis.leading.visible = pane_visible(usize(0));
         value.axis.trailing.visible = pane_visible(usize(1));
-        auto reveal = [](const Pane &pane) -> SplitPaneReveal { return {pane.progress, pane.expanded_extent}; };
+        auto reveal = [](const Pane &pane) -> SplitPaneReveal {
+            return { pane.progress, pane.expanded_extent };
+        };
         if (panes[0].running || panes[1].running)
-            value.reveal = Some(SplitAxisReveal{reveal(panes[0]), reveal(panes[1])});
+            value.reveal = Some(SplitAxisReveal { reveal(panes[0]), reveal(panes[1]) });
         else
             value.reveal = None();
         return value;
@@ -104,30 +106,30 @@ struct SplitState {
             main_min = host_layout_extent(host(context.node_id()), *main_max);
             main_max = Some(main_min);
         }
-        Size natural{};
+        Size natural {};
         if (context.child_count() == usize(1)) {
             auto measured = context.measure_child(usize(0), content);
             if (!measured)
                 return Err(measured.unwrap_err());
             natural = measured.unwrap();
         }
-        return Ok(Size{limits.max_width.unwrap_or(rstd::cmp::max(limits.min_width, natural.width)),
-                       limits.max_height.unwrap_or(rstd::cmp::max(limits.min_height, natural.height))});
+        return Ok(Size { limits.max_width.unwrap_or(rstd::cmp::max(limits.min_width, natural.width)),
+                         limits.max_height.unwrap_or(rstd::cmp::max(limits.min_height, natural.height)) });
     }
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         if (context.node_id() != view) {
             auto i = host(context.node_id());
             if (panes[i.to_primitive()].running) {
-                auto clipped = context.set_clip({true, {0, 0, size.width, size.height}, 0});
+                auto clipped = context.set_clip({ true, { 0, 0, size.width, size.height }, 0 });
                 if (!clipped)
                     return clipped;
             }
             if (context.child_count() == usize(0))
-                return Ok(empty{});
+                return Ok(empty {});
             auto extent = host_layout_extent(i, main_extent(size));
-            auto start = i == usize(0) && pane_visible(usize(1)) ? main_extent(size) - extent : Scalar{};
-            auto slot = horizontal() ? Rect{start, 0, extent, size.height} : Rect{0, start, size.width, extent};
-            return context.place_child(usize(0), {slot, {slot.width, slot.height}, {}});
+            auto start = i == usize(0) && pane_visible(usize(1)) ? main_extent(size) - extent : Scalar {};
+            auto slot = horizontal() ? Rect { start, 0, extent, size.height } : Rect { 0, start, size.width, extent };
+            return context.place_child(usize(0), { slot, { slot.width, slot.height }, {} });
         }
         if (viewport != Some(size))
             for (auto &pane : panes)
@@ -146,14 +148,14 @@ struct SplitState {
     }
     auto status() const -> SplitViewStatus {
         const bool resizable = resize_range().is_some();
-        return {settings.orientation, resizable, grab && grab->captured, resizable && !hovered.is_empty()};
+        return { settings.orientation, resizable, grab && grab->captured, resizable && !hovered.is_empty() };
     }
     void publish() {
         auto current = status();
         if (published == current)
             return;
         if (published.resizable != current.resizable && parts.divider)
-            (void)session.input().set_pointer_cursors(*parts.divider, current.resizable ? divider_cursors : PointerCursors{});
+            (void)session.input().set_pointer_cursors(*parts.divider, current.resizable ? divider_cursors : PointerCursors {});
         published = current;
         (void)changed.emit(current);
     }
@@ -168,18 +170,19 @@ struct SplitState {
     }
     auto sync_hosts() -> Result<empty, UiError> {
         auto &ui = session.document();
-        for (usize i{}; i < usize(2); ++i) {
+        for (usize i {}; i < usize(2); ++i) {
             NodeStyle style;
             style.visible = pane_visible(i);
             const auto &pane = panes[i.to_primitive()];
             style.enabled = pane.enabled && pane.expanded;
             auto applied = ui.patch_style(
-                pane_node(i), NodeStylePatch::select(style, {NodeStyleField::Visible, NodeStyleField::Enabled}));
+                pane_node(i),
+                NodeStylePatch::select(style, { NodeStyleField::Visible, NodeStyleField::Enabled }));
             if (!applied)
                 return applied;
         }
         return parts.divider ? ui.set_visible(*parts.divider, resolved_layout().shows_divider())
-                             : Result<empty, UiError>(Ok(empty{}));
+                             : Result<empty, UiError>(Ok(empty {}));
     }
     auto complete_after_layout(usize i) -> Result<empty, UiError> {
         auto &ui = session.document();
@@ -196,17 +199,17 @@ struct SplitState {
                 return;
             pane.completion.disconnect();
             if (geometry && geometry->visible)
-                (void)state.completed.emit({i == usize(0) ? SplitSide::Leading : SplitSide::Trailing, pane.expanded});
+                (void)state.completed.emit({ i == usize(0) ? SplitSide::Leading : SplitSide::Trailing, pane.expanded });
         });
         if (!observer)
             return Err(observer.unwrap_err());
         pane.completion = rstd::move(observer).unwrap();
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto set_expanded(usize i, bool expanded, Option<SpringSpec> spring) -> Result<empty, ControlError> {
         auto &pane = panes[i.to_primitive()];
         if (pane.expanded == expanded)
-            return Ok(empty{});
+            return Ok(empty {});
         auto &ui = session.document();
         auto now = ui.animation_sample_time().unwrap_or(0);
         pane.completion.disconnect();
@@ -218,7 +221,7 @@ struct SplitState {
                 pane.spring.snap(0, now);
             pane.spring.retarget(expanded ? 1 : 0, now, *spring);
             pane.running = true;
-            pane.progress = rstd::cmp::max(Scalar{}, pane.spring.sample(now).value);
+            pane.progress = rstd::cmp::max(Scalar {}, pane.spring.sample(now).value);
             refresh_expanded_extents(*viewport);
             if (!session.motion().request(motion.id))
                 return Err(ui_error(UiError::Routing));
@@ -239,7 +242,7 @@ struct SplitState {
                 return Err(ui_error(done.unwrap_err()));
         }
         publish();
-        return Ok(empty{});
+        return Ok(empty {});
     }
     static void snap(Pane &pane, Serial now) {
         pane.progress = pane.expanded ? 1 : 0;
@@ -254,7 +257,7 @@ struct SplitState {
         auto invalidated = session.document().invalidate_layout(pane_node(i));
         if (!invalidated)
             return invalidated;
-        return notify ? complete_after_layout(i) : Result<empty, UiError>(Ok(empty{}));
+        return notify ? complete_after_layout(i) : Result<empty, UiError>(Ok(empty {}));
     }
     void view_placed(const Option<RelativeGeometry> &placement) {
         presented = placement && placement->visible;
@@ -262,8 +265,8 @@ struct SplitState {
             cancel_grab();
         if (!presented) {
             auto now = session.document().animation_sample_time().unwrap_or(0);
-            bool settled{};
-            for (usize i{}; i < usize(2); ++i) {
+            bool settled {};
+            for (usize i {}; i < usize(2); ++i) {
                 auto &pane = panes[i.to_primitive()];
                 pane.completion.disconnect();
                 if (pane.running) {
@@ -277,8 +280,8 @@ struct SplitState {
         publish();
     }
     auto sample(MotionContext &context, FrameTiming) -> Result<MotionStatus, MotionError> {
-        bool needs_layout{}, running{};
-        for (usize i{}; i < usize(2); ++i) {
+        bool needs_layout {}, running {};
+        for (usize i {}; i < usize(2); ++i) {
             auto &pane = panes[i.to_primitive()];
             if (!pane.running)
                 continue;
@@ -288,7 +291,7 @@ struct SplitState {
                 needs_layout = true;
                 continue;
             }
-            auto p = rstd::cmp::max(Scalar{}, pane.spring.sample(context.now_ns()).value);
+            auto p = rstd::cmp::max(Scalar {}, pane.spring.sample(context.now_ns()).value);
             pane.clipped_to_zero |= !pane.expanded && p == 0;
             if (pane.clipped_to_zero)
                 p = 0;
@@ -312,12 +315,14 @@ struct SplitState {
     }
     void handle(EventContext &context, const RoutedEvent &event) {
         const auto &in = event.input;
-        const PointerKey pointer{in.device, in.pointer};
+        const PointerKey pointer { in.device, in.pointer };
         const bool owns = grab && grab->pointer == pointer && grab->sequence == in.sequence;
         if (in.type == EventType::CaptureLost || in.type == EventType::PointerCancel ||
             in.type == EventType::PointerLeave) {
             if (in.type != EventType::CaptureLost)
-                hovered.retain([&](auto item) { return item != pointer; });
+                hovered.retain([&](auto item) {
+                    return item != pointer;
+                });
             if (owns && in.type != EventType::PointerLeave)
                 grab = None();
             publish();
@@ -325,7 +330,7 @@ struct SplitState {
         }
         if (in.type == EventType::PointerEnter) {
             if (in.pointer_kind != PointerKind::Touch) {
-                bool found{};
+                bool found {};
                 for (auto item : hovered)
                     found |= item == pointer;
                 if (!found)
@@ -359,8 +364,8 @@ struct SplitState {
             if (!point || !resize_range())
                 return;
             auto now = context.document().animation_sample_time().unwrap_or(0);
-            bool settled{};
-            for (usize i{}; i < usize(2); ++i)
+            bool settled {};
+            for (usize i {}; i < usize(2); ++i)
                 if (panes[i.to_primitive()].running) {
                     if (!finish_pane(i, now, true))
                         return;
@@ -375,8 +380,7 @@ struct SplitState {
                 in.pointer_kind == PointerKind::Mouse ? PointerCaptureMode::Exclusive : PointerCaptureMode::Routed;
             if (!context.capture_pointer(mode))
                 return;
-            grab = Some(Grab{pointer, in.sequence, *range, *point, *viewport, *transform,
-                             session.input().captured(pointer.pointer, pointer.device) == parts.divider});
+            grab = Some(Grab { pointer, in.sequence, *range, *point, *viewport, *transform, session.input().captured(pointer.pointer, pointer.device) == parts.divider });
         } else {
             if (!point || !viewport || *viewport != grab->viewport || *transform != grab->content_to_surface) {
                 grab = None();
@@ -400,10 +404,10 @@ struct SplitState {
     }
 };
 
-auto state_key() -> NodeStateKey { return {rstd::any::TypeId::of<SplitState>(), 0}; }
+auto state_key() -> NodeStateKey { return { rstd::any::TypeId::of<SplitState>(), 0 }; }
 auto state_for(UiDocument &ui, UiId id) -> Rc<SplitState> {
     auto stored = ui.state<Rc<SplitState>>(id, state_key());
-    return stored ? *stored : Rc<SplitState>{};
+    return stored ? *stored : Rc<SplitState> {};
 }
 auto valid(const SplitLayout &layout) -> bool {
     return (layout.orientation == SplitOrientation::Horizontal || layout.orientation == SplitOrientation::Vertical) &&
@@ -436,7 +440,7 @@ auto SplitView::attach(UiSession &session, UiId view, SplitViewParts parts, Spli
     if (!motion)
         return Err(ui_error(UiError::Routing));
     value.motion = rstd::move(motion).unwrap();
-    for (usize i{}; i < usize(2); ++i) {
+    for (usize i {}; i < usize(2); ++i) {
         auto node = value.pane_node(i);
         auto style = ui.base_style(node);
         if (!style)
@@ -486,7 +490,7 @@ auto SplitView::attach(UiSession &session, UiId view, SplitViewParts parts, Spli
         return Err(ui_error(bound.unwrap_err()));
     value.layout = rstd::move(bound).unwrap();
     auto attached = ui.attach_state(view, rstd::move(state), state_key());
-    return attached ? Result<empty, ControlError>(Ok(empty{})) : Err(ui_error(attached.unwrap_err()));
+    return attached ? Result<empty, ControlError>(Ok(empty {})) : Err(ui_error(attached.unwrap_err()));
 }
 
 auto SplitView::configure(UiDocument &ui, UiId view, SplitLayout layout) -> Result<empty, ControlError> {
@@ -497,11 +501,11 @@ auto SplitView::configure(UiDocument &ui, UiId view, SplitLayout layout) -> Resu
         return Err(ui_error(UiError::InvalidValue));
     auto &value = *state.get();
     if (value.settings == layout)
-        return Ok(empty{});
+        return Ok(empty {});
     const auto rotated = value.settings.orientation != layout.orientation;
     value.settings = layout;
     const auto now = ui.animation_sample_time().unwrap_or(0);
-    for (usize i{}; i < usize(2); ++i) {
+    for (usize i {}; i < usize(2); ++i) {
         auto &pane = value.panes[i.to_primitive()];
         if (!value.pane_limits(i).visible) {
             pane.completion.disconnect();
@@ -522,7 +526,7 @@ auto SplitView::configure(UiDocument &ui, UiId view, SplitLayout layout) -> Resu
     if (!invalidated)
         return Err(ui_error(invalidated.unwrap_err()));
     value.publish();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto SplitView::status(UiDocument &ui, UiId view) -> Result<SplitViewStatus, UiError> {
@@ -537,12 +541,12 @@ auto SplitView::set_divider_cursors(UiDocument &ui, UiId view, PointerCursors cu
     auto &value = *state.get();
     if (value.parts.divider) {
         auto result = value.session.input().set_pointer_cursors(*value.parts.divider,
-                                                                value.status().resizable ? cursors : PointerCursors{});
+                                                                value.status().resizable ? cursors : PointerCursors {});
         if (!result)
             return Err(input_error(result.unwrap_err()));
     }
     value.divider_cursors = cursors;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto SplitView::pane_status(UiDocument &ui, UiId view, SplitSide side) -> Result<SplitPaneStatus, UiError> {
@@ -552,7 +556,7 @@ auto SplitView::pane_status(UiDocument &ui, UiId view, SplitSide side) -> Result
     if (side != SplitSide::Leading && side != SplitSide::Trailing)
         return Err(UiError::InvalidValue);
     const auto &pane = state.get()->panes[side == SplitSide::Leading ? 0 : 1];
-    return Ok(SplitPaneStatus{pane.expanded, pane.running || pane.completion.alive(), pane.progress});
+    return Ok(SplitPaneStatus { pane.expanded, pane.running || pane.completion.alive(), pane.progress });
 }
 
 auto SplitView::set_expanded(UiDocument &ui, UiId view, SplitSide side, bool expanded, Option<SpringSpec> spring)
@@ -570,7 +574,10 @@ auto SplitView::observe(UiDocument &ui, UiId view, Observer observer) -> Result<
     if (!state)
         return Err(ui_error(UiError::InvalidId));
     auto connected = state.get()->changed.connect(
-        ui.bindings(), [callback = rstd::move(observer)](SplitViewStatus value) mutable { (*callback)(value); });
+        ui.bindings(),
+        [callback = rstd::move(observer)](SplitViewStatus value) mutable {
+            (*callback)(value);
+        });
     return connected ? Result<Binding, ControlError>(Ok(rstd::move(connected).unwrap()))
                      : Err(ui_error(UiError::Limit));
 }
@@ -580,7 +587,10 @@ auto SplitView::observe_completion(UiDocument &ui, UiId view, CompletionObserver
     if (!state)
         return Err(ui_error(UiError::InvalidId));
     auto connected = state.get()->completed.connect(
-        ui.bindings(), [callback = rstd::move(observer)](SplitPaneCompletion value) mutable { (*callback)(value); });
+        ui.bindings(),
+        [callback = rstd::move(observer)](SplitPaneCompletion value) mutable {
+            (*callback)(value);
+        });
     return connected ? Result<Binding, ControlError>(Ok(rstd::move(connected).unwrap()))
                      : Err(ui_error(UiError::Limit));
 }

@@ -6,12 +6,16 @@ import :persistent_index;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class PublishError { Busy, ForeignDocument, StaleUpdate, WrongAcknowledgement, Limit };
+enum class PublishError { Busy,
+                          ForeignDocument,
+                          StaleUpdate,
+                          WrongAcknowledgement,
+                          Limit };
 struct SceneBuildStats {
-    Serial checked{}, operations{}, initial_scans{}, full_fallbacks{};
+    Serial checked {}, operations {}, initial_scans {}, full_fallbacks {};
 };
 struct BuildTimings {
-    Serial document{}, ui_revision{}, scene_session{}, base_revision{};
+    Serial document {}, ui_revision {}, scene_session {}, base_revision {};
     CpuTiming build;
     Option<TransactionHeader> transaction;
     Option<PublishError> error;
@@ -25,9 +29,9 @@ class UiFrame {
     };
     rstd::sync::Arc<Data> data_;
     UiFrame(UiUpdate update, Generations generations, FramePlan plan)
-        : data_(rstd::sync::Arc<Data>::make(Data{rstd::move(update), rstd::move(generations), rstd::move(plan)})) {}
+        : data_(rstd::sync::Arc<Data>::make(Data { rstd::move(update), rstd::move(generations), rstd::move(plan) })) {}
     auto id(UiId node) const -> RenderId {
-        return {identity().scene_session, node.slot, *data_->generations.get(node.slot)};
+        return { identity().scene_session, node.slot, *data_->generations.get(node.slot) };
     }
     friend class VisualBuilder;
 
@@ -56,13 +60,13 @@ class VisualBuilder {
         UiFrame::Generations generations;
         Serial revision;
     };
-    Serial session_, document_{}, applied_revision_{}, next_generation_{1};
+    Serial session_, document_ {}, applied_revision_ {}, next_generation_ { 1 };
     Option<Published> applied_, pending_;
     Option<BuildTimings> last_timings_;
     SceneBuildStats last_work_;
 
     auto id(const Published &state, UiId ui) const -> RenderId {
-        return {session_, ui.slot, *state.generations.get(ui.slot)};
+        return { session_, ui.slot, *state.generations.get(ui.slot) };
     }
     auto children(const UiVisual &visual, const Published &state) const -> Children {
         Vec<RenderId> result;
@@ -77,7 +81,7 @@ class VisualBuilder {
         const auto second = b.stacking_order();
         if (first.len() != second.len())
             return false;
-        for (usize i{}; i < first.len(); ++i)
+        for (usize i {}; i < first.len(); ++i)
             if (first[i] != second[i])
                 return false;
         return true;
@@ -102,7 +106,7 @@ class VisualBuilder {
     auto last_build_timings() const -> Option<BuildTimings> { return last_timings_; }
     auto last_build_stats() const -> SceneBuildStats { return last_work_; }
     auto build(UiUpdate update, DiagnosticsOptions options = {}) -> Result<RenderTransaction, PublishError> {
-        BuildTimings sample{update.document(), update.revision(), session_, applied_revision_, {}, {}, {}};
+        BuildTimings sample { update.document(), update.revision(), session_, applied_revision_, {}, {}, {} };
         CpuTimer timer(options.timings ? &sample.build : nullptr);
         auto result = build_impl(rstd::move(update));
         timer.pause();
@@ -128,7 +132,7 @@ class VisualBuilder {
     auto acknowledge(const ApplyEvent &event) -> Result<empty, PublishError> {
         if (pending_.is_none())
             return Err(PublishError::WrongAcknowledgement);
-        Serial session{}, revision{}, ui_revision{};
+        Serial session {}, revision {}, ui_revision {};
         if (event.is_Applied()) {
             const auto &applied = event.as_Applied().value;
             session = applied.session;
@@ -147,7 +151,7 @@ class VisualBuilder {
             applied_ = pending_.take();
         } else
             pending_ = None();
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 } // namespace vui

@@ -19,20 +19,20 @@ auto caption_bounds(const InputSnapshot &snapshot, const compose::NodeRef &node)
     if (!transform)
         return None();
     const auto bounds = visual->layout_bounds;
-    const auto origin = transform->map({bounds.x, bounds.y});
-    return Some(Rect{origin.x, origin.y, bounds.width, bounds.height});
+    const auto origin = transform->map({ bounds.x, bounds.y });
+    return Some(Rect { origin.x, origin.y, bounds.width, bounds.height });
 }
 } // namespace
 
 WindowCaption::WindowCaption(Application &app, state::Graph &graph, WindowDecoration requested)
-    : app_(app), requested_(requested), current_{.visible = requested == WindowDecoration::Client},
+    : app_(app), requested_(requested), current_ { .visible = requested == WindowDecoration::Client },
       state_(graph.cell(current_).unwrap()) {}
 
 auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
     auto &window = app_.window();
     const auto decoration = window.decoration().unwrap_or(requested_);
     const auto visible = decoration == WindowDecoration::Client && window.mode() != Some(WindowMode::Fullscreen);
-    const WindowCaptionState next{visible, visible ? window.maximized() : None<bool>()};
+    const WindowCaptionState next { visible, visible ? window.maximized() : None<bool>() };
     if (current_ != next) {
         if (next.visible && !current_.visible) {
             bar_ = {};
@@ -52,19 +52,24 @@ auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
 auto WindowCaption::controls(const WindowCaptionState &state) const -> compose::WindowCaptionControls {
     using Action = compose::WindowCaptionAction;
     auto *app = &app_;
-    compose::WindowCaptionControls controls{bar_, actions_};
+    compose::WindowCaptionControls controls { bar_, actions_ };
     if (!state.visible)
         return controls;
     Vec<compose::WindowCaptionButton> buttons;
     buttons.reserve(usize(3));
-    buttons.push({Action::Minimize, compose::Action<void()>{[app] { (void)app->window().minimize(); }}});
-    buttons.push({state.maximized == Some(true) ? Action::Restore : Action::Maximize,
-                  compose::Action<void()>{[app] {
-                      if (auto maximized = app->window().maximized())
-                          (void)app->window().set_maximized(!*maximized);
-                  }},
-                  Some(compose::NodeRef(maximize_)), state.maximized.is_some()});
-    buttons.push({Action::Close, compose::Action<void()>{[app] { app->request_close(); }}});
+    buttons.push({ Action::Minimize, compose::Action<void()> { [app] {
+                       (void)app->window().minimize();
+                   } } });
+    buttons.push({ state.maximized == Some(true) ? Action::Restore : Action::Maximize,
+                   compose::Action<void()> { [app] {
+                       if (auto maximized = app->window().maximized())
+                           (void)app->window().set_maximized(!*maximized);
+                   } },
+                   Some(compose::NodeRef(maximize_)),
+                   state.maximized.is_some() });
+    buttons.push({ Action::Close, compose::Action<void()> { [app] {
+                       app->request_close();
+                   } } });
     controls.buttons = make_rc<Vec<compose::WindowCaptionButton>>(rstd::move(buttons)).to_const();
     return controls;
 }
@@ -74,11 +79,11 @@ auto WindowCaption::publish(Serial generation, bool covered) -> Result<empty, Wi
     auto &input = app_.session().input();
     auto snapshot = input.snapshot();
     if (!generation || !snapshot || !window.configured())
-        return Ok(empty{});
+        return Ok(empty {});
     auto bar_id = bar_.id();
     const bool enabled = current_.visible && !covered && bar_id && input.pointer_scope_allows(*bar_id);
     if (generation_ == generation && layout_revision_ == snapshot->layout_revision() && regions_visible_ == enabled)
-        return Ok(empty{});
+        return Ok(empty {});
 
     Vec<WindowChromeRegion> regions;
     if (enabled) {
@@ -86,13 +91,13 @@ auto WindowCaption::publish(Serial generation, bool covered) -> Result<empty, Wi
         auto buttons = caption_bounds(*snapshot, actions_);
         auto maximize = caption_bounds(*snapshot, maximize_);
         if (!bar || !buttons || (current_.maximized && !maximize))
-            return Ok(empty{});
-        regions.push({*bar, WindowChromeRole::Drag});
-        regions.push({*buttons, WindowChromeRole::Client});
+            return Ok(empty {});
+        regions.push({ *bar, WindowChromeRole::Drag });
+        regions.push({ *buttons, WindowChromeRole::Client });
         if (current_.maximized)
-            regions.push({*maximize, WindowChromeRole::Maximize});
+            regions.push({ *maximize, WindowChromeRole::Maximize });
     } else if (!regions_visible_) {
-        return Ok(empty{});
+        return Ok(empty {});
     }
 
     auto applied = window.set_chrome_regions(regions.as_slice(), generation);
@@ -104,6 +109,6 @@ auto WindowCaption::publish(Serial generation, bool covered) -> Result<empty, Wi
     generation_ = generation;
     layout_revision_ = snapshot->layout_revision();
     regions_visible_ = enabled;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 } // namespace vui::host

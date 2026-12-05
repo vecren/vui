@@ -5,26 +5,29 @@ import :scroll_view;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 export namespace vui {
-enum class ScrollbarAxis { Horizontal, Vertical };
-enum class ScrollbarPageStep { Viewport, HandleFraction };
-enum class ScrollbarTrackPress { Page, Jump };
+enum class ScrollbarAxis { Horizontal,
+                           Vertical };
+enum class ScrollbarPageStep { Viewport,
+                               HandleFraction };
+enum class ScrollbarTrackPress { Page,
+                                 Jump };
 struct ScrollbarOptions {
-    ScrollbarAxis axis{ScrollbarAxis::Horizontal};
-    Scalar minimum_handle{8}, line_step{.1};
-    Insets handle_insets{};
-    ScrollbarPageStep page_step{ScrollbarPageStep::Viewport};
-    bool repeat_track{};
-    Scalar track_quantum{};
-    bool reverse_scroll{};
+    ScrollbarAxis axis { ScrollbarAxis::Horizontal };
+    Scalar minimum_handle { 8 }, line_step { .1 };
+    Insets handle_insets {};
+    ScrollbarPageStep page_step { ScrollbarPageStep::Viewport };
+    bool repeat_track {};
+    Scalar track_quantum {};
+    bool reverse_scroll {};
     // The absolute minimum wins when the available track cannot satisfy both limits.
-    Scalar maximum_handle_fraction{1};
-    ScrollbarTrackPress track_press{ScrollbarTrackPress::Page};
-    bool focus_on_press{true};
+    Scalar maximum_handle_fraction { 1 };
+    ScrollbarTrackPress track_press { ScrollbarTrackPress::Page };
+    bool focus_on_press { true };
     auto valid() const -> bool;
     auto operator==(const ScrollbarOptions &) const -> bool = default;
 };
 struct ScrollbarValue {
-    Scalar position{}, size{1};
+    Scalar position {}, size { 1 };
     auto valid() const -> bool {
         return finite(position) && position >= 0 && position <= 1 && finite(size) && size >= 0 && size <= 1;
     }
@@ -32,9 +35,9 @@ struct ScrollbarValue {
 };
 struct ScrollbarStatus {
     ScrollbarValue value;
-    bool dragging{}, repeating{};
+    bool dragging {}, repeating {};
     // The track includes the thumb. Only a press originating on the thumb sets thumb_pressed.
-    bool thumb_hovered{}, thumb_pressed{}, track_hovered{}, pressed{}, drag_moved{};
+    bool thumb_hovered {}, thumb_pressed {}, track_hovered {}, pressed {}, drag_moved {};
     auto operator==(const ScrollbarStatus &) const -> bool = default;
 };
 struct ScrollbarLayout {
@@ -51,7 +54,7 @@ struct ScrollbarLayout {
     auto bounds(Size size) const -> Rect;
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         auto rect = bounds(size);
-        return context.place_child(usize(), {rect, {rect.width, rect.height}, {}});
+        return context.place_child(usize(), { rect, { rect.width, rect.height }, {} });
     }
 };
 class ScrollbarState {
@@ -78,14 +81,14 @@ class ScrollbarState {
     ScrollbarOptions options_;
     ScrollbarValue value_;
     Option<PointerKey> pointer_;
-    Scalar grab_{};
-    bool layout_pending_{};
+    Scalar grab_ {};
+    bool layout_pending_ {};
     Option<PlacedThumb> placed_;
-    bool repeating_{}, thumb_pressed_{}, drag_moved_{};
+    bool repeating_ {}, thumb_pressed_ {}, drag_moved_ {};
     Vec<Hover> hover_;
     Size hover_size_;
     Point track_position_;
-    Serial press_generation_{}, repeat_sampled_{};
+    Serial press_generation_ {}, repeat_sampled_ {};
     Rc<Repeat> repeat_;
     MotionRegistration motion_;
     Signal<void(Scalar)> changed_;
@@ -94,11 +97,12 @@ class ScrollbarState {
     ScrollbarStatus published_;
     Binding lifetime_, metrics_, availability_;
     Option<ViewportMetrics> last_metrics_;
-    Serial generation_{};
+    Serial generation_ {};
     ScrollbarActivity scroll_activity_;
-    static auto bounded(Scalar value) -> Scalar { return value < 0 ? 0 : value > 1 ? 1 : value; }
+    static auto bounded(Scalar value) -> Scalar { return value < 0 ? 0 : value > 1 ? 1
+                                                                                   : value; }
     auto vertical() const -> bool { return options_.axis == ScrollbarAxis::Vertical; }
-    auto geometry() const -> ScrollbarLayout { return {options_, value_}; }
+    auto geometry() const -> ScrollbarLayout { return { options_, value_ }; }
     auto refresh_geometry(UiDocument &, UiId) -> Result<empty, UiError>;
     auto page() const -> Scalar {
         return options_.page_step == ScrollbarPageStep::HandleFraction ? value_.size
@@ -145,7 +149,7 @@ class ScrollbarState {
     auto on_changed(UiDocument &ui, auto callback) -> Result<Binding, ControlError> {
         auto binding = changed_.connect(ui.bindings(), rstd::move(callback));
         if (binding.is_err())
-            return Err(ControlError{Some(UiError::Limit), {}});
+            return Err(ControlError { Some(UiError::Limit), {} });
         return Ok(rstd::move(binding).unwrap());
     }
     auto on_status_changed(UiDocument &ui, auto callback) -> Result<Binding, ControlError> {
@@ -160,7 +164,7 @@ class ScrollbarState {
                     callback(rstd::move(status));
             });
         if (binding.is_err())
-            return Err(ControlError{Some(UiError::Limit), {}});
+            return Err(ControlError { Some(UiError::Limit), {} });
         return Ok(rstd::move(binding).unwrap());
     }
     auto sync(UiDocument &ui, UiId id, ViewportMetrics metrics) -> Result<empty, UiError>;
@@ -189,12 +193,12 @@ class Scrollbar {
     static auto on_changed(UiDocument &ui, UiId id, auto callback) -> Result<Binding, ControlError> {
         auto state = ui.state<ScrollbarState>(id);
         return state ? state->on_changed(ui, rstd::move(callback))
-                     : Result<Binding, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
+                     : Result<Binding, ControlError>(Err(ControlError { Some(UiError::InvalidId), {} }));
     }
     static auto on_status_changed(UiDocument &ui, UiId id, auto callback) -> Result<Binding, ControlError> {
         auto state = ui.state<ScrollbarState>(id);
         return state ? state->on_status_changed(ui, rstd::move(callback))
-                     : Result<Binding, ControlError>(Err(ControlError{Some(UiError::InvalidId), {}}));
+                     : Result<Binding, ControlError>(Err(ControlError { Some(UiError::InvalidId), {} }));
     }
     static auto bind_scroll_view(UiDocument &ui, UiId id, UiId scroll) -> Result<empty, UiError> {
         auto state = ui.state<ScrollbarState>(id);
@@ -205,7 +209,7 @@ class Scrollbar {
         if (!state)
             return Err(UiError::InvalidId);
         state->unbind_scroll();
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 } // namespace vui

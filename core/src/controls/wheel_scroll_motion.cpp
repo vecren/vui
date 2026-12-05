@@ -15,15 +15,15 @@ auto bezier_tangent(Scalar distance, Scalar velocity, Serial duration) -> Point 
     const auto slope = velocity * (Scalar(duration) / 1e9) / distance;
     const auto length = __builtin_hypot(1., slope);
     const auto normalized_slope = finite(slope) ? slope / length : __builtin_copysign(1., slope);
-    return {velocity_weight / length, velocity_weight * normalized_slope};
+    return { velocity_weight / length, velocity_weight * normalized_slope };
 }
 
 auto bezier_sample(Scalar start, Scalar target, Point tangent, Scalar progress, Scalar seconds) -> ScalarMotion {
     if (start == target)
-        return {target, 0};
-    const auto sample = CubicBezier{tangent.x, tangent.y, stop_control, 1}.sample_with_derivative(progress);
+        return { target, 0 };
+    const auto sample = CubicBezier { tangent.x, tangent.y, stop_control, 1 }.sample_with_derivative(progress);
     const auto distance = target - start;
-    return {start + distance * sample.value, distance / seconds * sample.derivative};
+    return { start + distance * sample.value, distance / seconds * sample.derivative };
 }
 
 auto limited_velocity(Scalar velocity, Scalar distance, Scalar rate) -> Scalar {
@@ -91,10 +91,10 @@ void WheelScrollMotion::reset_segment(Serial time, Point target, Point position,
     velocity_ = velocity;
     started_ = time;
     duration_ = duration;
-    const Point distance{target_.x - start_.x, target_.y - start_.y};
+    const Point distance { target_.x - start_.x, target_.y - start_.y };
     if (curve_ == ScrollWheelAnimation::MassSpringDamper) {
         const auto rate = __builtin_sqrt(stiffness_);
-        velocity_ = {limited_velocity(velocity_.x, distance.x, rate), limited_velocity(velocity_.y, distance.y, rate)};
+        velocity_ = { limited_velocity(velocity_.x, distance.x, rate), limited_velocity(velocity_.y, distance.y, rate) };
     } else {
         if (distance.x == 0)
             velocity_.x = 0;
@@ -107,31 +107,30 @@ void WheelScrollMotion::reset_segment(Serial time, Point target, Point position,
 
 auto WheelScrollMotion::sample(Serial time) const -> Sample {
     if (!last_event_ || start_ == target_ || curve_ == ScrollWheelAnimation::Immediate)
-        return {target_, {}, true};
+        return { target_, {}, true };
     const auto elapsed = time > started_ ? time - started_ : 0;
     if (!elapsed)
-        return {start_, velocity_, false,
-                curve_ == ScrollWheelAnimation::Bezier ? rstd::Some(Serial(duration_)) : rstd::None<Serial>()};
+        return { start_, velocity_, false, curve_ == ScrollWheelAnimation::Bezier ? rstd::Some(Serial(duration_)) : rstd::None<Serial>() };
     if (curve_ == ScrollWheelAnimation::MassSpringDamper) {
         const auto damping = 2 * __builtin_sqrt(stiffness_);
-        const auto x = Spring{{start_.x, velocity_.x}, target_.x, stiffness_, damping}.sample(elapsed);
-        const auto y = Spring{{start_.y, velocity_.y}, target_.y, stiffness_, damping}.sample(elapsed);
+        const auto x = Spring { { start_.x, velocity_.x }, target_.x, stiffness_, damping }.sample(elapsed);
+        const auto y = Spring { { start_.y, velocity_.y }, target_.y, stiffness_, damping }.sample(elapsed);
         if (settled(x, target_.x) && settled(y, target_.y))
-            return {target_, {}, true};
-        return {{x.value, y.value}, {x.velocity, y.velocity}, false};
+            return { target_, {}, true };
+        return { { x.value, y.value }, { x.velocity, y.velocity }, false };
     }
     if (elapsed >= duration_)
-        return {target_, {}, true};
+        return { target_, {}, true };
 
     const auto progress = Scalar(elapsed) / Scalar(duration_);
     const auto seconds = Scalar(duration_) / 1e9;
     const auto x = bezier_sample(start_.x, target_.x, tangent_x_, progress, seconds);
     const auto y = bezier_sample(start_.y, target_.y, tangent_y_, progress, seconds);
-    return {{x.value, y.value}, {x.velocity, y.velocity}, false, rstd::Some(duration_ - elapsed)};
+    return { { x.value, y.value }, { x.velocity, y.velocity }, false, rstd::Some(duration_ - elapsed) };
 }
 
 void WheelScrollMotion::shift(Point delta) {
-    start_ = {start_.x + delta.x, start_.y + delta.y};
-    target_ = {target_.x + delta.x, target_.y + delta.y};
+    start_ = { start_.x + delta.x, start_.y + delta.y };
+    target_ = { target_.x + delta.x, target_.y + delta.y };
 }
 }

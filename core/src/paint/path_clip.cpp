@@ -11,9 +11,9 @@ struct PathClip::Data {
     Rect bounds;
     Option<Path> geometry;
     Transform transform;
-    PathFillRule rule{};
+    PathFillRule rule {};
     Option<PathClip> left, right;
-    Index nodes{1}, depth{1};
+    Index nodes { 1 }, depth { 1 };
 };
 
 PathClip::PathClip() = default;
@@ -41,12 +41,12 @@ auto PathClip::path(Path value, PathFillRule rule, Transform transform) -> Resul
     if (local.width == 0 || local.height == 0)
         return Ok(empty());
 
-    const auto origin = transform.map({local.x, local.y});
-    const auto width_corner = transform.map({local.x + local.width, local.y});
-    const auto height_corner = transform.map({local.x, local.y + local.height});
-    const auto opposite = transform.map({local.x + local.width, local.y + local.height});
+    const auto origin = transform.map({ local.x, local.y });
+    const auto width_corner = transform.map({ local.x + local.width, local.y });
+    const auto height_corner = transform.map({ local.x, local.y + local.height });
+    const auto opposite = transform.map({ local.x + local.width, local.y + local.height });
     auto left = origin.x, right = origin.x, top = origin.y, bottom = origin.y;
-    for (const auto point : {origin, width_corner, height_corner, opposite}) {
+    for (const auto point : { origin, width_corner, height_corner, opposite }) {
         if (!finite(point.x) || !finite(point.y))
             return Err(UiError::InvalidValue);
         left = min(left, point.x);
@@ -54,17 +54,17 @@ auto PathClip::path(Path value, PathFillRule rule, Transform transform) -> Resul
         top = min(top, point.y);
         bottom = max(bottom, point.y);
     }
-    const Rect bounds{left, top, right - left, bottom - top};
+    const Rect bounds { left, top, right - left, bottom - top };
     if (!bounds.valid())
         return Err(UiError::InvalidValue);
     if (bounds.width == 0 || bounds.height == 0)
         return Ok(empty());
 
-    return Ok(PathClip(rstd::sync::Arc<Data>::make(Data{.kind = PathClipKind::Path,
-                                                        .bounds = bounds,
-                                                        .geometry = Some(rstd::move(value)),
-                                                        .transform = transform,
-                                                        .rule = rule})));
+    return Ok(PathClip(rstd::sync::Arc<Data>::make(Data { .kind = PathClipKind::Path,
+                                                          .bounds = bounds,
+                                                          .geometry = Some(rstd::move(value)),
+                                                          .transform = transform,
+                                                          .rule = rule })));
 }
 
 auto PathClip::combine(PathClipKind kind, PathClip left, PathClip right) -> Result<PathClip, UiError> {
@@ -87,19 +87,19 @@ auto PathClip::combine(PathClipKind kind, PathClip left, PathClip right) -> Resu
     if (end_x <= x || end_y <= y)
         return Ok(empty());
 
-    const Rect bounds{x, y, end_x - x, end_y - y};
+    const Rect bounds { x, y, end_x - x, end_y - y };
     if (!bounds.valid())
         return Err(UiError::InvalidValue);
     const auto nodes = (*left.data_)->nodes + (*right.data_)->nodes + 1;
     const auto depth = max((*left.data_)->depth, (*right.data_)->depth) + 1;
     if (nodes > max_nodes || depth > max_depth)
         return Err(UiError::Limit);
-    return Ok(PathClip(rstd::sync::Arc<Data>::make(Data{.kind = kind,
-                                                        .bounds = bounds,
-                                                        .left = Some(rstd::move(left)),
-                                                        .right = Some(rstd::move(right)),
-                                                        .nodes = nodes,
-                                                        .depth = depth})));
+    return Ok(PathClip(rstd::sync::Arc<Data>::make(Data { .kind = kind,
+                                                          .bounds = bounds,
+                                                          .left = Some(rstd::move(left)),
+                                                          .right = Some(rstd::move(right)),
+                                                          .nodes = nodes,
+                                                          .depth = depth })));
 }
 
 auto PathClip::unite(PathClip left, PathClip right) -> Result<PathClip, UiError> {
@@ -111,7 +111,7 @@ auto PathClip::intersect(PathClip left, PathClip right) -> Result<PathClip, UiEr
 }
 
 auto PathClip::kind() const -> PathClipKind { return data_ ? (*data_)->kind : PathClipKind::Empty; }
-auto PathClip::bounds() const -> Rect { return data_ ? (*data_)->bounds : Rect{}; }
+auto PathClip::bounds() const -> Rect { return data_ ? (*data_)->bounds : Rect {}; }
 auto PathClip::geometry() const -> const Path & { return *(*data_)->geometry; }
 auto PathClip::rule() const -> PathFillRule { return (*data_)->rule; }
 auto PathClip::transform() const -> Transform { return (*data_)->transform; }

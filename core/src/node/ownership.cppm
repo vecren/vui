@@ -7,7 +7,7 @@ export namespace vui {
 class UiDocument;
 class UiTreeOwner;
 class UiTreePermit {
-    Serial document_{};
+    Serial document_ {};
     BindingGuard guard_;
     friend class UiDocument;
     friend class UiTreeOwner;
@@ -57,7 +57,7 @@ class UiTreeAccess {
     }
 };
 class UiTreeOwner {
-    Serial document_{};
+    Serial document_ {};
     Binding binding_;
     friend class UiDocument;
     UiTreeOwner(Serial document, Binding binding) : document_(document), binding_(rstd::move(binding)) {}
@@ -67,7 +67,7 @@ class UiTreeOwner {
     UiTreeOwner(const UiTreeOwner &) = delete;
     UiTreeOwner(UiTreeOwner &&) = default;
     auto operator=(UiTreeOwner &&) -> UiTreeOwner & = default;
-    auto permit() const -> UiTreePermit { return {document_, binding_.guard()}; }
+    auto permit() const -> UiTreePermit { return { document_, binding_.guard() }; }
     auto access() const -> UiTreeAccess { return UiTreeAccess(permit()); }
     auto alive() const -> bool { return binding_.alive(); }
     void release() { binding_.disconnect(); }

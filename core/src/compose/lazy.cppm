@@ -8,25 +8,25 @@ export namespace vui::compose {
 using namespace rstd::prelude;
 
 struct LazyCacheWindow {
-    Scalar ahead{}, behind{};
-    Index nested_prefetch{2};
+    Scalar ahead {}, behind {};
+    Index nested_prefetch { 2 };
     auto valid() const -> bool { return finite(ahead) && finite(behind) && ahead >= 0 && behind >= 0; }
     friend auto operator==(const LazyCacheWindow &, const LazyCacheWindow &) -> bool = default;
 };
 
 struct LazyOptions {
     Insets padding;
-    Scalar spacing{}, cross_spacing{};
-    bool reverse_layout{}, user_scroll_enabled{true};
-    ScrollMotionOptions motion{.enabled = true};
-    Scalar estimated_extent{48};
-    Alignment cross_alignment{Alignment::Stretch};
-    Index overscan{2}, max_materialized{1024};
-    LazyArrangement main_arrangement{}, cross_arrangement{};
-    bool prefetch{true};
-    Index retained_slots_per_type{7};
+    Scalar spacing {}, cross_spacing {};
+    bool reverse_layout {}, user_scroll_enabled { true };
+    ScrollMotionOptions motion { .enabled = true };
+    Scalar estimated_extent { 48 };
+    Alignment cross_alignment { Alignment::Stretch };
+    Index overscan { 2 }, max_materialized { 1024 };
+    LazyArrangement main_arrangement {}, cross_arrangement {};
+    bool prefetch { true };
+    Index retained_slots_per_type { 7 };
     Option<LazyCacheWindow> cache_window;
-    Index saved_state_capacity{128};
+    Index saved_state_capacity { 128 };
     // Masonry can estimate an unmeasured item from mean lane width / aspect ratio.
     Option<Scalar> masonry_estimate_aspect_ratio;
     friend auto operator==(const LazyOptions &, const LazyOptions &) -> bool = default;

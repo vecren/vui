@@ -6,17 +6,17 @@ using namespace rstd::prelude;
 
 export namespace vui::host {
 struct ApplicationOptions {
-    const char *title{"vui"};
-    Index width{1280}, height{720};
-    bool validation{true}, readback{};
-    WindowBackend backend{WindowBackend::Automatic};
-    gpu::DrawOptions draw{.timings = true};
-    WindowDecoration decoration{WindowDecoration::System};
-    ClientShadow client_shadow{ClientShadow::Default};
-    Scalar client_corner_radius{default_client_corner_radius};
-    WindowTransparency transparency{WindowTransparency::Default};
-    const char *app_id{};
-    bool diagnostics{};
+    const char *title { "vui" };
+    Index width { 1280 }, height { 720 };
+    bool validation { true }, readback {};
+    WindowBackend backend { WindowBackend::Automatic };
+    gpu::DrawOptions draw { .timings = true };
+    WindowDecoration decoration { WindowDecoration::System };
+    ClientShadow client_shadow { ClientShadow::Default };
+    Scalar client_corner_radius { default_client_corner_radius };
+    WindowTransparency transparency { WindowTransparency::Default };
+    const char *app_id {};
+    bool diagnostics {};
 };
 struct WindowDriver {
     Window &window;
@@ -31,9 +31,9 @@ class Application {
     gpu::Renderer renderer_;
     UiSession session_;
     Option<Box<Execution>> execution_;
-    Serial frame_interval_ns_{};
-    gpu::PresentMode presentation_{gpu::PresentMode::Fifo};
-    bool opened_{}, running_{}, finished_{};
+    Serial frame_interval_ns_ {};
+    gpu::PresentMode presentation_ { gpu::PresentMode::Fifo };
+    bool opened_ {}, running_ {}, finished_ {};
     using WakeCallback = dyn<rstd::FnMut<Result<bool, UiError>(const HostEvents &)>>;
     auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake) -> Result<RunStats, RunError>;
 
@@ -46,12 +46,12 @@ class Application {
     // Producer contexts obtain a shared device before the renderer thread starts.
     auto device_session() const -> Result<vrento::vulkan::DeviceSession, gpu::Error> {
         if (!opened_ || running_)
-            return Err(gpu::Error{gpu::Stage::State});
+            return Err(gpu::Error { gpu::Stage::State });
         return renderer_.device_session();
     }
     auto set_image_cache_limits(gpu::ImageCacheLimits limits) -> Result<empty, gpu::Error> {
         if (!opened_ || running_)
-            return Err(gpu::Error{gpu::Stage::State});
+            return Err(gpu::Error { gpu::Stage::State });
         return renderer_.set_image_cache_limits(limits);
     }
     // Queues a 0–256 MiB idle limit after open(), including during run(). Zero disables retention.

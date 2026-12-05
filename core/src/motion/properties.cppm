@@ -20,8 +20,10 @@ enum class PresentationProperty {
     CharacterSpacing,
     Count
 };
-enum class TakeoverPolicy { PreserveCurrent, RejectOccupied };
-enum class LeaseEndPolicy { CommitCurrent, RestoreBase };
+enum class TakeoverPolicy { PreserveCurrent,
+                            RejectOccupied };
+enum class LeaseEndPolicy { CommitCurrent,
+                            RestoreBase };
 struct PropertyKey {
     UiId target;
     PresentationProperty property;
@@ -29,10 +31,10 @@ struct PropertyKey {
 };
 struct PropertyWrite {
     PropertyKey key;
-    AnimationValue value{AnimationValue::Number(0)};
+    AnimationValue value { AnimationValue::Number(0) };
     vui::Clip clip;
     Point point;
-    bool automatic_size{};
+    bool automatic_size {};
 };
 class PresentationBatch {
     Vec<PropertyWrite> writes_;
@@ -41,51 +43,51 @@ class PresentationBatch {
     auto writes() const -> slice<PropertyWrite> { return writes_.as_slice(); }
     void append(PropertyWrite value) { writes_.push(rstd::move(value)); }
     void transform(UiId id, Transform value) {
-        writes_.push({{id, PresentationProperty::Transform}, AnimationValue::Matrix(value)});
+        writes_.push({ { id, PresentationProperty::Transform }, AnimationValue::Matrix(value) });
     }
     void opacity(UiId id, Scalar value) {
-        writes_.push({{id, PresentationProperty::Opacity}, AnimationValue::Number(value)});
+        writes_.push({ { id, PresentationProperty::Opacity }, AnimationValue::Number(value) });
     }
     void width(UiId id, Scalar value) {
-        writes_.push({{id, PresentationProperty::Width}, AnimationValue::Number(value)});
+        writes_.push({ { id, PresentationProperty::Width }, AnimationValue::Number(value) });
     }
     void height(UiId id, Scalar value) {
-        writes_.push({{id, PresentationProperty::Height}, AnimationValue::Number(value)});
+        writes_.push({ { id, PresentationProperty::Height }, AnimationValue::Number(value) });
     }
     void reset_width(UiId id) {
-        writes_.push({{id, PresentationProperty::Width}, AnimationValue::Number(0), {}, {}, true});
+        writes_.push({ { id, PresentationProperty::Width }, AnimationValue::Number(0), {}, {}, true });
     }
     void reset_height(UiId id) {
-        writes_.push({{id, PresentationProperty::Height}, AnimationValue::Number(0), {}, {}, true});
+        writes_.push({ { id, PresentationProperty::Height }, AnimationValue::Number(0), {}, {}, true });
     }
     void background(UiId id, Color value) {
-        writes_.push({{id, PresentationProperty::Background}, AnimationValue::Tint(value)});
+        writes_.push({ { id, PresentationProperty::Background }, AnimationValue::Tint(value) });
     }
     void content_tint(UiId id, Color value) {
-        writes_.push({{id, PresentationProperty::ContentTint}, AnimationValue::Tint(value)});
+        writes_.push({ { id, PresentationProperty::ContentTint }, AnimationValue::Tint(value) });
     }
     void paint_color(UiId id, Color value) {
-        writes_.push({{id, PresentationProperty::PaintColor}, AnimationValue::Tint(value)});
+        writes_.push({ { id, PresentationProperty::PaintColor }, AnimationValue::Tint(value) });
     }
     void text_color(UiId id, Color value) {
-        writes_.push({{id, PresentationProperty::TextColor}, AnimationValue::Tint(value)});
+        writes_.push({ { id, PresentationProperty::TextColor }, AnimationValue::Tint(value) });
     }
     void character_spacing(UiId id, Scalar value) {
-        writes_.push({{id, PresentationProperty::CharacterSpacing}, AnimationValue::Number(value)});
+        writes_.push({ { id, PresentationProperty::CharacterSpacing }, AnimationValue::Number(value) });
     }
     void visible(UiId id, bool value) {
-        writes_.push({{id, PresentationProperty::Visible}, AnimationValue::Number(value ? 1 : 0)});
+        writes_.push({ { id, PresentationProperty::Visible }, AnimationValue::Number(value ? 1 : 0) });
     }
     void clip(UiId id, vui::Clip value) {
-        writes_.push({{id, PresentationProperty::Clip}, AnimationValue::Number(0), value});
+        writes_.push({ { id, PresentationProperty::Clip }, AnimationValue::Number(0), value });
     }
     void viewport_offset(UiId id, Point value) {
-        writes_.push({{id, PresentationProperty::ViewportOffset}, AnimationValue::Number(0), {}, value});
+        writes_.push({ { id, PresentationProperty::ViewportOffset }, AnimationValue::Number(0), {}, value });
     }
 };
 struct PropertyLeaseState {
-    Serial document{}, id{};
-    bool active{true};
+    Serial document {}, id {};
+    bool active { true };
     BindingGuard owner;
     Option<BindingGuard> driver;
     Vec<PropertyKey> keys;
@@ -116,10 +118,10 @@ class PresentationLease {
     }
     auto id() const -> Serial { return state_ ? state_.get()->id : 0; }
     auto current() const -> slice<PropertyWrite> {
-        return state_ ? state_.get()->current.as_slice() : slice<PropertyWrite>{};
+        return state_ ? state_.get()->current.as_slice() : slice<PropertyWrite> {};
     }
     auto originals() const -> slice<PropertyWrite> {
-        return state_ ? state_.get()->originals.as_slice() : slice<PropertyWrite>{};
+        return state_ ? state_.get()->originals.as_slice() : slice<PropertyWrite> {};
     }
     void revoke() {
         if (state_)

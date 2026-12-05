@@ -28,18 +28,18 @@ class RandrDispatch {
     auto operator=(const RandrDispatch &) -> RandrDispatch & = delete;
     auto operator=(RandrDispatch &&) -> RandrDispatch & = default;
     static auto open() -> rstd::Option<RandrDispatch>;
-    decltype(&::xcb_randr_id) xcb_randr_id{};
-    decltype(&::xcb_randr_query_version) xcb_randr_query_version{};
-    decltype(&::xcb_randr_query_version_reply) xcb_randr_query_version_reply{};
-    decltype(&::xcb_randr_select_input) xcb_randr_select_input{};
-    decltype(&::xcb_randr_get_screen_resources) xcb_randr_get_screen_resources{};
-    decltype(&::xcb_randr_get_screen_resources_outputs) xcb_randr_get_screen_resources_outputs{};
-    decltype(&::xcb_randr_get_screen_resources_modes) xcb_randr_get_screen_resources_modes{};
-    decltype(&::xcb_randr_get_screen_resources_current) xcb_randr_get_screen_resources_current{};
-    decltype(&::xcb_randr_get_screen_resources_current_outputs) xcb_randr_get_screen_resources_current_outputs{};
-    decltype(&::xcb_randr_get_screen_resources_current_modes) xcb_randr_get_screen_resources_current_modes{};
-    decltype(&::xcb_randr_get_output_info) xcb_randr_get_output_info{};
-    decltype(&::xcb_randr_get_crtc_info) xcb_randr_get_crtc_info{};
+    decltype(&::xcb_randr_id) xcb_randr_id {};
+    decltype(&::xcb_randr_query_version) xcb_randr_query_version {};
+    decltype(&::xcb_randr_query_version_reply) xcb_randr_query_version_reply {};
+    decltype(&::xcb_randr_select_input) xcb_randr_select_input {};
+    decltype(&::xcb_randr_get_screen_resources) xcb_randr_get_screen_resources {};
+    decltype(&::xcb_randr_get_screen_resources_outputs) xcb_randr_get_screen_resources_outputs {};
+    decltype(&::xcb_randr_get_screen_resources_modes) xcb_randr_get_screen_resources_modes {};
+    decltype(&::xcb_randr_get_screen_resources_current) xcb_randr_get_screen_resources_current {};
+    decltype(&::xcb_randr_get_screen_resources_current_outputs) xcb_randr_get_screen_resources_current_outputs {};
+    decltype(&::xcb_randr_get_screen_resources_current_modes) xcb_randr_get_screen_resources_current_modes {};
+    decltype(&::xcb_randr_get_output_info) xcb_randr_get_output_info {};
+    decltype(&::xcb_randr_get_crtc_info) xcb_randr_get_crtc_info {};
 };
 
 } // namespace ffi

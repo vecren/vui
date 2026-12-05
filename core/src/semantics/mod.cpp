@@ -12,10 +12,11 @@ namespace {
 struct StoredSemantics {
     Option<SemanticsProperties> defaults, custom;
     BindingGuard long_press;
-    bool long_press_enabled{};
+    bool long_press_enabled {};
 
     auto get() const -> const SemanticsProperties * {
-        return custom.is_some() ? &*custom : defaults.is_some() ? &*defaults : nullptr;
+        return custom.is_some() ? &*custom : defaults.is_some() ? &*defaults
+                                                                : nullptr;
     }
 };
 
@@ -37,11 +38,11 @@ auto valid_progress(const SemanticsProgress &progress) -> bool {
 }
 
 auto map_bounds(Rect rect, Transform transform) -> Rect {
-    auto origin = transform.map({rect.x, rect.y});
-    auto end_x = transform.map({rect.x + rect.width, rect.y});
-    auto end_y = transform.map({rect.x, rect.y + rect.height});
-    auto opposite = transform.map({rect.x + rect.width, rect.y + rect.height});
-    for (auto corner : {origin, end_x, end_y, opposite})
+    auto origin = transform.map({ rect.x, rect.y });
+    auto end_x = transform.map({ rect.x + rect.width, rect.y });
+    auto end_y = transform.map({ rect.x, rect.y + rect.height });
+    auto opposite = transform.map({ rect.x + rect.width, rect.y + rect.height });
+    for (auto corner : { origin, end_x, end_y, opposite })
         if (!finite(corner.x) || !finite(corner.y))
             return {};
     using rstd::cmp::max;
@@ -50,14 +51,14 @@ auto map_bounds(Rect rect, Transform transform) -> Rect {
     auto top = min(min(origin.y, end_x.y), min(end_y.y, opposite.y));
     auto right = max(max(origin.x, end_x.x), max(end_y.x, opposite.x));
     auto bottom = max(max(origin.y, end_x.y), max(end_y.y, opposite.y));
-    return {left, top, right - left, bottom - top};
+    return { left, top, right - left, bottom - top };
 }
 
 auto intersect(Rect a, Rect b) -> Rect {
     auto left = rstd::cmp::max(a.x, b.x), top = rstd::cmp::max(a.y, b.y);
     auto right = rstd::cmp::min(a.x + a.width, b.x + b.width);
     auto bottom = rstd::cmp::min(a.y + a.height, b.y + b.height);
-    return {left, top, right - left, bottom - top};
+    return { left, top, right - left, bottom - top };
 }
 
 auto has_area(Rect rect) -> bool { return rect.valid() && rect.width > 0 && rect.height > 0; }
@@ -68,7 +69,7 @@ auto unite(Rect a, Rect b) -> Rect {
     auto left = rstd::cmp::min(a.x, b.x), top = rstd::cmp::min(a.y, b.y);
     auto right = rstd::cmp::max(a.x + a.width, b.x + b.width);
     auto bottom = rstd::cmp::max(a.y + a.height, b.y + b.height);
-    return {left, top, right - left, bottom - top};
+    return { left, top, right - left, bottom - top };
 }
 
 auto axis_aligned(Transform transform) -> bool {
@@ -97,7 +98,7 @@ auto project(Rect bounds, Transform transform, Rect clip, const ClipChain *chain
             return {};
     }
     auto result = region.bounds();
-    return result.is_ok() ? result.unwrap() : Rect{};
+    return result.is_ok() ? result.unwrap() : Rect {};
 }
 
 void append_label(String &label, ref<str> text) {
@@ -129,7 +130,8 @@ auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults)
         return Err(UiError::Routing);
     constexpr auto valid_actions = semantics_action_mask(SemanticsAction::LongPress) * 2u - 1u;
     const auto allowed_actions = properties.role == SemanticsRole::ProgressBar
-        ? semantics_action_mask(SemanticsAction::Focus) : valid_actions;
+                                     ? semantics_action_mask(SemanticsAction::Focus)
+                                     : valid_actions;
     if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::ComboBox) ||
         static_cast<unsigned>(properties.live_region) > static_cast<unsigned>(SemanticsLiveRegion::Assertive) ||
         (properties.actions & ~allowed_actions) || (properties.progress && !valid_progress(*properties.progress)))
@@ -137,7 +139,7 @@ auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults)
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
         auto &slot = defaults ? stored->defaults : stored->custom;
         if (slot.is_some() && equal_properties(*slot, properties))
-            return Ok(empty{});
+            return Ok(empty {});
         slot = Some(rstd::move(properties));
     } else {
         StoredSemantics state;
@@ -147,7 +149,7 @@ auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults)
             return Err(attached.unwrap_err());
     }
     document_.bindings().wake();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto Semantics::clear(UiId id) -> Result<empty, UiError> {
@@ -159,7 +161,7 @@ auto Semantics::clear(UiId id) -> Result<empty, UiError> {
         stored->custom = None();
         document_.bindings().wake();
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto Semantics::set_long_press(UiId id, BindingGuard action, bool enabled) -> Result<empty, UiError> {
@@ -167,17 +169,16 @@ auto Semantics::set_long_press(UiId id, BindingGuard action, bool enabled) -> Re
         return Err(UiError::Routing);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
         if (stored->long_press.same_binding(action) && stored->long_press_enabled == enabled)
-            return Ok(empty{});
+            return Ok(empty {});
         stored->long_press = rstd::move(action);
         stored->long_press_enabled = enabled;
     } else {
-        auto attached = document_.attach_state(id, StoredSemantics{.long_press = rstd::move(action),
-                                                                   .long_press_enabled = enabled}, semantics_key());
+        auto attached = document_.attach_state(id, StoredSemantics { .long_press = rstd::move(action), .long_press_enabled = enabled }, semantics_key());
         if (attached.is_err())
             return attached;
     }
     document_.bindings().wake();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto Semantics::snapshot() const -> SemanticsSnapshot {
@@ -190,8 +191,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         usize owner;
         bool collect_label;
     };
-    auto visit = [&](auto &self, UiId id, Transform transform, Rect clip, const ClipChain *chain, bool enabled,
-                     Option<SemanticsId> parent, Option<Merge> merge, Index depth) -> void {
+    auto visit = [&](auto &self, UiId id, Transform transform, Rect clip, const ClipChain *chain, bool enabled, Option<SemanticsId> parent, Option<Merge> merge, Index depth) -> void {
         if (depth >= 256)
             return;
         auto visual = snapshot->get(id);
@@ -209,7 +209,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
             auto bounds = local_clip.bounds();
             clip = intersect(clip, map_bounds(bounds, world));
             if (!axis_aligned(world)) {
-                entry = {bounds, world, chain};
+                entry = { bounds, world, chain };
                 chain = &entry;
             }
         };
@@ -257,10 +257,9 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                         exported.actions &= ~semantics_action_mask(SemanticsAction::Focus);
                     if (!(exported.actions & long_press))
                         exported.long_press_label = {};
-                    SemanticsId identity{id, visual->mount_generation};
-                    merge = value.merge_descendants ? Some(Merge{nodes.len(), value.label.is_empty()}) : None<Merge>();
-                    nodes.push({identity, parent, bounds, rstd::move(exported), enabled,
-                                focused == Some(id) && !input_.focused_text_link(id)});
+                    SemanticsId identity { id, visual->mount_generation };
+                    merge = value.merge_descendants ? Some(Merge { nodes.len(), value.label.is_empty() }) : None<Merge>();
+                    nodes.push({ identity, parent, bounds, rstd::move(exported), enabled, focused == Some(id) && !input_.focused_text_link(id) });
                     parent = Some(identity);
                 }
             }
@@ -268,7 +267,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         if (in_scope && input_.text_link_view(*snapshot, id) && document_.frame_current(snapshot->revision()) &&
             !(description && description->password) && !(stored && stored->defaults && stored->defaults->password)) {
             const auto layout_clip = intersect(clip, map_bounds(visual->layout_bounds, transform));
-            const ClipChain local_clip{visual->layout_bounds, transform, chain};
+            const ClipChain local_clip { visual->layout_bounds, transform, chain };
             const auto text_space = transform * visual->text_links_to_node();
             const auto focused_link = input_.focused_text_link(id);
             auto actions = enabled ? semantics_action_mask(SemanticsAction::Activate) : 0u;
@@ -278,22 +277,22 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                 for (const auto &link : visual->text_links.links()) {
                     Rect bounds;
                     for (const auto &box : link.boxes) {
-                        const auto visible = project({box.bounds.x, box.bounds.y, box.bounds.width, box.bounds.height},
-                                                     text_space, layout_clip,
+                        const auto visible = project({ box.bounds.x, box.bounds.y, box.bounds.width, box.bounds.height },
+                                                     text_space,
+                                                     layout_clip,
                                                      axis_aligned(transform) ? chain : &local_clip);
                         if (has_area(visible))
                             bounds = unite(bounds, visible);
                     }
                     if (!has_area(bounds))
                         continue;
-                    SemanticsId identity{id, visual->mount_generation, visual->text_links_revision, Some(Serial(link.id))};
-                    SemanticsProperties link_properties{
+                    SemanticsId identity { id, visual->mount_generation, visual->text_links_revision, Some(Serial(link.id)) };
+                    SemanticsProperties link_properties {
                         .role = SemanticsRole::Link,
                         .label = link.label.clone(),
                         .actions = actions,
                     };
-                    nodes.push({identity, parent, bounds, rstd::move(link_properties), enabled,
-                                focused_link == Some(Serial(link.id))});
+                    nodes.push({ identity, parent, bounds, rstd::move(link_properties), enabled, focused_link == Some(Serial(link.id)) });
                 }
         }
         const auto child_space = transform * properties.child_transform;

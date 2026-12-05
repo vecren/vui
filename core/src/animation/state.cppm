@@ -2,51 +2,68 @@ export module vui:animation.state;
 import :animation.curves;
 using namespace rstd::prelude;
 export namespace vui {
-enum class StateAnimationError { InvalidValue, InvalidState, InvalidParameter, Timing, Limit };
-enum class StateAnimationParameterKind { Float, Int, Bool, Trigger };
-enum class StateAnimationConditionMode { If, IfNot, Greater, Less, Equal, NotEqual };
-enum class StateAnimationInterruption { None, Current, Next, CurrentThenNext, NextThenCurrent };
+enum class StateAnimationError { InvalidValue,
+                                 InvalidState,
+                                 InvalidParameter,
+                                 Timing,
+                                 Limit };
+enum class StateAnimationParameterKind { Float,
+                                         Int,
+                                         Bool,
+                                         Trigger };
+enum class StateAnimationConditionMode { If,
+                                         IfNot,
+                                         Greater,
+                                         Less,
+                                         Equal,
+                                         NotEqual };
+enum class StateAnimationInterruption { None,
+                                        Current,
+                                        Next,
+                                        CurrentThenNext,
+                                        NextThenCurrent };
 struct StateAnimationParameter {
-    StateAnimationParameterKind kind{StateAnimationParameterKind::Float};
-    Scalar initial{};
+    StateAnimationParameterKind kind { StateAnimationParameterKind::Float };
+    Scalar initial {};
 };
 struct StateAnimationCondition {
-    Index parameter{};
-    StateAnimationConditionMode mode{StateAnimationConditionMode::If};
-    Scalar threshold{};
+    Index parameter {};
+    StateAnimationConditionMode mode { StateAnimationConditionMode::If };
+    Scalar threshold {};
 };
 struct StateAnimationTransition {
-    Index target{};
+    Index target {};
     Vec<StateAnimationCondition> conditions;
-    Scalar duration{}, offset{}, exit_time{};
-    bool fixed_duration{true}, has_exit_time{};
-    StateAnimationInterruption interruption{StateAnimationInterruption::None};
-    bool ordered{true}, self_transition{true};
+    Scalar duration {}, offset {}, exit_time {};
+    bool fixed_duration { true }, has_exit_time {};
+    StateAnimationInterruption interruption { StateAnimationInterruption::None };
+    bool ordered { true }, self_transition { true };
 };
 struct StateAnimationCurve {
     Option<Scalar> constant;
     Vec<ScalarCurveKey> keys;
 };
 struct StateAnimationTrack {
-    Index channel{};
+    Index channel {};
     StateAnimationCurve curve;
 };
 struct StateAnimationMarker {
-    Scalar time{};
-    Index id{};
+    Scalar time {};
+    Index id {};
 };
-enum class StateAnimationClipSampling { Mathematical, NormalizedFloat32Ceil };
+enum class StateAnimationClipSampling { Mathematical,
+                                        NormalizedFloat32Ceil };
 struct StateAnimationClip {
-    Scalar start{}, stop{};
+    Scalar start {}, stop {};
     Vec<StateAnimationTrack> tracks;
-    ScalarCurveArithmetic arithmetic{};
-    StateAnimationClipSampling sampling{};
+    ScalarCurveArithmetic arithmetic {};
+    StateAnimationClipSampling sampling {};
     Vec<StateAnimationMarker> markers;
 };
 struct StateAnimationState {
     StateAnimationClip clip;
-    Scalar speed{1};
-    bool loop{}, write_defaults{true};
+    Scalar speed { 1 };
+    bool loop {}, write_defaults { true };
     Vec<StateAnimationTransition> transitions;
 };
 struct StateAnimationDefinition {
@@ -54,12 +71,13 @@ struct StateAnimationDefinition {
     Vec<StateAnimationParameter> parameters;
     Vec<StateAnimationState> states;
     Vec<StateAnimationTransition> transitions;
-    Index initial{};
+    Index initial {};
 };
-enum class StateAnimationSampleSide { After, Before };
+enum class StateAnimationSampleSide { After,
+                                      Before };
 struct StateAnimationTime {
-    Scalar now{}, started{}, offset{};
-    StateAnimationSampleSide side{};
+    Scalar now {}, started {}, offset {};
+    StateAnimationSampleSide side {};
 };
 class StateAnimationProgram {
     struct Data {
@@ -125,8 +143,8 @@ class StateAnimationProgram {
         auto duration = period(index);
         if (s.loop && duration > 0) {
             auto cycle = __builtin_floor(p);
-            bool edge{};
-            for (unsigned i{}; i < 2; ++i) {
+            bool edge {};
+            for (unsigned i {}; i < 2; ++i) {
                 auto ordinal = cycle + Scalar(i);
                 if (ordinal > 0 && time.now == time.started + (ordinal - time.offset) * duration)
                     edge = true;
@@ -140,16 +158,16 @@ class StateAnimationProgram {
         if (clip.sampling == StateAnimationClipSampling::NormalizedFloat32Ceil) {
             auto normalized = float(p);
             if (Scalar(normalized) < p)
-                normalized = __builtin_bit_cast(float, __builtin_bit_cast(__UINT32_TYPE__, normalized) +
-                                                           static_cast<__UINT32_TYPE__>(1));
+                normalized = __builtin_bit_cast(float, __builtin_bit_cast(__UINT32_TYPE__, normalized) + static_cast<__UINT32_TYPE__>(1));
             volatile float rounded = float(Scalar(normalized) * clip.stop);
             sample = Scalar(rounded);
         }
         for (const auto &track : clip.tracks) {
             auto value = track.curve.constant.is_some()
                              ? *track.curve.constant
-                             : ScalarCurve{clip.start, clip.stop, 1, track.curve.keys.as_slice()}.sample(
-                                   sample - clip.start, clip.arithmetic);
+                             : ScalarCurve { clip.start, clip.stop, 1, track.curve.keys.as_slice() }.sample(
+                                   sample - clip.start,
+                                   clip.arithmetic);
             if (!finite(value))
                 return Err(StateAnimationError::InvalidValue);
             values[usize(track.channel)] = value;
@@ -159,7 +177,7 @@ class StateAnimationProgram {
     auto sample_state(Index index, Scalar elapsed, Scalar offset = 0, slice<Scalar> inherited = {},
                       StateAnimationSampleSide side = StateAnimationSampleSide::After) const
         -> Result<Vec<Scalar>, StateAnimationError> {
-        return sample_state(index, StateAnimationTime{elapsed, 0, offset, side}, inherited);
+        return sample_state(index, StateAnimationTime { elapsed, 0, offset, side }, inherited);
     }
     auto next_state_boundary(Index index, StateAnimationTime begin, Scalar end) const
         -> Result<Option<Scalar>, StateAnimationError> {
@@ -170,20 +188,20 @@ class StateAnimationProgram {
             return Err(StateAnimationError::InvalidValue);
         auto duration = period(index);
         if (!duration)
-            return Ok(Option<Scalar>{});
+            return Ok(Option<Scalar> {});
         auto p = position(index, begin.now - begin.started, begin.offset);
         if (!finite(p))
             return Err(StateAnimationError::InvalidValue);
         const auto &state = definition().states[usize(index)];
         auto cycle = state.loop ? __builtin_floor(p) + 1 : Scalar(1);
-        for (unsigned attempt{}; attempt < 2; ++attempt) {
+        for (unsigned attempt {}; attempt < 2; ++attempt) {
             auto time = begin.started + (cycle - begin.offset) * duration;
             if (!finite(time))
                 return Err(StateAnimationError::Limit);
             if (time > begin.now)
-                return time < end ? Ok(Some(time)) : Ok(Option<Scalar>{});
+                return time < end ? Ok(Some(time)) : Ok(Option<Scalar> {});
             if (!state.loop)
-                return Ok(Option<Scalar>{});
+                return Ok(Option<Scalar> {});
             if (cycle + 1 <= cycle)
                 return Err(StateAnimationError::Limit);
             cycle += 1;
@@ -202,7 +220,7 @@ class StateAnimationProgram {
         for (auto p : value.parameters)
             if (!parameter_value(p.kind, p.initial))
                 return Err(StateAnimationError::InvalidParameter);
-        usize transition_count{}, key_count{}, marker_count{};
+        usize transition_count {}, key_count {}, marker_count {};
         auto transitions = [&](slice<StateAnimationTransition> entries) -> Result<empty, StateAnimationError> {
             transition_count += entries.len();
             if (transition_count > usize(4096))
@@ -230,7 +248,7 @@ class StateAnimationProgram {
                         return Err(StateAnimationError::InvalidParameter);
                 }
             }
-            return Ok(empty{});
+            return Ok(empty {});
         };
         auto any = transitions(value.transitions.as_slice());
         if (any.is_err())
@@ -281,52 +299,60 @@ class StateAnimationProgram {
                         Scalar(float(*track.curve.constant)) != *track.curve.constant)
                         return Err(StateAnimationError::InvalidValue);
                 } else if (track.curve.keys.is_empty() ||
-                           !ScalarCurve{clip.start, clip.stop, 1, track.curve.keys.as_slice()}.valid(clip.arithmetic))
+                           !ScalarCurve { clip.start, clip.stop, 1, track.curve.keys.as_slice() }.valid(clip.arithmetic))
                     return Err(StateAnimationError::InvalidValue);
             }
         }
         return Ok(StateAnimationProgram(rstd::move(value)));
     }
 };
-enum class StateAnimationEventKind { Entered, TransitionFinished, Completed, Interrupted, Exited, Stopped, Marker };
+enum class StateAnimationEventKind { Entered,
+                                     TransitionFinished,
+                                     Completed,
+                                     Interrupted,
+                                     Exited,
+                                     Stopped,
+                                     Marker };
 struct StateAnimationEvent {
     StateAnimationEventKind kind;
-    Serial owner{}, run{}, time_ns{};
-    Index state{}, marker{}, marker_index{};
+    Serial owner {}, run {}, time_ns {};
+    Index state {}, marker {}, marker_index {};
 };
 struct StateAnimationStatus {
-    bool running{};
-    Index state{};
-    Serial run{};
+    bool running {};
+    Index state {};
+    Serial run {};
     Option<Index> target;
     Option<Serial> target_run;
 };
 class StateAnimationPlayer {
     struct Cursor {
-        Index state{};
-        Serial run{}, started{};
-        Scalar offset{};
+        Index state {};
+        Serial run {}, started {};
+        Scalar offset {};
         Vec<Scalar> inherited;
-        bool completed{};
+        bool completed {};
         Option<Serial> evaluated, marker_seen;
     };
     struct Origin {
-        bool any{};
-        Index state{}, index{};
+        bool any {};
+        Index state {}, index {};
     };
     struct Blend {
         Cursor next;
         Origin origin;
-        Scalar duration{};
-        Serial started{};
-        StateAnimationInterruption interruption{StateAnimationInterruption::None};
-        bool ordered{}, frozen{};
+        Scalar duration {};
+        Serial started {};
+        StateAnimationInterruption interruption { StateAnimationInterruption::None };
+        bool ordered {}, frozen {};
         Vec<Scalar> pose;
     };
-    enum class Mode { Ready, Running, Stopped };
+    enum class Mode { Ready,
+                      Running,
+                      Stopped };
     StateAnimationProgram program_;
-    Serial owner_{}, next_run_{1};
-    Mode mode_{Mode::Ready};
+    Serial owner_ {}, next_run_ { 1 };
+    Mode mode_ { Mode::Ready };
     Cursor current_;
     Option<Blend> blend_;
     Vec<Scalar> parameters_, values_;
@@ -335,17 +361,17 @@ class StateAnimationPlayer {
     struct Snapshot {};
     StateAnimationPlayer(StateAnimationProgram program, Snapshot) : program_(rstd::move(program)) {}
     static auto copy_cursor(const Cursor &value) -> Cursor {
-        return {value.state,
-                value.run,
-                value.started,
-                value.offset,
-                Vec<Scalar>::from(value.inherited.as_slice()),
-                value.completed,
-                value.evaluated,
-                value.marker_seen};
+        return { value.state,
+                 value.run,
+                 value.started,
+                 value.offset,
+                 Vec<Scalar>::from(value.inherited.as_slice()),
+                 value.completed,
+                 value.evaluated,
+                 value.marker_seen };
     }
     auto copy() const -> StateAnimationPlayer {
-        StateAnimationPlayer result(StateAnimationProgram(program_), Snapshot{});
+        StateAnimationPlayer result(StateAnimationProgram(program_), Snapshot {});
         result.owner_ = owner_;
         result.next_run_ = next_run_;
         result.mode_ = mode_;
@@ -356,8 +382,7 @@ class StateAnimationPlayer {
         result.events_ = Vec<StateAnimationEvent>::from(events_.as_slice());
         if (blend_.is_some()) {
             const auto &b = *blend_;
-            result.blend_ = Some(Blend{copy_cursor(b.next), b.origin, b.duration, b.started, b.interruption, b.ordered,
-                                       b.frozen, Vec<Scalar>::from(b.pose.as_slice())});
+            result.blend_ = Some(Blend { copy_cursor(b.next), b.origin, b.duration, b.started, b.interruption, b.ordered, b.frozen, Vec<Scalar>::from(b.pose.as_slice()) });
         }
         return result;
     }
@@ -367,18 +392,16 @@ class StateAnimationPlayer {
     }
     auto period(const Cursor &cursor) const -> Scalar { return program_.period(cursor.state); }
     auto position(const Cursor &cursor, Serial time) const -> Scalar {
-        return program_.position(cursor.state, Scalar(time >= cursor.started ? time - cursor.started : 0) / 1e9,
-                                 cursor.offset);
+        return program_.position(cursor.state, Scalar(time >= cursor.started ? time - cursor.started : 0) / 1e9, cursor.offset);
     }
     auto values_at(const Cursor &cursor, Serial time) const -> Result<Vec<Scalar>, StateAnimationError> {
-        return program_.sample_state(cursor.state, Scalar(time >= cursor.started ? time - cursor.started : 0) / 1e9,
-                                     cursor.offset, cursor.inherited.as_slice());
+        return program_.sample_state(cursor.state, Scalar(time >= cursor.started ? time - cursor.started : 0) / 1e9, cursor.offset, cursor.inherited.as_slice());
     }
     auto emit(StateAnimationEventKind kind, const Cursor &cursor, Serial time) -> Result<empty, StateAnimationError> {
         if (events_.len() >= usize(4096))
             return Err(StateAnimationError::Limit);
-        events_.push({kind, owner_, cursor.run, time, cursor.state});
-        return Ok(empty{});
+        events_.push({ kind, owner_, cursor.run, time, cursor.state });
+        return Ok(empty {});
     }
     auto marker_fraction(const Cursor &cursor, StateAnimationMarker marker) const -> Scalar {
         const auto &clip = state(cursor).clip;
@@ -386,7 +409,7 @@ class StateAnimationPlayer {
     }
     auto marker_time(const Cursor &cursor, Scalar point) const -> Result<Option<Serial>, StateAnimationError> {
         auto delta = (point - cursor.offset) * period(cursor) * 1e9;
-        if (!finite(point) || !finite(delta) || delta >= Scalar(~Serial{} - cursor.started))
+        if (!finite(point) || !finite(delta) || delta >= Scalar(~Serial {} - cursor.started))
             return Err(StateAnimationError::Limit);
         return delta < 0 ? Ok(None<Serial>()) : Ok(Some(cursor.started + Serial(__builtin_ceil(delta))));
     }
@@ -394,7 +417,7 @@ class StateAnimationPlayer {
         const auto &s = state(cursor);
         auto duration = period(cursor);
         const auto &clip = s.clip;
-        for (usize index{}; index < clip.markers.len(); ++index) {
+        for (usize index {}; index < clip.markers.len(); ++index) {
             auto marker = clip.markers[index];
             auto fraction = marker_fraction(cursor, marker);
             auto from = cursor.marker_seen.is_some() ? position(cursor, *cursor.marker_seen) : cursor.offset;
@@ -410,8 +433,7 @@ class StateAnimationPlayer {
                     if (cursor.marker_seen.is_none() || when > *cursor.marker_seen) {
                         if (events_.len() >= usize(4096))
                             return Err(StateAnimationError::Limit);
-                        events_.push({StateAnimationEventKind::Marker, owner_, cursor.run, when, cursor.state,
-                                      marker.id, Index(index.to_primitive())});
+                        events_.push({ StateAnimationEventKind::Marker, owner_, cursor.run, when, cursor.state, marker.id, Index(index.to_primitive()) });
                     }
                 }
                 if (!s.loop || duration == 0)
@@ -422,14 +444,14 @@ class StateAnimationPlayer {
             }
         }
         cursor.marker_seen = Some(time);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto collect_markers(Serial time) -> Result<empty, StateAnimationError> {
         auto first = events_.len();
         auto source_end = time;
         if (blend_.is_some()) {
             auto ns = __builtin_ceil(blend_->duration * 1e9);
-            if (!finite(ns) || ns >= Scalar(~Serial{} - blend_->started))
+            if (!finite(ns) || ns >= Scalar(~Serial {} - blend_->started))
                 return Err(StateAnimationError::Limit);
             auto end = blend_->started + Serial(ns);
             if (end < source_end)
@@ -460,19 +482,19 @@ class StateAnimationPlayer {
                 events_[j] = events_[j - usize(1)];
                 events_[j - usize(1)] = item;
             }
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto cursor(Index index, Serial time, Scalar offset) -> Result<Cursor, StateAnimationError> {
-        if (next_run_ == ~Serial{})
+        if (next_run_ == ~Serial {})
             return Err(StateAnimationError::Limit);
-        return Ok(Cursor{index, next_run_++, time, offset, Vec<Scalar>::from(values_.as_slice()), false});
+        return Ok(Cursor { index, next_run_++, time, offset, Vec<Scalar>::from(values_.as_slice()), false });
     }
     auto complete(Cursor &cursor, Serial time) -> Result<empty, StateAnimationError> {
         if (!cursor.completed && !state(cursor).loop && position(cursor, time) >= 1) {
             cursor.completed = true;
             return emit(StateAnimationEventKind::Completed, cursor, time);
         }
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto render(Serial time) -> Result<empty, StateAnimationError> {
         auto from = blend_.is_some() && blend_->frozen
@@ -486,7 +508,7 @@ class StateAnimationPlayer {
             if (target.is_err())
                 return Err(target.unwrap_err());
             auto t = __builtin_fmin(1, Scalar(time - blend_->started) / 1e9 / blend_->duration);
-            for (usize i{}; i < values.len(); ++i) {
+            for (usize i {}; i < values.len(); ++i) {
                 auto a = values[i], b = (*target)[i];
                 auto value = t >= 1 ? b : (1 - t) * a + t * b;
                 if (!finite(value))
@@ -495,7 +517,7 @@ class StateAnimationPlayer {
             }
         }
         values_ = rstd::move(values);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto condition(const StateAnimationCondition &c) const -> bool {
         auto value = parameters_[usize(c.parameter)];
@@ -531,20 +553,20 @@ class StateAnimationPlayer {
     }
     auto choose(Serial time) const -> Option<Origin> {
         auto any = definition().transitions.as_slice();
-        for (usize i{}; i < any.len(); ++i) {
+        for (usize i {}; i < any.len(); ++i) {
             if (blend_.is_some() && blend_->ordered && blend_->origin.any && i > usize(blend_->origin.index))
                 break;
             if (eligible(any[i], current_, time))
-                return Some(Origin{true, current_.state, Index(i.to_primitive())});
+                return Some(Origin { true, current_.state, Index(i.to_primitive()) });
         }
         auto candidates = [&](const Cursor &cursor) -> Option<Origin> {
             auto entries = state(cursor).transitions.as_slice();
-            for (usize i{}; i < entries.len(); ++i) {
+            for (usize i {}; i < entries.len(); ++i) {
                 if (blend_.is_some() && blend_->ordered && !blend_->origin.any &&
                     cursor.state == blend_->origin.state && i >= usize(blend_->origin.index))
                     break;
                 if (eligible(entries[i], cursor, time))
-                    return Some(Origin{false, cursor.state, Index(i.to_primitive())});
+                    return Some(Origin { false, cursor.state, Index(i.to_primitive()) });
             }
             return None();
         };
@@ -605,16 +627,15 @@ class StateAnimationPlayer {
             current_ = rstd::move(next).unwrap();
             return emit(StateAnimationEventKind::TransitionFinished, current_, time);
         }
-        blend_ = Some(Blend{rstd::move(next).unwrap(), origin, duration, time, t.interruption, t.ordered, frozen,
-                            rstd::move(pose)});
-        return Ok(empty{});
+        blend_ = Some(Blend { rstd::move(next).unwrap(), origin, duration, time, t.interruption, t.ordered, frozen, rstd::move(pose) });
+        return Ok(empty {});
     }
     auto advance_impl(Serial time) -> Result<empty, StateAnimationError> {
         if (sampled_.is_some() && time < *sampled_)
             return Err(StateAnimationError::Timing);
         if (mode_ == Mode::Stopped) {
             sampled_ = Some(time);
-            return Ok(empty{});
+            return Ok(empty {});
         }
         if (mode_ == Mode::Ready) {
             auto first = cursor(definition().initial, time, 0);
@@ -666,7 +687,7 @@ class StateAnimationPlayer {
         if (blend_.is_some())
             blend_->next.evaluated = Some(time);
         sampled_ = Some(time);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto dynamic(const Cursor &cursor) const -> bool {
         const auto &s = state(cursor);
@@ -698,9 +719,7 @@ class StateAnimationPlayer {
     auto values() const -> slice<Scalar> { return values_.as_slice(); }
     auto owner() const -> Serial { return owner_; }
     auto status() const -> StateAnimationStatus {
-        return {mode_ == Mode::Running, current_.state, current_.run,
-                blend_.is_some() ? Some(Index(blend_->next.state)) : None<Index>(),
-                blend_.is_some() ? Some(Serial(blend_->next.run)) : None<Serial>()};
+        return { mode_ == Mode::Running, current_.state, current_.run, blend_.is_some() ? Some(Index(blend_->next.state)) : None<Index>(), blend_.is_some() ? Some(Serial(blend_->next.run)) : None<Serial>() };
     }
     auto parameter(Index index) const -> Result<Scalar, StateAnimationError> {
         return usize(index) < parameters_.len()
@@ -712,21 +731,21 @@ class StateAnimationPlayer {
             !StateAnimationProgram::parameter_value(definition().parameters[usize(index)].kind, value))
             return Err(StateAnimationError::InvalidParameter);
         parameters_[usize(index)] = value;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto trigger(Index index) -> Result<empty, StateAnimationError> {
         if (usize(index) >= parameters_.len() ||
             definition().parameters[usize(index)].kind != StateAnimationParameterKind::Trigger)
             return Err(StateAnimationError::InvalidParameter);
         parameters_[usize(index)] = 1;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto reset_trigger(Index index) -> Result<empty, StateAnimationError> {
         if (usize(index) >= parameters_.len() ||
             definition().parameters[usize(index)].kind != StateAnimationParameterKind::Trigger)
             return Err(StateAnimationError::InvalidParameter);
         parameters_[usize(index)] = 0;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto advance(Serial time) -> Result<empty, StateAnimationError> {
         auto work = copy();
@@ -751,7 +770,8 @@ class StateAnimationPlayer {
             if (marked.is_err())
                 return Err(marked.unwrap_err());
             auto interrupted = work.emit(StateAnimationEventKind::Interrupted,
-                                         work.blend_.is_some() ? work.blend_->next : work.current_, time);
+                                         work.blend_.is_some() ? work.blend_->next : work.current_,
+                                         time);
             if (interrupted.is_err())
                 return Err(interrupted.unwrap_err());
         }
@@ -784,7 +804,7 @@ class StateAnimationPlayer {
         if (mode_ != Mode::Running) {
             mode_ = Mode::Stopped;
             sampled_ = Some(time);
-            return Ok(empty{});
+            return Ok(empty {});
         }
         auto work = copy();
         auto rendered = work.render(time);
@@ -794,7 +814,8 @@ class StateAnimationPlayer {
         if (marked.is_err())
             return marked;
         auto stopped = work.emit(StateAnimationEventKind::Stopped,
-                                 work.blend_.is_some() ? work.blend_->next : work.current_, time);
+                                 work.blend_.is_some() ? work.blend_->next : work.current_,
+                                 time);
         if (stopped.is_err())
             return stopped;
         if (work.blend_.is_some())
@@ -803,7 +824,7 @@ class StateAnimationPlayer {
         work.mode_ = Mode::Stopped;
         work.sampled_ = Some(time);
         *this = rstd::move(work);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto restart(Serial time) -> Result<empty, StateAnimationError> {
         if (sampled_.is_some() && time < *sampled_)
@@ -815,14 +836,14 @@ class StateAnimationPlayer {
         work.mode_ = Mode::Ready;
         work.blend_ = None();
         work.values_ = Vec<Scalar>::from(definition().defaults.as_slice());
-        for (usize i{}; i < work.parameters_.len(); ++i)
+        for (usize i {}; i < work.parameters_.len(); ++i)
             work.parameters_[i] = definition().parameters[i].initial;
         auto result = work.advance_impl(time);
         if (result.is_ok())
             *this = rstd::move(work);
         return result;
     }
-    auto poll_events() -> Vec<StateAnimationEvent> { return rstd::exchange(events_, Vec<StateAnimationEvent>{}); }
+    auto poll_events() -> Vec<StateAnimationEvent> { return rstd::exchange(events_, Vec<StateAnimationEvent> {}); }
     auto next_tick(Serial interval) const -> Result<Option<Serial>, StateAnimationError> {
         if (!interval)
             return Err(StateAnimationError::InvalidValue);
@@ -876,7 +897,7 @@ class StateAnimationPlayer {
             };
             exits(definition().transitions.as_slice());
             exits(s.transitions.as_slice());
-            return Ok(empty{});
+            return Ok(empty {});
         };
         bool source_active = !(blend_.is_some() && blend_->frozen);
         bool moving = source_active && dynamic(current_);
@@ -892,7 +913,7 @@ class StateAnimationPlayer {
             auto destination = values_at(blend_->next, now);
             if (destination.is_err())
                 return Err(destination.unwrap_err());
-            for (usize i{}; i < values_.len(); ++i)
+            for (usize i {}; i < values_.len(); ++i)
                 moving |= values_[i] != (*destination)[i];
         }
         if (moving)
@@ -902,7 +923,7 @@ class StateAnimationPlayer {
         if (seconds.is_none())
             return Ok(marker_tick);
         auto ns = __builtin_ceil(*seconds * 1e9);
-        if (!finite(ns) || ns >= Scalar(~Serial{} - now)) {
+        if (!finite(ns) || ns >= Scalar(~Serial {} - now)) {
             if (marker_tick.is_some())
                 return Ok(marker_tick);
             return Err(StateAnimationError::Limit);

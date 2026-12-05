@@ -16,17 +16,17 @@ struct PopupPlacement {
     NodeRef anchor;
     // Receives anchor bounds, available bounds and measured content size in popup coordinates.
     Action<Point(Rect, Rect, Size)> position;
-    bool outside_press_anchor_inside{};
+    bool outside_press_anchor_inside {};
     Option<PopupAnchorWidth> match_width;
 };
 struct PopupOptions {
-    bool modal{true};
+    bool modal { true };
     Option<NodeRef> initial_focus;
     Option<ScopeId> parent_scope;
-    RestoreFocus restore_focus{RestoreFocus::Previous};
-    EscapePolicy escape{EscapePolicy::RequestClose};
-    OutsidePressPolicy outside_press{OutsidePressPolicy::RequestClose};
-    Color backdrop{0, 0, 0, .28f};
+    RestoreFocus restore_focus { RestoreFocus::Previous };
+    EscapePolicy escape { EscapePolicy::RequestClose };
+    OutsidePressPolicy outside_press { OutsidePressPolicy::RequestClose };
+    Color backdrop { 0, 0, 0, .28f };
     Insets content_insets;
     Option<PopupPlacement> placement;
     PopupInputOptions input;
@@ -61,7 +61,7 @@ struct PopupFunction {
               [callback = rstd::move(callback)](PopupCloseReason reason) mutable -> ComposeResult<empty> {
                   if constexpr (rstd::mtp::same_as<decltype(callback(reason)), void>) {
                       callback(reason);
-                      return Ok(empty{});
+                      return Ok(empty {});
                   } else
                       return callback(reason);
               })) {}
@@ -69,7 +69,7 @@ struct PopupFunction {
 struct PopupElement {
     Rc<PopupFunction> callback;
     PopupOptions options;
-    bool has_overlays{};
+    bool has_overlays {};
     auto prepare(PrepareContext &, Option<UiId>, NodeStyle) -> ComposeResult<UiNodeRef>;
 };
 // The panel must produce one root node; overlays are siblings in popup coordinates.
@@ -82,16 +82,16 @@ auto popup_with_overlays(Element panel, Vec<Element> overlays,
     children.push(rstd::move(panel));
     for (auto &overlay : overlays)
         children.push(rstd::move(overlay));
-    auto style = NodeStyleBuilder{}
+    auto style = NodeStyleBuilder {}
                      .background(options.backdrop)
                      .visible(false)
                      .hit_self(options.input.pointer_boundary(options.modal) == PointerBoundary::BlockOutside)
                      .horizontal(Alignment::Stretch)
                      .vertical(Alignment::Stretch)
                      .build();
-    return element(PopupElement{rstd::rc::make_rc<PopupFunction>(rstd::move(on_close_requested)), rstd::move(options),
-                                !overlays.is_empty()},
-                   rstd::move(children), source)
+    return element(PopupElement { rstd::rc::make_rc<PopupFunction>(rstd::move(on_close_requested)), rstd::move(options), !overlays.is_empty() },
+                   rstd::move(children),
+                   source)
         .style(style);
 }
 template <class F>

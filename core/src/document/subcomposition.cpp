@@ -5,11 +5,14 @@ using rstd::rc::Rc;
 
 namespace vui {
 auto UiDocument::bind_subcomposition_receiver(UiId id,
-    Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> receiver, bool measurement_driven)
+                                              Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> receiver, bool measurement_driven)
     -> Result<SubcompositionLease, UiError> {
     auto binding = bindings_.make();
     auto state = rstd::rc::make_rc<DocumentSubcomposition>(
-        id, binding.guard(), rstd::move(receiver), measurement_driven);
+        id,
+        binding.guard(),
+        rstd::move(receiver),
+        measurement_driven);
     auto installed = install_subcomposition(id, state.clone());
     if (installed.is_err())
         return Err(installed.unwrap_err());
@@ -33,7 +36,7 @@ auto UiDocument::install_subcomposition(UiId id, Rc<DocumentSubcomposition> stat
         auto receiver = value->subcomposition.upgrade();
         return receiver.is_some() && receiver->get()->guard.alive();
     });
-    bool known{};
+    bool known {};
     for (auto target : subcomposition_nodes_)
         known |= target == id;
     if (!known && subcomposition_nodes_.len() >= usize(4096))
@@ -43,7 +46,7 @@ auto UiDocument::install_subcomposition(UiId id, Rc<DocumentSubcomposition> stat
     if (!known)
         subcomposition_nodes_.push(UiId(id));
     changed(true, Some(id));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto UiDocument::require_subcomposition(UiId id, LayoutConstraints constraints) -> Option<UiError> {
@@ -58,7 +61,7 @@ auto UiDocument::require_subcomposition(UiId id, LayoutConstraints constraints) 
     if (state.completed == Some(constraints) && state.request.is_none())
         return None();
     if (state.request.is_none() || state.request->constraints != constraints) {
-        state.request = Some(SubcompositionRequest{id, new_session(), constraints});
+        state.request = Some(SubcompositionRequest { id, new_session(), constraints });
         state.dispatched = false;
     }
     return Some(UiError::LayoutPending);
@@ -77,9 +80,9 @@ auto UiDocument::require_measurement_subcomposition(UiId id, LayoutMeasurements 
     auto &state = *receiver->get();
     state.remount(node.mount_generation);
     if (!state.request && state.published_measurements && *state.published_measurements == measurements)
-        return Ok(empty{});
+        return Ok(empty {});
     if (!state.measured || *state.measured != measurements) {
-        state.request = Some(SubcompositionRequest{id, new_session(), measurements.constraints()});
+        state.request = Some(SubcompositionRequest { id, new_session(), measurements.constraints() });
         state.measured = Some(rstd::move(measurements));
         state.dispatched = false;
     }
@@ -126,7 +129,7 @@ auto UiDocument::subcomposition_requests() -> Vec<SubcompositionRequest> {
 }
 
 auto UiDocument::pending_subcompositions() -> usize {
-    usize result{};
+    usize result {};
     for (auto target : subcomposition_nodes_) {
         auto node = resolve(target);
         if (!node || !mounted(target))
@@ -145,7 +148,7 @@ auto UiDocument::dispatch_subcompositions() -> Result<usize, UiError> {
     struct Guard {
         bool &busy;
         ~Guard() { busy = false; }
-    } guard{subcomposition_dispatching_};
+    } guard { subcomposition_dispatching_ };
     Vec<Rc<DocumentSubcomposition>> ready;
     for (auto target : subcomposition_nodes_) {
         auto node = resolve(target);
@@ -156,7 +159,7 @@ auto UiDocument::dispatch_subcompositions() -> Result<usize, UiError> {
             !state->get()->dispatched)
             ready.push(rstd::move(*state));
     }
-    usize dispatched{};
+    usize dispatched {};
     for (auto &state : ready) {
         if (!state->guard.alive() || state->request.is_none())
             continue;
@@ -180,7 +183,7 @@ auto UiDocument::dispatch_subcompositions() -> Result<usize, UiError> {
 
 void UiDocument::report_subcomposition_limit() {
     for (const auto &request : subcomposition_requests())
-        layout_diagnostics_.push({request.target, LayoutIssue::Limit});
+        layout_diagnostics_.push({ request.target, LayoutIssue::Limit });
 }
 
 void UiDocument::close_subcompositions() {

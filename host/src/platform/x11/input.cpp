@@ -25,7 +25,7 @@ auto X11Input::device(int native) -> DeviceId {
     if (native <= 0 || devices_.len() >= usize(256))
         return 0;
     auto id = new_session();
-    devices_.push(Device{native, id});
+    devices_.push(Device { native, id });
     return id;
 }
 
@@ -38,8 +38,12 @@ void X11Input::remove_device(int native) {
             emit_(sink_, rstd::move(event));
             break;
         }
-    contacts_.retain([&](const Contact &item) { return item.source != native; });
-    devices_.retain([&](const Device &item) { return item.native != native; });
+    contacts_.retain([&](const Contact &item) {
+        return item.source != native;
+    });
+    devices_.retain([&](const Device &item) {
+        return item.native != native;
+    });
 }
 
 void X11Input::touch(const ffi::XIDeviceEvent &native) {
@@ -47,7 +51,7 @@ void X11Input::touch(const ffi::XIDeviceEvent &native) {
         return;
     auto current = contact(native.sourceid, native.detail);
     if (native.evtype == ffi::XI_TouchBegin) {
-        if (current || contacts_.len() >= usize(32) || next_contact_ == ~Index{}) {
+        if (current || contacts_.len() >= usize(32) || next_contact_ == ~Index {}) {
             drop_(sink_);
             return;
         }
@@ -56,7 +60,7 @@ void X11Input::touch(const ffi::XIDeviceEvent &native) {
             drop_(sink_);
             return;
         }
-        contacts_.push(Contact{native.sourceid, native.detail, id, next_contact_++});
+        contacts_.push(Contact { native.sourceid, native.detail, id, next_contact_++ });
         current = &contacts_[contacts_.len() - usize(1)];
     } else if (!current)
         return;
@@ -67,13 +71,15 @@ void X11Input::touch(const ffi::XIDeviceEvent &native) {
     event.pointer_kind = PointerKind::Touch;
     event.device = current->device;
     event.pointer = current->pointer;
-    event.position = {native.event_x, native.event_y};
+    event.position = { native.event_x, native.event_y };
     event.modifiers = modifiers(native.mods.effective);
     stamp(event, rstd::uint32_t(native.time));
     emit_(sink_, rstd::move(event));
     if (native.evtype == ffi::XI_TouchEnd)
         contacts_.retain(
-            [&](const Contact &item) { return item.source != native.sourceid || item.native != native.detail; });
+            [&](const Contact &item) {
+                return item.source != native.sourceid || item.native != native.detail;
+            });
 }
 
 void X11Input::pointer(const ffi::XIDeviceEvent &native) {
@@ -86,7 +92,7 @@ void X11Input::pointer(const ffi::XIDeviceEvent &native) {
         chrome_(sink_, native))
         return;
     InputEvent event;
-    event.position = {native.event_x, native.event_y};
+    event.position = { native.event_x, native.event_y };
     event.modifiers = modifiers(native.mods.effective);
     if (native.evtype == ffi::XI_Motion)
         event.type = EventType::PointerMove;
@@ -95,10 +101,10 @@ void X11Input::pointer(const ffi::XIDeviceEvent &native) {
             return;
         event.type = EventType::Wheel;
         event.scroll_unit = ScrollUnit::Lines;
-        event.scroll_delta = native.detail == 4   ? Point{0, -1}
-                             : native.detail == 5 ? Point{0, 1}
-                             : native.detail == 6 ? Point{-1, 0}
-                                                  : Point{1, 0};
+        event.scroll_delta = native.detail == 4   ? Point { 0, -1 }
+                             : native.detail == 5 ? Point { 0, 1 }
+                             : native.detail == 6 ? Point { -1, 0 }
+                                                  : Point { 1, 0 };
     } else {
         event.button = native.detail == 1   ? PointerButton::Primary
                        : native.detail == 2 ? PointerButton::Middle
@@ -110,7 +116,7 @@ void X11Input::pointer(const ffi::XIDeviceEvent &native) {
             return;
         event.type = native.evtype == ffi::XI_ButtonPress ? EventType::PointerDown : EventType::PointerUp;
         if (!native.send_event && native.deviceid > 0) {
-            PointerButtons *buttons{};
+            PointerButtons *buttons {};
             for (auto &item : pointer_buttons_)
                 if (item.master == native.deviceid) {
                     buttons = &item;
@@ -120,7 +126,7 @@ void X11Input::pointer(const ffi::XIDeviceEvent &native) {
                 if (pointer_buttons_.len() >= usize(32))
                     pointer_buttons_unknown_ = true;
                 else {
-                    pointer_buttons_.push({native.deviceid, 0});
+                    pointer_buttons_.push({ native.deviceid, 0 });
                     buttons = &pointer_buttons_[pointer_buttons_.len() - usize(1)];
                 }
             }
@@ -131,7 +137,9 @@ void X11Input::pointer(const ffi::XIDeviceEvent &native) {
                 else
                     buttons->buttons &= ~mask;
             }
-            pointer_buttons_.retain([](const PointerButtons &item) { return item.buttons != 0; });
+            pointer_buttons_.retain([](const PointerButtons &item) {
+                return item.buttons != 0;
+            });
         }
     }
     stamp(event, rstd::uint32_t(native.time));
@@ -146,26 +154,25 @@ void X11Input::open(X11Connection &connection, ffi::Window window, ffi::Window r
     auto dispatch = connection.xi_dispatch();
     if (!dispatch)
         return;
-    int event_base{}, error_base{};
+    int event_base {}, error_base {};
     if (!connection.api().XQueryExtension(display, "XInputExtension", &opcode_, &event_base, &error_base))
         return;
     int major = 2, minor = 2;
     if (dispatch->XIQueryVersion(display, &major, &minor) != ffi::Success || major < 2 || (major == 2 && minor < 2))
         return;
     constexpr int mask_size = ffi::XIMaskLen(ffi::XI_TouchEnd);
-    unsigned char bits[mask_size]{};
-    const int events[]{ffi::XI_Motion,     ffi::XI_ButtonPress, ffi::XI_ButtonRelease,
-                       ffi::XI_TouchBegin, ffi::XI_TouchUpdate, ffi::XI_TouchEnd};
+    unsigned char bits[mask_size] {};
+    const int events[] { ffi::XI_Motion, ffi::XI_ButtonPress, ffi::XI_ButtonRelease, ffi::XI_TouchBegin, ffi::XI_TouchUpdate, ffi::XI_TouchEnd };
     for (auto event : events)
         ffi::XISetMask(bits, event);
-    ffi::XIEventMask selected{ffi::XIAllMasterDevices, int(sizeof(bits)), bits};
+    ffi::XIEventMask selected { ffi::XIAllMasterDevices, int(sizeof(bits)), bits };
     if (dispatch->XISelectEvents(display, window, &selected, 1) != ffi::Success)
         return;
-    unsigned char hierarchy[mask_size]{};
+    unsigned char hierarchy[mask_size] {};
     ffi::XISetMask(hierarchy, ffi::XI_HierarchyChanged);
-    ffi::XIEventMask changes{ffi::XIAllDevices, int(sizeof(hierarchy)), hierarchy};
+    ffi::XIEventMask changes { ffi::XIAllDevices, int(sizeof(hierarchy)), hierarchy };
     if (dispatch->XISelectEvents(display, root, &changes, 1) != ffi::Success) {
-        unsigned char none[mask_size]{};
+        unsigned char none[mask_size] {};
         selected.mask = none;
         (void)dispatch->XISelectEvents(display, window, &selected, 1);
         return;
@@ -180,7 +187,7 @@ void X11Input::event(int type, const void *data) {
         auto &change = *static_cast<const ffi::XIHierarchyEvent *>(data);
         if (!change.info)
             return;
-        for (int i{}; i < change.num_info; ++i)
+        for (int i {}; i < change.num_info; ++i)
             if (change.info[i].flags &
                 (ffi::XISlaveRemoved | ffi::XIMasterRemoved | ffi::XISlaveDetached | ffi::XIDeviceDisabled)) {
                 remove_device(change.info[i].deviceid);

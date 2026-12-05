@@ -11,7 +11,7 @@ struct SampledImage {
     vrento::texture::TextureRef image;
     vrento::texture::TextureViewRef view;
     VkExtent2D extent;
-    Serial bytes{};
+    Serial bytes {};
     Option<ImageSampler> nearest, linear;
 };
 auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, VkFormat format, Index mip_levels = 1)

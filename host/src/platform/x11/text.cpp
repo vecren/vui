@@ -57,13 +57,13 @@ void X11Text::preedit_draw(ffi::XIM, char *data, char *raw) {
         return;
     }
     auto first = Index(draw->chg_first), removed = Index(draw->chg_length), caret = Index(draw->caret);
-    bool valid{};
+    bool valid {};
     if (!draw->text) {
         valid = self.preedit_.replace(first, removed, ""_str, {}, caret);
     } else {
         auto &text = *draw->text;
         auto feedback = text.feedback ? slice<unsigned long>::from_raw_parts(text.feedback, usize(text.length))
-                                      : slice<unsigned long>{};
+                                      : slice<unsigned long> {};
         bool has_string = text.encoding_is_wchar ? text.string.wide_char != nullptr : text.string.multi_byte != nullptr;
         if (has_string) {
             auto decoded = self.codec_.decode(text);
@@ -149,8 +149,8 @@ void X11Text::open_im() {
     im_ = xlib_->XOpenIM(display_, nullptr, nullptr, nullptr);
     if (!im_)
         return;
-    ffi::XIMStyles *styles{};
-    bool supported{}, callback_style{}, callback_none_style{}, position_style{}, position_none_style{};
+    ffi::XIMStyles *styles {};
+    bool supported {}, callback_style {}, callback_none_style {}, position_style {}, position_none_style {};
     if (!xlib_->styles(im_, &styles) && styles) {
         for (unsigned i = 0; i < styles->count_styles; ++i)
             supported |= styles->supported_styles[i] == ffi::input_style;
@@ -168,28 +168,26 @@ void X11Text::open_im() {
         im_ = nullptr;
         return;
     }
-    ffi::XIMCallback im_callback{reinterpret_cast<char *>(this), im_destroyed};
+    ffi::XIMCallback im_callback { reinterpret_cast<char *>(this), im_destroyed };
     if (xlib_->destroy_callback(im_, &im_callback)) {
         xlib_->XCloseIM(im_);
         im_ = nullptr;
         return;
     }
-    ffi::XIMCallback ic_callback{reinterpret_cast<char *>(this), ic_destroyed};
+    ffi::XIMCallback ic_callback { reinterpret_cast<char *>(this), ic_destroyed };
     if ((callback_style || callback_none_style) && codec_.configure(xlib_->XLocaleOfIM(im_))) {
-        ffi::XIMCallback start{reinterpret_cast<char *>(this), reinterpret_cast<ffi::XIMProc>(preedit_start)};
-        ffi::XIMCallback done{reinterpret_cast<char *>(this), preedit_done};
-        ffi::XIMCallback draw{reinterpret_cast<char *>(this), preedit_draw};
-        ffi::XIMCallback caret{reinterpret_cast<char *>(this), preedit_caret};
+        ffi::XIMCallback start { reinterpret_cast<char *>(this), reinterpret_cast<ffi::XIMProc>(preedit_start) };
+        ffi::XIMCallback done { reinterpret_cast<char *>(this), preedit_done };
+        ffi::XIMCallback draw { reinterpret_cast<char *>(this), preedit_draw };
+        ffi::XIMCallback caret { reinterpret_cast<char *>(this), preedit_caret };
         if (callback_style)
-            ic_ = xlib_->create_callback_context(im_, window_, ffi::callback_style, &ic_callback, &start, &done, &draw,
-                                                 &caret);
+            ic_ = xlib_->create_callback_context(im_, window_, ffi::callback_style, &ic_callback, &start, &done, &draw, &caret);
         if (!ic_ && callback_none_style)
-            ic_ = xlib_->create_callback_context(im_, window_, ffi::callback_none_style, &ic_callback, &start, &done,
-                                                 &draw, &caret);
+            ic_ = xlib_->create_callback_context(im_, window_, ffi::callback_none_style, &ic_callback, &start, &done, &draw, &caret);
         callbacks_ = ic_ != nullptr;
     }
     if (!ic_ && (position_style || position_none_style)) {
-        ffi::XPoint initial{};
+        ffi::XPoint initial {};
         bool valid = state_.is_none() || spot(state_->request.area, initial);
         if (valid)
             font_ = xlib_->create_fontset(display_);
@@ -197,8 +195,7 @@ void X11Text::open_im() {
             if (position_style)
                 ic_ = xlib_->create_position_context(im_, window_, ffi::position_style, &ic_callback, font_, &initial);
             if (!ic_ && position_none_style)
-                ic_ = xlib_->create_position_context(im_, window_, ffi::position_none_style, &ic_callback, font_,
-                                                     &initial);
+                ic_ = xlib_->create_position_context(im_, window_, ffi::position_none_style, &ic_callback, font_, &initial);
             if (ic_) {
                 positioned_ = true;
                 spot_ = initial;
@@ -214,7 +211,7 @@ void X11Text::open_im() {
         return;
     }
     compose_.reset();
-    unsigned long filter{};
+    unsigned long filter {};
     if (!xlib_->filter_events(ic_, &filter))
         xlib_->XSelectInput(display_, window_, event_mask_ | filter);
     update_focus();
@@ -237,8 +234,7 @@ auto X11Text::open(const ffi::XlibDispatch &api, const rstd::sync::Arc<ffi::XkbD
     compose_.configure(*xkb_, key_context_);
     if (!xlib_->XSupportsLocale() || !xlib_->XSetLocaleModifiers(""))
         return true;
-    registered_ = xlib_->XRegisterIMInstantiateCallback(display_, nullptr, nullptr, nullptr, instantiate,
-                                                        reinterpret_cast<char *>(this));
+    registered_ = xlib_->XRegisterIMInstantiateCallback(display_, nullptr, nullptr, nullptr, instantiate, reinterpret_cast<char *>(this));
     if (!registered_)
         open_im();
     return true;
@@ -249,8 +245,7 @@ void X11Text::close() {
     state_ = None();
     update_focus();
     if (registered_)
-        xlib_->XUnregisterIMInstantiateCallback(display_, nullptr, nullptr, nullptr, instantiate,
-                                                reinterpret_cast<char *>(this));
+        xlib_->XUnregisterIMInstantiateCallback(display_, nullptr, nullptr, nullptr, instantiate, reinterpret_cast<char *>(this));
     registered_ = false;
     if (ic_) {
         auto ic = ic_;
@@ -281,7 +276,7 @@ auto X11Text::set_state(Option<TextInputState> state) -> NativeTextInputResult {
     if (state.is_some() && !state->valid())
         return NativeTextInputResult::Failed;
     if (positioned_ && state.is_some() && !state->request.secure) {
-        ffi::XPoint point{};
+        ffi::XPoint point {};
         if (!spot(state->request.area, point))
             return NativeTextInputResult::Failed;
         if (point.x != spot_.x || point.y != spot_.y) {
@@ -312,7 +307,7 @@ auto X11Text::lookup(ffi::XKeyEvent &event, rstd::uint32_t symbol, bool shortcut
         auto result = compose_.feed(symbol);
         if (result == ComposeResult::Pending)
             return {};
-        char bytes[4096]{};
+        char bytes[4096] {};
         auto size = result == ComposeResult::Composed ? compose_.utf8(bytes, sizeof(bytes))
                                                       : (*xkb_)->xkb_keysym_to_utf8(symbol, bytes, sizeof(bytes));
         // xkb_keysym_to_utf8 includes the terminating NUL in its return value.
@@ -324,8 +319,8 @@ auto X11Text::lookup(ffi::XKeyEvent &event, rstd::uint32_t symbol, bool shortcut
     }
     if (!ic_focused_)
         return {};
-    char local[128]{};
-    int status{};
+    char local[128] {};
+    int status {};
     auto count = xlib_->Xutf8LookupString(ic_, &event, local, sizeof(local), nullptr, &status);
     Vec<u8> large;
     const char *bytes = local;

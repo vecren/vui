@@ -8,7 +8,7 @@ auto SpringSpec::valid() const -> bool {
 }
 
 auto SpringSpec::make(ScalarMotion initial, Scalar target) const -> Spring {
-    return {initial, target, stiffness, 2 * damping_ratio * __builtin_sqrt(stiffness)};
+    return { initial, target, stiffness, 2 * damping_ratio * __builtin_sqrt(stiffness) };
 }
 
 SpringTransition::SpringTransition(Scalar value, Scalar position_tolerance, Scalar velocity_tolerance) {
@@ -25,7 +25,7 @@ auto SpringTransition::settled(ScalarMotion value) const -> bool {
 
 auto SpringTransition::sample(Serial now) const -> ScalarMotion {
     const auto value = now <= started_ ? spring_.initial : spring_.sample(now - started_);
-    return settled(value) ? ScalarMotion{spring_.target} : value;
+    return settled(value) ? ScalarMotion { spring_.target } : value;
 }
 
 auto SpringTransition::running(Serial now) const -> bool { return !settled(sample(now)); }
@@ -46,7 +46,7 @@ auto SpringTransition::retarget(Scalar target, Serial now, SpringSpec spec) -> b
 void SpringTransition::snap(Scalar value, Serial now) {
     if (!finite(value))
         return;
-    spring_.initial = {value, 0};
+    spring_.initial = { value, 0 };
     spring_.target = value;
     started_ = rstd::cmp::max(now, started_);
 }

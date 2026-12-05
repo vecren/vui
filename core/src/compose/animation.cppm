@@ -13,12 +13,15 @@ inline auto animation_scope(CallSite site = {}) -> Rc<AnimationScope> {
     auto memory = require(rstd::move(saved), site.source);
     auto owner = require(memory.get(), site.source)->clone();
     auto registered = scope->effect(
-        scope->slot(site.id), {},
+        scope->slot(site.id),
+        {},
         [owner](CommittedContext &) mutable -> ComposeResult<EffectLease> {
             auto activated = owner.get()->activate();
             if (activated.is_err())
                 return Err(ComposeError(ComposeStage::Effect, activated.unwrap_err().ui));
-            return Ok(EffectLease([owner]() mutable { owner.get()->close(); }));
+            return Ok(EffectLease([owner]() mutable {
+                owner.get()->close();
+            }));
         },
         site.source);
     require(rstd::move(registered), site.source);

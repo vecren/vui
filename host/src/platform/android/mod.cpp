@@ -12,11 +12,11 @@ using namespace rstd::literals;
 
 namespace {
 class Environment {
-    JavaVM *vm_{};
-    bool attached_{};
+    JavaVM *vm_ {};
+    bool attached_ {};
 
   public:
-    JNIEnv *env{};
+    JNIEnv *env {};
     explicit Environment(JavaVM *vm) : vm_(vm) {
         if (vm_->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_EDETACHED)
             attached_ = vm_->AttachCurrentThread(&env, nullptr) == JNI_OK;
@@ -27,12 +27,12 @@ class Environment {
     }
 };
 struct ViewState {
-    JavaVM *vm{};
-    jobject view{};
-    jmethodID schedule{}, schedule_renderer{}, update_text{}, revision{}, read{}, write{}, finish{}, system_bar_icons{};
-    jmethodID long_press_timeout{}, long_press_feedback{};
+    JavaVM *vm {};
+    jobject view {};
+    jmethodID schedule {}, schedule_renderer {}, update_text {}, revision {}, read {}, write {}, finish {}, system_bar_icons {};
+    jmethodID long_press_timeout {}, long_press_feedback {};
     mutable rstd::sync::Mutex<empty> mutex;
-    mutable bool alive{true};
+    mutable bool alive { true };
     ViewState(JNIEnv *env, jobject value) {
         env->GetJavaVM(&vm);
         view = env->NewGlobalRef(value);
@@ -81,14 +81,13 @@ struct NativeLease {
     explicit NativeLease(rstd::sync::Arc<NativeWindow> value) : window(rstd::move(value)) {}
 };
 auto modifiers(int value) -> Modifiers {
-    return {bool(value & AMETA_SHIFT_ON), bool(value & AMETA_CTRL_ON), bool(value & AMETA_ALT_ON),
-            bool(value & AMETA_META_ON)};
+    return { bool(value & AMETA_SHIFT_ON), bool(value & AMETA_CTRL_ON), bool(value & AMETA_ALT_ON), bool(value & AMETA_META_ON) };
 }
 struct DecodedText {
     String text;
     Vec<Index> offsets;
     auto offset(int units) const -> Option<Index> {
-        if (units < 0 || usize(units) >= offsets.len() || offsets[usize(units)] == ~Index{})
+        if (units < 0 || usize(units) >= offsets.len() || offsets[usize(units)] == ~Index {})
             return None();
         return Some(Index(offsets[usize(units)]));
     }
@@ -102,10 +101,10 @@ auto decode(JNIEnv *env, jstring value) -> Option<DecodedText> {
         return None();
     String result;
     Vec<Index> offsets;
-    offsets.resize(usize(length) + usize(1), ~Index{});
+    offsets.resize(usize(length) + usize(1), ~Index {});
     offsets[usize()] = 0;
-    bool valid{true};
-    for (int i{}; i < length; ++i) {
+    bool valid { true };
+    for (int i {}; i < length; ++i) {
         rstd::uint32_t cp = units[i];
         if (cp >= 0xd800 && cp <= 0xdbff) {
             if (++i == length || units[i] < 0xdc00 || units[i] > 0xdfff) {
@@ -118,14 +117,14 @@ auto decode(JNIEnv *env, jstring value) -> Option<DecodedText> {
             break;
         }
         result.push(rstd::Char::from_u32_unchecked(rstd::u32(cp)));
-        if (result.len() > usize(~Index{})) {
+        if (result.len() > usize(~Index {})) {
             valid = false;
             break;
         }
         offsets[usize(i + 1)] = Index(result.len().to_primitive());
     }
     env->ReleaseStringChars(value, units);
-    return valid ? Some(DecodedText{rstd::move(result), rstd::move(offsets)}) : None<DecodedText>();
+    return valid ? Some(DecodedText { rstd::move(result), rstd::move(offsets) }) : None<DecodedText>();
 }
 auto encode(JNIEnv *env, ref<str> value) -> jstring {
     Vec<jchar> units;
@@ -176,7 +175,7 @@ auto accessibility_class(SemanticsRole role) -> const char * {
     }
 }
 struct AccessibilityRange {
-    jfloat minimum{}, maximum{}, value{__builtin_nanf("")};
+    jfloat minimum {}, maximum {}, value { __builtin_nanf("") };
 };
 
 auto accessibility_range(Option<SemanticsProgress> progress) -> AccessibilityRange {
@@ -188,17 +187,17 @@ auto accessibility_range(Option<SemanticsProgress> progress) -> AccessibilityRan
     if (minimum >= -__FLT_MAX__ && maximum <= __FLT_MAX__) {
         const auto low = jfloat(minimum), high = jfloat(maximum);
         if (low < high && Scalar(high) - low <= __FLT_MAX__)
-            return {low, high, jfloat(value)};
+            return { low, high, jfloat(value) };
     }
     // RangeInfo uses floats. Preserve the completion ratio when the source range cannot fit.
     const auto span = maximum - minimum;
     const auto ratio = finite(span) ? (value - minimum) / span
                                     : (value / 2 - minimum / 2) / (maximum / 2 - minimum / 2);
-    return {0, 1, jfloat(ratio)};
+    return { 0, 1, jfloat(ratio) };
 }
 
 auto utf16_offset(ref<str> value, Index offset) -> int {
-    int count{};
+    int count {};
     auto chars = value->get(usize(), usize(offset)).unwrap()->chars();
     for (auto cp = chars.next(); cp.is_some(); cp = chars.next())
         count += cp->to_primitive() >= 0x10000 ? 2 : 1;
@@ -218,14 +217,14 @@ struct AndroidHost::Impl {
         SequenceId sequence;
         Serial generation;
         Point position;
-        unsigned buttons{};
+        unsigned buttons {};
     };
     Vec<Pointer> pointers;
     Vec<jobject> redraws;
     Option<TextInputState> text;
-    Serial dropped{}, generation{1}, surface_generation{}, sequence{new_session()}, clock{new_session()};
-    Index width{1}, height{1};
-    bool active{}, view_focused{}, window_focused{}, focused{}, displaying{}, redraw{true}, tracing{};
+    Serial dropped {}, generation { 1 }, surface_generation {}, sequence { new_session() }, clock { new_session() };
+    Index width { 1 }, height { 1 };
+    bool active {}, view_focused {}, window_focused {}, focused {}, displaying {}, redraw { true }, tracing {};
     explicit Impl(rstd::sync::Arc<ViewState> value) : view(rstd::move(value)) {}
     void push(InputEvent event) {
         event.coordinate_generation = generation;
@@ -233,9 +232,9 @@ struct AndroidHost::Impl {
             if (tracing)
                 queued.stamp = trace.stamp();
         });
-        dropped += rstd::cmp::min(lost, ~Serial{} - dropped);
+        dropped += rstd::cmp::min(lost, ~Serial {} - dropped);
     }
-    auto time(Serial value) const -> SampleTime { return {clock, value, 1'000'000, TimeOrigin::Native}; }
+    auto time(Serial value) const -> SampleTime { return { clock, value, 1'000'000, TimeOrigin::Native }; }
     auto secure_input(Serial session) const -> bool {
         return focused && text && text->request.secure && text->request.session == session;
     }
@@ -252,8 +251,8 @@ struct AndroidHost::Impl {
     }
     void update() {
         auto scale = metrics.surface.scale;
-        metrics.surface.logical_size = {Scalar(width) / scale, Scalar(height) / scale};
-        metrics.surface.pixel_size = Some(PixelSize{width, height});
+        metrics.surface.logical_size = { Scalar(width) / scale, Scalar(height) / scale };
+        metrics.surface.pixel_size = Some(PixelSize { width, height });
         metrics.surface.generation = generation;
         redraw = true;
     }
@@ -303,7 +302,8 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     if (!type)
         return nullptr;
     auto constructor = env->GetMethodID(
-        type, "<init>",
+        type,
+        "<init>",
         "(JIJJJJJIJJJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIIIZZZZZZZFFFILjava/lang/String;)V");
     if (!constructor || nodes.len() > usize(0x7fffffff))
         return nullptr;
@@ -311,7 +311,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     if (!array)
         return nullptr;
     auto scale = data_->metrics.surface.scale;
-    jsize index{};
+    jsize index {};
     for (const auto &node : nodes) {
         if (env->PushLocalFrame(5) < 0)
             return nullptr;
@@ -321,8 +321,9 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
         };
         auto forward = action(SemanticsAction::Increment);
         auto backward = action(SemanticsAction::Decrement);
-        const auto parent = node.parent ? *node.parent : SemanticsId{};
-        auto checked = properties.indeterminate ? 2 : properties.checked.is_some() ? jint(*properties.checked) : -1;
+        const auto parent = node.parent ? *node.parent : SemanticsId {};
+        auto checked = properties.indeterminate ? 2 : properties.checked.is_some() ? jint(*properties.checked)
+                                                                                   : -1;
         auto bounds = node.bounds;
         auto collection_count = [](Option<Index> count) -> jint {
             return count && *count <= Index(0x7fffffff) ? jint(*count) : -1;
@@ -341,26 +342,50 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
             !long_press_label
                 ? nullptr
                 : env->NewObject(
-                      type, constructor, jlong(node.id.node.session), jint(node.id.node.slot),
-                      jlong(node.id.node.generation), jlong(node.id.mount_generation),
-                      jlong(node.id.text_links_revision), node.id.text_link ? jlong(*node.id.text_link) : 0L,
-                      jlong(parent.node.session), jint(parent.node.slot), jlong(parent.node.generation),
-                      jlong(parent.mount_generation), jlong(parent.text_links_revision),
-                      parent.text_link ? jlong(*parent.text_link) : 0L, class_name, label, value,
-                      jfloat(bounds.x * scale), jfloat(bounds.y * scale), jfloat((bounds.x + bounds.width) * scale),
-                      jfloat((bounds.y + bounds.height) * scale), action(SemanticsAction::Activate),
+                      type,
+                      constructor,
+                      jlong(node.id.node.session),
+                      jint(node.id.node.slot),
+                      jlong(node.id.node.generation),
+                      jlong(node.id.mount_generation),
+                      jlong(node.id.text_links_revision),
+                      node.id.text_link ? jlong(*node.id.text_link) : 0L,
+                      jlong(parent.node.session),
+                      jint(parent.node.slot),
+                      jlong(parent.node.generation),
+                      jlong(parent.mount_generation),
+                      jlong(parent.text_links_revision),
+                      parent.text_link ? jlong(*parent.text_link) : 0L,
+                      class_name,
+                      label,
+                      value,
+                      jfloat(bounds.x * scale),
+                      jfloat(bounds.y * scale),
+                      jfloat((bounds.x + bounds.width) * scale),
+                      jfloat((bounds.y + bounds.height) * scale),
+                      action(SemanticsAction::Activate),
                       forward ? forward : action(SemanticsAction::ScrollForward),
-                      backward ? backward : action(SemanticsAction::ScrollBackward), action(SemanticsAction::Focus),
-                      checked, action(SemanticsAction::ScrollToPosition),
+                      backward ? backward : action(SemanticsAction::ScrollBackward),
+                      action(SemanticsAction::Focus),
+                      checked,
+                      action(SemanticsAction::ScrollToPosition),
                       collection ? collection_count(collection->rows) : -1,
                       collection ? collection_count(collection->columns) : -1,
                       position ? collection_count(Some(Index(position->row))) : -1,
                       position ? collection_count(Some(Index(position->column))) : -1,
-                      properties.expanded ? jint(*properties.expanded ? 3 : 1) : jint(0), jint(properties.live_region),
-                      jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused),
-                      jboolean(properties.role == SemanticsRole::Tab), jboolean(properties.role == SemanticsRole::Link),
-                      jboolean(properties.selected && *properties.selected), jboolean(properties.password),
-                      progress.minimum, progress.maximum, progress.value, action(SemanticsAction::LongPress),
+                      properties.expanded ? jint(*properties.expanded ? 3 : 1) : jint(0),
+                      jint(properties.live_region),
+                      jboolean(collection.is_some()),
+                      jboolean(node.enabled),
+                      jboolean(node.focused),
+                      jboolean(properties.role == SemanticsRole::Tab),
+                      jboolean(properties.role == SemanticsRole::Link),
+                      jboolean(properties.selected && *properties.selected),
+                      jboolean(properties.password),
+                      progress.minimum,
+                      progress.maximum,
+                      progress.value,
+                      action(SemanticsAction::LongPress),
                       long_press_label);
         auto written = result != nullptr;
         if (written)
@@ -413,8 +438,8 @@ void AndroidHost::metrics(Scalar density, Scalar font_scale, Scalar refresh, And
     data_->metrics.surface.scale = density;
     data_->metrics.font_scale = font_scale;
     data_->metrics.refresh_hz = refresh;
-    data_->metrics.safe_area = {safe.left / density, safe.top / density, safe.right / density, safe.bottom / density};
-    data_->metrics.keyboard = {ime.left / density, ime.top / density, ime.right / density, ime.bottom / density};
+    data_->metrics.safe_area = { safe.left / density, safe.top / density, safe.right / density, safe.bottom / density };
+    data_->metrics.keyboard = { ime.left / density, ime.top / density, ime.right / density, ime.bottom / density };
     data_->update();
 }
 auto AndroidHost::metrics() const -> AndroidMetrics { return data_->metrics; }
@@ -450,7 +475,7 @@ void AndroidHost::complete_redraws() {
     Environment current(data_->view->vm);
     if (!current.env)
         return;
-    auto callbacks = rstd::exchange(data_->redraws, Vec<jobject>{});
+    auto callbacks = rstd::exchange(data_->redraws, Vec<jobject> {});
     for (auto runnable : callbacks) {
         auto type = current.env->GetObjectClass(runnable);
         auto run = current.env->GetMethodID(type, "run", "()V");
@@ -468,26 +493,26 @@ void AndroidHost::finish() {
 void AndroidHost::set_system_bar_icons(AndroidSystemBarIcons status, AndroidSystemBarIcons navigation) {
     Environment current(data_->view->vm);
     if (current.env)
-        current.env->CallVoidMethod(data_->view->view, data_->view->system_bar_icons,
-                                    jboolean(status == AndroidSystemBarIcons::Dark),
-                                    jboolean(navigation == AndroidSystemBarIcons::Dark));
+        current.env->CallVoidMethod(data_->view->view, data_->view->system_bar_icons, jboolean(status == AndroidSystemBarIcons::Dark), jboolean(navigation == AndroidSystemBarIcons::Dark));
 }
 auto AndroidHost::attached() const -> bool { return data_->window.is_some(); }
 auto AndroidHost::suspended() const -> bool { return !attached() || !data_->active; }
 auto AndroidHost::events() -> HostEvents {
-    data_->delivered = rstd::exchange(data_->history, Vec<Vec<PointerSample>>{});
-    return {data_->queue.take(),
-            data_->metrics.surface,
-            pixel_extent(),
-            rstd::exchange(data_->redraw, false),
-            false,
-            rstd::exchange(data_->dropped, Serial{}),
-            {},
-            {},
-            Some(!attached() || !data_->active)};
+    data_->delivered = rstd::exchange(data_->history, Vec<Vec<PointerSample>> {});
+    return { data_->queue.take(),
+             data_->metrics.surface,
+             pixel_extent(),
+             rstd::exchange(data_->redraw, false),
+             false,
+             rstd::exchange(data_->dropped, Serial {}),
+             {},
+             {},
+             Some(!attached() || !data_->active) };
 }
 auto AndroidHost::waker(bool renderer) const -> FrameWaker {
-    return FrameWaker::make([view = data_->view.clone(), renderer] { return view->wake(renderer); });
+    return FrameWaker::make([view = data_->view.clone(), renderer] {
+        return view->wake(renderer);
+    });
 }
 void AndroidHost::tracing(bool enabled) { data_->tracing = enabled; }
 
@@ -534,7 +559,7 @@ void AndroidHost::pointer(int action, int pointer, int tool, int device, int but
                    : buttons & AMOTION_EVENT_BUTTON_FORWARD   ? PointerButton::Forward
                                                               : PointerButton::Primary;
     unsigned mask = 1u << (unsigned(event.button) - 1);
-    Impl::Pointer *tracked{};
+    Impl::Pointer *tracked {};
     for (auto &entry : data_->pointers)
         if (entry.device == device && entry.id == pointer)
             tracked = &entry;
@@ -542,7 +567,7 @@ void AndroidHost::pointer(int action, int pointer, int tool, int device, int but
         if (tracked && (tracked->buttons & mask))
             return;
         if (!tracked) {
-            data_->pointers.push({device, pointer, new_session(), data_->generation, {x / scale, y / scale}});
+            data_->pointers.push({ device, pointer, new_session(), data_->generation, { x / scale, y / scale } });
             tracked = &data_->pointers[data_->pointers.len() - usize(1)];
         }
         tracked->buttons |= mask;
@@ -555,7 +580,7 @@ void AndroidHost::pointer(int action, int pointer, int tool, int device, int but
     event.pointer = Index(pointer);
     event.sequence = tracked ? tracked->sequence : 0;
     event.pointer_kind = kind;
-    event.position = {x / scale, y / scale};
+    event.position = { x / scale, y / scale };
     event.modifiers = modifiers(meta);
     event.sample_time = data_->time(time);
     event.pressure = Some(rstd::cmp::max(Scalar(0), rstd::cmp::min(Scalar(1), pressure)));
@@ -576,11 +601,11 @@ void AndroidHost::pointer(int action, int pointer, int tool, int device, int but
     }
     if (times.len() <= usize(2048) && points.len() == times.len() * usize(3)) {
         Vec<PointerSample> history;
-        for (usize i{}; i < times.len(); ++i) {
+        for (usize i {}; i < times.len(); ++i) {
             history.push(
-                {data_->time(times[i]),
-                 {points[i * usize(3)] / scale, points[i * usize(3) + usize(1)] / scale},
-                 Some(rstd::cmp::max(Scalar(0), rstd::cmp::min(Scalar(1), Scalar(points[i * usize(3) + usize(2)]))))});
+                { data_->time(times[i]),
+                  { points[i * usize(3)] / scale, points[i * usize(3) + usize(1)] / scale },
+                  Some(rstd::cmp::max(Scalar(0), rstd::cmp::min(Scalar(1), Scalar(points[i * usize(3) + usize(2)])))) });
         }
         if (!history.is_empty()) {
             data_->history.push(rstd::move(history));
@@ -589,7 +614,9 @@ void AndroidHost::pointer(int action, int pointer, int tool, int device, int but
     }
     if ((event.type == EventType::PointerUp && tracked && !tracked->buttons) || event.type == EventType::PointerCancel)
         data_->pointers.retain(
-            [&](const Impl::Pointer &entry) { return entry.device != device || entry.id != pointer; });
+            [&](const Impl::Pointer &entry) {
+                return entry.device != device || entry.id != pointer;
+            });
     data_->push(rstd::move(event));
 }
 void AndroidHost::wheel(int device, Point position, Point pixel_delta, Serial time, int meta) {
@@ -599,8 +626,8 @@ void AndroidHost::wheel(int device, Point position, Point pixel_delta, Serial ti
     event.type = EventType::Wheel;
     event.device = Serial(rstd::uint32_t(device)) + 1;
     auto scale = data_->metrics.surface.scale;
-    event.position = {position.x / scale, position.y / scale};
-    event.scroll_delta = {-pixel_delta.x / scale, -pixel_delta.y / scale};
+    event.position = { position.x / scale, position.y / scale };
+    event.scroll_delta = { -pixel_delta.x / scale, -pixel_delta.y / scale };
     event.scroll_discrete = true;
     event.modifiers = modifiers(meta);
     event.sample_time = data_->time(time);
@@ -610,7 +637,7 @@ auto AndroidHost::key(int code, bool down, bool repeat, int meta, int device, Se
     -> bool {
     if (!data_->focused || (secure_session && !data_->secure_input(secure_session)))
         return false;
-    Key key{Key::Unknown};
+    Key key { Key::Unknown };
     if (code >= AKEYCODE_A && code <= AKEYCODE_Z)
         key = Key(unsigned(Key::A) + unsigned(code - AKEYCODE_A));
     else
@@ -698,18 +725,18 @@ void AndroidHost::editing(JNIEnv *env, Serial session, Serial revision, jstring 
         resync();
         return;
     }
-    TextInputEditing editing{TextInput::create(decoded->text.as_str()).unwrap(), *a, *c};
+    TextInputEditing editing { TextInput::create(decoded->text.as_str()).unwrap(), *a, *c };
     if (start >= 0 && end >= start) {
         auto begin = decoded->offset(start), finish = decoded->offset(end);
         if (begin.is_none() || finish.is_none()) {
             resync();
             return;
         }
-        editing.composition = Some(TextInputSelection{*begin, Some(Index(*finish))});
+        editing.composition = Some(TextInputSelection { *begin, Some(Index(*finish)) });
     }
     TextInputTransaction transaction;
     auto &surrounding = data_->text->surrounding;
-    transaction.expected_surrounding = Some(TextSurroundingRevision{revision, surrounding.anchor, surrounding.cursor});
+    transaction.expected_surrounding = Some(TextSurroundingRevision { revision, surrounding.anchor, surrounding.cursor });
     transaction.editing = rstd::move(editing);
     auto value = TextTransaction::create(rstd::move(transaction));
     if (value.is_err()) {
@@ -734,7 +761,7 @@ auto AndroidHost::secure_editing(JNIEnv *env, Serial session, jstring text, bool
         auto offset = decoded->offset(cursor);
         if (!offset)
             return false;
-        selection = Some(TextInputSelection{*offset, None<Index>()});
+        selection = Some(TextInputSelection { *offset, None<Index>() });
     }
     auto content = TextInput::create(decoded->text.as_str(), selection);
     if (!content)
@@ -762,11 +789,11 @@ auto AndroidHost::text_input(Option<TextInputState> state) -> NativeTextInputRes
     if (same_editor && secure)
         return NativeTextInputResult::Succeeded;
     if (revision_only) {
-        current.env->CallVoidMethod(data_->view->view, data_->view->revision,
-                                    jlong(data_->text->surrounding.text.identity()));
+        current.env->CallVoidMethod(data_->view->view, data_->view->revision, jlong(data_->text->surrounding.text.identity()));
     } else {
         const auto *composition = data_->text && data_->text->composition.present() ? &data_->text->composition : nullptr;
-        const auto *display = composition ? &composition->display : data_->text ? &data_->text->surrounding : nullptr;
+        const auto *display = composition ? &composition->display : data_->text ? &data_->text->surrounding
+                                                                                : nullptr;
         auto text = display && display->present() ? display->text.text() : ""_str;
         auto encoded = secure ? nullptr : encode(current.env, text);
         auto session = data_->text.is_some() ? data_->text->request.session : 0;
@@ -776,8 +803,7 @@ auto AndroidHost::text_input(Option<TextInputState> state) -> NativeTextInputRes
         auto start = composition ? utf16_offset(text, composition->start) : -1;
         auto end = composition ? utf16_offset(text, composition->end) : -1;
         const bool searching = data_->text && data_->text->request.action == TextInputAction::Search;
-        current.env->CallVoidMethod(data_->view->view, data_->view->update_text, jlong(session), jlong(revision),
-                                    encoded, anchor, cursor, start, end, jboolean(searching), jboolean(secure));
+        current.env->CallVoidMethod(data_->view->view, data_->view->update_text, jlong(session), jlong(revision), encoded, anchor, cursor, start, end, jboolean(searching), jboolean(secure));
         current.env->DeleteLocalRef(encoded);
     }
     if (!current.env->ExceptionCheck())
@@ -808,7 +834,7 @@ auto AndroidHost::write_clipboard(ref<str> text) -> Result<empty, ClipboardError
     current.env->CallVoidMethod(data_->view->view, data_->view->write, value);
     current.env->DeleteLocalRef(value);
     if (!current.env->ExceptionCheck())
-        return Ok(empty{});
+        return Ok(empty {});
     current.env->ExceptionClear();
     return Err(ClipboardError::Failed);
 }
@@ -824,7 +850,7 @@ auto AndroidHost::request_clipboard(Serial id) -> Result<empty, ClipboardError> 
     else
         event.clipboard_error = Some(text.unwrap_err());
     data_->push(rstd::move(event));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 auto AndroidHost::request_clipboard_write(Serial id, Serial, ref<str> text) -> Result<empty, ClipboardError> {
     if (!data_->queue.can_reserve(usize()))
@@ -836,29 +862,29 @@ auto AndroidHost::request_clipboard_write(Serial id, Serial, ref<str> text) -> R
     if (result.is_err())
         event.clipboard_error = Some(result.unwrap_err());
     data_->push(rstd::move(event));
-    return Ok(empty{});
+    return Ok(empty {});
 }
 auto AndroidHost::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     Vec<vrento::vulkan::Extension> result;
-    result.push({true, "VK_KHR_surface"_str});
-    result.push({true, "VK_KHR_android_surface"_str});
+    result.push({ true, "VK_KHR_surface"_str });
+    result.push({ true, "VK_KHR_android_surface"_str });
     return Ok(rstd::move(result));
 }
 auto AndroidHost::create_surface(const vvk::Instance &instance) -> Result<gpu::NativeSurface, gpu::Error> {
     if (data_->window.is_none())
-        return Err(gpu::Error{gpu::Stage::Surface});
-    VkAndroidSurfaceCreateInfoKHR info{.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR,
-                                       .window = (*data_->window)->window};
-    VkSurfaceKHR surface{};
+        return Err(gpu::Error { gpu::Stage::Surface });
+    VkAndroidSurfaceCreateInfoKHR info { .sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR,
+                                         .window = (*data_->window)->window };
+    VkSurfaceKHR surface {};
     auto create = instance.Dispatch().vkCreateAndroidSurfaceKHR;
     if (!create)
-        return Err(gpu::Error{gpu::Stage::Surface});
+        return Err(gpu::Error { gpu::Stage::Surface });
     auto result = create(*instance, &info, nullptr, &surface);
     if (result != VK_SUCCESS)
-        return Err(gpu::Error{gpu::Stage::Surface, result});
-    return Ok(gpu::NativeSurface{surface, Box<dyn<gpu::SurfaceLifetime>>::make(NativeLease(data_->window->clone()))});
+        return Err(gpu::Error { gpu::Stage::Surface, result });
+    return Ok(gpu::NativeSurface { surface, Box<dyn<gpu::SurfaceLifetime>>::make(NativeLease(data_->window->clone())) });
 }
 auto AndroidHost::pixel_extent() const -> VkExtent2D {
-    return data_->window.is_some() ? VkExtent2D{data_->width, data_->height} : VkExtent2D{};
+    return data_->window.is_some() ? VkExtent2D { data_->width, data_->height } : VkExtent2D {};
 }
 } // namespace vui::host::detail

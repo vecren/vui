@@ -17,7 +17,7 @@ struct MovableParameters final : ComponentParameters {
 auto MovableContent::operator()(CallSite site) const -> Element {
     auto data = rstd::rc::make_rc<ElementData>();
     data.get()->kind = ElementKind::Movable;
-    data.get()->key = Some(Key{identity_->identity});
+    data.get()->key = Some(Key { identity_->identity });
     data.get()->view = identity_->view.clone();
     data.get()->movable = identity_.clone();
     data.get()->component_type = rstd::any::TypeId::of<MovableContent>();

@@ -19,8 +19,8 @@ void X11State::query(Query<AtomFlags> &query, ffi::xcb_window_t window, ffi::xcb
 void X11State::receive(Query<AtomFlags> &query, bool supported) {
     if (!query.active || !connection_)
         return;
-    void *raw{};
-    ffi::xcb_generic_error_t *error{};
+    void *raw {};
+    ffi::xcb_generic_error_t *error {};
     if (!xcb_->xcb_poll_for_reply(connection_, query.sequence, &raw, &error))
         return;
     query.active = false;
@@ -29,11 +29,11 @@ void X11State::receive(Query<AtomFlags> &query, bool supported) {
     if (!error && reply && !reply->bytes_after &&
         ((reply->type == ffi::XCB_NONE && reply->format == 0) ||
          (reply->type == ffi::XCB_ATOM_ATOM && reply->format == 32))) {
-        bool found_state{}, found_fullscreen{}, horizontal{}, vertical{}, move_resize{};
+        bool found_state {}, found_fullscreen {}, horizontal {}, vertical {}, move_resize {};
         auto length = xcb_->xcb_get_property_value_length(reply);
         auto values = static_cast<const ffi::xcb_atom_t *>(xcb_->xcb_get_property_value(reply));
         if (length >= 0 && length % 4 == 0 && (!length || values)) {
-            for (int i{}; i < length / 4; ++i) {
+            for (int i {}; i < length / 4; ++i) {
                 found_state |= values[i] == state_;
                 found_fullscreen |= values[i] == fullscreen_;
                 horizontal |= maximized_horizontal_ && values[i] == maximized_horizontal_;
@@ -41,8 +41,7 @@ void X11State::receive(Query<AtomFlags> &query, bool supported) {
                 move_resize |= move_resize_ && values[i] == move_resize_;
             }
             const bool applicable = !supported || found_state;
-            result = Some(AtomFlags{applicable && found_fullscreen, applicable && horizontal && vertical,
-                                    supported && move_resize});
+            result = Some(AtomFlags { applicable && found_fullscreen, applicable && horizontal && vertical, supported && move_resize });
         }
     }
     if (raw)
@@ -66,8 +65,8 @@ void X11State::query_minimized() {
 void X11State::receive_minimized() {
     if (!minimized_query_.active || !connection_)
         return;
-    void *raw{};
-    ffi::xcb_generic_error_t *error{};
+    void *raw {};
+    ffi::xcb_generic_error_t *error {};
     if (!xcb_->xcb_poll_for_reply(connection_, minimized_query_.sequence, &raw, &error))
         return;
     minimized_query_.active = false;
@@ -87,7 +86,8 @@ void X11State::receive_minimized() {
     minimized_query_.ready = true;
 }
 
-template <class T> void X11State::finish(Query<T> &query, Option<T> &destination) {
+template <class T>
+void X11State::finish(Query<T> &query, Option<T> &destination) {
     if (!query.ready)
         return;
     if (!query.dirty && destination != query.value) {
@@ -138,7 +138,7 @@ auto X11State::open(const char *display, ffi::xcb_window_t root, ffi::xcb_window
     xcb_ = ffi::XcbDispatch::open();
     if (xcb_.is_none())
         return false;
-    int screen{};
+    int screen {};
     connection_ = xcb_->xcb_connect(display, &screen);
     if (!connection_ || xcb_->xcb_connection_has_error(connection_)) {
         close();
@@ -165,7 +165,7 @@ auto X11State::open(const char *display, ffi::xcb_window_t root, ffi::xcb_window
 void X11State::dispatch() {
     if (!connection_)
         return;
-    unsigned count{};
+    unsigned count {};
     drain_events(count);
     receive(supported_query_, true);
     receive(state_query_, false);

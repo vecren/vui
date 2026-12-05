@@ -31,5 +31,6 @@ class [[clang::annotate("vui.compose.content.type.v2")]] MovableContent {
     auto operator()(CallSite site = {}) const -> Element;
     auto same_instance(const MovableContent &other) const -> bool { return identity_.get() == other.identity_.get(); }
 };
-template <> struct ParameterEquality<MovableContent> : compiler::InstanceEquality<MovableContent> {};
+template <>
+struct ParameterEquality<MovableContent> : compiler::InstanceEquality<MovableContent> {};
 }

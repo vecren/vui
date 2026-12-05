@@ -6,12 +6,13 @@ using namespace rstd::prelude;
 
 namespace vui::compose {
 namespace {
-template <class T> auto same_entries(const Rc<const Vec<T>> &a, const Rc<const Vec<T>> &b) -> bool {
+template <class T>
+auto same_entries(const Rc<const Vec<T>> &a, const Rc<const Vec<T>> &b) -> bool {
     if (a.get() == b.get())
         return true;
     if (!a || !b || a->len() != b->len())
         return false;
-    for (usize i{}; i < a->len(); ++i)
+    for (usize i {}; i < a->len(); ++i)
         if ((*a)[i] != (*b)[i])
             return false;
     return true;
@@ -40,7 +41,7 @@ auto ui_error(state::StateError error) -> UiError {
 
 auto prepare_observation(LazyStateData &data) -> Result<empty, state::StateError> {
     if (data.observation)
-        return Ok(empty{});
+        return Ok(empty {});
     auto observation = rstd::rc::make_rc<LazyStateObservation>();
     auto layout = observation.get()->graph.cell(data.info, same_layout);
     if (layout.is_err())
@@ -51,7 +52,7 @@ auto prepare_observation(LazyStateData &data) -> Result<empty, state::StateError
     observation.get()->layout = Some(layout.unwrap());
     observation.get()->first_index = Some(index.unwrap());
     data.observation = rstd::move(observation);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 }
 
@@ -78,7 +79,7 @@ auto LazyLayoutInfo::near_end(Index remaining_lines) const -> bool {
         return true;
     if (visible->is_empty() || !line_count_upper_bound)
         return false;
-    Index last_line{};
+    Index last_line {};
     for (const auto &item : *visible)
         last_line = rstd::cmp::max(last_line, item.line);
     const auto last_possible_line = line_count_upper_bound - 1;
@@ -105,7 +106,7 @@ auto LazyState::scroll_anchor() const -> Option<LazyScrollAnchor> {
     const auto &anchor = data_->pending_anchor ? data_->pending_anchor : data_->anchor;
     if (!anchor)
         return None();
-    return Some(LazyScrollAnchor{anchor->index, anchor->key ? Some(Key(*anchor->key)) : None<Key>(), anchor->offset});
+    return Some(LazyScrollAnchor { anchor->index, anchor->key ? Some(Key(*anchor->key)) : None<Key>(), anchor->offset });
 }
 
 auto LazyStateData::publish_layout(LazyLayoutInfo next, Option<LazyAnchor> next_anchor, bool restored)
@@ -122,12 +123,12 @@ auto LazyStateData::publish_layout(LazyLayoutInfo next, Option<LazyAnchor> next_
         apply_anchor();
         info = rstd::move(next);
         layout_current = true;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     if (same_layout(info, next)) {
         apply_anchor();
         layout_current = true;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto started = state::begin_update(observation->graph.view());
     if (started.is_err())
@@ -156,7 +157,7 @@ auto LazyStateData::publish_layout(LazyLayoutInfo next, Option<LazyAnchor> next_
         layout_current = was_current;
         return Err(ui_error(committed.unwrap_err()));
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto LazyState::pin_item(Index index) -> Result<LazyItemPin, UiError> {
@@ -169,7 +170,7 @@ auto LazyState::forget_item_state(const Key &key) -> Result<empty, UiError> {
     if (!data_->forget_item_state)
         return Err(UiError::InvalidId);
     (**data_.get()->forget_item_state)(key);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto LazyStateData::request(Index index, Scalar offset, Serial duration, LazyScrollAlignment alignment)
@@ -185,7 +186,7 @@ auto LazyStateData::request(Index index, Scalar offset, Serial duration, LazyScr
     scroll_status = LazyScrollStatus::Requested;
     if (wake)
         (**wake)();
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto LazyState::restore(LazyScrollPosition position) -> Result<LazyState, UiError> {
@@ -216,10 +217,10 @@ struct LazySavedState {
 
     static auto restore(const Snapshot *saved) -> ComposeResult<LazyState> {
         if (!saved || !*saved)
-            return Ok(LazyState{});
+            return Ok(LazyState {});
         const auto &anchor = **saved;
         auto state =
-            LazyState::restore_anchor({anchor.index, anchor.key ? Some(Key(*anchor.key)) : None<Key>(), anchor.offset});
+            LazyState::restore_anchor({ anchor.index, anchor.key ? Some(Key(*anchor.key)) : None<Key>(), anchor.offset });
         if (state.is_err())
             return Err(ComposeError(ComposeStage::State, Some(state.unwrap_err())));
         return Ok(state.unwrap());

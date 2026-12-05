@@ -23,10 +23,12 @@ struct SemanticsModifier {
         auto described = context.session().semantics().set(context.target(), properties.clone());
         if (described.is_err())
             return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto attach(State &, BehaviorContext &context, rstd::rc::Weak<State>) const -> EffectLease {
-        return EffectLease([&session = context.session(), id = context.target()] { session.semantics().clear(id); });
+        return EffectLease([&session = context.session(), id = context.target()] {
+            session.semantics().clear(id);
+        });
     }
 };
 }
@@ -45,8 +47,7 @@ ElementData::ElementData(const ElementData &other)
       invalid(other.invalid), source(other.source) {
     if (other.image.is_some()) {
         const auto &source = *other.image;
-        image = Some(UiImageValue{source.data.is_some() ? Some(ImageData(*source.data)) : None<ImageData>(), source.fit,
-                                  source.sampling, source.tint, source.radial});
+        image = Some(UiImageValue { source.data.is_some() ? Some(ImageData(*source.data)) : None<ImageData>(), source.fit, source.sampling, source.tint, source.radial });
     }
     for (const auto &modifier : other.modifiers)
         modifiers.push(ElementModifier(modifier));
@@ -60,14 +61,14 @@ ElementData::ElementData(const ElementData &other)
 
 auto with_saved_item(Element value, Rc<SaveableStateHolder> holder, Key key, SaveableAccess access) -> Element {
     auto item = rstd::move(value).owned();
-    item.data_.get()->saved_item = Some(SavedItemSource{rstd::move(holder), rstd::move(key), access});
+    item.data_.get()->saved_item = Some(SavedItemSource { rstd::move(holder), rstd::move(key), access });
     return item;
 }
 
 auto saveable_state_scope(const SaveableScope &scope, const Key &key, Content content, SaveableAccess access)
     -> Element {
-    auto body = content.compose(Key{"saveable-content"_str});
-    return with_saved_item(fragment({rstd::move(body)}), scope.holder_.clone(), Key(key), access);
+    auto body = content.compose(Key { "saveable-content"_str });
+    return with_saved_item(fragment({ rstd::move(body) }), scope.holder_.clone(), Key(key), access);
 }
 
 auto Element::style(NodeStyle value) && -> Element {
@@ -170,7 +171,7 @@ auto Element::format(TextFormat value) && -> Element {
     auto next = rstd::move(*this).owned();
     if (forwards_modifiers(next.data_->kind)) {
         auto modifier = ElementModifier(ModifierKind::Format);
-        modifier.text = Some(UiTextValue{});
+        modifier.text = Some(UiTextValue {});
         modifier.text->set_format(value);
         next.data_.get()->modifiers.push(rstd::move(modifier));
     } else if (next.data_->text.is_some())
@@ -236,7 +237,7 @@ auto Element::with_focus(ElementFocus value) && -> Element {
         data.modifiers.push(rstd::move(modifier));
         return next;
     }
-    auto focus = data.focus ? *data.focus : ElementFocus{};
+    auto focus = data.focus ? *data.focus : ElementFocus {};
     if (value.properties) {
         focus.properties = value.properties;
         focus.route = rstd::move(value.route);
@@ -262,7 +263,7 @@ auto Element::with_focus(ElementFocus value) && -> Element {
 
 auto with_semantics(Element element, SemanticsProperties properties) -> Element {
     return rstd::move(element).with_behavior(
-        BehaviorDeclaration(Key{"vui.semantics"_str}, SemanticsModifier{rstd::move(properties)}),
+        BehaviorDeclaration(Key { "vui.semantics"_str }, SemanticsModifier { rstd::move(properties) }),
         ModifierKind::Semantics);
 }
 
@@ -295,7 +296,7 @@ auto image(ImageData value, ImageFit fit, rstd::source_location source) -> Eleme
     data.get()->kind = ElementKind::Native;
     data.get()->source = source;
     data.get()->layout = LayoutKind::Image;
-    data.get()->image = Some(UiImageValue{Some(rstd::move(value)), fit});
+    data.get()->image = Some(UiImageValue { Some(rstd::move(value)), fit });
     return Element(rstd::move(data));
 }
 
@@ -304,7 +305,7 @@ auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit, rstd::s
     data.get()->kind = ElementKind::Native;
     data.get()->source = source;
     data.get()->layout = LayoutKind::Image;
-    data.get()->image = Some(UiImageValue{.fit = fit, .resident = Some(ImageResidentRequest{image, ticket})});
+    data.get()->image = Some(UiImageValue { .fit = fit, .resident = Some(ImageResidentRequest { image, ticket }) });
     return Element(rstd::move(data));
 }
 

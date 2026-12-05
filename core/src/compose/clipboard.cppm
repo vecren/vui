@@ -48,7 +48,7 @@ struct ClipboardButtonState {
         if (event.input.clipboard_error)
             finish(Err(*event.input.clipboard_error));
         else
-            finish(Ok(empty{}));
+            finish(Ok(empty {}));
     }
 };
 
@@ -57,7 +57,7 @@ struct ClipboardButton {
     String text;
     ClipboardWriteCompletion complete;
 
-    auto create() const -> State { return {text.clone(), complete}; }
+    auto create() const -> State { return { text.clone(), complete }; }
 
     auto update(State &state, BehaviorContext &) const -> ModifierChange {
         if (state.text != text) {
@@ -72,10 +72,9 @@ struct ClipboardButton {
         const auto id = context.target();
         auto &input = context.session().input();
         Vec<Binding> bindings;
-        bindings.push(rstd_try(Button::bind_clicked(context.document(), id, receiver.clone(),
-                                                    [](State &state, EventContext &native, const ClickEvent &event) {
-                                                        state.click(native, event);
-                                                    }),
+        bindings.push(rstd_try(Button::bind_clicked(context.document(), id, receiver.clone(), [](State &state, EventContext &native, const ClickEvent &event) {
+                                   state.click(native, event);
+                               }),
                                Err(ComposeError(ComposeStage::Effect, _e.ui))));
         auto bind = [&](EventType event, auto handler) -> ComposeResult<Binding> {
             auto installed = input.bind_on(id, event, receiver.clone(), handler);
@@ -92,7 +91,9 @@ struct ClipboardButton {
             })));
         bindings.push(rstd_try(
             bind(EventType::ClipboardWriteResult,
-                 [](State &state, EventContext &native, const RoutedEvent &event) { state.receipt(native, event); })));
+                 [](State &state, EventContext &native, const RoutedEvent &event) {
+                     state.receipt(native, event);
+                 })));
         bindings.push(rstd_try(bind(EventType::FocusLost, [](State &state, EventContext &, const RoutedEvent &) {
             if (state.pending)
                 state.finish(Err(ClipboardError::Unavailable));
@@ -108,6 +109,6 @@ struct ClipboardButton {
 // Decorates the existing Button node. Success denotes clipboard ownership, not a paste.
 export auto with_clipboard_write(Element button, String text, ClipboardWriteCompletion complete) -> Element {
     return focusable(rstd::move(button), Focusability::Always)
-        .behavior(Key{"vui.clipboard.write"_str}, ClipboardButton{rstd::move(text), rstd::move(complete)});
+        .behavior(Key { "vui.clipboard.write"_str }, ClipboardButton { rstd::move(text), rstd::move(complete) });
 }
 } // namespace vui::compose

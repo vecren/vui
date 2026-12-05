@@ -29,8 +29,8 @@ struct DocumentNode {
     Size measured, desired;
     Option<LayoutConstraints> measure_constraints;
     Option<Box<DocumentIntrinsicSize>> intrinsic_size;
-    bool measure_dirty{true}, arrange_dirty{true}, subtree_arrange_dirty{true};
-    bool pending_layout{}, constraint_conflict{};
+    bool measure_dirty { true }, arrange_dirty { true }, subtree_arrange_dirty { true };
+    bool pending_layout {}, constraint_conflict {};
     Option<Rect> arranged_slot;
     Option<DocumentCrossAlignment> arranged_cross_alignment;
     Option<Box<rstd::dyn<Layout>>> layout_strategy;
@@ -43,19 +43,19 @@ struct DocumentNode {
     Transform modifier_content_transform;
     Point position;
     Transform layout_mapping;
-    bool published_input_invertible{true};
+    bool published_input_invertible { true };
     Option<Size> layout_local_size;
     Clip layout_clip;
     Transform layout_clip_transform;
-    bool layout_has_text_input_area{};
+    bool layout_has_text_input_area {};
     Option<Rect> layout_text_input_area;
-    bool paint_dirty{true};
-    Serial repaint_mount{};
-    bool premeasured{};
+    bool paint_dirty { true };
+    Serial repaint_mount {};
+    bool premeasured {};
     Rc<DocumentPhaseObservation> phase_observations[4];
     DisplayList content;
     Option<Box<RenderProperties>> frozen_paint;
-    Serial mount_generation{1}, relation_generation{1};
+    Serial mount_generation { 1 }, relation_generation { 1 };
     Vec<UiNodeStateSlot> states;
     Option<UiTreePermit> children_owner;
     Option<Box<DocumentViewportLayout>> viewport;
@@ -75,7 +75,7 @@ struct DocumentNode {
 };
 
 struct DocumentSlot {
-    Serial generation{1};
+    Serial generation { 1 };
     Option<DocumentNode> node;
 };
 } // namespace vui

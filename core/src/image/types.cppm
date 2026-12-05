@@ -6,31 +6,43 @@ using namespace rstd::prelude;
 export namespace vui {
 inline constexpr Index image_max_extent = 16384;
 inline constexpr Serial image_max_pixels = 16 * 1024 * 1024;
-enum class ImageError { InvalidValue, Limit };
-enum class ImageFit { Fill, Contain, Cover };
-enum class ImageSampling { Nearest, Linear };
-enum class ContentBounds { RequireInside, AllowOutside };
+enum class ImageError { InvalidValue,
+                        Limit };
+enum class ImageFit { Fill,
+                      Contain,
+                      Cover };
+enum class ImageSampling { Nearest,
+                           Linear };
+enum class ContentBounds { RequireInside,
+                           AllowOutside };
 // Additive matches straight-alpha SrcAlpha/One for both color and alpha.
-enum class ImageBlend { SourceOver, Additive, AdditiveRgb, Plus };
+enum class ImageBlend { SourceOver,
+                        Additive,
+                        AdditiveRgb,
+                        Plus };
 constexpr auto valid(ImageBlend value) -> bool {
     return value == ImageBlend::SourceOver || value == ImageBlend::Additive || value == ImageBlend::AdditiveRgb ||
            value == ImageBlend::Plus;
 }
 struct ImageRadialFill {
-    Scalar amount{1};
+    Scalar amount { 1 };
     // Radians in the normalized destination rectangle, positive clockwise from the right.
-    Scalar start_angle{-1.5707963267948966};
-    bool clockwise{true};
+    Scalar start_angle { -1.5707963267948966 };
+    bool clockwise { true };
     auto valid() const -> bool { return finite(amount) && amount >= 0 && amount <= 1 && finite(start_angle); }
     auto operator==(const ImageRadialFill &) const -> bool = default;
 };
-enum class ImageWrap { Clamp, Repeat, Mirror };
-enum class ImageMipmapSampling { None, Nearest, Linear };
+enum class ImageWrap { Clamp,
+                       Repeat,
+                       Mirror };
+enum class ImageMipmapSampling { None,
+                                 Nearest,
+                                 Linear };
 struct ImageTextureOptions {
-    ImageWrap wrap_u{ImageWrap::Clamp}, wrap_v{ImageWrap::Clamp};
-    ImageMipmapSampling mipmaps{ImageMipmapSampling::None};
-    Scalar mip_bias{};
-    Scalar max_anisotropy{1};
+    ImageWrap wrap_u { ImageWrap::Clamp }, wrap_v { ImageWrap::Clamp };
+    ImageMipmapSampling mipmaps { ImageMipmapSampling::None };
+    Scalar mip_bias {};
+    Scalar max_anisotropy { 1 };
     auto valid() const -> bool {
         return unsigned(wrap_u) <= unsigned(ImageWrap::Mirror) && unsigned(wrap_v) <= unsigned(ImageWrap::Mirror) &&
                unsigned(mipmaps) <= unsigned(ImageMipmapSampling::Linear) && finite(mip_bias) && mip_bias >= -16 &&
@@ -44,9 +56,9 @@ struct ImageMipLevel {
 };
 class ImageResidentRef {
     friend class ImageData;
-    Serial id_{}, bytes_{};
-    Index width_{}, height_{};
-    Scalar density_{1};
+    Serial id_ {}, bytes_ {};
+    Index width_ {}, height_ {};
+    Scalar density_ { 1 };
     ImageTextureOptions options_;
     ImageResidentRef(Serial id, Serial bytes, Index width, Index height, Scalar density, ImageTextureOptions options)
         : id_(id), bytes_(bytes), width_(width), height_(height), density_(density), options_(options) {}
@@ -58,7 +70,7 @@ class ImageResidentRef {
     auto width() const -> Index { return width_; }
     auto height() const -> Index { return height_; }
     auto density() const -> Scalar { return density_; }
-    auto natural_size() const -> Size { return {width_ / density_, height_ / density_}; }
+    auto natural_size() const -> Size { return { width_ / density_, height_ / density_ }; }
     auto byte_size() const -> Serial { return bytes_; }
     auto texture_options() const -> ImageTextureOptions { return options_; }
     auto valid_source(Rect source) const -> bool {
@@ -70,18 +82,18 @@ class ImageResidentRef {
 };
 struct ImageResidentRequest {
     ImageResidentRef image;
-    Serial ticket{};
+    Serial ticket {};
     auto valid() const -> bool { return ticket != 0 && image.valid(); }
     auto operator==(const ImageResidentRequest &) const -> bool = default;
 };
 struct ImageResidentResult {
-    Serial ticket{}, image_id{};
-    bool bound{};
+    Serial ticket {}, image_id {};
+    bool bound {};
     auto operator==(const ImageResidentResult &) const -> bool = default;
 };
 class ImageData {
     struct Data {
-        Serial id{new_session()};
+        Serial id { new_session() };
         Index width, height;
         Scalar density;
         ImageTextureOptions options;
@@ -115,7 +127,7 @@ class ImageData {
             return Err(ImageError::InvalidValue);
         if (width > image_max_extent || height > image_max_extent || Serial(width) * height > image_max_pixels)
             return Err(ImageError::Limit);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     static auto rgba8_srgb_mipmaps(slice<ImageMipLevel> levels, ImageTextureOptions options = {}, Scalar density = 1)
         -> Result<ImageData, ImageError> {
@@ -125,8 +137,8 @@ class ImageData {
         if (valid.is_err())
             return Err(valid.unwrap_err());
         Index width = levels[usize()].width, height = levels[usize()].height;
-        Serial bytes{};
-        for (usize i{}; i < levels.len(); ++i) {
+        Serial bytes {};
+        for (usize i {}; i < levels.len(); ++i) {
             const auto &level = levels[i];
             if (level.width != width || level.height != height ||
                 level.pixels.len().to_primitive() != Serial(width) * height * 4)
@@ -146,32 +158,35 @@ class ImageData {
     }
     static auto rgba8_srgb(Index width, Index height, slice<unsigned char> pixels, Scalar density = 1)
         -> Result<ImageData, ImageError> {
-        const ImageMipLevel level{width, height, pixels};
+        const ImageMipLevel level { width, height, pixels };
         return rgba8_srgb_mipmaps(slice<ImageMipLevel>::from_raw_parts(&level, usize(1)), {}, density);
     }
     auto valid() const -> bool { return bool(data_); }
     auto id() const -> Serial { return data_->id; }
     auto operator==(const ImageData &other) const -> bool;
-    template <class T> auto with_metadata(T value, bool concurrent_read = false) const -> ImageData {
+    template <class T>
+    auto with_metadata(T value, bool concurrent_read = false) const -> ImageData {
         auto result = ImageData(*this);
         result.metadata_ = Some(detail::FrameMetadata::make(rstd::move(value), concurrent_read));
         return result;
     }
-    template <class T> auto metadata() const -> const T * { return metadata_ ? metadata_->get<T>() : nullptr; }
+    template <class T>
+    auto metadata() const -> const T * { return metadata_ ? metadata_->get<T>() : nullptr; }
     auto concurrent_read() const -> bool;
     auto without_metadata() const -> ImageData;
     auto width() const -> Index { return data_->width; }
     auto height() const -> Index { return data_->height; }
     auto density() const -> Scalar { return data_->density; }
-    auto natural_size() const -> Size { return {width() / density(), height() / density()}; }
+    auto natural_size() const -> Size { return { width() / density(), height() / density() }; }
     auto pixels() const -> slice<unsigned char> { return data_->levels[usize()].as_slice(); }
     auto byte_size() const -> Serial { return data_->bytes; }
     auto mip_count() const -> Index { return Index(data_->levels.len().to_primitive()); }
     auto texture_options() const -> ImageTextureOptions { return data_->options; }
     // Describes a texture already uploaded from this image, without owning decoded pixels.
     auto resident_ref() const -> ImageResidentRef {
-        if (!valid()) return {};
-        return {id(), byte_size(), width(), height(), density(), texture_options()};
+        if (!valid())
+            return {};
+        return { id(), byte_size(), width(), height(), density(), texture_options() };
     }
     auto valid_source(Rect source) const -> bool {
         if (!source.valid())
@@ -183,16 +198,21 @@ class ImageData {
         if (index >= mip_count())
             return Err(ImageError::InvalidValue);
         Index w = width() >> index, h = height() >> index;
-        return Ok(ImageMipLevel{w ? w : 1, h ? h : 1, data_->levels[usize(index)].as_slice()});
+        return Ok(ImageMipLevel { w ? w : 1, h ? h : 1, data_->levels[usize(index)].as_slice() });
     }
 };
-enum class ImageEdges : unsigned { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8, All = 15 };
+enum class ImageEdges : unsigned { None = 0,
+                                   Left = 1,
+                                   Top = 2,
+                                   Right = 4,
+                                   Bottom = 8,
+                                   All = 15 };
 inline constexpr auto operator|(ImageEdges left, ImageEdges right) -> ImageEdges {
     return static_cast<ImageEdges>(static_cast<unsigned>(left) | static_cast<unsigned>(right));
 }
 struct ImagePlacement {
     Rect destination, source;
-    ImageEdges edges{ImageEdges::All};
+    ImageEdges edges { ImageEdges::All };
     Transform local_to_node;
     auto content_position(Point local, ContentBounds bounds = ContentBounds::RequireInside) const -> Option<Point>;
 };
@@ -200,7 +220,7 @@ inline auto place_image(Size image, Rect box, ImageFit fit) -> Result<ImagePlace
     if (!image.valid() || !image.width || !image.height || !box.valid() ||
         (fit != ImageFit::Fill && fit != ImageFit::Contain && fit != ImageFit::Cover))
         return Err(ImageError::InvalidValue);
-    ImagePlacement result{box, {0, 0, Scalar(image.width), Scalar(image.height)}};
+    ImagePlacement result { box, { 0, 0, Scalar(image.width), Scalar(image.height) } };
     if (!box.width || !box.height || fit == ImageFit::Fill)
         return Ok(result);
     auto sx = box.width / image.width, sy = box.height / image.height;
@@ -230,6 +250,6 @@ inline auto place_image(Size image, Rect box, ImageFit fit) -> Result<ImagePlace
     return Ok(result);
 }
 inline auto place_image(const ImageData &image, Rect box, ImageFit fit) -> Result<ImagePlacement, ImageError> {
-    return place_image(Size{Scalar(image.width()), Scalar(image.height())}, box, fit);
+    return place_image(Size { Scalar(image.width()), Scalar(image.height()) }, box, fit);
 }
 } // namespace vui

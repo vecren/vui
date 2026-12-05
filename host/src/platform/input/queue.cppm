@@ -20,7 +20,8 @@ class InputQueue {
         // Keep space for one reset and every accepted clipboard completion.
         return reset_.is_none() && capacity_ > usize(1) && events_.len() + pending < capacity_ - usize(1);
     }
-    template <class F> auto push(InputEvent event, usize pending, F prepare) -> Serial {
+    template <class F>
+    auto push(InputEvent event, usize pending, F prepare) -> Serial {
         if (event.type == EventType::WindowFocusLost)
             focused_ = Some(false);
         else if (event.type == EventType::WindowFocusGained)
@@ -53,7 +54,7 @@ class InputQueue {
         if (reset_.is_some())
             events_[*reset_].window_focused = focused_;
         reset_ = None();
-        return rstd::exchange(events_, Vec<InputEvent>{});
+        return rstd::exchange(events_, Vec<InputEvent> {});
     }
     void clear() {
         events_.clear();

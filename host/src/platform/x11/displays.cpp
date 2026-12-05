@@ -14,7 +14,7 @@ auto X11Displays::intersect(Rect a, Rect b) -> Option<Rect> {
     auto bottom = rstd::cmp::min(a.y + a.height, b.y + b.height);
     if (right <= left || bottom <= top)
         return None();
-    return Some(Rect{left, top, right - left, bottom - top});
+    return Some(Rect { left, top, right - left, bottom - top });
 }
 
 auto X11Displays::refresh(const Mode &mode) -> Option<Scalar> {
@@ -41,8 +41,8 @@ void X11Displays::start_topology() {
 void X11Displays::receive_resources() {
     if (!resource_active_)
         return;
-    void *raw{};
-    ffi::xcb_generic_error_t *error{};
+    void *raw {};
+    ffi::xcb_generic_error_t *error {};
     if (!xcb_->xcb_poll_for_reply(connection_, resource_sequence_, &raw, &error))
         return;
     resource_active_ = false;
@@ -55,9 +55,9 @@ void X11Displays::receive_resources() {
         ++revision_;
         return;
     }
-    rstd::uint16_t output_count{}, mode_count{};
-    const rstd::uint32_t *ids{};
-    const ffi::xcb_randr_mode_info_t *modes{};
+    rstd::uint16_t output_count {}, mode_count {};
+    const rstd::uint32_t *ids {};
+    const ffi::xcb_randr_mode_info_t *modes {};
     if (current_resources_) {
         auto reply = static_cast<ffi::xcb_randr_get_screen_resources_current_reply_t *>(raw);
         output_count = reply->num_outputs;
@@ -81,11 +81,11 @@ void X11Displays::receive_resources() {
     }
     modes_.clear();
     pending_outputs_.clear();
-    for (unsigned i{}; i < mode_count; ++i) {
+    for (unsigned i {}; i < mode_count; ++i) {
         const auto &m = modes[i];
-        modes_.push({m.id, m.width, m.height, m.mode_flags, m.dot_clock, m.htotal, m.vtotal});
+        modes_.push({ m.id, m.width, m.height, m.mode_flags, m.dot_clock, m.htotal, m.vtotal });
     }
-    for (unsigned i{}; i < output_count; ++i) {
+    for (unsigned i {}; i < output_count; ++i) {
         Output output;
         output.native = ids[i];
         output.info.id = id(ids[i]);
@@ -101,11 +101,11 @@ void X11Displays::receive_resources() {
 void X11Displays::receive_outputs() {
     if (!topology_collecting_)
         return;
-    bool waiting{};
+    bool waiting {};
     for (auto &output : pending_outputs_) {
         if (output.output_pending) {
-            void *raw{};
-            ffi::xcb_generic_error_t *error{};
+            void *raw {};
+            ffi::xcb_generic_error_t *error {};
             if (!xcb_->xcb_poll_for_reply(connection_, output.output_query, &raw, &error)) {
                 waiting = true;
                 continue;
@@ -126,8 +126,8 @@ void X11Displays::receive_outputs() {
                 ffi::free(error);
         }
         if (output.crtc_pending) {
-            void *raw{};
-            ffi::xcb_generic_error_t *error{};
+            void *raw {};
+            ffi::xcb_generic_error_t *error {};
             if (!xcb_->xcb_poll_for_reply(connection_, output.crtc_query, &raw, &error)) {
                 waiting = true;
                 continue;
@@ -140,7 +140,7 @@ void X11Displays::receive_outputs() {
                 output.connected = false;
             else {
                 output.info.bounds =
-                    Some(Rect{Scalar(reply->x), Scalar(reply->y), Scalar(reply->width), Scalar(reply->height)});
+                    Some(Rect { Scalar(reply->x), Scalar(reply->y), Scalar(reply->width), Scalar(reply->height) });
                 for (const auto &mode : modes_)
                     if (mode.id == reply->mode) {
                         if (mode.width && mode.height)
@@ -176,8 +176,10 @@ void X11Displays::finish_topology() {
         pending_outputs_.clear();
         return;
     }
-    pending_outputs_.retain([](const Output &output) { return output.connected && output.info.bounds.is_some(); });
-    outputs_ = rstd::exchange(pending_outputs_, Vec<Output>{});
+    pending_outputs_.retain([](const Output &output) {
+        return output.connected && output.info.bounds.is_some();
+    });
+    outputs_ = rstd::exchange(pending_outputs_, Vec<Output> {});
     topology_ready_ = true;
     retries_ = 0;
     ++revision_;
@@ -204,13 +206,13 @@ void X11Displays::start_geometry() {
 
 void X11Displays::receive_geometry() {
     if (window_geometry_.active) {
-        void *raw{};
-        ffi::xcb_generic_error_t *error{};
+        void *raw {};
+        ffi::xcb_generic_error_t *error {};
         if (xcb_->xcb_poll_for_reply(connection_, window_geometry_.sequence, &raw, &error)) {
             window_geometry_.active = false;
             auto reply = static_cast<ffi::xcb_get_geometry_reply_t *>(raw);
             if (!error && reply && reply->width && reply->height)
-                pending_window_size_ = Some(Size{Scalar(reply->width), Scalar(reply->height)});
+                pending_window_size_ = Some(Size { Scalar(reply->width), Scalar(reply->height) });
             if (raw)
                 ffi::free(raw);
             if (error)
@@ -218,13 +220,13 @@ void X11Displays::receive_geometry() {
         }
     }
     if (window_position_.active) {
-        void *raw{};
-        ffi::xcb_generic_error_t *error{};
+        void *raw {};
+        ffi::xcb_generic_error_t *error {};
         if (xcb_->xcb_poll_for_reply(connection_, window_position_.sequence, &raw, &error)) {
             window_position_.active = false;
             auto reply = static_cast<ffi::xcb_translate_coordinates_reply_t *>(raw);
             if (!error && reply && reply->same_screen)
-                pending_window_position_ = Some(Point{Scalar(reply->dst_x), Scalar(reply->dst_y)});
+                pending_window_position_ = Some(Point { Scalar(reply->dst_x), Scalar(reply->dst_y) });
             if (raw)
                 ffi::free(raw);
             if (error)
@@ -232,13 +234,13 @@ void X11Displays::receive_geometry() {
         }
     }
     if (root_geometry_.active) {
-        void *raw{};
-        ffi::xcb_generic_error_t *error{};
+        void *raw {};
+        ffi::xcb_generic_error_t *error {};
         if (xcb_->xcb_poll_for_reply(connection_, root_geometry_.sequence, &raw, &error)) {
             root_geometry_.active = false;
             auto reply = static_cast<ffi::xcb_get_geometry_reply_t *>(raw);
             if (!error && reply && reply->width && reply->height)
-                pending_root_size_ = Some(Size{Scalar(reply->width), Scalar(reply->height)});
+                pending_root_size_ = Some(Size { Scalar(reply->width), Scalar(reply->height) });
             if (raw)
                 ffi::free(raw);
             if (error)
@@ -252,8 +254,7 @@ void X11Displays::finish_geometry() {
         window_batch_ = false;
         Option<Rect> result;
         if (pending_window_size_.is_some() && pending_window_position_.is_some())
-            result = Some(Rect{pending_window_position_->x, pending_window_position_->y, pending_window_size_->width,
-                               pending_window_size_->height});
+            result = Some(Rect { pending_window_position_->x, pending_window_position_->y, pending_window_size_->width, pending_window_size_->height });
         if (!window_geometry_.dirty && window_rect_ != result) {
             window_rect_ = result;
             ++revision_;
@@ -267,9 +268,9 @@ void X11Displays::finish_geometry() {
             outputs_.clear();
             Output output;
             output.info.id = fallback_id_;
-            output.info.bounds = Some(Rect{0, 0, pending_root_size_->width, pending_root_size_->height});
+            output.info.bounds = Some(Rect { 0, 0, pending_root_size_->width, pending_root_size_->height });
             output.info.pixel_size =
-                Some(PixelSize{Index(pending_root_size_->width), Index(pending_root_size_->height)});
+                Some(PixelSize { Index(pending_root_size_->width), Index(pending_root_size_->height) });
             outputs_.push(rstd::move(output));
             topology_ready_ = true;
             ++revision_;
@@ -298,8 +299,8 @@ void X11Displays::start_workarea() {
 void X11Displays::receive_property(Query &query, Option<Vec<rstd::uint32_t>> &result) {
     if (!query.active)
         return;
-    void *raw{};
-    ffi::xcb_generic_error_t *error{};
+    void *raw {};
+    ffi::xcb_generic_error_t *error {};
     if (!xcb_->xcb_poll_for_reply(connection_, query.sequence, &raw, &error))
         return;
     query.active = false;
@@ -309,7 +310,7 @@ void X11Displays::receive_property(Query &query, Option<Vec<rstd::uint32_t>> &re
         auto data = static_cast<const rstd::uint32_t *>(xcb_->xcb_get_property_value(reply));
         if (length >= 0 && length % 4 == 0 && (!length || data)) {
             Vec<rstd::uint32_t> values;
-            for (int i{}; i < length / 4; ++i)
+            for (int i {}; i < length / 4; ++i)
                 values.push(rstd::uint32_t(data[i]));
             result = Some(rstd::move(values));
         }
@@ -337,8 +338,10 @@ void X11Displays::finish_workarea() {
             auto index = usize(desktop * 4);
             auto width = values[index + usize(2)], height = values[index + usize(3)];
             if (width && height && width <= 0x7fffffff && height <= 0x7fffffff)
-                result = Some(Rect{Scalar(rstd::int32_t(values[index])),
-                                   Scalar(rstd::int32_t(values[index + usize(1)])), Scalar(width), Scalar(height)});
+                result = Some(Rect { Scalar(rstd::int32_t(values[index])),
+                                     Scalar(rstd::int32_t(values[index + usize(1)])),
+                                     Scalar(width),
+                                     Scalar(height) });
         }
     }
     if (workspace_ != result) {
@@ -392,7 +395,7 @@ auto X11Displays::open(const char *display, ffi::xcb_window_t root, ffi::xcb_win
     xcb_ = ffi::XcbDispatch::open();
     if (xcb_.is_none())
         return false;
-    int screen{};
+    int screen {};
     connection_ = xcb_->xcb_connect(display, &screen);
     if (!connection_ || xcb_->xcb_connection_has_error(connection_)) {
         close();
@@ -407,17 +410,14 @@ auto X11Displays::open(const char *display, ffi::xcb_window_t root, ffi::xcb_win
         randr_api_.is_some() ? xcb_->xcb_get_extension_data(connection_, randr_api_->xcb_randr_id) : nullptr;
     if (extension && extension->present) {
         auto cookie = randr_api_->xcb_randr_query_version(connection_, 1, 5);
-        ffi::xcb_generic_error_t *error{};
+        ffi::xcb_generic_error_t *error {};
         auto version = randr_api_->xcb_randr_query_version_reply(connection_, cookie, &error);
         if (!error && version &&
             (version->major_version > 1 || (version->major_version == 1 && version->minor_version >= 2))) {
             randr_ = true;
             randr_event_ = extension->first_event;
             current_resources_ = version->major_version > 1 || version->minor_version >= 3;
-            randr_api_->xcb_randr_select_input(connection_, root_,
-                                               ffi::XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE |
-                                                   ffi::XCB_RANDR_NOTIFY_MASK_CRTC_CHANGE |
-                                                   ffi::XCB_RANDR_NOTIFY_MASK_OUTPUT_CHANGE);
+            randr_api_->xcb_randr_select_input(connection_, root_, ffi::XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE | ffi::XCB_RANDR_NOTIFY_MASK_CRTC_CHANGE | ffi::XCB_RANDR_NOTIFY_MASK_OUTPUT_CHANGE);
         }
         if (version)
             ffi::free(version);
@@ -438,7 +438,7 @@ auto X11Displays::open(const char *display, ffi::xcb_window_t root, ffi::xcb_win
 void X11Displays::dispatch() {
     if (!connection_)
         return;
-    unsigned count{};
+    unsigned count {};
     drain_events(count);
     receive_resources();
     receive_outputs();

@@ -6,12 +6,12 @@ namespace vui::detail {
 class WheelScrollMotion {
     ScrollWheelAnimation curve_;
     Point target_;
-    Point start_, velocity_{};
-    Point tangent_x_{}, tangent_y_{};
-    Serial started_{}, duration_{};
+    Point start_, velocity_ {};
+    Point tangent_x_ {}, tangent_y_ {};
+    Serial started_ {}, duration_ {};
     rstd::Option<Serial> last_event_;
-    Serial intervals_[2]{100'000'000, 100'000'000};
-    Scalar stiffness_{1250};
+    Serial intervals_[2] { 100'000'000, 100'000'000 };
+    Scalar stiffness_ { 1250 };
 
     auto update_timing(Serial time) -> Serial;
     void reset_segment(Serial time, Point target, Point position, Point velocity, Serial duration);
@@ -19,7 +19,7 @@ class WheelScrollMotion {
   public:
     struct Sample {
         Point offset, velocity;
-        bool finished{};
+        bool finished {};
         rstd::Option<Serial> remaining_ns;
     };
 

@@ -13,7 +13,7 @@ struct SliderInteractionCallbacks {
     Option<Action<void()>> value_change_finished;
 
     auto clone() const -> SliderInteractionCallbacks {
-        return {drag_phase.clone(), value_change_finished.clone()};
+        return { drag_phase.clone(), value_change_finished.clone() };
     }
 };
 
@@ -25,7 +25,7 @@ struct SliderChangeFunction {
               [changed = rstd::move(changed)](Scalar value) mutable -> ComposeResult<empty> {
                   if constexpr (rstd::mtp::same_as<decltype(changed(value)), void>) {
                       changed(value);
-                      return Ok(empty{});
+                      return Ok(empty {});
                   } else
                       return changed(value);
               })) {}
@@ -38,9 +38,7 @@ template <class F>
 auto slider(Element track, Element thumb, Scalar value, [[clang::annotate("vui.compose.deferred.v2")]] F changed,
             SliderOptions options, ref<str> label, SliderInteractionCallbacks interaction,
             rstd::source_location source = rstd::source_location::current()) -> Element {
-    return slider_element(rstd::move(track), rstd::move(thumb), value,
-                          rstd::rc::make_rc<SliderChangeFunction>(rstd::move(changed)), options, label,
-                          rstd::move(interaction), source);
+    return slider_element(rstd::move(track), rstd::move(thumb), value, rstd::rc::make_rc<SliderChangeFunction>(rstd::move(changed)), options, label, rstd::move(interaction), source);
 }
 
 // Track and thumb are decorative slots, each with one native root.
@@ -100,7 +98,7 @@ struct SliderInteractionBindings {
         if (finished.alive() || !next.value_change_finished)
             value_change_finished = rstd::move(finished);
         callbacks = rstd::move(next);
-        return Ok(empty{});
+        return Ok(empty {});
     }
 
     void disconnect() {

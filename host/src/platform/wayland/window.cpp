@@ -75,7 +75,7 @@ void WaylandWindow::update_scale() {
                      ? connection_.outputs().scale()
                      : 1;
     auto numerator = rstd::uint64_t(scale) * 120;
-    if (numerator > ~rstd::uint32_t{} || !valid_scale(rstd::uint32_t(numerator), width_, height_)) {
+    if (numerator > ~rstd::uint32_t {} || !valid_scale(rstd::uint32_t(numerator), width_, height_)) {
         scale_failed_ = true;
         return;
     }
@@ -147,7 +147,7 @@ void WaylandWindow::request_resize_frame() {
 
 void WaylandWindow::configure(void *data, ffi::xdg_surface *, rstd::uint32_t serial) {
     auto &self = *static_cast<WaylandWindow *>(data);
-    self.pending_ = Some(Configuration{serial, self.incoming_});
+    self.pending_ = Some(Configuration { serial, self.incoming_ });
 }
 
 void WaylandWindow::apply_configure(bool pace) {
@@ -169,7 +169,7 @@ void WaylandWindow::apply_configure(bool pace) {
     apply_geometry(next);
     if (manages_surface_geometry()) {
         auto ack = appearance_ack_.lock().unwrap();
-        *ack = Some(ConfigureAck{revision_ + 1, pending_->serial, next.activated, floating(), allowed_resize_edges()});
+        *ack = Some(ConfigureAck { revision_ + 1, pending_->serial, next.activated, floating(), allowed_resize_edges() });
         configure_redraw_ = true;
     }
     pending_ = None();
@@ -225,7 +225,7 @@ void WaylandWindow::resize(void *data, ffi::xdg_toplevel *, rstd::int32_t width,
         next.activated = false;
     if (next.mode_known && states && states->data) {
         auto values = static_cast<const rstd::uint32_t *>(states->data);
-        for (rstd::usize i{}; i < rstd::usize(states->size / sizeof(rstd::uint32_t)); i += rstd::usize(1)) {
+        for (rstd::usize i {}; i < rstd::usize(states->size / sizeof(rstd::uint32_t)); i += rstd::usize(1)) {
             auto value = values[i.to_primitive()];
             next.fullscreen |= value == ffi::XDG_TOPLEVEL_STATE_FULLSCREEN;
             next.suspended |= value == ffi::XDG_TOPLEVEL_STATE_SUSPENDED;
@@ -245,8 +245,10 @@ void WaylandWindow::resize(void *data, ffi::xdg_toplevel *, rstd::int32_t width,
     const bool restoring = (self.fullscreen_ || self.maximized_) && !(next.fullscreen || next.maximized);
     auto previous_width = self.pending_.is_some() ? self.pending_->state.width : self.width_;
     auto previous_height = self.pending_.is_some() ? self.pending_->state.height : self.height_;
-    next.width = width > 0 ? rstd::uint32_t(width) : restoring ? self.windowed_width_ : previous_width;
-    next.height = height > 0 ? rstd::uint32_t(height) : restoring ? self.windowed_height_ : previous_height;
+    next.width = width > 0 ? rstd::uint32_t(width) : restoring ? self.windowed_width_
+                                                               : previous_width;
+    next.height = height > 0 ? rstd::uint32_t(height) : restoring ? self.windowed_height_
+                                                                  : previous_height;
 }
 
 void WaylandWindow::capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array *values) {
@@ -257,9 +259,9 @@ void WaylandWindow::capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array 
         self.incoming_.menu_capability = None();
         return;
     }
-    bool minimize{}, maximize{}, menu{};
+    bool minimize {}, maximize {}, menu {};
     auto items = static_cast<const rstd::uint32_t *>(values->data);
-    for (rstd::usize i{}; i < rstd::usize(values->size / sizeof(rstd::uint32_t)); i += rstd::usize(1)) {
+    for (rstd::usize i {}; i < rstd::usize(values->size / sizeof(rstd::uint32_t)); i += rstd::usize(1)) {
         auto capability = items[i.to_primitive()];
         minimize |= capability == ffi::XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
         maximize |= capability == ffi::XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE;
@@ -279,8 +281,12 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
     if (!title || !width || !height || width > 32768 || height > 32768 ||
         !valid_client_corner_radius(client_corner_radius))
         return Err(WaylandWindowError::InvalidSize);
-    connection_.outputs().set_callback(this, [](void *data) { static_cast<WaylandWindow *>(data)->update_scale(); });
-    connection_.set_scaling_callback(this, [](void *data) { static_cast<WaylandWindow *>(data)->setup_fractional(); });
+    connection_.outputs().set_callback(this, [](void *data) {
+        static_cast<WaylandWindow *>(data)->update_scale();
+    });
+    connection_.set_scaling_callback(this, [](void *data) {
+        static_cast<WaylandWindow *>(data)->setup_fractional();
+    });
     auto connected = connection_.open(display);
     if (connected.is_err())
         return Err(WaylandWindowError::Connection);
@@ -332,10 +338,8 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
         resize_border_.open(connection_, surface_);
         connection_.input().set_chrome_handler(
             this,
-            [](void *data, ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
-               PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) {
-                return static_cast<WaylandWindow *>(data)->chrome_input(seat, surface, type, position, button, serial,
-                                                                        time);
+            [](void *data, ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position, PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) {
+                return static_cast<WaylandWindow *>(data)->chrome_input(seat, surface, type, position, button, serial, time);
             },
             [](void *data, ffi::wl_surface *surface) {
                 return static_cast<WaylandWindow *>(data)->resize_border_.edges(surface) != 0;
@@ -345,7 +349,7 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
             });
     }
     ffi::wl_surface_commit(surface_);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto WaylandWindow::request_activation(ref<str> token) -> Result<empty, WindowActionError> {
@@ -372,7 +376,7 @@ auto WaylandWindow::corners() const -> CornerRadii {
     const auto scale = Scalar(scale_numerator_) / 120;
     const auto radius = rstd::cmp::min(__builtin_round(client_corner_radius_ * scale) / scale,
                                        Scalar(rstd::cmp::min(width_, height_)) / 2);
-    return {radius, radius, radius, radius};
+    return { radius, radius, radius, radius };
 }
 
 void WaylandWindow::enable_appearance() {
@@ -416,12 +420,10 @@ void WaylandWindow::prepare_appearance(SurfaceInfo info) {
             *ack = None();
         }
     }
-    const Appearance next{rstd::int32_t(info.logical_size.width), rstd::int32_t(info.logical_size.height),
-                          appearance_enabled_ ? info.corners.top_left : 0};
-    resize_border_.prepare({Scalar(next.width), Scalar(next.height)}, presented_resize_edges_);
+    const Appearance next { rstd::int32_t(info.logical_size.width), rstd::int32_t(info.logical_size.height), appearance_enabled_ ? info.corners.top_left : 0 };
+    resize_border_.prepare({ Scalar(next.width), Scalar(next.height) }, presented_resize_edges_);
     if (appearance_enabled_)
-        shadow_.prepare(connection_, surface_, next.width, next.height, next.radius, shadow_style_, presented_floating_,
-                        presented_activated_);
+        shadow_.prepare(connection_, surface_, next.width, next.height, next.radius, shadow_style_, presented_floating_, presented_activated_);
     if (next == presented_appearance_)
         return;
     presented_appearance_ = next;
@@ -460,12 +462,11 @@ auto WaylandWindow::set_chrome_regions(slice<WindowChromeRegion> regions, Serial
         if (regions.is_empty())
             caption_.cancel();
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto WaylandWindow::resize_edges(ffi::wl_surface *surface, Point position) const -> unsigned {
-    return resize_region_edges(resize_border_.edges(surface), position, {Scalar(width_), Scalar(height_)},
-                               allowed_resize_edges());
+    return resize_region_edges(resize_border_.edges(surface), position, { Scalar(width_), Scalar(height_) }, allowed_resize_edges());
 }
 
 auto WaylandWindow::chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
@@ -482,7 +483,7 @@ auto WaylandWindow::chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, C
     }
 
     const bool have_regions = surface == surface_ && chrome_generation_ == revision_ + 1;
-    const bool over_caption = have_regions && Rect{0, 0, Scalar(width_), Scalar(height_)}.contains(position) &&
+    const bool over_caption = have_regions && Rect { 0, 0, Scalar(width_), Scalar(height_) }.contains(position) &&
                               window_chrome_role_at(chrome_regions_.as_slice(), position) == WindowChromeRole::Drag;
     if (type == ChromeInput::Move) {
         if (!caption_.pending())
@@ -521,8 +522,7 @@ auto WaylandWindow::chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, C
     }
     if (button == PointerButton::Secondary && over_caption &&
         (ffi::xdg_toplevel_get_version(toplevel_) < 5 || menu_capability_ == Some(true))) {
-        ffi::xdg_toplevel_show_window_menu(toplevel_, seat, serial, rstd::int32_t(position.x),
-                                           rstd::int32_t(position.y));
+        ffi::xdg_toplevel_show_window_menu(toplevel_, seat, serial, rstd::int32_t(position.x), rstd::int32_t(position.y));
         return true;
     }
     if (type == ChromeInput::TouchPress && over_caption) {
@@ -540,43 +540,43 @@ auto WaylandWindow::roundtrip() -> Result<empty, WaylandWindowError> {
     apply_configure();
     if (failed())
         return Err(WaylandWindowError::Protocol);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
     -> Result<empty, gpu::Error> {
     auto native_display = display();
     auto &input = connection_.input();
-    bool dispatched_events{};
+    bool dispatched_events {};
     while (ffi::wl_display_prepare_read(native_display) != 0) {
         auto dispatched = ffi::wl_display_dispatch_pending(native_display);
         if (dispatched < 0)
-            return Err(gpu::Error{gpu::Stage::Surface});
+            return Err(gpu::Error { gpu::Stage::Surface });
         dispatched_events |= dispatched > 0;
     }
     input.pump_repeat();
     input.clipboard().drain();
     redraw = redraw || input.has_input() || display_revision() != observed_display_revision;
     auto timeout = input.clipboard().wait(input.repeat_wait(milliseconds));
-    ffi::pollfd descriptors[]{{ffi::wl_display_get_fd(native_display), ffi::POLLIN, 0}, {wake_fd, ffi::POLLIN, 0}};
+    ffi::pollfd descriptors[] { { ffi::wl_display_get_fd(native_display), ffi::POLLIN, 0 }, { wake_fd, ffi::POLLIN, 0 } };
     if (ffi::wl_display_flush(native_display) < 0) {
         if (ffi::error_number() != ffi::EAGAIN) {
             ffi::wl_display_cancel_read(native_display);
-            return Err(gpu::Error{gpu::Stage::Surface});
+            return Err(gpu::Error { gpu::Stage::Surface });
         }
         descriptors[0].events |= ffi::POLLOUT;
     }
     auto fds = mut_ref<ffi::pollfd[]>::from_raw_parts(descriptors, usize(2));
     if (!poll_window(fds, timeout, redraw || dispatched_events)) {
         ffi::wl_display_cancel_read(native_display);
-        return Err(gpu::Error{gpu::Stage::Surface});
+        return Err(gpu::Error { gpu::Stage::Surface });
     }
     if (descriptors[0].revents & ffi::POLLIN) {
         if (ffi::wl_display_read_events(native_display) < 0)
-            return Err(gpu::Error{gpu::Stage::Surface});
+            return Err(gpu::Error { gpu::Stage::Surface });
         auto dispatched = ffi::wl_display_dispatch_pending(native_display);
         if (dispatched < 0)
-            return Err(gpu::Error{gpu::Stage::Surface});
+            return Err(gpu::Error { gpu::Stage::Surface });
     } else {
         ffi::wl_display_cancel_read(native_display);
     }
@@ -584,7 +584,7 @@ auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, Serial obse
     input.clipboard().drain();
     redraw |= rstd::exchange(configure_redraw_, false);
     redraw = redraw || input.has_input() || display_revision() != observed_display_revision;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto WaylandWindow::take_input() -> Vec<InputEvent> {
@@ -598,19 +598,19 @@ auto WaylandWindow::surface_extension() -> const char * { return VK_KHR_WAYLAND_
 auto WaylandWindow::create_surface(const vvk::Instance &instance, const rstd::sync::Arc<WaylandWindow> &native)
     -> Result<gpu::NativeSurface, gpu::Error> {
     if (!instance)
-        return Err(gpu::Error{gpu::Stage::State});
+        return Err(gpu::Error { gpu::Stage::State });
     auto create = instance.Dispatch().vkCreateWaylandSurfaceKHR;
     if (!create)
-        return Err(gpu::Error{gpu::Stage::Surface});
-    VkWaylandSurfaceCreateInfoKHR info{};
+        return Err(gpu::Error { gpu::Stage::Surface });
+    VkWaylandSurfaceCreateInfoKHR info {};
     info.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
     info.display = native->display();
     info.surface = native->surface();
-    VkSurfaceKHR surface{};
+    VkSurfaceKHR surface {};
     auto result = create(*instance, &info, nullptr, &surface);
     if (result != VK_SUCCESS)
-        return Err(gpu::Error{gpu::Stage::Surface, result});
-    return Ok(gpu::NativeSurface{surface, Box<dyn<gpu::SurfaceLifetime>>::make(native.clone())});
+        return Err(gpu::Error { gpu::Stage::Surface, result });
+    return Ok(gpu::NativeSurface { surface, Box<dyn<gpu::SurfaceLifetime>>::make(native.clone()) });
 }
 
 auto WaylandWindow::request_frame_signal() -> Result<Serial, WaylandWindowError> {
@@ -652,7 +652,7 @@ auto WaylandWindow::resize(rstd::uint32_t width, rstd::uint32_t height) -> Resul
         mark_geometry_changed();
         connection_.input().update_pointer_cursor();
     }
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto WaylandWindow::set_fullscreen(bool enabled) -> Result<empty, WaylandWindowError> {
@@ -662,7 +662,7 @@ auto WaylandWindow::set_fullscreen(bool enabled) -> Result<empty, WaylandWindowE
         ffi::xdg_toplevel_set_fullscreen(toplevel_);
     else
         ffi::xdg_toplevel_unset_fullscreen(toplevel_);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto WaylandWindow::set_maximized(bool enabled) -> Result<empty, WindowActionError> {
@@ -678,7 +678,7 @@ auto WaylandWindow::set_maximized(bool enabled) -> Result<empty, WindowActionErr
         ffi::xdg_toplevel_set_maximized(toplevel_);
     else
         ffi::xdg_toplevel_unset_maximized(toplevel_);
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 auto WaylandWindow::minimize_capability() const -> Option<bool> {
@@ -705,7 +705,7 @@ auto WaylandWindow::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height
     }
     minimum_width_ = width;
     minimum_height_ = height;
-    return Ok(empty{});
+    return Ok(empty {});
 }
 
 void WaylandWindow::deactivate() {

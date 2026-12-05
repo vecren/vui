@@ -39,10 +39,8 @@ auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExte
                         slice<visibility::ClipCoverage> coverage, Index clip_index) -> Option<BackdropBlur> {
     auto bounds = visibility::QuadMapping(draw)
                       .quad(draw, target)
-                      .unwrap_or(RasterBounds{0, 0, double(target.width), double(target.height)});
-    bounds = {f64(bounds.left).max(f64(0)).to_primitive(), f64(bounds.top).max(f64(0)).to_primitive(),
-              f64(bounds.right).min(f64(target.width)).to_primitive(),
-              f64(bounds.bottom).min(f64(target.height)).to_primitive()};
+                      .unwrap_or(RasterBounds { 0, 0, double(target.width), double(target.height) });
+    bounds = { f64(bounds.left).max(f64(0)).to_primitive(), f64(bounds.top).max(f64(0)).to_primitive(), f64(bounds.right).min(f64(target.width)).to_primitive(), f64(bounds.bottom).min(f64(target.height)).to_primitive() };
     if (bounds.left >= bounds.right || bounds.top >= bounds.bottom)
         return None();
     const auto scale_x = draw.row0[3];
@@ -84,9 +82,9 @@ auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExte
         constexpr Index max_radius = 96;
         auto radius = f64(3 * deviation).ceil().to_primitive();
         if (radius > max_radius)
-            return {0, max_radius + 1};
+            return { 0, max_radius + 1 };
         auto value = static_cast<float>(deviation);
-        return {value, value > 0 ? static_cast<Index>(radius) : 0};
+        return { value, value > 0 ? static_cast<Index>(radius) : 0 };
     };
     result.horizontal = kernel(sigma_x, result.filtered.width, result.capture.width);
     result.vertical = kernel(sigma_y, result.filtered.height, result.capture.height);
@@ -98,7 +96,7 @@ auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExte
 }
 
 auto backdrop_snapshot(VkExtent2D extent, Index x, Index y) -> DrawData {
-    DrawData draw{};
+    DrawData draw {};
     cover(draw, extent);
     draw.params[1] = 1;
     draw.uv[0] = static_cast<float>(x);

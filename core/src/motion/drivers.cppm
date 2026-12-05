@@ -3,17 +3,23 @@ import :document.interface;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class MotionError { InvalidValue, Unavailable, Reentrant, Limit };
-enum class MotionStatus { Running, Idle, Finished };
-enum class MotionEndReason { Finished, Cancelled };
+enum class MotionError { InvalidValue,
+                         Unavailable,
+                         Reentrant,
+                         Limit };
+enum class MotionStatus { Running,
+                          Idle,
+                          Finished };
+enum class MotionEndReason { Finished,
+                             Cancelled };
 struct MotionId {
-    Serial owner{}, value{};
+    Serial owner {}, value {};
     friend auto operator==(const MotionId &, const MotionId &) -> bool = default;
 };
 struct MotionEvent {
     MotionId id;
     MotionEndReason reason;
-    Serial time_ns{};
+    Serial time_ns {};
 };
 class MotionContext {
     UiDocument &document_;
@@ -23,7 +29,7 @@ class MotionContext {
     BindingGuard driver_;
     Option<UiId> first_paint_;
     Vec<UiId> extra_paint_;
-    bool frame_{};
+    bool frame_ {};
     friend class MotionRuntime;
 
   public:
@@ -36,30 +42,30 @@ class MotionContext {
         if (!driver_.alive())
             return Err(MotionError::Unavailable);
         frame_ = true;
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto invalidate_paint(UiId id) -> Result<empty, MotionError> {
         if (!driver_.alive() || !document_.valid(id))
             return Err(MotionError::Unavailable);
         if (first_paint_.is_none()) {
             first_paint_ = Some(UiId(id));
-            return Ok(empty{});
+            return Ok(empty {});
         }
         if (*first_paint_ == id)
-            return Ok(empty{});
+            return Ok(empty {});
         for (auto target : extra_paint_)
             if (target == id)
-                return Ok(empty{});
+                return Ok(empty {});
         if (extra_paint_.len() >= usize(255))
             return Err(MotionError::Limit);
         extra_paint_.push(UiId(id));
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto write(PresentationLease &lease, const PresentationBatch &batch) -> Result<empty, MotionError> {
         if (!driver_.alive())
             return Err(MotionError::Unavailable);
         auto result = document_.write_presentation(lease, batch, Some(BindingGuard(driver_)));
-        return result.is_ok() ? Result<empty, MotionError>(Ok(empty{}))
+        return result.is_ok() ? Result<empty, MotionError>(Ok(empty {}))
                               : Result<empty, MotionError>(Err(result.unwrap_err() == UiError::InvalidValue
                                                                    ? MotionError::InvalidValue
                                                                    : MotionError::Unavailable));
@@ -70,55 +76,59 @@ class MotionContext {
             return Err(MotionError::InvalidValue);
         if (next_.is_none() || deadline < *next_)
             next_ = Some(deadline);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto next_tick() const -> Option<Serial> { return next_; }
 };
 struct MotionDriver {
-    template <class Self, class Delegate = void> struct Api {
+    template <class Self, class Delegate = void>
+    struct Api {
         using Trait = MotionDriver;
         auto sample(MotionContext &context, FrameTiming timing) -> Result<MotionStatus, MotionError> {
             return rstd::trait_call<0>(this, context, timing);
         }
     };
-    template <class T> using Funcs = rstd::TraitFuncs<&T::sample>;
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::sample>;
 };
 struct MotionRegistration {
     MotionId id;
     Binding binding;
 };
 struct MotionBindOptions {
-    bool notify_end{true};
+    bool notify_end { true };
 };
 struct MotionSchedule {
     Option<Serial> next_tick;
-    bool continuous{};
+    bool continuous {};
 };
 class MotionRuntime {
     struct Entry {
         MotionId id;
         BindingGuard guard;
         Box<rstd::dyn<MotionDriver>> driver;
-        MotionStatus status{MotionStatus::Running};
+        MotionStatus status { MotionStatus::Running };
         Option<Serial> sampled, deadline;
-        Serial sampled_now{};
-        bool frame{}, frame_driven{};
-        bool notify_end{true};
+        Serial sampled_now {};
+        bool frame {}, frame_driven {};
+        bool notify_end { true };
 
         auto continuous() const -> bool { return status == MotionStatus::Running && !frame_driven && !deadline; }
         auto earlier_tick(const Option<Serial> &next) const -> bool {
             return status == MotionStatus::Running && deadline && (!next || *deadline < *next);
         }
     };
-    enum class Eligibility { None, Sample, Deadline };
+    enum class Eligibility { None,
+                             Sample,
+                             Deadline };
     UiDocument &document_;
-    Serial owner_{new_session()}, next_{1};
+    Serial owner_ { new_session() }, next_ { 1 };
     Vec<Entry> entries_;
     Vec<MotionEvent> events_;
-    bool busy_{}, closed_{};
+    bool busy_ {}, closed_ {};
     void notify_end(const Entry &entry, MotionEndReason reason, Serial time) {
         if (entry.notify_end)
-            events_.push({entry.id, reason, time});
+            events_.push({ entry.id, reason, time });
     }
     static auto eligibility(const Entry &entry, Serial now, Serial time, bool frame) -> Eligibility {
         if (entry.deadline && now >= *entry.deadline)
@@ -138,7 +148,7 @@ class MotionRuntime {
             return Err(MotionError::Unavailable);
         if (busy_)
             return Err(MotionError::Reentrant);
-        if (entries_.len() + events_.len() >= usize(4096) || next_ == ~Serial{})
+        if (entries_.len() + events_.len() >= usize(4096) || next_ == ~Serial {})
             return Err(MotionError::Limit);
         auto binding = document_.bindings().make(receiver);
         struct Adapter {
@@ -151,13 +161,13 @@ class MotionRuntime {
                 return rstd::as<MotionDriver>(*value->get()).sample(context, timing);
             }
         };
-        MotionId id{owner_, next_++};
-        entries_.push({.id = id,
-                       .guard = binding.guard(),
-                       .driver = Box<rstd::dyn<MotionDriver>>::make(Adapter{rstd::move(receiver), binding.guard()}),
-                       .notify_end = options.notify_end});
+        MotionId id { owner_, next_++ };
+        entries_.push({ .id = id,
+                        .guard = binding.guard(),
+                        .driver = Box<rstd::dyn<MotionDriver>>::make(Adapter { rstd::move(receiver), binding.guard() }),
+                        .notify_end = options.notify_end });
         document_.bindings().wake();
-        return Ok(MotionRegistration{id, rstd::move(binding)});
+        return Ok(MotionRegistration { id, rstd::move(binding) });
     }
     auto request(MotionId id) -> Result<empty, MotionError> {
         if (busy_)
@@ -169,7 +179,7 @@ class MotionRuntime {
                 entry.frame = false;
                 entry.status = MotionStatus::Running;
                 document_.bindings().wake();
-                return Ok(empty{});
+                return Ok(empty {});
             }
         return Err(MotionError::Unavailable);
     }
@@ -177,7 +187,7 @@ class MotionRuntime {
         for (auto &entry : entries_)
             if (entry.id == id) {
                 entry.guard.disconnect();
-                return Ok(empty{});
+                return Ok(empty {});
             }
         return Err(MotionError::Unavailable);
     }
@@ -185,7 +195,7 @@ class MotionRuntime {
         if (busy_ || !document_.can_route())
             return Err(MotionError::Reentrant);
         if (closed_)
-            return Ok(empty{});
+            return Ok(empty {});
         auto scope = document_.acquire_route();
         if (scope.is_err())
             return Err(MotionError::Reentrant);
@@ -193,7 +203,7 @@ class MotionRuntime {
         struct Guard {
             bool &value;
             ~Guard() { value = false; }
-        } guard{busy_};
+        } guard { busy_ };
         auto time = timing.sample_time_ns();
         Option<MotionError> error;
         for (auto &entry : entries_) {
@@ -252,10 +262,12 @@ class MotionRuntime {
                 entry.guard.disconnect();
             }
         }
-        entries_.retain([](const Entry &entry) { return entry.guard.alive(); });
+        entries_.retain([](const Entry &entry) {
+            return entry.guard.alive();
+        });
         if (error.is_some())
             return Err(*error);
-        return Ok(empty{});
+        return Ok(empty {});
     }
     auto pending(FrameTiming timing, bool frame) const -> bool {
         const auto time = timing.sample_time_ns();
@@ -311,7 +323,7 @@ class MotionRuntime {
         }
         return result;
     }
-    auto poll_events() -> Vec<MotionEvent> { return rstd::exchange(events_, Vec<MotionEvent>{}); }
+    auto poll_events() -> Vec<MotionEvent> { return rstd::exchange(events_, Vec<MotionEvent> {}); }
     auto close() -> Result<empty, MotionError> {
         if (busy_)
             return Err(MotionError::Reentrant);
@@ -321,7 +333,7 @@ class MotionRuntime {
             notify_end(entry, MotionEndReason::Cancelled, entry.sampled.is_some() ? *entry.sampled : 0);
         }
         entries_.clear();
-        return Ok(empty{});
+        return Ok(empty {});
     }
 };
 } // namespace vui

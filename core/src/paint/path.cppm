@@ -4,21 +4,32 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui {
-enum class PathVerb { Move, Line, Quadratic, Cubic, Close };
+enum class PathVerb { Move,
+                      Line,
+                      Quadratic,
+                      Cubic,
+                      Close };
 struct PathCommand {
-    PathVerb verb{};
-    Point end{}, control1{}, control2{};
+    PathVerb verb {};
+    Point end {}, control1 {}, control2 {};
     friend auto operator==(const PathCommand &, const PathCommand &) -> bool = default;
 };
-enum class PathFillRule { NonZero, EvenOdd };
-enum class PathError { InvalidCommand, InvalidValue, Limit };
-enum class StrokeCap { Butt, Round, Square };
-enum class StrokeJoin { Miter, Round, Bevel };
+enum class PathFillRule { NonZero,
+                          EvenOdd };
+enum class PathError { InvalidCommand,
+                       InvalidValue,
+                       Limit };
+enum class StrokeCap { Butt,
+                       Round,
+                       Square };
+enum class StrokeJoin { Miter,
+                        Round,
+                        Bevel };
 
 struct StrokeDashValue {
-    Scalar length{};
+    Scalar length {};
     // Viewport-relative lengths can bypass the path's author length calibration.
-    bool calibrate{true};
+    bool calibrate { true };
 };
 
 class StrokeDash {
@@ -44,13 +55,13 @@ class StrokeDash {
 };
 
 struct PathStroke {
-    Scalar width{1};
-    StrokeCap cap{StrokeCap::Butt};
-    StrokeJoin join{StrokeJoin::Miter};
-    Scalar miter_limit{4};
+    Scalar width { 1 };
+    StrokeCap cap { StrokeCap::Butt };
+    StrokeJoin join { StrokeJoin::Miter };
+    Scalar miter_limit { 4 };
     Option<StrokeDash> dashes;
     Option<Scalar> path_length;
-    bool non_scaling{};
+    bool non_scaling {};
 
     auto clone() const -> PathStroke;
     auto valid() const -> bool {

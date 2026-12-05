@@ -23,7 +23,7 @@ enum class UiWork {
 };
 
 struct UiWorkMeasure {
-    Serial calls{}, inclusive_ns{}, checked{}, changed{};
+    Serial calls {}, inclusive_ns {}, checked {}, changed {};
     void add(const UiWorkMeasure &other) {
         calls += other.calls;
         inclusive_ns += other.inclusive_ns;
@@ -32,8 +32,8 @@ struct UiWorkMeasure {
     }
 };
 struct UiWorkSample {
-    UiWorkMeasure stages[unsigned(UiWork::Count)]{};
-    Serial dropped{};
+    UiWorkMeasure stages[unsigned(UiWork::Count)] {};
+    Serial dropped {};
 };
 auto work_label(UiWork stage) -> ref<str>;
 
@@ -45,7 +45,7 @@ class UiWorkProbes {
     UiWorkSample work_;
     static auto span(UiWorkProbes *probes, UiWork stage) {
         return probes ? probes->recorder_.span(probe::ProbeId::from_u32(rstd::u32(unsigned(stage))))
-                      : probe::SpanGuard{};
+                      : probe::SpanGuard {};
     }
     auto counts(UiWork stage) -> UiWorkMeasure & { return work_.stages[unsigned(stage)]; }
 

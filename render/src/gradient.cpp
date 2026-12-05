@@ -9,16 +9,18 @@ namespace vui::gpu::detail {
 namespace {
 auto stop_color(const GradientStop &stop, bool srgb) -> GradientWord {
     const auto color = stop.color;
-    const auto straight = licolor::unpremultiply(licolor::Premultiplied<licolor::SrgbPrimaries>{
-                                                     {f64(color.r), f64(color.g), f64(color.b)}, f64(color.a)})
+    const auto straight = licolor::unpremultiply(licolor::Premultiplied<licolor::SrgbPrimaries> {
+                                                     { f64(color.r), f64(color.g), f64(color.b) },
+                                                     f64(color.a) })
                               .color;
     const auto alpha = color.a * stop.opacity;
     if (srgb) {
         const auto [r, g, b] = licolor::to_encoded(straight);
-        return {{float(r.to_primitive()), float(g.to_primitive()), float(b.to_primitive()), alpha}};
+        return { { float(r.to_primitive()), float(g.to_primitive()), float(b.to_primitive()), alpha } };
     }
     return {
-        {float(straight.r.to_primitive()), float(straight.g.to_primitive()), float(straight.b.to_primitive()), alpha}};
+        { float(straight.r.to_primitive()), float(straight.g.to_primitive()), float(straight.b.to_primitive()), alpha }
+    };
 }
 }
 
@@ -41,17 +43,15 @@ auto append_gradient(Vec<GradientWord> &words, const Gradient &gradient, Transfo
     const auto tangent_periodic = gradient.kind() == GradientKind::Radial && r0 == 0 && r1 > 0 &&
                                   gradient.spread() == GradientSpread::Repeat &&
                                   f64(distance_squared - radius_squared).abs().to_primitive() <= 1e-12 * radius_squared;
-    const Scalar coefficients[4][4]{
-        {inverse->a / scale, inverse->c / scale, (inverse->tx - start.x) / scale,
-         gradient.kind() == GradientKind::Radial ? 1. : 0.},
-        {inverse->b / scale, inverse->d / scale, (inverse->ty - start.y) / scale,
-         Scalar(static_cast<unsigned>(gradient.spread()))},
-        {x, y, radius0, radius1},
-        {Scalar(stops.len().to_primitive()), srgb ? 1. : 0., tangent_periodic ? 1. : 0., 0},
+    const Scalar coefficients[4][4] {
+        { inverse->a / scale, inverse->c / scale, (inverse->tx - start.x) / scale, gradient.kind() == GradientKind::Radial ? 1. : 0. },
+        { inverse->b / scale, inverse->d / scale, (inverse->ty - start.y) / scale, Scalar(static_cast<unsigned>(gradient.spread())) },
+        { x, y, radius0, radius1 },
+        { Scalar(stops.len().to_primitive()), srgb ? 1. : 0., tangent_periodic ? 1. : 0., 0 },
     };
     GradientWord header[4];
-    for (Index row{}; row < 4; ++row) {
-        for (Index col{}; col < 4; ++col) {
+    for (Index row {}; row < 4; ++row) {
+        for (Index col {}; col < 4; ++col) {
             const auto value = coefficients[row][col];
             auto &encoded = header[row].value[col];
             encoded = static_cast<float>(value);
@@ -68,11 +68,11 @@ auto append_gradient(Vec<GradientWord> &words, const Gradient &gradient, Transfo
         words.push(GradientWord(word));
     for (const auto &stop : stops) {
         words.push(stop_color(stop, srgb));
-        words.push({{float(stop.offset), 0, 0, 0}});
+        words.push({ { float(stop.offset), 0, 0, 0 } });
     }
     if (tangent_periodic) {
         // Period becomes zero outside the contact point, leaving an average over one gradient period.
-        GradientWord average{};
+        GradientWord average {};
         const usize base(static_cast<unsigned>(reference) - 1 + 4);
         const auto first = words[base];
         const auto first_offset = stops[usize()].offset;
