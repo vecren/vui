@@ -84,65 +84,52 @@ auto swatch_gradient(const Swatch &swatch, bool perceptual, bool radial) -> Grad
         .unwrap();
 }
 
-struct GradientPainter {
-    struct Node {
-        CanvasGradientOptions options;
-        DrawCache<Vec<Gradient>> cache;
+struct BuildGradients {
+    bool perceptual;
+    friend auto operator==(BuildGradients, BuildGradients) -> bool = default;
 
-        auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
-            auto &paint = context.paint();
-            auto &ink = paint.canvas();
-            const auto size = paint.size();
-            constexpr Scalar gap = 8;
-            const Index columns = size.width >= 470 ? 3 : 2;
-            const auto rows = Index(6) / columns;
-            const auto width = (size.width - (columns - 1) * gap) / columns;
-            const auto height = (size.height - (rows - 1) * gap) / rows;
-            if (width <= 0 || height <= 0)
-                return Ok(empty{});
-            auto cached = cache.get(context, [&](Size) -> Result<Vec<Gradient>, UiError> {
-                Vec<Gradient> gradients;
-                for (Index i{}; i < 6; ++i)
-                    gradients.push(swatch_gradient(swatches[i], options.perceptual, i == 5));
-                return Ok(rstd::move(gradients));
-            });
-            if (cached.is_err())
-                return Err(cached.unwrap_err());
-            const auto &gradients = **cached;
-            for (Index i{}; i < 6; ++i) {
-                const Rect cell{(i % columns) * (width + gap), (i / columns) * (height + gap), width, height};
-                const auto mask = i == 5 ? Shape::ellipse(cell) : Shape::rounded_rect(cell, panel_radius);
-                const auto angle = swatches[i].angle + options.turns * eighth_turn;
-                const auto c = __builtin_cos(angle), s = __builtin_sin(angle);
-                const auto span = __builtin_fabs(c) * width + __builtin_fabs(s) * height;
-                const auto x = cell.x + width / 2, y = cell.y + height / 2;
-                const Transform mapping =
-                    i == 5 ? Transform{c * width, s * width, -s * height, c * height, x, y}
-                           : Transform{c * span, s * span, -s, c, x - c * span / 2, y - s * span / 2};
-                ink.fill(mask, GradientPaint{gradients[usize(i)], mapping});
-                ink.border(mask, 1, white(.24f));
-            }
-            return Ok(empty{});
-        }
-    };
-
-    CanvasGradientOptions options;
-    auto eq(const GradientPainter &other) const noexcept -> bool { return options == other.options; }
-    auto ne(const GradientPainter &other) const noexcept -> bool { return !eq(other); }
-    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { options }); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
-        const auto changed_space = node.options.perceptual != options.perceptual;
-        node.options = options;
-        if (changed_space)
-            node.cache.invalidate();
-        return Ok(empty {});
+    auto operator()(Size) const -> Result<Vec<Gradient>, UiError> {
+        Vec<Gradient> gradients;
+        for (Index i{}; i < 6; ++i)
+            gradients.push(swatch_gradient(swatches[i], perceptual, i == 5));
+        return Ok(rstd::move(gradients));
     }
 };
+
+auto draw_swatches(ModifierDrawContext &context, const Vec<Gradient> &gradients, Index turns) -> Result<empty, UiError> {
+    auto &paint = context.paint();
+    auto &ink = paint.canvas();
+    const auto size = paint.size();
+    constexpr Scalar gap = 8;
+    const Index columns = size.width >= 470 ? 3 : 2;
+    const auto rows = Index(6) / columns;
+    const auto width = (size.width - (columns - 1) * gap) / columns;
+    const auto height = (size.height - (rows - 1) * gap) / rows;
+    if (width <= 0 || height <= 0)
+        return Ok(empty {});
+    for (Index i{}; i < 6; ++i) {
+        const Rect cell{(i % columns) * (width + gap), (i / columns) * (height + gap), width, height};
+        const auto mask = i == 5 ? Shape::ellipse(cell) : Shape::rounded_rect(cell, panel_radius);
+        const auto angle = swatches[i].angle + turns * eighth_turn;
+        const auto c = __builtin_cos(angle), s = __builtin_sin(angle);
+        const auto span = __builtin_fabs(c) * width + __builtin_fabs(s) * height;
+        const auto x = cell.x + width / 2, y = cell.y + height / 2;
+        const Transform mapping =
+            i == 5 ? Transform{c * width, s * width, -s * height, c * height, x, y}
+                   : Transform{c * span, s * span, -s, c, x - c * span / 2, y - s * span / 2};
+        ink.fill(mask, GradientPaint{gradients[usize(i)], mapping});
+        ink.border(mask, 1, white(.24f));
+    }
+    return Ok(empty {});
+}
 } // namespace
 
 auto gradient_canvas(CanvasGradientOptions options) -> cx::Element {
     return cx::native(LayoutKind::Leaf)
         .style(fill().hit_test_visible(false).build())
-        .behavior(GradientPainter{options});
+        .modifier(cx::Modifier {}.then(cx::draw_with_cache(
+            BuildGradients { options.perceptual }, [turns = options.turns](ModifierDrawContext &context, const Vec<Gradient> &gradients) {
+                return draw_swatches(context, gradients, turns);
+            })));
 }
 } // namespace examples::gallery::detail

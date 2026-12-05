@@ -6,6 +6,7 @@ export import :element;
 export import :modifier.node;
 export import :modifier.element;
 export import :modifier.value;
+export import :modifier.draw_with_cache;
 export import :focus;
 export import :pointer_cursor;
 export import :runtime;
