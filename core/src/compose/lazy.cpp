@@ -78,11 +78,13 @@ struct LazyScrollStep {
 };
 
 constexpr unsigned max_scroll_probes = 8;
+constexpr unsigned max_wheel_probe_lines = 16;
 
 class LazyGeometry {
     struct Node {
         Index left {}, right {};
         Scalar adjustment {}, extent {};
+        bool measured {};
     };
     Vec<Node> nodes_;
     static constexpr Index highest_bit = Index(1) << 31;
@@ -90,25 +92,37 @@ class LazyGeometry {
 
     auto step(Scalar extent) const -> Scalar { return larger(0, extent + spacing_); }
 
-    auto write(Index node, Index line, Index bit, Scalar extent, bool &changed) -> Scalar {
+    auto write(Index node, Index bit, const MeasuredLine &line, bool &changed) -> Scalar {
         if (!bit) {
             auto &leaf = nodes_[usize(node)];
-            changed |= leaf.extent != extent;
-            const auto delta = step(extent) - step(leaf.extent);
-            leaf.extent = extent;
+            changed |= leaf.extent != line.extent;
+            const auto delta = step(line.extent) - step(leaf.extent);
+            leaf.extent = line.extent;
+            leaf.measured = line.complete();
             leaf.adjustment += delta;
             return delta;
         }
-        const auto branch = line & bit ? &Node::right : &Node::left;
+        const auto branch = line.index & bit ? &Node::right : &Node::left;
         auto child = nodes_[usize(node)].*branch;
         if (!child) {
             child = Index(nodes_.len().to_primitive());
             nodes_.push(Node { .extent = estimate_ });
             nodes_[usize(node)].*branch = child;
         }
-        const auto delta = write(child, line, bit >> 1, extent, changed);
+        const auto delta = write(child, bit >> 1, line, changed);
         nodes_[usize(node)].adjustment += delta;
         return delta;
+    }
+
+    auto leaf_at(Index line) const -> const Node * {
+        Index node {};
+        for (auto bit = highest_bit; bit; bit >>= 1) {
+            const auto &branch = nodes_[usize(node)];
+            node = line & bit ? branch.right : branch.left;
+            if (!node)
+                return nullptr;
+        }
+        return &nodes_[usize(node)];
     }
 
   public:
@@ -132,7 +146,7 @@ class LazyGeometry {
             }
         }
         for (const auto &line : lines)
-            write(0, line.index, highest_bit, line.extent, changed);
+            write(0, highest_bit, line, changed);
         return changed;
     }
 
@@ -154,14 +168,12 @@ class LazyGeometry {
         return position;
     }
     auto size(Index line) const -> Scalar {
-        Index node {};
-        for (auto bit = highest_bit; bit; bit >>= 1) {
-            const auto &branch = nodes_[usize(node)];
-            node = line & bit ? branch.right : branch.left;
-            if (!node)
-                return estimate_;
-        }
-        return nodes_[usize(node)].extent;
+        const auto *leaf = leaf_at(line);
+        return leaf ? leaf->extent : estimate_;
+    }
+    auto measured(Index line) const -> bool {
+        const auto *leaf = leaf_at(line);
+        return leaf && leaf->measured;
     }
     auto extent(Index count) const -> Scalar { return count ? position(count - 1) + size(count - 1) : 0; }
     auto line_at(Scalar offset, Index count) const -> Index {
@@ -291,11 +303,15 @@ class LazyRuntime {
     Rc<LazyRangePaint> range_paints_;
     Option<Binding> range_painter_;
     Index retained_count_ {}, prefetched_count_ {};
+    struct ScrollProbe {
+        Index first, last;
+    };
     struct ScrollRequest {
         Scalar remaining;
         rstd::rc::Weak<ScrollDeltaProgress> progress;
         Option<ScrollDeltaLease> lease;
-        Option<Index> measure;
+        Option<Scalar> wheel_ahead;
+        Option<ScrollProbe> measure;
         unsigned probes {};
     };
     Option<ScrollRequest> scroll_delta_;
@@ -661,10 +677,10 @@ class LazyRuntime {
         return publish_requested(rstd::move(wanted));
     }
 
-    auto request_window(Index first_item, Scalar logical, Scalar viewport, Option<Index> measure,
+    auto request_window(Index first_item, Scalar logical, Scalar viewport, Option<ScrollProbe> measure,
                         Option<Index> center_line) -> Result<empty, UiError> {
         if (masonry_)
-            return request_masonry_window(logical, viewport, center_line ? center_line : measure);
+            return request_masonry_window(logical, viewport, center_line ? center_line : measure.map([](const ScrollProbe &probe) { return probe.first; }));
         Vec<Index> wanted;
         const auto visible_begin = geometry_.line_at(larger(0, logical - start_padding()), line_count());
         auto begin = visible_begin > options_.overscan ? visible_begin - options_.overscan : 0;
@@ -722,8 +738,17 @@ class LazyRuntime {
              line < line_count() && Serial(line) <= overscan_end && wanted.len() < regular_limit;
              ++line)
             rstd_try(add_line(line));
-        if (measure && (*measure < begin || Serial(*measure) > keep_end) && wanted.len() < regular_limit)
-            rstd_try(add_line(*measure));
+        if (measure) {
+            const auto last = measure->last;
+            auto line = measure->first;
+            for (unsigned count {}; count < max_wheel_probe_lines && wanted.len() < regular_limit; ++count) {
+                if (line < begin || Serial(line) > keep_end)
+                    rstd_try(add_line(line));
+                if (line == last)
+                    break;
+                line = line < last ? line + 1 : line - 1;
+            }
+        }
         for (auto line = visible_begin; line > begin && wanted.len() < regular_limit;)
             rstd_try(add_line(--line));
         for (auto line = overscan_end + 1; line < line_count() && line <= keep_end && wanted.len() < regular_limit;
@@ -1195,41 +1220,52 @@ class LazyRuntime {
         return nearest ? Some(point(*nearest)) : None<Point>();
     }
 
-    auto scroll_step(Scalar logical, Scalar delta, Scalar viewport) const -> LazyScrollStep {
+    auto line_measured(Index index, bool allow_cached) const -> bool {
+        if (allow_cached)
+            return geometry_.measured(index);
+        auto first = usize(), last = measured_lines_.len();
+        while (first < last) {
+            const auto middle = first + (last - first) / usize(2);
+            if (measured_lines_[middle].index < index)
+                first = middle + usize(1);
+            else
+                last = middle;
+        }
+        return first < measured_lines_.len() && measured_lines_[first].index == index &&
+               measured_lines_[first].complete();
+    }
+
+    auto scroll_step(Scalar logical, Scalar delta, Scalar viewport, bool allow_cached = false) const -> LazyScrollStep {
         if (!delta || !line_count())
             return {};
-        const auto first_visible = geometry_.line_at(larger(0, logical - start_padding()), line_count());
-        auto line = usize();
-        while (line < measured_lines_.len() && measured_lines_[line].index < first_visible)
-            ++line;
-        if (line == measured_lines_.len() || measured_lines_[line].index != first_visible ||
-            !measured_lines_[line].complete())
-            return { 0, Some(Index(first_visible)) };
-        auto edge = first_visible;
+        auto line = geometry_.line_at(larger(0, logical - start_padding()), line_count());
+        if (!line_measured(line, allow_cached))
+            return { 0, Some(Index(line)) };
         if (delta < 0) {
-            while (line != usize() && measured_lines_[line - usize(1)].index + 1 == edge &&
-                   measured_lines_[line - usize(1)].complete()) {
+            while (line) {
+                const auto consumed = smaller(0, start_padding() + geometry_.position(line) - logical);
+                if (delta >= consumed)
+                    return { delta, {} };
+                if (!line_measured(line - 1, allow_cached))
+                    return { consumed, Some(Index(line - 1)) };
                 --line;
-                --edge;
             }
-            const auto bound = edge ? smaller(logical, start_padding() + geometry_.position(edge)) : 0;
-            return { larger(delta, bound - logical),
-                     edge && delta < bound - logical ? Some(Index(edge - 1)) : None<Index>() };
+            return { larger(delta, -logical), {} };
         }
-        while (line + usize(1) < measured_lines_.len() && measured_lines_[line + usize(1)].index == edge + 1 &&
-               measured_lines_[line + usize(1)].complete()) {
+        while (line + 1 < line_count()) {
+            const auto consumed = larger(0, start_padding() + geometry_.position(line + 1) - viewport - logical);
+            if (delta <= consumed)
+                return { delta, {} };
+            if (!line_measured(line + 1, allow_cached))
+                return { consumed, Some(Index(line + 1)) };
             ++line;
-            ++edge;
         }
-        const bool terminal = edge + 1 == line_count();
-        const auto end = terminal ? extent_ : start_padding() + geometry_.position(edge + 1);
-        const auto bound = larger(logical, end - viewport);
-        return { smaller(delta, bound - logical),
-                 !terminal && delta > bound - logical ? Some(Index(edge + 1)) : None<Index>() };
+        return { smaller(delta, larger(0, extent_ - viewport - logical)), {} };
     }
 
     auto resolve_delta(const Rc<LazyRuntime> &owner, Point delta, ViewportMetrics metrics, bool can_defer,
-                       Option<ScrollDeltaLease> lease) -> Result<Option<ScrollDeltaResolution>, UiError> {
+                       Option<ScrollDeltaLease> lease, Option<Scalar> wheel_ahead = {})
+        -> Result<Option<ScrollDeltaResolution>, UiError> {
         if (!document_)
             return Ok(None<ScrollDeltaResolution>());
         // The row resolver cannot stop at an unmeasured edge of just one lane.
@@ -1244,7 +1280,8 @@ class LazyRuntime {
         const auto maximum = axis(metrics.maximum);
         const auto position = scroll_offset(metrics);
         const auto logical = options_.reverse_layout ? maximum - position : position;
-        auto step = scroll_step(logical, amount, viewport);
+        const auto planned = wheel_ahead ? smaller(larger(0, logical + *wheel_ahead), maximum) : logical;
+        auto step = scroll_step(planned, amount, viewport, wheel_ahead.is_some());
         if (!step.measure) {
             if (step.consumed && cancel_center_scroll())
                 schedule(owner);
@@ -1259,7 +1296,7 @@ class LazyRuntime {
         auto completion = Box<ScrollDeltaCompletion>::make([progress] {
             return *progress;
         });
-        scroll_delta_ = Some(ScrollRequest { amount, progress.downgrade(), rstd::move(lease), {}, 0 });
+        scroll_delta_ = Some(ScrollRequest { amount, progress.downgrade(), rstd::move(lease), wheel_ahead, {}, 0 });
         schedule(owner);
         if (!pending_) {
             scroll_delta_ = None();
@@ -1284,19 +1321,28 @@ class LazyRuntime {
             scroll_delta_ = None();
             return Ok(empty {});
         }
-        auto step = scroll_step(logical, scroll_delta_->remaining, viewport);
+        const auto wheel_ahead = scroll_delta_->wheel_ahead;
+        const auto maximum = axis(metrics.maximum);
+        auto proposed = logical;
+        if (wheel_ahead) {
+            const auto origin = smaller(larger(0, logical + *wheel_ahead), maximum);
+            proposed = smaller(larger(0, origin + oriented(axis(progress->get()->consumed))), maximum);
+        }
+        auto step = scroll_step(proposed, scroll_delta_->remaining, viewport, wheel_ahead.is_some());
         if (step.consumed) {
-            const auto target = physical_offset(logical + step.consumed, axis(metrics.maximum));
-            metrics.offset = physical_offset(logical, axis(metrics.maximum));
-            auto moved = scroll_delta_->lease ? scroll_delta_->lease->write(target, metrics)
-                                              : ScrollView::set_offset(*document_, scroll_, target);
-            if (moved.is_err()) {
-                if (moved.unwrap_err() != UiError::Cancelled)
-                    return moved;
-                finish_scroll_delta();
-                return Ok(empty {});
+            if (!wheel_ahead) {
+                const auto target = physical_offset(logical + step.consumed, maximum);
+                metrics.offset = physical_offset(logical, maximum);
+                auto moved = scroll_delta_->lease ? scroll_delta_->lease->write(target, metrics)
+                                                  : ScrollView::set_offset(*document_, scroll_, target);
+                if (moved.is_err()) {
+                    if (moved.unwrap_err() != UiError::Cancelled)
+                        return moved;
+                    finish_scroll_delta();
+                    return Ok(empty {});
+                }
+                logical += step.consumed;
             }
-            logical += step.consumed;
             scroll_delta_->remaining -= step.consumed;
             const auto amount = point(oriented(step.consumed));
             progress->get()->consumed.x += amount.x;
@@ -1310,11 +1356,19 @@ class LazyRuntime {
                 rstd_try(scroll_delta_->lease->reached_boundary(point(oriented(remaining)), metrics));
             }
             finish_scroll_delta(boundary);
-        } else if ((!step.consumed && step.measure == scroll_delta_->measure) ||
+        } else if ((!step.consumed && scroll_delta_->measure && scroll_delta_->measure->first == *step.measure) ||
                    scroll_delta_->probes == max_scroll_probes) {
             finish_scroll_delta();
         } else {
-            scroll_delta_->measure = step.measure;
+            auto last = *step.measure;
+            if (wheel_ahead) {
+                const auto target = proposed + step.consumed + scroll_delta_->remaining;
+                const auto forward = scroll_delta_->remaining > 0;
+                const auto edge = forward ? target + viewport : target;
+                const auto line = geometry_.line_at(larger(0, edge - start_padding()), line_count());
+                last = forward ? rstd::cmp::max(last, line) : rstd::cmp::min(last, line);
+            }
+            scroll_delta_->measure = Some(ScrollProbe { *step.measure, last });
             ++scroll_delta_->probes;
         }
         return Ok(empty {});
@@ -1531,7 +1585,7 @@ class LazyRuntime {
         if (masonry_ && !priority)
             priority = masonry_target ? masonry_target : positioned_masonry_anchor ? positioned_masonry_anchor
                                                                                    : rebased_index;
-        rstd_try(request_window(first_item, logical, viewport, scroll_delta_ ? scroll_delta_->measure : None<Index>(), priority));
+        rstd_try(request_window(first_item, logical, viewport, scroll_delta_ ? scroll_delta_->measure : None<ScrollProbe>(), priority));
         if (positioned_masonry_anchor) {
             const auto index = *positioned_masonry_anchor;
             anchor_ = Some(LazyAnchor { index, content_.describe(index).key, logical - line_position(index) });
@@ -2018,7 +2072,15 @@ class LazyRuntime {
                     return live->get()->resolve_delta(*live, delta, metrics, can_defer, rstd::move(lease));
                 return Ok(None<ScrollDeltaResolution>());
             });
-        rstd_try(ScrollView::set_delta_resolver(document, scroll, Some(rstd::move(delta_resolver))));
+        auto wheel_resolver = Box<ScrollWheelTargetResolver>::make(
+            [weak](Point delta, ViewportMetrics metrics, bool can_defer, Point ahead) -> Result<Option<ScrollDeltaResolution>, UiError> {
+                if (auto live = weak.upgrade(); live) {
+                    auto &runtime = *live->get();
+                    return runtime.resolve_delta(*live, delta, metrics, can_defer, {}, Some(runtime.oriented(runtime.axis(ahead))));
+                }
+                return Ok(None<ScrollDeltaResolution>());
+            });
+        rstd_try(ScrollView::set_delta_resolver(document, scroll, Some(rstd::move(delta_resolver)), Some(rstd::move(wheel_resolver))));
         rstd_try(ScrollView::set_snap_layout(
             document,
             scroll,

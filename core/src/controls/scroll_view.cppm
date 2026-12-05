@@ -72,6 +72,9 @@ struct ScrollDeltaResolution {
 // Deltas use viewport pixels. Deferred writers keep the initiating gesture's presentation lease.
 using ScrollDeltaResolver = rstd::dyn<rstd::FnMut<Result<Option<ScrollDeltaResolution>, UiError>(
     Point, ViewportMetrics, bool, Option<ScrollDeltaLease>)>>;
+// Measure a wheel delta from the pending target relative to the displayed offset, without moving the viewport.
+using ScrollWheelTargetResolver =
+    rstd::dyn<rstd::FnMut<Result<Option<ScrollDeltaResolution>, UiError>(Point, ViewportMetrics, bool, Point)>>;
 using ScrollSnapLayout = rstd::dyn<rstd::FnMut<Option<Point>(const ScrollSnapRequest &)>>;
 using ScrollNestedCallback = rstd::dyn<rstd::FnMut<Point(ScrollNestedPhase, const ScrollNestedOffer &)>>;
 // For pointer drags only. Velocity uses the connection node's axes and is zero on cancellation.
@@ -322,6 +325,7 @@ class ScrollInteraction {
     void stop(bool clamp = true, bool release = true, bool request = true);
     auto rebase_offset(Point value) -> Result<empty, UiError>;
     auto animate_offset(Point value, Serial duration_ns) -> Result<ScrollAnimation, UiError>;
+    auto planned_wheel_offset(const ViewportMetrics &metrics) const -> Point;
     auto animate_wheel(Point delta, const ViewportMetrics &metrics) -> Result<Point, UiError>;
     auto retarget_offset(const ScrollAnimation &animation, Point value) -> Result<empty, UiError>;
     auto describe_semantics() const -> Result<empty, UiError>;
@@ -352,6 +356,7 @@ class ScrollState {
     Signal<void(UserScroll)> user_scrolled_;
     Signal<void(bool)> user_scroll_activity_;
     Option<Box<ScrollDeltaResolver>> resolve_delta_;
+    Option<Box<ScrollWheelTargetResolver>> resolve_wheel_target_;
     Option<Box<ScrollSnapLayout>> snap_layout_;
     Option<Rc<ScrollInteraction>> interaction_;
     static auto shift(Scalar value, Scalar amount, Scalar step, Scalar maximum) -> Scalar;
@@ -408,7 +413,8 @@ class ScrollView {
         return state ? state->connect(session, id)
                      : Result<empty, ControlError>(Err(ControlError { Some(UiError::InvalidId), {} }));
     }
-    static auto set_delta_resolver(UiDocument &ui, UiId id, Option<Box<ScrollDeltaResolver>> resolver)
+    static auto set_delta_resolver(UiDocument &ui, UiId id, Option<Box<ScrollDeltaResolver>> resolver,
+                                   Option<Box<ScrollWheelTargetResolver>> wheel_target = {})
         -> Result<empty, UiError>;
     static auto set_snap_layout(UiDocument &ui, UiId id, Option<Box<ScrollSnapLayout>> layout)
         -> Result<empty, UiError>;

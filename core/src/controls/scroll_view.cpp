@@ -637,12 +637,17 @@ auto ScrollInteraction::animate_offset(Point value, Serial duration_ns) -> Resul
     return Ok(ScrollAnimation(rstd::move(status)));
 }
 
+auto ScrollInteraction::planned_wheel_offset(const ViewportMetrics &metrics) const -> Point {
+    const auto continuing = mode_ == Mode::Wheel && lease_.active();
+    return bounded(continuing ? wheel_->target() : metrics.offset, metrics.maximum);
+}
+
 auto ScrollInteraction::animate_wheel(Point delta, const ViewportMetrics &metrics) -> Result<Point, UiError> {
     if (delta == Point {})
         return Ok(Point {});
     const auto from = bounded(metrics.offset, metrics.maximum);
     const auto continuing = mode_ == Mode::Wheel && lease_.active();
-    const auto planned = continuing ? bounded(wheel_->target(), metrics.maximum) : from;
+    const auto planned = planned_wheel_offset(metrics);
     const auto target = bounded({ planned.x + delta.x, planned.y + delta.y }, metrics.maximum);
     if (!continuing) {
         if (target == from)
@@ -1644,8 +1649,45 @@ auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, 
             interaction_->get()->wheel_moved(device);
     };
     if ((lines || event.input.scroll_discrete) && style_.wheel_animation != ScrollWheelAnimation::Immediate &&
-        interaction_ && !resolve_delta_) {
-        auto moved = interaction_->get()->animate_wheel(delta, metrics);
+        interaction_ && (!resolve_delta_ || resolve_wheel_target_)) {
+        auto &interaction = *interaction_->get();
+        auto distance = delta;
+        if (resolve_wheel_target_) {
+            if (interaction.mode_ != ScrollInteraction::Mode::Wheel) {
+                if (!interaction.interrupt_for_wheel())
+                    return false;
+                if (auto actual = context.document().viewport_metrics(viewport_); actual.is_ok())
+                    metrics = *actual;
+            }
+            const auto gesture = interaction.gesture_;
+            const auto ahead = difference(interaction.planned_wheel_offset(metrics), metrics.offset);
+            auto result = (**resolve_wheel_target_)(delta, metrics, context.can_defer_scroll(), ahead);
+            if (result.is_err() || interaction.gesture_ != gesture)
+                return false;
+            if (auto target = result.unwrap(); target) {
+                if (target->after_layout) {
+                    auto deferred = context.defer_scroll([owner = interaction.owner_, gesture, to_input, device,
+                                                          phase = event.input.scroll_phase, momentum = event.input.momentum,
+                                                          complete = target->after_layout.unwrap()]() mutable -> Point {
+                        auto live = owner.upgrade();
+                        if (!live || live->get()->gesture_ != gesture)
+                            return {};
+                        auto &value = *live->get();
+                        auto settled = value.ui().viewport_metrics(value.viewport_);
+                        if (settled.is_err())
+                            return {};
+                        const auto moved = value.animate_wheel((*complete)().consumed, *settled).unwrap_or(Point {});
+                        if (moved != Point {})
+                            value.wheel_moved(device);
+                        value.wheel_ended(device, phase, momentum);
+                        return to_input(moved);
+                    });
+                    return deferred.is_ok();
+                }
+                distance = target->consumed;
+            }
+        }
+        auto moved = interaction.animate_wheel(distance, metrics);
         if (moved.is_ok() && *moved != Point {})
             consume(*moved);
         return false;
@@ -1962,12 +2004,14 @@ auto ScrollView::set_offset(UiDocument &ui, UiId id, Point value) -> Result<empt
     return state ? ui.set_viewport_offset(state->viewport(), value) : Result<empty, UiError>(Err(UiError::InvalidId));
 }
 
-auto ScrollView::set_delta_resolver(UiDocument &ui, UiId id, Option<Box<ScrollDeltaResolver>> resolver)
+auto ScrollView::set_delta_resolver(UiDocument &ui, UiId id, Option<Box<ScrollDeltaResolver>> resolver,
+                                    Option<Box<ScrollWheelTargetResolver>> wheel_target)
     -> Result<empty, UiError> {
     auto state = ui.state<ScrollState>(id);
     if (!state)
         return Err(UiError::InvalidId);
     state->resolve_delta_ = rstd::move(resolver);
+    state->resolve_wheel_target_ = rstd::move(wheel_target);
     return Ok(empty {});
 }
 
