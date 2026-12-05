@@ -222,7 +222,7 @@ auto UiDocument::is_descendant(UiId root, UiId child) -> Result<bool, UiError> {
     if (!resolve(root) || !resolve(child))
         return Err(UiError::InvalidId);
     auto cursor = Some(child);
-    for (Index depth {}; cursor.is_some() && depth < depth_limit_; ++depth) {
+    while (cursor) {
         if (*cursor == root)
             return Ok(true);
         cursor = resolve(*cursor)->parent;
@@ -255,26 +255,11 @@ auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> 
         return Err(UiError::InvalidValue);
     if (root_.is_some() && child == *root_)
         return Err(UiError::Root);
-    Index ancestor_depth {};
     auto ancestor = Some(parent);
     while (ancestor.is_some()) {
         if (*ancestor == child)
             return Err(UiError::Cycle);
         ancestor = resolve(*ancestor)->parent;
-        ++ancestor_depth;
-    }
-    struct Visit {
-        UiId id;
-        Index depth;
-    };
-    Vec<Visit> visits;
-    visits.push({ child, ancestor_depth });
-    for (usize i {}; i < visits.len(); ++i) {
-        auto visit = visits[i];
-        if (visit.depth >= depth_limit_)
-            return Err(UiError::Limit);
-        for (auto descendant : resolve(visit.id)->children)
-            visits.push({ descendant, visit.depth + 1 });
     }
     if (c->parent.is_some() && *c->parent == parent)
         return Ok(empty {});

@@ -22,7 +22,7 @@ auto cursor_outside_layout_bounds(const InputSnapshot &snapshot, UiId target, Po
     if (!node)
         return false;
     DocumentRevealRegion region(node->layout_bounds);
-    for (unsigned depth {}; node && depth < 256; ++depth) {
+    while (node) {
         const auto &props = node->properties;
         auto clip_bounds = [&](const Clip &clip, Transform transform) {
             if (!clip.enabled)
@@ -163,7 +163,7 @@ void EventRouter::index_routes() {
 void EventRouter::path(const InputSnapshot &update, UiId id, Vec<UiId> &result) {
     result.clear();
     auto cursor = Some(id);
-    while (cursor.is_some() && result.len() < usize(256)) {
+    while (cursor) {
         auto node = update.get(*cursor);
         if (!node) {
             result.clear();
@@ -172,7 +172,7 @@ void EventRouter::path(const InputSnapshot &update, UiId id, Vec<UiId> &result) 
         result.push(UiId(*cursor));
         cursor = node->parent;
     }
-    if (cursor.is_some() || result.is_empty() || update.root().is_none() ||
+    if (result.is_empty() || update.root().is_none() ||
         result[result.len() - usize(1)] != *update.root()) {
         result.clear();
         return;
@@ -678,7 +678,7 @@ void EventRouter::refresh_pointer_cursor() {
             const bool captured = mouse->capture.is_some();
             auto target = captured ? mouse->capture : mouse->inside_window ? mouse->hover
                                                                            : None<UiId>();
-            for (unsigned depth {}; target && depth < 256; ++depth) {
+            while (target) {
                 const auto *node = update_->get(*target);
                 if (!node || !document_.valid(*target))
                     break;
@@ -1903,7 +1903,7 @@ auto EventRouter::pointer_available(UiId id) const -> bool {
     if (mount.is_err() || !mount->mounted || !visual || visual->mount_generation != mount->generation)
         return false;
     auto cursor = Some(id);
-    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
+    while (cursor) {
         auto style = document_.resolved_style(*cursor);
         if (style.is_err() || !style->visible || !style->enabled || !style->hit_test_visible ||
             !style->transform.is_invertible())
@@ -1924,7 +1924,7 @@ auto EventRouter::input_availability(UiId id) -> InputAvailability {
         return {};
     InputAvailability result { mount->mounted, true, true, window_focused_, pointer_available(id), mount->generation };
     auto cursor = Some(id);
-    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
+    while (cursor) {
         auto style = document_.resolved_style(*cursor);
         if (style.is_err())
             return {};
@@ -1974,14 +1974,12 @@ auto EventRouter::spatial_focus_neighbor(FocusDirection direction) -> Option<UiI
         const auto cross = backwards ? source->cross_end : source->cross_start;
         source->cross_start = source->cross_end = cross;
     }
-    auto in_region = [&](auto &self, UiId region, Option<UiId> skip, unsigned depth) -> Option<UiId> {
+    auto in_region = [&](auto &self, UiId region, Option<UiId> skip) -> Option<UiId> {
         Option<UiId> best;
         FocusBounds bounds {};
-        if (depth >= 256)
-            return best;
-        const auto collect = [&](auto &walk, UiId id, unsigned level) -> void {
+        const auto collect = [&](auto &walk, UiId id) -> void {
             const auto *node = update_->get(id);
-            if (!node || skip == Some(UiId(id)) || level >= 256 || !node->enabled || !node->properties.visible)
+            if (!node || skip == Some(UiId(id)) || !node->enabled || !node->properties.visible)
                 return;
             if (id != region && focus_branch(id)) {
                 const auto next = focus_bounds(*update_, id, direction, focus_area(id));
@@ -1992,7 +1990,7 @@ auto EventRouter::spatial_focus_neighbor(FocusDirection direction) -> Option<UiI
                      directional_score(*source, *next) >= directional_score(*source, bounds)))
                     return;
                 const auto candidate = focus_eligible(*update_, id) && focus_accepted(id) ? Some(UiId(id))
-                                                                                          : self(self, id, {}, level);
+                                                                                          : self(self, id, {});
                 if (candidate) {
                     best = candidate;
                     bounds = *next;
@@ -2000,9 +1998,9 @@ auto EventRouter::spatial_focus_neighbor(FocusDirection direction) -> Option<UiI
                 return;
             }
             for (const auto child : node->children)
-                walk(walk, child, level + 1);
+                walk(walk, child);
         };
-        collect(collect, region, depth);
+        collect(collect, region);
         return best;
     };
     if (focus_) {
@@ -2011,7 +2009,7 @@ auto EventRouter::spatial_focus_neighbor(FocusDirection direction) -> Option<UiI
         auto parent = active ? active->parent : None<UiId>();
         while (parent) {
             if (*parent == *root || focus_branch(*parent)) {
-                if (auto next = in_region(in_region, *parent, skip, 0))
+                if (auto next = in_region(in_region, *parent, skip))
                     return next;
                 skip = parent;
                 if (*parent == *root)
@@ -2022,7 +2020,7 @@ auto EventRouter::spatial_focus_neighbor(FocusDirection direction) -> Option<UiI
         }
         return None();
     }
-    return in_region(in_region, *root, {}, 0);
+    return in_region(in_region, *root, {});
 }
 
 auto EventRouter::focus_group_descendant(UiId root, FocusDirection direction) -> Option<UiId> {
@@ -3027,7 +3025,7 @@ auto EventContext::hit_within() const -> bool {
     if (hit.is_none())
         return false;
     auto cursor = hit;
-    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
+    while (cursor) {
         if (*cursor == event_.current)
             return true;
         cursor = router_.update_->get(*cursor)->parent;

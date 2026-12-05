@@ -170,11 +170,9 @@ void UiDocument::publish_input_transforms(const Vec<UiId> &inverse_changes) {
     }
 }
 
-auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Data &output, Vec<UiId> &inverse_changes, Index depth,
+auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Data &output, Vec<UiId> &inverse_changes,
                          Vec<UiId> *deferred_paint) -> Option<UiError> {
     ++stats_.collected_nodes;
-    if (depth >= depth_limit_)
-        return Some(UiError::Limit);
     auto &node = *resolve(id);
     if (node.constraint_conflict)
         layout_diagnostics_.conflict(id, true);
@@ -191,7 +189,7 @@ auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Data &output, Ve
     output.nodes.set(id.slot, rstd::move(visual));
     ++output.count;
     for (auto child : node.children) {
-        auto error = collect(child, &node, output, inverse_changes, depth + 1, deferred_paint);
+        auto error = collect(child, &node, output, inverse_changes, deferred_paint);
         if (error.is_some())
             return error;
     }
@@ -259,9 +257,9 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
             ++stats_.layout_passes;
             layout_again_ = false;
             layout_requester_ = None();
-            auto error = measure(*root_, { Some(viewport.width), Some(viewport.height) }, 0);
+            auto error = measure(*root_, { Some(viewport.width), Some(viewport.height) });
             if (error.is_none())
-                error = arrange(*root_, { 0, 0, viewport.width, viewport.height }, 0);
+                error = arrange(*root_, { 0, 0, viewport.width, viewport.height });
             apply_layout_requests();
             if (error.is_some())
                 return Err(*error);
@@ -304,7 +302,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
                                : needed_layout    ? FullCollectReason::LayoutDirty
                                                   : FullCollectReason::VisualFullDirty);
             stats_.full_collect.record(*full_reason, recording);
-            if (auto error = collect(*root_, nullptr, output, inverse_changes, 0, recording ? nullptr : &deferred))
+            if (auto error = collect(*root_, nullptr, output, inverse_changes, recording ? nullptr : &deferred))
                 return Err(*error);
         }
     } else {

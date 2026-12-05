@@ -190,10 +190,6 @@ class Canvas {
     auto save_scope(MaskMode mask = MaskMode::None) -> bool {
         if (!active())
             return false;
-        if (depth_ == usize(256)) {
-            reject(RecordingError::Limit);
-            return false;
-        }
         ++depth_;
         coordinates_stack_.push({ coordinates_, mask });
         return true;

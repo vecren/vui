@@ -388,37 +388,19 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             entry.children_changed = !entry.children.is_empty();
         }
     }
-    auto children_fit = [&](auto &self, slice<UiId> children, Index depth) -> bool {
-        for (auto child : children) {
-            auto prepared = result.lookup(child);
-            // Independently moved branches are checked from their own final parent.
-            if (prepared && prepared->relation_changed)
-                continue;
-            if (depth >= depth_limit_)
-                return false;
-            const auto &next = prepared ? prepared->children : resolve(child)->children;
-            if (!self(self, next.as_slice(), depth + 1))
-                return false;
-        }
-        return true;
-    };
+    result.slots_ = next_slot > slots_.len() ? next_slot : slots_.len();
     entry_index = usize();
     for (auto &entry : result.entries_) {
         active_ref = Some(UiNodeRef { edit.owner_, entry_index++ });
         operation = UiEditOperation::Relation;
         auto cursor = entry.parent;
-        Index depth {};
-        while (cursor.is_some()) {
-            if (*cursor == entry.id)
+        // A chain longer than the slot count must revisit a node.
+        for (usize remaining = result.slots_; cursor; --remaining) {
+            if (*cursor == entry.id || remaining == usize())
                 return fail(UiError::Cycle);
-            if (++depth >= depth_limit_)
-                return fail(UiError::Limit);
             auto ancestor = result.lookup(*cursor);
             cursor = ancestor ? ancestor->parent : resolve(*cursor)->parent;
         }
-        if (!entry.created && entry.relation_changed && entry.parent &&
-            !children_fit(children_fit, entry.children.as_slice(), depth + 1))
-            return fail(UiError::Limit);
         auto node = entry.fresh.is_some() ? &*entry.fresh : resolve(entry.id);
         node->states.reserve(entry.states.len());
     }
@@ -435,7 +417,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             return fail(allowed.unwrap_err());
         auto cursor = Some(entry.id);
         bool connected {};
-        for (Index depth {}; cursor.is_some() && depth < depth_limit_; ++depth) {
+        while (cursor) {
             for (auto retired : result.retired_)
                 if (*cursor == retired)
                     return fail(UiError::InvalidValue);
@@ -452,7 +434,6 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             return fail(UiError::InvalidValue);
         result.preserved_.push(UiId(entry.id));
     }
-    result.slots_ = next_slot > slots_.len() ? next_slot : slots_.len();
     slots_.reserve(result.slots_ - slots_.len());
     input_changes_.reserve(result.entries_.len() + result.retired_.len());
     animation_completions_.reserve(animations_.len());

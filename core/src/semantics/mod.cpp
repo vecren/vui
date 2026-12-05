@@ -389,9 +389,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         usize owner;
         bool collect_label;
     };
-    auto visit = [&](auto &self, UiId id, Transform transform, Rect clip, const ClipChain *chain, bool enabled, Option<SemanticsId> parent, Option<Merge> merge, Index depth) -> void {
-        if (depth >= 256)
-            return;
+    auto visit = [&](auto &self, UiId id, Transform transform, Rect clip, const ClipChain *chain, bool enabled, Option<SemanticsId> parent, Option<Merge> merge) -> void {
         auto visual = snapshot->get(id);
         if (!visual || !document_.valid(id) || !visual->properties.visible || visual->properties.opacity == 0)
             return;
@@ -486,11 +484,11 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         }
         const auto child_space = transform * properties.child_transform;
         for (auto child : visual->children)
-            self(self, child, child_space, clip, chain, enabled, parent, merge, depth + 1);
+            self(self, child, child_space, clip, chain, enabled, parent, merge);
     };
     if (auto root = snapshot->get(*snapshot->root())) {
         auto surface = root->layout_slot.is_some() ? *root->layout_slot : root->layout_bounds;
-        visit(visit, root->id, {}, surface, nullptr, true, None(), None(), 0);
+        visit(visit, root->id, {}, surface, nullptr, true, None(), None());
     }
     return SemanticsSnapshot(rstd::move(nodes));
 }

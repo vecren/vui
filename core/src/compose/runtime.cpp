@@ -587,7 +587,7 @@ auto CompositionContext::node(Key key) -> ComposeResult<NodeRef> {
 
 auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, source_location source,
                                 Invocation invocation) -> Element {
-    if (call_depth_ >= 128 || build_.evaluated_calls.len() >= usize(65536))
+    if (build_.evaluated_calls.len() >= usize(65536))
         fail(ComposeError(ComposeStage::Limit), source);
     Rc<ScopeState> scope;
     for (const auto &entry : draft_.scope->calls)
@@ -638,7 +638,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     auto saved = saved_;
     if (saved.item)
         saved.path = &frame;
-    CompositionContext context(build_, *staged, environment_, saved, call_depth_ + 1);
+    CompositionContext context(build_, *staged, environment_, saved);
     compiler::Activation activation(context);
     ++build_.evaluations;
     build_.trace_scope(*scope.get(), source, RecomposeActivity::Evaluated, reason);
@@ -1006,7 +1006,7 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
             auto content = output.unwrap();
             const SavedPathFrame path { nullptr, &content.data(), usize() };
             const SavedScopeCursor saved { data.saved_item ? &*data.saved_item : nullptr, draft.saved_preview.get(), &path, draft.saveable_read_only };
-            auto staged = build.reconcile(Element(content), {}, true, 0, draft.precompose_environment, saved);
+            auto staged = build.reconcile(Element(content), {}, true, draft.precompose_environment, saved);
             if (staged.is_err())
                 return;
             auto tree = staged.unwrap();
@@ -1544,7 +1544,7 @@ auto same_identity(const ElementData &a, const ElementData &b) -> bool {
     return a.identity.is_some() && a.identity->occurrence == b.identity->occurrence;
 }
 
-auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &positions, Index depth,
+auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &positions,
                                       CompositionEnvironment environment, SavedScopeCursor saved)
     -> ComposeResult<empty> {
     const auto &instance = *draft.instance;
@@ -1556,7 +1556,7 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
         auto child_scope = saved;
         if (child_scope.item)
             child_scope.path = &child_path;
-        auto built = reconcile(previous->element, previous.clone(), false, depth + 1, environment, child_scope);
+        auto built = reconcile(previous->element, previous.clone(), false, environment, child_scope);
         if (built.is_err()) {
             auto error = built.unwrap_err();
             if (!error.source.line())
@@ -1605,9 +1605,7 @@ void ComposeBuild::stage_modifier_retirement(const AttachedBehaviorSlot &slot, U
 
 auto ComposeBuild::reconcile_modifiers(ComposeDraft &draft, const Vec<Rc<AttachedBehaviorSlot>> &previous_chain,
                                       const Vec<BehaviorDeclaration> &declarations, Vec<NodeStateKey> &input_order,
-                                      Option<usize> owner, usize depth) -> ComposeResult<empty> {
-    if (depth >= usize(128))
-        return Err(ComposeError(ComposeStage::Limit));
+                                      Option<usize> owner) -> ComposeResult<empty> {
     auto matches = detail::match_modifier_chain(previous_chain, declarations);
     for (usize i {}; i < declarations.len(); ++i) {
         if (draft.attached.len() >= usize(65536))
@@ -1663,7 +1661,7 @@ auto ComposeBuild::reconcile_modifiers(ComposeDraft &draft, const Vec<Rc<Attache
         draft.attached.push({ slot.clone(), declaration.element.clone(), owner });
         if (!delegates.declarations_.is_empty() || !slot->delegates.is_empty()) {
             auto reconciled = reconcile_modifiers(draft, slot->delegates, delegates.declarations_, input_order,
-                                                  Some(usize(index)), depth + usize(1));
+                                                  Some(usize(index)));
             if (reconciled.is_err()) {
                 auto error = reconciled.unwrap_err();
                 error.path = rstd::format("{}[{}]/{}", kind, i, error.path.as_str());
@@ -1688,10 +1686,10 @@ auto ComposeBuild::reconcile_modifiers(ComposeDraft &draft, const Vec<Rc<Attache
     return Ok(empty {});
 }
 
-auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool force, Index depth,
+auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool force,
                              CompositionEnvironment environment, SavedScopeCursor saved)
     -> ComposeResult<Rc<ComposeDraft>> {
-    if (++nodes > usize(65536) || depth >= 128)
+    if (++nodes > usize(65536))
         return Err(ComposeError(ComposeStage::Limit));
     const auto &data = value.data();
     if (data.invalid)
@@ -1778,7 +1776,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 return Err(provided.unwrap_err());
             draft.sparse = true;
             trace_retained(*previous, RecomposeActivity::Visited);
-            auto patched = reconcile_children(draft, **route, depth, provided.unwrap(), saved);
+            auto patched = reconcile_children(draft, **route, provided.unwrap(), saved);
             if (patched.is_err())
                 return Err(patched.unwrap_err());
             if (movable_claim)
@@ -2054,7 +2052,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         auto child_scope = saved;
         if (child_scope.item)
             child_scope.path = &child_path;
-        auto built = reconcile(children[i], rstd::move(old), force, depth + 1, environment, child_scope);
+        auto built = reconcile(children[i], rstd::move(old), force, environment, child_scope);
         if (built.is_err()) {
             auto error = built.unwrap_err();
             if (!error.source.line())

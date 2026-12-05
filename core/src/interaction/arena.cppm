@@ -160,7 +160,7 @@ class InputArena {
     }
     static auto ancestor(const InputSnapshot &snapshot, UiId target, UiId leaf) -> bool {
         auto cursor = Some(leaf);
-        for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
+        while (cursor) {
             if (*cursor == target)
                 return true;
             auto node = snapshot.get(*cursor);
@@ -176,7 +176,7 @@ class InputArena {
         if (!input_current_mount(document_, snapshot, target))
             return false;
         auto cursor = Some(target);
-        for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
+        while (cursor) {
             auto visual = snapshot.get(*cursor);
             if (!visual || !visual->enabled || !visual->hit_test_visible || !visual->properties.visible ||
                 visual->properties.transform.inverse().is_none())

@@ -203,15 +203,14 @@ template <class Snapshot>
 auto surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {
     Transform result;
     auto cursor = Some(id);
-    unsigned depth {};
-    while (cursor.is_some() && depth++ < 256) {
+    while (cursor) {
         auto node = snapshot.get(*cursor);
         if (!node)
             return Err(UiError::InvalidId);
         result = visual_to_parent(snapshot, *node) * result;
         cursor = node->parent;
     }
-    if (cursor.is_some() || !result.valid())
+    if (!result.valid())
         return Err(UiError::InvalidValue);
     return Ok(result);
 }
@@ -220,7 +219,7 @@ auto visible_surface_bounds(const Snapshot &snapshot, UiId id, Rect local) -> Op
     if (!local.valid() || local.width <= 0 || local.height <= 0)
         return None();
     DocumentRevealRegion region(local);
-    for (unsigned depth {}; depth < 256; ++depth) {
+    for (;;) {
         const auto *node = snapshot.get(id);
         if (!node || !node->properties.visible || node->properties.opacity == 0)
             return None();
@@ -242,7 +241,6 @@ auto visible_surface_bounds(const Snapshot &snapshot, UiId id, Rect local) -> Op
         }
         id = *node->parent;
     }
-    return None();
 }
 template <class Snapshot>
 auto content_surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {
@@ -330,16 +328,13 @@ auto relative_geometry(const Snapshot &snapshot, UiId from, UiId to) -> Option<R
     UiId targets[] { from, to };
     for (auto id : targets) {
         auto cursor = Some(id);
-        unsigned depth {};
-        while (cursor.is_some() && depth++ < 256) {
+        while (cursor) {
             auto node = snapshot.get(*cursor);
             if (!node)
                 return None();
             visible = visible && node->properties.visible;
             cursor = node->parent;
         }
-        if (cursor.is_some())
-            return None();
     }
     return Some(RelativeGeometry { source->layout_bounds, reference->layout_bounds, transform.unwrap(), source->mount_generation, reference->mount_generation, visible });
 }

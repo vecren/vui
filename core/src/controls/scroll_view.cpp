@@ -434,7 +434,7 @@ void ScrollInteraction::notify_nested(const InputSnapshot &snapshot, UiId node, 
 
 auto ScrollInteraction::has_nested_connection() -> bool {
     auto cursor = root_;
-    for (unsigned depth {}; depth < 256; ++depth) {
+    for (;;) {
         auto relation = ui().parent_relation(cursor);
         if (relation.is_err() || !*relation)
             break;
@@ -451,7 +451,7 @@ auto ScrollInteraction::pre_nested(ScrollNestedPhase phase, Point amount) -> Poi
         return amount;
     Vec<UiId> connections;
     auto cursor = root_;
-    for (unsigned depth {}; depth < 256; ++depth) {
+    for (;;) {
         auto relation = ui().parent_relation(cursor);
         if (relation.is_err() || !*relation)
             break;
@@ -475,7 +475,7 @@ auto ScrollInteraction::ancestor(Point delta, const ScrollInteraction *drag, boo
         return None();
     const auto gesture = gesture_;
     auto cursor = root_;
-    for (unsigned depth {}; depth < 256; ++depth) {
+    for (;;) {
         auto relation = ui().parent_relation(cursor);
         if (relation.is_err() || !*relation)
             break;
@@ -999,7 +999,7 @@ auto ScrollInteraction::dispatch_post_fling(Point consumed, Point available, Ser
     const auto gesture = gesture_;
     auto next = ancestor(available, nullptr, true, &route);
     UiId basis = root_;
-    for (unsigned depth {}; next && depth < 256 && gesture_ == gesture; ++depth) {
+    while (next && gesture_ == gesture) {
         auto &target = *next->owner.get();
         basis = target.root_;
         const auto delta = next->delta;

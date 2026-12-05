@@ -7,12 +7,11 @@ struct UiDocument::ModifierMeasure final : ModifierMeasureContext {
     UiDocument &document;
     UiId id;
     usize index;
-    Index depth;
     bool intrinsic;
     bool called {};
     Option<UiError> error;
-    ModifierMeasure(UiDocument &owner, UiId target, usize position, Index level, bool probe)
-        : document(owner), id(target), index(position), depth(level), intrinsic(probe) {}
+    ModifierMeasure(UiDocument &owner, UiId target, usize position, bool probe)
+        : document(owner), id(target), index(position), intrinsic(probe) {}
     auto node_id() const -> UiId override { return id; }
     auto role() const -> NodeStateKey override { return document.resolve(id)->modifiers[index].role; }
     auto measuring_intrinsics() const -> bool override { return intrinsic; }
@@ -22,7 +21,7 @@ struct UiDocument::ModifierMeasure final : ModifierMeasureContext {
             return Err(*error);
         }
         called = true;
-        auto result = document.measure_modifier(id, index + usize(1), constraints, depth, intrinsic);
+        auto result = document.measure_modifier(id, index + usize(1), constraints, intrinsic);
         if (result.is_err()) {
             error = Some(result.unwrap_err());
             return Err(*error);
@@ -33,15 +32,15 @@ struct UiDocument::ModifierMeasure final : ModifierMeasureContext {
     }
 };
 
-auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constraints, Index depth, bool intrinsic)
+auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constraints, bool intrinsic)
     -> Result<Size, UiError> {
     auto &node = *resolve(id);
     if (index == node.modifiers.len())
-        return measure_content(id, constraints, depth, intrinsic);
+        return measure_content(id, constraints, intrinsic);
     auto &entry = node.modifiers[index];
     if (!entry.binding.alive())
         return Err(UiError::Cancelled);
-    ModifierMeasure context(*this, id, index, depth, intrinsic);
+    ModifierMeasure context(*this, id, index, intrinsic);
     auto result =
         entry.receiver->layout() ? entry.receiver->measure(context, constraints) : context.measure_content(constraints);
     if (context.error.is_some())
@@ -64,13 +63,12 @@ struct UiDocument::ModifierArrange final : ModifierArrangeContext {
     UiDocument &document;
     UiId id;
     usize index;
-    Index depth;
     Transform local_to_node;
     Clip clip;
     bool called {};
     Option<UiError> error;
-    ModifierArrange(UiDocument &owner, UiId target, usize position, Index level, Transform mapping)
-        : document(owner), id(target), index(position), depth(level), local_to_node(mapping) {}
+    ModifierArrange(UiDocument &owner, UiId target, usize position, Transform mapping)
+        : document(owner), id(target), index(position), local_to_node(mapping) {}
     auto node_id() const -> UiId override { return id; }
     auto role() const -> NodeStateKey override { return document.resolve(id)->modifiers[index].role; }
     auto desired_content() const -> Size override { return document.resolve(id)->modifiers[index].content_desired; }
@@ -97,19 +95,19 @@ struct UiDocument::ModifierArrange final : ModifierArrangeContext {
         entry.content_placement = placement;
         Transform offset { 1, 0, 0, 1, placement.slot.x, placement.slot.y };
         auto mapping = local_to_node * offset * placement.local_to_slot;
-        error = document.arrange_modifier(id, index + usize(1), placement.local_size, mapping, depth);
+        error = document.arrange_modifier(id, index + usize(1), placement.local_size, mapping);
         if (error.is_some())
             return Err(*error);
         return Ok(empty {});
     }
 };
 
-auto UiDocument::arrange_modifier(UiId id, usize index, Size size, Transform mapping, Index depth) -> Option<UiError> {
+auto UiDocument::arrange_modifier(UiId id, usize index, Size size, Transform mapping) -> Option<UiError> {
     auto &node = *resolve(id);
     if (!size.valid() || !mapping.valid() || mapping.inverse().is_none())
         return Some(UiError::InvalidValue);
     if (index == node.modifiers.len())
-        return arrange_content(id, size, depth, 0, mapping);
+        return arrange_content(id, size, 0, mapping);
     auto &entry = node.modifiers[index];
     if (!entry.binding.alive())
         return Some(UiError::Cancelled);
@@ -117,7 +115,7 @@ auto UiDocument::arrange_modifier(UiId id, usize index, Size size, Transform map
         node.paint_dirty = true;
     entry.measured = size;
     entry.local_to_node = mapping;
-    ModifierArrange context(*this, id, index, depth, mapping);
+    ModifierArrange context(*this, id, index, mapping);
     auto result = entry.receiver->layout()
                       ? entry.receiver->arrange(context, size)
                       : context.place_content(LayoutPlacement { { 0, 0, size.width, size.height }, size, {} });
@@ -204,15 +202,9 @@ auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard bind
         return Err(UiError::InvalidId);
     if (!binding.alive())
         return Err(UiError::Cancelled);
-    usize active {};
     for (const auto &entry : node->modifiers)
-        if (entry.binding.alive()) {
-            ++active;
-            if (entry.role == role)
-                return Err(UiError::InvalidValue);
-        }
-    if (active >= usize(256))
-        return Err(UiError::Limit);
+        if (entry.binding.alive() && entry.role == role)
+            return Err(UiError::InvalidValue);
     for (usize i {}; i < node->modifiers.len();) {
         auto &entry = node->modifiers[i];
         if (!entry.binding.alive())

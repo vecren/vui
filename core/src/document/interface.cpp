@@ -577,14 +577,14 @@ void UiDocument::GeometryObservations::index(Serial key, GeometryObserver &obser
     const UiId endpoints[] { observer.source, observer.reference };
     for (auto id : endpoints) {
         auto cursor = Some(id);
-        for (unsigned depth {}; cursor && depth < 256; ++depth) {
+        while (cursor) {
             NodeKey node { *cursor };
             auto entries = by_node.get_mut(node);
             if (!entries) {
                 by_node.insert(node, Subscribers {});
                 entries = by_node.get_mut(node);
             }
-            unsigned role = depth ? Ancestor : Endpoint;
+            unsigned role = *cursor == id ? Endpoint : Ancestor;
             if (auto previous = (*entries)->get_mut(key)) {
                 **previous |= role;
             } else {

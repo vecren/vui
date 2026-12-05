@@ -150,7 +150,6 @@ class UiDocument {
     Vec<PaintDiagnostic> paint_diagnostics_;
     UpdateTimings *active_timings_ {};
     Option<UpdateTimings> last_timings_;
-    Index depth_limit_ { 256 };
     bool routing_ {}, draining_ {}, evaluating_ {}, editing_ {};
     Serial rejected_cleanups_ {};
     DocumentPhaseTransaction *phase_transaction_ {};
@@ -298,10 +297,10 @@ class UiDocument {
     struct ModifierMeasure;
     struct ModifierArrange;
     struct ModifierDraw;
-    auto measure_content(UiId, LayoutConstraints, Index, bool intrinsic) -> Result<Size, UiError>;
-    auto measure_modifier(UiId, usize, LayoutConstraints, Index, bool intrinsic) -> Result<Size, UiError>;
-    auto arrange_content(UiId, Size, Index, Scalar, Transform = {}) -> Option<UiError>;
-    auto arrange_modifier(UiId, usize, Size, Transform, Index) -> Option<UiError>;
+    auto measure_content(UiId, LayoutConstraints, bool intrinsic) -> Result<Size, UiError>;
+    auto measure_modifier(UiId, usize, LayoutConstraints, bool intrinsic) -> Result<Size, UiError>;
+    auto arrange_content(UiId, Size, Scalar, Transform = {}) -> Option<UiError>;
+    auto arrange_modifier(UiId, usize, Size, Transform) -> Option<UiError>;
     auto paint_content(UiId, Node &, DisplayListRecorder &, bool &) -> Option<UiError>;
     auto paint_modifier(UiId, Node &, usize, DisplayListRecorder &, Transform, bool &) -> Option<UiError>;
     auto register_modifier(UiId, NodeStateKey, BindingGuard, Box<ModifierReceiver>, bool input_position)
@@ -313,9 +312,9 @@ class UiDocument {
                                       bool measurement_driven) -> Result<SubcompositionLease, UiError>;
     void report_subcomposition_limit();
     void close_subcompositions();
-    auto measure(UiId id, LayoutConstraints available, Index depth) -> Option<UiError>;
-    auto measure_intrinsic(UiId, LayoutConstraints, Index) -> Result<Size, UiError>;
-    auto measure_node(UiId, LayoutConstraints, Index, bool intrinsic) -> Result<Size, UiError>;
+    auto measure(UiId id, LayoutConstraints available) -> Option<UiError>;
+    auto measure_intrinsic(UiId, LayoutConstraints) -> Result<Size, UiError>;
+    auto measure_node(UiId, LayoutConstraints, bool intrinsic) -> Result<Size, UiError>;
     static auto aligned_offset(Scalar remaining, Alignment align) -> Scalar {
         return align == Alignment::Center ? remaining / 2 : align == Alignment::End ? remaining
                                                                                     : 0;
@@ -324,7 +323,7 @@ class UiDocument {
         return { origin.x + aligned_offset(available.width - measured.width, style.horizontal),
                  origin.y + aligned_offset(available.height - measured.height, style.vertical) };
     }
-    auto arrange(UiId id, Rect slot, Index depth, Option<LayoutPlacement> mapped = {},
+    auto arrange(UiId id, Rect slot, Option<LayoutPlacement> mapped = {},
                  Option<DocumentCrossAlignment> cross_alignment = {}) -> Option<UiError>;
     static auto text_origin(const Node &node) -> Point {
         const auto &text = **node.text;
@@ -341,7 +340,7 @@ class UiDocument {
                      const UiVisual *previous = nullptr, Vec<UiId> *inverse_changes = nullptr)
         -> Result<UiVisual, UiError>;
     void publish_input_transforms(const Vec<UiId> &inverse_changes);
-    auto collect(UiId id, const Node *parent, UiUpdate::Data &output, Vec<UiId> &inverse_changes, Index depth,
+    auto collect(UiId id, const Node *parent, UiUpdate::Data &output, Vec<UiId> &inverse_changes,
                  Vec<UiId> *deferred_paint) -> Option<UiError>;
     void erase(UiId id);
 
@@ -1214,8 +1213,8 @@ class UiDocument {
         Vec<UiId> path;
         auto cursor = Some(target);
         while (cursor.is_some()) {
-            if (path.len() >= usize(depth_limit_))
-                return Err(UiError::Limit);
+            if (path.len() >= slots_.len())
+                return Err(UiError::Cycle);
             auto node = update.get(*cursor);
             if (!node)
                 return Err(UiError::InvalidId);

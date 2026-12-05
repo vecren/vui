@@ -337,7 +337,7 @@ class FramePlanner {
         Index mask { no_clip };
     };
     FramePlan::Data output_;
-    Index depth_limit_;
+    Option<Index> depth_limit_;
     bool retain_local_subtrees_ {};
     FrameContentCapture capture_;
     bool measure_ {};
@@ -417,7 +417,7 @@ class FramePlanner {
     }
     auto append(const RenderScene &scene, RenderScene::NodeView read, Transform parent_transform, Index inherited_clip,
                 FrameClipCoverage scope, Index destination, Index depth, bool retain = false) -> Option<FrameError> {
-        if (depth >= depth_limit_)
+        if (depth_limit_ && depth >= *depth_limit_)
             return Some(FrameError::Limit);
         if (!read)
             return Some(FrameError::MissingNode);
@@ -651,9 +651,12 @@ class FramePlanner {
     }
 
   public:
-    explicit FramePlanner(Index depth_limit = 256, bool retain_local_subtrees = false,
+    explicit FramePlanner(Option<Index> depth_limit = {}, bool retain_local_subtrees = false,
                           FrameContentCapture capture = FrameContentCapture::None)
         : depth_limit_(depth_limit), retain_local_subtrees_(retain_local_subtrees), capture_(capture) {}
+    explicit FramePlanner(Index depth_limit, bool retain_local_subtrees = false,
+                          FrameContentCapture capture = FrameContentCapture::None)
+        : FramePlanner(Some(Index(depth_limit)), retain_local_subtrees, capture) {}
     void enable_timings() { measure_ = true; }
     void clear_retained() {
         retained_.clear();

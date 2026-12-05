@@ -339,10 +339,10 @@ class ComposeBuild {
     Serial trace_generation_ {};
     friend class CompositionRuntime;
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
-    auto reconcile_children(ComposeDraft &, const Vec<usize> &, Index, CompositionEnvironment, SavedScopeCursor)
+    auto reconcile_children(ComposeDraft &, const Vec<usize> &, CompositionEnvironment, SavedScopeCursor)
         -> ComposeResult<empty>;
     auto reconcile_modifiers(ComposeDraft &, const Vec<Rc<AttachedBehaviorSlot>> &, const Vec<BehaviorDeclaration> &,
-                             Vec<NodeStateKey> &, Option<usize> = {}, usize depth = {}) -> ComposeResult<empty>;
+                             Vec<NodeStateKey> &, Option<usize> = {}) -> ComposeResult<empty>;
     void stage_modifier_retirement(const AttachedBehaviorSlot &, UiId);
 
   public:
@@ -405,7 +405,7 @@ class ComposeBuild {
     static auto same_roots(const ComposeInstance &before, const ComposeDraft &after) -> bool;
     static auto same_roots(const Vec<ComposeRoot> &before, const Vec<ComposeRoot> &after) -> bool;
     void children(UiNodeRef node, const Vec<ComposeRoot> &roots);
-    auto reconcile(Element value, Rc<ComposeInstance> previous, bool force, Index depth = 0,
+    auto reconcile(Element value, Rc<ComposeInstance> previous, bool force,
                    CompositionEnvironment environment = {}, SavedScopeCursor saved = {})
         -> ComposeResult<Rc<ComposeDraft>>;
 };
@@ -414,7 +414,6 @@ class CompositionContext {
     ScopeDraft &draft_;
     CompositionEnvironment environment_;
     SavedScopeCursor saved_;
-    Index call_depth_ {};
     Vec<Key> groups_;
     struct Occurrence {
         CallIdentity identity;
@@ -517,8 +516,8 @@ class CompositionContext {
         }
     };
     CompositionContext(ComposeBuild &build, ScopeDraft &draft, CompositionEnvironment environment = {},
-                       SavedScopeCursor saved = {}, Index call_depth = {})
-        : build_(build), draft_(draft), environment_(rstd::move(environment)), saved_(saved), call_depth_(call_depth) {}
+                       SavedScopeCursor saved = {})
+        : build_(build), draft_(draft), environment_(rstd::move(environment)), saved_(saved) {}
     CompositionContext(const CompositionContext &) = delete;
     auto session() -> UiSession & { return build_.session; }
     template <class F>

@@ -7,7 +7,7 @@ using rstd::rc::Rc;
 export namespace vui {
 inline auto input_descendant(const InputSnapshot &snapshot, UiId root, UiId id) -> bool {
     auto cursor = Some(id);
-    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
+    while (cursor) {
         if (*cursor == root)
             return snapshot.get(root) != nullptr;
         auto node = snapshot.get(*cursor);
@@ -24,7 +24,7 @@ inline auto input_current_mount(UiDocument &document, const InputSnapshot &snaps
 }
 inline auto input_eligible(const InputSnapshot &snapshot, UiId id, bool pointer, bool require_focus = true) -> bool {
     auto cursor = Some(id);
-    for (unsigned depth {}; cursor.is_some() && depth < 256; ++depth) {
+    while (cursor) {
         auto node = snapshot.get(*cursor);
         if (!node || !node->enabled || !node->properties.visible ||
             (pointer && (!node->hit_test_visible || !node->properties.transform.is_invertible())))

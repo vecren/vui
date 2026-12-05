@@ -11,10 +11,10 @@ struct HitResult {
 };
 class HitTest {
     template <class Snapshot>
-    static auto target(const Snapshot &update, UiId id, Point parent_point, Index depth, const auto &include,
+    static auto target(const Snapshot &update, UiId id, Point parent_point, const auto &include,
                        auto &observe, const auto &self)
         -> Option<UiId> {
-        if (depth >= 256 || !include(id))
+        if (!include(id))
             return None();
         const auto *node = update.get(id);
         if (!node || !node->properties.visible || !node->enabled || !node->hit_test_visible)
@@ -41,7 +41,7 @@ class HitTest {
             if (auto to_child_space = node->properties.child_transform.inverse()) {
                 const auto child_point = to_child_space->map(local);
                 for (auto i = children.len(); i > usize(); --i) {
-                    auto hit = target(update, children[i - usize(1)], child_point, depth + 1, include, observe, self);
+                    auto hit = target(update, children[i - usize(1)], child_point, include, observe, self);
                     if (hit.is_some()) {
                         if constexpr (requires { observe(id); })
                             if (node->layout_bounds.contains(local))
@@ -90,7 +90,7 @@ class HitTest {
                                     const auto &self) -> Option<UiId> {
         if (!finite(point.x) || !finite(point.y) || update.root().is_none())
             return None();
-        return target(update, *update.root(), point, 0, include, observe, self);
+        return target(update, *update.root(), point, include, observe, self);
     }
     template <class Snapshot>
     static auto at(const Snapshot &update, Point point) -> Option<HitResult> {

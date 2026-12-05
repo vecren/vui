@@ -279,7 +279,8 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
     if (!replay_translation(parent))
         return false;
     const auto metadata = read.replay();
-    if (!metadata.local || usize(metadata.cost) > chunk_budget || metadata.depth > depth_limit_ - depth)
+    if (!metadata.local || usize(metadata.cost) > chunk_budget ||
+        (depth_limit_ && metadata.depth > *depth_limit_ - depth))
         return false;
     const auto &root = read.node();
     if (!root.properties.visible || root.properties.opacity == 0)
@@ -307,7 +308,7 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
         const auto cost = usize(metadata.cost);
         if (retained_.len() >= retained_entries || cost > retained_budget - retained_cost_)
             return false;
-        FramePlanner local(depth_limit_ - depth);
+        FramePlanner local(depth_limit_ ? Some(Index(*depth_limit_ - depth)) : None<Index>());
         local.output_.passes.push(FramePlan::Pass {});
         if (output_.content_snapshot)
             local.output_.content_snapshot = Some(Box<FramePlan::ContentSnapshot>::make());
