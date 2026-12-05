@@ -628,8 +628,10 @@ void UiDocument::GeometryObservations::invalidate(const UiUpdate &snapshot) {
                 } else {
                     if (before->mount_generation != now->mount_generation || before->layout_bounds != now->layout_bounds)
                         affected |= Endpoint;
-                    if (before->properties.child_transform != now->properties.child_transform)
+                    if (before->child_space_transform() != now->child_space_transform())
                         affected |= Ancestor;
+                    if (before->layer_content_visible != now->layer_content_visible)
+                        affected |= Ancestor | ModifierAncestor;
                     const auto &a = before->properties, &b = now->properties;
                     if ((a.opacity == 0) != (b.opacity == 0) || a.clip != b.clip || a.clip_transform != b.clip_transform ||
                         a.layout_clip != b.layout_clip || a.layout_clip_transform != b.layout_clip_transform)

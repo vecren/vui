@@ -8,6 +8,7 @@ import :text.images;
 import :text.links;
 import :image.types;
 import :layout.protocol;
+import :layout.parent_data;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -134,6 +135,7 @@ class UiEditBatch {
         Option<UiTextValue> text;
         Option<UiImageValue> image;
         Option<Vec<UiNodeRef>> children;
+        Option<ParentData> parent_data;
         Vec<UiNodeStateSlot> states;
         Vec<UiNodeStateUpdate> patches;
         Option<UiTreePermit> children_owner;
@@ -234,6 +236,10 @@ class UiEditBatch {
     void children(UiNodeRef id, Vec<UiNodeRef> values) {
         if (auto target = entry(id))
             target->children = Some(rstd::move(values));
+    }
+    void parent_data(UiNodeRef id, ParentData value) {
+        if (auto target = entry(id))
+            target->parent_data = Some(rstd::move(value));
     }
     void preserve_mount(UiNodeRef id) {
         if (auto target = entry(id))

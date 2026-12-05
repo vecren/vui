@@ -335,6 +335,7 @@ class FramePlanner {
         Option<LayerPaint> paint;
         Index source { no_clip };
         Index mask { no_clip };
+        Option<Index> layer_clip;
     };
     FramePlan::Data output_;
     Option<Index> depth_limit_;
@@ -461,11 +462,45 @@ class FramePlanner {
         };
         if (output_.content_snapshot)
             (*output_.content_snapshot)->direct.push(DisplayList(node->content));
+        usize hidden_layer_depth {};
         for (const auto &op : read.operations()) {
             ++output_.planning.replayed_ops;
+            if (hidden_layer_depth != usize()) {
+                if (op.is_Save() || op.is_SaveLayer() || op.is_SaveGraphicsLayer())
+                    ++hidden_layer_depth;
+                else if (op.is_Restore())
+                    --hidden_layer_depth;
+                continue;
+            }
             const auto tint = state.masking ? Color { 1, 1, 1, 1 } : node->properties.content_tint;
             if (op.is_Save()) {
                 stack.push({ state, scope, target });
+            } else if (op.is_SaveGraphicsLayer()) {
+                const auto *layer = node->properties.graphics_layers.get(op.as_SaveGraphicsLayer().slot);
+                if (!layer)
+                    return Some(FrameError::InvalidContent);
+                if (layer->opacity == 0) {
+                    hidden_layer_depth = usize(1);
+                    continue;
+                }
+                stack.push({ state, scope, target });
+                state.transform = state.transform * layer->transform;
+                if (!state.transform.valid())
+                    return Some(FrameError::InvalidTransform);
+                if (layer->opacity < 1) {
+                    if (output_.passes.len() >= usize(4096))
+                        return Some(FrameError::Limit);
+                    const auto region_clip = clip(layer->clip, state.transform, state.clip, scope);
+                    auto &saved = stack[stack.len() - usize(1)];
+                    saved.layer_clip = Some(Index(region_clip));
+                    saved.paint = Some(LayerPaint { .opacity = layer->opacity });
+                    target = push_pass();
+                    saved.source = target;
+                    state.clip = no_clip;
+                    scope = culling_.surface;
+                } else {
+                    state.clip = clip(layer->clip, state.transform, state.clip, scope);
+                }
             } else if (op.is_SaveLayer()) {
                 if (output_.passes.len() >= usize(4096))
                     return Some(FrameError::Limit);
@@ -491,8 +526,9 @@ class FramePlanner {
                     const auto transform = state.transform * paint->effect_transform;
                     if (!transform.valid())
                         return Some(FrameError::InvalidTransform);
-                    const auto limit = paint->region ? clip(Shape::rectangle(*paint->region), transform, state.clip)
-                                                     : state.clip;
+                    const auto inherited = saved.layer_clip.unwrap_or(state.clip);
+                    const auto limit = paint->region ? clip(Shape::rectangle(*paint->region), transform, inherited)
+                                                     : inherited;
                     output_.passes[usize(target)].draws.push(FrameDraw::Composite(
                         saved.source,
                         paint->opacity,
@@ -515,6 +551,9 @@ class FramePlanner {
                 state.clip = clip(op.as_Clip().value, state.transform, state.clip);
             } else if (op.is_PathClip()) {
                 state.clip = clip(op.as_PathClip().value, state.transform, state.clip);
+            } else if (op.is_ClipLayerContent()) {
+                state.clip = clip(node->properties.layer_viewport_clip, state.transform, state.clip, scope);
+                state.clip = clip(node->properties.layer_layout_clip, state.transform, state.clip, scope);
             } else if (op.is_Shape()) {
                 const auto &value = op.as_Shape();
                 auto color =

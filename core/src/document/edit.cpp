@@ -140,6 +140,15 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                 prepared.fresh->scene = Some(Box<SceneContent>::make());
         }
         auto node = entry.existing.is_some() ? resolve(prepared.id) : &*prepared.fresh;
+        if (entry.parent_data) {
+            operation = UiEditOperation::State;
+            auto reading = acquire_read();
+            if (reading.is_err())
+                return fail(reading.unwrap_err());
+            auto guard = reading.unwrap();
+            if (*entry.parent_data != node->parent_data)
+                prepared.parent_data = rstd::move(entry.parent_data);
+        }
         if (entry.layout) {
             prepared.layout = rstd::move(entry.layout);
             prepared.layout_changed = true;
@@ -472,9 +481,9 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
     for (auto &entry : edit.entries_) {
         auto node = resolve(entry.id);
         entry.updated = entry.style.is_some() || entry.text.is_some() || entry.image.is_some() ||
-                        !entry.states.is_empty() || !entry.patches.is_empty() || entry.children_owner.is_some() ||
-                        entry.axes.is_some() || entry.layout.is_some() || entry.children_changed ||
-                        entry.relation_changed;
+                        entry.parent_data.is_some() || !entry.states.is_empty() || !entry.patches.is_empty() ||
+                        entry.children_owner.is_some() || entry.axes.is_some() || entry.layout.is_some() ||
+                        entry.children_changed || entry.relation_changed;
         if (entry.layout) {
             if (node->layout_binding)
                 node->layout_binding->disconnect();
@@ -501,6 +510,8 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
             node->states.push(rstd::move(state));
         for (auto &patch : entry.patches)
             patch.value->publish(*node_state(node->states, patch.key));
+        if (entry.parent_data)
+            rstd::swap(node->parent_data, *entry.parent_data);
         if (entry.children_owner.is_some())
             node->children_owner = Some(UiTreePermit(*entry.children_owner));
         if (entry.axes.is_some())
@@ -550,6 +561,8 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
             changed(false, Some(entry.id));
         } else if (entry.text_links_only)
             changed(false, Some(entry.id));
+        if (entry.parent_data)
+            changed(bool(entry.parent), entry.parent ? entry.parent : Some(UiId(entry.id)), "publish.parent_data");
         if (entry.updated && !entry.created)
             ++report.updated;
     }

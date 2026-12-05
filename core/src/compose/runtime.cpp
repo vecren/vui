@@ -783,6 +783,16 @@ static auto refresh_subtree(ComposeInstance &group) -> bool {
     if (!data.precompose && group.scope)
         for (const auto &read : group.scope->local_reads)
             append(read);
+    if (!data.precompose) {
+        const auto collect_locals = [&](const auto &self, const AttachedBehaviorSlot &slot) -> void {
+            for (const auto &entry : slot.locals)
+                append(entry.read);
+            for (const auto &delegate : slot.delegates)
+                self(self, *delegate);
+        };
+        for (const auto &slot : group.attached)
+            collect_locals(collect_locals, *slot);
+    }
     for (usize i {}; i < group.children.len(); ++i) {
         const auto &child = group.children[i];
         if (child->has_movable())
@@ -1059,6 +1069,57 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
         prepare_native(*child.get(), session, report, budget);
 }
 
+auto CompositionRuntime::publish_modifier_environment(const ComposeDraft &draft) -> ComposeResult<empty> {
+    struct StagedLocal {
+        Rc<AttachedBehaviorSlot> slot;
+        usize index;
+        Serial owner;
+        LocalBinding value;
+    };
+    Vec<StagedLocal> changed;
+    const auto collect = [&](const auto &self, const ComposeDraft &current) -> void {
+        if (current.reused || current.element.data().precompose)
+            return;
+        for (const auto &behavior : current.attached) {
+            const auto &slot = behavior.slot;
+            for (usize i {}; i < slot->locals.len(); ++i) {
+                const auto &read = slot->locals[i].read;
+                const auto &next = current.modifier_environment.resolve(read.fallback);
+                if (!read.value.same_value(next))
+                    changed.push({ slot.clone(), i, current.instance->anchor, next });
+            }
+        }
+        for (const auto &child : current.children)
+            self(self, *child);
+    };
+    collect(collect, draft);
+    if (changed.is_empty())
+        return Ok(empty {});
+    auto pending = graph_.begin_update();
+    if (pending.is_err())
+        return Err(state_error(pending.unwrap_err()));
+    auto batch = pending.unwrap();
+    for (const auto &entry : changed) {
+        auto written = batch.set(entry.slot->locals[entry.index].source, entry.value.value_.clone());
+        if (written.is_err())
+            return Err(state_error(written.unwrap_err()));
+    }
+    auto committed = batch.commit();
+    if (committed.is_err())
+        return Err(state_error(committed.unwrap_err()));
+    if (signal->closed)
+        return Ok(empty {});
+    for (auto &entry : changed)
+        entry.slot.get()->locals[entry.index].read.value = rstd::move(entry.value);
+    Serial previous {};
+    for (const auto &entry : changed)
+        if (previous != entry.owner) {
+            slots_.get()->refresh_parents(entry.owner);
+            previous = entry.owner;
+        }
+    return Ok(empty {});
+}
+
 void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context) {
     if (draft.reused || draft.element.data().precompose || signal->closed)
         return;
@@ -1067,6 +1128,7 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
             activate(*child.get(), context);
         return;
     }
+    bool locals_bound {};
     for (usize index {}; index < draft.attached.len(); ++index) {
         if (signal->closed)
             return;
@@ -1075,7 +1137,9 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
             continue;
         auto slot = behavior.slot.clone();
         auto registration_scope = context.session().input().registration_scope(slot->role.instance, slot.get()->input_group);
+        BehaviorContext::MountedLocals mounted { draft.modifier_environment, graph_, slot.get()->locals, locals_bound };
         BehaviorContext attached(context.session(), *draft.instance->id, slot->role, signal.downgrade());
+        attached.mounted_locals_ = &mounted;
         auto report = [&](ComposeError error) {
             error.stage = ComposeStage::Effect;
             error.node = draft.instance->id;
@@ -1133,6 +1197,8 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
         if (invalidated.is_err())
             report(ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
     }
+    if (locals_bound)
+        slots_.get()->refresh_parents(draft.instance->anchor);
     if (draft.instance->id.is_some()) {
         auto &semantics = context.session().semantics();
         if (semantics.has_modifier_contributions(*draft.instance->id)) {
@@ -1400,6 +1466,9 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     report.retirement = None();
     prepare_native(*draft.get(), session, report, precompose_budget);
     session.document().notify_edit_targets();
+    auto mounted_environment = publish_modifier_environment(*draft);
+    if (mounted_environment.is_err())
+        signal.get()->report(mounted_environment.unwrap_err());
     CommittedContext context(session);
     for (auto &action : build.actions) {
         if (signal->closed)
@@ -2074,10 +2143,24 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         if (!used[i])
             retire(draft.instance->children[i].clone());
     if (data.kind == ElementKind::Native || data.kind == ElementKind::Custom) {
+        if (!data.behaviors.is_empty() || !draft.instance->attached.is_empty())
+            draft.modifier_environment = environment;
         Vec<NodeStateKey> input_order;
         auto reconciled = reconcile_modifiers(draft, draft.instance->attached, data.behaviors, input_order);
         if (reconciled.is_err())
             return Err(reconciled.unwrap_err());
+        if (!draft.attached.is_empty() || !draft.instance->attached.is_empty()) {
+            auto reading = session.document().acquire_read();
+            if (reading.is_err())
+                return Err(ComposeError(ComposeStage::Prepare, Some(reading.unwrap_err())));
+            auto guard = reading.unwrap();
+            ParentData parent_data;
+            for (auto i = draft.attached.len(); i > usize(); --i)
+                draft.attached[i - usize(1)].element->modify_parent_data(parent_data);
+            if (!draft.node)
+                draft.node = Some(edit.existing(*draft.instance->id));
+            edit.parent_data(*draft.node, rstd::move(parent_data));
+        }
         if (!input_order.is_empty()) {
             if (draft.node.is_none())
                 draft.node = Some(edit.existing(*draft.instance->id));

@@ -423,7 +423,10 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         const auto password = description && description->properties.password;
         const bool in_scope = input_.allows_semantics(*snapshot, id);
         if (description && description->described && in_scope) {
-            const auto local = input_.modifier_focus_bounds(*snapshot, id).unwrap_or(visual->layout_bounds);
+            const auto *target = input_.modifier_focus_target(*visual);
+            const bool local_visible = target ? visual->modifier_hit->find(target->role)->visible : visual->layer_content_visible;
+            const auto local = local_visible ? input_.modifier_focus_bounds(*snapshot, id).unwrap_or(visual->layout_bounds)
+                                             : Rect {};
             auto bounds = project(local, transform, clip, chain);
             auto mount = document_.mount_state(id);
             if (has_area(bounds) && mount.is_ok() && mount.unwrap().mounted &&
@@ -453,7 +456,8 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         }
         if (clear_descendants)
             return;
-        if (in_scope && input_.text_link_view(*snapshot, id) && document_.frame_current(snapshot->revision()) && !password) {
+        if (in_scope && visual->layer_content_visible && input_.text_link_view(*snapshot, id) &&
+            document_.frame_current(snapshot->revision()) && !password) {
             const auto layout_clip = intersect(clip, map_bounds(visual->layout_bounds, transform));
             const ClipChain local_clip { visual->layout_bounds, transform, chain };
             const auto text_space = transform * visual->text_links_to_node();
@@ -483,7 +487,21 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                     nodes.push({ identity, parent, bounds, rstd::move(link_properties), enabled, focused_link == Some(Serial(link.id)) });
                 }
         }
-        const auto child_space = transform * properties.child_transform;
+        if (visual->children.is_empty() || !visual->layer_content_visible)
+            return;
+        Vec<ClipChain> modifier_clips;
+        if (visual->modifier_hit) {
+            const auto &clips = visual->modifier_hit->clips;
+            modifier_clips.reserve(clips.len());
+            for (const auto &entry : clips) {
+                const auto local = entry.node_to_local.inverse();
+                if (!local)
+                    return;
+                modifier_clips.push(ClipChain {});
+                restrict_clip(entry.clip, *local, modifier_clips[modifier_clips.len() - usize(1)]);
+            }
+        }
+        const auto child_space = transform * visual->child_space_transform();
         for (auto child : visual->children)
             self(self, child, child_space, clip, chain, enabled, parent, merge);
     };

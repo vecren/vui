@@ -58,6 +58,7 @@ struct ModifierHitRegion {
     usize enclosing_clips;
     bool accepts_input { true };
     Size measured_size;
+    bool visible { true };
     auto operator==(const ModifierHitRegion &) const -> bool = default;
 };
 struct ModifierHitClip {
@@ -130,6 +131,11 @@ struct UiVisual {
     Point text_links_origin;
     Serial text_links_revision {}; // Nonzero for declared links even when none are visible.
     ModifierHitData modifier_hit;
+    Transform layer_content_transform;
+    bool layer_content_visible { true };
+    auto child_space_transform() const -> Transform {
+        return layer_content_transform * properties.child_transform;
+    }
     auto stacking_children() const -> const UiChildren & {
         return stacked_children.is_empty() ? children : stacked_children;
     }
@@ -206,7 +212,7 @@ struct UpdateTimings {
 template <class Snapshot>
 auto visual_to_parent(const Snapshot &snapshot, const UiVisual &node) -> Transform {
     const auto *parent = node.parent ? snapshot.get(*node.parent) : nullptr;
-    return parent ? parent->properties.child_transform * node.properties.transform : node.properties.transform;
+    return parent ? parent->child_space_transform() * node.properties.transform : node.properties.transform;
 }
 template <class Snapshot>
 auto surface_transform(const Snapshot &snapshot, UiId id) -> Result<Transform, UiError> {
@@ -260,8 +266,10 @@ auto visible_surface_bounds(const Snapshot &snapshot, UiId id, Rect local, Trans
             return bounds.is_ok() && bounds->width > 0 && bounds->height > 0 ? Some(Rect(*bounds)) : None<Rect>();
         }
         id = *node->parent;
+        const auto *parent = snapshot.get(id);
+        if (parent && !parent->layer_content_visible)
+            return None();
         if (modifier_clips) {
-            const auto *parent = snapshot.get(id);
             *modifier_clips = parent && parent->modifier_hit ? parent->modifier_hit->clips.len() : usize {};
         }
     }
@@ -356,7 +364,7 @@ auto relative_geometry(const Snapshot &snapshot, UiId from, UiId to) -> Option<R
             auto node = snapshot.get(*cursor);
             if (!node)
                 return None();
-            visible = visible && node->properties.visible;
+            visible = visible && node->properties.visible && (*cursor == id || node->layer_content_visible);
             cursor = node->parent;
         }
     }
@@ -376,7 +384,9 @@ auto modifier_coordinates(const Snapshot &snapshot, UiId source, NodeStateKey ro
     if (!mapping.valid())
         return None();
     const Rect bounds { 0, 0, position->size.width, position->size.height };
-    auto visible = visible_surface_bounds(snapshot, source, bounds, *local, Some(usize(position->enclosing_clips)));
+    auto visible = position->visible
+                       ? visible_surface_bounds(snapshot, source, bounds, *local, Some(usize(position->enclosing_clips)))
+                       : None<Rect>();
     return Some(ModifierCoordinates { position->measured_size, position->size, *local, mapping,
                                       rstd::move(visible), visual->mount_generation });
 }

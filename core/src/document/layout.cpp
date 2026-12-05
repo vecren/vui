@@ -159,6 +159,9 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
             return Err(UiError::MissingChild);
         return Ok(UiId(node.children[index]));
     }
+    auto child_parent_data(usize index) const -> const ParentData * override {
+        return index < node.children.len() ? &document.resolve(node.children[index])->parent_data : nullptr;
+    }
     auto measure_child(usize index, LayoutConstraints constraints) -> Result<Size, UiError> override {
         if (error.is_some() && *error != UiError::LayoutPending)
             return Err(*error);
@@ -243,6 +246,9 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
         if (index >= node.children.len())
             return Err(UiError::MissingChild);
         return Ok(UiId(node.children[index]));
+    }
+    auto child_parent_data(usize index) const -> const ParentData * override {
+        return index < node.children.len() ? &document.resolve(node.children[index])->parent_data : nullptr;
     }
     auto desired_child(usize index) -> Result<Size, UiError> override {
         if (error.is_some())

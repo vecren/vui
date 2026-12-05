@@ -1,5 +1,6 @@
 export module vui:scene.composition;
 import :paint.display_list;
+import :paint.layer;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -19,6 +20,49 @@ class Children {
     auto values() const -> slice<RenderId> { return ids_->as_slice(); }
 };
 
+struct GraphicsLayerSlot {
+    Index index;
+    GraphicsLayerProperties properties;
+    auto operator==(const GraphicsLayerSlot &) const -> bool = default;
+};
+
+class GraphicsLayers {
+    using Storage = rstd::sync::Arc<Vec<GraphicsLayerSlot>>;
+    Option<Storage> slots_;
+
+  public:
+    GraphicsLayers() = default;
+    explicit GraphicsLayers(Vec<GraphicsLayerSlot> slots) {
+        if (!slots.is_empty())
+            slots_ = Some(Storage::make(rstd::move(slots)));
+    }
+    GraphicsLayers(const GraphicsLayers &other) : slots_(other.slots_ ? Some(other.slots_->clone()) : None<Storage>()) {}
+    GraphicsLayers(GraphicsLayers &&) = default;
+    auto operator=(GraphicsLayers other) -> GraphicsLayers & {
+        slots_ = rstd::move(other.slots_);
+        return *this;
+    }
+    auto values() const -> slice<GraphicsLayerSlot> { return slots_ ? (*slots_)->as_slice() : slice<GraphicsLayerSlot> {}; }
+    auto get(Index index) const -> const GraphicsLayerProperties * {
+        for (const auto &slot : values())
+            if (slot.index == index)
+                return &slot.properties;
+        return nullptr;
+    }
+    auto operator==(const GraphicsLayers &other) const -> bool {
+        return values() == other.values();
+    }
+    auto valid() const -> bool {
+        Option<Index> previous;
+        for (const auto &slot : values()) {
+            if ((previous && slot.index <= *previous) || !slot.properties.valid())
+                return false;
+            previous = Some(Index(slot.index));
+        }
+        return true;
+    }
+};
+
 struct RenderProperties {
     Transform transform;
     Rect bounds;
@@ -32,10 +76,13 @@ struct RenderProperties {
     Transform clip_transform;
     Transform child_transform;
     bool retain_children {};
+    GraphicsLayers graphics_layers;
+    Clip layer_viewport_clip, layer_layout_clip;
     auto valid() const -> bool {
         return transform.valid() && bounds.valid() && clip.valid() && clip_transform.valid() && layout_clip.valid() &&
                layout_clip_transform.valid() && content_tint.valid() && paint_color.valid() && finite(opacity) &&
-               opacity >= 0 && opacity <= 1 && child_transform.valid();
+               opacity >= 0 && opacity <= 1 && child_transform.valid() && graphics_layers.valid() &&
+               layer_viewport_clip.valid() && layer_layout_clip.valid();
     }
     friend auto operator==(const RenderProperties &, const RenderProperties &) -> bool = default;
 };
@@ -178,7 +225,7 @@ class RenderScene {
             auto depth = outer;
             for (auto i = outer; replay_inset != usize() && i < ops.len() - outer; ++i) {
                 const auto &op = ops[i];
-                if (op.is_Save() || op.is_SaveLayer())
+                if (op.is_Save() || op.is_SaveLayer() || op.is_SaveGraphicsLayer())
                     ++depth;
                 else if (op.is_Restore()) {
                     --depth;

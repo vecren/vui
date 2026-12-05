@@ -2,6 +2,7 @@ export module vui.examples.gallery:controls;
 import :choices;
 import :style;
 import :glass;
+import :parts;
 import vui.compose;
 import rstd;
 
@@ -419,6 +420,91 @@ auto modifier_order_panel(Scalar width) -> cx::Element {
                           width);
 }
 
+const cx::CompositionLocal<Color> local_chip_color { control_surface };
+const ParentDataKey<bool> chip_at_end;
+const ParentDataKey<Scalar> chip_inset;
+
+struct MountedColor {
+    struct Node {
+        Option<cx::ModifierLocal<Color>> color;
+
+        auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node>) -> cx::ComposeResult<cx::EffectLease> {
+            auto local = context.local(local_chip_color);
+            if (local.is_err())
+                return Err(local.unwrap_err());
+            color = Some(local.unwrap());
+            return Ok(cx::EffectLease {});
+        }
+
+        auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
+            if (color) {
+                auto value = color->read();
+                if (value.is_err())
+                    return Err(UiError::Cancelled);
+                auto &paint = context.paint();
+                const auto size = paint.size();
+                paint.canvas().rect({ 0, 0, size.width, size.height }, value->value(), 8);
+            }
+            return context.draw_content();
+        }
+    };
+
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node {}); }
+    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<empty> { return Ok(empty {}); }
+};
+
+struct ChipLayout {
+    auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
+        const auto width = limits.max_width.unwrap_or(rstd::cmp::max(limits.min_width, Scalar(224)));
+        auto height = limits.min_height;
+        for (usize i {}; i < context.child_count(); ++i) {
+            const auto inset = context.child_parent_data(i, chip_inset);
+            const auto available = rstd::cmp::max(Scalar(0), width / 2 - (inset ? *inset : 0));
+            auto size = context.measure_child(i, { Some(Scalar(available)), limits.max_height });
+            if (size.is_err())
+                return Err(size.unwrap_err());
+            height = rstd::cmp::max(height, size->height);
+        }
+        return Ok(Size { width, height });
+    }
+
+    auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+        for (usize i {}; i < context.child_count(); ++i) {
+            auto child = context.desired_child(i);
+            if (child.is_err())
+                return Err(child.unwrap_err());
+            const auto inset = context.child_parent_data(i, chip_inset);
+            const auto at_end = context.child_parent_data(i, chip_at_end);
+            const auto offset = inset ? *inset : 0;
+            const auto x = at_end && *at_end ? size.width - child->width - offset : offset;
+            auto placed = context.arrange_child(i, { x, 0, child->width, child->height });
+            if (placed.is_err())
+                return placed;
+        }
+        return Ok(empty {});
+    }
+};
+
+[[vui::compose]]
+auto modifier_context_panel(Scalar width) -> cx::Element {
+    const auto swapped = cx::state(false);
+    const auto at_end = cx::read(swapped).value();
+    const auto shared = cx::Modifier {}.then(MountedColor {});
+    auto chip = [&](ref<str> text, Color color, bool end, Scalar inset) {
+        auto body = cx::Stack { button_label(text) }
+                        .style(NodeStyleBuilder {}.width(96).height(34).hit_self(false).build())
+                        .modifier(shared.then(cx::parent_data(chip_at_end, end)).then(cx::parent_data(chip_inset, inset)));
+        return cx::provide({ local_chip_color.provides(color) }, rstd::move(body));
+    };
+    auto pair = layout_part(ChipLayout {}, cx::elements({
+                                             chip("Cool"_str, { .04, .20, .28, 1 }, at_end, 4),
+                                             chip("Warm"_str, { .34, .12, .06, 1 }, !at_end, 8),
+                                         }))
+                    .style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).hit_self(false).build());
+    auto swap = action_button("Swap positions"_str, 128, false, [swapped, at_end] { (void)swapped.set(!at_end); });
+    return settings_panel("Modifier context"_str, cx::elements({ rstd::move(pair), rstd::move(swap) }), width);
+}
+
 [[vui::compose]]
 auto input_panel(const TextEdit &edit, Scalar width) -> cx::Element {
     auto state = cx::state(CaptureDemoState {});
@@ -524,7 +610,8 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit,
              divider(), rstd::move(actions)}),
         right_width);
 
-    auto fields = cx::Column{rstd::move(adjustments), modifier_order_panel(left_width), rstd::move(input)}.gap(column_gap);
+    auto fields = cx::Column { rstd::move(adjustments), modifier_order_panel(left_width),
+                               modifier_context_panel(left_width), rstd::move(input) }.gap(column_gap);
     auto items = cx::elements({rstd::move(fields), rstd::move(selection)});
     auto columns = cx::native(wide ? LayoutKind::Row : LayoutKind::Column, rstd::move(items))
                        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build())

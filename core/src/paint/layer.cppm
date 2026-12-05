@@ -4,6 +4,17 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui {
+struct GraphicsLayerProperties {
+    Transform transform;
+    Scalar opacity { 1 };
+    Clip clip;
+
+    auto valid() const -> bool {
+        return transform.is_invertible() && finite(opacity) && opacity >= 0 && opacity <= 1 && clip.valid();
+    }
+    auto operator==(const GraphicsLayerProperties &) const -> bool = default;
+};
+
 enum class LayerBlend {
     Normal,
     Multiply,

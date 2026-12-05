@@ -214,6 +214,7 @@ struct AttachedBehaviorSlot {
     Rc<AttachedModifierNode> node;
     Rc<ErasedModifierNodeElement> applied;
     Vec<Rc<AttachedBehaviorSlot>> delegates;
+    Vec<ModifierLocalSource> locals;
     Option<Binding> input;
     Option<Binding> modifier;
     Option<EffectLease> lease;
@@ -229,6 +230,7 @@ struct AttachedBehaviorSlot {
         if (modifier.is_some())
             modifier->disconnect();
         lease = None();
+        locals.clear();
     }
 };
 struct AttachedBehaviorDraft {
@@ -318,6 +320,7 @@ struct ComposeDraft {
     usize position {};
     Serial invalidation {};
     CompositionEnvironment precompose_environment;
+    CompositionEnvironment modifier_environment;
     bool fresh {}, reused {}, sparse {}, roots_unchanged {}, owns_children {}, promoted {}, precompose_failed {},
         precompose_reserved {}, saveable_read_only {};
 };
@@ -801,6 +804,7 @@ class CompositionRuntime {
         -> bool;
     void park(const Rc<ComposeInstance> &instance, const ComposeBuild &retained);
     void prepare_native(ComposeDraft &draft, UiSession &session, UiCommitReport &report, usize &budget);
+    auto publish_modifier_environment(const ComposeDraft &) -> ComposeResult<empty>;
     void activate(ComposeDraft &draft, CommittedContext &context);
     static auto locate(ComposeDraft &draft, UiNodeRef ref, ComposeError &error) -> bool;
     auto perform(UiSession &session) -> ComposeResult<CommitReport>;

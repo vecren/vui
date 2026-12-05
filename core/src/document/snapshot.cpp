@@ -12,6 +12,26 @@ static auto painted_bounds(Rect layout, const DisplayList &content) -> Rect {
     return layout;
 }
 
+static auto extend_transformed_bounds(Rect &bounds, Rect source, Transform transform) -> bool {
+    if (transform == Transform {})
+        return true;
+    auto left = bounds.x, top = bounds.y;
+    auto right = bounds.x + bounds.width, bottom = bounds.y + bounds.height;
+    const auto x1 = source.x + source.width, y1 = source.y + source.height;
+    const Point corners[] { { source.x, source.y }, { x1, source.y }, { source.x, y1 }, { x1, y1 } };
+    for (auto corner : corners) {
+        const auto projected = transform.map(corner);
+        if (!finite(projected.x) || !finite(projected.y))
+            return false;
+        left = rstd::cmp::min(left, projected.x);
+        top = rstd::cmp::min(top, projected.y);
+        right = rstd::cmp::max(right, projected.x);
+        bottom = rstd::cmp::max(bottom, projected.y);
+    }
+    bounds = { left, top, right - left, bottom - top };
+    return bounds.valid();
+}
+
 static auto same_text_links(const UiVisual &a, const UiVisual &b) -> bool {
     return a.text_links_revision == b.text_links_revision &&
            (!a.text_links_revision || (a.text_links == b.text_links && a.text_links_origin == b.text_links_origin &&
@@ -22,7 +42,7 @@ static auto same_hit_geometry(const UiVisual &a, const UiVisual &b) -> bool {
     const auto &p = a.properties, &q = b.properties;
     return a.hit_test_visible == b.hit_test_visible && a.enabled == b.enabled && a.hit_self == b.hit_self &&
            a.layout_bounds == b.layout_bounds && p.visible == q.visible && p.transform == q.transform &&
-           p.child_transform == q.child_transform && p.clip == q.clip && p.layout_clip == q.layout_clip &&
+           a.child_space_transform() == b.child_space_transform() && p.clip == q.clip && p.layout_clip == q.layout_clip &&
            p.clip_transform == q.clip_transform && p.layout_clip_transform == q.layout_clip_transform &&
            a.stacking_children().same_storage(b.stacking_children()) && same_text_links(a, b) &&
            a.modifier_hit.same_storage(b.modifier_hit);
@@ -48,6 +68,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
     if (parent && !parent->modifiers.is_empty())
         placement = parent->modifier_content_transform * placement;
     auto clip = node.style.clip;
+    bool viewport_clipped {};
     Transform clip_transform;
     Transform child_transform;
     if (node.viewport.is_some()) {
@@ -56,6 +77,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         child_transform.tx = -offset.x;
         child_transform.ty = -offset.y;
         if (viewport.options.clip_when_fits || viewport.metrics.maximum != Point {} || viewport.metrics.offset != Point {}) {
+            viewport_clipped = true;
             const auto size = viewport.metrics.viewport;
             const auto padding = node.modifiers.is_empty() ? node.style.layout.padding : Scalar(0);
             clip = { true, { padding, padding, size.width, size.height }, 0 };
@@ -67,11 +89,64 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         }
     }
     Rect layout_bounds { 0, 0, node.measured.width, node.measured.height };
-    auto content_bounds = painted_bounds(layout_bounds, node.content);
+    const auto recorded_bounds = painted_bounds(layout_bounds, node.content);
+    auto content_bounds = recorded_bounds;
+    Vec<GraphicsLayerSlot> layers;
+    ModifierHitGeometry geometry;
+    Transform layer_content_transform;
+    bool layer_content_visible = true;
+    for (usize index {}; index < node.modifiers.len(); ++index) {
+        const auto &entry = node.modifiers[index];
+        if (!entry.binding.alive())
+            continue;
+        if (include_geometry && (entry.input_position || entry.observe_layout || entry.content_clip.enabled)) {
+            const auto inverse = (layer_content_transform * entry.local_to_node).inverse();
+            if (!inverse)
+                return Err(UiError::InvalidValue);
+            if (entry.input_position || entry.observe_layout)
+                geometry.regions.push({ entry.role, *inverse, entry.measured, geometry.clips.len(), entry.input_position,
+                                        entry.desired, layer_content_visible });
+            if (entry.content_clip.enabled)
+                geometry.clips.push({ entry.content_clip, *inverse });
+        }
+        if (const auto &layer = entry.graphics_layer) {
+            layers.push({ Index(index.to_primitive()), *layer });
+            layer_content_transform = layer_content_transform * entry.graphics_mapping();
+            layer_content_visible &= layer->opacity > 0;
+            if (!extend_transformed_bounds(content_bounds, recorded_bounds, layer_content_transform))
+                return Err(UiError::InvalidValue);
+            if (include_geometry && layer->clip.enabled) {
+                auto inverse = (layer_content_transform * entry.local_to_node).inverse();
+                if (!inverse)
+                    return Err(UiError::InvalidValue);
+                geometry.clips.push({ layer->clip, *inverse });
+            }
+        }
+    }
     auto style = effective_style(node);
     auto transform = node.layout_mapping == Transform {} ? placement * style.transform
                                                          : placement * node.layout_mapping * style.transform;
     RenderProperties properties { transform, content_bounds, clip, style.opacity, style.visible, node.layout_clip, style.content_tint, style.paint_color, node.layout_clip_transform, clip_transform, child_transform };
+    if (!layers.is_empty()) {
+        properties.graphics_layers = GraphicsLayers(rstd::move(layers));
+        if (viewport_clipped) {
+            properties.layer_viewport_clip = properties.clip;
+            properties.clip = node.style.clip;
+            properties.clip_transform = {};
+        }
+        properties.layer_layout_clip = properties.layout_clip;
+        properties.layout_clip = {};
+        properties.layout_clip_transform = {};
+        if (include_geometry && (properties.layer_viewport_clip.enabled || properties.layer_layout_clip.enabled)) {
+            auto inverse = (layer_content_transform * node.modifier_content_transform).inverse();
+            if (!inverse)
+                return Err(UiError::InvalidValue);
+            if (properties.layer_viewport_clip.enabled)
+                geometry.clips.push({ properties.layer_viewport_clip, *inverse });
+            if (properties.layer_layout_clip.enabled)
+                geometry.clips.push({ properties.layer_layout_clip, *inverse });
+        }
+    }
     if (node.frozen_paint) {
         properties = **node.frozen_paint;
         properties.transform = transform * properties.transform;
@@ -100,21 +175,13 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
                       node.style.hit_self,
                       node.layout_has_text_input_area ? node.layout_text_input_area : node.style.text_input_area };
     visual.text_input_action = node.style.text_input_action;
+    visual.layer_content_transform = layer_content_transform;
+    visual.layer_content_visible = layer_content_visible;
     if (include_geometry) {
-        visual.content_geometry = resolved_content_geometry(node);
-        ModifierHitGeometry geometry;
-        for (const auto &entry : node.modifiers) {
-            if ((!entry.input_position && !entry.observe_layout && !entry.content_clip.enabled) || !entry.binding.alive())
-                continue;
-            auto inverse = entry.local_to_node.inverse();
-            if (!inverse)
-                return Err(UiError::InvalidValue);
-            if (entry.input_position || entry.observe_layout)
-                geometry.regions.push({ entry.role, *inverse, entry.measured, geometry.clips.len(), entry.input_position,
-                                        entry.desired });
-            if (entry.content_clip.enabled)
-                geometry.clips.push({ entry.content_clip, *inverse });
-        }
+        visual.content_geometry = node.modifiers.is_empty()
+                                      ? ModifierGeometry { node.measured, {} }
+                                      : ModifierGeometry { node.modifier_content_size,
+                                                           layer_content_transform * node.modifier_content_transform };
         if (!geometry.regions.is_empty() || !geometry.clips.is_empty()) {
             visual.modifier_hit = previous && previous->modifier_hit && previous->modifier_hit->same_geometry(geometry)
                                       ? previous->modifier_hit
@@ -360,9 +427,16 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
                     return Err(*error);
             auto visual = *input_base_->get(id);
             visual.content = node.content;
-            visual.properties.bounds = painted_bounds(visual.layout_bounds, visual.content);
-            if (!visual.properties.bounds.valid())
-                return Err(UiError::InvalidValue);
+            const auto recorded_bounds = painted_bounds(visual.layout_bounds, visual.content);
+            visual.properties.bounds = recorded_bounds;
+            Transform layer_transform;
+            for (const auto &entry : node.modifiers) {
+                if (!entry.graphics_layer || !entry.binding.alive())
+                    continue;
+                layer_transform = layer_transform * entry.graphics_mapping();
+                if (!extend_transformed_bounds(visual.properties.bounds, recorded_bounds, layer_transform))
+                    return Err(UiError::InvalidValue);
+            }
             output.nodes.set(id.slot, rstd::move(visual));
             ++stats_.collected_nodes;
         }

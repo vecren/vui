@@ -208,6 +208,11 @@ auto UiDocument::image_placement(UiId id) -> Result<Option<ImagePlacement>, UiEr
 auto UiDocument::paint_content(UiId id, Node &node, DisplayListRecorder &recorder, bool &repaint) -> Option<UiError> {
     auto style = effective_style(node);
     auto chained = !node.modifiers.is_empty();
+    for (const auto &entry : node.modifiers)
+        if (entry.graphics_layer && entry.binding.alive()) {
+            recorder.clip_layer_content();
+            break;
+        }
     if (chained)
         style.layout.padding = 0;
     auto size = chained ? node.modifier_content_size : node.measured;

@@ -46,7 +46,7 @@ class HitTest {
         const auto children = node->stacking_order();
         if (!children.is_empty() && (!node->modifier_hit ||
                                      node->modifier_hit->inside_clips(local, node->modifier_hit->clips.len()))) {
-            if (auto to_child_space = node->properties.child_transform.inverse()) {
+            if (auto to_child_space = node->child_space_transform().inverse()) {
                 const auto child_point = to_child_space->map(local);
                 for (auto i = children.len(); i > usize(); --i) {
                     auto hit = target(update, children[i - usize(1)], child_point, include, observe, self);

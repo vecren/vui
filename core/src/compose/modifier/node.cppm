@@ -1,4 +1,5 @@
 export module vui.compose:modifier.node;
+import :environment;
 import :types;
 using namespace rstd::prelude;
 
@@ -10,6 +11,13 @@ class BehaviorContext {
     UiId target_;
     NodeStateKey role_;
     rstd::rc::Weak<ComposeSignal> signal_;
+    struct MountedLocals {
+        const CompositionEnvironment &environment;
+        vui::state::Graph &graph;
+        Vec<ModifierLocalSource> &sources;
+        bool &added;
+    };
+    MountedLocals *mounted_locals_ {};
     bool draw_requested_ {}, layout_requested_ {}, placement_requested_ {};
     friend class CompositionRuntime;
 
@@ -44,6 +52,30 @@ class BehaviorContext {
     auto target() const -> UiId { return target_; }
     auto role() const -> NodeStateKey { return role_; }
     auto signal() const -> rstd::rc::Weak<ComposeSignal> { return signal_; }
+    // Bind a read-only local for this node's attachment lifetime.
+    template <class T>
+    auto local(const CompositionLocal<T> &key) -> ComposeResult<ModifierLocal<T>> {
+        if (!mounted_locals_)
+            return Err(ComposeError(ComposeStage::Closed));
+        auto &mounted = *mounted_locals_;
+        auto fallback = key.fallback();
+        for (const auto &entry : mounted.sources)
+            if (entry.read.fallback.identity() == fallback.identity())
+                return Ok(ModifierLocal<T>(entry.source.value()));
+        auto value = mounted.environment.resolve(fallback);
+        if (value.value_->type() != rstd::any::TypeId::of<T>())
+            return Err(ComposeError(ComposeStage::Type));
+        auto source = mounted.graph.cell(value.value_.clone(), [](const auto &a, const auto &b) {
+            return a.get() == b.get();
+        });
+        if (source.is_err())
+            return Err(state_error(source.unwrap_err()));
+        auto cell = source.unwrap();
+        auto reader = ModifierLocal<T>(cell.value());
+        mounted.sources.push({ { rstd::move(fallback), rstd::move(value) }, rstd::move(cell) });
+        mounted.added = true;
+        return Ok(rstd::move(reader));
+    }
     // The receiver declares observes_layout. Deliver coordinates from a completed publication.
     auto on_layout_changed(auto callback) -> Result<Binding, UiError> {
         return document().on_modifier_layout_changed(target_, role_, rstd::move(callback));

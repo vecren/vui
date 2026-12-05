@@ -1,5 +1,6 @@
 export module vui:layout.protocol;
 import :layout.types;
+import :layout.parent_data;
 import :text.types;
 using namespace rstd::prelude;
 
@@ -19,6 +20,13 @@ class LayoutMeasureContext {
     virtual auto child_count() const -> usize = 0;
     virtual auto child_id(usize) const -> Result<UiId, UiError> = 0;
     virtual auto child_relation(usize) const -> Result<UiRelation, UiError> = 0;
+    // Parent data is borrowed for the duration of the layout callback.
+    virtual auto child_parent_data(usize) const -> const ParentData * { return nullptr; }
+    template <class T>
+    auto child_parent_data(usize index, const ParentDataKey<T> &key) const -> const T * {
+        const auto *data = child_parent_data(index);
+        return data ? data->get(key) : nullptr;
+    }
     virtual auto measure_child(usize, LayoutConstraints) -> Result<Size, UiError> = 0;
     // Retain a hidden child without measuring its subtree.
     virtual auto skip_hidden_child(usize) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
@@ -40,6 +48,12 @@ class LayoutArrangeContext {
     virtual auto child_count() const -> usize = 0;
     virtual auto child_id(usize) const -> Result<UiId, UiError> = 0;
     virtual auto child_relation(usize) const -> Result<UiRelation, UiError> = 0;
+    virtual auto child_parent_data(usize) const -> const ParentData * { return nullptr; }
+    template <class T>
+    auto child_parent_data(usize index, const ParentDataKey<T> &key) const -> const T * {
+        const auto *data = child_parent_data(index);
+        return data ? data->get(key) : nullptr;
+    }
     virtual auto desired_child(usize) -> Result<Size, UiError> = 0;
     virtual auto child_text(usize) -> Result<TextPlacement, UiError> { return Err(UiError::InvalidValue); }
     virtual auto set_text_input_area(Option<Rect>) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }

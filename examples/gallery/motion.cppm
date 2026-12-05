@@ -252,7 +252,7 @@ struct FadeDriver {
 };
 
 [[vui::compose]]
-auto fade_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<MotionDemo> demo) -> cx::Element {
+auto image_layer_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<MotionDemo> demo, Scalar width) -> cx::Element {
     auto progress = cx::state(FadeProgress{});
     const auto current = cx::read(progress.value()).value();
     auto remembered =
@@ -283,23 +283,38 @@ auto fade_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<MotionDemo
     auto seek = control_finish(cx::slider(
                                    rstd::move(track), rstd::move(thumb), current.fraction,
                                    [progress](Scalar fraction) { return progress.set(FadeProgress{fraction, false}); },
-                                   {.minimum = 0, .maximum = 1, .keyboard_step = .05}, "Fade progress"_str)
+                                   {.minimum = 0, .maximum = 1, .keyboard_step = .05}, "Layer progress"_str)
                                    .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(42).build())
                                    .weight(1),
                                false);
     const auto t = current.fraction;
-    const auto opacity = 1 - .75 * (t * t * (3 - 2 * t));
+    const auto amount = t * t * (3 - 2 * t);
+    const auto layer_width = rstd::cmp::max(Scalar(0), rstd::cmp::min(Scalar(264), width - 2 * panel_padding - 48));
+    constexpr Scalar layer_height = 120;
+    auto picture = cx::image(demo->picture)
+                       .style(fill().hit_test_visible(false).build())
+                       .reference(image);
+    const auto clicks = cx::state(0u);
+    const auto count = cx::read(clicks).value();
+    const auto caption = rstd::format("Layer · {}", count);
+    auto marker = control_finish(cx::button(button_label(caption.as_str()),
+                                            [clicks] { return clicks.update([](unsigned value) { return value + 1; }); },
+                                            button_style())
+                                     .style(NodeStyleBuilder {}.width(104).height(34).vertical(Alignment::End).build()));
+    auto layer = cx::Stack { rstd::move(picture), rstd::move(marker) }
+                     .style(NodeStyleBuilder {}.width(layer_width).height(layer_height).hit_self(false).build())
+                     .modifier(cx::Modifier {}.then(cx::graphics_layer({
+                         .transform = { 1, 0, 0, 1, 44 * amount, 0 },
+                         .opacity = 1 - .7 * amount,
+                         .clip = { true, { 0, 0, layer_width, layer_height }, 10 },
+                     })));
+    auto surface = cx::Stack { rstd::move(layer) }
+                       .style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).height(layer_height).hit_self(false).build())
+                       .modifier(cx::Modifier {}.background(field_surface, 10));
     return glass(LayoutKind::Column, cx::elements({
-                                         label("Image fade"_str, 16, foreground, true),
+                                         label("Graphics layer"_str, 16, foreground, true),
                                          cx::Row{rstd::move(play), rstd::move(seek)}.gap(10),
-                                         cx::image(demo->picture)
-                                             .style(NodeStyleBuilder{}
-                                                        .horizontal(Alignment::Stretch)
-                                                        .height(120)
-                                                        .opacity(opacity)
-                                                        .hit_test_visible(false)
-                                                        .build())
-                                             .reference(image),
+                                         rstd::move(surface),
                                      }))
         .style(panel().build())
         .gap(8)
@@ -361,7 +376,7 @@ auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) ->
                                   }))
             .style(panel().build())
             .gap(12);
-    auto image_card = fade_card(session, image, demo);
+    auto image_card = image_layer_card(session, image, demo, width);
     return cx::scroll_view(cx::Column{rstd::move(drag_card), rstd::move(image_card)}
                                .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build())
                                .gap(12),

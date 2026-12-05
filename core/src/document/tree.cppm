@@ -7,6 +7,7 @@ import :document.edit;
 import :document.modifier;
 import :document.subcomposition;
 import :layout.protocol;
+import :layout.parent_data;
 import :paint.protocol;
 import :scene.composition;
 import :motion.properties;
@@ -25,6 +26,7 @@ struct DocumentNode {
     LayoutKind kind;
     NodeStyle style;
     Option<UiId> parent;
+    ParentData parent_data;
     Vec<UiId> children;
     Size measured, desired;
     Option<LayoutConstraints> measure_constraints;

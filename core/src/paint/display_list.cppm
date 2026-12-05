@@ -45,9 +45,9 @@ struct LinearWaveStroke {
     friend auto operator==(const LinearWaveStroke &, const LinearWaveStroke &) -> bool = default;
 };
 class DrawOp {
-    RSTD_ENUM(DrawOp, (Save), (SaveLayer, (LayerPaint paint;)), (BeginMask), (Restore),
+    RSTD_ENUM(DrawOp, (Save), (SaveLayer, (LayerPaint paint;)), (SaveGraphicsLayer, (Index slot;)), (BeginMask), (Restore),
               (Transform, (vui::Transform value;)),
-              (Clip, (vui::Shape value;)), (PathClip, (vui::PathClip value;)),
+              (Clip, (vui::Shape value;)), (PathClip, (vui::PathClip value;)), (ClipLayerContent),
               (Shape, (vui::Shape shape; Color color; Scalar border_width; DrawColorSource color_source;
                        Option<GradientPaint> gradient{};)),
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color; bool outer{};)),
@@ -244,6 +244,16 @@ class Canvas {
             local_replay_ = false;
             operations_.push(DrawOp::SaveLayer(paint.clone()));
         }
+    }
+    void save_graphics_layer(Index slot) {
+        if (save_scope()) {
+            local_replay_ = false;
+            operations_.push(DrawOp::SaveGraphicsLayer(slot));
+        }
+    }
+    void clip_layer_content() {
+        if (active())
+            operations_.push(DrawOp::ClipLayerContent());
     }
     void begin_layer_mask() {
         if (!active())

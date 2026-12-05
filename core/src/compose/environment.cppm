@@ -27,12 +27,15 @@ struct LocalStored final : LocalValue {
 };
 template <class T>
 class CompositionLocal;
+template <class T>
+class ModifierLocal;
 class CompositionEnvironment;
 template <class T>
 class LocalSnapshot {
     Rc<LocalValue> value_;
     friend class CompositionEnvironment;
     friend class CompositionContext;
+    friend class ModifierLocal<T>;
     explicit LocalSnapshot(Rc<LocalValue> value) : value_(rstd::move(value)) {}
 
   public:
@@ -47,6 +50,8 @@ class LocalBinding {
     friend class CompositionLocal;
     friend class CompositionEnvironment;
     friend class CompositionContext;
+    friend class BehaviorContext;
+    friend class CompositionRuntime;
     LocalBinding(Serial identity, Rc<LocalValue> value) : identity_(identity), value_(rstd::move(value)) {}
 
   public:
@@ -63,6 +68,7 @@ class CompositionLocal {
     Rc<LocalValue> default_;
     friend class CompositionContext;
     friend class CompositionEnvironment;
+    friend class BehaviorContext;
     auto fallback() const -> LocalBinding { return LocalBinding(identity_, default_.clone()); }
     template <class A>
     static auto capture(A &&value) -> Rc<LocalValue> {
@@ -92,12 +98,44 @@ struct LocalEnvironmentData {
 class CompositionEnvironment {
     Rc<LocalEnvironmentData> data_;
     friend class CompositionContext;
+    friend class BehaviorContext;
+    friend class CompositionRuntime;
     auto resolve(const LocalBinding &) const -> const LocalBinding &;
 
   public:
     auto extended(slice<LocalBinding>) const -> ComposeResult<CompositionEnvironment>;
     auto changed(slice<LocalRead>) const -> bool;
 };
+
+template <class T>
+class ModifierLocal {
+    vui::state::Value<Rc<LocalValue>> value_;
+    friend class BehaviorContext;
+    explicit ModifierLocal(vui::state::Value<Rc<LocalValue>> value) : value_(rstd::move(value)) {}
+
+  public:
+    // Measure, placement, and paint register reads with their existing state scope.
+    auto read() const -> Result<LocalSnapshot<T>, vui::state::StateError> {
+        auto value = vui::state::read(value_);
+        if (value.is_err())
+            return Err(value.unwrap_err());
+        return Ok(LocalSnapshot<T>(value->value().clone()));
+    }
+
+    // Schedule work from the invalidation callback, then read outside the notification.
+    template <class F>
+    auto watch(F schedule) const -> Result<vui::state::Subscription, vui::state::StateError> {
+        return value_.graph().watch(value_, rstd::move(schedule));
+    }
+};
+
 template <class T>
 struct ParameterEquality<CompositionLocal<T>> : compiler::InstanceEquality<CompositionLocal<T>> {};
+}
+
+namespace vui::compose {
+struct ModifierLocalSource {
+    LocalRead read;
+    vui::state::Cell<Rc<LocalValue>> source;
+};
 }

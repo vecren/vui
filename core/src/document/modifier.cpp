@@ -183,7 +183,7 @@ auto UiDocument::paint_modifier(UiId id, Node &node, usize index, DisplayListRec
         const auto &entry = node.modifiers[index];
         if (!entry.binding.alive())
             return Some(UiError::Cancelled);
-        if (entry.receiver->drawing() || entry.receiver->layout())
+        if (entry.receiver->drawing() || entry.receiver->layout() || entry.graphics_layer)
             break;
         ++index;
     }
@@ -191,7 +191,11 @@ auto UiDocument::paint_modifier(UiId id, Node &node, usize index, DisplayListRec
         return paint_content(id, node, recorder, repaint);
     auto &entry = node.modifiers[index];
     ModifierDraw context(*this, id, node, index, recorder, mapping, repaint);
+    if (entry.graphics_layer)
+        recorder.save_graphics_layer(Index(index.to_primitive()));
     auto result = entry.receiver->drawing() ? entry.receiver->draw(context) : context.draw_content();
+    if (entry.graphics_layer)
+        recorder.restore();
     repaint |= context.context.repaint_requested();
     if (context.error.is_some())
         return context.error;
@@ -286,15 +290,40 @@ auto UiDocument::invalidate_modifier(UiId id, NodeStateKey role, bool requested_
     return Err(UiError::InvalidValue);
 }
 
+auto UiDocument::set_modifier_graphics_layer(UiId id, NodeStateKey role, GraphicsLayerProperties properties)
+    -> Result<empty, UiError> {
+    if (!can_route())
+        return Err(UiError::Routing);
+    auto node = resolve(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!properties.valid())
+        return Err(UiError::InvalidValue);
+    for (auto &entry : node->modifiers) {
+        if (entry.role != role || !entry.binding.alive())
+            continue;
+        if (entry.graphics_layer == Some(properties))
+            return Ok(empty {});
+        node->paint_dirty |= entry.graphics_layer.is_none();
+        entry.graphics_layer = Some(properties);
+        changed(false, Some(id));
+        return Ok(empty {});
+    }
+    return Err(UiError::InvalidValue);
+}
+
 auto UiDocument::modifier_geometry(UiId id, NodeStateKey role) -> Result<ModifierGeometry, UiError> {
     auto node = resolve(id);
     if (!node)
         return Err(UiError::InvalidId);
     if (layout_dirty_ || !mounted(id))
         return Err(UiError::LayoutPending);
-    for (const auto &entry : node->modifiers)
+    Transform layers;
+    for (const auto &entry : node->modifiers) {
         if (entry.role == role && entry.binding.alive())
-            return Ok(ModifierGeometry { entry.measured, entry.local_to_node });
+            return Ok(ModifierGeometry { entry.measured, layers * entry.local_to_node });
+        layers = layers * entry.graphics_mapping();
+    }
     return Err(UiError::InvalidValue);
 }
 
@@ -308,8 +337,11 @@ auto UiDocument::content_geometry(UiId id) -> Result<ModifierGeometry, UiError> 
 }
 
 auto UiDocument::resolved_content_geometry(const Node &node) -> ModifierGeometry {
-    return node.modifiers.is_empty()
-               ? ModifierGeometry { node.measured, {} }
-               : ModifierGeometry { node.modifier_content_size, node.modifier_content_transform };
+    if (node.modifiers.is_empty())
+        return { node.measured, {} };
+    Transform layers;
+    for (const auto &entry : node.modifiers)
+        layers = layers * entry.graphics_mapping();
+    return { node.modifier_content_size, layers * node.modifier_content_transform };
 }
 }

@@ -41,6 +41,7 @@ struct ErasedModifierNodeElement {
     virtual auto validate(const AttachedModifierNode &) const -> ComposeResult<empty> = 0;
     virtual auto delegates(const AttachedModifierNode &, ModifierDelegates &) const -> ComposeResult<empty> = 0;
     virtual auto update(AttachedModifierNode &, BehaviorContext &) const -> ComposeResult<empty> = 0;
+    virtual void modify_parent_data(ParentData &) const {}
 };
 
 template <rstd::Impled<ModifierNodeElement> T>
@@ -78,6 +79,10 @@ struct ModifierNodeElementModel final : ErasedModifierNodeElement {
     auto update(AttachedModifierNode &node, BehaviorContext &context) const -> ComposeResult<empty> override {
         auto &receiver = *static_cast<AttachedModifierNodeModel<Node> &>(node).receiver.get();
         return rstd::as<ModifierNodeElement>(value).update(receiver, context);
+    }
+    void modify_parent_data(ParentData &data) const override {
+        if constexpr (requires { value.modify_parent_data(data); })
+            value.modify_parent_data(data);
     }
 };
 

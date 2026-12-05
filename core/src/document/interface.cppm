@@ -10,6 +10,7 @@ import :diagnostics;
 import :binding.scope;
 import :binding.signal;
 import :layout.protocol;
+import :layout.parent_data;
 import :paint.protocol;
 import :modifier.protocol;
 import :motion.properties;
@@ -372,6 +373,7 @@ class UiDocument {
             Option<Box<ImageContent>> image;
             Vec<UiId> children;
             Option<UiId> parent;
+            Option<ParentData> parent_data;
             bool relation_changed {}, children_changed {}, created {}, updated {};
             Vec<UiNodeStateSlot> states;
             Vec<UiNodeStateUpdate> patches;
@@ -873,6 +875,7 @@ class UiDocument {
   public:
     auto set_modifier_order(UiId, Vec<NodeStateKey>) -> Result<empty, UiError>;
     auto invalidate_modifier(UiId, NodeStateKey, bool requested_placement = false) -> Result<empty, UiError>;
+    auto set_modifier_graphics_layer(UiId, NodeStateKey, GraphicsLayerProperties) -> Result<empty, UiError>;
     auto modifier_geometry(UiId, NodeStateKey) -> Result<ModifierGeometry, UiError>;
     auto content_geometry(UiId) -> Result<ModifierGeometry, UiError>;
     auto layout_slot(UiId id) const -> Result<Option<Rect>, UiError>;
