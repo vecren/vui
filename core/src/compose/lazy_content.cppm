@@ -22,6 +22,8 @@ struct LazyItemInfo {
     Option<Key> content_type;
     Option<LazyItemAnimationOptions> animation;
     Option<Scalar> fill_parent_max_width, fill_parent_max_height;
+    // Change when a retained key's unmaterialized extent estimate is no longer valid.
+    Option<Serial> measurement_revision;
 };
 
 struct LazyRangeDecoration {

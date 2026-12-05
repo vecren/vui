@@ -4,6 +4,7 @@ module;
 module vui.compose;
 import :lazy;
 import :lazy_item_motion;
+import :lazy_masonry_geometry;
 import :saveable;
 import :controls;
 import :runtime;
@@ -217,6 +218,7 @@ class LazyRuntime {
     LazyContent content_;
     LazyOptions options_;
     bool horizontal_{};
+    bool masonry_{};
     Option<GridCells> grid_;
     Rc<LazyStateData> state_;
     Rc<LazyStateData> default_state_;
@@ -227,6 +229,8 @@ class LazyRuntime {
     LazyGeometry geometry_;
     LazyGridSlots slots_;
     LazyGridLines lines_;
+    detail::LazyMasonryGeometry masonry_geometry_;
+    Index masonry_stable_prefix_{};
     Scalar cross_{};
     bool cross_bounded_{};
     Option<LayoutConstraints> parent_bounds_;
@@ -235,7 +239,7 @@ class LazyRuntime {
     Option<Scalar> last_logical_offset_;
     Option<ScrollAnimation> scroll_animation_;
     Serial animation_request_{};
-    Scalar extent_{}, arranged_extent_{};
+    Scalar extent_{}, arranged_extent_{}, masonry_estimate_{};
     Vec<Index> requested_, rendered_;
     Vec<LazySlot> slots_in_use_;
     struct Pin {
@@ -258,6 +262,8 @@ class LazyRuntime {
         Option<LayoutConstraints> constraints;
     };
     Vec<Prefetch> prefetched_;
+    Vec<Index> masonry_prefetch_;
+    usize masonry_prefetch_next_{};
     Option<Index> prefetch_line_, prefetch_start_, prefetch_end_;
     Option<Scalar> prefetch_offset_;
     Option<bool> prefetch_forward_;
@@ -330,20 +336,25 @@ class LazyRuntime {
     auto size(Scalar along, Scalar across) const -> Size {
         return horizontal_ ? Size{along, across} : Size{across, along};
     }
-    auto line_count() const -> Index { return grid_ ? lines_.line_count_hint() : content_.count(); }
+    auto line_count() const -> Index { return grid_ && !masonry_ ? lines_.line_count_hint() : content_.count(); }
+    auto line_position(Index line) const -> Scalar {
+        return masonry_ ? masonry_geometry_.item(line)->start : geometry_.position(line);
+    }
     auto span() {
         return [this](Index item, Index remaining) { return content_.span(item, {slots_.count(), remaining}); };
     }
     auto line_for(Index index) -> Result<Index, UiError> {
-        return grid_ ? lines_.line_for_item(index, span()) : Result<Index, UiError>(Ok(index));
+        return grid_ && !masonry_ ? lines_.line_for_item(index, span()) : Result<Index, UiError>(Ok(index));
     }
     auto first_in(Index line) -> Result<Index, UiError> {
-        if (!grid_)
+        if (!grid_ || masonry_)
             return Ok(line);
         const auto resolved = rstd_try(lines_.line_at(line, span()));
         return Ok(resolved.first);
     }
     auto cell_for(Index index, GridMeasureCursor &cursor) -> Result<Cell, UiError> {
+        if (masonry_)
+            return Ok(Cell{.line = index, .lane = masonry_geometry_.measurement_lane(index)});
         if (!grid_)
             return Ok(Cell{.line = index});
         auto contains = [&] {
@@ -370,6 +381,10 @@ class LazyRuntime {
         if (!anchor_ || !content.count())
             return 0;
         auto located = nearby_lazy_index(content, anchor_->index, anchor_->key);
+        if (!located && masonry_ && anchor_->key)
+            for (Index i{}; i < content.count(); ++i)
+                if (content.describe(i).key == anchor_->key)
+                    return i;
         return located ? *located : rstd::cmp::min(anchor_->index, content.count() - 1);
     }
 
@@ -460,6 +475,37 @@ class LazyRuntime {
             if (main == 0 || __builtin_fabs(main) < __builtin_fabs(cross))
                 return false;
             backwards = (main < 0) != options_.reverse_layout;
+            if (masonry_) {
+                const auto viewport = axis({state_->info.viewport_size.width, state_->info.viewport_size.height});
+                const auto edge = last_logical_offset_.unwrap_or(0) - start_padding() + (backwards ? 0 : viewport);
+                const auto step = masonry_estimate_ + options_.spacing;
+                const auto limit = usize(options_.max_materialized);
+                auto depth = focus_line_.unwrap_or(0);
+                for (unsigned tries{}; tries < 4; ++tries, ++depth) {
+                    const auto distance = Scalar(depth) * step;
+                    const auto start = backwards ? edge - distance - step : edge + distance;
+                    if (start >= masonry_geometry_.extent() || start + step <= 0)
+                        return false;
+                    auto candidates = masonry_geometry_.intersecting(start, start + step);
+                    const auto before = focus_items_.len();
+                    for (auto item : candidates) {
+                        if (requested_.len() + focus_items_.len() >= limit)
+                            break;
+                        bool active{};
+                        for (auto index : requested_)
+                            active |= index == item;
+                        for (auto index : focus_items_)
+                            active |= index == item;
+                        if (!active)
+                            focus_items_.push(Index(item));
+                    }
+                    if (focus_items_.len() > before) {
+                        focus_line_ = Some(Index(depth + 1));
+                        return refresh_slots();
+                    }
+                }
+                return false;
+            }
         }
         const auto line = focus_line_ ? *focus_line_ : backwards ? demand_begin_ : demand_end_;
         if (backwards ? line == 0 : line + 1 >= line_count())
@@ -467,7 +513,7 @@ class LazyRuntime {
         const auto next = backwards ? line - 1 : line + 1;
         auto first = next;
         Index count = 1;
-        if (grid_) {
+        if (grid_ && !masonry_) {
             auto row = lines_.line_at(next, span());
             if (row.is_err() || row->spans.is_empty())
                 return false;
@@ -506,8 +552,69 @@ class LazyRuntime {
         return true;
     }
 
+    auto publish_requested(Vec<Index> wanted) -> Result<empty, UiError> {
+        bool changed = wanted.len() != requested_.len();
+        for (usize i{}; !changed && i < wanted.len(); ++i)
+            changed = wanted[i] != requested_[i];
+        if (changed) {
+            requested_ = rstd::move(wanted);
+            auto notified = signal_->set(++revision_);
+            if (notified.is_err())
+                return Err(UiError::InvalidValue);
+            item_window_revision_ = Some(Serial(revision_));
+            state_.get()->layout_current = false;
+        }
+        return Ok(empty{});
+    }
+
+    auto request_masonry_window(Scalar logical, Scalar viewport, Option<Index> priority) -> Result<empty, UiError> {
+        const auto begin = logical - start_padding();
+        const auto end = begin + viewport;
+        auto visible = masonry_geometry_.intersecting(begin, end);
+        demand_begin_ = visible.is_empty() ? 0 : visible[usize(0)];
+        demand_end_ = visible.is_empty() ? 0 : visible[visible.len() - usize(1)];
+        Vec<Index> wanted;
+        const auto limit = usize(options_.max_materialized);
+        if (priority)
+            wanted.push(Index(*priority));
+        const auto append = [&](const Vec<Index> &items, bool exclude_visible) {
+            for (const auto index : items) {
+                if (wanted.len() >= limit)
+                    break;
+                if (priority == Some(index))
+                    continue;
+                if (exclude_visible) {
+                    const auto position = *masonry_geometry_.item(index);
+                    if (position.start < end && position.start + position.extent > begin)
+                        continue;
+                }
+                wanted.push(Index(index));
+            }
+        };
+        append(visible, false);
+        if (wanted.len() < limit) {
+            const auto overscan = Scalar(options_.overscan) * (masonry_estimate_ + options_.spacing);
+            auto behind = overscan;
+            auto ahead = overscan;
+            if (options_.cache_window) {
+                if (prefetch_forward_.unwrap_or(true))
+                    behind = larger(behind, options_.cache_window->behind);
+                else
+                    ahead = larger(ahead, options_.cache_window->behind);
+            }
+            auto nearby = masonry_geometry_.intersecting(begin - behind, end + ahead);
+            append(nearby, true);
+        }
+        const auto reserved = priority && !pins_.is_empty() ? usize(1) : usize(0);
+        auto [_, regular] = rstd::slice_::split_at_mut(wanted.as_mut_slice().as_mut_ref(), reserved);
+        rstd::slice_::sort_unstable(regular);
+        return publish_requested(rstd::move(wanted));
+    }
+
     auto request_window(Index first_item, Scalar logical, Scalar viewport, Option<Index> measure,
                         Option<Index> center_line) -> Result<empty, UiError> {
+        if (masonry_)
+            return request_masonry_window(logical, viewport, center_line ? center_line : measure);
         Vec<Index> wanted;
         const auto visible_begin = geometry_.line_at(larger(0, logical - start_padding()), line_count());
         auto begin = visible_begin > options_.overscan ? visible_begin - options_.overscan : 0;
@@ -587,17 +694,7 @@ class LazyRuntime {
             if (!header_in_target)
                 wanted.push(Index(*active_header));
         }
-        bool changed = wanted.len() != requested_.len();
-        for (usize i{}; !changed && i < wanted.len(); ++i)
-            changed = wanted[i] != requested_[i];
-        if (changed) {
-            requested_ = rstd::move(wanted);
-            auto notified = signal_->set(++revision_);
-            if (notified.is_err())
-                return Err(UiError::InvalidValue);
-            item_window_revision_ = Some(Serial(revision_));
-            state_.get()->layout_current = false;
-        }
+        rstd_try(publish_requested(rstd::move(wanted)));
         if ((active_header && sticky_offset_ != logical) || previous_header != active_header) {
             sticky_offset_ = logical;
             rstd_try(document_->invalidate_placement(node_));
@@ -616,10 +713,12 @@ class LazyRuntime {
         prefetch_item_count_ = 0;
         prefetch_item_offset_ = 0;
         prefetched_.clear();
+        masonry_prefetch_.clear();
+        masonry_prefetch_next_ = usize(0);
     }
 
     void queue_prefetch() {
-        if (!prefetch_line_ || prefetch_queued_)
+        if ((masonry_ ? masonry_prefetch_next_ >= masonry_prefetch_.len() : !prefetch_line_) || prefetch_queued_)
             return;
         auto queued = session_->defer_idle([weak = prefetch_owner_, generation = prefetch_generation_]() mutable {
             auto owner = weak.upgrade();
@@ -632,8 +731,22 @@ class LazyRuntime {
     }
 
     auto precompose_next() -> bool {
-        if (!prefetch_line_ || requested_.len() + prefetched_.len() >= usize(options_.max_materialized))
+        if (requested_.len() + prefetched_.len() >= usize(options_.max_materialized))
             return false;
+        if (masonry_) {
+            while (masonry_prefetch_next_ < masonry_prefetch_.len()) {
+                const auto index = masonry_prefetch_[masonry_prefetch_next_++];
+                bool cached{};
+                for (const auto &item : prefetched_)
+                    cached |= item.index == index;
+                if (!cached) {
+                    prefetched_.push({index, index, premeasure_constraints(index)});
+                    queue_prefetch();
+                    return signal_->set(++revision_).is_ok();
+                }
+            }
+            return false;
+        }
         while (prefetch_line_) {
             const auto line = *prefetch_line_;
             if (!prefetch_item_count_) {
@@ -669,6 +782,35 @@ class LazyRuntime {
         return false;
     }
 
+    auto update_masonry_prefetch(Scalar logical, Scalar viewport, bool forward) -> Result<empty, UiError> {
+        const auto radius = options_.cache_window ? options_.cache_window->ahead
+                                                  : (Scalar(options_.overscan) + 1) *
+                                                        (masonry_estimate_ + options_.spacing);
+        const auto edge = logical - start_padding() + (forward ? viewport : 0);
+        auto next = masonry_geometry_.intersecting(forward ? edge : edge - radius, forward ? edge + radius : edge);
+        next.retain([&](Index index) {
+            for (const auto active : requested_)
+                if (active == index)
+                    return false;
+            return true;
+        });
+        if (next.as_slice() != masonry_prefetch_.as_slice()) {
+            masonry_prefetch_ = rstd::move(next);
+            masonry_prefetch_next_ = usize(0);
+            const auto count = prefetched_.len();
+            prefetched_.retain([&](const Prefetch &item) {
+                for (const auto index : masonry_prefetch_)
+                    if (item.index == index)
+                        return true;
+                return false;
+            });
+            if (count != prefetched_.len() && signal_->set(++revision_).is_err())
+                return Err(UiError::InvalidValue);
+        }
+        queue_prefetch();
+        return Ok(empty{});
+    }
+
     auto update_prefetch(Scalar logical, Scalar viewport) -> Result<empty, UiError> {
         if (!options_.prefetch || !session_ || requested_.is_empty())
             return Ok(empty{});
@@ -687,6 +829,8 @@ class LazyRuntime {
         if (!prefetch_forward_ && !options_.cache_window)
             return Ok(empty{});
         const bool forward = prefetch_forward_.unwrap_or(true);
+        if (masonry_)
+            return update_masonry_prefetch(logical, viewport, forward);
         Option<Index> next;
         if (forward && demand_end_ + 1 < line_count())
             next = Some(Index(demand_end_ + 1));
@@ -852,7 +996,7 @@ class LazyRuntime {
 
     auto item_bounds(usize child) const -> Rect {
         const auto &place = placements_[child];
-        auto logical = start_padding() + geometry_.position(place.cell.line);
+        auto logical = start_padding() + line_position(place.cell.line);
         if (sticky_ == Some(rendered_[child])) {
             logical = larger(logical, sticky_offset_);
             if (next_sticky_line_)
@@ -888,6 +1032,7 @@ class LazyRuntime {
         }
         Vec<LazyAnimatedItem> animated;
         const auto displayed = physical + stretch;
+        const auto logical = options_.reverse_layout ? maximum - physical : physical;
         LazyItemViewport animation_viewport{viewport, point(-displayed), {}, {}, horizontal_, options_.reverse_layout};
         const auto viewport_extent = main(viewport);
         for (usize child{}; child < placements_.len(); ++child) {
@@ -895,7 +1040,8 @@ class LazyRuntime {
             auto &position = horizontal_ ? bounds.x : bounds.y;
             position -= displayed;
             const bool leaving = slots_in_use_[child].kind == LazySlot::Kind::Moving;
-            if (!leaving && (position >= viewport_extent || position + placements_[child].extent <= 0))
+            if (!leaving && (position >= viewport_extent || position + placements_[child].extent <= 0 ||
+                             (masonry_ && placements_[child].extent <= 0)))
                 continue;
             const auto index = rendered_[child];
             const auto &placement = placements_[child];
@@ -939,8 +1085,11 @@ class LazyRuntime {
              start_padding(), end_padding(), options_.reverse_layout, visible.to_const(),
              options_.reverse_layout ? physical > 0 : physical < maximum,
              options_.reverse_layout ? physical < maximum : physical > 0, prefetched_count_, retained_count_, lines,
-             grid_ ? lines_.line_count_upper_bound() : lines,
-             observed_ranges ? observed_ranges.to_const() : Rc<const Vec<LazyRangeObservation>>{}},
+             grid_ && !masonry_ ? lines_.line_count_upper_bound() : lines,
+             observed_ranges ? observed_ranges.to_const() : Rc<const Vec<LazyRangeObservation>>{},
+             masonry_ ? Some(larger(0, masonry_geometry_.shortest_extent() + start_padding() -
+                                               logical - viewport_extent))
+                      : None<Scalar>()},
             rstd::move(anchor), restored));
         return item_animator_.update(*document_, content_, rstd::move(animated), *visible, animation_viewport,
                                      point(rstd::exchange(item_rebase_delta_, 0)), move_completion_);
@@ -986,7 +1135,7 @@ class LazyRuntime {
         for (const auto &line : measured_lines_) {
             if (!line.complete())
                 continue;
-            auto target = line_start(line.index, start_padding() + geometry_.position(line.index), line.extent);
+            auto target = line_start(line.index, start_padding() + line_position(line.index), line.extent);
             const auto free = viewport - line.extent;
             if (request.alignment == ScrollSnapAlignment::Center)
                 target -= centered_line_start(viewport, line.extent);
@@ -1040,6 +1189,9 @@ class LazyRuntime {
     auto resolve_delta(const Rc<LazyRuntime> &owner, Point delta, ViewportMetrics metrics, bool can_defer,
                        Option<ScrollDeltaLease> lease) -> Result<Option<ScrollDeltaResolution>, UiError> {
         if (!document_)
+            return Ok(None<ScrollDeltaResolution>());
+        // The row resolver cannot stop at an unmeasured edge of just one lane.
+        if (masonry_)
             return Ok(None<ScrollDeltaResolution>());
         const auto amount = oriented(axis(delta));
         const auto viewport = main(metrics.viewport);
@@ -1212,7 +1364,7 @@ class LazyRuntime {
         for (const auto &line : measured_lines_) {
             if (line.index != target || !line.complete())
                 continue;
-            const auto start = line_start(line.index, start_padding() + geometry_.position(line.index), line.extent);
+            const auto start = line_start(line.index, start_padding() + line_position(line.index), line.extent);
             const auto physical = start - centered_line_start(viewport, line.extent);
             return Some(options_.reverse_layout ? maximum - physical : physical);
         }
@@ -1259,6 +1411,8 @@ class LazyRuntime {
         Option<Index> rebased_index;
         Option<Scalar> rebased_offset;
         Option<Index> center_line;
+        Option<Index> masonry_target;
+        Option<Index> positioned_masonry_anchor;
         Option<Scalar> center_offset;
         bool center_arrived{};
         const auto centered = center_scroll_requested();
@@ -1274,13 +1428,21 @@ class LazyRuntime {
                 if (center_offset) {
                     const auto target = smaller(larger(0, *center_offset + state_->request_offset), maximum);
                     center_arrived = rstd_try(scroll_to(target, maximum, viewport, logical));
+                    if (masonry_ && center_arrived)
+                        positioned_masonry_anchor = Some(Index(index));
                 }
                 if (state_->requested)
                     center_line = Some(Index(line));
             } else {
-                const auto target = smaller(larger(0, geometry_.position(line) + state_->request_offset), maximum);
-                if (rstd_try(scroll_to(target, maximum, viewport, logical)))
+                const auto target = smaller(larger(0, line_position(line) + state_->request_offset), maximum);
+                auto positioned = rstd_try(scroll_to(target, maximum, viewport, logical));
+                if (positioned && (!masonry_ || measured_anchor_offset(line, 0))) {
+                    if (masonry_)
+                        positioned_masonry_anchor = Some(Index(index));
                     finish_index_scroll(LazyScrollStatus::Finished);
+                } else if (masonry_ && state_->requested) {
+                    masonry_target = Some(Index(line));
+                }
             }
         } else if (rebase_ || restoring) {
             auto adjusted = logical;
@@ -1290,9 +1452,9 @@ class LazyRuntime {
                 if (old_line_count != line_count())
                     return document_->invalidate_layout(node_);
                 rebased_index = Some(Index(index));
-                rebased_offset = measured_anchor_offset(line, anchor_->offset);
+                rebased_offset = masonry_ ? Some(Scalar(anchor_->offset)) : measured_anchor_offset(line, anchor_->offset);
                 // Start at the line when its measured extent cannot yet locate the anchor.
-                adjusted = smaller(larger(0, geometry_.position(line) + rebased_offset.unwrap_or(0)), maximum);
+                adjusted = smaller(larger(0, line_position(line) + rebased_offset.unwrap_or(0)), maximum);
             } else if (options_.reverse_layout && !anchor_) {
                 adjusted = 0;
             }
@@ -1312,14 +1474,23 @@ class LazyRuntime {
             if (settled.is_ok())
                 stretch = axis(settled->offset) - scroll_offset(*settled);
         }
-        const auto first = geometry_.line_at(larger(0, logical), line_count());
+        const auto first = masonry_ ? masonry_geometry_.anchor_at(logical).unwrap_or(0)
+                                    : geometry_.line_at(larger(0, logical), line_count());
         const auto first_item = rstd_try(first_in(first));
+        const auto offset = first_item < content_.count() ? logical - line_position(first) : 0;
         const LazyScrollPosition position =
-            first_item < content_.count() ? LazyScrollPosition{first_item, larger(0, logical - geometry_.position(first))}
+            first_item < content_.count() ? LazyScrollPosition{first_item, larger(0, offset)}
                                           : LazyScrollPosition{};
+        auto priority = center_line;
+        if (masonry_ && !priority)
+            priority = masonry_target ? masonry_target : positioned_masonry_anchor ? positioned_masonry_anchor
+                                                                                    : rebased_index;
         rstd_try(request_window(first_item, logical, viewport, scroll_delta_ ? scroll_delta_->measure : None<Index>(),
-                                center_line));
-        if (rebased_index && before_consuming == logical && (item_window_revision_ || rebased_offset)) {
+                                priority));
+        if (positioned_masonry_anchor) {
+            const auto index = *positioned_masonry_anchor;
+            anchor_ = Some(LazyAnchor{index, content_.describe(index).key, logical - line_position(index)});
+        } else if (rebased_index && before_consuming == logical && (item_window_revision_ || rebased_offset)) {
             // A regrouped line can start with a different key than the reflow anchor.
             if (item_window_revision_)
                 rebase_ = true;
@@ -1329,7 +1500,8 @@ class LazyRuntime {
             anchor_ = None();
         } else if (!anchor_ || requested || rebased_index || !last_logical_offset_ ||
                    __builtin_fabs(logical - *last_logical_offset_) > 1e-6) {
-            anchor_ = Some(LazyAnchor{position.index, content_.describe(position.index).key, position.offset});
+            anchor_ = Some(LazyAnchor{position.index, content_.describe(position.index).key,
+                                      masonry_ ? offset : position.offset});
         }
         last_logical_offset_ = Some(logical);
         if (scroll_delta_ && !item_window_revision_)
@@ -1406,7 +1578,11 @@ class LazyRuntime {
         const auto main = horizontal_ ? position.column : position.row;
         const auto cross = horizontal_ ? position.row : position.column;
         auto index = main;
-        if (grid_) {
+        if (masonry_) {
+            const auto placement = masonry_geometry_.item(index);
+            if (!placement || cross != placement->lane)
+                return;
+        } else if (grid_) {
             if (cross >= slots_.count())
                 return;
             auto line = lines_.line_at(main, span());
@@ -1594,7 +1770,7 @@ class LazyRuntime {
     }
 
     auto configure(const Rc<LazyRuntime> &owner, LazyContent content, LazyOptions options, bool horizontal,
-                   Option<GridCells> grid, Rc<LazyStateData> state, State<Serial> signal, Serial slot_revision,
+                   Option<GridCells> grid, bool masonry, Rc<LazyStateData> state, State<Serial> signal, Serial slot_revision,
                    Vec<LazySlot> slots) -> Result<empty, UiError> {
         if (state->owner && state->owner != this)
             return Err(UiError::PropertyOwned);
@@ -1602,7 +1778,27 @@ class LazyRuntime {
         if (window_committed)
             item_window_revision_ = None();
         const bool content_changed = content_.identity() != content.identity();
-        const bool changed = content_changed || options_ != options || horizontal_ != horizontal || grid_ != grid;
+        const bool changed =
+            content_changed || options_ != options || horizontal_ != horizontal || grid_ != grid || masonry_ != masonry;
+        if (masonry_ && !masonry)
+            masonry_geometry_ = {};
+        if (!masonry_ || !masonry || grid_ != grid || options_.cross_spacing != options.cross_spacing ||
+            options_.spacing != options.spacing || options_.estimated_extent != options.estimated_extent ||
+            options_.masonry_estimate_aspect_ratio != options.masonry_estimate_aspect_ratio) {
+            masonry_stable_prefix_ = 0;
+        } else if (content_changed) {
+            const auto limit = rstd::cmp::min(masonry_stable_prefix_, rstd::cmp::min(content.count(), content_.count()));
+            Index prefix{};
+            while (prefix < limit) {
+                const auto before = content_.describe(prefix);
+                const auto after = content.describe(prefix);
+                if (!before.key || before.key != after.key || before.content_type != after.content_type ||
+                    before.measurement_revision != after.measurement_revision)
+                    break;
+                ++prefix;
+            }
+            masonry_stable_prefix_ = prefix;
+        }
         auto previous_rendered = rstd::move(rendered_);
         auto previous_slots = rstd::move(slots_in_use_);
         if (changed) {
@@ -1636,6 +1832,7 @@ class LazyRuntime {
         options_ = options;
         saved_state_.get()->set_capacity(options.saved_state_capacity);
         horizontal_ = horizontal;
+        masonry_ = masonry;
         grid_ = grid;
         slots_in_use_ = rstd::move(slots);
         rendered_ = Vec<Index>{};
@@ -1902,9 +2099,23 @@ class LazyRuntime {
                     return Err(UiError::InvalidValue);
                 auto slots = rstd_try(grid_->slots(available, options_.cross_spacing, options_.max_materialized,
                                                    options_.cross_arrangement));
-                if (slots_.count() != slots.count())
+                if (!masonry_ && slots_.count() != slots.count())
                     lines_.reset(content_.count(), slots.count(), content_.has_spans());
                 slots_ = rstd::move(slots);
+            }
+            if (masonry_) {
+                if (cross_ != available || !cross_bounded_)
+                    masonry_stable_prefix_ = 0;
+                masonry_estimate_ = options_.estimated_extent;
+                if (options_.masonry_estimate_aspect_ratio) {
+                    const auto mean_width = slots_.extent(0, slots_.count()) -
+                                            Scalar(slots_.count() - 1) * options_.cross_spacing;
+                    if (mean_width > 0)
+                        masonry_estimate_ = mean_width / Scalar(slots_.count()) / *options_.masonry_estimate_aspect_ratio;
+                }
+                rstd_try(masonry_geometry_.configure(content_.count(), slots_.count(), masonry_estimate_,
+                                                     options_.spacing, masonry_stable_prefix_));
+                masonry_stable_prefix_ = content_.count();
             }
             cross_ = available;
             cross_bounded_ = cross_limit.is_some();
@@ -1926,6 +2137,11 @@ class LazyRuntime {
             placements_.push({cell, extent, cross(child_size), child_id});
             if (slots_in_use_[child].kind == LazySlot::Kind::Moving)
                 continue;
+            if (masonry_) {
+                rebase_ |= rstd_try(masonry_geometry_.measure(rendered_[child], extent));
+                measured_lines_.push({cell.line, extent, 1, 1});
+                continue;
+            }
             auto position = measured_lines_.len();
             while (position != usize() && measured_lines_[position - usize(1)].index >= cell.line)
                 --position;
@@ -1940,8 +2156,9 @@ class LazyRuntime {
         }
         for (auto child = rendered_.len(); child < context.child_count(); ++child)
             rstd_try(context.measure_child(child, {Some(Scalar(0)), Some(Scalar(0))}));
-        rebase_ = geometry_.record(measured_lines_) || rebase_;
-        extent_ = geometry_.extent(line_count()) + start_padding() + end_padding();
+        if (!masonry_)
+            rebase_ = geometry_.record(measured_lines_) || rebase_;
+        extent_ = (masonry_ ? masonry_geometry_.extent() : geometry_.extent(line_count())) + start_padding() + end_padding();
         if (!finite(extent_))
             return Err(UiError::InvalidValue);
         if (rebase_ && document_)
@@ -2024,12 +2241,12 @@ struct LazyElement {
 } // namespace
 
 auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal, Option<GridCells> grid,
-                      Option<LazyState> state, rstd::source_location source) -> Element {
+                      Option<LazyState> state, rstd::source_location source, bool masonry) -> Element {
     auto name = rstd::ffi::CStr::from_ptr(source.file_name()).to_str().unwrap();
     auto site = rstd::format("lazy:{}:{}:{}", name, source.line(), source.column());
     return component<LazyRootTag>(
         Key(site.as_str()),
-        [content = rstd::move(content), options, horizontal, grid,
+        [content = rstd::move(content), options, horizontal, grid, masonry,
          supplied = state ? LazyStateAccess::share(*state) : Rc<LazyStateData>{},
          source](CompositionContext &context) -> Element {
             if (!options.padding.valid() || (options.cache_window && !options.cache_window->valid()) ||
@@ -2038,6 +2255,18 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                 !valid_alignment(options.cross_alignment) || !valid_arrangement(options.main_arrangement) ||
                 !valid_arrangement(options.cross_arrangement))
                 fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
+            if (options.masonry_estimate_aspect_ratio &&
+                (!masonry || !finite(*options.masonry_estimate_aspect_ratio) ||
+                 *options.masonry_estimate_aspect_ratio <= 0))
+                fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
+            if (masonry) {
+                if (options.spacing < 0 || options.cross_spacing < 0 || content.has_spans() ||
+                    options.main_arrangement >= LazyArrangement::SpaceBetween)
+                    fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
+                for (const auto &range : content.ranges())
+                    if (range.decoration)
+                        fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
+            }
             auto remembered = require(context.remember<Rc<LazyRuntime>>(
                 Key{1}, []() -> ComposeResult<Rc<LazyRuntime>> { return Ok(rstd::rc::make_rc<LazyRuntime>()); }));
             auto runtime = require(remembered.get())->clone();
@@ -2089,11 +2318,11 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
             auto &animator = runtime.get()->item_animator();
             children.push(animator.layer(source));
             auto ghosts = runtime->capture_item_changes(context.session().document(), content, slots);
-            context.on_commit([runtime, content, options, horizontal, grid, state = runtime.get()->state_for(supplied),
+            context.on_commit([runtime, content, options, horizontal, grid, masonry, state = runtime.get()->state_for(supplied),
                                epoch = epoch, slot_revision = observed.value(), parent_pin = rstd::move(parent_pin),
                                slots = rstd::move(slots),
                                ghosts = rstd::move(ghosts)](CommittedContext &) mutable -> ComposeResult<empty> {
-                rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, rstd::move(state),
+                rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, masonry, rstd::move(state),
                                                   epoch, slot_revision, rstd::move(slots)),
                          Err(ComposeError(ComposeStage::Action, Some(_e))));
                 rstd_try(runtime.get()->set_parent_pin_target(rstd::move(parent_pin)),

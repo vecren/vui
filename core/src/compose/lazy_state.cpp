@@ -24,7 +24,8 @@ auto same_layout(const LazyLayoutInfo &a, const LazyLayoutInfo &b) -> bool {
         a.after_content_padding != b.after_content_padding || a.reverse_layout != b.reverse_layout ||
         a.can_scroll_forward != b.can_scroll_forward || a.can_scroll_backward != b.can_scroll_backward ||
         a.prefetched_count != b.prefetched_count || a.retained_slot_count != b.retained_slot_count ||
-        a.line_count_hint != b.line_count_hint || a.line_count_upper_bound != b.line_count_upper_bound)
+        a.line_count_hint != b.line_count_hint || a.line_count_upper_bound != b.line_count_upper_bound ||
+        a.distance_to_shortest_lane_end != b.distance_to_shortest_lane_end)
         return false;
     return same_entries(a.visible, b.visible) && same_entries(a.range_observations, b.range_observations);
 }
@@ -199,11 +200,11 @@ auto LazyState::restore(LazyScrollPosition position) -> Result<LazyState, UiErro
 }
 
 auto LazyState::restore_anchor(LazyScrollAnchor anchor) -> Result<LazyState, UiError> {
-    if (!finite(anchor.offset) || anchor.offset < 0)
+    if (!finite(anchor.offset))
         return Err(UiError::InvalidValue);
     LazyState state;
     state.data_.get()->info.first_visible_index = anchor.index;
-    state.data_.get()->info.first_visible_offset = anchor.offset;
+    state.data_.get()->info.first_visible_offset = rstd::cmp::max(Scalar(0), anchor.offset);
     state.data_.get()->pending_anchor = Some(rstd::move(anchor));
     return Ok(rstd::move(state));
 }

@@ -27,6 +27,8 @@ struct LazyOptions {
     Index retained_slots_per_type{7};
     Option<LazyCacheWindow> cache_window;
     Index saved_state_capacity{128};
+    // Masonry can estimate an unmeasured item from mean lane width / aspect ratio.
+    Option<Scalar> masonry_estimate_aspect_ratio;
     friend auto operator==(const LazyOptions &, const LazyOptions &) -> bool = default;
 };
 
@@ -34,7 +36,7 @@ struct LazyOptions {
 
 namespace vui::compose {
 auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal, Option<GridCells> grid,
-                      Option<LazyState> state, rstd::source_location source) -> Element;
+                      Option<LazyState> state, rstd::source_location source, bool masonry = false) -> Element;
 }
 
 export namespace vui::compose {
@@ -66,6 +68,18 @@ inline auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions
 inline auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions options = {},
                                rstd::source_location source = rstd::source_location::current()) -> Element {
     return make_lazy_layout(rstd::move(content), options, false, Some(cells), {}, source);
+}
+
+// Grid-sized lanes with independently measured heights and one virtual viewport.
+// Custom spans, sticky items and range decorations are not supported.
+inline auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
+                                       rstd::source_location source = rstd::source_location::current()) -> Element {
+    return make_lazy_layout(rstd::move(content), options, false, Some(cells), Some(rstd::move(state)), source, true);
+}
+
+inline auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options = {},
+                                       rstd::source_location source = rstd::source_location::current()) -> Element {
+    return make_lazy_layout(rstd::move(content), options, false, Some(cells), {}, source, true);
 }
 
 inline auto lazy_horizontal_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,

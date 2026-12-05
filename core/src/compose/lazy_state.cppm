@@ -44,6 +44,9 @@ struct LazyLayoutInfo {
     Index line_count_hint{};
     Index line_count_upper_bound{};
     Rc<const Vec<LazyRangeObservation>> range_observations;
+    // Remaining logical distance from the viewport edge to the shortest masonry lane.
+    // Unmeasured items use estimates; absent for other layout kinds.
+    Option<Scalar> distance_to_shortest_lane_end;
     // The result borrows from this layout snapshot.
     auto range(const Key &key) const & -> const LazyRangeInfo *;
     auto range(const Key &key) const && -> const LazyRangeInfo * = delete;
@@ -59,6 +62,7 @@ struct LazyScrollPosition {
 struct LazyScrollAnchor {
     Index index{};
     Option<Key> key;
+    // Negative when the anchor starts after the viewport edge (such as a gap between masonry cards).
     Scalar offset{};
 };
 
