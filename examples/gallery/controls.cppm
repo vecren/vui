@@ -318,10 +318,16 @@ struct DragCapture {
 struct CaptureShortcuts {
     using Node = CaptureShortcuts;
     cx::State<CaptureDemoState> state;
+    bool observe;
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
     auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node.state = state;
+        return Ok(empty {});
+    }
+    auto delegates(const Node &, cx::ModifierDelegates &children) const -> cx::ComposeResult<empty> {
+        if (observe)
+            children.add(PointerObserver { state });
         return Ok(empty {});
     }
 
@@ -348,7 +354,8 @@ auto action_button(ref<str> name, Scalar width, bool primary, auto action, bool 
                    ButtonOptions options = {.focus_on_press = false}) -> cx::Element {
     return control_finish(
         cx::button(button_label(name, enabled ? foreground : muted), rstd::move(action), button_style(primary), options)
-            .style(NodeStyleBuilder{}.width(width).height(44).enabled(enabled).build()),
+            .style(NodeStyleBuilder{}.width(width).height(44).enabled(enabled).build())
+            .modifier(cx::Modifier {}.then(cx::semantics({ .label = Some(String::make(name)) }))),
         primary && enabled);
 }
 
@@ -459,10 +466,7 @@ auto input_panel(const TextEdit &edit, Scalar width) -> cx::Element {
                                      view.capture ? "on"_str : "off"_str,
                                      view.drag_cancels);
     auto items = cx::elements({ text_input(edit), label("Ctrl+O Observer · Ctrl+D Drag"_str, 11, muted), label(status.as_str(), 12, muted), rstd::move(drag) });
-    auto panel = settings_panel("Text input"_str, rstd::move(items), width).behavior(CaptureShortcuts { state });
-    if (view.observe)
-        panel = rstd::move(panel).behavior(PointerObserver { state });
-    return panel;
+    return settings_panel("Text input"_str, rstd::move(items), width).behavior(CaptureShortcuts { state, view.observe });
 }
 } // namespace
 

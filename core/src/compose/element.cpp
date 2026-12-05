@@ -16,16 +16,19 @@ auto forwards_modifiers(ElementKind kind) -> bool {
 struct SemanticsModifier {
     struct Node {
         auto attach(BehaviorContext &context, rstd::rc::Weak<Node>) -> ComposeResult<EffectLease> {
-            return Ok(EffectLease([&session = context.session(), id = context.target()] {
-                session.semantics().clear(id);
+            return Ok(EffectLease([&session = context.session(), id = context.target(), role = context.role()] {
+                session.semantics().clear_modifier(id, role);
             }));
         }
     };
-    SemanticsProperties properties;
+    SemanticsPatch patch;
+    SemanticsMerge merge;
 
+    auto eq(const SemanticsModifier &other) const noexcept -> bool { return patch == other.patch && merge == other.merge; }
+    auto ne(const SemanticsModifier &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
     auto update(Node &, BehaviorContext &context) const -> ComposeResult<empty> {
-        auto described = context.session().semantics().set(context.target(), properties.clone());
+        auto described = context.session().semantics().set_modifier(context.target(), context.role(), patch.clone(), merge);
         if (described.is_err())
             return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
         return Ok(empty {});
@@ -238,12 +241,6 @@ auto Element::with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> 
         modifier.behavior = Some(rstd::move(value));
         data.modifiers.push(rstd::move(modifier));
     } else {
-        if (kind == ModifierKind::Semantics)
-            for (auto &existing : data.behaviors)
-                if (existing.element->type() == value.element->type()) {
-                    existing = rstd::move(value);
-                    return next;
-                }
         data.behaviors.push(rstd::move(value));
     }
     return next;
@@ -282,10 +279,35 @@ auto Element::with_focus(ElementFocus value) && -> Element {
     return next;
 }
 
+auto semantics(SemanticsPatch patch) -> BehaviorDeclaration {
+    return BehaviorDeclaration(SemanticsModifier { rstd::move(patch), SemanticsMerge::Merge });
+}
+
+auto clear_and_set_semantics(SemanticsPatch patch) -> BehaviorDeclaration {
+    return BehaviorDeclaration(SemanticsModifier { rstd::move(patch), SemanticsMerge::ClearAndSet });
+}
+
 auto with_semantics(Element element, SemanticsProperties properties) -> Element {
-    return rstd::move(element).with_behavior(
-        BehaviorDeclaration(SemanticsModifier { rstd::move(properties) }),
-        ModifierKind::Semantics);
+    SemanticsPatch patch {
+        .role = Some(properties.role),
+        .label = Some(rstd::move(properties.label)),
+        .value = Some(rstd::move(properties.value)),
+        .actions = properties.actions,
+        .merge_descendants = properties.merge_descendants,
+        .checked = properties.checked,
+        .collection = properties.collection,
+        .exclude_subtree = Some(properties.exclude_subtree),
+        .progress = properties.progress,
+        .indeterminate = Some(properties.indeterminate),
+        .selected = properties.selected,
+        .collection_position = properties.collection_position,
+        .password = Some(properties.password),
+        .expanded = properties.expanded,
+        .live_region = Some(properties.live_region),
+        .long_press_label = Some(rstd::move(properties.long_press_label)),
+    };
+    auto modifier = Modifier {}.then(SemanticsModifier { rstd::move(patch), SemanticsMerge::Replace });
+    return rstd::move(element).modifier(modifier);
 }
 
 auto native(LayoutKind kind, Vec<Element> children, rstd::source_location source) -> Element {
@@ -408,7 +430,6 @@ auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> Co
             value = rstd::move(value).reference(*modifier.reference);
             break;
         case ModifierKind::Behavior:
-        case ModifierKind::Semantics:
             value = rstd::move(value).with_behavior(BehaviorDeclaration(*modifier.behavior), modifier.kind);
             break;
         case ModifierKind::OuterChain:

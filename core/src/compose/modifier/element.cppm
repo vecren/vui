@@ -6,6 +6,7 @@ using rstd::rc::Rc;
 
 export namespace vui::compose {
 struct ModifierNodeElement;
+class ModifierDelegates;
 
 namespace detail {
 template <class T>
@@ -38,6 +39,7 @@ struct ErasedModifierNodeElement {
     virtual auto equivalent(const ErasedModifierNodeElement &) const -> bool = 0;
     virtual auto create() const -> ComposeResult<Rc<AttachedModifierNode>> = 0;
     virtual auto validate(const AttachedModifierNode &) const -> ComposeResult<empty> = 0;
+    virtual auto delegates(const AttachedModifierNode &, ModifierDelegates &) const -> ComposeResult<empty> = 0;
     virtual auto update(AttachedModifierNode &, BehaviorContext &) const -> ComposeResult<empty> = 0;
 };
 
@@ -66,6 +68,13 @@ struct ModifierNodeElementModel final : ErasedModifierNodeElement {
         else
             return Ok(empty {});
     }
+    auto delegates(const AttachedModifierNode &node, ModifierDelegates &children) const -> ComposeResult<empty> override {
+        const auto &receiver = *static_cast<const AttachedModifierNodeModel<Node> &>(node).receiver.get();
+        if constexpr (requires { rstd::as<ModifierNodeElement>(value).delegates(receiver, children); })
+            return rstd::as<ModifierNodeElement>(value).delegates(receiver, children);
+        else
+            return Ok(empty {});
+    }
     auto update(AttachedModifierNode &node, BehaviorContext &context) const -> ComposeResult<empty> override {
         auto &receiver = *static_cast<AttachedModifierNodeModel<Node> &>(node).receiver.get();
         return rstd::as<ModifierNodeElement>(value).update(receiver, context);
@@ -78,5 +87,17 @@ struct BehaviorDeclaration {
         requires (!rstd::mtp::same_as<T, BehaviorDeclaration> && rstd::Impled<T, ModifierNodeElement>)
     explicit BehaviorDeclaration(T value)
         : element(Rc<ErasedModifierNodeElement>(new ModifierNodeElementModel<T>(rstd::move(value)))) {}
+};
+
+// Populated during prepare by a descriptor's optional delegates(const Node &, ModifierDelegates &) hook.
+class ModifierDelegates {
+    Vec<BehaviorDeclaration> declarations_;
+    friend class ComposeBuild;
+
+  public:
+    void add(BehaviorDeclaration value) { declarations_.push(rstd::move(value)); }
+
+    template <rstd::Impled<ModifierNodeElement> T>
+    void add(T value) { add(BehaviorDeclaration(rstd::move(value))); }
 };
 } // namespace vui::compose

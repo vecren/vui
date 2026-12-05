@@ -3,6 +3,7 @@ import rstd;
 using namespace rstd::prelude;
 
 export namespace vui::state {
+using Version = unsigned long long;
 class GraphView;
 struct NodeId;
 enum class StateError;
@@ -10,7 +11,7 @@ enum class StateError;
 class ReadObserver {
   public:
     virtual ~ReadObserver() = default;
-    virtual auto observed(const GraphView &, const NodeId &) -> Option<StateError> = 0;
+    virtual auto observed(const GraphView &, const NodeId &, Version) -> Option<StateError> = 0;
 };
 
 class ReadTracking {

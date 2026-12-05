@@ -87,13 +87,7 @@ auto swatch_gradient(const Swatch &swatch, bool perceptual, bool radial) -> Grad
 struct GradientPainter {
     struct Node {
         CanvasGradientOptions options;
-        Vec<Gradient> gradients;
-
-        void rebuild() {
-            gradients.clear();
-            for (Index i{}; i < 6; ++i)
-                gradients.push(swatch_gradient(swatches[i], options.perceptual, i == 5));
-        }
+        DrawCache<Vec<Gradient>> cache;
 
         auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
             auto &paint = context.paint();
@@ -106,6 +100,15 @@ struct GradientPainter {
             const auto height = (size.height - (rows - 1) * gap) / rows;
             if (width <= 0 || height <= 0)
                 return Ok(empty{});
+            auto cached = cache.get(context, [&](Size) -> Result<Vec<Gradient>, UiError> {
+                Vec<Gradient> gradients;
+                for (Index i{}; i < 6; ++i)
+                    gradients.push(swatch_gradient(swatches[i], options.perceptual, i == 5));
+                return Ok(rstd::move(gradients));
+            });
+            if (cached.is_err())
+                return Err(cached.unwrap_err());
+            const auto &gradients = **cached;
             for (Index i{}; i < 6; ++i) {
                 const Rect cell{(i % columns) * (width + gap), (i / columns) * (height + gap), width, height};
                 const auto mask = i == 5 ? Shape::ellipse(cell) : Shape::rounded_rect(cell, panel_radius);
@@ -126,16 +129,12 @@ struct GradientPainter {
     CanvasGradientOptions options;
     auto eq(const GradientPainter &other) const noexcept -> bool { return options == other.options; }
     auto ne(const GradientPainter &other) const noexcept -> bool { return !eq(other); }
-    auto create() const -> cx::ComposeResult<Node> {
-        Node node { options };
-        node.rebuild();
-        return Ok(rstd::move(node));
-    }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { options }); }
     auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         const auto changed_space = node.options.perceptual != options.perceptual;
         node.options = options;
         if (changed_space)
-            node.rebuild();
+            node.cache.invalidate();
         return Ok(empty {});
     }
 };

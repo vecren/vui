@@ -6,7 +6,6 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::state {
-using Version = unsigned long long;
 struct NodeId {
     Version graph {}, generation {};
     usize slot {};
@@ -391,6 +390,14 @@ class GraphView {
             return Err(data.unwrap_err());
         return Ok(data.unwrap()->epoch);
     }
+    // Tests a previously observed version without evaluating a dirty computed value.
+    auto matches_version(NodeId value, Version version) const -> bool {
+        auto data = open();
+        if (data.is_err())
+            return false;
+        auto node = (*data)->resolve(value);
+        return node && node->evaluated && (node->source || !node->dirty) && node->version == version;
+    }
     template <class T, class F>
     auto watch(const Value<T> &value, F callback) const -> Result<Subscription, StateError>;
     template <class F>
@@ -602,7 +609,7 @@ class ReadBatch {
         if (node.get()->type != rstd::any::TypeId::of<T>())
             return Err(StateError::TypeMismatch);
         if (auto observer = ReadTracking::current())
-            if (auto error = observer->observed(value.graph(), value.id()); error.is_some())
+            if (auto error = observer->observed(value.graph(), value.id(), node->version); error.is_some())
                 return Err(*error);
         return Ok(ValueSnapshot<T>(node.get()->current, node.get()->version, epoch_));
     }
@@ -1013,7 +1020,7 @@ class ObservationBatch {
         if (node.get()->type != rstd::any::TypeId::of<T>())
             return Err(StateError::TypeMismatch);
         if (auto observer = ReadTracking::current())
-            if (auto error = observer->observed(value.graph(), value.id()); error.is_some())
+            if (auto error = observer->observed(value.graph(), value.id(), node->version); error.is_some())
                 return Err(*error);
         return Ok(ValueSnapshot<T>(node.get()->current, node.get()->version, epoch_));
     }

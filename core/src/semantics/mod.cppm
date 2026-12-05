@@ -3,6 +3,7 @@ import :types;
 import :input.protocol;
 import :input.router;
 import :document.interface;
+import :node.state;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -63,6 +64,29 @@ struct SemanticsProperties {
     }
 };
 
+struct SemanticsPatch {
+    Option<SemanticsRole> role;
+    Option<String> label, value;
+    unsigned actions {};
+    bool merge_descendants {};
+    Option<bool> checked;
+    Option<SemanticsCollection> collection;
+    Option<bool> exclude_subtree;
+    Option<SemanticsProgress> progress;
+    Option<bool> indeterminate, selected;
+    Option<SemanticsPosition> collection_position;
+    Option<bool> password, expanded;
+    Option<SemanticsLiveRegion> live_region;
+    Option<String> long_press_label;
+
+    auto clone() const -> SemanticsPatch;
+    friend auto operator==(const SemanticsPatch &, const SemanticsPatch &) -> bool;
+};
+
+enum class SemanticsMerge { Merge,
+                            Replace,
+                            ClearAndSet };
+
 struct SemanticsId {
     UiId node;
     Serial mount_generation {};
@@ -113,6 +137,10 @@ class Semantics {
     auto set_default(UiId id, SemanticsProperties properties) -> Result<empty, UiError>;
     auto set_long_press(UiId id, BindingGuard action, bool enabled) -> Result<empty, UiError>;
     auto clear(UiId id) -> Result<empty, UiError>;
+    auto set_modifier(UiId id, NodeStateKey role, SemanticsPatch patch, SemanticsMerge merge) -> Result<empty, UiError>;
+    auto clear_modifier(UiId id, NodeStateKey role) -> Result<empty, UiError>;
+    auto has_modifier_contributions(UiId id) const -> bool;
+    void set_modifier_order(UiId id, slice<NodeStateKey> roles);
     auto snapshot() const -> SemanticsSnapshot;
     auto perform(SemanticsId id, SemanticsAction action, Option<SemanticsPosition> position = {})
         -> Result<bool, InputError>;

@@ -82,16 +82,31 @@ struct AttachedModifierNode {
     virtual ~AttachedModifierNode() = default;
     virtual auto attach(BehaviorContext &) -> ComposeResult<EffectLease> = 0;
     virtual auto input() const -> bool = 0;
-    virtual auto modifier() const -> bool = 0;
+    virtual auto layout() const -> bool = 0;
+    virtual auto modifier(bool delegated) const -> bool = 0;
+    virtual void enable_delegate_input() = 0;
     virtual auto should_auto_invalidate() const -> bool = 0;
-    virtual auto bind_modifier(UiDocument &, UiId, NodeStateKey) -> Result<Binding, UiError> = 0;
+    virtual auto bind_modifier(UiDocument &, UiId, NodeStateKey, bool delegated) -> Result<Binding, UiError> = 0;
     virtual auto prepare_input(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &, UiNodeRef,
-                               NodeStateKey) -> Result<Binding, InputError> = 0;
+                               NodeStateKey, bool delegated) -> Result<Binding, InputError> = 0;
 };
 
 template <class Node>
 struct AttachedModifierNodeModel final : AttachedModifierNode {
+    struct DelegateInputReceiver {
+        rstd::rc::Weak<Node> node;
+        bool enabled {};
+
+        void handle(EventContext &context, const RoutedEvent &event)
+            requires rstd::Impled<Node, vui::Behavior>
+        {
+            if (enabled)
+                if (auto receiver = node.upgrade())
+                    rstd::as<vui::Behavior>(*receiver->get()).handle(context, event);
+        }
+    };
     BindingReceiver<Node> receiver;
+    rstd::rc::Rc<DelegateInputReceiver> delegate_input;
     explicit AttachedModifierNodeModel(Node value) : receiver(rstd::move(value)) {}
 
     static constexpr bool positioned_input = [] {
@@ -107,8 +122,13 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
             return Ok(EffectLease {});
     }
     auto input() const -> bool override { return rstd::Impled<Node, vui::Behavior>; }
-    auto modifier() const -> bool override {
-        return positioned_input || rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>;
+    auto layout() const -> bool override { return rstd::Impled<Node, vui::LayoutModifier>; }
+    auto modifier(bool delegated) const -> bool override {
+        return positioned_input || (delegated && input()) || layout() || rstd::Impled<Node, vui::DrawModifier>;
+    }
+    void enable_delegate_input() override {
+        if (delegate_input)
+            delegate_input.get()->enabled = true;
     }
     auto should_auto_invalidate() const -> bool override {
         if constexpr (!(rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>))
@@ -117,21 +137,29 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
             return Node::auto_invalidate;
         return true;
     }
-    auto bind_modifier(UiDocument &document, UiId target, NodeStateKey role) -> Result<Binding, UiError> override {
-        if constexpr (positioned_input)
-            return document.bind_positioned_modifier(target, receiver, role);
-        else if constexpr (rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>)
+    auto bind_modifier(UiDocument &document, UiId target, NodeStateKey role, bool delegated)
+        -> Result<Binding, UiError> override {
+        if constexpr (rstd::Impled<Node, vui::Behavior>)
+            if (delegated || positioned_input)
+                return document.bind_positioned_modifier(target, receiver, role);
+        if constexpr (rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>)
             return document.bind_modifier(target, receiver, role);
         else
             return Err(UiError::InvalidValue);
     }
     auto prepare_input(EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &document,
-                       UiNodeRef target, NodeStateKey role) -> Result<Binding, InputError> override {
-        if constexpr (rstd::Impled<Node, vui::Behavior>)
+                       UiNodeRef target, NodeStateKey role, bool delegated) -> Result<Binding, InputError> override {
+        if constexpr (rstd::Impled<Node, vui::Behavior>) {
+            if (delegated) {
+                if (!delegate_input)
+                    delegate_input = rstd::rc::make_rc<DelegateInputReceiver>(DelegateInputReceiver { receiver.downgrade() });
+                return input.prepare_bind_behavior(edit, document, target, delegate_input.downgrade(),
+                                                   InputDelivery::EverySample, role, true);
+            }
             return input.prepare_bind_behavior(edit, document, target, receiver.downgrade(), InputDelivery::EverySample, role,
                                                positioned_input);
-        else
-            return Err(InputError::InvalidSequence);
+        }
+        return Err(InputError::InvalidSequence);
     }
 };
 } // namespace vui::compose

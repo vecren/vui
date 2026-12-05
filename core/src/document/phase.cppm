@@ -74,7 +74,7 @@ class DocumentPhaseReadScope final : public state::ReadObserver {
     DocumentPhaseReadScope(const DocumentPhaseReadScope &) = delete;
     DocumentPhaseReadScope(DocumentPhaseReadScope &&) = delete;
     ~DocumentPhaseReadScope();
-    auto observed(const state::GraphView &graph, const state::NodeId &value) -> Option<state::StateError> override;
+    auto observed(const state::GraphView &graph, const state::NodeId &value, state::Version) -> Option<state::StateError> override;
     auto finish(bool executed = true) -> Option<UiError>;
 };
 }

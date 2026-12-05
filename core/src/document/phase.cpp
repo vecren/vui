@@ -50,7 +50,7 @@ DocumentPhaseReadScope::~DocumentPhaseReadScope() {
         transaction_.stage(observation_.clone(), false);
 }
 
-auto DocumentPhaseReadScope::observed(const state::GraphView &graph, const state::NodeId &value)
+auto DocumentPhaseReadScope::observed(const state::GraphView &graph, const state::NodeId &value, state::Version)
     -> Option<state::StateError> {
     if (error_.is_some())
         return error_;

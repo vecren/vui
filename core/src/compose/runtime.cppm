@@ -213,6 +213,7 @@ struct AttachedBehaviorSlot {
     NodeStateKey role { rstd::any::TypeId::of<AttachedBehaviorSlot>(), new_session() };
     Rc<AttachedModifierNode> node;
     Rc<ErasedModifierNodeElement> applied;
+    Vec<Rc<AttachedBehaviorSlot>> delegates;
     Option<Binding> input;
     Option<Binding> modifier;
     Option<EffectLease> lease;
@@ -220,6 +221,9 @@ struct AttachedBehaviorSlot {
     AttachedBehaviorSlot(rstd::any::TypeId element_type, Rc<AttachedModifierNode> value)
         : type(element_type), node(rstd::move(value)) {}
     void close() {
+        for (usize i = delegates.len(); i > usize(); --i)
+            delegates[i - usize(1)].get()->close();
+        delegates.clear();
         if (input.is_some())
             input->disconnect();
         if (modifier.is_some())
@@ -230,6 +234,7 @@ struct AttachedBehaviorSlot {
 struct AttachedBehaviorDraft {
     Rc<AttachedBehaviorSlot> slot;
     Rc<ErasedModifierNodeElement> element;
+    Option<usize> owner;
 };
 struct ComposeInstance {
     Serial anchor { new_session() }, parent {};
@@ -336,6 +341,9 @@ class ComposeBuild {
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
     auto reconcile_children(ComposeDraft &, const Vec<usize> &, Index, CompositionEnvironment, SavedScopeCursor)
         -> ComposeResult<empty>;
+    auto reconcile_modifiers(ComposeDraft &, const Vec<Rc<AttachedBehaviorSlot>> &, const Vec<BehaviorDeclaration> &,
+                             Vec<NodeStateKey> &, Option<usize> = {}, usize depth = {}) -> ComposeResult<empty>;
+    void stage_modifier_retirement(const AttachedBehaviorSlot &, UiId);
 
   public:
     UiSession &session;

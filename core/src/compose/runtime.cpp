@@ -885,8 +885,11 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     instance.element = draft.element;
     instance.native = rstd::move(draft.native);
     instance.attached.clear();
-    for (auto &behavior : draft.attached)
-        instance.attached.push(behavior.slot.clone());
+    for (auto &behavior : draft.attached) {
+        behavior.slot.get()->delegates.clear();
+        auto &chain = behavior.owner ? draft.attached[*behavior.owner].slot.get()->delegates : instance.attached;
+        chain.push(behavior.slot.clone());
+    }
     if (draft.output.is_some())
         instance.output = Some(Element(*draft.output));
     if (draft.fresh || draft.promoted)
@@ -1068,6 +1071,8 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
         if (signal->closed)
             return;
         const auto &behavior = draft.attached[index];
+        if (behavior.owner && !draft.attached[*behavior.owner].slot->lease)
+            continue;
         auto slot = behavior.slot.clone();
         auto registration_scope = context.session().input().registration_scope(slot->role.instance, slot.get()->input_group);
         BehaviorContext attached(context.session(), *draft.instance->id, slot->role, signal.downgrade());
@@ -1100,29 +1105,57 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
         if (slot->attempted)
             continue;
         slot.get()->attempted = true;
-        if (node.modifier() && slot->modifier.is_none()) {
-            auto bound = node.bind_modifier(attached.document(), attached.target(), slot->role);
+        const bool delegated = behavior.owner.is_some();
+        const auto bind_modifier = [&] {
+            if (!node.modifier(delegated) || slot->modifier.is_some())
+                return true;
+            auto bound = node.bind_modifier(attached.document(), attached.target(), slot->role, delegated);
             if (bound.is_err()) {
                 report(ComposeError(ComposeStage::Effect, Some(bound.unwrap_err())));
-                continue;
+                return false;
             }
             slot.get()->modifier = Some(bound.unwrap());
-        }
+            return true;
+        };
+        if (!delegated && !bind_modifier())
+            continue;
         auto started = node.attach(attached);
         if (started.is_err()) {
             report(started.unwrap_err());
             continue;
         }
+        if (delegated && !bind_modifier())
+            continue;
         slot.get()->lease = Some(started.unwrap());
+        if (delegated)
+            node.enable_delegate_input();
         auto invalidated = attached.apply_invalidation();
         if (invalidated.is_err())
             report(ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
     }
     if (draft.instance->id.is_some()) {
+        auto &semantics = context.session().semantics();
+        if (semantics.has_modifier_contributions(*draft.instance->id)) {
+            Vec<NodeStateKey> semantics_order;
+            for (const auto &behavior : draft.attached)
+                semantics_order.push(NodeStateKey(behavior.slot->role));
+            semantics.set_modifier_order(*draft.instance->id, semantics_order.as_slice());
+        }
+
         Vec<NodeStateKey> order;
-        for (const auto &behavior : draft.attached)
-            if (behavior.slot->modifier.is_some() && behavior.slot->modifier->alive())
-                order.push(NodeStateKey(behavior.slot->role));
+        auto append = [&](const auto &self, const AttachedBehaviorSlot &slot) -> void {
+            // Delegates use the owner's coordinates, before the owner places its content.
+            const bool layout = slot.node->layout();
+            const bool bound = slot.modifier && slot.modifier->alive();
+            if (bound && !layout)
+                order.push(NodeStateKey(slot.role));
+            for (const auto &delegate : slot.delegates)
+                self(self, *delegate);
+            if (bound && layout)
+                order.push(NodeStateKey(slot.role));
+        };
+        for (const auto &slot : draft.instance->attached)
+            append(append, *slot);
         if (!order.is_empty()) {
             auto ordered = context.session().document().set_modifier_order(*draft.instance->id, rstd::move(order));
             if (ordered.is_err()) {
@@ -1398,6 +1431,15 @@ auto CompositionRuntime::update(UiSession &session) -> Result<empty, UiError> {
 }
 
 void CompositionRuntime::retry_effects() {
+    auto retry_modifier = [&](const auto &self, AttachedBehaviorSlot &slot, ComposeInstance &owner) -> void {
+        if (!slot.applied || (slot.attempted && slot.lease.is_none())) {
+            if (slot.lease.is_none())
+                slot.attempted = false;
+            slots_.get()->invalidate(owner);
+        }
+        for (auto &delegate : slot.delegates)
+            self(self, *delegate.get(), owner);
+    };
     auto retry = [&](auto &&self, ComposeInstance &instance) -> void {
         if (instance.scope)
             for (auto &slot : instance.scope.get()->effects)
@@ -1411,11 +1453,7 @@ void CompositionRuntime::retry_effects() {
                 slots_.get()->invalidate(instance);
             }
         for (auto &slot : instance.attached)
-            if (!slot->applied || (slot->attempted && slot->lease.is_none())) {
-                if (slot->lease.is_none())
-                    slot.get()->attempted = false;
-                slots_.get()->invalidate(instance);
-            }
+            retry_modifier(retry_modifier, *slot.get(), instance);
         for (auto &child : instance.children)
             self(self, *child.get());
     };
@@ -1548,6 +1586,104 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
             children(edit.existing(*instance.id), roots);
         else
             draft.roots = rstd::move(roots);
+    }
+    return Ok(empty {});
+}
+
+void ComposeBuild::stage_modifier_retirement(const AttachedBehaviorSlot &slot, UiId target) {
+    if (slot.input || slot.input_group) {
+        auto role = slot.role;
+        behaviors.push(Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(
+                           EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &)>>>::
+                           make([target, role](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &) {
+                               return input.retire_behavior(edit, target, role, true);
+                           }));
+    }
+    for (const auto &delegate : slot.delegates)
+        stage_modifier_retirement(*delegate, target);
+}
+
+auto ComposeBuild::reconcile_modifiers(ComposeDraft &draft, const Vec<Rc<AttachedBehaviorSlot>> &previous_chain,
+                                      const Vec<BehaviorDeclaration> &declarations, Vec<NodeStateKey> &input_order,
+                                      Option<usize> owner, usize depth) -> ComposeResult<empty> {
+    if (depth >= usize(128))
+        return Err(ComposeError(ComposeStage::Limit));
+    auto matches = detail::match_modifier_chain(previous_chain, declarations);
+    for (usize i {}; i < declarations.len(); ++i) {
+        if (draft.attached.len() >= usize(65536))
+            return Err(ComposeError(ComposeStage::Limit));
+        const auto &declaration = declarations[i];
+        Rc<AttachedBehaviorSlot> slot;
+        if (auto previous = matches.previous(i))
+            slot = previous_chain[*previous].clone();
+        const auto *kind = owner ? "delegate" : "modifier";
+        auto at_modifier = [kind, i](ComposeError error) {
+            if (error.path.is_empty())
+                error.path = rstd::format("{}[{}]", kind, i);
+            return Err(rstd::move(error));
+        };
+        ModifierDelegates delegates;
+        {
+            auto reading = session.document().acquire_read();
+            if (reading.is_err())
+                return at_modifier(ComposeError(ComposeStage::Prepare, Some(reading.unwrap_err())));
+            auto guard = reading.unwrap();
+            if (!slot) {
+                auto made = declaration.element->create();
+                if (made.is_err())
+                    return at_modifier(made.unwrap_err());
+                slot = rstd::rc::make_rc<AttachedBehaviorSlot>(declaration.element->type(), made.unwrap());
+            }
+            if (owner && slot->node->layout())
+                return at_modifier(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+            auto valid = declaration.element->validate(*slot.get()->node.get());
+            if (valid.is_err())
+                return at_modifier(valid.unwrap_err());
+            auto populated = declaration.element->delegates(*slot.get()->node.get(), delegates);
+            if (populated.is_err())
+                return at_modifier(populated.unwrap_err());
+        }
+        if (!speculative && slot->node->input()) {
+            input_order.push(NodeStateKey(slot->role));
+            if (!slot->input || !slot->input->alive()) {
+                if (draft.node.is_none())
+                    draft.node = Some(edit.existing(*draft.instance->id));
+                behaviors.push(
+                    Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &)>>>::
+                        make([slot = slot.clone(), node = *draft.node, delegated = owner.is_some()](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &document) mutable {
+                            auto binding = slot.get()->node.get()->prepare_input(input, edit, document, node, slot->role, delegated);
+                            if (binding.is_err())
+                                return Result<empty, InputError>(Err(binding.unwrap_err()));
+                            slot.get()->input = Some(binding.unwrap());
+                            return Result<empty, InputError>(Ok(empty {}));
+                        }));
+            }
+        }
+        const auto index = draft.attached.len();
+        draft.attached.push({ slot.clone(), declaration.element.clone(), owner });
+        if (!delegates.declarations_.is_empty() || !slot->delegates.is_empty()) {
+            auto reconciled = reconcile_modifiers(draft, slot->delegates, delegates.declarations_, input_order,
+                                                  Some(usize(index)), depth + usize(1));
+            if (reconciled.is_err()) {
+                auto error = reconciled.unwrap_err();
+                error.path = rstd::format("{}[{}]/{}", kind, i, error.path.as_str());
+                return Err(rstd::move(error));
+            }
+        }
+    }
+    usize next {};
+    for (usize i {}; i < previous_chain.len(); ++i) {
+        auto retained = matches.previous(next);
+        while (!retained && next < declarations.len())
+            retained = matches.previous(++next);
+        if (retained && *retained == i) {
+            ++next;
+            continue;
+        }
+        const auto &previous = previous_chain[i];
+        retired_behaviors.push(previous.clone());
+        if (!speculative && draft.instance->id)
+            stage_modifier_retirement(*previous, *draft.instance->id);
     }
     return Ok(empty {});
 }
@@ -1940,76 +2076,10 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         if (!used[i])
             retire(draft.instance->children[i].clone());
     if (data.kind == ElementKind::Native || data.kind == ElementKind::Custom) {
-        const auto &previous_chain = draft.instance->attached;
-        const auto matches = detail::match_modifier_chain(previous_chain, data.behaviors);
         Vec<NodeStateKey> input_order;
-        for (usize i {}; i < data.behaviors.len(); ++i) {
-            const auto &declaration = data.behaviors[i];
-            Rc<AttachedBehaviorSlot> slot;
-            const auto previous = matches.previous(i);
-            if (previous)
-                slot = previous_chain[*previous].clone();
-            auto at_modifier = [i](ComposeError error) {
-                if (error.path.is_empty())
-                    error.path = rstd::format("modifier[{}]", i);
-                return Err(rstd::move(error));
-            };
-            {
-                auto reading = session.document().acquire_read();
-                if (reading.is_err())
-                    return at_modifier(ComposeError(ComposeStage::Prepare, Some(reading.unwrap_err())));
-                auto guard = reading.unwrap();
-                if (!slot) {
-                    auto made = declaration.element->create();
-                    if (made.is_err())
-                        return at_modifier(made.unwrap_err());
-                    slot = rstd::rc::make_rc<AttachedBehaviorSlot>(declaration.element->type(), made.unwrap());
-                }
-                auto valid = declaration.element->validate(*slot.get()->node.get());
-                if (valid.is_err())
-                    return at_modifier(valid.unwrap_err());
-            }
-            if (!speculative && slot->node->input()) {
-                input_order.push(NodeStateKey(slot->role));
-                if (!slot->input || !slot->input->alive()) {
-                    if (draft.node.is_none())
-                        draft.node = Some(edit.existing(*draft.instance->id));
-                    behaviors.push(
-                        Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &)>>>::
-                            make([slot = slot.clone(), node = *draft.node](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &document) mutable {
-                                auto binding = slot.get()->node.get()->prepare_input(input, edit, document, node, slot->role);
-                                if (binding.is_err())
-                                    return Result<empty, InputError>(Err(binding.unwrap_err()));
-                                slot.get()->input = Some(binding.unwrap());
-                                return Result<empty, InputError>(Ok(empty {}));
-                            }));
-                }
-            }
-            draft.attached.push({ rstd::move(slot), declaration.element.clone() });
-        }
-        usize next {};
-        for (usize i {}; i < previous_chain.len(); ++i) {
-            auto retained = matches.previous(next);
-            while (!retained && next < data.behaviors.len())
-                retained = matches.previous(++next);
-            if (retained && *retained == i) {
-                ++next;
-                continue;
-            }
-            const auto &previous = previous_chain[i];
-            retired_behaviors.push(previous.clone());
-            if (previous->input || previous->input_group) {
-                auto target = *draft.instance->id;
-                auto role = previous->role;
-                behaviors.push(Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(
-                                   EventRouter &,
-                                   EventRouter::BehaviorEdit &,
-                                   const UiDocument::PreparedEdit &)>>>::
-                                   make([target, role](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &) {
-                                       return input.retire_behavior(edit, target, role, true);
-                                   }));
-            }
-        }
+        auto reconciled = reconcile_modifiers(draft, draft.instance->attached, data.behaviors, input_order);
+        if (reconciled.is_err())
+            return Err(reconciled.unwrap_err());
         if (!input_order.is_empty()) {
             if (draft.node.is_none())
                 draft.node = Some(edit.existing(*draft.instance->id));

@@ -76,7 +76,6 @@ enum class ModifierKind {
     Reference,
     Behavior,
     OuterChain,
-    Semantics,
     Focus,
     LinearLayout,
     Weight,
@@ -128,7 +127,6 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto with_style_field(T Style::*field, T value) && -> Element;
     auto with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element;
     friend auto apply_modifiers(Element, const Vec<ElementModifier> &) -> ComposeResult<Element>;
-    friend auto with_semantics(Element, SemanticsProperties) -> Element;
     friend auto with_saved_item(Element, Rc<SaveableStateHolder>, Key, SaveableAccess) -> Element;
 
   public:
@@ -288,6 +286,10 @@ inline auto Element::identity(CallIdentity value) && -> Element {
 
 // Replaces the semantics of the element's root, including defaults supplied by a component.
 auto with_semantics(Element element, SemanticsProperties properties) -> Element;
+// Outer patches take precedence for supplied properties and combine their actions.
+auto semantics(SemanticsPatch patch) -> BehaviorDeclaration;
+// Replaces inner semantics and hides descendants in the accessibility snapshot.
+auto clear_and_set_semantics(SemanticsPatch patch = {}) -> BehaviorDeclaration;
 auto native(LayoutKind kind, Vec<Element> children = {},
             rstd::source_location source = rstd::source_location::current()) -> Element;
 inline auto elements(initializer_list<Element> values) -> Vec<Element> {
