@@ -194,6 +194,11 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
                 visual.text_links = text.link_projection;
                 visual.text_links_origin = text_origin(node);
             }
+        } else if (node.layout_text_links) {
+            const auto &links = **node.layout_text_links;
+            visual.text_links_revision = links.source_revision;
+            visual.text_links = links.projection;
+            visual.text_links_origin = links.origin;
         }
     }
     const bool reuse_children = previous && !changed_children_.contains(id.slot);

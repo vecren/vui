@@ -145,7 +145,11 @@ struct TextLinkBehavior {
 };
 } // namespace
 
+auto with_text_link_action(Element element, TextLinkAction activate) -> Element {
+    return rstd::move(element).behavior(TextLinkBehavior { rstd::move(activate) });
+}
+
 auto linked_text(UiTextValue value, TextLinkAction activate, source_location source) -> Element {
-    return text(rstd::move(value), source).behavior(TextLinkBehavior { rstd::move(activate) });
+    return with_text_link_action(text(rstd::move(value), source), rstd::move(activate));
 }
 } // namespace vui::compose

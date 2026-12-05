@@ -1,0 +1,440 @@
+module;
+#include <rstd/macro.hpp>
+
+module vui.rich_text;
+import veccss.html;
+import rstd;
+
+using namespace rstd::prelude;
+using namespace rstd::literals;
+using rstd::collections::HashMap;
+using rstd::rc::Rc;
+using rstd::sync::Arc;
+using rstd::sync::atomic::Atomic;
+using rstd::sync::atomic::Ordering;
+
+namespace vui {
+namespace {
+Atomic<Serial> next_document_revision { 1 };
+
+auto rich_text_error(veccss::Error error) -> RichTextError {
+    return error == veccss::Error::Limit ? RichTextError::Limit : RichTextError::InvalidInput;
+}
+}
+
+struct RichTextDocument::Data {
+    veccss::html::HtmlDocument html;
+    Vec<veccss::ComputedStyle> styles;
+    Serial revision;
+};
+
+RichTextDocument::RichTextDocument(Arc<Data> data) : data_(rstd::move(data)) {}
+RichTextDocument::RichTextDocument(const RichTextDocument &other) : data_(other.data_.clone()) {}
+RichTextDocument::RichTextDocument(RichTextDocument &&) noexcept = default;
+auto RichTextDocument::operator=(RichTextDocument other) noexcept -> RichTextDocument & {
+    data_ = rstd::move(other.data_);
+    return *this;
+}
+RichTextDocument::~RichTextDocument() = default;
+
+auto RichTextDocument::from_html(ref<str> source) -> Result<RichTextDocument, RichTextError> {
+    auto html = veccss::html::parse(source);
+    if (html.is_err())
+        return Err(rich_text_error(html.unwrap_err()));
+    auto parsed = html.unwrap();
+    auto styles = veccss::compute_styles(parsed.tree, parsed.sheets.as_slice());
+    if (styles.is_err())
+        return Err(rich_text_error(styles.unwrap_err()));
+    const auto revision = next_document_revision.fetch_add(Serial(1), Ordering::Relaxed);
+    if (revision == ~Serial {})
+        rstd::panic("rich text document revision exhausted");
+    return Ok(RichTextDocument(Arc<Data>::make(Data { rstd::move(parsed), styles.unwrap(), revision })));
+}
+}
+
+namespace vui::rich_text_detail {
+auto canvas_color(veccss::Color color) -> Color {
+    return Color::from_srgba8(color.red, color.green, color.blue, color.alpha).unwrap();
+}
+
+auto css_rect(vectext::Rect rect) -> veccss::Rect { return { rect.x, rect.y, rect.width, rect.height }; }
+auto canvas_rect(veccss::Rect rect) -> Rect { return { rect.x, rect.y, rect.width, rect.height }; }
+
+auto text_alignment(veccss::TextAlign value) -> TextAlignment {
+    switch (value) {
+    case veccss::TextAlign::Center:
+        return TextAlignment::Center;
+    case veccss::TextAlign::End:
+        return TextAlignment::End;
+    case veccss::TextAlign::Left:
+        return TextAlignment::Left;
+    case veccss::TextAlign::Right:
+        return TextAlignment::Right;
+    case veccss::TextAlign::Justify:
+    case veccss::TextAlign::Start:
+        return TextAlignment::Start;
+    }
+    return TextAlignment::Start;
+}
+
+auto text_direction(veccss::Direction value) -> TextDirection {
+    switch (value) {
+    case veccss::Direction::Ltr:
+        return TextDirection::LeftToRight;
+    case veccss::Direction::Rtl:
+        return TextDirection::RightToLeft;
+    case veccss::Direction::Auto:
+        return TextDirection::Auto;
+    }
+    return TextDirection::Auto;
+}
+
+struct Paragraph {
+    TextLayout layout;
+    Color base;
+    TextColors colors;
+    TextDecorations decorations;
+    TextInlineImages inline_images;
+};
+
+struct TextAdapter {
+    UiDocument &document;
+
+    auto layout(const veccss::TextRequest &request) const -> Result<veccss::ParagraphLayout, veccss::Error> {
+        Vec<vectext::TextFontSpan> fonts;
+        Vec<TextColorSpan> colors;
+        Vec<TextDecorationSpan> decorations;
+        for (const auto &span : request.spans) {
+            const TextRange range { span.range.begin, span.range.end };
+            const auto &style = span.style;
+            const auto color = canvas_color(style.color);
+            const auto bold = style.font_weight >= 600;
+            if (bold != (request.style.font_weight >= 600) || style.italic != request.style.italic ||
+                style.font_size != request.style.font_size) {
+                fonts.push({ range, Some(bool(bold)), Some(bool(style.italic)), Some(Scalar(style.font_size)) });
+            }
+            if (style.color != request.style.color)
+                colors.push({ range, color });
+            if (style.underline || style.strike) {
+                constexpr Color clear { 0, 0, 0, 0 };
+                decorations.push({ .range = range, .underline = style.underline ? color : clear, .strikethrough = style.strike ? color : clear });
+            }
+        }
+        Vec<vectext::TextInlineObject> objects;
+        for (const auto &image : request.images) {
+            const auto descent = image.vertical_align == veccss::VerticalAlign::Middle ? image.size.height * .4 : 0;
+            const auto ascent = image.size.height - descent;
+            objects.push({ { image.range.begin, image.range.end }, image.size.width, ascent, descent, { 0, -ascent, image.size.width, image.size.height } });
+        }
+        auto font_spans = vectext::TextFontSpans::create(request.text, fonts.as_slice());
+        auto text_colors = TextColors::create(request.text, colors.as_slice());
+        auto text_decorations = TextDecorations::create(request.text, decorations.as_slice());
+        auto inline_objects = vectext::TextInlineObjects::create(request.text, objects.as_slice());
+        if (!font_spans || !text_colors || !text_decorations || !inline_objects)
+            return Err(veccss::Error::Backend);
+        const auto unwrapped = request.white_space == veccss::WhiteSpace::Pre ||
+                               request.white_space == veccss::WhiteSpace::NoWrap;
+        auto laid_out = document.shape_text({
+            .text = request.text,
+            .family = request.style.font_family->is_empty() ? "sans"_str : request.style.font_family,
+            .size = request.style.font_size,
+            .width = Some(Scalar(request.width)),
+            .direction = text_direction(request.direction),
+            .wrap = unwrapped ? TextWrap::None : TextWrap::WordOrCharacter,
+            .bold = request.style.font_weight >= 600,
+            .italic = request.style.italic,
+            .alignment = text_alignment(request.alignment),
+            .inline_objects = inline_objects.unwrap(),
+            .font_spans = font_spans.unwrap(),
+            .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
+        });
+        if (!laid_out)
+            return Err(veccss::Error::Backend);
+        auto layout = laid_out.unwrap();
+        auto layout_objects = layout.inline_objects();
+        Vec<Option<TextInlineImage>> image_frames;
+        for (usize i {}; i < layout_objects.objects().len(); ++i)
+            image_frames.push(Option<TextInlineImage> {});
+        auto pending_images = TextInlineImages::create_pending(rstd::move(layout_objects), image_frames.as_slice());
+        if (!pending_images)
+            return Err(veccss::Error::Backend);
+        const auto bounds = layout.logical_bounds();
+        veccss::ParagraphLayout result { .size = { bounds.width, bounds.height } };
+        for (const auto &placed : layout.inline_boxes())
+            result.images.push({ placed.object, css_rect(placed.ink) });
+        for (veccss::Index i = 0; usize(i) < request.links.len(); ++i) {
+            const auto range = request.links[usize(i)].range;
+            auto boxes = layout.range_boxes({ range.begin, range.end });
+            if (!boxes)
+                return Err(veccss::Error::Backend);
+            for (const auto &box : *boxes)
+                result.links.push({ i, css_rect(box.bounds) });
+        }
+        result.data = Some(Arc<dyn<rstd::any::Any>>::make(Paragraph {
+            rstd::move(layout),
+            canvas_color(request.style.color),
+            text_colors.unwrap(),
+            text_decorations.unwrap(),
+            pending_images.unwrap() }));
+        return Ok(rstd::move(result));
+    }
+};
+
+struct PaintAdapter {
+    Canvas &canvas;
+    const HashMap<ref<str>, Option<ImageData>> &images;
+
+    void fill(veccss::Rect rect, veccss::Color color) const {
+        canvas.fill(Shape::rectangle(canvas_rect(rect)), canvas_color(color));
+    }
+    void text(const veccss::ParagraphLayout &paragraph, veccss::Point point) const {
+        if (!paragraph.data)
+            return;
+        auto data = rstd::any::downcast_ref<Paragraph>(paragraph.data->deref());
+        if (data)
+            canvas.text(TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, TextColors((*data)->colors), TextDecorations((*data)->decorations), TextInlineImages((*data)->inline_images));
+    }
+    void image(ref<str> source, veccss::Rect rect) const {
+        if (auto entry = images.get(source); entry && entry->get().is_some()) {
+            const auto &pixels = *entry->get();
+            canvas.image(ImageData(pixels), canvas_rect(rect), { 0, 0, Scalar(pixels.width()), Scalar(pixels.height()) });
+        }
+    }
+};
+
+}
+
+namespace rstd {
+using namespace vui::rich_text_detail;
+
+template <>
+struct Impl<veccss::TextBackend, TextAdapter> : ImplBase<TextAdapter> {
+    auto layout(const veccss::TextRequest &request) const -> Result<veccss::ParagraphLayout, veccss::Error> {
+        return self().layout(request);
+    }
+};
+template <>
+struct Impl<veccss::PaintSink, PaintAdapter> : ImplBase<PaintAdapter> {
+    void fill(veccss::Rect rect, veccss::Color color) const { self().fill(rect, color); }
+    void text(const veccss::ParagraphLayout &paragraph, veccss::Point point) const { self().text(paragraph, point); }
+    void image(ref<str> source, veccss::Rect rect) const { self().image(source, rect); }
+};
+}
+
+namespace vui::rich_text_detail {
+
+struct View {
+    RichTextDocument source;
+    RichTextOptions options;
+    HashMap<ref<str>, Option<ImageData>> images;
+    Option<Rc<veccss::Layout>> measured;
+    Option<Rc<veccss::Layout>> placed;
+
+    View(RichTextDocument source, RichTextOptions options)
+        : source(rstd::move(source)), options(rstd::move(options)) {
+        if (this->options.image)
+            for (const auto &node : this->source.data_->html.tree.nodes()) {
+                const auto resource = node.resource.as_str();
+                if (node.role == veccss::ContentRole::Image && !resource->is_empty() && !images.contains_key(resource))
+                    images.insert(resource, (*this->options.image)(resource));
+            }
+    }
+
+    auto revision() const -> Serial { return source.data_->revision; }
+
+    auto layout(UiDocument &document, Scalar width) const -> Result<Rc<veccss::Layout>, UiError> {
+        const TextAdapter adapter { document };
+        const auto &data = *source.data_;
+        auto result = veccss::layout(data.html.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref());
+        if (result.is_err())
+            return Err(result.unwrap_err() == veccss::Error::Limit ? UiError::Limit : UiError::LayoutFailed);
+        return Ok(rstd::rc::make_rc<veccss::Layout>(result.unwrap()));
+    }
+
+    void activate(Serial id) const {
+        if (!placed || !options.on_link)
+            return;
+        const auto layout = placed->clone();
+        for (const auto &link : layout->link_occurrences())
+            if (Serial(link.id) == id) {
+                const auto &box = layout->links()[usize(link.boxes[usize()])];
+                (*options.on_link)(RichTextLink { id, String::make(box.target.as_str()), String::make(link.label.as_str()) });
+                return;
+            }
+    }
+};
+
+struct RichTextLayout {
+    Rc<View> view;
+    UiDocument &document;
+
+    auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
+        auto width = constraints.max_width;
+        if (!width)
+            if (const auto viewport = context.parent_viewport_constraints())
+                width = viewport->max_width;
+        if (!width)
+            return Err(UiError::InvalidValue);
+        if (*width == 0) {
+            if (!context.measuring_intrinsics())
+                view.get()->measured = None();
+            return Ok(Size {});
+        }
+        auto layout = rstd_try(view.get()->layout(document, *width));
+        const auto size = layout->size();
+        if (!context.measuring_intrinsics())
+            view.get()->measured = Some(rstd::move(layout));
+        return Ok(Size { size.width, size.height });
+    }
+
+    auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+        auto &content = *view.get();
+        if (size.width == 0 || size.height == 0) {
+            content.placed = None();
+            context.request_paint();
+            return context.set_text_link_projection({}, content.revision());
+        }
+
+        Rc<veccss::Layout> layout;
+        if (content.measured && (*content.measured)->size().width == size.width) {
+            layout = content.measured->clone();
+        } else {
+            layout = rstd_try(content.layout(document, size.width));
+            content.measured = Some(layout.clone());
+        }
+
+        TextLinkProjection links;
+        if (content.options.on_link) {
+            Vec<VisibleTextLink> regions;
+            for (const auto &link : layout->link_occurrences()) {
+                Vec<TextRangeBox> boxes;
+                for (const auto index : link.boxes) {
+                    const auto box = layout->links()[usize(index)].bounds;
+                    const auto left = rstd::cmp::max(Scalar(0), box.x);
+                    const auto top = rstd::cmp::max(Scalar(0), box.y);
+                    const auto right = rstd::cmp::min(size.width, box.x + box.width);
+                    const auto bottom = rstd::cmp::min(size.height, box.y + box.height);
+                    if (left < right && top < bottom)
+                        boxes.push({ 0, { left, top, right - left, bottom - top }, 0 });
+                }
+                if (!boxes.is_empty())
+                    regions.push({ Serial(link.id), {}, String::make(link.label.as_str()), rstd::move(boxes) });
+            }
+            auto projection = TextLinkProjection::from_regions(rstd::move(regions));
+            if (projection.is_err())
+                return Err(UiError::LayoutFailed);
+            links = projection.unwrap();
+        }
+        rstd_try(context.set_text_link_projection(rstd::move(links), content.revision()));
+        content.placed = Some(rstd::move(layout));
+        context.request_paint();
+        return Ok(empty {});
+    }
+};
+
+struct RichTextPaint {
+    Rc<View> view;
+    using Node = RichTextPaint;
+
+    auto eq(const RichTextPaint &other) const noexcept -> bool { return Rc<View>::ptr_eq(view, other.view); }
+    auto ne(const RichTextPaint &other) const noexcept -> bool { return !eq(other); }
+    auto create() const -> compose::ComposeResult<Node> { return Ok(Node(*this)); }
+    auto update(Node &node, compose::BehaviorContext &) const -> compose::ComposeResult<empty> {
+        node.view = view.clone();
+        return Ok(empty {});
+    }
+
+    auto attach(compose::BehaviorContext &context, rstd::rc::Weak<RichTextPaint> receiver)
+        -> compose::ComposeResult<compose::EffectLease>;
+
+    auto paint(PaintContext &context) -> Result<empty, UiError> {
+        if (!view->placed)
+            return Ok(empty {});
+        const auto size = context.size();
+        const auto padding = context.style().layout.padding;
+        const Rect content { 0, 0, size.width - 2 * padding, size.height - 2 * padding };
+        if (content.width <= 0 || content.height <= 0)
+            return Ok(empty {});
+        auto &canvas = context.canvas();
+        canvas.save();
+        canvas.transform({ 1, 0, 0, 1, padding, padding });
+        canvas.clip(Shape::rectangle(content));
+        const PaintAdapter adapter { canvas, view->images };
+        (*view->placed)->paint(dyn<veccss::PaintSink>::from_ref(adapter).as_ref(), Some(veccss::Rect { 0, 0, content.width, content.height }));
+        canvas.restore();
+        return Ok(empty {});
+    }
+};
+
+struct RichTextElement {
+    Rc<View> view;
+
+    auto prepare(compose::PrepareContext &context, Option<UiId> previous, NodeStyle style)
+        -> compose::ComposeResult<UiNodeRef>;
+};
+}
+
+namespace rstd {
+using namespace vui::rich_text_detail;
+
+template <>
+struct Impl<vui::Layout, RichTextLayout> : ImplBase<RichTextLayout> {
+    auto measure(vui::LayoutMeasureContext &context, vui::LayoutConstraints constraints) -> Result<vui::Size, vui::UiError> {
+        return self().measure(context, constraints);
+    }
+    auto arrange(vui::LayoutArrangeContext &context, vui::Size size) -> Result<empty, vui::UiError> {
+        return self().arrange(context, size);
+    }
+};
+template <>
+struct Impl<vui::compose::ElementAdapter, RichTextElement> : ImplBase<RichTextElement> {
+    auto prepare(vui::compose::PrepareContext &context, Option<vui::UiId> previous, vui::NodeStyle style)
+        -> vui::compose::ComposeResult<vui::UiNodeRef> {
+        return self().prepare(context, previous, style);
+    }
+};
+template <>
+struct Impl<vui::Paint, RichTextPaint> : ImplBase<RichTextPaint> {
+    auto paint(vui::PaintContext &context) -> Result<empty, vui::UiError> { return self().paint(context); }
+};
+}
+
+namespace vui::rich_text_detail {
+auto RichTextPaint::attach(compose::BehaviorContext &context, rstd::rc::Weak<RichTextPaint> receiver)
+    -> compose::ComposeResult<compose::EffectLease> {
+    auto binding = context.document().bind_paint(context.target(), rstd::move(receiver));
+    if (binding.is_err())
+        return Err(compose::ComposeError(compose::ComposeStage::Effect, Some(binding.unwrap_err())));
+    return Ok(compose::EffectLease([binding = binding.unwrap()]() mutable {
+        binding.disconnect();
+    }));
+}
+
+auto RichTextElement::prepare(compose::PrepareContext &context, Option<UiId> previous, NodeStyle style)
+    -> compose::ComposeResult<UiNodeRef> {
+    const auto node = previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
+    context.style(node, style);
+    context.edit().layout(node, RichTextLayout { view.clone(), context.document() });
+    return Ok(node);
+}
+}
+
+namespace vui::compose {
+auto rich_text(RichTextDocument document, const RichTextOptions &options, source_location source) -> Element {
+    using namespace rich_text_detail;
+    const bool interactive = options.on_link.is_some();
+    auto owned = RichTextOptions {
+        options.on_link ? Some(RichTextLinkAction(*options.on_link)) : None(),
+        options.image ? Some(RichTextImageResolver(*options.image)) : None(),
+    };
+    const auto view = rstd::rc::make_rc<View>(rstd::move(document), rstd::move(owned));
+    auto result = element(RichTextElement { view.clone() }, {}, source)
+                      .behavior(RichTextPaint { view.clone() })
+                      .hit_self(interactive);
+    if (!interactive)
+        return result;
+    return with_text_link_action(rstd::move(result), TextLinkAction([view](Serial id) {
+                                     view->activate(id);
+                                 }));
+}
+}

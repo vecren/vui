@@ -13,6 +13,7 @@ import :scene.composition;
 import :motion.properties;
 import :state.targets;
 import :document.phase;
+import :text.links;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::rc::Rc;
@@ -21,6 +22,11 @@ namespace vui {
 struct DocumentIntrinsicSize {
     LayoutConstraints constraints;
     Size size;
+};
+struct DocumentLayoutTextLinks {
+    TextLinkProjection projection;
+    Point origin;
+    Serial source_revision;
 };
 struct DocumentNode {
     LayoutKind kind;
@@ -51,6 +57,7 @@ struct DocumentNode {
     Transform layout_clip_transform;
     bool layout_has_text_input_area {};
     Option<Rect> layout_text_input_area;
+    Option<Box<DocumentLayoutTextLinks>> layout_text_links;
     bool paint_dirty { true };
     Serial repaint_mount {};
     bool premeasured {};

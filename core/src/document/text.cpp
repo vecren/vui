@@ -191,13 +191,10 @@ auto UiDocument::text_fonts_changed() -> Result<empty, UiError> {
         measure_default_text_line_size();
     for (usize index {}; index < slots_.len(); ++index) {
         auto &slot = slots_[index];
-        if (slot.node.is_some() && slot.node->text.is_some()) {
+        if (slot.node.is_some() && slot.node->text.is_some())
             (*slot.node->text)->dirty = true;
-            dirty_measure({ session_, static_cast<Index>(index.to_primitive()), slot.generation });
-        }
     }
-    mark_layout_dirty({});
-    changed(false);
+    changed(true);
     return Ok(empty {});
 }
 
@@ -420,9 +417,13 @@ auto UiDocument::text_links_revision(UiId id) const -> Result<Serial, UiError> {
     auto node = resolve(id);
     if (!node)
         return Err(UiError::InvalidId);
-    if (!node->text)
+    if (node->text)
+        return Ok((*node->text)->current_links_revision());
+    if (!node->layout_text_links)
         return Err(UiError::InvalidValue);
-    return Ok((*node->text)->current_links_revision());
+    if (node->arrange_dirty || node->measure_dirty)
+        return Err(UiError::LayoutPending);
+    return Ok((*node->layout_text_links)->source_revision);
 }
 
 auto UiDocument::text_layout(UiId id) -> Result<TextLayout, UiError> {

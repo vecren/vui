@@ -53,7 +53,7 @@ auto text_page(Scalar width) -> cx::Element {
     }
                           .style(panel().background(panel_surface).build())
                           .gap(6);
-    auto rich_text = rich_text_sample(width);
+    auto rich_text = rich_text_sample();
     auto examples = cx::Column {
         rstd::move(typography),
         text_layout_samples(width),

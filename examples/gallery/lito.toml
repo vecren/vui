@@ -31,11 +31,10 @@ options = ["-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Werror=retur
 lito-apk = { version = "0.1.0", condition = 'target.os == "android"' }
 lito-spirv = { version = "0.1.0" }
 vui-compose-plugin = { path = "../../plugin" }
-vui = { workspace = true, features = ["svg"] }
+vui = { workspace = true, features = ["svg", "rich-text"] }
 vui-image = { path = "../../image" }
 vui-host = { workspace = true, condition = 'target.os != "android"' }
 vui-render = { path = "../../render" }
-veccss = { version = "0.1.0", features = ["html"] }
 rstd-std = { workspace = true }
 vui-examples = { workspace = true }
 rstd-nostd = { workspace = true, usage = "link", condition = 'target.os == "linux" || target.os == "windows"' }

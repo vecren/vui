@@ -36,6 +36,17 @@ class TextLinkProjection {
         data_ = rstd::move(other.data_);
         return *this;
     }
+    static auto from_regions(Vec<VisibleTextLink> links) -> Result<TextLinkProjection, TextError> {
+        rstd::collections::HashSet<Serial> ids;
+        for (const auto &link : links) {
+            if (link.boxes.is_empty() || !ids.insert(link.id))
+                return Err(TextError::InvalidValue);
+            for (const auto &box : link.boxes)
+                if (!box.bounds.valid() || !finite(box.baseline))
+                    return Err(TextError::InvalidValue);
+        }
+        return Ok(links.is_empty() ? TextLinkProjection {} : TextLinkProjection(rstd::move(links)));
+    }
     auto links() const -> slice<VisibleTextLink> {
         return data_ ? (*data_)->as_slice() : slice<VisibleTextLink> {};
     }

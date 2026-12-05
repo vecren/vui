@@ -223,6 +223,7 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
     Scalar padding;
     Vec<bool> visited;
     Option<UiError> error;
+    Option<DocumentLayoutTextLinks> text_links;
     ArrangeContext(UiDocument &d, Node &n, UiId i, Scalar p)
         : document(d), node(n), id(i), padding(p) {
         for (usize j {}; j < node.children.len(); ++j)
@@ -293,6 +294,12 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
         }
         node.layout_has_text_input_area = true;
         node.layout_text_input_area = area;
+        return Ok(empty {});
+    }
+    auto set_text_link_projection(TextLinkProjection projection, Serial source_revision) -> Result<empty, UiError> override {
+        if (!source_revision || node.text)
+            return Err(UiError::InvalidValue);
+        text_links = Some(DocumentLayoutTextLinks { rstd::move(projection), { padding, padding }, source_revision });
         return Ok(empty {});
     }
     void request_paint() override { node.paint_dirty = true; }
@@ -770,6 +777,12 @@ auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform 
             return layout_failure(id, LayoutIssue::Strategy, result.unwrap_err());
         if (!context.complete())
             return layout_failure(id, LayoutIssue::MissingChild);
+        if (!context.text_links)
+            node.layout_text_links = None();
+        else if (node.layout_text_links)
+            **node.layout_text_links = rstd::move(context.text_links).unwrap();
+        else
+            node.layout_text_links = Some(Box<DocumentLayoutTextLinks>::make(rstd::move(context.text_links).unwrap()));
     } else {
         const bool row = node.kind == LayoutKind::Row;
         const bool column = node.kind == LayoutKind::Column;
@@ -814,6 +827,7 @@ auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform 
             if (error.is_some())
                 return error;
         }
+        node.layout_text_links = None();
     }
     if (node.viewport.is_some()) {
         auto &view = **node.viewport;

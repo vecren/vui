@@ -2,6 +2,7 @@ export module vui:layout.protocol;
 import :layout.types;
 import :layout.parent_data;
 import :text.types;
+import :text.links;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -57,6 +58,10 @@ class LayoutArrangeContext {
     virtual auto desired_child(usize) -> Result<Size, UiError> = 0;
     virtual auto child_text(usize) -> Result<TextPlacement, UiError> { return Err(UiError::InvalidValue); }
     virtual auto set_text_input_area(Option<Rect>) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
+    // Regions are local to the inner layout. Reflow keeps the nonzero source revision; a new source changes it.
+    virtual auto set_text_link_projection(TextLinkProjection, Serial) -> Result<empty, UiError> {
+        return Err(UiError::InvalidValue);
+    }
     virtual void request_paint() {}
     virtual auto arrange_child(usize, Rect) -> Result<empty, UiError> = 0;
     virtual auto skip_hidden_child(usize) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }

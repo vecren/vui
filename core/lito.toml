@@ -7,12 +7,21 @@ license.workspace = true
 name = "vui"
 module = "vui"
 archive = "vui"
-when = [{ condition = "feature.svg", source-groups = ["svg"] }]
+when = [
+    { condition = "feature.svg", source-groups = ["svg"] },
+    { condition = "feature.rich-text", source-groups = ["rich-text"] },
+]
 
 [source-groups.svg]
 sources = ["src/svg/picture.cppm", "src/svg/picture.cpp"]
 
+[source-groups.rich-text]
+sources = ["src/rich_text/component.cppm", "src/rich_text/component.cpp"]
+
 [features.svg]
+default = false
+
+[features.rich-text]
 default = false
 
 [usage]
@@ -24,4 +33,5 @@ licolor = { workspace = true }
 ligraph = { workspace = true }
 vectext = { workspace = true, pub = true }
 vecsvg = { version = "0.1.0", pub = true, condition = "feature.svg" }
+veccss = { version = "0.1.0", features = ["html"], condition = "feature.rich-text" }
 rstd-std = { workspace = true, pub = true }
