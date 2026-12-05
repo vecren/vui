@@ -14,6 +14,7 @@ class ThreadedFrames {
         Serial surface_request {}, surface_generation {};
         gpu::PresentMode mode { gpu::PresentMode::Fifo };
         Option<Serial> retained_image_cache_bytes;
+        Option<Serial> diagnostics_after_request;
         bool suspended {}, close {}, paced {};
     };
     struct CaptureRequest {
@@ -65,11 +66,11 @@ class ThreadedFrames {
     RenderSnapshot snapshot_;
     struct Diagnostics {
         detail::DiagnosticsOverlay overlay;
-        SurfaceInfo surface;
         Vec<Scalar> intervals_ms;
         Option<DiagnosticCompletion> completion;
     };
     Option<Box<Diagnostics>> diagnostics_;
+    SurfaceInfo diagnostic_surface_;
     bool closing_ {}, windowed_;
     gpu::DrawOptions draw_;
     Serial capture_pending_ {};
@@ -101,12 +102,13 @@ class ThreadedFrames {
         return { Serial(rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive()), {} };
     }
     template <class Backend>
-    static void execute(Backend &renderer, bool windowed, gpu::DrawOptions draw, bool diagnostics,
+    static void execute(Backend &renderer, bool windowed, gpu::DrawOptions draw,
                         rstd::sync::Arc<Channel> channel) {
         FrameExecutor frames(renderer, windowed, draw);
         Option<FramePacket> packet;
         Serial request {}, revision {}, surface_completed {};
         Option<Serial> retained_image_cache_bytes;
+        Option<Serial> diagnostics_after_request;
         Option<CaptureRequest> capture;
         Option<Serial> last_memory_sample_ns;
         Option<vrento::vulkan::GpuMemoryUsage> gpu_memory;
@@ -137,6 +139,12 @@ class ThreadedFrames {
                 frames.set_paced(control.paced);
                 if (windowed)
                     (void)frames.set_present_mode(control.mode);
+                if (diagnostics_after_request != control.diagnostics_after_request) {
+                    diagnostics_after_request = control.diagnostics_after_request;
+                    frames.set_timings(draw.timings || diagnostics_after_request.is_some());
+                    gpu_memory = None();
+                    last_memory_sample_ns = None();
+                }
                 if (control.retained_image_cache_bytes &&
                     retained_image_cache_bytes != control.retained_image_cache_bytes) {
                     retained_image_cache_bytes = control.retained_image_cache_bytes;
@@ -234,7 +242,8 @@ class ThreadedFrames {
             }
             release_pending |= completed != nullptr;
             Option<DiagnosticCompletion> completion;
-            if (diagnostics && completed && completed->frame &&
+            if (diagnostics_after_request && completed && completed->request > *diagnostics_after_request &&
+                completed->frame &&
                 completed->present != Some(gpu::PresentStatus::OutOfDate) &&
                 completed->present != Some(gpu::PresentStatus::Rejected)) {
                 completion = Some(DiagnosticCompletion { *completed->frame, clock().now_ns });
@@ -270,7 +279,7 @@ class ThreadedFrames {
                 events.push(rstd::move(result));
             }
             RenderSnapshot snapshot { renderer.validation_errors(), renderer.draw_stats(), renderer.frame_timings(), renderer.text_cache_stats(), renderer.image_cache_stats(), {}, renderer.pixel_extent() };
-            if (diagnostics) {
+            if (diagnostics_after_request) {
                 if (changed_surface) {
                     gpu_memory = None();
                     last_memory_sample_ns = None();
@@ -355,8 +364,12 @@ class ThreadedFrames {
                     snapshot.draws = channel->snapshot.draws;
                 if (snapshot.timings.is_none())
                     snapshot.timings = channel->snapshot.timings;
-                if (completion)
-                    channel->completion = completion;
+                if (diagnostics_after_request == channel->control.diagnostics_after_request) {
+                    if (completion)
+                        channel->completion = completion;
+                } else {
+                    snapshot.gpu_memory = None();
+                }
                 channel->snapshot = rstd::move(snapshot);
                 auto ready = packet.is_none() && !stopped && !control.close && !changing_surface &&
                              status.fault.is_none() && !frames.production_wait(clock().now_ns);
@@ -389,8 +402,7 @@ class ThreadedFrames {
                    gpu::DrawOptions draw = { .timings = true }, bool diagnostics = false)
         : session_(session), channel_(rstd::sync::Arc<Channel>::make(rstd::move(waker))), windowed_(windowed),
           draw_(draw) {
-        if (diagnostics)
-            diagnostics_ = Some(Box<Diagnostics>::make());
+        set_diagnostics_enabled(diagnostics);
     }
     ThreadedFrames(const ThreadedFrames &) = delete;
     ~ThreadedFrames();
@@ -399,8 +411,8 @@ class ThreadedFrames {
         if (worker_.is_some() || closing_)
             return Err(gpu::Error { gpu::Stage::State });
         auto spawned =
-            rstd::thread::spawn([&renderer, windowed = windowed_, draw = draw_, diagnostics = diagnostics_.is_some(), channel = channel_.clone()]() mutable {
-                execute(renderer, windowed, draw, diagnostics, rstd::move(channel));
+            rstd::thread::spawn([&renderer, windowed = windowed_, draw = draw_, channel = channel_.clone()]() mutable {
+                execute(renderer, windowed, draw, rstd::move(channel));
             });
         if (spawned.is_err())
             return Err(gpu::Error { gpu::Stage::State });
@@ -410,6 +422,7 @@ class ThreadedFrames {
     void join();
     auto request() -> Result<Serial, FrameRequestError>;
     void set_surface(VkExtent2D extent, Serial generation);
+    auto set_diagnostics_enabled(bool enabled) -> bool;
     void set_diagnostic_surface(const SurfaceInfo &surface);
     void set_suspended(bool value);
     void set_frame_opportunity(Option<Serial> sequence, FrameTiming timing);

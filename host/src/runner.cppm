@@ -101,6 +101,7 @@ class SessionRunner {
     SessionRunner(const SessionRunner &) = delete;
     void request_close() { request_close_ = true; }
     void request_redraw() { request_redraw_ = true; }
+    void set_diagnostics(DiagnosticsOptions options) { diagnostics_ = options; }
     void set_frame_interval(Serial nanoseconds) { frames_.set_frame_interval(nanoseconds); }
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
         auto previous = frames_.requested_present_mode();

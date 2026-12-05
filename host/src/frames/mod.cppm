@@ -391,6 +391,7 @@ class FrameExecutor {
     }
     // Uses the same monotonic clock as pump and wait_milliseconds; zero removes the limit.
     void set_frame_interval(Serial nanoseconds) { frame_interval_ns_ = nanoseconds; }
+    void set_timings(bool enabled) { options_.timings = enabled; }
     auto production_wait(Serial now) const -> Index {
         return presentation_limited() ? 1 : Index((interval_remaining(now) + 999'999) / 1'000'000);
     }

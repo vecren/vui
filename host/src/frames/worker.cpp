@@ -41,20 +41,33 @@ void ThreadedFrames::collect() {
     channel_->changed.notify_one();
 }
 
+auto ThreadedFrames::set_diagnostics_enabled(bool enabled) -> bool {
+    if (closing_ || enabled == diagnostics_.is_some())
+        return false;
+    diagnostics_ = enabled ? Some(Box<Diagnostics>::make()) : None();
+    auto lock = channel_->mutex.lock().unwrap();
+    auto &control = channel_->control;
+    // Completions from before this toggle do not belong to the new sample history.
+    control.diagnostics_after_request = enabled ? Some(Serial(next_request_)) : None();
+    channel_->completion = None();
+    channel_->snapshot.gpu_memory = None();
+    ++control.revision;
+    channel_->changed.notify_one();
+    return true;
+}
+
 void ThreadedFrames::set_diagnostic_surface(const SurfaceInfo &surface) {
-    if (!diagnostics_)
-        return;
-    auto &diagnostics = **diagnostics_;
-    if (diagnostics.surface != surface) {
+    if (diagnostics_ && diagnostic_surface_ != surface) {
+        auto &diagnostics = **diagnostics_;
         diagnostics.intervals_ms.clear();
         diagnostics.completion = None();
     }
-    diagnostics.surface = surface;
+    diagnostic_surface_ = surface;
 }
 
 void ThreadedFrames::observe_diagnostic_completion(DiagnosticCompletion completion) {
     auto &diagnostics = **diagnostics_;
-    if (completion.frame.surface_generation != diagnostics.surface.generation)
+    if (completion.frame.surface_generation != diagnostic_surface_.generation)
         return;
     if (auto &previous = diagnostics.completion; previous && completion.observed_ns > previous->observed_ns) {
         auto interval_ns = completion.observed_ns - previous->observed_ns;
@@ -90,7 +103,7 @@ auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
     }
     sample.image_loader = default_image_loader().stats();
     sample.image_cache = snapshot_.images;
-    return diagnostics.overlay.draw(diagnostics.surface, {}, sample);
+    return diagnostics.overlay.draw(diagnostic_surface_, {}, sample);
 }
 
 ThreadedFrames::~ThreadedFrames() {

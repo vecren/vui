@@ -101,7 +101,6 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
         window_.close();
         return connected;
     }
-    options.draw.timings |= options.diagnostics;
     execution_ = Some(Box<Execution>::make(session_, window_.make_waker(detail::WindowWake::Renderer), options.draw, options.diagnostics));
     (*execution_)->frames.set_frame_interval(frame_interval_ns_);
     (void)(*execution_)->frames.set_present_mode(presentation_);
@@ -122,6 +121,13 @@ auto Application::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, 
     if (!opened_ || finished_)
         return Err(gpu::Error { gpu::Stage::State });
     return (*execution_)->frames.set_retained_image_cache_bytes(bytes);
+}
+
+void Application::set_diagnostics_enabled(bool enabled) {
+    if (!opened_ || !(*execution_)->frames.set_diagnostics_enabled(enabled))
+        return;
+    (*execution_)->runner.set_diagnostics({ .timings = enabled });
+    request_redraw();
 }
 
 auto Application::set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
