@@ -322,7 +322,7 @@ struct CubePainter {
                          options.scramble && options.playing ? hold_frames : Index {} });
     }
 
-    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
         const auto reset = state.options.reset != options.reset;
         const auto scramble = state.options.scramble != options.scramble;
         const auto resume = options.playing && !state.options.playing;
@@ -335,7 +335,7 @@ struct CubePainter {
             state.tick = reset ? 0 : hold_frames;
         }
         if (reset) state.orbit = Orbit{};
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 };
 } // namespace

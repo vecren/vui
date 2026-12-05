@@ -1089,14 +1089,11 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
                 report(updated.unwrap_err());
                 continue;
             }
-            if (*updated != ModifierChange::None && slot->modifier.is_some() && slot->modifier->alive()) {
-                auto invalidated = *updated == ModifierChange::Draw
-                                       ? attached.document().invalidate_paint(attached.target())
-                                       : attached.document().invalidate_modifier(attached.target(), slot->role);
-                if (invalidated.is_err()) {
-                    report(ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
-                    continue;
-                }
+            const bool automatic = slot->modifier && slot->modifier->alive() && node.should_auto_invalidate();
+            auto invalidated = attached.apply_invalidation(automatic);
+            if (invalidated.is_err()) {
+                report(ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
+                continue;
             }
             slot.get()->applied = behavior.element.clone();
         }
@@ -1112,10 +1109,14 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
             slot.get()->modifier = Some(bound.unwrap());
         }
         auto started = node.attach(attached);
-        if (started.is_ok())
-            slot.get()->lease = Some(started.unwrap());
-        else
+        if (started.is_err()) {
             report(started.unwrap_err());
+            continue;
+        }
+        slot.get()->lease = Some(started.unwrap());
+        auto invalidated = attached.apply_invalidation();
+        if (invalidated.is_err())
+            report(ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
     }
     if (draft.instance->id.is_some()) {
         Vec<NodeStateKey> order;

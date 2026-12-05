@@ -363,7 +363,7 @@ struct FourierPainter {
         return Ok(Node { options, recording });
     }
 
-    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
         const auto reset = state.options.preset_revision != options.preset_revision;
         const auto rebuild = state.options.circles != options.circles;
         const auto resume = options.playing && !state.options.playing;
@@ -373,7 +373,7 @@ struct FourierPainter {
         if (reset) state.reset();
         else if (rebuild)
             for (auto &curve : state.contours) curve.rebuild(options.circles);
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 };
 

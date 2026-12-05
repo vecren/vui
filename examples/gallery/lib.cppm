@@ -101,9 +101,9 @@ struct TabKeys {
     bool vertical;
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node = *this;
-        return Ok(cx::ModifierChange::None);
+        return Ok(empty {});
     }
 
     void handle(EventContext &context, const RoutedEvent &event) {

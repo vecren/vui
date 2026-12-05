@@ -41,10 +41,10 @@ struct FocusPolicyBehavior {
     Rc<ElementFocusRoute> route, restore_route;
 
     auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
-    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<empty> {
         if (state.properties && *state.properties == properties && state.route.get() == route.get() &&
             state.restore_route.get() == restore_route.get())
-            return Ok(ModifierChange::None);
+            return Ok(empty {});
         Option<Box<FocusRoute>> dispatch;
         if (route || restore_route) {
             dispatch = Some(Box<FocusRoute>::make([route = route, restore = restore_route, signal = context.signal()](
@@ -62,7 +62,7 @@ struct FocusPolicyBehavior {
         state.properties = Some(FocusProperties(properties));
         state.route = route;
         state.restore_route = restore_route;
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 
@@ -94,9 +94,9 @@ struct FocusChangedBehavior {
     FocusChangedAction changed;
 
     auto create() const -> ComposeResult<Node> { return Ok(Node { changed }); }
-    auto update(Node &state, BehaviorContext &) const -> ComposeResult<ModifierChange> {
+    auto update(Node &state, BehaviorContext &) const -> ComposeResult<empty> {
         state.changed = changed;
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 }
@@ -120,14 +120,14 @@ struct FocusRequesterBehavior {
     FocusRequester requester;
 
     auto create() const -> ComposeResult<Node> { return Ok(Node { requester, {} }); }
-    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<empty> {
         if (!requester.targets_)
             return Err(effect_error(InputError::Unavailable));
         auto mount = context.document().mount_state(context.target());
         if (mount.is_err())
             return Err(ComposeError(ComposeStage::Effect, Some(mount.unwrap_err())));
         if (state.entry && state.entry->mount == mount->generation && requester.same_instance(state.requester))
-            return Ok(ModifierChange::None);
+            return Ok(empty {});
         if (state.entry)
             state.entry.get()->lifetime.disconnect();
         state.requester = requester;
@@ -146,7 +146,7 @@ struct FocusRequesterBehavior {
             mount->generation,
             rstd::move(binding) });
         targets.push(state.entry.downgrade());
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 

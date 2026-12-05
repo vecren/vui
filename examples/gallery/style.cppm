@@ -57,12 +57,13 @@ struct ControlFinish {
     using Node = ControlFinish;
     bool highlight{}, focused{};
 
+    auto eq(const ControlFinish &other) const noexcept -> bool { return highlight == other.highlight; }
+    auto ne(const ControlFinish &other) const noexcept -> bool { return !eq(other); }
+
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node { highlight }); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
-        if (node.highlight == highlight)
-            return Ok(cx::ModifierChange::None);
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node.highlight = highlight;
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 
     void handle(EventContext &context, const RoutedEvent &event) {

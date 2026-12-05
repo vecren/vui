@@ -47,9 +47,9 @@ struct PhaseDecorationDescriptor {
     auto create() const -> cx::ComposeResult<Node> {
         return Ok(Node { active });
     }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node.active = active;
-        return Ok(cx::ModifierChange::Layout);
+        return Ok(empty {});
     }
 };
 

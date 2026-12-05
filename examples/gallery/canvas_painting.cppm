@@ -83,10 +83,11 @@ void draw_rosette(Canvas &canvas, Size size) {
 
 struct PaintingArtwork {
     using Node = PaintingArtwork;
+    static constexpr bool auto_invalidate = false;
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node {}); }
-    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
-        return Ok(cx::ModifierChange::None);
+    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
+        return Ok(empty {});
     }
 
     auto draw(ModifierDrawContext &modifier) -> Result<empty, UiError> {
@@ -209,9 +210,11 @@ struct PaintingPainter {
     };
 
     CanvasPaintingOptions options;
+    auto eq(const PaintingPainter &other) const noexcept -> bool { return options == other.options; }
+    auto ne(const PaintingPainter &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node { options }); }
 
-    auto update(Node &state, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &state, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         if (state.options.clear != options.clear) {
             state.pen = None();
             state.strokes.clear();
@@ -221,7 +224,7 @@ struct PaintingPainter {
             state.pen = None();
         }
         state.options = options;
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 };
 } // namespace

@@ -99,9 +99,11 @@ auto make_demo() -> Result<EffectDemo, EffectError> {
 
 struct EffectPainter {
     using Node = EffectPainter;
+    static constexpr bool auto_invalidate = false;
+
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node {}); }
-    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
-        return Ok(cx::ModifierChange::None);
+    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
+        return Ok(empty {});
     }
     auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
         static const auto demo = make_demo();

@@ -282,10 +282,13 @@ struct SvgPainter {
     using Node = SvgPainter;
     CanvasSvgOptions options;
 
+    auto eq(const SvgPainter &other) const noexcept -> bool { return options == other.options; }
+    auto ne(const SvgPainter &other) const noexcept -> bool { return !eq(other); }
+
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node.options = options;
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 
     auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {

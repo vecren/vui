@@ -141,7 +141,7 @@ struct MeasureBinding {
     compose::State<Option<MeasureRequest>> requested;
 
     auto create() const -> ComposeResult<Node> { return Ok(Node { owner.clone(), requested }); }
-    auto update(Node &node, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+    auto update(Node &node, BehaviorContext &context) const -> ComposeResult<empty> {
         if (node.owner.get() != owner.get() || node.requested.value().id() != requested.value().id()) {
             if (node.attached)
                 node.owner.get()->lease = None();
@@ -153,7 +153,7 @@ struct MeasureBinding {
             if (connected.is_err())
                 return Err(connected.unwrap_err());
         }
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 } // namespace

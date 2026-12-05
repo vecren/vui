@@ -257,7 +257,7 @@ struct LongPressBehavior {
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
         return Ok(empty {});
     }
-    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<empty> {
         if (state.options.delay_ns != options.delay_ns || state.options.slop != options.slop)
             state.cancel_press();
         state.options = options;
@@ -268,7 +268,7 @@ struct LongPressBehavior {
             if (result.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(result.unwrap_err())));
         }
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 } // namespace

@@ -19,9 +19,9 @@ struct PointerCursorBehavior {
     PointerCursors cursors;
 
     auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
-    auto update(Node &node, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+    auto update(Node &node, BehaviorContext &context) const -> ComposeResult<empty> {
         if (node.cursors == cursors)
-            return Ok(ModifierChange::None);
+            return Ok(empty {});
         auto result = context.session().input().set_pointer_cursors(context.target(), cursors);
         if (result.is_err()) {
             auto error = ComposeError(ComposeStage::Effect);
@@ -29,7 +29,7 @@ struct PointerCursorBehavior {
             return Err(error);
         }
         node.cursors = cursors;
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 }

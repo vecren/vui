@@ -112,9 +112,9 @@ class View {
         using Node = GameInput;
         MoveAction move;
         auto create() const -> cx::ComposeResult<Node> { return Ok(Node { move }); }
-        auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
             node.move = move;
-            return Ok(cx::ModifierChange::None);
+            return Ok(empty {});
         }
     };
     struct BoardSwipe {
@@ -162,9 +162,9 @@ class View {
         using Node = BoardSwipe;
         MoveAction move;
         auto create() const -> cx::ComposeResult<Node> { return Ok(Node { move }); }
-        auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
             node.move = move;
-            return Ok(cx::ModifierChange::None);
+            return Ok(empty {});
         }
     };
     struct BoardLayout {
@@ -254,6 +254,8 @@ class View {
             .style(NodeStyleBuilder {}.width(210).height(height).transform({ 1, 0, 0, 1, origin.x, origin.y }).visible(visible).build());
     }
     struct BoardDecoration {
+        static constexpr bool auto_invalidate = false;
+
         auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
             auto &paint = context.paint();
             auto size = paint.size();
@@ -269,8 +271,8 @@ class View {
     struct BoardDecorationDescriptor {
         using Node = BoardDecoration;
         auto create() const -> cx::ComposeResult<Node> { return Ok(Node {}); }
-        auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
-            return Ok(cx::ModifierChange::None);
+        auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
+            return Ok(empty {});
         }
     };
     [[vui::compose]]

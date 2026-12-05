@@ -81,7 +81,7 @@ struct ObserveNode {
 
     auto create() const -> ComposeResult<Node> { return Ok(Node { .source = source, .refresh = refresh, .apply = apply }); }
 
-    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<empty> {
         if (state.attached && (state.source.id() != source.id() || state.refresh != refresh)) {
             auto connected = state.connect(source, context);
             if (connected.is_err())
@@ -90,7 +90,7 @@ struct ObserveNode {
         state.source = source;
         state.refresh = refresh;
         state.apply = apply;
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 }

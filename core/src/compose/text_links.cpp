@@ -138,9 +138,9 @@ struct TextLinkBehavior {
     using Node = TextLinkNode;
     TextLinkAction activate;
     auto create() const -> ComposeResult<Node> { return Ok(Node { activate }); }
-    auto update(Node &node, BehaviorContext &) const -> ComposeResult<ModifierChange> {
+    auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
         node.activate = activate;
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 } // namespace

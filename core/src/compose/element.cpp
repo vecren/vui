@@ -24,11 +24,11 @@ struct SemanticsModifier {
     SemanticsProperties properties;
 
     auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
-    auto update(Node &, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+    auto update(Node &, BehaviorContext &context) const -> ComposeResult<empty> {
         auto described = context.session().semantics().set(context.target(), properties.clone());
         if (described.is_err())
             return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 }

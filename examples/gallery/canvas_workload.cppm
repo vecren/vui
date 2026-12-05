@@ -224,14 +224,14 @@ struct CanvasPainter {
         return Ok(Node { count, playing, recording, make_particles(count) });
     }
 
-    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
         const auto resume = playing && !state.playing;
         if (resume && state.driver.is_some() && context.session().motion().request(*state.driver).is_err())
             return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
         if (state.count != count) state.particles = make_particles(count);
         state.count = count;
         state.playing = playing;
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 };
 

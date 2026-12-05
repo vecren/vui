@@ -3,11 +3,33 @@ import :types;
 using namespace rstd::prelude;
 
 export namespace vui::compose {
+class CompositionRuntime;
+
 class BehaviorContext {
     UiSession &session_;
     UiId target_;
     NodeStateKey role_;
     rstd::rc::Weak<ComposeSignal> signal_;
+    bool draw_requested_ {}, layout_requested_ {};
+    friend class CompositionRuntime;
+
+    auto apply_invalidation(bool automatic = false) -> Result<empty, UiError> {
+        const bool layout = rstd::exchange(layout_requested_, false);
+        const bool draw = rstd::exchange(draw_requested_, false);
+        if (layout) {
+            auto invalidated = document().invalidate_layout(target_);
+            if (invalidated.is_err())
+                return invalidated;
+        }
+        if (automatic) {
+            auto invalidated = document().invalidate_modifier(target_, role_);
+            if (invalidated.is_err())
+                return invalidated;
+        }
+        if (draw)
+            return document().invalidate_paint(target_);
+        return Ok(empty {});
+    }
 
   public:
     BehaviorContext(UiSession &session, UiId target, NodeStateKey role, rstd::rc::Weak<ComposeSignal> signal = {})
@@ -17,6 +39,9 @@ class BehaviorContext {
     auto target() const -> UiId { return target_; }
     auto role() const -> NodeStateKey { return role_; }
     auto signal() const -> rstd::rc::Weak<ComposeSignal> { return signal_; }
+    // Requests are applied after a successful update or attach.
+    void invalidate_draw() { draw_requested_ = true; }
+    void invalidate_layout() { layout_requested_ = true; }
 };
 
 struct ModifierNodeLifecycle {
@@ -52,6 +77,7 @@ struct AttachedModifierNode {
     virtual auto attach(BehaviorContext &) -> ComposeResult<EffectLease> = 0;
     virtual auto input() const -> bool = 0;
     virtual auto modifier() const -> bool = 0;
+    virtual auto should_auto_invalidate() const -> bool = 0;
     virtual auto bind_modifier(UiDocument &, UiId, NodeStateKey) -> Result<Binding, UiError> = 0;
     virtual auto prepare_input(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &, UiNodeRef,
                                NodeStateKey) -> Result<Binding, InputError> = 0;
@@ -71,6 +97,11 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
     auto input() const -> bool override { return rstd::Impled<Node, vui::Behavior>; }
     auto modifier() const -> bool override {
         return rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>;
+    }
+    auto should_auto_invalidate() const -> bool override {
+        if constexpr (requires { Node::auto_invalidate; })
+            return Node::auto_invalidate;
+        return true;
     }
     auto bind_modifier(UiDocument &document, UiId target, NodeStateKey role) -> Result<Binding, UiError> override {
         if constexpr (rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>)

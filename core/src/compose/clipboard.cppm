@@ -95,13 +95,13 @@ struct ClipboardButton {
 
     auto create() const -> ComposeResult<Node> { return Ok(Node { text.clone(), complete }); }
 
-    auto update(Node &state, BehaviorContext &) const -> ComposeResult<ModifierChange> {
+    auto update(Node &state, BehaviorContext &) const -> ComposeResult<empty> {
         if (state.text != text) {
             state.pending = None();
             state.text = text.clone();
         }
         state.complete = complete;
-        return Ok(ModifierChange::None);
+        return Ok(empty {});
     }
 };
 } // namespace

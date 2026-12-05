@@ -259,7 +259,7 @@ auto UiDocument::invalidate_modifier(UiId id, NodeStateKey role) -> Result<empty
         return Err(UiError::InvalidId);
     for (const auto &entry : node->modifiers)
         if (entry.role == role && entry.binding.alive()) {
-            node->paint_dirty = true;
+            node->paint_dirty |= entry.receiver->drawing();
             const bool layout = entry.receiver->layout();
             changed(layout, Some(id), "invalidate_modifier", layout && !layout_dirty_ && collect_trace_ ? entry.receiver->diagnostic_type() : "");
             return Ok(empty {});

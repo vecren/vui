@@ -236,8 +236,8 @@ struct FadeDriver {
     Rc<FadePlayback> player;
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
-    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
-        return Ok(cx::ModifierChange::None);
+    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
+        return Ok(empty {});
     }
 
     auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node>)

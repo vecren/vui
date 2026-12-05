@@ -25,13 +25,14 @@ struct MeterPaint {
     using Node = MeterPaint;
     Scalar fraction;
 
+    auto eq(const MeterPaint &other) const noexcept -> bool { return fraction == other.fraction; }
+    auto ne(const MeterPaint &other) const noexcept -> bool { return !eq(other); }
+
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
 
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
-        if (node.fraction == fraction)
-            return Ok(cx::ModifierChange::None);
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node.fraction = fraction;
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 
     auto draw(ModifierDrawContext &modifier) -> Result<empty, UiError> {
@@ -100,15 +101,17 @@ auto output_meter(Scalar value) -> cx::Element {
 
 struct PreviewPaint {
     using Node = PreviewPaint;
+    static constexpr bool auto_invalidate = false;
     ControlSettings settings;
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
 
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
         if (node.settings == settings)
-            return Ok(cx::ModifierChange::None);
+            return Ok(empty {});
         node.settings = settings;
-        return Ok(cx::ModifierChange::Draw);
+        context.invalidate_draw();
+        return Ok(empty {});
     }
 
     auto draw(ModifierDrawContext &modifier) -> Result<empty, UiError> {
@@ -186,11 +189,9 @@ struct rstd::Impl<vui::compose::ModifierNodeElement, examples::gallery::detail::
 
     auto create() const -> vui::compose::ComposeResult<Node> { return rstd::Ok(Node { .inset = self().inset }); }
 
-    auto update(Node &node, vui::compose::BehaviorContext &) const -> vui::compose::ComposeResult<vui::compose::ModifierChange> {
-        if (node.inset == self().inset)
-            return rstd::Ok(vui::compose::ModifierChange::None);
+    auto update(Node &node, vui::compose::BehaviorContext &) const -> vui::compose::ComposeResult<empty> {
         node.inset = self().inset;
-        return rstd::Ok(vui::compose::ModifierChange::Draw);
+        return rstd::Ok(empty {});
     }
 };
 
@@ -232,9 +233,9 @@ struct PointerObserver {
     Option<PointerKey> pointer;
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node { state }); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node.state = state;
-        return Ok(cx::ModifierChange::None);
+        return Ok(empty {});
     }
 
     void handle(EventContext &, const RoutedEvent &event) {
@@ -264,9 +265,9 @@ struct DragCapture {
     Option<PointerKey> pointer;
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node { state }); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node.state = state;
-        return Ok(cx::ModifierChange::None);
+        return Ok(empty {});
     }
 
     void move(EventContext &context, const RoutedEvent &event, bool dragging) {
@@ -319,9 +320,9 @@ struct CaptureShortcuts {
     cx::State<CaptureDemoState> state;
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node.state = state;
-        return Ok(cx::ModifierChange::None);
+        return Ok(empty {});
     }
 
     void handle(EventContext &context, const RoutedEvent &event) {

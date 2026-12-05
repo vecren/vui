@@ -5,10 +5,6 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
-enum class ModifierChange { None,
-                            Draw,
-                            Layout };
-
 struct ModifierNodeElement;
 
 namespace detail {
@@ -27,7 +23,7 @@ struct ModifierNodeElement {
         using Node = detail::ModifierNodeFor<Self>;
 
         auto create() const -> ComposeResult<Node> { return rstd::trait_call<0>(this); }
-        auto update(Node &node, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+        auto update(Node &node, BehaviorContext &context) const -> ComposeResult<empty> {
             return rstd::trait_call<1>(this, node, context);
         }
     };
@@ -42,7 +38,7 @@ struct ErasedModifierNodeElement {
     virtual auto equivalent(const ErasedModifierNodeElement &) const -> bool = 0;
     virtual auto create() const -> ComposeResult<Rc<AttachedModifierNode>> = 0;
     virtual auto validate(const AttachedModifierNode &) const -> ComposeResult<empty> = 0;
-    virtual auto update(AttachedModifierNode &, BehaviorContext &) const -> ComposeResult<ModifierChange> = 0;
+    virtual auto update(AttachedModifierNode &, BehaviorContext &) const -> ComposeResult<empty> = 0;
 };
 
 template <rstd::Impled<ModifierNodeElement> T>
@@ -70,7 +66,7 @@ struct ModifierNodeElementModel final : ErasedModifierNodeElement {
         else
             return Ok(empty {});
     }
-    auto update(AttachedModifierNode &node, BehaviorContext &context) const -> ComposeResult<ModifierChange> override {
+    auto update(AttachedModifierNode &node, BehaviorContext &context) const -> ComposeResult<empty> override {
         auto &receiver = *static_cast<AttachedModifierNodeModel<Node> &>(node).receiver.get();
         return rstd::as<ModifierNodeElement>(value).update(receiver, context);
     }

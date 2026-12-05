@@ -47,10 +47,15 @@ struct ChoiceMark {
     bool checked{};
     Color color;
 
+    auto eq(const ChoiceMark &other) const noexcept -> bool {
+        return kind == other.kind && checked == other.checked && color == other.color;
+    }
+    auto ne(const ChoiceMark &other) const noexcept -> bool { return !eq(other); }
+
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node = *this;
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 
     auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
@@ -119,9 +124,9 @@ struct ChoiceKeys {
     usize index;
 
     auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node = *this;
-        return Ok(cx::ModifierChange::None);
+        return Ok(empty {});
     }
 
     void handle(EventContext &context, const RoutedEvent &event) {

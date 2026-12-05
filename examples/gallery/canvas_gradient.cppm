@@ -124,17 +124,19 @@ struct GradientPainter {
     };
 
     CanvasGradientOptions options;
+    auto eq(const GradientPainter &other) const noexcept -> bool { return options == other.options; }
+    auto ne(const GradientPainter &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> cx::ComposeResult<Node> {
         Node node { options };
         node.rebuild();
         return Ok(rstd::move(node));
     }
-    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         const auto changed_space = node.options.perceptual != options.perceptual;
         node.options = options;
         if (changed_space)
             node.rebuild();
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 };
 } // namespace

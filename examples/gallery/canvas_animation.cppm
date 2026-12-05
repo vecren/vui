@@ -239,12 +239,14 @@ struct AnimationPainter {
     };
 
     CanvasAnimationOptions options;
+    auto eq(const AnimationPainter &other) const noexcept -> bool { return options == other.options; }
+    auto ne(const AnimationPainter &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> cx::ComposeResult<Node> {
         return Ok(Node(options));
     }
 
-    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<cx::ModifierChange> {
-        if (options == state.options) return Ok(cx::ModifierChange::None);
+    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
+        if (options == state.options) return Ok(empty {});
         if (state.driver && context.session().motion().request(*state.driver).is_err())
             return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
         if (options.playing != state.options.playing) state.last_sample = None();
@@ -254,7 +256,7 @@ struct AnimationPainter {
                 track.retarget(options.target, options.damping, track_masses[i]);
         }
         state.options = options;
-        return Ok(cx::ModifierChange::Draw);
+        return Ok(empty {});
     }
 };
 } // namespace
