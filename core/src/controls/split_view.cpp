@@ -12,20 +12,33 @@ auto ui_error(UiError error) -> ControlError { return { Some(error), {} }; }
 auto input_error(InputError error) -> ControlError { return { {}, Some(error) }; }
 
 struct SplitState {
+    struct Grip {
+        Option<SplitResizeRange> resize;
+        Option<SplitSide> edge;
+        SplitAxisLayout expanded;
+    };
+    struct Preview {
+        SplitSide side;
+        Scalar extent, expanded_extent;
+        auto operator==(const Preview &) const -> bool = default;
+        auto progress() const -> Scalar { return expanded_extent > 0 ? extent / expanded_extent : 0; }
+    };
     struct Grab {
         PointerKey pointer;
         SequenceId sequence;
-        SplitResizeRange range;
+        Grip grip;
         Scalar origin;
         Size viewport;
         Transform content_to_surface;
         bool captured {};
+        Scalar leading_floor {}, trailing_floor {};
+        Option<Preview> preview;
     };
     struct Pane {
         SpringTransition spring { 1 };
         Scalar progress { 1 };
         Option<Scalar> expanded_extent;
-        bool expanded { true }, running {}, clipped_to_zero {}, enabled { true };
+        bool expanded { true }, running {}, clipped_to_zero {}, enabled { true }, report_completion {};
         Serial generation {};
         Binding completion;
     };
@@ -34,6 +47,8 @@ struct SplitState {
     UiId view;
     SplitViewParts parts;
     SplitLayout settings;
+    SplitCollapseAnchors collapse_anchors;
+    Option<SpringSpec> collapse_transition;
     Pane panes[2];
     Option<Scalar> preferences[2][2];
     Option<Size> viewport;
@@ -55,17 +70,41 @@ struct SplitState {
         return preferences[horizontal() ? 0 : 1][side == SplitSide::Leading ? 0 : 1];
     }
     auto host(UiId id) const -> usize { return id == parts.leading ? usize(0) : usize(1); }
+    static auto index(SplitSide side) -> usize { return side == SplitSide::Leading ? usize(0) : usize(1); }
+    static auto extent(SplitAxisLayout axis, SplitSide side) -> Scalar {
+        return side == SplitSide::Leading ? axis.leading : axis.trailing;
+    }
     auto pane_node(usize i) const -> UiId { return i == usize(0) ? parts.leading : parts.trailing; }
     auto pane_limits(usize i) const -> const SplitPaneExtent & {
         return i == usize(0) ? settings.axis.leading : settings.axis.trailing;
     }
     auto pane_visible(usize i) const -> bool {
-        return pane_limits(i).visible && (panes[i.to_primitive()].expanded || panes[i.to_primitive()].running);
+        const auto &pane = panes[i.to_primitive()];
+        const auto *active = preview(i);
+        return pane_limits(i).visible && (pane.expanded || pane.running || (active && active->extent > 0));
+    }
+    auto preview(usize i) const -> const Preview * {
+        return grab && grab->preview && index(grab->preview->side) == i ? &*grab->preview : nullptr;
+    }
+    auto pane_progress(usize i) const -> Scalar {
+        const auto *active = preview(i);
+        return active ? active->progress() : panes[i.to_primitive()].progress;
+    }
+    auto reveals_pane(usize i) const -> bool {
+        return panes[i.to_primitive()].running || preview(i);
+    }
+    auto edge_divider() const -> Option<SplitSide> {
+        if (!settings.axis.leading.visible || !settings.axis.trailing.visible)
+            return None();
+        if (collapse_anchors.leading && pane_progress(usize(0)) == 0 && panes[1].expanded)
+            return Some(SplitSide::Leading);
+        if (collapse_anchors.trailing && pane_progress(usize(1)) == 0 && panes[0].expanded)
+            return Some(SplitSide::Trailing);
+        return None();
     }
     auto main_extent(Size size) const -> Scalar { return horizontal() ? size.width : size.height; }
     auto host_layout_extent(usize i, Scalar viewport_extent) const -> Scalar {
-        return panes[i.to_primitive()].running ? rstd::cmp::max(viewport_extent, pane_limits(i).minimum)
-                                               : viewport_extent;
+        return reveals_pane(i) ? rstd::cmp::max(viewport_extent, pane_limits(i).minimum) : viewport_extent;
     }
     auto resolved_layout() const -> SplitLayout {
         auto value = settings;
@@ -76,13 +115,21 @@ struct SplitState {
             value.axis.trailing.preferred = *previous[1];
         value.axis.leading.visible = pane_visible(usize(0));
         value.axis.trailing.visible = pane_visible(usize(1));
-        auto reveal = [](const Pane &pane) -> SplitPaneReveal {
+        value.edge_divider = edge_divider();
+        auto reveal = [&](usize i) -> SplitPaneReveal {
+            if (const auto *active = preview(i))
+                return { active->progress(), Some(Scalar(active->expanded_extent)) };
+            const auto &pane = panes[i.to_primitive()];
             return { pane.progress, pane.expanded_extent };
         };
-        if (panes[0].running || panes[1].running)
-            value.reveal = Some(SplitAxisReveal { reveal(panes[0]), reveal(panes[1]) });
+        const auto leading_revealing = reveals_pane(usize(0));
+        const auto trailing_revealing = reveals_pane(usize(1));
+        if (leading_revealing || trailing_revealing)
+            value.reveal = Some(SplitAxisReveal { reveal(usize(0)), reveal(usize(1)) });
         else
             value.reveal = None();
+        value.preserve_divider_extent = (leading_revealing && collapse_anchors.leading) ||
+                                        (trailing_revealing && collapse_anchors.trailing);
         return value;
     }
     void refresh_expanded_extents(Size size) {
@@ -119,7 +166,7 @@ struct SplitState {
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         if (context.node_id() != view) {
             auto i = host(context.node_id());
-            if (panes[i.to_primitive()].running) {
+            if (reveals_pane(i)) {
                 auto clipped = context.set_clip({ true, { 0, 0, size.width, size.height }, 0 });
                 if (!clipped)
                     return clipped;
@@ -140,14 +187,27 @@ struct SplitState {
             viewport = Some(size);
         return placed;
     }
-    auto resize_range() const -> Option<SplitResizeRange> {
+    auto grip_target() const -> Option<Grip> {
         if (!parts.divider || !viewport || !pointer_available)
             return None();
-        auto range = resolved_layout().axis.resize_range(horizontal() ? viewport->width : viewport->height);
-        return range ? range.unwrap() : None<SplitResizeRange>();
+        const auto available = main_extent(*viewport);
+        const auto layout = resolved_layout();
+        auto range = layout.axis.resize_range(available);
+        if (!range)
+            return None();
+        if (!collapse_anchors.leading && !collapse_anchors.trailing)
+            return *range ? Some(Grip { .resize = range.unwrap() }) : None<Grip>();
+        if (available < layout.axis.leading.minimum + layout.axis.divider + layout.axis.trailing.minimum ||
+            layout.axis.divider == 0 ||
+            (!layout.edge_divider && (!layout.axis.leading.visible || !layout.axis.trailing.visible)))
+            return None();
+        auto axis = layout.axis;
+        axis.leading.visible = axis.trailing.visible = true;
+        auto expanded = axis.layout(available);
+        return expanded ? Some(Grip { range.unwrap(), layout.edge_divider, expanded.unwrap() }) : None<Grip>();
     }
     auto status() const -> SplitViewStatus {
-        const bool resizable = resize_range().is_some();
+        const bool resizable = grip_target().is_some();
         return { settings.orientation, resizable, grab && grab->captured, resizable && !hovered.is_empty() };
     }
     void publish() {
@@ -162,11 +222,19 @@ struct SplitState {
     void cancel_grab() {
         if (!grab)
             return;
-        const auto old = grab.take().unwrap();
+        const auto old = discard_grab();
         auto &router = session.input();
         // Geometry observers run in a routing scope; the router queues this cancellation.
         if (parts.divider && router.captured(old.pointer.pointer, old.pointer.device) == parts.divider)
             (void)router.cancel_subtree(*parts.divider);
+    }
+    auto discard_grab() -> Grab {
+        auto old = grab.take().unwrap();
+        if (old.preview) {
+            (void)sync_hosts();
+            (void)session.document().invalidate_layout(view);
+        }
+        return old;
     }
     auto sync_hosts() -> Result<empty, UiError> {
         auto &ui = session.document();
@@ -206,18 +274,24 @@ struct SplitState {
         pane.completion = rstd::move(observer).unwrap();
         return Ok(empty {});
     }
-    auto set_expanded(usize i, bool expanded, Option<SpringSpec> spring) -> Result<empty, ControlError> {
+    auto set_expanded(usize i, bool expanded, Option<SpringSpec> spring, Option<Preview> from = {})
+        -> Result<empty, ControlError> {
         auto &pane = panes[i.to_primitive()];
-        if (pane.expanded == expanded)
+        const auto changed = pane.expanded != expanded;
+        if (!changed && !from)
             return Ok(empty {});
         auto &ui = session.document();
         auto now = ui.animation_sample_time().unwrap_or(0);
         pane.completion.disconnect();
         ++pane.generation;
         pane.expanded = expanded;
+        pane.report_completion = changed;
         const bool animate = spring && viewport && presented && pane_limits(i).visible;
         if (animate) {
-            if (pane.clipped_to_zero)
+            if (from) {
+                pane.spring.snap(from->progress(), now);
+                pane.expanded_extent = Some(Scalar(from->expanded_extent));
+            } else if (pane.clipped_to_zero)
                 pane.spring.snap(0, now);
             pane.spring.retarget(expanded ? 1 : 0, now, *spring);
             pane.running = true;
@@ -236,7 +310,7 @@ struct SplitState {
         auto invalidated = ui.invalidate_layout(pane_node(i));
         if (!invalidated)
             return Err(ui_error(invalidated.unwrap_err()));
-        if (!animate && viewport && presented && pane_limits(i).visible) {
+        if (changed && !animate && viewport && presented && pane_limits(i).visible) {
             auto done = complete_after_layout(i);
             if (!done)
                 return Err(ui_error(done.unwrap_err()));
@@ -257,7 +331,7 @@ struct SplitState {
         auto invalidated = session.document().invalidate_layout(pane_node(i));
         if (!invalidated)
             return invalidated;
-        return notify ? complete_after_layout(i) : Result<empty, UiError>(Ok(empty {}));
+        return notify && pane.report_completion ? complete_after_layout(i) : Result<empty, UiError>(Ok(empty {}));
     }
     void view_placed(const Option<RelativeGeometry> &placement) {
         presented = placement && placement->visible;
@@ -313,6 +387,71 @@ struct SplitState {
         auto value = horizontal() ? point.x : point.y;
         return finite(value) ? Some(value) : None<Scalar>();
     }
+    auto drag_floor(const Grip &grip, SplitSide side) const -> Scalar {
+        if (!grip.resize)
+            return extent(grip.expanded, side);
+        if (grip.resize->side == side)
+            return grip.resize->minimum;
+        auto axis = resolved_layout().axis;
+        auto &fixed = grip.resize->side == SplitSide::Leading ? axis.leading : axis.trailing;
+        fixed.preferred = grip.resize->maximum;
+        auto geometry = axis.layout(main_extent(*viewport));
+        return extent(geometry ? *geometry : grip.expanded, side);
+    }
+    static auto preview_travel(const Grab &drag, SplitSide side, Scalar delta) -> Scalar {
+        const auto leading = side == SplitSide::Leading;
+        const auto inward = leading ? delta : -delta;
+        const auto floor = leading ? drag.leading_floor : drag.trailing_floor;
+        return drag.grip.edge ? inward : floor - extent(drag.grip.expanded, side) - inward;
+    }
+    void resize(const SplitResizeRange &range, Scalar delta, UiDocument &ui) {
+        auto extent = range.preferred_after(delta);
+        auto &value = preferred(range.side);
+        if (extent && (!value || *value != *extent) && ui.invalidate_layout(view))
+            value = Some(Scalar(*extent));
+    }
+    void update_drag(Scalar delta, UiDocument &ui) {
+        auto &drag = *grab;
+        if (!drag.grip.edge && drag.grip.resize)
+            resize(*drag.grip.resize, delta, ui);
+        Option<Preview> next;
+        if (drag.grip.edge) {
+            const auto side = *drag.grip.edge;
+            const auto distance = preview_travel(drag, side, delta);
+            const auto expanded = extent(drag.grip.expanded, side);
+            if (distance > 0 && expanded > 0)
+                next = Some(Preview { side, rstd::min(distance, expanded), expanded });
+        } else {
+            const auto side = delta < 0 ? SplitSide::Leading : SplitSide::Trailing;
+            const auto leading = side == SplitSide::Leading;
+            const auto floor = leading ? drag.leading_floor : drag.trailing_floor;
+            const auto distance = preview_travel(drag, side, delta);
+            if ((leading ? collapse_anchors.leading : collapse_anchors.trailing) && distance > 0)
+                next = Some(Preview { side, rstd::cmp::max(Scalar {}, floor - distance), floor });
+        }
+        if (drag.preview == next)
+            return;
+        const bool sync = !drag.preview || !next || drag.preview->side != next->side ||
+                          (drag.preview->extent == 0) != (next->extent == 0);
+        drag.preview = next;
+        if (sync)
+            (void)sync_hosts();
+        (void)ui.invalidate_layout(view);
+    }
+    void finish_grab(EventContext &context, Scalar delta) {
+        (void)context.release_pointer();
+        if (finite(delta))
+            update_drag(delta, context.document());
+        const auto drag = grab.take().unwrap();
+        if (!drag.preview)
+            return;
+        const auto side = drag.preview->side;
+        const auto crossed = finite(delta) && preview_travel(drag, side, delta) >= collapse_anchors.threshold;
+        const auto expanded = drag.grip.edge ? crossed : !crossed;
+        const auto settled = set_expanded(index(side), expanded, collapse_transition, drag.preview);
+        if (settled && !expanded && !drag.grip.edge && drag.grip.resize)
+            preferred(drag.grip.resize->side) = Some(Scalar(drag.grip.resize->initial));
+    }
     void handle(EventContext &context, const RoutedEvent &event) {
         const auto &in = event.input;
         const PointerKey pointer { in.device, in.pointer };
@@ -324,7 +463,7 @@ struct SplitState {
                     return item != pointer;
                 });
             if (owns && in.type != EventType::PointerLeave)
-                grab = None();
+                (void)discard_grab();
             publish();
             return;
         }
@@ -361,7 +500,7 @@ struct SplitState {
         auto transform = snapshot->content_to_surface(view);
         auto point = transform ? position(in.position, *transform) : None<Scalar>();
         if (in.type == EventType::PointerDown) {
-            if (!point || !resize_range())
+            if (!point || !grip_target())
                 return;
             auto now = context.document().animation_sample_time().unwrap_or(0);
             bool settled {};
@@ -373,29 +512,28 @@ struct SplitState {
                 }
             if (settled && !sync_hosts())
                 return;
-            auto range = resize_range();
-            if (!range || !point)
+            auto target = grip_target();
+            if (!target)
                 return;
             auto mode =
                 in.pointer_kind == PointerKind::Mouse ? PointerCaptureMode::Exclusive : PointerCaptureMode::Routed;
             if (!context.capture_pointer(mode))
                 return;
-            grab = Some(Grab { pointer, in.sequence, *range, *point, *viewport, *transform, session.input().captured(pointer.pointer, pointer.device) == parts.divider });
+            const auto leading_floor = collapse_anchors.leading ? drag_floor(*target, SplitSide::Leading) : 0;
+            const auto trailing_floor = collapse_anchors.trailing ? drag_floor(*target, SplitSide::Trailing) : 0;
+            grab = Some(Grab { pointer, in.sequence, *target, *point, *viewport, *transform,
+                               session.input().captured(pointer.pointer, pointer.device) == parts.divider,
+                               leading_floor, trailing_floor });
         } else {
             if (!point || !viewport || *viewport != grab->viewport || *transform != grab->content_to_surface) {
-                grab = None();
+                (void)discard_grab();
                 (void)context.release_pointer();
             } else if (grab->captured) {
-                auto extent = grab->range.preferred_after(*point - grab->origin);
-                if (extent) {
-                    auto &value = preferred(grab->range.side);
-                    if ((!value || *value != *extent) && context.document().invalidate_layout(view))
-                        value = Some(Scalar(*extent));
-                }
-                if (in.type == EventType::PointerUp) {
-                    grab = None();
-                    (void)context.release_pointer();
-                }
+                const auto delta = *point - grab->origin;
+                if (in.type == EventType::PointerUp)
+                    finish_grab(context, delta);
+                else if (finite(delta))
+                    update_drag(delta, context.document());
             }
         }
         context.prevent_default();
@@ -411,7 +549,7 @@ auto state_for(UiDocument &ui, UiId id) -> Rc<SplitState> {
 }
 auto valid(const SplitLayout &layout) -> bool {
     return (layout.orientation == SplitOrientation::Horizontal || layout.orientation == SplitOrientation::Vertical) &&
-           !layout.reveal && layout.axis.layout().is_ok();
+           !layout.reveal && !layout.edge_divider && !layout.preserve_divider_extent && layout.axis.layout().is_ok();
 }
 } // namespace
 
@@ -534,6 +672,29 @@ auto SplitView::status(UiDocument &ui, UiId view) -> Result<SplitViewStatus, UiE
     return state ? Result<SplitViewStatus, UiError>(Ok(state.get()->status())) : Err(UiError::InvalidId);
 }
 
+auto SplitView::set_collapse_anchors(UiDocument &ui, UiId view, SplitCollapseAnchors anchors,
+                                     Option<SpringSpec> transition) -> Result<empty, ControlError> {
+    auto state = state_for(ui, view);
+    if (!state)
+        return Err(ui_error(UiError::InvalidId));
+    if (!finite(anchors.threshold) || anchors.threshold <= 0 || (transition && !transition->valid()))
+        return Err(ui_error(UiError::InvalidValue));
+    auto &value = *state.get();
+    value.collapse_transition = transition;
+    if (value.collapse_anchors == anchors)
+        return Ok(empty {});
+    value.collapse_anchors = anchors;
+    value.cancel_grab();
+    auto visibility = value.sync_hosts();
+    if (!visibility)
+        return Err(ui_error(visibility.unwrap_err()));
+    auto invalidated = ui.invalidate_layout(view);
+    if (!invalidated)
+        return Err(ui_error(invalidated.unwrap_err()));
+    value.publish();
+    return Ok(empty {});
+}
+
 auto SplitView::set_divider_cursors(UiDocument &ui, UiId view, PointerCursors cursors) -> Result<empty, ControlError> {
     auto state = state_for(ui, view);
     if (!state)
@@ -555,8 +716,10 @@ auto SplitView::pane_status(UiDocument &ui, UiId view, SplitSide side) -> Result
         return Err(UiError::InvalidId);
     if (side != SplitSide::Leading && side != SplitSide::Trailing)
         return Err(UiError::InvalidValue);
-    const auto &pane = state.get()->panes[side == SplitSide::Leading ? 0 : 1];
-    return Ok(SplitPaneStatus { pane.expanded, pane.running || pane.completion.alive(), pane.progress });
+    const auto i = SplitState::index(side);
+    const auto &pane = state.get()->panes[i.to_primitive()];
+    return Ok(SplitPaneStatus { pane.expanded, state.get()->reveals_pane(i) || pane.completion.alive(),
+                               state.get()->pane_progress(i) });
 }
 
 auto SplitView::set_expanded(UiDocument &ui, UiId view, SplitSide side, bool expanded, Option<SpringSpec> spring)

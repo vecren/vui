@@ -10,6 +10,7 @@ struct SplitViewOptions {
     bool leading_expanded { true }, trailing_expanded { true };
     Option<SpringSpec> transition;
     PointerCursors divider_cursors;
+    SplitCollapseAnchors collapse_anchors;
     auto operator==(const SplitViewOptions &) const -> bool = default;
 };
 

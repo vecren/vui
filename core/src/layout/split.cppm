@@ -13,11 +13,13 @@ struct SplitLayout {
     SplitAxis axis;
     SplitOrientation orientation { SplitOrientation::Horizontal };
     Option<SplitAxisReveal> reveal;
+    Option<SplitSide> edge_divider;
+    bool preserve_divider_extent {};
 
     auto operator==(const SplitLayout &) const -> bool = default;
     auto shows_divider() const -> bool {
-        return axis.leading.visible && axis.trailing.visible && axis.divider > 0 &&
-               (!reveal || reveal->shows_divider());
+        return axis.divider > 0 && (edge_divider || (axis.leading.visible && axis.trailing.visible &&
+                                                    (!reveal || reveal->shows_divider())));
     }
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
@@ -44,7 +46,7 @@ struct SplitLayout {
                     return Err(skipped.unwrap_err());
                 continue;
             }
-            auto extent = slot_extent(geometry, i);
+            auto extent = slot_extent(geometry, i, main_size);
             const auto child_limits = horizontal() ? LayoutConstraints { Some(extent), cross_max, extent, cross_floor }
                                                    : LayoutConstraints { cross_max, Some(extent), cross_floor, extent };
             auto measured = context.measure_child(i, child_limits);
@@ -76,9 +78,9 @@ struct SplitLayout {
                     return skipped;
                 continue;
             }
-            const auto extent = slot_extent(geometry, i);
+            const auto extent = slot_extent(geometry, i, main);
             const auto offset = i == usize(0) ? 0 : i == usize(1) ? geometry.trailing_offset()
-                                                                  : geometry.leading;
+                                                                  : divider_offset(geometry, main, extent);
             const auto slot = horizontal() ? Rect { offset, 0, extent, cross } : Rect { 0, offset, cross, extent };
             auto placed = context.place_child(i, { slot, { slot.width, slot.height }, {} });
             if (!placed)
@@ -99,9 +101,19 @@ struct SplitLayout {
         return i == usize(0) ? axis.leading.visible : i == usize(1) ? axis.trailing.visible
                                                                     : shows_divider();
     }
-    static auto slot_extent(SplitAxisLayout geometry, usize i) -> Scalar {
+    auto slot_extent(SplitAxisLayout geometry, usize i, Scalar main) const -> Scalar {
+        if (i == usize(2) && (edge_divider || preserve_divider_extent))
+            return rstd::min(axis.divider, main);
         return i == usize(0) ? geometry.leading : i == usize(1) ? geometry.trailing
                                                                 : geometry.divider;
+    }
+    auto divider_offset(SplitAxisLayout geometry, Scalar main, Scalar extent) const -> Scalar {
+        if (edge_divider)
+            return *edge_divider == SplitSide::Trailing ? main - extent : 0;
+        if (preserve_divider_extent)
+            return rstd::cmp::max(Scalar {}, rstd::min(main - extent,
+                                                     geometry.leading + (geometry.divider - extent) / 2));
+        return geometry.leading;
     }
 };
 } // namespace vui

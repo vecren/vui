@@ -25,6 +25,13 @@ struct SplitPaneCompletion {
     bool expanded;
 };
 
+struct SplitCollapseAnchors {
+    bool leading {}, trailing {};
+    // Extra travel past the expanded minimum, or inward travel from a collapsed edge.
+    Scalar threshold { 24 };
+    auto operator==(const SplitCollapseAnchors &) const -> bool = default;
+};
+
 class SplitView {
     using Observer = Box<rstd::dyn<rstd::FnMut<void(SplitViewStatus)>>>;
     using CompletionObserver = Box<rstd::dyn<rstd::FnMut<void(SplitPaneCompletion)>>>;
@@ -37,6 +44,8 @@ class SplitView {
     static auto configure(UiDocument &, UiId view, SplitLayout) -> Result<empty, ControlError>;
     static auto status(UiDocument &, UiId view) -> Result<SplitViewStatus, UiError>;
     static auto set_divider_cursors(UiDocument &, UiId view, PointerCursors) -> Result<empty, ControlError>;
+    static auto set_collapse_anchors(UiDocument &, UiId view, SplitCollapseAnchors, Option<SpringSpec> = {})
+        -> Result<empty, ControlError>;
     static auto pane_status(UiDocument &, UiId view, SplitSide) -> Result<SplitPaneStatus, UiError>;
     static auto set_expanded(UiDocument &, UiId view, SplitSide, bool expanded, Option<SpringSpec> = {})
         -> Result<empty, ControlError>;
