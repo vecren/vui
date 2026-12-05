@@ -108,6 +108,19 @@ class UiDocument {
     Vec<rstd::rc::Weak<UiTargetState>> value_targets_;
     Vec<UiId> observed_viewports_;
     bool pending_viewports_{};
+    struct TextLayoutObserver {
+        UiId target;
+        Signal<void(const Option<TextLayout> &)> changed;
+        BindingGuard subscriber;
+        Option<Serial> published;
+        Serial mount{};
+        bool initialized{};
+        explicit TextLayoutObserver(UiId id) : target(id) {}
+    };
+    Vec<Rc<TextLayoutObserver>> text_layout_observers_;
+    Serial observed_text_revision_{}, observed_text_layout_revision_{};
+    bool pending_text_layouts_{};
+    auto dispatch_text_layout_callbacks(const UiUpdate &snapshot) -> Result<empty, UiError>;
     struct GeometryObservations {
         struct NodeKey {
             UiId id;
@@ -338,6 +351,7 @@ class UiDocument {
             Option<Node> fresh;
             Option<NodeStyle> style;
             Option<Box<TextContent>> text;
+            bool text_links_only{};
             Option<Box<ImageContent>> image;
             Vec<UiId> children;
             Option<UiId> parent;
@@ -751,6 +765,7 @@ class UiDocument {
     auto set_text_decorations(UiId id, TextDecorations decorations) -> Result<empty, UiError>;
     auto set_text_decorations(UiId id, slice<TextDecorationSpan> spans) -> Result<empty, UiError>;
     auto set_text_inline_images(UiId id, TextInlineImages images) -> Result<empty, UiError>;
+    auto text_links_revision(UiId id) const -> Result<Serial, UiError>;
     auto text_layout(UiId id) -> Result<TextLayout, UiError>;
     auto text_placement(UiId id) -> Result<TextPlacement, UiError>;
     auto text_error(UiId id) -> Result<Option<TextError>, UiError>;
@@ -1030,7 +1045,31 @@ class UiDocument {
         bindings_.wake();
         return Ok(rstd::move(binding));
     }
-    auto pending_geometry_callbacks() const -> bool { return geometry_.stale || !geometry_.pending.is_empty(); }
+    auto pending_geometry_callbacks() const -> bool {
+        return geometry_.stale || !geometry_.pending.is_empty() || pending_text_layouts_;
+    }
+    // Observe the mounted node's published text layout without shaping a second layout.
+    auto on_text_layout_changed(UiId id, auto callback) -> Result<Binding, UiError> {
+        auto node = resolve(id);
+        if (!node)
+            return Err(UiError::InvalidId);
+        if (!node->text)
+            return Err(UiError::InvalidValue);
+        if (text_layout_observers_.len() >= usize(4096))
+            return Err(UiError::Limit);
+        auto observer = rstd::rc::make_rc<TextLayoutObserver>(id);
+        auto connected = observer.get()->changed.connect(bindings_, rstd::move(callback));
+        if (connected.is_err())
+            return Err(UiError::Limit);
+        auto binding = rstd::move(connected).unwrap();
+        if (!binding.alive())
+            return Ok(rstd::move(binding));
+        observer.get()->subscriber = binding.guard();
+        text_layout_observers_.push(rstd::move(observer));
+        pending_text_layouts_ = true;
+        bindings_.wake();
+        return Ok(rstd::move(binding));
+    }
     auto dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result<empty, UiError>;
     auto dispatch_geometry_callbacks(const InputSnapshot &snapshot) -> Result<empty, UiError> {
         return dispatch_geometry_callbacks(snapshot.update_);

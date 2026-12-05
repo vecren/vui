@@ -302,6 +302,7 @@ inline auto provide(initializer_list<LocalBinding> values, Element content,
     return provide(rstd::move(owned), rstd::move(content), source);
 }
 auto text(ref<str> value, rstd::source_location source = rstd::source_location::current()) -> Element;
+auto text(UiTextValue value, rstd::source_location source = rstd::source_location::current()) -> Element;
 auto image(ImageData value, rstd::source_location source = rstd::source_location::current()) -> Element;
 auto image(ImageData value, ImageFit fit, rstd::source_location source = rstd::source_location::current())
     -> Element;

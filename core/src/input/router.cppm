@@ -346,7 +346,8 @@ class EventRouter {
     auto continue_focus_search() -> Result<bool, InputError>;
     auto release_focus_search() -> bool;
     auto focus_search_pending() const -> bool { return focus_search_ && !focus_search_->selected; }
-    auto dispatch_semantics(UiId target, SemanticsAction action, Option<SemanticsPosition>) -> Result<bool, InputError>;
+    auto dispatch_semantics(UiId target, SemanticsAction action, Option<SemanticsPosition>, Option<Serial> text_link)
+        -> Result<bool, InputError>;
     static auto event(EventType type, const Pointer &pointer) -> InputEvent;
     void hover(Pointer &pointer, Option<UiId> target);
     void update_hover(Pointer &pointer);

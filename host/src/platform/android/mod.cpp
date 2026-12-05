@@ -142,6 +142,7 @@ auto encode(JNIEnv *env, ref<str> value) -> jstring {
 auto accessibility_class(SemanticsRole role) -> const char * {
     switch (role) {
     case SemanticsRole::Text:
+    case SemanticsRole::Link:
         return "android.widget.TextView";
     case SemanticsRole::Button:
         return "android.widget.Button";
@@ -275,7 +276,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     if (!type)
         return nullptr;
     auto constructor = env->GetMethodID(
-        type, "<init>", "(JIJJJIJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIZZZZZZFFF)V");
+        type, "<init>", "(JIJJJJJIJJJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIZZZZZZZFFF)V");
     if (!constructor || nodes.len() > usize(0x7fffffff))
         return nullptr;
     auto array = env->NewObjectArray(jsize(nodes.len().to_primitive()), type, nullptr);
@@ -311,8 +312,11 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
             !value ? nullptr
                    : env->NewObject(type, constructor, jlong(node.id.node.session), jint(node.id.node.slot),
                                     jlong(node.id.node.generation), jlong(node.id.mount_generation),
+                                    jlong(node.id.text_links_revision), jlong(node.id.text_link.unwrap_or(Serial{})),
                                     jlong(parent.node.session), jint(parent.node.slot), jlong(parent.node.generation),
-                                    jlong(parent.mount_generation), class_name, label, value, jfloat(bounds.x * scale),
+                                    jlong(parent.mount_generation), jlong(parent.text_links_revision),
+                                    jlong(parent.text_link.unwrap_or(Serial{})), class_name, label, value,
+                                    jfloat(bounds.x * scale),
                                     jfloat(bounds.y * scale), jfloat((bounds.x + bounds.width) * scale),
                                     jfloat((bounds.y + bounds.height) * scale), action(SemanticsAction::Activate),
                                     forward ? forward : action(SemanticsAction::ScrollForward),
@@ -324,6 +328,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
                                     position ? collection_count(Some(Index(position->column))) : -1,
                                     jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused),
                                     jboolean(properties.role == SemanticsRole::Tab),
+                                    jboolean(properties.role == SemanticsRole::Link),
                                     jboolean(properties.selected && *properties.selected),
                                     jboolean(properties.password),
                                     progress.minimum, progress.maximum, progress.value);

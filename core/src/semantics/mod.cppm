@@ -8,7 +8,7 @@ using namespace rstd::prelude;
 export namespace vui {
 enum class SemanticsRole {
     Generic, Text, Button, Slider, TextField, ScrollArea, Dialog, Switch, Image, RadioButton, Checkbox, ProgressBar,
-    Tab, TabList
+    Tab, TabList, Link
 };
 
 struct SemanticsCollection {
@@ -46,6 +46,8 @@ struct SemanticsProperties {
 struct SemanticsId {
     UiId node;
     Serial mount_generation{};
+    Serial text_links_revision{};
+    Option<Serial> text_link;
     friend auto operator==(const SemanticsId &, const SemanticsId &) -> bool = default;
 };
 

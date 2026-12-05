@@ -195,6 +195,8 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             auto &old = **node->text;
             auto content = value.text();
             auto color = value.color;
+            const UiTextSpans cleared;
+            const UiTextSpans *spans = value.spans();
             if (entry.before_text.is_some()) {
                 auto &before = *entry.before_text;
                 format = merge_format(text_format(old), before.format(), format);
@@ -202,25 +204,63 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                     content = old.value.as_str();
                 if (before.color == value.color)
                     color = old.color;
+                if (!spans && before.spans())
+                    spans = &cleared;
             }
+            if (!format.line_breaks.matches(content))
+                format.line_breaks = {};
+            if (spans && !spans->matches(content))
+                return fail(UiError::InvalidValue);
             auto changed_value = old.value.as_str() != content;
+            const bool changed_spans =
+                spans && (old.font_spans != spans->fonts || old.colors != spans->colors ||
+                          old.decorations != spans->decorations || old.inline_images != spans->inline_images);
+            const bool changed_links = spans && old.links != spans->links;
+            const bool full_write = entry.existing.is_none() || changed_value || changed_spans ||
+                                    format_changed(old, format) || old.color != color;
             if ((changed_value && value_occupied(*node, UiValueProperty::Text)) ||
                 (old.character_spacing != format.character_spacing &&
                  property_occupied(*node, PresentationProperty::CharacterSpacing)) ||
                 (old.color != color && property_occupied(*node, PresentationProperty::TextColor)))
                 return fail(UiError::PropertyOwned);
-            if (entry.existing.is_none() || changed_value || format_changed(old, format) || old.color != color) {
+            if (full_write || changed_links) {
                 auto text = Box<TextContent>::make();
                 text->value = String::make(content);
                 assign_format(*text, format);
                 text->color = color;
                 text->effects = old.effects;
-                if (!changed_value) {
+                if (spans) {
+                    text->font_spans = spans->fonts;
+                    text->colors = spans->colors;
+                    text->decorations = spans->decorations;
+                    text->inline_images = spans->inline_images;
+                    text->links = spans->links;
+                } else if (!changed_value) {
                     text->colors = TextColors(old.colors);
                     text->decorations = TextDecorations(old.decorations);
                     text->inline_images = TextInlineImages(old.inline_images);
                     text->font_spans = TextFontSpans(old.font_spans);
+                    text->links = old.links;
+                }
+                text->links_revision = old.links_revision;
+                if (old.links != text->links)
+                    text->advance_links_revision();
+                if (!changed_value)
                     text->boundaries = TextBoundaries(old.boundaries);
+                if (!full_write) {
+                    text->width = old.width;
+                    text->height = old.height;
+                    if (old.layout)
+                        text->layout = Some(TextLayout(*old.layout));
+                    text->error = old.error;
+                    text->dirty = old.dirty;
+                    if (!text->dirty && text->layout) {
+                        auto projection = text->links.project(*text->layout);
+                        if (projection.is_err())
+                            return fail(UiError::TextLayoutFailed);
+                        text->link_projection = rstd::move(projection).unwrap();
+                    }
+                    prepared.text_links_only = true;
                 }
                 prepared.text = Some(rstd::move(text));
             }
@@ -465,7 +505,7 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
             auto previous = rstd::move(node->text);
             node->text = rstd::move(entry.text);
             entry.text = rstd::move(previous);
-            node->paint_dirty = true;
+            node->paint_dirty |= !entry.text_links_only;
         }
         if (entry.image.is_some()) {
             auto previous = rstd::move(node->image);
@@ -507,20 +547,21 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
         if (entry.previous_style.is_some())
             style_changed(entry.id, *resolve(entry.id), *entry.previous_style);
         if (entry.created || !entry.states.is_empty() || !entry.patches.is_empty() || entry.children_owner.is_some() ||
-            entry.text.is_some() || entry.image.is_some() || entry.axes.is_some() || entry.layout_changed ||
-            entry.children_changed || (entry.relation_changed && !measured))
+            (entry.text.is_some() && !entry.text_links_only) || entry.image.is_some() || entry.axes.is_some() ||
+            entry.layout_changed || entry.children_changed || (entry.relation_changed && !measured))
             changed(true, Some(entry.id), !collect_trace_ || layout_dirty_ ? "publish" :
                 entry.created ? "publish.create" : entry.children_changed ? "publish.children" :
                 entry.layout_changed ? "publish.layout" : entry.relation_changed ? "publish.relation" :
                 !entry.patches.is_empty() ? "publish.patch" : !entry.states.is_empty() ? "publish.state" :
                 entry.children_owner ? "publish.children_owner" : entry.axes ? "publish.axes" :
-                entry.text ? "publish.text" : "publish.image");
+                entry.text && !entry.text_links_only ? "publish.text" : "publish.image");
         else if (measured) {
             if (auto parent = resolve(entry.id)->parent; parent)
                 dirty_measure(*parent);
             mark_layout_dirty(Some(entry.id), "publish.premeasured");
             changed(false, Some(entry.id));
-        }
+        } else if (entry.text_links_only)
+            changed(false, Some(entry.id));
         if (entry.updated && !entry.created)
             ++report.updated;
     }

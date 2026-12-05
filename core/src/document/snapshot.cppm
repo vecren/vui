@@ -4,6 +4,7 @@ import :node.types;
 import :diagnostics;
 import :modifier.protocol;
 import :persistent_index;
+import :text.links;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -66,6 +67,9 @@ struct UiVisual {
     ModifierGeometry content_geometry;
     UiChildren stacked_children;
     TextInputAction text_input_action{};
+    TextLinkProjection text_links;
+    Point text_links_origin;
+    Serial text_links_revision{}; // Nonzero for declared links even when none are visible.
     auto stacking_children() const -> const UiChildren & {
         return stacked_children.is_empty() ? children : stacked_children;
     }
@@ -78,6 +82,12 @@ struct UiVisual {
             return None();
         auto point = inverse->map(local);
         return finite(point.x) && finite(point.y) ? Some(point) : None<Point>();
+    }
+    auto text_link_at(Point local) const -> Option<Serial> {
+        if (text_links.links().is_empty())
+            return None();
+        auto point = content_position(local);
+        return point ? text_links.hit({point->x - text_links_origin.x, point->y - text_links_origin.y}) : None<Serial>();
     }
 };
 enum class RevealStatus { Contained, Partial, Hidden, NonInvertible };

@@ -45,7 +45,11 @@ class HitTest {
                 }
             }
         }
-        return node->hit_self && node->layout_bounds.contains(local) ? Some(UiId(id)) : None<UiId>();
+        if (!node->hit_self || !node->layout_bounds.contains(local))
+            return None();
+        if (node->text_links_revision && !node->text_link_at(local))
+            return None();
+        return Some(UiId(id));
     }
 
   public:

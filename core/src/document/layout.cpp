@@ -398,6 +398,7 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth, 
                                 text.alignment,
                                 text.line_spacing};
             request.line_height = text.line_height;
+            request.line_advance = text.line_advance;
             request.line_height_alignment = text.line_height_alignment;
             request.hinting = text.hinting;
             request.character_spacing = text.character_spacing;
@@ -409,6 +410,7 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth, 
             request.source = text.source;
             request.line_breaks = text.line_breaks;
             request.whitespace = text.whitespace;
+            request.tab_stop_distance = text.tab_stop_distance;
             if (text.boundaries.present())
                 request.boundaries = &text.boundaries;
             else if (text.layout.is_some() && text.layout->text() == text.value.as_str())
@@ -424,7 +426,9 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth, 
             auto size = result->font_size();
             if (result->inline_objects() != text.inline_images.objects() || result->font_spans() != text.font_spans ||
                 result->line_breaks() != text.line_breaks ||
+                result->tab_stop_distance() != text.tab_stop_distance ||
                 (text.hinting != GlyphHinting::Default && result->hinting() != text.hinting) ||
+                (text.line_advance != TextLineAdvance::LineBox && result->line_advance() != text.line_advance) ||
                 (text.line_height.is_some() && (result->line_height() != text.line_height ||
                                                 result->line_height_alignment() != text.line_height_alignment)) ||
                 (text.auto_size.is_some() &&
@@ -443,6 +447,15 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth, 
             if (intrinsic) {
                 probed = Some(rstd::move(result).unwrap());
             } else {
+                if (!text.links.spans().is_empty()) {
+                    auto projection = text.links.project(*result);
+                    if (projection.is_err()) {
+                        text.error = Some(projection.unwrap_err());
+                        return Err(UiError::TextLayoutFailed);
+                    }
+                    text.link_projection = rstd::move(projection).unwrap();
+                    invalidate_input(id);
+                }
                 text.layout = Some(rstd::move(result).unwrap());
                 text.width = wrap_width;
                 text.height = fit_height;

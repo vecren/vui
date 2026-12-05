@@ -2035,8 +2035,8 @@ auto EventRouter::allows_semantics(const InputSnapshot &snapshot, UiId target) c
     return !closed_ && scopes_.allows(snapshot, target, true);
 }
 
-auto EventRouter::dispatch_semantics(UiId target, SemanticsAction action, Option<SemanticsPosition> position)
-    -> Result<bool, InputError> {
+auto EventRouter::dispatch_semantics(UiId target, SemanticsAction action, Option<SemanticsPosition> position,
+                                     Option<Serial> text_link) -> Result<bool, InputError> {
     if (busy_ || !document_.can_route())
         return Err(InputError::Reentrant);
     if (closed_ || !controls_ || !window_focused_ || update_.is_none())
@@ -2056,7 +2056,10 @@ auto EventRouter::dispatch_semantics(UiId target, SemanticsAction action, Option
         return Ok(focus_ == Some(target));
     }
     begin();
-    InputEvent input{.type = EventType::SemanticAction, .semantic_action = action, .semantic_position = position};
+    InputEvent input{.type = EventType::SemanticAction,
+                     .semantic_action = action,
+                     .semantic_position = position,
+                     .semantic_text_link = text_link};
     auto handled = route(*update_, target, input, true);
     auto result = end();
     if (result.is_err())
@@ -2087,7 +2090,8 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
     bool device_event = input.type == EventType::DeviceLost;
     bool reset_event = input.type == EventType::InputReset;
     bool window_event = input.type == EventType::WindowFocusLost || input.type == EventType::WindowFocusGained;
-    if ((!pointer_event && !pointer_leave && !key_event && !text_event && !clipboard_event && !clipboard_write_event &&
+    if (input.semantic_text_link ||
+        (!pointer_event && !pointer_leave && !key_event && !text_event && !clipboard_event && !clipboard_write_event &&
          !window_event && !wheel_event && !device_event && !reset_event) ||
         (text_event && !transaction_event &&
          (!input.text.present() || (input.type == EventType::TextInput && input.text.selection().is_some()))) ||

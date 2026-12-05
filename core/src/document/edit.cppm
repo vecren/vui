@@ -4,6 +4,8 @@ import :node.ownership;
 import :node.state;
 import :node.style_patch;
 import :text.types;
+import :text.images;
+import :text.links;
 import :image.types;
 import :layout.protocol;
 using namespace rstd::prelude;
@@ -42,24 +44,42 @@ inline auto ui_edit_operation_name(UiEditOperation operation) -> ref<str> {
     }
     return "edit"_str;
 }
+struct UiTextSpans {
+    TextFontSpans fonts;
+    TextColors colors;
+    TextDecorations decorations;
+    TextInlineImages inline_images;
+    TextLinks links;
+
+    auto matches(ref<str> text) const -> bool {
+        return fonts.matches(text) && colors.matches(text) && decorations.matches(text) && inline_images.matches(text) &&
+               links.matches(text);
+    }
+};
 class UiTextValue {
     String text_;
     TextFormatValue format_;
+    Option<rstd::sync::Arc<UiTextSpans>> spans_;
 
   public:
     Color color{0, 0, 0, 1};
     explicit UiTextValue(ref<str> text = ""_str) : text_(String::make(text)) {}
-    UiTextValue(const UiTextValue &other) : text_(other.text_.clone()), format_(other.format_), color(other.color) {}
+    UiTextValue(const UiTextValue &other)
+        : text_(other.text_.clone()), format_(other.format_), spans_(other.spans_.clone()), color(other.color) {}
     UiTextValue(UiTextValue &&) = default;
     auto operator=(UiTextValue other) -> UiTextValue & {
         text_ = rstd::move(other.text_);
         format_ = rstd::move(other.format_);
+        spans_ = rstd::move(other.spans_);
         color = other.color;
         return *this;
     }
     auto text() const -> ref<str> { return text_.as_str(); }
     void set_format(TextFormat value) { format_ = TextFormatValue(value); }
     auto format() const [[clang::lifetimebound]] -> TextFormat { return format_.view(); }
+    // An explicit empty value clears authored spans; plain text leaves unrelated spans on unchanged text alone.
+    void set_spans(UiTextSpans value) { spans_ = Some(rstd::sync::Arc<UiTextSpans>::make(rstd::move(value))); }
+    auto spans() const [[clang::lifetimebound]] -> const UiTextSpans * { return spans_ ? &**spans_ : nullptr; }
 };
 struct UiImageValue {
     Option<ImageData> data;

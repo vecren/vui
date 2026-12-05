@@ -368,6 +368,7 @@ struct InputEvent {
     Option<bool> window_focused;
     SemanticsAction semantic_action{};
     Option<SemanticsPosition> semantic_position;
+    Option<Serial> semantic_text_link;
     bool scroll_discrete{};
 };
 struct RoutedEvent {

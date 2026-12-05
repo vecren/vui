@@ -13,13 +13,19 @@ static auto painted_bounds(Rect layout, const DisplayList &content) -> Rect {
     return layout;
 }
 
+static auto same_text_links(const UiVisual &a, const UiVisual &b) -> bool {
+    return a.text_links_revision == b.text_links_revision &&
+           (!a.text_links_revision || (a.text_links == b.text_links && a.text_links_origin == b.text_links_origin &&
+                                       a.content_geometry.local_to_node == b.content_geometry.local_to_node));
+}
+
 static auto same_hit_geometry(const UiVisual &a, const UiVisual &b) -> bool {
     const auto &p = a.properties, &q = b.properties;
     return a.hit_test_visible == b.hit_test_visible && a.enabled == b.enabled && a.hit_self == b.hit_self &&
            a.layout_bounds == b.layout_bounds && p.visible == q.visible && p.transform == q.transform &&
            p.child_transform == q.child_transform && p.clip == q.clip && p.layout_clip == q.layout_clip &&
            p.clip_transform == q.clip_transform && p.layout_clip_transform == q.layout_clip_transform &&
-           a.stacking_children().same_storage(b.stacking_children());
+           a.stacking_children().same_storage(b.stacking_children()) && same_text_links(a, b);
 }
 
 static auto same_visual(const UiVisual &a, const UiVisual &b) -> bool {
@@ -30,7 +36,7 @@ static auto same_visual(const UiVisual &a, const UiVisual &b) -> bool {
            a.layout_rect == b.layout_rect && a.layout_slot == b.layout_slot && a.hit_self == b.hit_self &&
            a.text_input_area == b.text_input_area && a.text_input_action == b.text_input_action &&
            a.content_geometry.size == b.content_geometry.size &&
-           a.content_geometry.local_to_node == b.content_geometry.local_to_node;
+           a.content_geometry.local_to_node == b.content_geometry.local_to_node && same_text_links(a, b);
 }
 
 auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool include_geometry,
@@ -96,8 +102,17 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
                     node.style.hit_self,
                     node.layout_has_text_input_area ? node.layout_text_input_area : node.style.text_input_area};
     visual.text_input_action = node.style.text_input_action;
-    if (include_geometry)
+    if (include_geometry) {
         visual.content_geometry = resolved_content_geometry(node);
+        if (node.text) {
+            const auto &text = **node.text;
+            visual.text_links_revision = text.current_links_revision();
+            if (visual.text_links_revision && !text.dirty && text.layout) {
+                visual.text_links = text.link_projection;
+                visual.text_links_origin = text_origin(node);
+            }
+        }
+    }
     const bool reuse_children = previous && !changed_children_.contains(id.slot);
     visual.children = reuse_children ? previous->children : UiChildren(Vec<UiId>::from(node.children.as_slice()));
     if (reuse_children && !stacking_changes_.contains(id.slot)) {

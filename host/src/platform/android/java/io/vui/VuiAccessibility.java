@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 
@@ -53,20 +54,32 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
     }
 
     private static final class Identity {
-        final long session, generation, mount;
+        final long session, generation, mount, linkRevision, link;
         final int slot;
         int virtualId;
 
-        Identity(long session, int slot, long generation, long mount) {
+        Identity(long session, int slot, long generation, long mount, long linkRevision, long link) {
             this.session = session;
             this.slot = slot;
             this.generation = generation;
             this.mount = mount;
+            this.linkRevision = linkRevision;
+            this.link = link;
         }
 
-        boolean matches(Identity other) {
-            return other != null && session == other.session && slot == other.slot &&
-                generation == other.generation && mount == other.mount;
+        @Override public boolean equals(Object value) {
+            if (!(value instanceof Identity)) return false;
+            Identity other = (Identity)value;
+            return session == other.session && slot == other.slot && generation == other.generation &&
+                mount == other.mount && linkRevision == other.linkRevision && link == other.link;
+        }
+
+        @Override public int hashCode() {
+            int result = 31 * Long.hashCode(session) + slot;
+            result = 31 * result + Long.hashCode(generation);
+            result = 31 * result + Long.hashCode(mount);
+            result = 31 * result + Long.hashCode(linkRevision);
+            return 31 * result + Long.hashCode(link);
         }
     }
 
@@ -75,20 +88,23 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         final String className, label, value;
         final Rect bounds;
         final int activate, forward, backward, focus, checked, scrollToPosition, rows, columns, itemRow, itemColumn;
-        final boolean collection, enabled, focused, tab, selected, password;
+        final boolean collection, enabled, focused, tab, linkRole, selected, password;
         final float progressMinimum, progressMaximum, progressValue;
         final ArrayList<Integer> children = new ArrayList<>();
         int id, parentId;
 
-        Node(long session, int slot, long generation, long mount,
+        Node(long session, int slot, long generation, long mount, long linkRevision, long link,
              long parentSession, int parentSlot, long parentGeneration, long parentMount,
+             long parentLinkRevision, long parentLink,
              String className, String label, String value, float left, float top, float right, float bottom,
              int activate, int forward, int backward, int focus, int checked, int scrollToPosition,
              int rows, int columns, int itemRow, int itemColumn,
-             boolean collection, boolean enabled, boolean focused, boolean tab, boolean selected, boolean password,
+             boolean collection, boolean enabled, boolean focused, boolean tab, boolean linkRole, boolean selected,
+             boolean password,
              float progressMinimum, float progressMaximum, float progressValue) {
-            key = new Identity(session, slot, generation, mount);
-            parent = parentSession == 0 ? null : new Identity(parentSession, parentSlot, parentGeneration, parentMount);
+            key = new Identity(session, slot, generation, mount, linkRevision, link);
+            parent = parentSession == 0 ? null : new Identity(parentSession, parentSlot, parentGeneration, parentMount,
+                parentLinkRevision, parentLink);
             this.className = className;
             this.label = label;
             this.value = value;
@@ -107,6 +123,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             this.enabled = enabled;
             this.focused = focused;
             this.tab = tab;
+            this.linkRole = linkRole;
             this.selected = selected;
             this.password = password;
             this.progressMinimum = progressMinimum;
@@ -121,8 +138,8 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
                 focus == other.focus && checked == other.checked && scrollToPosition == other.scrollToPosition &&
                 rows == other.rows && columns == other.columns && collection == other.collection &&
                 itemRow == other.itemRow && itemColumn == other.itemColumn &&
-                enabled == other.enabled && focused == other.focused && tab == other.tab && selected == other.selected &&
-                password == other.password &&
+                enabled == other.enabled && focused == other.focused && tab == other.tab && linkRole == other.linkRole &&
+                selected == other.selected && password == other.password &&
                 progressMinimum == other.progressMinimum && progressMaximum == other.progressMaximum &&
                 Float.compare(progressValue, other.progressValue) == 0;
         }
@@ -157,6 +174,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
     private static final class State {
         final Node[] order;
         final SparseArray<Node> nodes = new SparseArray<>();
+        final HashMap<Identity, Node> links = new HashMap<>();
         final ArrayList<Integer> roots = new ArrayList<>();
         int inputFocus = NONE;
 
@@ -203,22 +221,36 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         State next = new State(nodes);
         boolean changed = nodes.length != old.order.length;
         for (Node node : nodes) {
-            Identity identity = identities.get(node.key.slot);
-            if (!node.key.matches(identity)) {
-                if (nextId >= Integer.MAX_VALUE) continue;
-                identity = node.key;
-                identity.virtualId = (int)nextId++;
-                identities.put(identity.slot, identity);
+            if (node.key.linkRevision != 0) {
+                Node previous = old.links.get(node.key);
+                if (previous != null) node.id = previous.id;
+                else if (nextId < Integer.MAX_VALUE) node.id = (int)nextId++;
+                else continue;
+                next.links.put(node.key, node);
+            } else {
+                Identity identity = identities.get(node.key.slot);
+                if (!node.key.equals(identity)) {
+                    if (nextId >= Integer.MAX_VALUE) continue;
+                    identity = node.key;
+                    identity.virtualId = (int)nextId++;
+                    identities.put(identity.slot, identity);
+                }
+                node.id = identity.virtualId;
             }
-            node.id = identity.virtualId;
             next.nodes.put(node.id, node);
             if (node.focused) next.inputFocus = node.id;
         }
         for (int index = 0; index < nodes.length; ++index) {
             Node node = nodes[index];
             if (node.id == NONE) continue;
-            Identity parent = node.parent == null ? null : identities.get(node.parent.slot);
-            Node parentNode = node.parent != null && node.parent.matches(parent) ? next.nodes.get(parent.virtualId) : null;
+            Node parentNode = null;
+            if (node.parent != null) {
+                if (node.parent.linkRevision != 0) parentNode = next.links.get(node.parent);
+                else {
+                    Identity parent = identities.get(node.parent.slot);
+                    if (node.parent.equals(parent)) parentNode = next.nodes.get(parent.virtualId);
+                }
+            }
             node.parentId = parentNode == null ? HOST_VIEW_ID : parentNode.id;
             if (parentNode == null) next.roots.add(node.id);
             else parentNode.children.add(node.id);
@@ -273,6 +305,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         info.setPassword(node.password);
         info.setSelected(node.selected);
         if (node.tab) info.getExtras().putCharSequence(ROLE_DESCRIPTION, "Tab");
+        else if (node.linkRole) info.getExtras().putCharSequence(ROLE_DESCRIPTION, "Link");
         boolean nativePartial = false;
         if (node.checked >= 0) {
             info.setCheckable(true);
@@ -395,7 +428,8 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         }
         Identity key = node.key;
         if (nativeAction == NONE ||
-            !view.performSemantics(key.session, key.slot, key.generation, key.mount, nativeAction, row, column))
+            !view.performSemantics(key.session, key.slot, key.generation, key.mount, key.linkRevision, key.link,
+                nativeAction, row, column))
             return false;
         if (action == AccessibilityNodeInfo.ACTION_CLICK)
             send(id, node, AccessibilityEvent.TYPE_VIEW_CLICKED);

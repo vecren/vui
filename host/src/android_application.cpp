@@ -280,10 +280,14 @@ JNIEXPORT jobjectArray JNICALL Java_io_vui_VuiView_nativeSemantics(JNIEnv *env, 
 }
 JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativePerformSemantics(JNIEnv *, jclass, jlong handle, jlong session,
                                                                       jint slot, jlong generation, jlong mount,
+                                                                      jlong link_revision, jlong link,
                                                                       jint action, jint row, jint column) {
     using namespace vui;
-    return AndroidBridge::perform_semantics(handle, {{Serial(session), Index(slot), Serial(generation)}, Serial(mount)},
-                                            action, row, column);
+    using namespace rstd::prelude;
+    auto text_link = link_revision ? Some(Serial(link)) : None<Serial>();
+    auto id = SemanticsId{{Serial(session), Index(slot), Serial(generation)}, Serial(mount), Serial(link_revision),
+                          text_link};
+    return AndroidBridge::perform_semantics(handle, id, action, row, column);
 }
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeActive(JNIEnv *, jclass, jlong handle, jboolean value) {
     AndroidBridge::host(handle).active(value);

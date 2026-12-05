@@ -9,11 +9,13 @@ auto UiDocument::format_changed(const TextContent &text, TextFormat format) -> b
            text.size != format.size || text.direction != format.direction || text.wrap != format.wrap ||
            text.bold != format.bold || text.italic != format.italic || text.alignment != format.alignment ||
            text.line_spacing != format.line_spacing || text.line_height != format.line_height ||
+           text.line_advance != format.line_advance ||
            text.line_height_alignment != format.line_height_alignment || text.hinting != format.hinting ||
            text.character_spacing != format.character_spacing || text.spacing != format.spacing ||
            text.max_lines != format.max_lines || text.overflow != format.overflow ||
            text.auto_size != format.auto_size || text.source != format.source ||
-           text.line_breaks != format.line_breaks || text.whitespace != format.whitespace;
+           text.line_breaks != format.line_breaks || text.whitespace != format.whitespace ||
+           text.tab_stop_distance != format.tab_stop_distance;
 }
 
 void UiDocument::assign_format(TextContent &text, TextFormat format) {
@@ -27,6 +29,7 @@ void UiDocument::assign_format(TextContent &text, TextFormat format) {
     text.alignment = format.alignment;
     text.line_spacing = format.line_spacing;
     text.line_height = format.line_height;
+    text.line_advance = format.line_advance;
     text.line_height_alignment = format.line_height_alignment;
     text.hinting = format.hinting;
     text.character_spacing = format.character_spacing;
@@ -37,6 +40,7 @@ void UiDocument::assign_format(TextContent &text, TextFormat format) {
     text.source = format.source;
     text.line_breaks = format.line_breaks;
     text.whitespace = format.whitespace;
+    text.tab_stop_distance = format.tab_stop_distance;
 }
 
 auto UiDocument::text_format(const TextContent &text) -> TextFormat {
@@ -51,6 +55,7 @@ auto UiDocument::text_format(const TextContent &text) -> TextFormat {
     result.alignment = text.alignment;
     result.line_spacing = text.line_spacing;
     result.line_height = text.line_height;
+    result.line_advance = text.line_advance;
     result.line_height_alignment = text.line_height_alignment;
     result.hinting = text.hinting;
     result.character_spacing = text.character_spacing;
@@ -61,6 +66,7 @@ auto UiDocument::text_format(const TextContent &text) -> TextFormat {
     result.source = text.source;
     result.line_breaks = text.line_breaks;
     result.whitespace = text.whitespace;
+    result.tab_stop_distance = text.tab_stop_distance;
     return result;
 }
 
@@ -85,6 +91,8 @@ auto UiDocument::merge_format(TextFormat current, TextFormat before, TextFormat 
         current.line_spacing = value.line_spacing;
     if (before.line_height != value.line_height)
         current.line_height = value.line_height;
+    if (before.line_advance != value.line_advance)
+        current.line_advance = value.line_advance;
     if (before.line_height_alignment != value.line_height_alignment)
         current.line_height_alignment = value.line_height_alignment;
     if (before.hinting != value.hinting)
@@ -105,6 +113,8 @@ auto UiDocument::merge_format(TextFormat current, TextFormat before, TextFormat 
         current.line_breaks = value.line_breaks;
     if (before.whitespace != value.whitespace)
         current.whitespace = value.whitespace;
+    if (before.tab_stop_distance != value.tab_stop_distance)
+        current.tab_stop_distance = value.tab_stop_distance;
     return current;
 }
 
@@ -118,6 +128,10 @@ auto UiDocument::write_text(UiId id, Node &node, String value, TextBoundaries bo
         text.inline_images = {};
         text.font_spans = {};
         text.line_breaks = {};
+        if (!text.links.spans().is_empty()) {
+            text.links = {};
+            text.advance_links_revision();
+        }
     }
     text.value = rstd::move(value);
     text.boundaries = rstd::move(boundaries);
@@ -401,6 +415,15 @@ auto UiDocument::set_text_inline_images(UiId id, TextInlineImages images) -> Res
             changed(false, Some(id));
     }
     return Ok(empty{});
+}
+
+auto UiDocument::text_links_revision(UiId id) const -> Result<Serial, UiError> {
+    auto node = resolve(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!node->text)
+        return Err(UiError::InvalidValue);
+    return Ok((*node->text)->current_links_revision());
 }
 
 auto UiDocument::text_layout(UiId id) -> Result<TextLayout, UiError> {

@@ -25,6 +25,7 @@ using vectext::TextWrap;
 using vectext::TextOverflow;
 using vectext::TextAutoSize;
 using vectext::TextLineBreaks;
+using vectext::TextLineAdvance;
 using vectext::TextLineHeightAlignment;
 using vectext::TextWhitespace;
 using vectext::TextAlignment;
@@ -168,8 +169,13 @@ struct TextDecorationSpan {
     TextRange range;
     Color background{0, 0, 0, 0}, underline{0, 0, 0, 0};
     Scalar thickness{1}, offset{1};
+    Color strikethrough{0, 0, 0, 0};
+    Scalar strikethrough_thickness{1};
+    Option<Scalar> strikethrough_offset{}; // Baseline-relative; defaults to one third of the line ascent above it.
     auto valid() const -> bool {
-        return background.valid() && underline.valid() && finite(thickness) && thickness > 0 && finite(offset);
+        return background.valid() && underline.valid() && finite(thickness) && thickness > 0 && finite(offset) &&
+               strikethrough.valid() && finite(strikethrough_thickness) && strikethrough_thickness > 0 &&
+               (!strikethrough_offset || finite(*strikethrough_offset));
     }
     auto operator==(const TextDecorationSpan &) const -> bool = default;
 };
@@ -233,7 +239,7 @@ class TextDecorations {
             return Err(TextError::InvalidValue);
         Vec<TextDecorationRect> result;
         for (const auto &span : spans()) {
-            if (span.background.a == 0 && span.underline.a == 0)
+            if (span.background.a == 0 && span.underline.a == 0 && span.strikethrough.a == 0)
                 continue;
             auto boxes = layout.range_boxes(span.range);
             if (boxes.is_err())
@@ -244,12 +250,20 @@ class TextDecorations {
                     return Err(TextError::InvalidValue);
                 if (span.background.a > 0)
                     result.push({bounds, span.background, false});
-                if (span.underline.a > 0) {
-                    bounds.y = box.baseline + origin.y + span.offset;
-                    bounds.height = span.thickness;
-                    if (!bounds.valid())
+                auto append_line = [&](Color color, Scalar thickness, Scalar offset) -> bool {
+                    Rect line{bounds.x, box.baseline + origin.y + offset, bounds.width, thickness};
+                    if (!line.valid())
+                        return false;
+                    result.push({line, color, true});
+                    return true;
+                };
+                if (span.underline.a > 0 && !append_line(span.underline, span.thickness, span.offset))
+                    return Err(TextError::InvalidValue);
+                if (span.strikethrough.a > 0) {
+                    auto offset = span.strikethrough_offset ? *span.strikethrough_offset
+                                                            : -layout.lines()[usize(box.line)].ascent / 3;
+                    if (!append_line(span.strikethrough, span.strikethrough_thickness, offset))
                         return Err(TextError::InvalidValue);
-                    result.push({bounds, span.underline, true});
                 }
             }
         }

@@ -59,6 +59,15 @@ auto intersect(Rect a, Rect b) -> Rect {
 
 auto has_area(Rect rect) -> bool { return rect.valid() && rect.width > 0 && rect.height > 0; }
 
+auto unite(Rect a, Rect b) -> Rect {
+    if (!has_area(a))
+        return b;
+    auto left = rstd::cmp::min(a.x, b.x), top = rstd::cmp::min(a.y, b.y);
+    auto right = rstd::cmp::max(a.x + a.width, b.x + b.width);
+    auto bottom = rstd::cmp::max(a.y + a.height, b.y + b.height);
+    return {left, top, right - left, bottom - top};
+}
+
 auto axis_aligned(Transform transform) -> bool {
     return (transform.b == 0 && transform.c == 0) || (transform.a == 0 && transform.d == 0);
 }
@@ -118,7 +127,7 @@ auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults)
     constexpr auto valid_actions = semantics_action_mask(SemanticsAction::ScrollToPosition) * 2u - 1u;
     const auto allowed_actions = properties.role == SemanticsRole::ProgressBar
         ? semantics_action_mask(SemanticsAction::Focus) : valid_actions;
-    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::TabList) ||
+    if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::Link) ||
         (properties.actions & ~allowed_actions) || (properties.progress && !valid_progress(*properties.progress)))
         return Err(UiError::InvalidValue);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
@@ -192,7 +201,8 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         auto description = stored ? stored->get() : nullptr;
         if (description && description->exclude_subtree)
             return;
-        if (description && input_.allows_semantics(*snapshot, id)) {
+        const bool in_scope = input_.allows_semantics(*snapshot, id);
+        if (description && in_scope) {
             auto bounds = project(visual->layout_bounds, transform, clip, chain);
             auto mount = document_.mount_state(id);
             if (has_area(bounds) && mount.is_ok() && mount.unwrap().mounted &&
@@ -200,7 +210,8 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                 const auto &value = *description;
                 auto independent = value.actions || value.role == SemanticsRole::Dialog ||
                                    value.role == SemanticsRole::ProgressBar || value.role == SemanticsRole::Tab ||
-                                   value.role == SemanticsRole::TabList || value.merge_descendants;
+                                   value.role == SemanticsRole::TabList || value.role == SemanticsRole::Link ||
+                                   value.merge_descendants;
                 if (merge.is_some() && !independent) {
                     if (merge->collect_label)
                         append_label(nodes[merge->owner].properties.label, value.label.as_str());
@@ -218,6 +229,40 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                     nodes.push({identity, parent, bounds, rstd::move(exported), enabled, focused == Some(id)});
                     parent = Some(identity);
                 }
+            }
+        }
+        if (in_scope && !visual->text_links.links().is_empty() && visual->text_links_revision &&
+            document_.frame_current(snapshot->revision()) &&
+            !(description && description->password) && !(stored && stored->defaults && stored->defaults->password)) {
+            const auto revision = document_.text_links_revision(id);
+            const auto mount = document_.mount_state(id);
+            if (revision.is_ok() && *revision == visual->text_links_revision && mount.is_ok() && mount->mounted &&
+                mount->generation == visual->mount_generation) {
+                const auto layout_clip = intersect(clip, map_bounds(visual->layout_bounds, transform));
+                const ClipChain local_clip{visual->layout_bounds, transform, chain};
+                const auto origin = visual->text_links_origin;
+                const auto text_space = transform * visual->content_geometry.local_to_node *
+                                        Transform{.tx = origin.x, .ty = origin.y};
+                if (has_area(layout_clip) && text_space.is_invertible())
+                    for (const auto &link : visual->text_links.links()) {
+                        Rect bounds;
+                        for (const auto &box : link.boxes) {
+                            const auto visible = project({box.bounds.x, box.bounds.y, box.bounds.width,
+                                                          box.bounds.height}, text_space, layout_clip,
+                                                         axis_aligned(transform) ? chain : &local_clip);
+                            if (has_area(visible))
+                                bounds = unite(bounds, visible);
+                        }
+                        if (has_area(bounds)) {
+                            SemanticsId identity{id, visual->mount_generation, *revision, Some(Serial(link.id))};
+                            SemanticsProperties link_properties{
+                                .role = SemanticsRole::Link,
+                                .label = link.label.clone(),
+                                .actions = enabled ? semantics_action_mask(SemanticsAction::Activate) : 0u,
+                            };
+                            nodes.push({identity, parent, bounds, rstd::move(link_properties), enabled, false});
+                        }
+                    }
             }
         }
         const auto child_space = transform * properties.child_transform;
@@ -239,6 +284,11 @@ auto Semantics::perform(SemanticsId id, SemanticsAction action, Option<Semantics
     auto mount = document_.mount_state(id.node);
     if (mount.is_err() || !mount.unwrap().mounted || mount.unwrap().generation != id.mount_generation)
         return Ok(false);
+    if (id.text_link) {
+        const auto revision = document_.text_links_revision(id.node);
+        if (action != SemanticsAction::Activate || revision.is_err() || *revision != id.text_links_revision)
+            return Ok(false);
+    }
     for (auto current = Some(id.node); current.is_some();) {
         auto style = document_.resolved_style(*current);
         auto relation = document_.parent_relation(*current);
@@ -251,6 +301,6 @@ auto Semantics::perform(SemanticsId id, SemanticsAction action, Option<Semantics
     auto node = state.get(id);
     if (!node || !(node->properties.actions & mask))
         return Ok(false);
-    return input_.dispatch_semantics(id.node, action, position);
+    return input_.dispatch_semantics(id.node, action, position, id.text_link);
 }
 } // namespace vui

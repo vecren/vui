@@ -1,6 +1,7 @@
 export module vui:document.text;
 import :text.types;
 import :text.images;
+import :text.links;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -14,6 +15,7 @@ struct DocumentTextContent {
     TextAlignment alignment{TextAlignment::Natural};
     Scalar line_spacing{};
     Option<Scalar> line_height;
+    TextLineAdvance line_advance{TextLineAdvance::LineBox};
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
     GlyphHinting hinting{GlyphHinting::Default};
     Scalar character_spacing{};
@@ -24,6 +26,7 @@ struct DocumentTextContent {
     Option<FontSource> source;
     TextLineBreaks line_breaks;
     TextWhitespace whitespace{TextWhitespace::Preserve};
+    Option<Scalar> tab_stop_distance;
     bool bold{}, italic{}, dirty{true};
     Color color{0, 0, 0, 1};
     TextColors colors;
@@ -36,5 +39,17 @@ struct DocumentTextContent {
     Option<TextLayout> layout;
     Option<TextError> error;
     TextBoundaries boundaries;
+    TextLinks links;
+    TextLinkProjection link_projection;
+    Serial links_revision{};
+
+    auto current_links_revision() const -> Serial { return links.spans().is_empty() ? Serial{} : links_revision; }
+
+    void advance_links_revision() {
+        if (links_revision == ~Serial{})
+            rstd::panic("vui text links revision exhausted");
+        ++links_revision;
+        link_projection = {};
+    }
 };
 } // namespace vui

@@ -258,12 +258,14 @@ auto native(LayoutKind kind, Vec<Element> children, rstd::source_location source
     return Element(rstd::move(data));
 }
 
-auto text(ref<str> value, rstd::source_location source) -> Element {
+auto text(ref<str> value, rstd::source_location source) -> Element { return text(UiTextValue(value), source); }
+
+auto text(UiTextValue value, rstd::source_location source) -> Element {
     auto data = rstd::rc::make_rc<ElementData>();
     data.get()->kind = ElementKind::Native;
     data.get()->source = source;
     data.get()->layout = LayoutKind::Text;
-    data.get()->text = Some(UiTextValue(value));
+    data.get()->text = Some(rstd::move(value));
     return Element(rstd::move(data));
 }
 

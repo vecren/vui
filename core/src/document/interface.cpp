@@ -649,12 +649,63 @@ void UiDocument::GeometryObservations::invalidate(const UiUpdate &snapshot) {
     base = Some(UiUpdate(snapshot));
 }
 
+auto UiDocument::dispatch_text_layout_callbacks(const UiUpdate &snapshot) -> Result<empty, UiError> {
+    if (text_layout_observers_.is_empty() || !bindings_.open()) {
+        text_layout_observers_.clear();
+        pending_text_layouts_ = false;
+        return Ok(empty{});
+    }
+    if (!pending_text_layouts_ && observed_text_revision_ == snapshot.revision() &&
+        observed_text_layout_revision_ == snapshot.layout_revision())
+        return Ok(empty{});
+    if (!frame_current(snapshot.revision())) {
+        pending_text_layouts_ = true;
+        return Ok(empty{});
+    }
+    observed_text_revision_ = snapshot.revision();
+    observed_text_layout_revision_ = snapshot.layout_revision();
+    pending_text_layouts_ = false;
+    const auto count = text_layout_observers_.len();
+    for (usize i{}; i < count; ++i) {
+        auto observer = text_layout_observers_[i].clone();
+        if (!observer->subscriber.alive())
+            continue;
+        const auto *visual = snapshot.get(observer->target);
+        Option<TextLayout> layout;
+        if (visual && visual->properties.visible) {
+            auto current = text_layout(observer->target);
+            if (current.is_ok())
+                layout = Some(rstd::move(current).unwrap());
+        }
+        auto id = layout ? Some(layout->id()) : None<Serial>();
+        const auto mount = visual ? visual->mount_generation : Serial{};
+        if (observer->initialized && observer->published == id && observer->mount == mount)
+            continue;
+        if (observer.get()->changed.emit(layout).is_err())
+            return Err(UiError::Routing);
+        observer.get()->initialized = true;
+        observer.get()->published = id;
+        observer.get()->mount = mount;
+        if (!frame_current(snapshot.revision())) {
+            pending_text_layouts_ = true;
+            break;
+        }
+    }
+    text_layout_observers_.retain([&](const auto &observer) {
+        return observer->subscriber.alive() && valid(observer->target);
+    });
+    return Ok(empty{});
+}
+
 auto UiDocument::dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result<empty, UiError> {
     auto scope = acquire_route();
     if (scope.is_err())
         return Err(scope.unwrap_err());
     if (snapshot.document() != session_)
         return Err(UiError::InvalidValue);
+    auto text_layouts = dispatch_text_layout_callbacks(snapshot);
+    if (text_layouts.is_err())
+        return Err(text_layouts.unwrap_err());
     if (geometry_.observers.is_empty())
         return Ok(empty{});
     if (!bindings_.open()) {

@@ -198,9 +198,10 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         return accessibility.hover(event) || super.dispatchHoverEvent(event);
     }
 
-    boolean performSemantics(long session, int slot, long generation, long mount, int action, int row, int column) {
+    boolean performSemantics(long session, int slot, long generation, long mount, long linkRevision, long link,
+                             int action, int row, int column) {
         if (handle == 0 || !surfaceAvailable ||
-            !nativePerformSemantics(handle, session, slot, generation, mount, action, row, column))
+            !nativePerformSemantics(handle, session, slot, generation, mount, linkRevision, link, action, row, column))
             return false;
         schedulePump();
         return true;
@@ -632,7 +633,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
                                          long sequence, boolean technicalWake);
     private static native VuiAccessibility.Node[] nativeSemantics(long handle);
     private static native boolean nativePerformSemantics(long handle, long session, int slot, long generation,
-        long mount, int action, int row, int column);
+        long mount, long linkRevision, long link, int action, int row, int column);
     private static native void nativeActive(long handle, boolean active);
     private static native void nativeFocus(long handle, boolean focused);
     private static native void nativeWindowFocus(long handle, boolean focused);
