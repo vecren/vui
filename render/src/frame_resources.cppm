@@ -23,6 +23,48 @@ struct FrameBuffer {
     auto handle() const { return buffer.handle(); }
     auto allocation() const { return buffer.allocation(); }
 };
+struct DescriptorDemand {
+    unsigned sets {}, storage {}, images {}, uniforms {};
+};
+class FrameDescriptorArena {
+  public:
+    FrameDescriptorArena() = default;
+    FrameDescriptorArena(FrameDescriptorArena &&) = default;
+    auto operator=(FrameDescriptorArena &&) -> FrameDescriptorArena & = default;
+
+    // Reused sets still require current-frame descriptor writes.
+    auto allocate(const vk::Device &, VkDescriptorSetLayout, VkDescriptorSet &, DrawStats &) -> VkResult;
+
+  private:
+    friend struct FrameResources;
+
+    struct LayoutSets {
+        VkDescriptorSetLayout layout;
+        Vec<VkDescriptorSet> sets;
+        usize cursor {};
+    };
+    struct Pool {
+        VkDevice device;
+        VkDescriptorPool handle;
+        PFN_vkDestroyDescriptorPool destroy;
+        Vec<LayoutSets> layouts;
+        unsigned allocated {};
+
+        Pool(const vvk::Device &, VkDescriptorPool);
+        Pool(Pool &&) noexcept;
+        ~Pool();
+        auto find(VkDescriptorSetLayout) -> LayoutSets *;
+        auto allocate(const vk::Device &, VkDescriptorSetLayout, VkDescriptorSet &, DrawStats &) -> VkResult;
+    };
+
+    FrameDescriptorArena(DescriptorDemand capacity, Serial generation) : capacity_(capacity), generation_(generation) {}
+    auto covers(DescriptorDemand) const -> bool;
+    void retire();
+
+    DescriptorDemand capacity_;
+    Serial generation_ {};
+    Vec<Pool> pools_;
+};
 struct FrameResources {
     FrameResourceLimits limits;
     FrameResourceStats stats;
@@ -46,13 +88,19 @@ struct FrameResources {
     void evict_cached_target(const Target &);
     void clear_targets();
     void clear_buffers();
+    // Invalidate idle and checked-out arenas before replacing their layout handles.
+    void clear_descriptor_arenas();
     void set_window_extent(VkExtent2D);
     void clear() {
         clear_targets();
         clear_buffers();
+        clear_descriptor_arenas();
     }
     void release(Target target, bool reusable);
     void release(FrameBuffer buffer, bool reusable);
+    // The caller must no longer have pending GPU use of the arena.
+    void release(FrameDescriptorArena arena, bool reusable);
+    auto descriptor_arena(DescriptorDemand) -> FrameDescriptorArena;
     auto budget_failure() -> Error {
         ++stats.budget_failures;
         return Error { Stage::FrameResourceLimit };
@@ -65,6 +113,10 @@ struct FrameResources {
                 vrento::TextureFormat format = vrento::TextureFormat::RGBA8_SRGB,
                 TargetUse use = TargetUse::Independent) -> Result<Target, Error>;
     auto buffer(const vk::Device &device, Serial bytes, FrameBufferKind kind) -> Result<FrameBuffer, Error>;
+
+  private:
+    Serial descriptor_generation_ {};
+    Vec<FrameDescriptorArena> descriptor_arenas_;
 };
 
 } // namespace vui::gpu::detail

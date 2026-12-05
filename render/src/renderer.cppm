@@ -181,6 +181,8 @@ struct DrawStats {
     Serial image_prepare_visits {}, image_bindings {}; // Items scanned and distinct image bindings in this frame.
     Serial retained_resolve_hits {}, retained_cull_hits {};
     Serial retained_resolve_items {}, retained_cull_items {};
+    Serial retained_batches {}, retained_batch_items {};
+    Serial sampled_views_resolved {};
     // UI pass commands, excluding scope setup and presentation. Populated during recording.
     Serial pipeline_bind_attempts {}, pipeline_binds_issued {}, pipeline_binds_redundant {};
     Serial descriptor_bind_attempts {}, descriptor_binds_issued {}, descriptor_binds_redundant {};

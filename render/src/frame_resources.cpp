@@ -5,6 +5,147 @@ import :frame_resources;
 using namespace rstd::prelude;
 
 namespace vui::gpu::detail {
+FrameDescriptorArena::Pool::Pool(const vvk::Device &owner, VkDescriptorPool value)
+    : device(*owner), handle(value), destroy(owner.Dispatch().vkDestroyDescriptorPool) {}
+
+FrameDescriptorArena::Pool::Pool(Pool &&other) noexcept
+    : device(other.device), handle(other.handle), destroy(other.destroy), layouts(rstd::move(other.layouts)),
+      allocated(other.allocated) {
+    other.handle = {};
+}
+
+FrameDescriptorArena::Pool::~Pool() {
+    if (handle)
+        destroy(device, handle, nullptr);
+}
+
+auto FrameDescriptorArena::Pool::find(VkDescriptorSetLayout layout) -> LayoutSets * {
+    for (auto &entry : layouts)
+        if (entry.layout == layout)
+            return &entry;
+    return nullptr;
+}
+
+auto FrameDescriptorArena::Pool::allocate(const vk::Device &owner, VkDescriptorSetLayout layout,
+                                          VkDescriptorSet &output, DrawStats &stats) -> VkResult {
+    VkDescriptorSetAllocateInfo info { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+    info.descriptorPool = handle;
+    info.descriptorSetCount = 1;
+    info.pSetLayouts = &layout;
+    VkDescriptorSet set {};
+    const auto result = owner.observe_result(owner.handle().Dispatch().vkAllocateDescriptorSets(device, &info, &set));
+    if (result != VK_SUCCESS)
+        return result;
+    ++stats.descriptor_set_allocations;
+    ++allocated;
+    auto *entry = find(layout);
+    if (!entry) {
+        layouts.push(LayoutSets { layout });
+        entry = &layouts[layouts.len() - usize(1)];
+    }
+    entry->sets.push(VkDescriptorSet(set));
+    ++entry->cursor;
+    output = set;
+    return VK_SUCCESS;
+}
+
+auto FrameDescriptorArena::allocate(const vk::Device &device, VkDescriptorSetLayout layout,
+                                    VkDescriptorSet &output, DrawStats &stats) -> VkResult {
+    if (!capacity_.sets || !layout)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    for (auto &pool : pools_) {
+        auto *entry = pool.find(layout);
+        if (entry && entry->cursor < entry->sets.len()) {
+            output = entry->sets[entry->cursor++];
+            return VK_SUCCESS;
+        }
+    }
+
+    if (!pools_.is_empty()) {
+        auto &pool = pools_[pools_.len() - usize(1)];
+        if (pool.allocated < capacity_.sets) {
+            const auto result = pool.allocate(device, layout, output, stats);
+            if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL)
+                return result;
+        }
+    }
+
+    VkDescriptorPoolSize sizes[3];
+    unsigned count {};
+    if (capacity_.storage)
+        sizes[count++] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, capacity_.storage };
+    if (capacity_.images)
+        sizes[count++] = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, capacity_.images };
+    if (capacity_.uniforms)
+        sizes[count++] = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, capacity_.uniforms };
+    VkDescriptorPoolCreateInfo info { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+    info.maxSets = capacity_.sets;
+    info.poolSizeCount = count;
+    info.pPoolSizes = count ? sizes : nullptr;
+    VkDescriptorPool handle {};
+    const auto &owner = device.handle();
+    const auto created = device.observe_result(owner.Dispatch().vkCreateDescriptorPool(*owner, &info, nullptr, &handle));
+    if (created != VK_SUCCESS)
+        return created;
+    ++stats.descriptor_pool_creates;
+    Pool pool(owner, handle);
+    const auto result = pool.allocate(device, layout, output, stats);
+    if (result == VK_SUCCESS)
+        pools_.push(rstd::move(pool));
+    return result;
+}
+
+auto FrameDescriptorArena::covers(DescriptorDemand demand) const -> bool {
+    return capacity_.sets >= demand.sets && capacity_.storage >= demand.storage && capacity_.images >= demand.images &&
+           capacity_.uniforms >= demand.uniforms;
+}
+
+void FrameDescriptorArena::retire() {
+    constexpr auto retained_pools = usize(2);
+    if (pools_.len() > retained_pools) {
+        auto discard = pools_.len() - retained_pools;
+        pools_.retain([&](const Pool &) {
+            if (discard == usize {})
+                return true;
+            --discard;
+            return false;
+        });
+    }
+    for (auto &pool : pools_)
+        for (auto &entry : pool.layouts)
+            entry.cursor = {};
+}
+
+auto FrameResources::descriptor_arena(DescriptorDemand demand) -> FrameDescriptorArena {
+    auto best = descriptor_arenas_.len();
+    if (demand.sets) {
+        for (usize i {}; i < descriptor_arenas_.len(); ++i) {
+            const auto &arena = descriptor_arenas_[i];
+            if (arena.covers(demand) &&
+                (best == descriptor_arenas_.len() || arena.capacity_.sets <= descriptor_arenas_[best].capacity_.sets))
+                best = i;
+        }
+    }
+    if (best != descriptor_arenas_.len())
+        return descriptor_arenas_.remove(best);
+    return FrameDescriptorArena(demand, descriptor_generation_);
+}
+
+void FrameResources::release(FrameDescriptorArena arena, bool reusable) {
+    if (!reusable || arena.generation_ != descriptor_generation_ || arena.pools_.is_empty())
+        return;
+    constexpr auto idle_arenas = usize(3);
+    if (descriptor_arenas_.len() == idle_arenas)
+        (void)descriptor_arenas_.remove(usize {});
+    arena.retire();
+    descriptor_arenas_.push(rstd::move(arena));
+}
+
+void FrameResources::clear_descriptor_arenas() {
+    ++descriptor_generation_;
+    descriptor_arenas_.clear();
+}
+
 auto FrameResources::can_cache(Serial bytes) const -> bool {
     return stats.cached_entries < limits.max_cached_entries &&
            fits(bytes, stats.cached_target_bytes + stats.cached_buffer_bytes, limits.max_cached_bytes);

@@ -106,6 +106,7 @@ struct PaintItem {
     DrawKind kind { DrawKind::Shape };
     Index clip { no_clip }, source_target {}, resource_index {};
     Index source_version {}, original_target { no_clip }, original_version { 1 }, mask_target { no_clip }, mask_version {};
+    Index batch_count { 1 };
     Scalar sigma {};
     ImageSampling sampling { ImageSampling::Linear };
     ImageBlend blend { ImageBlend::SourceOver };
@@ -155,6 +156,33 @@ struct PassDrawSources {
 struct SampledSlot {
     vrento::fg::ResourceVersion version;
     vk::GraphBindingSlot binding;
+};
+struct FrameSamples {
+    using Layout = rstd::sync::Arc<Vec<SampledSlot>>;
+    Option<Layout> slots;
+    Option<Vec<VkImageView>> views;
+
+    auto resolve(rg::PassId pass, const vk::GraphBindings &bindings, DrawStats &stats)
+        -> Result<empty, vk::GraphExecutionError> {
+        if (views)
+            return Ok(empty {});
+        if (!slots)
+            return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass });
+        Vec<VkImageView> native;
+        native.reserve((*slots)->len());
+        for (const auto &slot : **slots) {
+            auto bound = bindings.resolve(slot.binding);
+            auto texture = bound ? (*bound)->Texture() : None<tex::TextureViewRef>();
+            if (!texture)
+                return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass, slot.version.resource });
+            auto view = rstd_try(vk::native_view(*texture),
+                                 Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass, slot.version.resource, vk::GraphExecutionCause::Texture(rstd::move(_e)) }));
+            native.push(VkImageView(view));
+        }
+        stats.sampled_views_resolved += native.len().to_primitive();
+        views = Some(rstd::move(native));
+        return Ok(empty {});
+    }
 };
 struct SampleUse {
     rg::PassId pass;
@@ -270,15 +298,15 @@ struct FrameGpu {
     Vec<tex::SamplerRef> image_samplers;
     FrameBuffer clips, instances, path_data, gradient_data, effect_uniforms, readback;
     Vec<EffectPacket> effects;
-    VkDescriptorPool pool {};
+    FrameSamples samples;
+    FrameDescriptorArena descriptor_arena;
     rstd::collections::HashTable<CachedDrawDescriptor> descriptors;
     CpuTiming draw_prepare, descriptor_prepare;
     FrameGpu(vk::DeviceSession owner, rstd::sync::Arc<FrameResources> cache)
         : session(rstd::move(owner)), resources(rstd::move(cache)) {}
     ~FrameGpu() {
         recyclable &= !session.lost() && (!receipt || receipt->status() != tex::SubmissionStatus::Uncertain);
-        if (pool)
-            session.device().handle().Dispatch().vkDestroyDescriptorPool(*session.device().handle(), pool, nullptr);
+        resources->release(rstd::move(descriptor_arena), recyclable);
         for (auto &target : targets)
             resources->release(rstd::move(target), recyclable);
         resources->release(rstd::move(clips), recyclable);
@@ -305,7 +333,7 @@ struct FrameFence {
 };
 struct UiExecutor {
     Vec<PreparedDraw> draws;
-    auto prepare(rg::PassId, slice<SampledSlot>, const vk::GraphBindings &, PrepareContext &)
+    auto prepare(rg::PassId, slice<Index>, const vk::GraphBindings &, PrepareContext &)
         -> Result<empty, vk::GraphExecutionError>;
     auto record(VkCommandBuffer, const RecordContext &, const FrameGpu &, DrawStats &) const
         -> Result<empty, vk::GraphExecutionError>;
@@ -346,11 +374,37 @@ struct RetainedClipKey {
     }
 };
 struct RetainedCull {
+    struct Batch {
+        Index first, count;
+    };
     static constexpr usize max_ancestors { 32 };
     Vec<RetainedClipKey> ancestors;
     Vec<Index> visible;
+    Vec<Batch> batches;
     Serial surface_culled {}, clip_culled {};
     bool all_visible {}, clip_elision {};
+
+    void capture_batches(slice<PaintItem> items) {
+        for (usize first {}; first < visible.len();) {
+            const auto &head = items[usize(visible[first])];
+            const bool sampled = head.kind == DrawKind::Glyph || head.kind == DrawKind::Image;
+            // Paths can be dropped later during tessellation.
+            auto last = first + usize(1);
+            if (head.kind == DrawKind::Shape || sampled)
+                while (last < visible.len()) {
+                    const auto &tail = items[usize(visible[last])];
+                    if (head.kind != tail.kind || head.clip != tail.clip || head.blend != tail.blend ||
+                        head.sampling != tail.sampling || head.sampler != tail.sampler ||
+                        (sampled && head.resource_index != tail.resource_index))
+                        break;
+                    ++last;
+                }
+            const auto count = last - first;
+            if (count > usize(1))
+                batches.push({ Index(first.to_primitive()), Index(count.to_primitive()) });
+            first = last;
+        }
+    }
 
     auto matches(slice<ClipInstance> clips, Index inherited, bool elision) const -> bool {
         if (elision != clip_elision)
@@ -647,7 +701,7 @@ auto build_clip_scissors(slice<visibility::ClipCoverage> coverage, VkExtent2D ex
     }
     return scissors;
 }
-auto draw_descriptor(const vvk::Device &device, FrameGpu &gpu, DrawStats &stats, bool timed, DrawDescriptorKey key,
+auto draw_descriptor(const vk::Device &owner, FrameGpu &gpu, DrawStats &stats, bool timed, DrawDescriptorKey key,
                      VkDescriptorSet &descriptor) -> VkResult {
     CpuSample timer(timed ? &gpu.descriptor_prepare : nullptr);
     if (!key.source && !key.mask)
@@ -666,15 +720,11 @@ auto draw_descriptor(const vvk::Device &device, FrameGpu &gpu, DrawStats &stats,
         ++stats.descriptor_cache_hits;
         return VK_SUCCESS;
     }
+    const auto &device = owner.handle();
     const auto &d = device.Dispatch();
-    VkDescriptorSetAllocateInfo allocate { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-    allocate.descriptorPool = gpu.pool;
-    allocate.descriptorSetCount = 1;
-    allocate.pSetLayouts = &key.layout;
-    const auto result = d.vkAllocateDescriptorSets(*device, &allocate, &descriptor);
+    const auto result = gpu.descriptor_arena.allocate(owner, key.layout, descriptor, stats);
     if (result != VK_SUCCESS)
         return result;
-    ++stats.descriptor_set_allocations;
     VkDescriptorBufferInfo clips { gpu.clips.handle(), 0, VK_WHOLE_SIZE };
     VkDescriptorBufferInfo instances { gpu.instances.handle(), 0, VK_WHOLE_SIZE };
     VkDescriptorBufferInfo path_data { gpu.path_data.capacity ? gpu.path_data.handle() : gpu.instances.handle(), 0, VK_WHOLE_SIZE };
@@ -716,7 +766,7 @@ auto draw_descriptor(const vvk::Device &device, FrameGpu &gpu, DrawStats &stats,
     rstd::move(entry.as_Vacant().value).insert({ key, hash, descriptor });
     return VK_SUCCESS;
 }
-auto UiExecutor::prepare(rg::PassId pass, slice<SampledSlot> sampled_slots, const vk::GraphBindings &bindings,
+auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::GraphBindings &bindings,
                          PrepareContext &context)
     -> Result<empty, vk::GraphExecutionError> {
     const auto &frame = context.frame;
@@ -728,24 +778,20 @@ auto UiExecutor::prepare(rg::PassId pass, slice<SampledSlot> sampled_slots, cons
     VkSampler previous_sampler {};
     Index instance = frame.first;
     usize paint_index {};
-    Vec<VkImageView> sampled_views;
+    Serial merged_items {};
     if (sampled_slots.len() != usize(frame.sources.sampled_count))
         return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass });
-    sampled_views.reserve(sampled_slots.len());
-    for (const auto &slot : sampled_slots) {
-        auto bound = bindings.resolve(slot.binding);
-        auto texture = bound ? (*bound)->Texture() : None<tex::TextureViewRef>();
-        if (!texture)
-            return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass, slot.version.resource });
-        auto native = rstd_try(vk::native_view(*texture),
-                               Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass, slot.version.resource, vk::GraphExecutionCause::Texture(rstd::move(_e)) }));
-        sampled_views.push(VkImageView(native));
-    }
+    rstd_try(frame.gpu->samples.resolve(pass, bindings, *frame.stats));
+    const auto views = frame.gpu->samples.views->as_slice();
     const auto view = [&](Index index) -> VkImageView {
-        return index == DrawSources::none ? VK_NULL_HANDLE : sampled_views[usize(index)];
+        return index == DrawSources::none ? VK_NULL_HANDLE : views[usize(sampled_slots[usize(index)])];
     };
-    for (const auto &paint : frame.items) {
-        PreparedDraw item { {}, paint.kind, instance++, 1, paint.blend };
+    for (usize index {}; index < frame.items.len();) {
+        const auto &paint = frame.items[index];
+        PreparedDraw item { {}, paint.kind, instance, paint.batch_count, paint.blend };
+        instance += paint.batch_count;
+        index += usize(paint.batch_count);
+        merged_items += paint.batch_count - 1;
         if (context.scissors)
             item.scissor = paint.clip == no_clip ? context.scissors->full : context.scissors->rects[usize(paint.clip)];
         const auto &sources = frame.sources.draws[paint_index++];
@@ -754,11 +800,7 @@ auto UiExecutor::prepare(rg::PassId pass, slice<SampledSlot> sampled_slots, cons
             const auto &effect = frame.gpu->effects[usize(paint.resource_index)];
             const auto &device = context.device.handle();
             const auto &dispatch = device.Dispatch();
-            VkDescriptorSetAllocateInfo allocate { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-            allocate.descriptorPool = frame.gpu->pool;
-            allocate.descriptorSetCount = 1;
-            allocate.pSetLayouts = &context.effect_layout;
-            auto result = dispatch.vkAllocateDescriptorSets(*device, &allocate, &item.descriptor);
+            auto result = frame.gpu->descriptor_arena.allocate(context.device, context.effect_layout, item.descriptor, *frame.stats);
             if (result != VK_SUCCESS)
                 return Err(vk::GraphExecutionError {
                     vk::GraphExecutionStage::Prepare,
@@ -784,7 +826,6 @@ auto UiExecutor::prepare(rg::PassId pass, slice<SampledSlot> sampled_slots, cons
                 writes[count++] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, item.descriptor, i + 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[i] };
             }
             dispatch.vkUpdateDescriptorSets(*device, count, writes, 0, nullptr);
-            ++frame.stats->descriptor_set_allocations;
             ++frame.stats->descriptor_update_calls;
             frame.stats->descriptor_writes += count;
             ++frame.stats->batches;
@@ -828,8 +869,8 @@ auto UiExecutor::prepare(rg::PassId pass, slice<SampledSlot> sampled_slots, cons
             else {
                 if (context.scissors)
                     previous.scissor = enclosing_rect(previous.scissor, item.scissor);
-                ++previous.count;
-                ++frame.stats->merged_items;
+                previous.count += item.count;
+                ++merged_items;
                 continue;
             }
         }
@@ -839,7 +880,7 @@ auto UiExecutor::prepare(rg::PassId pass, slice<SampledSlot> sampled_slots, cons
         previous_sampler = sampler;
         ++frame.stats->batches;
         auto allocation_result = draw_descriptor(
-            context.device.handle(),
+            context.device,
             *frame.gpu,
             *frame.stats,
             frame.options.timings,
@@ -852,6 +893,7 @@ auto UiExecutor::prepare(rg::PassId pass, slice<SampledSlot> sampled_slots, cons
                                                  vrento::vulkan::GraphExecutionCause::Native(allocation_result) });
         draws.push(rstd::move(item));
     }
+    frame.stats->merged_items += merged_items;
     if (context.scissors) {
         auto current = context.scissors->full;
         for (const auto &draw : draws) {
@@ -935,6 +977,7 @@ struct UiAssets {
     vrento::resource_registry::PipelineRegistry &pipelines;
     Option<vrento::resource_registry::PipelineLayoutResult> layout;
     Option<vrento::resource_registry::PipelineLayoutResult> effect_layout;
+    VkDescriptorSetLayout descriptor_layout {}, effect_descriptor_layout {};
     vvk::Sampler sampler, glyph_sampler;
     Vec<vrento::resource::PipelineRecipeHandle> recipes;
     Option<vrento::resource::PipelineRecipeHandle> presentation_recipe;
@@ -969,9 +1012,7 @@ struct UiAssets {
             if (recipe)
                 pipelines.ReleaseRecipe(*recipe);
     }
-    auto descriptor() const -> VkDescriptorSetLayout {
-        return *(**descriptors.Resolve(layout->physical->descriptor_layouts[usize()])).layout;
-    }
+    auto descriptor() const -> VkDescriptorSetLayout { return descriptor_layout; }
     auto initialize(vk::PipelinePreparationMode) -> Result<empty, Error>;
     auto custom_layout() -> Result<empty, Error>;
     auto custom_pipeline(const EffectProgram &)
@@ -1007,14 +1048,15 @@ struct UiDrawPassDesc {
     using PassDescriptor = UiDrawPassDesc;
     vk::VulkanPassIO io;
     VkFormat format;
+    Vec<Index> sampled;
 };
 struct UiDrawPass {
     using FrameData = UiFrameData;
     rstd::sync::Arc<UiAssets> assets;
     rg::PassId id;
-    rg::GraphSerial kind;
-    Vec<SampledSlot> sampled;
+    Vec<Index> sampled;
     rstd::sync::Arc<Vec<vrento::resource_registry::PipelineResourceResult>> pipelines;
+    RecordContext native;
     auto Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::Arc<FrameData> frame) const
         -> Result<vrento::Preparation<rstd::sync::Arc<dyn<vk::VulkanPass>>>, vk::GraphExecutionError>;
 };
@@ -1048,27 +1090,51 @@ struct UiPassFactory {
                 return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, description.id });
             pipelines.push(prepared.pipeline.take().unwrap());
         }
-        Vec<SampledSlot> sampled;
+        Vec<vrento::fg::ResourceVersion> sampled;
         for (const auto &use : description.uses)
             if (use.access == rg::GraphAccess::Read && use.usage == rg::PassUsage::Sampled)
-                sampled.push({ { use.resource, use.version }, use.binding });
+                sampled.push({ use.resource, use.version });
         usize ordinal {};
         for (const auto &input : desc.io.inputs) {
             if (input.usage != rg::PassUsage::Sampled)
                 continue;
             const auto version = input.content.version();
-            if (ordinal >= sampled.len() || sampled[ordinal].version != version)
+            if (ordinal >= sampled.len() || sampled[ordinal] != version)
                 return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Schema, description.id, version.resource });
             ++ordinal;
         }
-        if (ordinal != sampled.len())
+        if (ordinal != sampled.len() || ordinal != desc.sampled.len())
             return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Schema, description.id });
+        const auto pipeline = [&](usize index) {
+            return *pipelines[index].pipeline->pipeline.handle;
+        };
+        RecordContext native {
+            assets->session.device().handle().Dispatch(),
+            layout,
+            pipeline(usize()),
+            pipeline(usize(1)),
+            pipeline(usize(2)),
+            pipeline(usize(3)),
+            pipeline(usize(4)),
+            pipeline(usize(5)),
+            pipeline(usize(6)),
+            pipeline(usize(7))
+        };
+        if (count >= ui_backdrop_pipeline_count) {
+            native.backdrop_filter = pipeline(ui_pipeline_count);
+            native.backdrop_composite = pipeline(ui_pipeline_count + usize(1));
+        }
+        if (count >= ui_layer_pipeline_count) {
+            native.layer_mask = pipeline(ui_backdrop_pipeline_count);
+            native.layer_blend = pipeline(ui_backdrop_pipeline_count + usize(1));
+            native.layer_filter = pipeline(ui_backdrop_pipeline_count + usize(2));
+        }
         return Ok(rstd::sync::Arc<dyn<vk::VulkanPass>>::make(UiDrawPass {
             assets.clone(),
             description.id,
-            description.kind,
-            rstd::move(sampled),
-            rstd::sync::Arc<Vec<vrento::resource_registry::PipelineResourceResult>>::make(rstd::move(pipelines)) }));
+            desc.sampled.clone(),
+            rstd::sync::Arc<Vec<vrento::resource_registry::PipelineResourceResult>>::make(rstd::move(pipelines)),
+            native }));
     }
 };
 struct ScopeBackend {
@@ -1086,7 +1152,7 @@ auto copy_frame_path(const FramePath &path) -> FramePath {
 auto draw_block_cost(usize items, slice<FramePath> paths, slice<FrameGradient> gradients) -> usize {
     auto bytes =
         usize(sizeof(RetainedDrawBlock) + sizeof(RetainedClipKey) * RetainedCull::max_ancestors.to_primitive()) +
-        items * usize(sizeof(PaintItem) + sizeof(Index));
+        items * usize(sizeof(PaintItem) + sizeof(Index) + sizeof(RetainedCull::Batch) / 2);
     for (const auto &path : paths) {
         bytes += usize(sizeof(FramePath)) + path.path.commands().len() * usize(sizeof(PathCommand));
         if (path.stroke && path.stroke->dashes)
@@ -1099,6 +1165,7 @@ auto draw_block_cost(usize items, slice<FramePath> paths, slice<FrameGradient> g
 
 void replay_resolved_block(OwnedFrame &frame, Vec<PaintItem> &items, const RetainedDrawBlock &block,
                            const FrameDrawPlacement &placement, bool culled) {
+    const auto first = items.len();
     auto path_base = Index(frame.paths.len().to_primitive());
     auto gradient_base = float(frame.gradients.len().to_primitive());
     for (const auto &path : block.paths)
@@ -1120,6 +1187,13 @@ void replay_resolved_block(OwnedFrame &frame, Vec<PaintItem> &items, const Retai
     } else {
         for (const auto &item : block.items)
             append(item);
+    }
+    if (culled && frame.options.batching) {
+        for (const auto &batch : block.cull->batches) {
+            items[first + usize(batch.first)].batch_count = batch.count;
+            ++frame.stats->retained_batches;
+            frame.stats->retained_batch_items += batch.count;
+        }
     }
 }
 
@@ -1617,6 +1691,7 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
             if (result) {
                 result->surface_culled = frame.stats->surface_culled - surface_culled;
                 result->clip_culled = frame.stats->clip_culled - clip_culled;
+                result->capture_batches(block->items.as_slice());
                 result->all_visible = result->visible.len() == run.end - run.begin;
                 if (result->all_visible)
                     result->visible = {};
@@ -2571,10 +2646,14 @@ auto prepare_atlas(OwnedFrame &frame, GlyphCache &cache, vk::TextureContext &tex
     if (cache.pages.is_empty())
         return Ok(empty {});
     SampleMask used(cache.pages.len());
-    for (const auto &items : frame.items)
-        for (const auto &item : items)
+    for (const auto &items : frame.items) {
+        for (usize draw {}; draw < items.len();) {
+            const auto &item = items[draw];
+            draw += usize(item.batch_count);
             if (item.kind == DrawKind::Glyph && usize(item.resource_index) < cache.pages.len())
                 used.set(item.resource_index);
+        }
+    }
     return used.visit([&](Index index) -> Result<empty, Error> {
         auto &page = cache.pages[usize(index)];
         if (page.gpu.is_none()) {
@@ -2622,9 +2701,12 @@ auto prepare_images(OwnedFrame &frame, ImageCache &cache, vk::TextureContext &te
         for (Index i {}; i < effect.count; ++i)
             if (effect.inputs[i].kind == DrawKind::Image)
                 rstd_try(prepare(effect.inputs[i].index));
+    Serial visits {};
     for (auto &items : frame.items) {
-        frame.stats->image_prepare_visits += items.len().to_primitive();
-        for (auto &item : items) {
+        for (usize draw {}; draw < items.len();) {
+            auto &item = items[draw];
+            draw += usize(item.batch_count);
+            ++visits;
             if (item.kind != DrawKind::Image)
                 continue;
             rstd_try(prepare(item.resource_index));
@@ -2634,6 +2716,7 @@ auto prepare_images(OwnedFrame &frame, ImageCache &cache, vk::TextureContext &te
                 item.sampler = sampler->handle;
         }
     }
+    frame.stats->image_prepare_visits += visits;
     return Ok(empty {});
 }
 } // namespace
@@ -2680,44 +2763,21 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
         return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Schema });
     const auto area = (*inputs.scope)->Info().area;
     const auto *scissors = frame->scissors && same_rect(area, (*frame->scissors)->full) ? &**frame->scissors : nullptr;
-    PrepareContext context { *frame, inputs.session.device(), assets->descriptor(), *assets->sampler, *assets->glyph_sampler, scissors };
-    if (assets->effect_layout)
-        context.effect_layout =
-            *(**assets->descriptors.Resolve(assets->effect_layout->physical->descriptor_layouts[usize()])).layout;
+    PrepareContext context { *frame, inputs.session.device(), assets->descriptor(), *assets->sampler, *assets->glyph_sampler, scissors, assets->effect_descriptor_layout };
     UiExecutor executor;
     rstd_try(executor.prepare(id, sampled.as_slice(), inputs.bindings, context));
-    RecordContext native {
-        inputs.session.device().handle().Dispatch(),
-        *assets->layout->physical->layout,
-        *(*pipelines)[usize()].pipeline->pipeline.handle,
-        *(*pipelines)[usize(1)].pipeline->pipeline.handle,
-        *(*pipelines)[usize(2)].pipeline->pipeline.handle,
-        *(*pipelines)[usize(3)].pipeline->pipeline.handle,
-        *(*pipelines)[usize(4)].pipeline->pipeline.handle,
-        *(*pipelines)[usize(5)].pipeline->pipeline.handle,
-        *(*pipelines)[usize(6)].pipeline->pipeline.handle,
-        *(*pipelines)[usize(7)].pipeline->pipeline.handle
-    };
-    if (kind == ui_effect_kind || kind == ui_layer_kind) {
-        native.backdrop_filter = *(*pipelines)[ui_pipeline_count].pipeline->pipeline.handle;
-        native.backdrop_composite = *(*pipelines)[ui_pipeline_count + usize(1)].pipeline->pipeline.handle;
-    }
-    if (kind == ui_layer_kind) {
-        native.layer_mask = *(*pipelines)[ui_backdrop_pipeline_count].pipeline->pipeline.handle;
-        native.layer_blend = *(*pipelines)[ui_backdrop_pipeline_count + usize(1)].pipeline->pipeline.handle;
-        native.layer_filter = *(*pipelines)[ui_backdrop_pipeline_count + usize(2)].pipeline->pipeline.handle;
-    }
+    auto record = native;
     if (scissors)
-        native.scissor_area = Some(VkRect2D(area));
+        record.scissor_area = Some(VkRect2D(area));
     if (assets->effect_layout)
-        native.effect_layout = *assets->effect_layout->physical->layout;
+        record.effect_layout = *assets->effect_layout->physical->layout;
     return Ok(rstd::sync::Arc<dyn<vk::VulkanPass>>::make(UiPrepared {
         frame->gpu.clone(),
         assets.clone(),
         pipelines.clone(),
         frame->stats.clone(),
         rstd::move(executor),
-        native }));
+        record }));
 }
 } // namespace
 
@@ -2745,6 +2805,7 @@ auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Err
     request.descriptor_sets.push(rstd::move(set));
     layout = Some(rstd_try(layouts.Ensure(session.device(), request, descriptors),
                            Err(Error::resource(Stage::Pipeline, rstd::move(_e)))));
+    descriptor_layout = *(**descriptors.Resolve(layout->physical->descriptor_layouts[usize()])).layout;
     VkSamplerCreateInfo sample { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     sample.magFilter = sample.minFilter = VK_FILTER_NEAREST;
     sample.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -2831,6 +2892,7 @@ auto UiAssets::custom_layout() -> Result<empty, Error> {
     request.push_constants.push({ VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(EffectMapping) });
     effect_layout = Some(rstd_try(layouts.Ensure(session.device(), request, descriptors),
                                   Err(Error::resource(Stage::Pipeline, rstd::move(_e)))));
+    effect_descriptor_layout = *(**descriptors.Resolve(effect_layout->physical->descriptor_layouts[usize()])).layout;
     return Ok(empty {});
 }
 
@@ -3002,6 +3064,8 @@ struct Renderer::Impl {
         friend bool operator==(const GraphShape &, const GraphShape &) = default;
     };
     Option<GraphShape> graph_shape;
+    Vec<vrento::fg::ResourceVersion> pending_sampled;
+    Option<FrameSamples::Layout> sampled_layout;
     vk::GraphicsScopeCache scopes;
     auto device() const -> const vk::Device & { return session->device(); }
     Option<rstd::sync::Arc<UiAssets>> assets;
@@ -3282,6 +3346,8 @@ struct Renderer::Impl {
         draw_blocks.clear();
         compiler = None();
         graph_shape = None();
+        pending_sampled.clear();
+        sampled_layout = None();
         assets = None();
     }
 };
@@ -3715,28 +3781,17 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (!count)
         count = 1;
     const auto effects = Index(frame.gpu->effects.len().to_primitive());
-    VkDescriptorPoolSize pool_sizes[] {
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 4 },
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 3 + effects * (max_effect_inputs - 3) },
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, effects * 2 }
-    };
-    VkDescriptorPoolCreateInfo pool_info { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-    pool_info.maxSets = count;
-    pool_info.poolSizeCount = effects ? 3 : 2;
-    pool_info.pPoolSizes = pool_sizes;
-    auto result = d.vkCreateDescriptorPool(*device, &pool_info, nullptr, &frame.gpu->pool);
-    if (result != VK_SUCCESS)
-        return fail(Stage::Allocation, result);
-    ++frame.stats->descriptor_pool_creates;
+    frame.gpu->descriptor_arena = self.frame_resources->descriptor_arena(
+        { count, count * 4, count * 3 + effects * (max_effect_inputs - 3), effects * 2 });
     if (frame.output.presentation_pipeline) {
         const auto &assets = **self.assets;
         auto source = rstd_try(vk::native_view(frame.gpu->targets[usize()].view),
                                Err(Error::texture(Stage::Allocation, rstd::move(_e))));
-        result = draw_descriptor(device, *frame.gpu, *frame.stats, options.timings, { .layout = assets.descriptor(), .source = source, .sampler = *assets.sampler }, frame.output.presentation_descriptor);
+        auto result = draw_descriptor(self.device(), *frame.gpu, *frame.stats, options.timings, { .layout = assets.descriptor(), .source = source, .sampler = *assets.sampler }, frame.output.presentation_descriptor);
         if (result != VK_SUCCESS)
             return fail(Stage::Allocation, result);
     }
-    result = device.CreateFence({ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }, frame.output.fence->value);
+    auto result = device.CreateFence({ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }, frame.output.fence->value);
     if (result != VK_SUCCESS)
         return fail(Stage::Allocation, result);
     if (self.windowed) {
@@ -3837,7 +3892,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         sampled_externals.clear();
         bool needs_gradient = false, needs_effect_uniforms = false;
         const bool has_gradients = gradient_data.valid();
-        for (const auto &item : frame.items[index]) {
+        auto items = frame.items[index].as_slice();
+        for (usize draw {}; draw < items.len();) {
+            const auto &item = items[draw];
+            draw += usize(item.batch_count);
             if (has_gradients && !needs_gradient)
                 needs_gradient = paints_geometry(item.kind) || item.kind == DrawKind::LayerFilter;
             if (item.kind == DrawKind::Glyph || item.kind == DrawKind::Image) {
@@ -3900,7 +3958,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             return Ok(empty {});
         }));
         sources.draws.reserve(frame.items[index].len());
-        for (const auto &item : frame.items[index]) {
+        for (usize draw_index {}; draw_index < items.len();) {
+            const auto &item = items[draw_index];
+            draw_index += usize(item.batch_count);
             DrawSources draw;
             if (uses_pass_texture(item.kind))
                 draw.primary = rstd_try(target_sample(item.source_target, item.source_version));
@@ -3965,6 +4025,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 }
         }
         Vec<vk::PassInput> descriptions;
+        rstd::collections::HashMap<vrento::fg::ResourceVersion, Index> sample_indices;
+        Vec<vrento::fg::ResourceVersion> sampled;
         for (const auto &pass : graph.passes) {
             UiDrawPassDesc desc;
             auto target_id = pass.graphics->color->resource;
@@ -3977,9 +4039,19 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 auto content = rstd_try(vrento::pass::ContentRef::bind(builder, { use.resource, use.version }),
                                         Err(Error::graph(rstd::move(_e))));
                 vk::VulkanResourceUse value { rstd::move(content), use.usage, use.stages, use.range };
-                if (use.access == rg::GraphAccess::Read)
+                if (use.access == rg::GraphAccess::Read) {
+                    if (use.usage == rg::PassUsage::Sampled) {
+                        const vrento::fg::ResourceVersion version { use.resource, use.version };
+                        const auto existing = sample_indices.get(version);
+                        const auto index = existing ? **existing : Index(sampled.len().to_primitive());
+                        if (!existing) {
+                            sampled.push(vrento::fg::ResourceVersion(version));
+                            (void)sample_indices.insert(version, index);
+                        }
+                        desc.sampled.push(Index(index));
+                    }
                     desc.io.inputs.push(rstd::move(value));
-                else
+                } else
                     desc.io.outputs.push(rstd::move(value));
             }
             if (pass.graphics->color->load == rg::AttachmentLoad::Load) {
@@ -3995,6 +4067,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         rstd_try(self.compiler->compile(rstd::move(graph_description), rstd::move(descriptions)),
                  Err(Error::graph(rstd::move(_e))));
         self.graph_shape = Some(rstd::move(graph));
+        self.pending_sampled = rstd::move(sampled);
+        self.sampled_layout = None();
     }
     if (self.compiler->pending()) {
         auto advanced =
@@ -4004,6 +4078,16 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     CpuSample binding_build(frame.metric(&FrameTimings::graph_bind));
     auto compiled = self.compiler->compiled().unwrap();
+    if (!self.sampled_layout) {
+        const auto &description = compiled.description().frame_graph();
+        Vec<SampledSlot> slots;
+        slots.reserve(self.pending_sampled.len());
+        for (const auto &version : self.pending_sampled)
+            slots.push({ version, { description.version_index(version) } });
+        self.sampled_layout = Some(FrameSamples::Layout::make(rstd::move(slots)));
+        self.pending_sampled.clear();
+    }
+    frame.gpu->samples.slots = Some(self.sampled_layout->clone());
     auto bindings = compiled.make_bindings();
     const auto versions = compiled.description().binding_layout().versions();
     for (usize index {}; index < versions.len(); ++index) {
@@ -4633,6 +4717,8 @@ auto Renderer::detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, 
     self.presentation_timing.reset();
     self.scopes = vk::GraphicsScopeCache {};
     self.graph_shape = None();
+    self.pending_sampled.clear();
+    self.sampled_layout = None();
     self.session->detach_surface();
     self.surface_preparation = {};
     self.state = self.is_lost() ? Impl::State::Lost : Impl::State::Unavailable;
