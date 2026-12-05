@@ -42,13 +42,16 @@ constexpr Scalar select_height = 44;
 enum class Mark { Chevron, Check, Dots, Checkbox, Radio, Switch };
 
 struct ChoiceMark {
-    using State = ChoiceMark;
+    using Node = ChoiceMark;
     Mark kind;
     bool checked{};
     Color color;
 
-    auto create() const -> State { return *this; }
-    void update(State &state, cx::BehaviorContext &) const { state = *this; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        node = *this;
+        return Ok(cx::ModifierChange::Draw);
+    }
 
     auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
         auto &paint = context.paint();
@@ -110,13 +113,16 @@ auto close_choice(cx::Borrowed<ChoiceState> state, const Rc<ChoiceRequest> &requ
 }
 
 struct ChoiceKeys {
-    using State = ChoiceKeys;
+    using Node = ChoiceKeys;
     Rc<Vec<cx::FocusRequester>> targets;
     Rc<ChoiceRequest> request;
     usize index;
 
-    auto create() const -> State { return *this; }
-    void update(State &state, cx::BehaviorContext &) const { state = *this; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        node = *this;
+        return Ok(cx::ModifierChange::None);
+    }
 
     void handle(EventContext &context, const RoutedEvent &event) {
         if (event.current != event.target || event.input.type != EventType::KeyDown)

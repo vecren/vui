@@ -42,13 +42,14 @@ struct PhaseDecoration {
     }
 };
 struct PhaseDecorationDescriptor {
-    using State = PhaseDecoration;
+    using Node = PhaseDecoration;
     state::Value<bool> active;
-    auto create() const -> State {
-        return { active };
+    auto create() const -> cx::ComposeResult<Node> {
+        return Ok(Node { active });
     }
-    void update(State &state, cx::BehaviorContext &) const {
-        state.active = active;
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        node.active = active;
+        return Ok(cx::ModifierChange::Layout);
     }
 };
 

@@ -109,10 +109,13 @@ class View {
         }
     };
     struct GameInputDescriptor {
-        using State = GameInput;
+        using Node = GameInput;
         MoveAction move;
-        auto create() const -> State { return { move }; }
-        void update(State &state, cx::BehaviorContext &) const { state.move = move; }
+        auto create() const -> cx::ComposeResult<Node> { return Ok(Node { move }); }
+        auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+            node.move = move;
+            return Ok(cx::ModifierChange::None);
+        }
     };
     struct BoardSwipe {
         struct Contact {
@@ -156,10 +159,13 @@ class View {
         }
     };
     struct BoardSwipeDescriptor {
-        using State = BoardSwipe;
+        using Node = BoardSwipe;
         MoveAction move;
-        auto create() const -> State { return { move }; }
-        void update(State &state, cx::BehaviorContext &) const { state.move = move; }
+        auto create() const -> cx::ComposeResult<Node> { return Ok(Node { move }); }
+        auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+            node.move = move;
+            return Ok(cx::ModifierChange::None);
+        }
     };
     struct BoardLayout {
         static constexpr Size portrait { 500, 700 }, landscape { 840, 492 };
@@ -261,8 +267,11 @@ class View {
         }
     };
     struct BoardDecorationDescriptor {
-        using State = BoardDecoration;
-        auto create() const -> State { return {}; }
+        using Node = BoardDecoration;
+        auto create() const -> cx::ComposeResult<Node> { return Ok(Node {}); }
+        auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+            return Ok(cx::ModifierChange::None);
+        }
     };
     [[vui::compose]]
     static auto tile(Tile value) -> cx::Element {

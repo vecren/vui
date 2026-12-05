@@ -17,7 +17,7 @@ namespace vui::compose {
 export using ClipboardWriteCompletion = Action<void(Result<empty, ClipboardError>)>;
 
 namespace {
-struct ClipboardButtonState {
+struct ClipboardButtonNode {
     String text;
     ClipboardWriteCompletion complete;
     Option<Serial> pending;
@@ -50,29 +50,12 @@ struct ClipboardButtonState {
         else
             finish(Ok(empty {}));
     }
-};
 
-struct ClipboardButton {
-    using State = ClipboardButtonState;
-    String text;
-    ClipboardWriteCompletion complete;
-
-    auto create() const -> State { return { text.clone(), complete }; }
-
-    auto update(State &state, BehaviorContext &) const -> ModifierChange {
-        if (state.text != text) {
-            state.pending = None();
-            state.text = text.clone();
-        }
-        state.complete = complete;
-        return ModifierChange::None;
-    }
-
-    auto attach(State &, BehaviorContext &context, Weak<State> receiver) const -> ComposeResult<EffectLease> {
+    auto attach(BehaviorContext &context, Weak<ClipboardButtonNode> receiver) -> ComposeResult<EffectLease> {
         const auto id = context.target();
         auto &input = context.session().input();
         Vec<Binding> bindings;
-        bindings.push(rstd_try(Button::bind_clicked(context.document(), id, receiver.clone(), [](State &state, EventContext &native, const ClickEvent &event) {
+        bindings.push(rstd_try(Button::bind_clicked(context.document(), id, receiver.clone(), [](ClipboardButtonNode &state, EventContext &native, const ClickEvent &event) {
                                    state.click(native, event);
                                }),
                                Err(ComposeError(ComposeStage::Effect, _e.ui))));
@@ -84,17 +67,17 @@ struct ClipboardButton {
         };
         // Focus is committed after this event and before Button's release click.
         bindings.push(
-            rstd_try(bind(EventType::PointerDown, [](State &, EventContext &native, const RoutedEvent &event) {
+            rstd_try(bind(EventType::PointerDown, [](ClipboardButtonNode &, EventContext &native, const RoutedEvent &event) {
                 if (!native.default_prevented() &&
                     (event.input.button == PointerButton::Primary || event.input.pointer_kind == PointerKind::Touch))
                     (void)native.focus();
             })));
         bindings.push(rstd_try(
             bind(EventType::ClipboardWriteResult,
-                 [](State &state, EventContext &native, const RoutedEvent &event) {
+                 [](ClipboardButtonNode &state, EventContext &native, const RoutedEvent &event) {
                      state.receipt(native, event);
                  })));
-        bindings.push(rstd_try(bind(EventType::FocusLost, [](State &state, EventContext &, const RoutedEvent &) {
+        bindings.push(rstd_try(bind(EventType::FocusLost, [](ClipboardButtonNode &state, EventContext &, const RoutedEvent &) {
             if (state.pending)
                 state.finish(Err(ClipboardError::Unavailable));
         })));
@@ -102,6 +85,23 @@ struct ClipboardButton {
             for (auto &binding : bindings)
                 binding.disconnect();
         }));
+    }
+};
+
+struct ClipboardButton {
+    using Node = ClipboardButtonNode;
+    String text;
+    ClipboardWriteCompletion complete;
+
+    auto create() const -> ComposeResult<Node> { return Ok(Node { text.clone(), complete }); }
+
+    auto update(Node &state, BehaviorContext &) const -> ComposeResult<ModifierChange> {
+        if (state.text != text) {
+            state.pending = None();
+            state.text = text.clone();
+        }
+        state.complete = complete;
+        return Ok(ModifierChange::None);
     }
 };
 } // namespace

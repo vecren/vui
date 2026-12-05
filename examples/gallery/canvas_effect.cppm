@@ -98,8 +98,11 @@ auto make_demo() -> Result<EffectDemo, EffectError> {
 }
 
 struct EffectPainter {
-    using State = EffectPainter;
-    auto create() const -> State { return {}; }
+    using Node = EffectPainter;
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node {}); }
+    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        return Ok(cx::ModifierChange::None);
+    }
     auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
         static const auto demo = make_demo();
         if (demo.is_err())

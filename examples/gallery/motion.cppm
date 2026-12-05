@@ -232,18 +232,21 @@ struct FadePlayback {
 };
 
 struct FadeDriver {
-    using State = FadeDriver;
+    using Node = FadeDriver;
     Rc<FadePlayback> player;
 
-    auto create() const -> State { return *this; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
+    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        return Ok(cx::ModifierChange::None);
+    }
 
-    auto attach(State &state, cx::BehaviorContext &context, rstd::rc::Weak<State>) const
+    auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node>)
         -> cx::ComposeResult<cx::EffectLease> {
         auto registered = context.session().motion().bind(player.downgrade());
         if (registered.is_err())
             return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
         auto driver = registered.unwrap();
-        state.player.get()->driver = Some(MotionId(driver.id));
+        player.get()->driver = Some(MotionId(driver.id));
         return Ok(cx::EffectLease([binding = rstd::move(driver.binding)]() mutable { binding.disconnect(); }));
     }
 };

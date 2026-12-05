@@ -15,20 +15,21 @@ auto forwards_modifiers(ElementKind kind) -> bool {
 }
 
 struct SemanticsModifier {
-    using State = empty;
+    struct Node {
+        auto attach(BehaviorContext &context, rstd::rc::Weak<Node>) -> ComposeResult<EffectLease> {
+            return Ok(EffectLease([&session = context.session(), id = context.target()] {
+                session.semantics().clear(id);
+            }));
+        }
+    };
     SemanticsProperties properties;
 
-    auto create() const -> State { return {}; }
-    auto update(State &, BehaviorContext &context) const -> ComposeResult<empty> {
+    auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
+    auto update(Node &, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
         auto described = context.session().semantics().set(context.target(), properties.clone());
         if (described.is_err())
             return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
-        return Ok(empty {});
-    }
-    auto attach(State &, BehaviorContext &context, rstd::rc::Weak<State>) const -> EffectLease {
-        return EffectLease([&session = context.session(), id = context.target()] {
-            session.semantics().clear(id);
-        });
+        return Ok(ModifierChange::None);
     }
 };
 }
@@ -219,7 +220,7 @@ auto Element::with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> 
     } else {
         if (kind == ModifierKind::Semantics)
             for (auto &existing : data.behaviors)
-                if (existing.key == value.key && existing.config->type() == value.config->type()) {
+                if (existing.key == value.key && existing.element->type() == value.element->type()) {
                     existing = rstd::move(value);
                     return next;
                 }

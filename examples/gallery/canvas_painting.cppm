@@ -82,9 +82,12 @@ void draw_rosette(Canvas &canvas, Size size) {
 }
 
 struct PaintingArtwork {
-    using State = PaintingArtwork;
+    using Node = PaintingArtwork;
 
-    auto create() const -> State { return {}; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node {}); }
+    auto update(Node &, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        return Ok(cx::ModifierChange::None);
+    }
 
     auto draw(ModifierDrawContext &modifier) -> Result<empty, UiError> {
         auto &paint = modifier.paint();
@@ -109,7 +112,7 @@ struct Stroke {
 };
 
 struct PaintingPainter {
-    struct State {
+    struct Node {
         CanvasPaintingOptions options;
         Vec<Stroke> strokes;
         Option<PointerKey> pen;
@@ -198,12 +201,17 @@ struct PaintingPainter {
             canvas.border(stage, 1, white(.14f));
             return Ok(empty{});
         }
+
+        auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node>) -> cx::ComposeResult<cx::EffectLease> {
+            session = &context.session();
+            return Ok(cx::EffectLease {});
+        }
     };
 
     CanvasPaintingOptions options;
-    auto create() const -> State { return {options}; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { options }); }
 
-    void update(State &state, cx::BehaviorContext &) const {
+    auto update(Node &state, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
         if (state.options.clear != options.clear) {
             state.pen = None();
             state.strokes.clear();
@@ -213,11 +221,7 @@ struct PaintingPainter {
             state.pen = None();
         }
         state.options = options;
-    }
-
-    auto attach(State &state, cx::BehaviorContext &context, rstd::rc::Weak<State>) const -> cx::EffectLease {
-        state.session = &context.session();
-        return {};
+        return Ok(cx::ModifierChange::Draw);
     }
 };
 } // namespace

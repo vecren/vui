@@ -884,10 +884,8 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     instance.element = draft.element;
     instance.native = rstd::move(draft.native);
     instance.attached.clear();
-    for (auto &behavior : draft.attached) {
-        behavior.slot.get()->config = behavior.config.clone();
+    for (auto &behavior : draft.attached)
         instance.attached.push(behavior.slot.clone());
-    }
     if (draft.output.is_some())
         instance.output = Some(Element(*draft.output));
     if (draft.fresh || draft.promoted)
@@ -1079,31 +1077,38 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
                 error.path = slot->key.label();
             signal.get()->report(rstd::move(error));
         };
-        auto updated = behavior.config->update(*slot.get()->state.get(), attached);
-        if (updated.is_err()) {
-            slot.get()->attempted = true;
-            report(updated.unwrap_err());
-            continue;
-        }
-        if (*updated != ModifierChange::None && slot->modifier.is_some() && slot->modifier->alive()) {
-            auto invalidated = *updated == ModifierChange::Draw
-                                   ? attached.document().invalidate_paint(attached.target())
-                                   : attached.document().invalidate_modifier(attached.target(), slot->role);
-            if (invalidated.is_err())
-                report(ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
+        auto &node = *slot.get()->node.get();
+        if (!slot->applied || !behavior.element->equivalent(*slot->applied.get())) {
+            // An unsuccessful update may already have changed the receiver.
+            slot.get()->applied.reset();
+            auto updated = behavior.element->update(node, attached);
+            if (updated.is_err()) {
+                report(updated.unwrap_err());
+                continue;
+            }
+            if (*updated != ModifierChange::None && slot->modifier.is_some() && slot->modifier->alive()) {
+                auto invalidated = *updated == ModifierChange::Draw
+                                       ? attached.document().invalidate_paint(attached.target())
+                                       : attached.document().invalidate_modifier(attached.target(), slot->role);
+                if (invalidated.is_err()) {
+                    report(ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
+                    continue;
+                }
+            }
+            slot.get()->applied = behavior.element.clone();
         }
         if (slot->attempted)
             continue;
         slot.get()->attempted = true;
-        if (behavior.config->modifier() && slot->modifier.is_none()) {
-            auto bound = behavior.config->bind_modifier(attached.document(), attached.target(), slot->role, *slot.get()->state.get());
+        if (node.modifier() && slot->modifier.is_none()) {
+            auto bound = node.bind_modifier(attached.document(), attached.target(), slot->role);
             if (bound.is_err()) {
                 report(ComposeError(ComposeStage::Effect, Some(bound.unwrap_err())));
                 continue;
             }
             slot.get()->modifier = Some(bound.unwrap());
         }
-        auto started = behavior.config->attach(*slot.get()->state.get(), attached);
+        auto started = node.attach(attached);
         if (started.is_ok())
             slot.get()->lease = Some(started.unwrap());
         else
@@ -1402,8 +1407,9 @@ void CompositionRuntime::retry_effects() {
                 slots_.get()->invalidate(instance);
             }
         for (auto &slot : instance.attached)
-            if (slot->attempted && slot->lease.is_none()) {
-                slot.get()->attempted = false;
+            if (!slot->applied || (slot->attempted && slot->lease.is_none())) {
+                if (slot->lease.is_none())
+                    slot.get()->attempted = false;
                 slots_.get()->invalidate(instance);
             }
         for (auto &child : instance.children)
@@ -1939,7 +1945,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             Rc<AttachedBehaviorSlot> slot;
             for (const auto &previous : draft.instance->attached)
                 if (previous->key == declaration.key) {
-                    if (previous->config->type() != declaration.config->type())
+                    if (previous->type != declaration.element->type())
                         return Err(ComposeError(ComposeStage::Type));
                     slot = previous.clone();
                     break;
@@ -1951,25 +1957,24 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                     return Err(ComposeError(ComposeStage::Prepare, Some(reading.unwrap_err())));
                 auto guard = reading.unwrap();
                 if (created) {
-                    auto made = declaration.config->create();
+                    auto made = declaration.element->create();
                     if (made.is_err())
                         return Err(made.unwrap_err());
-                    slot = rstd::rc::make_rc<AttachedBehaviorSlot>(Key(declaration.key), made.unwrap(), declaration.config.clone());
+                    slot = rstd::rc::make_rc<AttachedBehaviorSlot>(Key(declaration.key), declaration.element->type(), made.unwrap());
                 }
-                auto valid = declaration.config->validate(*slot.get()->state.get());
+                auto valid = declaration.element->validate(*slot.get()->node.get());
                 if (valid.is_err())
                     return Err(valid.unwrap_err());
             }
-            if (!speculative && declaration.config->input()) {
+            if (!speculative && slot->node->input()) {
                 input_order.push(NodeStateKey(slot->role));
                 if (created || !slot->input) {
                     if (draft.node.is_none())
                         draft.node = Some(edit.existing(*draft.instance->id));
                     behaviors.push(
                         Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &)>>>::
-                            make([slot = slot.clone(),
-                                  node = *draft.node](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &document) mutable {
-                                auto binding = slot->config->prepare_input(input, edit, document, node, slot->role, *slot.get()->state.get());
+                            make([slot = slot.clone(), node = *draft.node](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &document) mutable {
+                                auto binding = slot.get()->node.get()->prepare_input(input, edit, document, node, slot->role);
                                 if (binding.is_err())
                                     return Result<empty, InputError>(Err(binding.unwrap_err()));
                                 slot.get()->input = Some(binding.unwrap());
@@ -1977,7 +1982,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                             }));
                 }
             }
-            draft.attached.push({ rstd::move(slot), declaration.config.clone() });
+            draft.attached.push({ rstd::move(slot), declaration.element.clone() });
         }
         for (const auto &previous : draft.instance->attached) {
             bool retained {};

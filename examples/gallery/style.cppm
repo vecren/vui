@@ -54,11 +54,16 @@ auto button_style(bool active = false) -> ButtonStyle {
 }
 
 struct ControlFinish {
-    using State = ControlFinish;
+    using Node = ControlFinish;
     bool highlight{}, focused{};
 
-    auto create() const -> State { return {highlight}; }
-    void update(State &state, cx::BehaviorContext &) const { state.highlight = highlight; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { highlight }); }
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        if (node.highlight == highlight)
+            return Ok(cx::ModifierChange::None);
+        node.highlight = highlight;
+        return Ok(cx::ModifierChange::Draw);
+    }
 
     void handle(EventContext &context, const RoutedEvent &event) {
         if (event.current != event.target) return;

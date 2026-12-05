@@ -149,7 +149,7 @@ struct SpringTrack {
 };
 
 struct AnimationPainter {
-    struct State {
+    struct Node {
         CanvasAnimationOptions options;
         SpringTrack tracks[track_count];
         Option<Serial> last_sample;
@@ -158,7 +158,7 @@ struct AnimationPainter {
         UiId node;
         Option<MotionId> driver;
 
-        explicit State(CanvasAnimationOptions value) : options(value) {
+        explicit Node(CanvasAnimationOptions value) : options(value) {
             for (auto &track : tracks) track.position.value = Scalar(value.target);
         }
 
@@ -225,13 +225,28 @@ struct AnimationPainter {
             ink.border(stage, 1, white(.14f));
             return Ok(empty{});
         }
+
+        auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node> receiver)
+            -> cx::ComposeResult<cx::EffectLease> {
+            document = &context.document();
+            node = context.target();
+            auto registered = context.session().motion().bind(rstd::move(receiver));
+            if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
+            auto registration = registered.unwrap();
+            driver = Some(MotionId(registration.id));
+            return Ok(cx::EffectLease([binding = rstd::move(registration.binding)]() mutable { binding.disconnect(); }));
+        }
     };
 
     CanvasAnimationOptions options;
-    auto create() const -> State { return State(options); }
+    auto create() const -> cx::ComposeResult<Node> {
+        return Ok(Node(options));
+    }
 
-    auto update(State &state, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
-        if (options == state.options) return Ok(empty{});
+    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<cx::ModifierChange> {
+        if (options == state.options) return Ok(cx::ModifierChange::None);
+        if (state.driver && context.session().motion().request(*state.driver).is_err())
+            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
         if (options.playing != state.options.playing) state.last_sample = None();
         for (Index i{}; i < track_count; ++i) {
             auto &track = state.tracks[i];
@@ -239,20 +254,7 @@ struct AnimationPainter {
                 track.retarget(options.target, options.damping, track_masses[i]);
         }
         state.options = options;
-        if (state.driver && context.session().motion().request(*state.driver).is_err())
-            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
-        return Ok(empty{});
-    }
-
-    auto attach(State &state, cx::BehaviorContext &context, rstd::rc::Weak<State> receiver) const
-        -> cx::ComposeResult<cx::EffectLease> {
-        state.document = &context.document();
-        state.node = context.target();
-        auto registered = context.session().motion().bind(rstd::move(receiver));
-        if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
-        auto driver = registered.unwrap();
-        state.driver = Some(MotionId(driver.id));
-        return Ok(cx::EffectLease([binding = rstd::move(driver.binding)]() mutable { binding.disconnect(); }));
+        return Ok(cx::ModifierChange::Draw);
     }
 };
 } // namespace

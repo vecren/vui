@@ -7,7 +7,7 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::compose {
-struct TextLinkState {
+struct TextLinkNode {
     struct Press {
         PointerKey pointer;
         SequenceId sequence;
@@ -103,24 +103,8 @@ struct TextLinkState {
             context.stop_propagation();
         }
     }
-};
-} // namespace vui::compose
 
-namespace rstd {
-template <>
-struct Impl<vui::Behavior, vui::compose::TextLinkState> : ImplBase<vui::compose::TextLinkState> {
-    void handle(vui::EventContext &context, const vui::RoutedEvent &event) { self().handle(context, event); }
-};
-} // namespace rstd
-
-namespace vui::compose {
-namespace {
-struct TextLinkBehavior {
-    using State = TextLinkState;
-    TextLinkAction activate;
-    auto create() const -> State { return { activate, {}, {} }; }
-    void update(State &state, BehaviorContext &) const { state.activate = activate; }
-    auto attach(State &, BehaviorContext &context, rstd::rc::Weak<State> receiver) const -> ComposeResult<EffectLease> {
+    auto attach(BehaviorContext &context, rstd::rc::Weak<TextLinkNode> receiver) -> ComposeResult<EffectLease> {
         auto action = Box<rstd::dyn<rstd::FnMut<bool(Serial)>>>::make(
             [receiver = rstd::move(receiver)](Serial id) {
                 const auto state = receiver.upgrade();
@@ -139,6 +123,26 @@ struct TextLinkBehavior {
         return Ok(EffectLease([binding = binding.unwrap()]() mutable {
             binding.disconnect();
         }));
+    }
+};
+} // namespace vui::compose
+
+namespace rstd {
+template <>
+struct Impl<vui::Behavior, vui::compose::TextLinkNode> : ImplBase<vui::compose::TextLinkNode> {
+    void handle(vui::EventContext &context, const vui::RoutedEvent &event) { self().handle(context, event); }
+};
+} // namespace rstd
+
+namespace vui::compose {
+namespace {
+struct TextLinkBehavior {
+    using Node = TextLinkNode;
+    TextLinkAction activate;
+    auto create() const -> ComposeResult<Node> { return Ok(Node { activate }); }
+    auto update(Node &node, BehaviorContext &) const -> ComposeResult<ModifierChange> {
+        node.activate = activate;
+        return Ok(ModifierChange::None);
     }
 };
 } // namespace

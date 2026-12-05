@@ -28,6 +28,8 @@ struct ButtonLongPress {
     Option<Press> press;
     Serial ticket {};
 
+    auto attach(BehaviorContext &context, Weak<ButtonLongPress> weak) -> ComposeResult<EffectLease>;
+
     auto matches(PointerKey pointer, SequenceId sequence) const -> bool {
         return press && press->event.source == LongPressSource::Pointer && press->event.pointer == pointer &&
                press->sequence == sequence;
@@ -188,18 +190,76 @@ struct Impl<vui::MotionDriver, vui::compose::ButtonLongPress> : ImplBase<vui::co
 
 namespace vui::compose {
 namespace {
+auto ButtonLongPress::attach(BehaviorContext &context, Weak<ButtonLongPress> weak) -> ComposeResult<EffectLease> {
+    auto &document = context.document();
+    auto *button = document.state<ButtonState>(context.target());
+    if (!button)
+        return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidValue)));
+    auto &session = context.session();
+    auto registered_participant = session.input().arena().bind(context.target(), weak.clone());
+    if (registered_participant.is_err()) {
+        ComposeError error(ComposeStage::Effect);
+        error.input = Some(registered_participant.unwrap_err());
+        return Err(error);
+    }
+    auto registered_timer = session.motion().bind(weak.clone(), { .notify_end = false });
+    if (registered_timer.is_err()) {
+        auto failure = registered_timer.unwrap_err();
+        auto cause = failure == MotionError::Limit       ? UiError::Limit
+                     : failure == MotionError::Reentrant ? UiError::Routing
+                                                         : UiError::Cancelled;
+        return Err(ComposeError(ComposeStage::Effect, Some(UiError(cause))));
+    }
+    auto keyboard_binding = button->on_interaction(document.bindings(),
+                                                   [weak = weak.clone()](UiDocument &, const ButtonInteraction &event) {
+                                                       if (auto state = weak.upgrade())
+                                                           state->get()->on_interaction(event);
+                                                   });
+    if (keyboard_binding.is_err())
+        return Err(ComposeError(ComposeStage::Effect, Some(UiError::Limit)));
+    auto semantics_binding = session.input().bind_on(
+        context.target(),
+        EventType::SemanticAction,
+        weak.clone(),
+        [](ButtonLongPress &state, EventContext &context, const RoutedEvent &event) {
+            state.on_semantics(context, event);
+        });
+    if (semantics_binding.is_err()) {
+        ComposeError error(ComposeStage::Effect);
+        error.input = Some(semantics_binding.unwrap_err());
+        return Err(error);
+    }
+    auto semantic_binding = semantics_binding.unwrap();
+    auto described = session.semantics().set_long_press(context.target(), semantic_binding.guard(), button->activation_enabled());
+    if (described.is_err())
+        return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
+    this->session = &session;
+    target = context.target();
+    receiver = rstd::move(weak);
+    participant = registered_participant.unwrap();
+    timer = registered_timer.unwrap();
+    keyboard = keyboard_binding.unwrap();
+    semantics = rstd::move(semantic_binding);
+    return Ok(EffectLease([participant = participant.binding.guard(), timer = timer.binding.guard(), keyboard = keyboard.guard(), semantics = semantics.guard()] {
+        participant.disconnect();
+        timer.disconnect();
+        keyboard.disconnect();
+        semantics.disconnect();
+    }));
+}
+
 struct LongPressBehavior {
-    using State = ButtonLongPress;
+    using Node = ButtonLongPress;
     LongPressAction action;
     LongPressOptions options;
 
-    auto create() const -> State { return { action, options }; }
-    auto validate(const State &) const -> ComposeResult<empty> {
+    auto create() const -> ComposeResult<Node> { return Ok(Node { action, options }); }
+    auto validate(const Node &) const -> ComposeResult<empty> {
         if (!finite(options.slop) || options.slop < 0)
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
         return Ok(empty {});
     }
-    auto update(State &state, BehaviorContext &context) const -> ComposeResult<empty> {
+    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
         if (state.options.delay_ns != options.delay_ns || state.options.slop != options.slop)
             state.cancel_press();
         state.options = options;
@@ -210,64 +270,7 @@ struct LongPressBehavior {
             if (result.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(result.unwrap_err())));
         }
-        return Ok(empty {});
-    }
-    auto attach(State &state, BehaviorContext &context, Weak<State> receiver) const -> ComposeResult<EffectLease> {
-        auto &document = context.document();
-        auto *button = document.state<ButtonState>(context.target());
-        if (!button)
-            return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidValue)));
-        auto &session = context.session();
-        auto participant = session.input().arena().bind(context.target(), receiver.clone());
-        if (participant.is_err()) {
-            ComposeError error(ComposeStage::Effect);
-            error.input = Some(participant.unwrap_err());
-            return Err(error);
-        }
-        auto timer = session.motion().bind(receiver.clone(), { .notify_end = false });
-        if (timer.is_err()) {
-            auto failure = timer.unwrap_err();
-            auto cause = failure == MotionError::Limit       ? UiError::Limit
-                         : failure == MotionError::Reentrant ? UiError::Routing
-                                                             : UiError::Cancelled;
-            return Err(ComposeError(ComposeStage::Effect, Some(UiError(cause))));
-        }
-        auto keyboard = button->on_interaction(document.bindings(),
-                                               [weak = receiver.clone()](UiDocument &, const ButtonInteraction &event) {
-                                                   if (auto state = weak.upgrade())
-                                                       state->get()->on_interaction(event);
-                                               });
-        if (keyboard.is_err())
-            return Err(ComposeError(ComposeStage::Effect, Some(UiError::Limit)));
-        auto semantics = session.input().bind_on(
-            context.target(),
-            EventType::SemanticAction,
-            receiver.clone(),
-            [](State &state, EventContext &context, const RoutedEvent &event) {
-                state.on_semantics(context, event);
-            });
-        if (semantics.is_err()) {
-            ComposeError error(ComposeStage::Effect);
-            error.input = Some(semantics.unwrap_err());
-            return Err(error);
-        }
-        auto semantic_binding = semantics.unwrap();
-        auto described = session.semantics().set_long_press(context.target(), semantic_binding.guard(), button->activation_enabled());
-        if (described.is_err())
-            return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
-        state.session = &session;
-        state.target = context.target();
-        state.receiver = rstd::move(receiver);
-        state.participant = participant.unwrap();
-        state.timer = timer.unwrap();
-        state.keyboard = keyboard.unwrap();
-        state.semantics = rstd::move(semantic_binding);
-        return Ok(EffectLease([participant = state.participant.binding.guard(), timer = state.timer.binding.guard(), keyboard = state.keyboard.guard(), semantics = state.semantics.guard()] {
-            participant.disconnect();
-            timer.disconnect();
-            keyboard.disconnect();
-            semantics.disconnect();
-        }));
+        return Ok(ModifierChange::None);
     }
 };
 } // namespace

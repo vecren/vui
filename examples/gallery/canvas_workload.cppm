@@ -141,7 +141,7 @@ auto outline(Index index, Rect bounds) -> Shape {
 }
 
 struct CanvasPainter {
-    struct State {
+    struct Node {
         Index count;
         bool playing;
         cx::Borrowed<CanvasRecording> recording;
@@ -203,33 +203,35 @@ struct CanvasPainter {
             canvas.border(stage, 1, white(.14f));
             return Ok(empty{});
         }
+
+        auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node> receiver)
+            -> cx::ComposeResult<cx::EffectLease> {
+            document = &context.document();
+            node = context.target();
+            auto registered = context.session().motion().bind(rstd::move(receiver));
+            if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
+            auto registration = registered.unwrap();
+            driver = Some(MotionId(registration.id));
+            return Ok(cx::EffectLease([binding = rstd::move(registration.binding)]() mutable { binding.disconnect(); }));
+        }
     };
 
     Index count;
     bool playing;
     cx::Borrowed<CanvasRecording> recording;
 
-    auto create() const -> State { return {count, playing, recording, make_particles(count)}; }
+    auto create() const -> cx::ComposeResult<Node> {
+        return Ok(Node { count, playing, recording, make_particles(count) });
+    }
 
-    auto update(State &state, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
+    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<cx::ModifierChange> {
         const auto resume = playing && !state.playing;
+        if (resume && state.driver.is_some() && context.session().motion().request(*state.driver).is_err())
+            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
         if (state.count != count) state.particles = make_particles(count);
         state.count = count;
         state.playing = playing;
-        if (resume && state.driver.is_some() && context.session().motion().request(*state.driver).is_err())
-            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
-        return Ok(empty{});
-    }
-
-    auto attach(State &state, cx::BehaviorContext &context, rstd::rc::Weak<State> receiver) const
-        -> cx::ComposeResult<cx::EffectLease> {
-        state.document = &context.document();
-        state.node = context.target();
-        auto registered = context.session().motion().bind(rstd::move(receiver));
-        if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
-        auto driver = registered.unwrap();
-        state.driver = Some(MotionId(driver.id));
-        return Ok(cx::EffectLease([binding = rstd::move(driver.binding)]() mutable { binding.disconnect(); }));
+        return Ok(cx::ModifierChange::Draw);
     }
 };
 

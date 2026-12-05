@@ -85,7 +85,7 @@ auto swatch_gradient(const Swatch &swatch, bool perceptual, bool radial) -> Grad
 }
 
 struct GradientPainter {
-    struct State {
+    struct Node {
         CanvasGradientOptions options;
         Vec<Gradient> gradients;
 
@@ -124,16 +124,17 @@ struct GradientPainter {
     };
 
     CanvasGradientOptions options;
-    auto create() const -> State {
-        State state{options};
-        state.rebuild();
-        return state;
+    auto create() const -> cx::ComposeResult<Node> {
+        Node node { options };
+        node.rebuild();
+        return Ok(rstd::move(node));
     }
-    void update(State &state, cx::BehaviorContext &) const {
-        const auto changed_space = state.options.perceptual != options.perceptual;
-        state.options = options;
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        const auto changed_space = node.options.perceptual != options.perceptual;
+        node.options = options;
         if (changed_space)
-            state.rebuild();
+            node.rebuild();
+        return Ok(cx::ModifierChange::Draw);
     }
 };
 } // namespace

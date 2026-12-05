@@ -93,14 +93,17 @@ struct Tabs {
 struct TabButtons { cx::NodeRef nodes[tab_count]; };
 
 struct TabKeys {
-    using State = TabKeys;
+    using Node = TabKeys;
     cx::Borrowed<Tabs> tabs;
     TabButtons buttons;
     Page page;
     bool vertical;
 
-    auto create() const -> State { return *this; }
-    void update(State &state, cx::BehaviorContext &) const { state = *this; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        node = *this;
+        return Ok(cx::ModifierChange::None);
+    }
 
     void handle(EventContext &context, const RoutedEvent &event) {
         if (event.input.type != EventType::KeyDown || event.current != event.target) return;

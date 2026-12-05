@@ -23,117 +23,153 @@ class BehaviorContext {
     auto role() const -> NodeStateKey { return role_; }
     auto signal() const -> rstd::rc::Weak<ComposeSignal> { return signal_; }
 };
-struct AttachedBehaviorState {
-    virtual ~AttachedBehaviorState() = default;
-};
+
+struct ModifierNodeElement;
+
+namespace detail {
 template <class T>
-struct AttachedBehaviorValue final : AttachedBehaviorState {
-    BindingReceiver<T> receiver;
-    explicit AttachedBehaviorValue(T value) : receiver(rstd::move(value)) {}
+auto modifier_node_type(int) -> decltype(rstd::mtp::type_c<typename rstd::Impl<ModifierNodeElement, T>::Node>);
+template <class T>
+auto modifier_node_type(long) -> decltype(rstd::mtp::type_c<typename T::Node>);
+template <class T>
+using ModifierNodeFor = typename decltype(modifier_node_type<T>(0))::type;
+}
+
+struct ModifierNodeElement {
+    template <class Self, class Delegate = void>
+    struct Api {
+        using Trait = ModifierNodeElement;
+        using Node = detail::ModifierNodeFor<Self>;
+
+        auto create() const -> ComposeResult<Node> { return rstd::trait_call<0>(this); }
+        auto update(Node &node, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+            return rstd::trait_call<1>(this, node, context);
+        }
+    };
+
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::create, &T::update>;
 };
-struct AttachedBehaviorConfig {
-    virtual ~AttachedBehaviorConfig() = default;
-    virtual auto type() const -> rstd::any::TypeId = 0;
-    virtual auto create() const -> ComposeResult<Rc<AttachedBehaviorState>> = 0;
-    virtual auto validate(const AttachedBehaviorState &) const -> ComposeResult<empty> = 0;
-    virtual auto update(AttachedBehaviorState &, BehaviorContext &) const -> ComposeResult<ModifierChange> = 0;
-    virtual auto attach(AttachedBehaviorState &, BehaviorContext &) const -> ComposeResult<EffectLease> = 0;
+
+struct ModifierNodeLifecycle {
+    template <class Self, class Delegate = void>
+    struct Api {
+        using Trait = ModifierNodeLifecycle;
+        auto attach(BehaviorContext &context, rstd::rc::Weak<Self> receiver) -> ComposeResult<EffectLease> {
+            return rstd::trait_call<0>(this, context, rstd::move(receiver));
+        }
+    };
+
+    template <class T>
+    using Funcs = rstd::TraitFuncs<&T::attach>;
+};
+} // namespace vui::compose
+
+export namespace rstd {
+template <class Node>
+    requires requires(Node &node, vui::compose::BehaviorContext &context, rc::Weak<Node> receiver) {
+        { node.attach(context, rstd::move(receiver)) } -> mtp::same_as<vui::compose::ComposeResult<vui::compose::EffectLease>>;
+    }
+struct Impl<vui::compose::ModifierNodeLifecycle, Node> : ImplBase<Node> {
+    auto attach(vui::compose::BehaviorContext &context, rc::Weak<Node> receiver)
+        -> vui::compose::ComposeResult<vui::compose::EffectLease> {
+        return this->self().attach(context, rstd::move(receiver));
+    }
+};
+} // namespace rstd
+
+export namespace vui::compose {
+struct AttachedModifierNode {
+    virtual ~AttachedModifierNode() = default;
+    virtual auto attach(BehaviorContext &) -> ComposeResult<EffectLease> = 0;
     virtual auto input() const -> bool = 0;
     virtual auto modifier() const -> bool = 0;
-    virtual auto bind_modifier(UiDocument &, UiId, NodeStateKey, AttachedBehaviorState &) const
-        -> Result<Binding, UiError> = 0;
+    virtual auto bind_modifier(UiDocument &, UiId, NodeStateKey) -> Result<Binding, UiError> = 0;
     virtual auto prepare_input(EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &, UiNodeRef,
-                               NodeStateKey, AttachedBehaviorState &) const -> Result<Binding, InputError> = 0;
+                               NodeStateKey) -> Result<Binding, InputError> = 0;
 };
-template <class T>
-struct AttachedBehaviorModel final : AttachedBehaviorConfig {
-    using State = typename T::State;
-    T value;
-    explicit AttachedBehaviorModel(T config) : value(rstd::move(config)) {}
-    auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
-    auto create() const -> ComposeResult<Rc<AttachedBehaviorState>> override {
-        auto created = [&]() -> ComposeResult<State> {
-            if constexpr (rstd::mtp::same_as<decltype(value.create()), State>)
-                return Ok(value.create());
-            else
-                return value.create();
-        }();
-        if (created.is_err())
-            return Err(created.unwrap_err());
-        return Ok(Rc<AttachedBehaviorState>(new AttachedBehaviorValue<State>(created.unwrap())));
-    }
-    auto validate(const AttachedBehaviorState &state) const -> ComposeResult<empty> override {
-        const auto &receiver = *static_cast<const AttachedBehaviorValue<State> &>(state).receiver.get();
-        if constexpr (requires { value.validate(receiver); })
-            return value.validate(receiver);
+
+template <class Node>
+struct AttachedModifierNodeModel final : AttachedModifierNode {
+    BindingReceiver<Node> receiver;
+    explicit AttachedModifierNodeModel(Node value) : receiver(rstd::move(value)) {}
+
+    auto attach(BehaviorContext &context) -> ComposeResult<EffectLease> override {
+        if constexpr (rstd::Impled<Node, ModifierNodeLifecycle>)
+            return rstd::as<ModifierNodeLifecycle>(*receiver.get()).attach(context, receiver.downgrade());
         else
-            return Ok(empty {});
-    }
-    auto update(AttachedBehaviorState &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> override {
-        auto &receiver = *static_cast<AttachedBehaviorValue<State> &>(state).receiver.get();
-        if constexpr (requires { value.update(receiver, context); }) {
-            using Update = decltype(value.update(receiver, context));
-            if constexpr (rstd::mtp::same_as<Update, ComposeResult<ModifierChange>>) {
-                return value.update(receiver, context);
-            } else if constexpr (rstd::mtp::same_as<Update, ModifierChange>) {
-                return Ok(value.update(receiver, context));
-            } else if constexpr (rstd::mtp::same_as<Update, void>) {
-                value.update(receiver, context);
-            } else {
-                auto updated = value.update(receiver, context);
-                if (updated.is_err())
-                    return Err(updated.unwrap_err());
-            }
-        }
-        // Behaviors without an explicit change result keep their original invalidation.
-        return Ok(rstd::Impled<State, vui::LayoutModifier> ? ModifierChange::Layout : rstd::Impled<State, vui::DrawModifier> ? ModifierChange::Draw
-                                                                                                                             : ModifierChange::None);
-    }
-    auto attach(AttachedBehaviorState &state, BehaviorContext &context) const -> ComposeResult<EffectLease> override {
-        auto &receiver = static_cast<AttachedBehaviorValue<State> &>(state).receiver;
-        if constexpr (requires { value.attach(*receiver.get(), context, receiver.downgrade()); }) {
-            if constexpr (rstd::mtp::same_as<decltype(value.attach(*receiver.get(), context, receiver.downgrade())),
-                                             EffectLease>)
-                return Ok(value.attach(*receiver.get(), context, receiver.downgrade()));
-            else
-                return value.attach(*receiver.get(), context, receiver.downgrade());
-        } else
             return Ok(EffectLease {});
     }
-    auto input() const -> bool override { return rstd::Impled<State, vui::Behavior>; }
+    auto input() const -> bool override { return rstd::Impled<Node, vui::Behavior>; }
     auto modifier() const -> bool override {
-        return rstd::Impled<State, vui::LayoutModifier> || rstd::Impled<State, vui::DrawModifier>;
+        return rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>;
     }
-    auto bind_modifier(UiDocument &document, UiId target, NodeStateKey role, AttachedBehaviorState &state) const
-        -> Result<Binding, UiError> override {
-        if constexpr (rstd::Impled<State, vui::LayoutModifier> || rstd::Impled<State, vui::DrawModifier>)
-            return document.bind_modifier(
-                target,
-                static_cast<AttachedBehaviorValue<State> &>(state).receiver,
-                role);
+    auto bind_modifier(UiDocument &document, UiId target, NodeStateKey role) -> Result<Binding, UiError> override {
+        if constexpr (rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>)
+            return document.bind_modifier(target, receiver, role);
         else
             return Err(UiError::InvalidValue);
     }
     auto prepare_input(EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &document,
-                       UiNodeRef target, NodeStateKey role, AttachedBehaviorState &state) const
-        -> Result<Binding, InputError> override {
-        if constexpr (rstd::Impled<State, vui::Behavior>)
-            return input.prepare_bind_behavior(edit, document, target, static_cast<AttachedBehaviorValue<State> &>(state).receiver.downgrade(), InputDelivery::EverySample, role);
+                       UiNodeRef target, NodeStateKey role) -> Result<Binding, InputError> override {
+        if constexpr (rstd::Impled<Node, vui::Behavior>)
+            return input.prepare_bind_behavior(edit, document, target, receiver.downgrade(), InputDelivery::EverySample, role);
         else
             return Err(InputError::InvalidSequence);
     }
 };
+
+struct ErasedModifierNodeElement {
+    virtual ~ErasedModifierNodeElement() = default;
+    virtual auto type() const -> rstd::any::TypeId = 0;
+    virtual auto equivalent(const ErasedModifierNodeElement &) const -> bool = 0;
+    virtual auto create() const -> ComposeResult<Rc<AttachedModifierNode>> = 0;
+    virtual auto validate(const AttachedModifierNode &) const -> ComposeResult<empty> = 0;
+    virtual auto update(AttachedModifierNode &, BehaviorContext &) const -> ComposeResult<ModifierChange> = 0;
+};
+
+template <rstd::Impled<ModifierNodeElement> T>
+struct ModifierNodeElementModel final : ErasedModifierNodeElement {
+    using Node = detail::ModifierNodeFor<T>;
+    T value;
+    explicit ModifierNodeElementModel(T element) : value(rstd::move(element)) {}
+    auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
+    auto equivalent(const ErasedModifierNodeElement &other) const -> bool override {
+        if constexpr (rstd::Impled<T, rstd::cmp::PartialEq<T>>)
+            return other.type() == type() && rstd::as<rstd::cmp::PartialEq<T>>(value).eq(static_cast<const ModifierNodeElementModel &>(other).value);
+        else
+            return false;
+    }
+    auto create() const -> ComposeResult<Rc<AttachedModifierNode>> override {
+        auto created = rstd::as<ModifierNodeElement>(value).create();
+        if (created.is_err())
+            return Err(created.unwrap_err());
+        return Ok(Rc<AttachedModifierNode>(new AttachedModifierNodeModel<Node>(created.unwrap())));
+    }
+    auto validate(const AttachedModifierNode &node) const -> ComposeResult<empty> override {
+        const auto &receiver = *static_cast<const AttachedModifierNodeModel<Node> &>(node).receiver.get();
+        if constexpr (requires { rstd::as<ModifierNodeElement>(value).validate(receiver); })
+            return rstd::as<ModifierNodeElement>(value).validate(receiver);
+        else
+            return Ok(empty {});
+    }
+    auto update(AttachedModifierNode &node, BehaviorContext &context) const -> ComposeResult<ModifierChange> override {
+        auto &receiver = *static_cast<AttachedModifierNodeModel<Node> &>(node).receiver.get();
+        return rstd::as<ModifierNodeElement>(value).update(receiver, context);
+    }
+};
+
 struct BehaviorDeclaration {
     Key key;
-    Rc<AttachedBehaviorConfig> config;
-    template <class T>
+    Rc<ErasedModifierNodeElement> element;
+    template <rstd::Impled<ModifierNodeElement> T>
     BehaviorDeclaration(Key name, T value)
-        : key(rstd::move(name)), config(Rc<AttachedBehaviorConfig>(new AttachedBehaviorModel<T>(rstd::move(value)))) {}
-    BehaviorDeclaration(const BehaviorDeclaration &other) : key(other.key), config(other.config) {}
+        : key(rstd::move(name)), element(Rc<ErasedModifierNodeElement>(new ModifierNodeElementModel<T>(rstd::move(value)))) {}
+    BehaviorDeclaration(const BehaviorDeclaration &other) : key(other.key), element(other.element) {}
     BehaviorDeclaration(BehaviorDeclaration &&) = default;
     auto operator=(BehaviorDeclaration other) -> BehaviorDeclaration & {
         key = rstd::move(other.key);
-        config = rstd::move(other.config);
+        element = rstd::move(other.element);
         return *this;
     }
 };

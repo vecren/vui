@@ -22,16 +22,16 @@ struct ControlSettings {
 };
 
 struct MeterPaint {
-    using State = MeterPaint;
+    using Node = MeterPaint;
     Scalar fraction;
 
-    auto create() const -> State { return *this; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
 
-    auto update(State &state, cx::BehaviorContext &) const -> cx::ModifierChange {
-        if (state.fraction == fraction)
-            return cx::ModifierChange::None;
-        state.fraction = fraction;
-        return cx::ModifierChange::Draw;
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        if (node.fraction == fraction)
+            return Ok(cx::ModifierChange::None);
+        node.fraction = fraction;
+        return Ok(cx::ModifierChange::Draw);
     }
 
     auto draw(ModifierDrawContext &modifier) -> Result<empty, UiError> {
@@ -99,16 +99,16 @@ auto output_meter(Scalar value) -> cx::Element {
 }
 
 struct PreviewPaint {
-    using State = PreviewPaint;
+    using Node = PreviewPaint;
     ControlSettings settings;
 
-    auto create() const -> State { return *this; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
 
-    auto update(State &state, cx::BehaviorContext &) const -> cx::ModifierChange {
-        if (state.settings == settings)
-            return cx::ModifierChange::None;
-        state.settings = settings;
-        return cx::ModifierChange::Draw;
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        if (node.settings == settings)
+            return Ok(cx::ModifierChange::None);
+        node.settings = settings;
+        return Ok(cx::ModifierChange::Draw);
     }
 
     auto draw(ModifierDrawContext &modifier) -> Result<empty, UiError> {
@@ -146,10 +146,12 @@ struct PreviewPaint {
 };
 
 struct FieldChrome {
-    using State = FieldChrome;
-    bool focused{};
+    Scalar inset;
+};
 
-    auto create() const -> State { return {}; }
+struct FieldChromeNode {
+    Scalar inset;
+    bool focused {};
 
     void handle(EventContext &context, const RoutedEvent &event) {
         if (event.current != event.target)
@@ -165,7 +167,7 @@ struct FieldChrome {
         auto &canvas = paint.canvas();
         const auto size = paint.size();
         const auto outline = Shape::rounded_rect(
-            {-field_inset, -field_inset, size.width + 2 * field_inset, size.height + 2 * field_inset}, 7);
+            { -inset, -inset, size.width + 2 * inset, size.height + 2 * inset }, 7);
         canvas.fill(outline, field_surface);
         auto drawn = modifier.draw_content();
         if (drawn.is_err())
@@ -174,6 +176,32 @@ struct FieldChrome {
         return Ok(empty{});
     }
 };
+} // namespace
+} // namespace examples::gallery::detail
+
+template <>
+struct rstd::Impl<vui::compose::ModifierNodeElement, examples::gallery::detail::FieldChrome>
+    : rstd::ImplBase<examples::gallery::detail::FieldChrome> {
+    using Node = examples::gallery::detail::FieldChromeNode;
+
+    auto create() const -> vui::compose::ComposeResult<Node> { return rstd::Ok(Node { .inset = self().inset }); }
+
+    auto update(Node &node, vui::compose::BehaviorContext &) const -> vui::compose::ComposeResult<vui::compose::ModifierChange> {
+        if (node.inset == self().inset)
+            return rstd::Ok(vui::compose::ModifierChange::None);
+        node.inset = self().inset;
+        return rstd::Ok(vui::compose::ModifierChange::Draw);
+    }
+};
+
+template <>
+struct rstd::Impl<rstd::cmp::PartialEq<examples::gallery::detail::FieldChrome>, examples::gallery::detail::FieldChrome>
+    : rstd::DefaultInImpl<rstd::cmp::PartialEq<examples::gallery::detail::FieldChrome>, examples::gallery::detail::FieldChrome> {
+    auto eq(const examples::gallery::detail::FieldChrome &other) const noexcept -> bool { return self().inset == other.inset; }
+};
+
+namespace examples::gallery::detail {
+namespace {
 
 auto text_input(const TextEdit &edit) -> cx::Element {
     TextFieldStyle appearance;
@@ -187,7 +215,7 @@ auto text_input(const TextEdit &edit) -> cx::Element {
                                        .placeholder = String::make("Enter a name"_str),
                                        .semantic_label = String::make("Text input"_str)})
         .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).padding(field_inset).build())
-        .behavior(cx::Key{"field-chrome"_str}, FieldChrome{});
+        .behavior(cx::Key{"field-chrome"_str}, FieldChrome { field_inset });
 }
 
 auto action_button(ref<str> name, Scalar width, bool primary, auto action, bool enabled = true,

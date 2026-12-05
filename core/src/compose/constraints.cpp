@@ -102,28 +102,34 @@ struct MeasureRequest {
 };
 
 struct MeasureBinding {
-    using State = Rc<compiler::ConstraintBoundary>;
-    State owner;
+    struct Node {
+        Rc<compiler::ConstraintBoundary> owner;
+        compose::State<Option<MeasureRequest>> requested;
+
+        auto attach(BehaviorContext &context, rstd::rc::Weak<Node>) -> ComposeResult<EffectLease> {
+            auto lease = context.document().bind_measurement_subcomposition(
+                context.target(),
+                [requested = requested](SubcompositionRequest request, const LayoutMeasurements &measured)
+                    -> Result<empty, UiError> {
+                    auto written = requested.set(Some(MeasureRequest { request, measured }));
+                    if (written.is_err())
+                        return Err(written.unwrap_err().stage == ComposeStage::Closed ? UiError::Cancelled
+                                                                                      : UiError::InvalidValue);
+                    return Ok(empty {});
+                });
+            if (lease.is_err())
+                return Err(ComposeError(ComposeStage::Effect, Some(lease.unwrap_err())));
+            owner.get()->lease = Some(lease.unwrap());
+            return Ok(EffectLease([owner = owner.clone()]() mutable {
+                owner.get()->lease = None();
+            }));
+        }
+    };
+    Rc<compiler::ConstraintBoundary> owner;
     compose::State<Option<MeasureRequest>> requested;
-    auto create() const -> State { return owner.clone(); }
-    auto attach(State &state, BehaviorContext &context, rstd::rc::Weak<State>) const -> ComposeResult<EffectLease> {
-        auto lease = context.document().bind_measurement_subcomposition(
-            context.target(),
-            [requested = requested](SubcompositionRequest request, const LayoutMeasurements &measured)
-                -> Result<empty, UiError> {
-                auto written = requested.set(Some(MeasureRequest { request, measured }));
-                if (written.is_err())
-                    return Err(written.unwrap_err().stage == ComposeStage::Closed ? UiError::Cancelled
-                                                                                  : UiError::InvalidValue);
-                return Ok(empty {});
-            });
-        if (lease.is_err())
-            return Err(ComposeError(ComposeStage::Effect, Some(lease.unwrap_err())));
-        state.get()->lease = Some(lease.unwrap());
-        return Ok(EffectLease([owner = state.clone()]() mutable {
-            owner.get()->lease = None();
-        }));
-    }
+
+    auto create() const -> ComposeResult<Node> { return Ok(Node { owner.clone(), requested }); }
+    auto update(Node &, BehaviorContext &) const -> ComposeResult<ModifierChange> { return Ok(ModifierChange::None); }
 };
 } // namespace
 

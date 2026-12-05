@@ -189,7 +189,7 @@ struct Contact { DeviceId device; Index pointer; };
 } // namespace
 
 struct FourierPainter {
-    struct State {
+    struct Node {
         FourierOptions options;
         cx::Borrowed<CanvasRecording> recording;
         Vec<Vec<Point>> preset;
@@ -341,37 +341,39 @@ struct FourierPainter {
             canvas.restore();
             return Ok(empty{});
         }
+
+        auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node> receiver)
+            -> cx::ComposeResult<cx::EffectLease> {
+            session = &context.session();
+            node = context.target();
+            preset = fourier_preset();
+            reset();
+            auto registered = context.session().motion().bind(rstd::move(receiver));
+            if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
+            auto registration = registered.unwrap();
+            driver = Some(MotionId(registration.id));
+            return Ok(cx::EffectLease([binding = rstd::move(registration.binding)]() mutable { binding.disconnect(); }));
+        }
     };
 
     FourierOptions options;
     cx::Borrowed<CanvasRecording> recording;
 
-    auto create() const -> State { return {options, recording}; }
+    auto create() const -> cx::ComposeResult<Node> {
+        return Ok(Node { options, recording });
+    }
 
-    auto update(State &state, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
+    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<cx::ModifierChange> {
         const auto reset = state.options.preset_revision != options.preset_revision;
         const auto rebuild = state.options.circles != options.circles;
         const auto resume = options.playing && !state.options.playing;
+        if (resume && state.driver && context.session().motion().request(*state.driver).is_err())
+            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
         state.options = options;
         if (reset) state.reset();
         else if (rebuild)
             for (auto &curve : state.contours) curve.rebuild(options.circles);
-        if (resume && state.driver && context.session().motion().request(*state.driver).is_err())
-            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
-        return Ok(empty{});
-    }
-
-    auto attach(State &state, cx::BehaviorContext &context, rstd::rc::Weak<State> receiver) const
-        -> cx::ComposeResult<cx::EffectLease> {
-        state.session = &context.session();
-        state.node = context.target();
-        state.preset = fourier_preset();
-        state.reset();
-        auto registered = context.session().motion().bind(rstd::move(receiver));
-        if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
-        auto driver = registered.unwrap();
-        state.driver = Some(MotionId(driver.id));
-        return Ok(cx::EffectLease([binding = rstd::move(driver.binding)]() mutable { binding.disconnect(); }));
+        return Ok(cx::ModifierChange::Draw);
     }
 };
 

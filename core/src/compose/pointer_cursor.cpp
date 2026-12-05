@@ -9,26 +9,29 @@ using rstd::rc::Weak;
 namespace vui::compose {
 namespace {
 struct PointerCursorBehavior {
-    using State = PointerCursors;
+    struct Node {
+        PointerCursors cursors;
+
+        auto attach(BehaviorContext &context, Weak<Node>) -> ComposeResult<EffectLease> {
+            return Ok(EffectLease([&session = context.session(), target = context.target()] {
+                (void)session.input().set_pointer_cursors(target, {});
+            }));
+        }
+    };
     PointerCursors cursors;
 
-    auto create() const -> State { return {}; }
-    auto update(State &state, BehaviorContext &context) const -> ComposeResult<empty> {
-        if (state == cursors)
-            return Ok(empty {});
+    auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
+    auto update(Node &node, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+        if (node.cursors == cursors)
+            return Ok(ModifierChange::None);
         auto result = context.session().input().set_pointer_cursors(context.target(), cursors);
         if (result.is_err()) {
             auto error = ComposeError(ComposeStage::Effect);
             error.input = Some(result.unwrap_err());
             return Err(error);
         }
-        state = cursors;
-        return Ok(empty {});
-    }
-    auto attach(State &, BehaviorContext &context, Weak<State>) const -> EffectLease {
-        return EffectLease([&session = context.session(), target = context.target()] {
-            (void)session.input().set_pointer_cursors(target, {});
-        });
+        node.cursors = cursors;
+        return Ok(ModifierChange::None);
     }
 };
 }

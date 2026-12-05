@@ -234,7 +234,7 @@ void draw_cube(Canvas &canvas, const Cube &cube, const Camera &camera, Option<Tu
 struct Drag { DeviceId device; Index pointer; Point previous; };
 
 struct CubePainter {
-    struct State {
+    struct Node {
         CubeOptions options;
         cx::Borrowed<CanvasRecording> recording;
         Sequence sequence;
@@ -301,20 +301,33 @@ struct CubePainter {
             canvas.border(stage, 1, stage_edge);
             return Ok(empty{});
         }
+
+        auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node> receiver)
+            -> cx::ComposeResult<cx::EffectLease> {
+            session = &context.session();
+            node = context.target();
+            auto registered = context.session().motion().bind(rstd::move(receiver));
+            if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
+            auto registration = registered.unwrap();
+            driver = Some(MotionId(registration.id));
+            return Ok(cx::EffectLease([binding = rstd::move(registration.binding)]() mutable { binding.disconnect(); }));
+        }
     };
 
     CubeOptions options;
     cx::Borrowed<CanvasRecording> recording;
 
-    auto create() const -> State {
-        return {options, recording, Sequence(options.scramble), Cube{}, Orbit{},
-                options.scramble && options.playing ? hold_frames : Index{}};
+    auto create() const -> cx::ComposeResult<Node> {
+        return Ok(Node { options, recording, Sequence(options.scramble), Cube {}, Orbit {},
+                         options.scramble && options.playing ? hold_frames : Index {} });
     }
 
-    auto update(State &state, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
+    auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<cx::ModifierChange> {
         const auto reset = state.options.reset != options.reset;
         const auto scramble = state.options.scramble != options.scramble;
         const auto resume = options.playing && !state.options.playing;
+        if (resume && state.driver && context.session().motion().request(*state.driver).is_err())
+            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
         state.options = options;
         if (reset || scramble) {
             state.cube = Cube{};
@@ -322,20 +335,7 @@ struct CubePainter {
             state.tick = reset ? 0 : hold_frames;
         }
         if (reset) state.orbit = Orbit{};
-        if (resume && state.driver && context.session().motion().request(*state.driver).is_err())
-            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
-        return Ok(empty{});
-    }
-
-    auto attach(State &state, cx::BehaviorContext &context, rstd::rc::Weak<State> receiver) const
-        -> cx::ComposeResult<cx::EffectLease> {
-        state.session = &context.session();
-        state.node = context.target();
-        auto registered = context.session().motion().bind(rstd::move(receiver));
-        if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
-        auto driver = registered.unwrap();
-        state.driver = Some(MotionId(driver.id));
-        return Ok(cx::EffectLease([binding = rstd::move(driver.binding)]() mutable { binding.disconnect(); }));
+        return Ok(cx::ModifierChange::Draw);
     }
 };
 } // namespace

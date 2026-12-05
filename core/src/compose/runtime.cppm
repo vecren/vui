@@ -208,15 +208,16 @@ struct NativeValue final : NativePayload {
 };
 struct AttachedBehaviorSlot {
     Key key;
+    rstd::any::TypeId type;
     NodeStateKey role { rstd::any::TypeId::of<AttachedBehaviorSlot>(), new_session() };
-    Rc<AttachedBehaviorState> state;
-    Rc<AttachedBehaviorConfig> config;
+    Rc<AttachedModifierNode> node;
+    Rc<ErasedModifierNodeElement> applied;
     Option<Binding> input;
     Option<Binding> modifier;
     Option<EffectLease> lease;
     bool attempted {};
-    AttachedBehaviorSlot(Key name, Rc<AttachedBehaviorState> value, Rc<AttachedBehaviorConfig> descriptor)
-        : key(rstd::move(name)), state(rstd::move(value)), config(rstd::move(descriptor)) {}
+    AttachedBehaviorSlot(Key name, rstd::any::TypeId element_type, Rc<AttachedModifierNode> value)
+        : key(rstd::move(name)), type(element_type), node(rstd::move(value)) {}
     void close() {
         if (input.is_some())
             input->disconnect();
@@ -227,7 +228,7 @@ struct AttachedBehaviorSlot {
 };
 struct AttachedBehaviorDraft {
     Rc<AttachedBehaviorSlot> slot;
-    Rc<AttachedBehaviorConfig> config;
+    Rc<ErasedModifierNodeElement> element;
 };
 struct ComposeInstance {
     Serial anchor { new_session() }, parent {};

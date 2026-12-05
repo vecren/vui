@@ -279,11 +279,14 @@ auto svg_picture(SvgSample sample) -> const Option<svg::Picture> & {
 }
 
 struct SvgPainter {
-    using State = SvgPainter;
+    using Node = SvgPainter;
     CanvasSvgOptions options;
 
-    auto create() const -> State { return *this; }
-    void update(State &state, cx::BehaviorContext &) const { state = *this; }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node(*this)); }
+    auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<cx::ModifierChange> {
+        node.options = options;
+        return Ok(cx::ModifierChange::Draw);
+    }
 
     auto draw(ModifierDrawContext &context) -> Result<empty, UiError> {
         auto &paint = context.paint();

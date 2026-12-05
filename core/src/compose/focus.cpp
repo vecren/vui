@@ -29,18 +29,24 @@ auto route_action(FocusRouteAction route) -> Rc<ElementFocusRoute> {
 }
 
 struct FocusPolicyBehavior {
-    struct State {
+    struct Node {
         Option<FocusProperties> properties;
         Rc<ElementFocusRoute> route, restore_route;
+
+        auto attach(BehaviorContext &context, Weak<Node>) -> ComposeResult<EffectLease> {
+            return Ok(EffectLease([&session = context.session(), target = context.target()] {
+                (void)session.input().clear_focus_properties(target);
+            }));
+        }
     };
     FocusProperties properties;
     Rc<ElementFocusRoute> route, restore_route;
 
-    auto create() const -> State { return {}; }
-    auto update(State &state, BehaviorContext &context) const -> ComposeResult<empty> {
+    auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
+    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
         if (state.properties && *state.properties == properties && state.route.get() == route.get() &&
             state.restore_route.get() == restore_route.get())
-            return Ok(empty {});
+            return Ok(ModifierChange::None);
         Option<Box<FocusRoute>> dispatch;
         if (route || restore_route) {
             dispatch = Some(Box<FocusRoute>::make([route = route, restore = restore_route, signal = context.signal()](
@@ -58,63 +64,72 @@ struct FocusPolicyBehavior {
         state.properties = Some(FocusProperties(properties));
         state.route = route;
         state.restore_route = restore_route;
-        return Ok(empty {});
-    }
-    auto attach(State &, BehaviorContext &context, Weak<State>) const -> EffectLease {
-        return EffectLease([&session = context.session(), target = context.target()] {
-            (void)session.input().clear_focus_properties(target);
-        });
+        return Ok(ModifierChange::None);
     }
 };
 
 struct FocusChangedBehavior {
-    struct State {
+    struct Node {
         FocusChangedAction changed;
 
         void notify(const FocusState &value) {
             auto callback = changed;
             callback(value);
         }
+
+        auto attach(BehaviorContext &context, Weak<Node> weak) -> ComposeResult<EffectLease> {
+            auto &input = context.session().input();
+            auto binding = input.on_focus_changed(context.target(), [weak, signal = context.signal()](const FocusState &value) {
+                if (!composition_alive(signal))
+                    return;
+                if (auto state = weak.upgrade())
+                    state->get()->notify(value);
+            });
+            if (binding.is_err())
+                return Err(effect_error(binding.unwrap_err()));
+            notify(input.focus_state(context.target()));
+            return Ok(EffectLease([binding = binding.unwrap()]() mutable {
+                binding.disconnect();
+            }));
+        }
     };
     FocusChangedAction changed;
 
-    auto create() const -> State { return { changed }; }
-    void update(State &state, BehaviorContext &) const { state.changed = changed; }
-    auto attach(State &state, BehaviorContext &context, Weak<State> weak) const -> ComposeResult<EffectLease> {
-        auto &input = context.session().input();
-        auto binding = input.on_focus_changed(context.target(), [weak, signal = context.signal()](const FocusState &value) {
-            if (!composition_alive(signal))
-                return;
-            if (auto state = weak.upgrade())
-                state->get()->notify(value);
-        });
-        if (binding.is_err())
-            return Err(effect_error(binding.unwrap_err()));
-        state.notify(input.focus_state(context.target()));
-        return Ok(EffectLease([binding = binding.unwrap()]() mutable {
-            binding.disconnect();
-        }));
+    auto create() const -> ComposeResult<Node> { return Ok(Node { changed }); }
+    auto update(Node &state, BehaviorContext &) const -> ComposeResult<ModifierChange> {
+        state.changed = changed;
+        return Ok(ModifierChange::None);
     }
 };
 }
 
 struct FocusRequesterBehavior {
     using Attachment = FocusRequester::Attachment;
-    struct State {
+    struct Node {
         FocusRequester requester;
         Rc<Attachment> entry;
+
+        auto attach(BehaviorContext &, Weak<Node> weak) -> ComposeResult<EffectLease> {
+            return Ok(EffectLease([weak] {
+                if (auto state = weak.upgrade()) {
+                    if (state->get()->entry)
+                        state->get()->entry.get()->lifetime.disconnect();
+                    state->get()->entry = {};
+                }
+            }));
+        }
     };
     FocusRequester requester;
 
-    auto create() const -> State { return { requester, {} }; }
-    auto update(State &state, BehaviorContext &context) const -> ComposeResult<empty> {
+    auto create() const -> ComposeResult<Node> { return Ok(Node { requester, {} }); }
+    auto update(Node &state, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
         if (!requester.targets_)
             return Err(effect_error(InputError::Unavailable));
         auto mount = context.document().mount_state(context.target());
         if (mount.is_err())
             return Err(ComposeError(ComposeStage::Effect, Some(mount.unwrap_err())));
         if (state.entry && state.entry->mount == mount->generation && requester.same_instance(state.requester))
-            return Ok(empty {});
+            return Ok(ModifierChange::None);
         if (state.entry)
             state.entry.get()->lifetime.disconnect();
         state.requester = requester;
@@ -133,16 +148,7 @@ struct FocusRequesterBehavior {
             mount->generation,
             rstd::move(binding) });
         targets.push(state.entry.downgrade());
-        return Ok(empty {});
-    }
-    auto attach(State &, BehaviorContext &, Weak<State> weak) const -> EffectLease {
-        return EffectLease([weak] {
-            if (auto state = weak.upgrade()) {
-                if (state->get()->entry)
-                    state->get()->entry.get()->lifetime.disconnect();
-                state->get()->entry = {};
-            }
-        });
+        return Ok(ModifierChange::None);
     }
 };
 
