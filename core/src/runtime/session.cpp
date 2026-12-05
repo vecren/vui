@@ -507,12 +507,12 @@ auto UiSession::needs_advance(FrameTiming timing, const SurfaceInfo &surface, bo
 
 auto UiSession::full_advance_pending(FrameTiming timing, const SurfaceInfo &surface) const -> bool {
     return !surface_ || *surface_ != surface || !update_ || !document_.frame_current(update_->revision()) ||
-           document_.pending_mutations() != usize() || !idle_work_.is_empty() || input_.pending_sync() ||
-           revealed_focus_ != input_.focus_revision() || input_.focus_search_pending() ||
+           document_.pending_mutations() != usize() || !idle_work_.is_empty() || !after_input_work_.is_empty() ||
+           input_.pending_sync() || revealed_focus_ != input_.focus_revision() || input_.focus_search_pending() ||
            document_.pending_animation_callbacks() || document_.pending_geometry_callbacks() ||
            document_.pending_viewport_callbacks() || document_.animations_active() || frame_content_.active() ||
-           motion_.tick_due(timing, false) || state_bindings_.pending() || updates_.pending() ||
-           content_pending() || document_.binding_cleanup_pending();
+           motion_.tick_due(timing, false) || state_bindings_.pending() || updates_.pending() || content_pending() ||
+           document_.binding_cleanup_pending();
 }
 
 auto UiSession::input_settle_pending(Size size, const FrameTiming &timing) const -> bool {
@@ -685,6 +685,17 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
         if (settled.is_err())
             return failure(settled.unwrap_err());
     }
+    if (!after_input_work_.is_empty()) {
+        auto callbacks = rstd::exchange(after_input_work_, decltype(after_input_work_){});
+        bool changed{};
+        for (auto &callback : callbacks)
+            changed |= (*callback)();
+        if (changed) {
+            settled = settle(surface.logical_size, timing, stats, scheduling.frame_opportunity);
+            if (settled.is_err())
+                return failure(settled.unwrap_err());
+        }
+    }
     if (idle_ready) {
         auto work = idle_work_.remove(usize());
         if ((*work)()) {
@@ -701,14 +712,14 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
     surface_ = Some(surface);
     ContentScanStats content_work;
     bool content_changed = observe_content(content_work);
-    if (!idle_work_.is_empty() || input_.focus_search_pending())
+    if (!idle_work_.is_empty() || !after_input_work_.is_empty() || input_.focus_search_pending())
         document_.bindings().wake();
     return Ok(AdvanceResult{update_->revision(), visual_.applied_revision(), stats,
                             changed || surface_changed || content_changed || frame_content_.active(), processed,
                             document_.animations_active() || motion_.active() || frame_content_.active() ||
                                 document_.frame_repaint_pending(update_->revision()),
                             state_bindings_.pending() || updates_.pending() || !idle_work_.is_empty() ||
-                                input_.focus_search_pending(),
+                                !after_input_work_.is_empty() || input_.focus_search_pending(),
                             changed ? visual_.last_build_stats() : SceneBuildStats{}, content_work, paint_only});
 }
 
@@ -832,6 +843,7 @@ auto UiSession::close() -> Result<empty, SessionError> {
     if (advancing_ || planning_ || !document_.can_route())
         return Err(SessionError{SessionStage::Reentrant});
     closing_ = true;
+    after_input_work_.clear();
     content_inbox_.close();
     updates_.close(*this);
     document_.close_subcompositions();

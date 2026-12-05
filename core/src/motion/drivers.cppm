@@ -18,6 +18,7 @@ struct MotionEvent {
 class MotionContext {
     UiDocument &document_;
     Serial now_;
+    Serial earliest_tick_;
     Option<Serial> next_;
     BindingGuard driver_;
     Option<UiId> first_paint_;
@@ -26,8 +27,9 @@ class MotionContext {
     friend class MotionRuntime;
 
   public:
-    MotionContext(UiDocument &document, Serial now, BindingGuard driver)
-        : document_(document), now_(now), driver_(driver) {}
+    MotionContext(UiDocument &document, Serial now, BindingGuard driver, Option<Serial> processing_time = {})
+        : document_(document), now_(now), earliest_tick_(rstd::min(now, processing_time.unwrap_or(now))),
+          driver_(driver) {}
     auto now_ns() const -> Serial { return now_; }
     // Renew from each Running sample; this does not install a timer.
     auto request_frame() -> Result<empty, MotionError> {
@@ -62,8 +64,9 @@ class MotionContext {
                                                                    ? MotionError::InvalidValue
                                                                    : MotionError::Unavailable));
     }
+    // Deadlines use processing time even when the animation sample is ahead of it.
     auto request_tick(Serial deadline) -> Result<empty, MotionError> {
-        if (deadline < now_)
+        if (deadline < earliest_tick_)
             return Err(MotionError::InvalidValue);
         if (next_.is_none() || deadline < *next_)
             next_ = Some(deadline);
@@ -84,6 +87,9 @@ struct MotionRegistration {
     MotionId id;
     Binding binding;
 };
+struct MotionBindOptions {
+    bool notify_end{true};
+};
 struct MotionSchedule {
     Option<Serial> next_tick;
     bool continuous{};
@@ -97,6 +103,7 @@ class MotionRuntime {
         Option<Serial> sampled, deadline;
         Serial sampled_now{};
         bool frame{}, frame_driven{};
+        bool notify_end{true};
 
         auto continuous() const -> bool { return status == MotionStatus::Running && !frame_driven && !deadline; }
         auto earlier_tick(const Option<Serial> &next) const -> bool {
@@ -109,6 +116,10 @@ class MotionRuntime {
     Vec<Entry> entries_;
     Vec<MotionEvent> events_;
     bool busy_{}, closed_{};
+    void notify_end(const Entry &entry, MotionEndReason reason, Serial time) {
+        if (entry.notify_end)
+            events_.push({entry.id, reason, time});
+    }
     static auto eligibility(const Entry &entry, Serial now, Serial time, bool frame) -> Eligibility {
         if (entry.deadline && now >= *entry.deadline)
             return (!entry.sampled || entry.sampled_now < now || *entry.sampled < time) ? Eligibility::Deadline
@@ -122,7 +133,7 @@ class MotionRuntime {
     explicit MotionRuntime(UiDocument &document) : document_(document) {}
     template <class T>
         requires rstd::Impled<T, MotionDriver>
-    auto bind(rstd::rc::Weak<T> receiver) -> Result<MotionRegistration, MotionError> {
+    auto bind(rstd::rc::Weak<T> receiver, MotionBindOptions options = {}) -> Result<MotionRegistration, MotionError> {
         if (closed_)
             return Err(MotionError::Unavailable);
         if (busy_)
@@ -141,8 +152,10 @@ class MotionRuntime {
             }
         };
         MotionId id{owner_, next_++};
-        entries_.push(
-            {id, binding.guard(), Box<rstd::dyn<MotionDriver>>::make(Adapter{rstd::move(receiver), binding.guard()})});
+        entries_.push({.id = id,
+                       .guard = binding.guard(),
+                       .driver = Box<rstd::dyn<MotionDriver>>::make(Adapter{rstd::move(receiver), binding.guard()}),
+                       .notify_end = options.notify_end});
         document_.bindings().wake();
         return Ok(MotionRegistration{id, rstd::move(binding)});
     }
@@ -187,7 +200,7 @@ class MotionRuntime {
             if (paint && !entry.frame)
                 continue;
             if (!entry.guard.alive()) {
-                events_.push({entry.id, MotionEndReason::Cancelled, time});
+                notify_end(entry, MotionEndReason::Cancelled, time);
                 continue;
             }
             const auto eligible = eligibility(entry, timing.now_ns, time, frame);
@@ -199,16 +212,16 @@ class MotionRuntime {
             if (deadline_due && time < *previous_deadline)
                 sample.sample_ns = Some(timing.now_ns);
             const auto sampled = sample.sample_time_ns();
-            MotionContext context(document_, sampled, entry.guard);
+            MotionContext context(document_, sampled, entry.guard, Some(Serial(timing.now_ns)));
             auto result = entry.driver->sample(context, sample);
             if (!entry.guard.alive()) {
-                events_.push({entry.id, MotionEndReason::Cancelled, time});
+                notify_end(entry, MotionEndReason::Cancelled, time);
                 continue;
             }
             if (result.is_err()) {
                 auto failure = result.unwrap_err();
                 if (failure == MotionError::Unavailable) {
-                    events_.push({entry.id, MotionEndReason::Cancelled, time});
+                    notify_end(entry, MotionEndReason::Cancelled, time);
                     entry.guard.disconnect();
                     continue;
                 }
@@ -235,7 +248,7 @@ class MotionRuntime {
             for (auto id : context.extra_paint_)
                 invalidate(id);
             if (entry.status == MotionStatus::Finished) {
-                events_.push({entry.id, MotionEndReason::Finished, sampled});
+                notify_end(entry, MotionEndReason::Finished, sampled);
                 entry.guard.disconnect();
             }
         }
@@ -305,7 +318,7 @@ class MotionRuntime {
         closed_ = true;
         for (auto &entry : entries_) {
             entry.guard.disconnect();
-            events_.push({entry.id, MotionEndReason::Cancelled, entry.sampled.is_some() ? *entry.sampled : 0});
+            notify_end(entry, MotionEndReason::Cancelled, entry.sampled.is_some() ? *entry.sampled : 0);
         }
         entries_.clear();
         return Ok(empty{});

@@ -98,6 +98,14 @@ class ButtonState {
         original_radius_ = radius;
     }
     auto activation_enabled() const -> bool { return options_.activation_enabled; }
+    auto pointer_activation_pending(PointerKey pointer) const -> bool {
+        return options_.activation_enabled && options_.pointer_enabled && !suppress_release_ &&
+               pointer_ == Some(PointerKey(pointer));
+    }
+    void suppress_pointer_click(PointerKey pointer) {
+        if (pointer_ == Some(PointerKey(pointer)))
+            suppress_release_ = true;
+    }
     auto configured_style(NodeStyle style) const -> NodeStyle;
     explicit ButtonState(ButtonStyle style, ButtonOptions options = {}) : ButtonState(style, options, Color{}, 0) {}
     ButtonState(ButtonStyle style, ButtonOptions options, Color background, Scalar radius)

@@ -119,6 +119,7 @@ class UiSession {
     Vec<UiId> motion_paint_;
     FrameTiming last_timing_;
     Vec<Box<rstd::dyn<rstd::FnMut<bool()>>>> idle_work_;
+    Vec<Box<rstd::dyn<rstd::FnMut<bool()>>>> after_input_work_;
     Serial published_ui_{}, frame_id_{}, revealed_focus_{};
     bool advancing_{}, planning_{}, closing_{}, closed_{};
     AdvanceTimings *active_timings_{};
@@ -214,6 +215,17 @@ class UiSession {
             return Err(UiError::Limit);
         idle_work_.push(Box<rstd::dyn<rstd::FnMut<bool()>>>::make(rstd::move(callback)));
         document_.bindings().wake();
+        return Ok(empty{});
+    }
+    // Runs outside input routing after the batch has settled. Return true to settle changes before publishing.
+    template <class F> auto defer_after_input(F callback) -> Result<empty, UiError> {
+        if (closed_ || closing_)
+            return Err(UiError::Cancelled);
+        if (after_input_work_.len() >= usize(4096))
+            return Err(UiError::Limit);
+        after_input_work_.push(Box<rstd::dyn<rstd::FnMut<bool()>>>::make(rstd::move(callback)));
+        if (!advancing_)
+            document_.bindings().wake();
         return Ok(empty{});
     }
     auto next_tick() const -> Option<Serial> { return motion_.next_tick(); }
