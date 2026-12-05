@@ -101,9 +101,10 @@ struct ChoiceMark {
 };
 
 auto mark(Mark kind, bool checked = false, Color color = foreground) -> cx::Element {
+    const bool leading_control = kind == Mark::Switch || kind == Mark::Checkbox || kind == Mark::Radio;
     return cx::native(LayoutKind::Leaf)
         .style(NodeStyleBuilder{}
-                   .width(kind == Mark::Switch ? 32 : 18)
+                   .width(leading_control ? 32 : 18)
                    .height(20)
                    .vertical(Alignment::Center)
                    .hit_test_visible(false)
@@ -199,15 +200,14 @@ auto choice_trigger(cx::Key key, ref<str> name, Option<ref<str>> value, Vec<Choi
                                       .radius(6)
                                       .build();
         return cx::with_semantics(
-            control_finish(cx::button(rstd::move(content), rstd::move(click), appearance, {.focus_on_press = true})
-                               .style(NodeStyleBuilder{}
-                                          .width(value ? 146 : 36)
-                                          .height(value ? select_height : 36)
-                                          .vertical(Alignment::Center)
-                                          .enabled(enabled)
-                                          .build())
-                               .reference(anchor),
-                           bool(value)),
+            finished_button(rstd::move(content), rstd::move(click), appearance, bool(value), {.focus_on_press = true})
+                .style(NodeStyleBuilder{}
+                           .width(value ? 146 : 36)
+                           .height(value ? select_height : 36)
+                           .vertical(Alignment::Center)
+                           .enabled(enabled)
+                           .build())
+                .reference(anchor),
             rstd::move(properties));
     });
 }
@@ -225,7 +225,10 @@ auto toggle_control(ref<str> title, bool checked, SemanticsRole role, cx::Action
     const auto kind = role == SemanticsRole::RadioButton ? Mark::Radio
                       : role == SemanticsRole::Switch    ? Mark::Switch
                                                          : Mark::Checkbox;
-    auto content = cx::Row{mark(kind, checked, checked ? foreground : muted), label(title)}.gap(7);
+    auto content = cx::Row{mark(kind, checked, checked ? foreground : muted), label(title)}
+                       .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).vertical(Alignment::Center)
+                                  .padding(4).hit_test_visible(false).build())
+                       .gap(7);
     auto properties = Button::default_semantics();
     properties.role = role;
     properties.label = String::make(title);
@@ -233,9 +236,8 @@ auto toggle_control(ref<str> title, bool checked, SemanticsRole role, cx::Action
     auto appearance =
         ButtonStyleBuilder{}.normal(white(0)).pressed(pressed_surface).focused(control_surface).radius(6).build();
     return cx::with_semantics(
-        control_finish(cx::button(rstd::move(content), rstd::move(change), appearance)
-                           .style(NodeStyleBuilder{}.min_height(36).padding(4).vertical(Alignment::Center).build()),
-                       false),
+        finished_button(rstd::move(content), rstd::move(change), appearance, false)
+            .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).min_height(36).build()),
         rstd::move(properties));
 }
 
@@ -269,21 +271,17 @@ auto choice_overlay(cx::Borrowed<ChoiceState> state, state::Value<Scalar> height
         auto check = mark(Mark::Check, false, item.selected ? foreground : white(0));
         auto content = cx::Row{rstd::move(title), rstd::move(check)}.gap(8).style(
             NodeStyleBuilder{}.horizontal(Alignment::Stretch).padding(8).hit_test_visible(false).build());
-        auto button = control_finish(cx::button(
-                                         rstd::move(content),
-                                         [state, request, action = item.action] {
-                                             close_choice(state, request);
-                                             action();
-                                         },
-                                         button_style(item.selected))
-                                         .style(NodeStyleBuilder{}
-                                                    .horizontal(Alignment::Stretch)
-                                                    .height(menu_row_height)
-                                                    .enabled(item.enabled)
-                                                    .build())
-                                         .reference(node)
-                                         .behavior(ChoiceKeys{targets, request, i}),
-                                     false);
+        auto button = finished_button(
+                          rstd::move(content),
+                          [state, request, action = item.action] {
+                              close_choice(state, request);
+                              action();
+                          },
+                          button_style(item.selected), false)
+                          .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(menu_row_height)
+                                     .enabled(item.enabled).build())
+                          .reference(node)
+                          .behavior(ChoiceKeys{targets, request, i});
         auto properties = Button::default_semantics();
         properties.label = String::make(item.label);
         properties.selected = item.selected ? Some(true) : None<bool>();

@@ -258,11 +258,9 @@ auto image_layer_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<Mot
     auto remembered =
         cx::remember<Rc<FadePlayback>>([progress] { return rstd::rc::make_rc<FadePlayback>(FadePlayback{progress}); });
     auto player = remembered.get().unwrap()->clone();
-    auto play =
-        control_finish(cx::button(
-                           button_label(current.playing ? "Pause"_str : "Play"_str),
-                           [session, player]() mutable { player.get()->play_or_pause(session.get()); }, button_style())
-                           .style(NodeStyleBuilder{}.width(76).height(42).build()));
+    auto play = finished_button(button_label(current.playing ? "Pause"_str : "Play"_str),
+                                [session, player]() mutable { player.get()->play_or_pause(session.get()); }, button_style())
+                    .style(NodeStyleBuilder{}.width(76).height(42).build());
     auto track = cx::native(LayoutKind::Leaf)
                      .style(NodeStyleBuilder{}
                                 .horizontal(Alignment::Stretch)
@@ -297,10 +295,10 @@ auto image_layer_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<Mot
     const auto clicks = cx::state(0u);
     const auto count = cx::read(clicks).value();
     const auto caption = rstd::format("Layer · {}", count);
-    auto marker = control_finish(cx::button(button_label(caption.as_str()),
-                                            [clicks] { return clicks.update([](unsigned value) { return value + 1; }); },
-                                            button_style())
-                                     .style(NodeStyleBuilder {}.width(104).height(34).vertical(Alignment::End).build()));
+    auto marker = finished_button(button_label(caption.as_str()),
+                                  [clicks] { return clicks.update([](unsigned value) { return value + 1; }); },
+                                  button_style())
+                      .style(NodeStyleBuilder {}.width(104).height(34).vertical(Alignment::End).build());
     auto layer = cx::Stack { rstd::move(picture), rstd::move(marker) }
                      .style(NodeStyleBuilder {}.width(layer_width).height(layer_height).hit_self(false).build())
                      .modifier(cx::Modifier {}.then(cx::graphics_layer({
@@ -333,13 +331,13 @@ auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) ->
         vui::compose::fail(model.unwrap_err());
     auto demo = model.unwrap()->clone();
     auto tile = demo->tile.clone();
-    auto reset = control_finish(cx::button(
-                                    button_label("Reset position"_str),
-                                    [controller = tile](cx::ActionContext &context, const ClickEvent &) mutable {
-                                        controller.get()->reset(context.document());
-                                    },
-                                    button_style())
-                                    .style(NodeStyleBuilder{}.width(120).height(44).build()));
+    auto reset = finished_button(
+                     button_label("Reset position"_str),
+                     [controller = tile](cx::ActionContext &context, const ClickEvent &) mutable {
+                         controller.get()->reset(context.document());
+                     },
+                     button_style())
+                     .style(NodeStyleBuilder{}.width(120).height(44).build());
     auto drag = cx::with_semantics(
         control_finish(cx::element(TileElement{tile}, cx::elements({button_label("Drag"_str)}))
                            .style(NodeStyleBuilder{examples::block(104, 56, control_surface, 8)}

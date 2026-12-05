@@ -56,13 +56,17 @@ auto button_style(bool active = false) -> ButtonStyle {
 struct ControlFinish {
     using Node = ControlFinish;
     bool highlight{}, focused{};
+    Option<Scalar> radius;
 
-    auto eq(const ControlFinish &other) const noexcept -> bool { return highlight == other.highlight; }
+    auto eq(const ControlFinish &other) const noexcept -> bool {
+        return highlight == other.highlight && radius == other.radius;
+    }
     auto ne(const ControlFinish &other) const noexcept -> bool { return !eq(other); }
 
-    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { highlight }); }
+    auto create() const -> cx::ComposeResult<Node> { return Ok(Node { .highlight = highlight, .radius = radius }); }
     auto update(Node &node, cx::BehaviorContext &) const -> cx::ComposeResult<empty> {
         node.highlight = highlight;
+        node.radius = radius;
         return Ok(empty {});
     }
 
@@ -77,7 +81,7 @@ struct ControlFinish {
         auto &paint = context.paint();
         auto &canvas = paint.canvas();
         const auto size = paint.size();
-        const auto shape = Shape::rounded_rect({0, 0, size.width, size.height}, paint.style().radius);
+        const auto shape = Shape::rounded_rect({0, 0, size.width, size.height}, radius.unwrap_or(paint.style().radius));
         if (highlight) glass_sheen(canvas, shape);
         auto drawn = context.draw_content();
         if (drawn.is_err()) return drawn;
@@ -87,8 +91,15 @@ struct ControlFinish {
     }
 };
 
-auto control_finish(cx::Element control, bool highlight = true) -> cx::Element {
-    return rstd::move(control).behavior(ControlFinish{highlight});
+auto control_finish(cx::Element control, bool highlight = true, Option<Scalar> radius = {}) -> cx::Element {
+    return rstd::move(control).behavior(ControlFinish { .highlight = highlight, .radius = radius });
+}
+
+auto finished_button(cx::Element content, [[clang::annotate("vui.compose.deferred.v2")]] auto action,
+                     ButtonStyle appearance, bool highlight = true, ButtonOptions options = { .focus_on_press = false },
+                     rstd::source_location source = rstd::source_location::current()) -> cx::Element {
+    return control_finish(cx::button(rstd::move(content), rstd::move(action), appearance, options, source),
+                          highlight, Some(Scalar(appearance.radius)));
 }
 
 struct SliderTrackPaint {

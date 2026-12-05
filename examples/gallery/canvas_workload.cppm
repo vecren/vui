@@ -236,8 +236,8 @@ struct CanvasPainter {
 };
 
 auto workload_button(ref<str> title, Scalar width, auto action) -> cx::Element {
-    return control_finish(cx::button(button_label(title), rstd::move(action), button_style())
-                              .style(NodeStyleBuilder{}.width(width).height(CanvasLayout::button_height).build()));
+    return finished_button(button_label(title), rstd::move(action), button_style())
+        .style(NodeStyleBuilder{}.width(width).height(CanvasLayout::button_height).build());
 }
 
 template <class Value> struct CanvasChoice {

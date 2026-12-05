@@ -87,12 +87,10 @@ void move_level(cx::Borrowed<LevelRows> rows, Serial selected, Option<Serial> ne
 auto detail_button(cx::State<bool> expanded, bool open, Serial id) -> cx::Element {
     const auto glyph = open ? "⌄"_str : "›"_str;
     auto appearance = ButtonStyleBuilder{button_style()}.normal(white(0)).focused(white(0)).build();
-    auto button =
-        control_finish(cx::button(
-                           button_label(glyph, muted),
-                           [expanded] { expanded.update([](bool visible) { return !visible; }).unwrap(); }, appearance)
-                           .style(NodeStyleBuilder{}.width(36).height(36).vertical(Alignment::Center).build()),
-                       false);
+    auto button = finished_button(
+                      button_label(glyph, muted),
+                      [expanded] { expanded.update([](bool visible) { return !visible; }).unwrap(); }, appearance, false)
+                      .style(NodeStyleBuilder{}.width(36).height(36).vertical(Alignment::Center).build());
     auto semantics = Button::default_semantics();
     semantics.label = rstd::format("{} Level {:04} details", open ? "Collapse"_str : "Expand"_str, id);
     return cx::with_semantics(rstd::move(button), rstd::move(semantics));
@@ -117,14 +115,11 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
             auto check = label(active ? "✓"_str : ""_str, 15, foreground, true).style(label_style().width(15).build());
             auto heading = cx::Row{rstd::move(check), rstd::move(title)}.gap(5).style(
                 NodeStyleBuilder{}.vertical(Alignment::Center).hit_test_visible(false).build());
-            auto select =
-                control_finish(
-                    cx::button(
-                        rstd::move(heading), [rows, id = level.id] { rows->selected.set(id).unwrap(); },
-                        ButtonStyleBuilder{button_style()}.normal(white(0)).focused(white(0)).build())
-                        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).min_height(42).padding(6).build()),
-                    false)
-                    .weight(1);
+            auto select = finished_button(
+                              rstd::move(heading), [rows, id = level.id] { rows->selected.set(id).unwrap(); },
+                              ButtonStyleBuilder{button_style()}.normal(white(0)).focused(white(0)).build(), false)
+                              .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).min_height(42).padding(6).build())
+                              .weight(1);
             auto semantics = Button::default_semantics();
             semantics.label = rstd::move(name);
             semantics.selected = Some(bool(active));
@@ -245,11 +240,9 @@ auto mode_button(cx::Borrowed<LevelRows> rows, LevelMode current, LevelMode targ
     properties.role = SemanticsRole::RadioButton;
     properties.label = String::make(title);
     properties.checked = Some(bool(active));
-    auto button = control_finish(cx::button(
-                                     button_label(title, active ? foreground : muted),
-                                     [rows, target] { rows->mode.set(target).unwrap(); }, button_style(active))
-                                     .style(NodeStyleBuilder{}.width(64).height(34).build()),
-                                 active);
+    auto button = finished_button(button_label(title, active ? foreground : muted),
+                                  [rows, target] { rows->mode.set(target).unwrap(); }, button_style(active), active)
+                      .style(NodeStyleBuilder{}.width(64).height(34).build());
     return cx::with_semantics(rstd::move(button), rstd::move(properties));
 }
 
@@ -301,14 +294,13 @@ auto level_view(cx::Borrowed<LevelRows> rows, String filter) -> cx::Element {
     auto state = mode == LevelMode::Grid ? rows->grid : rows->list;
     const auto has_matches = !content.matches->is_empty();
     const auto can_jump = content.matches->len() > usize(jump_count);
-    auto jump = control_finish(cx::button(
-                                   button_label("Jump +64"_str, can_jump ? foreground : muted),
-                                   [state, lazy = content.lazy, matches = content.matches]() mutable {
-                                       jump_levels(state, lazy, matches->as_slice());
-                                   },
-                                   button_style(false))
-                                   .style(NodeStyleBuilder{}.width(100).height(38).enabled(can_jump).build()),
-                               false);
+    auto jump = finished_button(
+                    button_label("Jump +64"_str, can_jump ? foreground : muted),
+                    [state, lazy = content.lazy, matches = content.matches]() mutable {
+                        jump_levels(state, lazy, matches->as_slice());
+                    },
+                    button_style(), false)
+                    .style(NodeStyleBuilder{}.width(100).height(38).enabled(can_jump).build());
     auto group = cx::Row{mode_button(rows, mode, LevelMode::List, "List"_str),
                          mode_button(rows, mode, LevelMode::Grid, "Grid"_str)}
                      .gap(2)

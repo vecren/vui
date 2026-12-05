@@ -170,10 +170,10 @@ auto tab(cx::Borrowed<Tabs> tabs, const TabButtons &buttons, Page page, bool sel
     if (desktop)
         title = cx::Stack{rstd::move(title)}.style(fill().padding(12).hit_test_visible(false).build());
     auto appearance = ButtonStyleBuilder{}.normal(normal).pressed(pressed_surface).focused(normal).radius(22).build();
-    return control_finish(cx::button(rstd::move(title), [tabs, page] { tabs->selected.set(page).unwrap(); }, appearance)
-        .style(NodeStyleBuilder{}.height(TabLayout::height).horizontal(Alignment::Stretch).radius(appearance.radius).build())
+    return finished_button(rstd::move(title), [tabs, page] { tabs->selected.set(page).unwrap(); }, appearance, selected)
+        .style(NodeStyleBuilder{}.height(TabLayout::height).horizontal(Alignment::Stretch).build())
         .reference(buttons.nodes[unsigned(page)])
-        .behavior(TabKeys{tabs, buttons, page, desktop}), selected);
+        .behavior(TabKeys{tabs, buttons, page, desktop});
 }
 
 [[vui::compose]]

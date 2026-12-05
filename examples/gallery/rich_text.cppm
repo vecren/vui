@@ -58,7 +58,7 @@ constexpr auto gallery_document = R"html(<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML
     <table border="1" cellpadding="7" cellspacing="0">
       <thead><tr><th>Input</th><th>Output</th></tr></thead>
       <tbody>
-        <tr><td>HTML 4.01 document</td><td>Element and text tree</td></tr>
+        <tr><td>HTML 4 document</td><td>Element and text tree</td></tr>
         <tr><td>CSS declarations</td><td>Computed styles and boxes</td></tr>
         <tr><td>A paragraph</td><td>Vectext layout and hit geometry</td></tr>
       </tbody>
@@ -325,7 +325,7 @@ auto rich_text_sample(Scalar width) -> cx::Element {
     }
     auto document_view = cx::Stack { rstd::move(children) }
                     .style(NodeStyleBuilder {}.width(size.width).height(size.height).hit_self(false).clip({ true, { 0, 0, size.width, size.height }, 10 }).build());
-    auto status = label(active ? "Spacing link activated"_str : "HTML 4.01 · CSS"_str, 13, muted);
+    auto status = label(active ? "Spacing link activated"_str : "HTML 4 · CSS"_str, 13, muted);
     return cx::Column { label("Rich Text"_str, 20, foreground, true), rstd::move(status), rstd::move(document_view) }
         .style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).hit_self(false).build()).gap(8);
 }

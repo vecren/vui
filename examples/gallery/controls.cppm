@@ -150,11 +150,11 @@ struct PreviewPaint {
 };
 
 struct FieldChrome {
-    Scalar inset;
+    Scalar radius;
 };
 
 struct FieldChromeNode {
-    Scalar inset;
+    Scalar radius;
     bool focused {};
 
     void handle(EventContext &context, const RoutedEvent &event) {
@@ -170,8 +170,7 @@ struct FieldChromeNode {
         auto &paint = modifier.paint();
         auto &canvas = paint.canvas();
         const auto size = paint.size();
-        const auto outline = Shape::rounded_rect(
-            { -inset, -inset, size.width + 2 * inset, size.height + 2 * inset }, 7);
+        const auto outline = Shape::rounded_rect({0, 0, size.width, size.height}, radius);
         canvas.fill(outline, field_surface);
         auto drawn = modifier.draw_content();
         if (drawn.is_err())
@@ -188,10 +187,10 @@ struct rstd::Impl<vui::compose::ModifierNodeElement, examples::gallery::detail::
     : rstd::ImplBase<examples::gallery::detail::FieldChrome> {
     using Node = examples::gallery::detail::FieldChromeNode;
 
-    auto create() const -> vui::compose::ComposeResult<Node> { return rstd::Ok(Node { .inset = self().inset }); }
+    auto create() const -> vui::compose::ComposeResult<Node> { return rstd::Ok(Node { .radius = self().radius }); }
 
     auto update(Node &node, vui::compose::BehaviorContext &) const -> vui::compose::ComposeResult<empty> {
-        node.inset = self().inset;
+        node.radius = self().radius;
         return rstd::Ok(empty {});
     }
 };
@@ -199,7 +198,7 @@ struct rstd::Impl<vui::compose::ModifierNodeElement, examples::gallery::detail::
 template <>
 struct rstd::Impl<rstd::cmp::PartialEq<examples::gallery::detail::FieldChrome>, examples::gallery::detail::FieldChrome>
     : rstd::DefaultInImpl<rstd::cmp::PartialEq<examples::gallery::detail::FieldChrome>, examples::gallery::detail::FieldChrome> {
-    auto eq(const examples::gallery::detail::FieldChrome &other) const noexcept -> bool { return self().inset == other.inset; }
+    auto eq(const examples::gallery::detail::FieldChrome &other) const noexcept -> bool { return self().radius == other.radius; }
 };
 
 namespace examples::gallery::detail {
@@ -216,8 +215,8 @@ auto text_input(const TextEdit &edit) -> cx::Element {
     return cx::basic_text_field(edit, {.appearance = appearance,
                                        .placeholder = String::make("Enter a name"_str),
                                        .semantic_label = String::make("Text input"_str)})
-        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).padding(field_inset).build())
-        .behavior(FieldChrome { field_inset });
+        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).build())
+        .modifier(cx::Modifier {}.then(FieldChrome { 7 }).padding(field_inset));
 }
 
 struct CaptureDemoState {
@@ -351,13 +350,12 @@ struct CaptureShortcuts {
     }
 };
 
-auto action_button(ref<str> name, Scalar width, bool primary, auto action, bool enabled = true,
+auto action_button(ref<str> name, bool primary, auto action, bool enabled = true,
                    ButtonOptions options = {.focus_on_press = false}) -> cx::Element {
-    return control_finish(
-        cx::button(button_label(name, enabled ? foreground : muted), rstd::move(action), button_style(primary), options)
-            .style(NodeStyleBuilder{}.width(width).height(44).enabled(enabled).build())
-            .modifier(cx::Modifier {}.then(cx::semantics({ .label = Some(String::make(name)) }))),
-        primary && enabled);
+    return finished_button(button_label(name, enabled ? foreground : muted), rstd::move(action), button_style(primary),
+                           primary && enabled, options)
+        .style(NodeStyleBuilder{}.height(44).enabled(enabled).build())
+        .modifier(cx::Modifier {}.then(cx::semantics({ .label = Some(String::make(name)) })));
 }
 
 auto settings_panel(ref<str> name, Vec<cx::Element> items, Scalar width) -> cx::Element {
@@ -501,7 +499,7 @@ auto modifier_context_panel(Scalar width) -> cx::Element {
                                              chip("Warm"_str, { .34, .12, .06, 1 }, !at_end, 8),
                                          }))
                     .style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).hit_self(false).build());
-    auto swap = action_button("Swap positions"_str, 128, false, [swapped, at_end] { (void)swapped.set(!at_end); });
+    auto swap = action_button("Swap positions"_str, false, [swapped, at_end] { (void)swapped.set(!at_end); }).width(128);
     return settings_panel("Modifier context"_str, cx::elements({ rstd::move(pair), rstd::move(swap) }), width);
 }
 
@@ -526,8 +524,11 @@ auto input_panel(const TextEdit &edit, Scalar width) -> cx::Element {
                                      view.observer_cancels,
                                      view.capture ? "on"_str : "off"_str,
                                      view.drag_cancels);
-    auto items = cx::elements({ text_input(edit), label("Ctrl+O Observer · Ctrl+D Drag"_str, 11, muted), label(status.as_str(), 12, muted), rstd::move(drag) });
-    return settings_panel("Text input"_str, rstd::move(items), width).behavior(CaptureShortcuts { state, view.observe });
+    auto fields = cx::Column {
+        text_input(edit), label("Ctrl+O Observer · Ctrl+D Drag"_str, 11, muted), label(status.as_str(), 12, muted), rstd::move(drag),
+    }.style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).hit_self(false).build())
+        .gap(10).behavior(CaptureShortcuts { state, view.observe });
+    return settings_panel("Text input"_str, cx::elements({ rstd::move(fields) }), width);
 }
 } // namespace
 
@@ -592,15 +593,15 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit,
         cx::native(LayoutKind::Leaf)
             .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(64).hit_test_visible(false).build())
             .behavior(PreviewPaint{view});
-    const auto action_width = rstd::cmp::max(Scalar(0), right_width - 2 * panel_padding - 8);
     auto actions = cx::Row{
-        action_button("Open dialog"_str, rstd::min(Scalar(128), action_width * .64), true,
-                      [dialog_open] { dialog_open->set(true).unwrap(); }, true, {.focus_on_press = true}),
+        action_button("Open dialog"_str, true,
+                      [dialog_open] { dialog_open->set(true).unwrap(); }, true, {.focus_on_press = true}).weight(1.6),
         action_button(
-            "Reset"_str, rstd::min(Scalar(76), action_width * .36), false, [settings, edit = edit.clone()]() mutable {
+            "Reset"_str, false, [settings, edit = edit.clone()]() mutable {
                 settings.set(ControlSettings{}).unwrap();
                 edit.set_text(""_str).unwrap();
-            })}.gap(8);
+            }).weight(1),
+    }.style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).hit_self(false).build()).gap(8);
     auto selection = settings_panel(
         "Selection"_str,
         cx::elements(
@@ -629,14 +630,14 @@ auto controls_dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets>
     const auto text = cx::read(edit.value());
     const auto can_clear = !text.value().text.text()->is_empty();
     auto cancel_ref = cx::node();
-    auto cancel = action_button("Cancel"_str, 88, false, [shown] { shown->set(false).unwrap(); }).reference(cancel_ref);
+    auto cancel = action_button("Cancel"_str, false, [shown] { shown->set(false).unwrap(); }).width(88).reference(cancel_ref);
     auto clear = action_button(
-        "Clear"_str, 88, true,
+        "Clear"_str, true,
         [shown, edit = edit.clone()]() mutable {
             edit.set_text(""_str).unwrap();
             shown->set(false).unwrap();
         },
-        can_clear);
+        can_clear).width(88);
     auto panel = cx::with_semantics(glass(LayoutKind::Column,
                                           cx::elements({label("Clear text?"_str, 20, foreground, true),
                                                         cx::Row{rstd::move(cancel), rstd::move(clear)}.gap(8)}),
