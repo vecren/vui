@@ -235,10 +235,11 @@ struct ClipScissors {
 struct PrepareContext {
     const UiFrameData &frame;
     const vk::Device &device;
-    VkDescriptorSetLayout layout;
+    vk::TransientDescriptorBatch &descriptors;
+    vvk::DescriptorSetKey layout;
     VkSampler sampler, glyph_sampler;
     const ClipScissors *scissors {};
-    VkDescriptorSetLayout effect_layout {};
+    vvk::DescriptorSetKey effect_layout {};
 };
 struct RecordContext {
     const vvk::DeviceDispatch &dispatch;
@@ -299,14 +300,14 @@ struct FrameGpu {
     FrameBuffer clips, instances, path_data, gradient_data, effect_uniforms, readback;
     Vec<EffectPacket> effects;
     FrameSamples samples;
-    FrameDescriptorArena descriptor_arena;
+    Option<vk::TransientDescriptorBatch> descriptor_batch;
+    vvk::DescriptorAllocationCounts descriptor_allocations {};
     rstd::collections::HashTable<CachedDrawDescriptor> descriptors;
     CpuTiming draw_prepare, descriptor_prepare;
     FrameGpu(vk::DeviceSession owner, rstd::sync::Arc<FrameResources> cache)
         : session(rstd::move(owner)), resources(rstd::move(cache)) {}
     ~FrameGpu() {
         recyclable &= !session.lost() && (!receipt || receipt->status() != tex::SubmissionStatus::Uncertain);
-        resources->release(rstd::move(descriptor_arena), recyclable);
         for (auto &target : targets)
             resources->release(rstd::move(target), recyclable);
         resources->release(rstd::move(clips), recyclable);
@@ -701,9 +702,11 @@ auto build_clip_scissors(slice<visibility::ClipCoverage> coverage, VkExtent2D ex
     }
     return scissors;
 }
-auto draw_descriptor(const vk::Device &owner, FrameGpu &gpu, DrawStats &stats, bool timed, DrawDescriptorKey key,
-                     VkDescriptorSet &descriptor) -> VkResult {
+auto draw_descriptor(const vk::Device &owner, vk::TransientDescriptorBatch &batch, FrameGpu &gpu, DrawStats &stats,
+                     bool timed, vvk::DescriptorSetKey layout, DrawDescriptorKey key, VkDescriptorSet &descriptor)
+    -> VkResult {
     CpuSample timer(timed ? &gpu.descriptor_prepare : nullptr);
+    key.layout = layout.layout;
     if (!key.source && !key.mask)
         key.sampler = {};
     if (!key.original)
@@ -722,7 +725,7 @@ auto draw_descriptor(const vk::Device &owner, FrameGpu &gpu, DrawStats &stats, b
     }
     const auto &device = owner.handle();
     const auto &d = device.Dispatch();
-    const auto result = gpu.descriptor_arena.allocate(owner, key.layout, descriptor, stats);
+    const auto result = batch.allocate(layout, descriptor, gpu.descriptor_allocations);
     if (result != VK_SUCCESS)
         return result;
     VkDescriptorBufferInfo clips { gpu.clips.handle(), 0, VK_WHOLE_SIZE };
@@ -800,7 +803,7 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
             const auto &effect = frame.gpu->effects[usize(paint.resource_index)];
             const auto &device = context.device.handle();
             const auto &dispatch = device.Dispatch();
-            auto result = frame.gpu->descriptor_arena.allocate(context.device, context.effect_layout, item.descriptor, *frame.stats);
+            auto result = context.descriptors.allocate(context.effect_layout, item.descriptor, frame.gpu->descriptor_allocations);
             if (result != VK_SUCCESS)
                 return Err(vk::GraphExecutionError {
                     vk::GraphExecutionStage::Prepare,
@@ -881,10 +884,17 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
         ++frame.stats->batches;
         auto allocation_result = draw_descriptor(
             context.device,
+            context.descriptors,
             *frame.gpu,
             *frame.stats,
             frame.options.timings,
-            { context.layout, source_view, original_view, mask_view, sampler, context.sampler, paints_geometry(item.kind) || item.kind == DrawKind::LayerFilter },
+            context.layout,
+            { .source = source_view,
+              .original = original_view,
+              .mask = mask_view,
+              .sampler = sampler,
+              .original_sampler = context.sampler,
+              .gradient = paints_geometry(item.kind) || item.kind == DrawKind::LayerFilter },
             item.descriptor);
         if (allocation_result != VK_SUCCESS)
             return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare,
@@ -977,7 +987,7 @@ struct UiAssets {
     vrento::resource_registry::PipelineRegistry &pipelines;
     Option<vrento::resource_registry::PipelineLayoutResult> layout;
     Option<vrento::resource_registry::PipelineLayoutResult> effect_layout;
-    VkDescriptorSetLayout descriptor_layout {}, effect_descriptor_layout {};
+    vvk::DescriptorSetKey descriptor_layout {}, effect_descriptor_layout {};
     vvk::Sampler sampler, glyph_sampler;
     Vec<vrento::resource::PipelineRecipeHandle> recipes;
     Option<vrento::resource::PipelineRecipeHandle> presentation_recipe;
@@ -1012,7 +1022,7 @@ struct UiAssets {
             if (recipe)
                 pipelines.ReleaseRecipe(*recipe);
     }
-    auto descriptor() const -> VkDescriptorSetLayout { return descriptor_layout; }
+    auto descriptor() const -> vvk::DescriptorSetKey { return descriptor_layout; }
     auto initialize(vk::PipelinePreparationMode) -> Result<empty, Error>;
     auto custom_layout() -> Result<empty, Error>;
     auto custom_pipeline(const EffectProgram &)
@@ -2763,7 +2773,7 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
         return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Schema });
     const auto area = (*inputs.scope)->Info().area;
     const auto *scissors = frame->scissors && same_rect(area, (*frame->scissors)->full) ? &**frame->scissors : nullptr;
-    PrepareContext context { *frame, inputs.session.device(), assets->descriptor(), *assets->sampler, *assets->glyph_sampler, scissors, assets->effect_descriptor_layout };
+    PrepareContext context { *frame, inputs.session.device(), *frame->gpu->descriptor_batch, assets->descriptor(), *assets->sampler, *assets->glyph_sampler, scissors, assets->effect_descriptor_layout };
     UiExecutor executor;
     rstd_try(executor.prepare(id, sampled.as_slice(), inputs.bindings, context));
     auto record = native;
@@ -2805,7 +2815,7 @@ auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Err
     request.descriptor_sets.push(rstd::move(set));
     layout = Some(rstd_try(layouts.Ensure(session.device(), request, descriptors),
                            Err(Error::resource(Stage::Pipeline, rstd::move(_e)))));
-    descriptor_layout = *(**descriptors.Resolve(layout->physical->descriptor_layouts[usize()])).layout;
+    descriptor_layout = vk::transient_descriptor_layout(**descriptors.Resolve(layout->physical->descriptor_layouts[usize()]));
     VkSamplerCreateInfo sample { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     sample.magFilter = sample.minFilter = VK_FILTER_NEAREST;
     sample.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -2892,7 +2902,8 @@ auto UiAssets::custom_layout() -> Result<empty, Error> {
     request.push_constants.push({ VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(EffectMapping) });
     effect_layout = Some(rstd_try(layouts.Ensure(session.device(), request, descriptors),
                                   Err(Error::resource(Stage::Pipeline, rstd::move(_e)))));
-    effect_descriptor_layout = *(**descriptors.Resolve(effect_layout->physical->descriptor_layouts[usize()])).layout;
+    effect_descriptor_layout =
+        vk::transient_descriptor_layout(**descriptors.Resolve(effect_layout->physical->descriptor_layouts[usize()]));
     return Ok(empty {});
 }
 
@@ -3781,13 +3792,19 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (!count)
         count = 1;
     const auto effects = Index(frame.gpu->effects.len().to_primitive());
-    frame.gpu->descriptor_arena = self.frame_resources->descriptor_arena(
-        { count, count * 4, count * 3 + effects * (max_effect_inputs - 3), effects * 2 });
+    const VkDescriptorPoolSize descriptor_sizes[] {
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count * 4 },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 3 + effects * (max_effect_inputs - 3) },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, effects * 2 }
+    };
+    frame.gpu->descriptor_batch = Some(vk::acquire_transient_descriptors(
+        *self.session,
+        { count, slice<VkDescriptorPoolSize>::from_raw_parts(descriptor_sizes, usize(effects ? 3 : 2)) }));
     if (frame.output.presentation_pipeline) {
         const auto &assets = **self.assets;
         auto source = rstd_try(vk::native_view(frame.gpu->targets[usize()].view),
                                Err(Error::texture(Stage::Allocation, rstd::move(_e))));
-        auto result = draw_descriptor(self.device(), *frame.gpu, *frame.stats, options.timings, { .layout = assets.descriptor(), .source = source, .sampler = *assets.sampler }, frame.output.presentation_descriptor);
+        auto result = draw_descriptor(self.device(), *frame.gpu->descriptor_batch, *frame.gpu, *frame.stats, options.timings, assets.descriptor(), { .source = source, .sampler = *assets.sampler }, frame.output.presentation_descriptor);
         if (result != VK_SUCCESS)
             return fail(Stage::Allocation, result);
     }
@@ -4154,6 +4171,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     instantiate.pause();
     if (!program.ready())
         return fail(Stage::Pending, VK_NOT_READY);
+    vk::retain_transient_descriptors(work, frame.gpu->descriptor_batch.take().unwrap());
+    frame.stats->descriptor_pool_creates += frame.gpu->descriptor_allocations.pools;
+    frame.stats->descriptor_set_allocations += frame.gpu->descriptor_allocations.sets;
     frame.timings.draw_prepare = frame.gpu->draw_prepare;
     frame.timings.descriptor_prepare = frame.gpu->descriptor_prepare;
     frame.execution.program = Some(program.take_ready());
@@ -4847,6 +4867,7 @@ auto Renderer::clear_frame_resource_cache_impl() -> Result<empty, Error> {
     if (self.state != Impl::State::Ready && self.state != Impl::State::Complete)
         return Err(Error { Stage::State });
     self.frame_resources->clear();
+    vk::clear_transient_descriptors(*self.session);
     return Ok(empty {});
 }
 auto Renderer::set_frame_resource_limits(FrameResourceLimits limits) -> Result<empty, Error> {
