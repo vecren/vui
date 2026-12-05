@@ -13,15 +13,15 @@ auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, VkFormat form
                               VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
     if ((features & required) != required)
         return Err(Error { Stage::Unsupported });
-    SampledImage gpu;
-    gpu.extent = extent;
     vrento::texture::TextureDesc info;
     info.extent = { extent.width, extent.height, 1 };
     info.mip_levels = mip_levels;
     info.format = format == VK_FORMAT_R8_UNORM ? vrento::TextureFormat::R8 : vrento::TextureFormat::RGBA8_SRGB;
-    gpu.image = rstd_try(textures.CreateTexture(info), Err(Error { Stage::Allocation, VkResult(_e.native) }));
-    gpu.view = rstd_try(textures.CreateView(gpu.image, {}), Err(Error { Stage::Allocation, VkResult(_e.native) }));
-    return Ok(rstd::sync::Arc<SampledImage>::make(rstd::move(gpu)));
+    auto image = rstd_try(textures.CreateTexture(info), Err(Error { Stage::Allocation, VkResult(_e.native) }));
+    auto view = rstd_try(textures.CreateView(image, {}), Err(Error { Stage::Allocation, VkResult(_e.native) }));
+    auto binding = rstd::sync::Arc<dyn<vk::GraphBinding>>::make(vk::GraphTextureBinding(view));
+    return Ok(rstd::sync::Arc<SampledImage>::make(
+        SampledImage { rstd::move(image), rstd::move(view), rstd::move(binding), extent }));
 }
 
 auto make_upload(rstd::sync::Arc<SampledImage> image, slice<unsigned char> pixels, Index mip)

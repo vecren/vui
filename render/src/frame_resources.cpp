@@ -6,6 +6,13 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::gpu::detail {
+auto FrameBuffer::graph_binding(const vk::DeviceSession &session) -> rstd::sync::Arc<dyn<vk::GraphBinding>> {
+    if (!binding)
+        binding = Some(rstd::sync::Arc<dyn<vk::GraphBinding>>::make(
+            vk::GraphHostBufferBinding { session, buffer.clone(), capacity }));
+    return binding->clone();
+}
+
 auto FrameResources::can_cache(Serial bytes) const -> bool {
     return stats.cached_entries < limits.max_cached_entries &&
            fits(bytes, stats.cached_target_bytes + stats.cached_buffer_bytes, limits.max_cached_bytes);
@@ -105,6 +112,7 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
                   vrento::texture::Usage::TransferSource;
     result.image = rstd_try(textures.CreateTexture(image), Err(allocation_failure(VkResult(_e.native))));
     result.view = rstd_try(textures.CreateView(result.image, {}), Err(allocation_failure(VkResult(_e.native))));
+    result.binding = Some(rstd::sync::Arc<dyn<vk::GraphBinding>>::make(vk::GraphTextureBinding(result.view)));
     ++stats.target_allocations;
     stats.target_bytes += bytes;
     if (stats.target_bytes > stats.peak_target_bytes)

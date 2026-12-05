@@ -10,9 +10,10 @@ struct ImageSampler {
 struct SampledImage {
     vrento::texture::TextureRef image;
     vrento::texture::TextureViewRef view;
+    rstd::sync::Arc<dyn<vk::GraphBinding>> binding;
     VkExtent2D extent;
     Serial bytes {};
-    Option<ImageSampler> nearest, linear;
+    Option<ImageSampler> nearest {}, linear {};
 };
 auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, VkFormat format, Index mip_levels = 1)
     -> Result<rstd::sync::Arc<SampledImage>, Error>;

@@ -3101,6 +3101,7 @@ struct Renderer::Impl {
     Option<GraphShape> graph_shape;
     Vec<vrento::fg::ResourceVersion> pending_sampled;
     Option<FrameSamples::Layout> sampled_layout;
+    vk::GraphPhysicalSlots physical_slots;
     vk::GraphicsScopeCache scopes;
     auto device() const -> const vk::Device & { return session->device(); }
     Option<rstd::sync::Arc<UiAssets>> assets;
@@ -3907,17 +3908,17 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     CpuSample graph_assembly(frame.metric(&FrameTimings::graph_shape));
     Impl::GraphShape graph;
     constexpr Serial graph_scope = 1;
-    Vec<rstd::sync::Arc<dyn<vk::GraphBinding>>> binding_sources;
-    auto add_resource = [&](Impl::GraphShape::Resource resource,
-                            rstd::sync::Arc<dyn<vk::GraphBinding>>
-                                binding) -> rg::ResourceId {
+    using BindingSource = rstd::sync::Arc<dyn<vk::GraphBinding>>;
+    Vec<BindingSource> binding_sources;
+    auto add_resource = [&](Impl::GraphShape::Resource resource, BindingSource binding) -> rg::ResourceId {
         const rg::ResourceId id { binding_sources.len().to_primitive() + 1, 1 };
         resource.id = id;
         graph.resources.push(rstd::move(resource));
         binding_sources.push(rstd::move(binding));
         return id;
     };
-    auto texture = [&](tex::TextureViewRef view, bool imported) -> rg::ResourceId {
+    auto texture = [&](const tex::TextureViewRef &view, bool imported, const BindingSource *source = nullptr)
+        -> rg::ResourceId {
         const auto &range = view.description().range;
         const auto &desc = view.texture().description();
         auto extent = tex::mip_extent(desc, range.first_mip);
@@ -3930,22 +3931,22 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                                                     vk::ToVkType(desc.format),
                                                     extent.width,
                                                     extent.height };
-        return add_resource(resource,
-                            rstd::sync::Arc<dyn<vk::GraphBinding>>::make(vk::GraphTextureBinding(rstd::move(view))));
+        return add_resource(resource, source ? source->clone() : BindingSource::make(vk::GraphTextureBinding(view)));
     };
-    auto host_buffer = [&](const FrameBuffer &buffer) -> rg::ResourceId {
+    auto host_buffer = [&](FrameBuffer &buffer) -> rg::ResourceId {
         return add_resource({ {}, rg::GraphResourceKind::Buffer, buffer.capacity, 1, 1, true },
-                            rstd::sync::Arc<dyn<vk::GraphBinding>>::make(
-                                vk::GraphHostBufferBinding { *self.session, buffer.buffer.clone(), buffer.capacity }));
+                            buffer.graph_binding(*self.session));
     };
     auto buffer_read = [&](rg::ResourceId id, Serial bytes, rg::PassUsage usage, rg::PassStages stages) {
         rg::PassResourceUse use { id, 0, rg::GraphAccess::Read, usage, stages };
         use.range.size = bytes;
         return use;
     };
-    for (usize i {}; i < frame.gpu->targets.len(); ++i)
-        frame.textures[i] =
-            texture(frame.gpu->targets[i].view, i == usize() && target_override && load == rg::AttachmentLoad::Load);
+    for (usize i {}; i < frame.gpu->targets.len(); ++i) {
+        const auto &target = frame.gpu->targets[i];
+        frame.textures[i] = texture(target.view, i == usize() && target_override && load == rg::AttachmentLoad::Load,
+                                    target.binding ? &*target.binding : nullptr);
+    }
     auto clips = host_buffer(frame.gpu->clips);
     auto instances = host_buffer(frame.gpu->instances);
     const auto path_data = frame.gpu->path_data.capacity ? host_buffer(frame.gpu->path_data) : rg::ResourceId {};
@@ -3956,7 +3957,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     Vec<Index> glyph_samples, image_samples;
     for (usize i {}; i < frame.samples.len(); ++i) {
         auto &page = frame.samples[i];
-        page.texture = texture(page.gpu->view, true);
+        page.texture = texture(page.gpu->view, true, &page.gpu->binding);
         auto &indices = page.kind == DrawKind::Glyph ? glyph_samples : image_samples;
         const auto cache = usize(page.cache_index);
         if (indices.len() <= cache)
@@ -4252,7 +4253,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             rstd_try(work.commands()->Upload(upload.clone()), Err(Error::texture(Stage::Record, rstd::move(_e))));
     CpuSample instantiate(frame.metric(&FrameTimings::graph_instantiate));
     auto program =
-        rstd_try(compiled.instantiate(rstd::move(bindings), inputs.as_slice(), Box<dyn<vk::GraphicsScopeBackend>>::make(ScopeBackend { self.scopes }), true, &work),
+        rstd_try(compiled.instantiate(rstd::move(bindings), inputs.as_slice(), Box<dyn<vk::GraphicsScopeBackend>>::make(ScopeBackend { self.scopes }), true, &work, &self.physical_slots),
                  Err(Error::graph(rstd::move(_e))));
     instantiate.pause();
     if (!program.ready())

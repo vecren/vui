@@ -11,6 +11,7 @@ struct Target {
     VkExtent2D extent {};
     bool managed { true };
     TargetUse use { TargetUse::Independent };
+    Option<rstd::sync::Arc<dyn<vk::GraphBinding>>> binding {};
     auto bytes() const -> Serial { return Serial(extent.width) * extent.height * 4; }
 };
 enum class FrameBufferKind { Storage,
@@ -20,8 +21,10 @@ struct FrameBuffer {
     vvk::AllocatedBuffer buffer;
     Serial capacity {};
     FrameBufferKind kind { FrameBufferKind::Storage };
+    Option<rstd::sync::Arc<dyn<vk::GraphBinding>>> binding {};
     auto handle() const { return buffer.handle(); }
     auto allocation() const { return buffer.allocation(); }
+    auto graph_binding(const vk::DeviceSession &) -> rstd::sync::Arc<dyn<vk::GraphBinding>>;
 };
 struct FrameResources {
     FrameResourceLimits limits;
