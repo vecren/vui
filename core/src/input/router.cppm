@@ -268,6 +268,15 @@ class EventRouter {
     };
     Option<FocusSearch> focus_search_;
     Option<Box<rstd::dyn<rstd::FnMut<NativeCaptureResult(PointerKind, bool)>>>> native_capture_;
+    struct CursorEntry {
+        UiId node;
+        PointerCursors cursors;
+    };
+    using NativeCursor = rstd::dyn<rstd::FnMut<void(Option<PointerCursorState>)>>;
+    rstd::collections::HashMap<Index, CursorEntry> pointer_cursors_;
+    Option<PointerKey> cursor_pointer_;
+    Option<PointerCursorState> pointer_cursor_;
+    Option<Box<NativeCursor>> native_pointer_cursor_;
     Option<Box<rstd::dyn<rstd::FnMut<NativeTextInputResult(Option<TextInputRequest>)>>>> native_text_input_;
     Option<Box<rstd::dyn<rstd::FnMut<NativeTextInputResult(Option<TextInputState>)>>>> native_text_state_;
     Option<TextInputRequest> text_request_;
@@ -340,6 +349,7 @@ class EventRouter {
     static auto event(EventType type, const Pointer &pointer) -> InputEvent;
     void hover(Pointer &pointer, Option<UiId> target);
     void update_hover(Pointer &pointer);
+    void refresh_pointer_cursor();
     void capture_native(Pointer &pointer, bool enabled);
     void release(Pointer &pointer, bool shared = true);
     void cancel(Pointer &pointer, CancelReason reason = CancelReason::Explicit);
@@ -619,6 +629,18 @@ class EventRouter {
         native_capture_ =
             Some(Box<rstd::dyn<rstd::FnMut<NativeCaptureResult(PointerKind, bool)>>>::make(rstd::move(callback)));
     }
+    // The nearest policy on the mouse's captured or hovered path wins. Empty shapes inherit.
+    auto set_pointer_cursors(UiId target, PointerCursors cursors) -> Result<empty, InputError>;
+    auto pointer_cursor() const -> Option<PointerCursorState> { return pointer_cursor_; }
+    template <class F> auto set_native_pointer_cursor(F callback) -> Result<empty, InputError> {
+        auto cleared = clear_native_pointer_cursor();
+        if (!cleared)
+            return cleared;
+        native_pointer_cursor_ = Some(Box<NativeCursor>::make(rstd::move(callback)));
+        (*native_pointer_cursor_)->operator()(pointer_cursor_);
+        return Ok(empty{});
+    }
+    auto clear_native_pointer_cursor() -> Result<empty, InputError>;
     // Keep the host alive until this router is closed, destroyed, or explicitly unbound.
     template <class F> auto set_native_text_input(F callback) -> Result<empty, InputError> {
         if (closed_)
@@ -714,6 +736,7 @@ class EventRouter {
     // Skip this subtree during wheel hit testing while the binding is alive.
     auto pass_wheel_through(UiId target) -> Result<Binding, InputError>;
     auto pointer_available(UiId id) const -> bool;
+    auto hovered(UiId id, PointerKind kind = PointerKind::Mouse) const -> bool;
     auto input_availability(UiId id) -> InputAvailability;
     template <class F> auto on_input_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {
         if (closed_)

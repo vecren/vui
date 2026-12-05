@@ -90,6 +90,7 @@ void WaylandInput::release_pointer() {
     pointer_focused_ = false;
     pointer_buttons_ = 0;
     chrome_buttons_ = 0;
+    pointer_cursor_ = None();
     if (cursor_device_)
         ffi::cursor_destroy(rstd::exchange(cursor_device_, nullptr));
     pointer_enter_serial_ = cursor_shape_ = 0;
@@ -187,6 +188,7 @@ void WaylandInput::enter(void *data, ffi::wl_pointer *, rstd::uint32_t serial, f
     self.position_ = {ffi::wl_fixed_to_double(x), ffi::wl_fixed_to_double(y)};
     self.pointer_enter_serial_ = serial;
     self.cursor_shape_ = 0;
+    self.pointer_cursor_ = None();
     self.update_pointer_cursor();
     if (!self.pointer_focused_)
         return;
@@ -221,6 +223,7 @@ void WaylandInput::leave(void *data, ffi::wl_pointer *, rstd::uint32_t, ffi::wl_
     }
     self.pointer_surface_ = nullptr;
     self.pointer_focused_ = false;
+    self.pointer_cursor_ = None();
     self.pointer_enter_serial_ = self.cursor_shape_ = 0;
 }
 
@@ -612,15 +615,29 @@ void WaylandInput::close_cursor() {
     cursor_manager_name_ = cursor_shape_ = 0;
 }
 
+void WaylandInput::set_pointer_cursor(Option<PointerCursorState> state) {
+    pointer_cursor_ = state;
+    update_pointer_cursor();
+}
+
 void WaylandInput::update_pointer_cursor() {
-    if (!cursor_manager_ || !pointer_surface_ || !resize_edges_ || pointer_buttons_)
+    if (!cursor_manager_ || !pointer_surface_)
         return;
     if (!cursor_device_)
         cursor_device_ = ffi::cursor_pointer(cursor_manager_, pointer_);
     if (!cursor_device_)
         return;
     auto shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
-    switch (pointer_focused_ ? 0 : resize_edges_(chrome_context_, pointer_surface_, position_)) {
+    if (pointer_focused_ && pointer_cursor_) {
+        if (pointer_cursor_->shape == CursorShape::PointingHand)
+            shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
+        else if (pointer_cursor_->shape == CursorShape::Grab)
+            shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB;
+        else if (pointer_cursor_->shape == CursorShape::Grabbing)
+            shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING;
+    }
+    const auto edges = !pointer_focused_ && resize_edges_ ? resize_edges_(chrome_context_, pointer_surface_, position_) : 0u;
+    switch (edges) {
     case ChromeTop: case ChromeBottom: shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE; break;
     case ChromeLeft: case ChromeRight: shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE; break;
     case ChromeTop | ChromeRight: case ChromeBottom | ChromeLeft:

@@ -311,6 +311,57 @@ auto X11Window::resize_edges(Point position) const -> unsigned {
 void X11Window::update_chrome_cursor(unsigned edges) {
     if (chrome_cursor_edges_ == edges)
         return;
+    chrome_cursor_edges_ = edges;
+    update_pointer_cursor();
+}
+
+void X11Window::set_pointer_cursor(Option<PointerCursorState> state) {
+    if (pointer_cursor_ == state)
+        return;
+    pointer_cursor_ = state;
+    update_pointer_cursor();
+}
+
+auto X11Window::load_control_cursor(CursorShape shape) -> ffi::Cursor {
+    if (shape == CursorShape::Arrow)
+        return 0;
+    if (!cursor_library_checked_) {
+        cursor_library_checked_ = true;
+        auto opened = rstd::dlopn::Library::open(rstd::ffi::CStr::from_ptr("libXcursor.so.1"));
+        if (opened) {
+            auto library = rstd::move(opened).unwrap();
+            auto load = library.symbol<LoadCursor>(rstd::ffi::CStr::from_ptr("XcursorLibraryLoadCursor"));
+            if (load && *load) {
+                load_cursor_ = *load;
+                cursor_library_ = Some(rstd::move(library));
+            }
+        }
+    }
+    if (shape == CursorShape::PointingHand) {
+        if (load_cursor_)
+            for (const auto *name : {"pointing_hand", "pointer", "hand1"})
+                if (const auto cursor = load_cursor_(display(), name))
+                    return cursor;
+        return api().XCreateFontCursor(display(), ffi::XC_hand2);
+    }
+    const bool grabbing = shape == CursorShape::Grabbing;
+    if (load_cursor_) {
+        auto cursor = load_cursor_(display(), grabbing ? "grabbing" : "grab");
+        if (!cursor)
+            cursor = load_cursor_(display(), grabbing ? "closedhand" : "openhand");
+        if (cursor)
+            return cursor;
+    }
+    return api().XCreateFontCursor(display(), grabbing ? ffi::XC_hand1 : ffi::XC_hand2);
+}
+
+void X11Window::update_pointer_cursor() {
+    if (!window_)
+        return;
+    const auto edges = pointer_cursor_ && pointer_cursor_->captured ? 0u : chrome_cursor_edges_;
+    const auto control = edges || !pointer_cursor_ ? None<CursorShape>() : Some(CursorShape(pointer_cursor_->shape));
+    if (applied_cursor_edges_ == edges && applied_control_cursor_ == control)
+        return;
     unsigned shape{};
     switch (edges) {
     case ChromeTop | ChromeLeft:
@@ -340,16 +391,16 @@ void X11Window::update_chrome_cursor(unsigned edges) {
     default:
         break;
     }
-    if (shape) {
-        auto cursor = api().XCreateFontCursor(display(), shape);
-        if (!cursor)
-            return;
+    const auto cursor = shape ? api().XCreateFontCursor(display(), shape) : control ? load_control_cursor(*control) : 0;
+    if (cursor) {
         api().XDefineCursor(display(), window_, cursor);
         api().XFreeCursor(display(), cursor);
     } else {
         api().XUndefineCursor(display(), window_);
     }
-    chrome_cursor_edges_ = edges;
+    applied_cursor_edges_ = edges;
+    applied_control_cursor_ = control;
+    api().XFlush(display());
 }
 
 auto X11Window::send_move_resize(Point root_position, long direction) -> bool {
@@ -846,7 +897,9 @@ void X11Window::close() {
     caption_.cancel();
     chrome_regions_.clear();
     chrome_pointer_ = None();
-    chrome_cursor_edges_ = 0;
+    chrome_cursor_edges_ = applied_cursor_edges_ = 0;
+    pointer_cursor_ = None();
+    applied_control_cursor_ = None();
     minimum_width_ = minimum_height_ = 0;
     input_.clear();
     native_clock_.reset();

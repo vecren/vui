@@ -47,6 +47,16 @@ enum class InputDelivery { EverySample, LatestWithHistory };
 enum class RoutePhase { Capture, Target, Bubble };
 enum class PointerButton { None, Primary, Secondary, Middle, Back, Forward };
 enum class PointerKind { Mouse, Pen, Touch };
+enum class CursorShape { Arrow, Grab, Grabbing, PointingHand };
+struct PointerCursors {
+    Option<CursorShape> hover, capture;
+    auto operator==(const PointerCursors &) const -> bool = default;
+};
+struct PointerCursorState {
+    CursorShape shape;
+    bool captured{};
+    auto operator==(const PointerCursorState &) const -> bool = default;
+};
 enum class Key {
     Unknown,
     Tab,

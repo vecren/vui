@@ -42,6 +42,7 @@ class WaylandInput {
     ffi::wp_cursor_shape_manager_v1 *cursor_manager_{};
     ffi::wp_cursor_shape_device_v1 *cursor_device_{};
     rstd::uint32_t cursor_manager_name_{}, pointer_enter_serial_{}, cursor_shape_{};
+    Option<PointerCursorState> pointer_cursor_;
     Modifiers modifiers_{};
     rstd::int32_t repeat_rate_{4}, repeat_delay_{500};
     rstd::uint32_t repeat_key_{};
@@ -175,6 +176,7 @@ class WaylandInput {
     void bind(ffi::wl_registry *registry, rstd::uint32_t name, rstd::uint32_t version);
     void bind_cursor(ffi::wl_registry *registry, rstd::uint32_t name);
     void update_pointer_cursor();
+    void set_pointer_cursor(Option<PointerCursorState> state);
     void close_cursor();
     void bind_text(ffi::wl_registry *registry, rstd::uint32_t name, rstd::uint32_t version) {
         text_.bind(registry, name, version);

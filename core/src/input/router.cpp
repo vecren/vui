@@ -405,6 +405,81 @@ void EventRouter::update_hover(Pointer &pointer) {
     hover(pointer, target);
 }
 
+auto EventRouter::hovered(UiId id, PointerKind kind) const -> bool {
+    for (const auto &pointer : pointers_)
+        if (pointer.kind == kind && pointer.inside_window)
+            for (auto target : pointer.hover_path)
+                if (target == id)
+                    return pointer_available(id);
+    return false;
+}
+
+auto EventRouter::set_pointer_cursors(UiId target, PointerCursors cursors) -> Result<empty, InputError> {
+    if (closed_)
+        return Err(InputError::Unavailable);
+    if (!document_.valid(target))
+        return Err(InputError::InvalidId);
+    auto valid = [](Option<CursorShape> shape) {
+        return !shape || unsigned(*shape) <= unsigned(CursorShape::PointingHand);
+    };
+    if (!valid(cursors.hover) || !valid(cursors.capture))
+        return Err(InputError::InvalidEvent);
+    const auto entry = pointer_cursors_.get(target.slot);
+    if (entry && (*entry)->node == target && (*entry)->cursors == cursors)
+        return Ok(empty{});
+    if (cursors.hover || cursors.capture)
+        (void)pointer_cursors_.insert(target.slot, CursorEntry{target, cursors});
+    else if (entry && (*entry)->node == target)
+        (void)pointer_cursors_.remove(target.slot);
+    if (!busy_ && document_.can_route())
+        refresh_pointer_cursor();
+    return Ok(empty{});
+}
+
+auto EventRouter::clear_native_pointer_cursor() -> Result<empty, InputError> {
+    if (closed_)
+        return Err(InputError::Unavailable);
+    if (busy_ || !document_.can_route())
+        return Err(InputError::Reentrant);
+    if (native_pointer_cursor_)
+        (*native_pointer_cursor_)->operator()(None<PointerCursorState>());
+    native_pointer_cursor_ = None();
+    return Ok(empty{});
+}
+
+void EventRouter::refresh_pointer_cursor() {
+    if (pointer_cursors_.is_empty() && !pointer_cursor_)
+        return;
+    Option<PointerCursorState> next;
+    if (update_ && window_focused_ && cursor_pointer_) {
+        const auto *mouse = pointer(cursor_pointer_->pointer, cursor_pointer_->device);
+        if (mouse && mouse->kind == PointerKind::Mouse) {
+            const bool captured = mouse->capture.is_some();
+            auto target = captured ? mouse->capture : mouse->inside_window ? mouse->hover : None<UiId>();
+            for (unsigned depth{}; target && depth < 256; ++depth) {
+                const auto *node = update_->get(*target);
+                if (!node || !document_.valid(*target))
+                    break;
+                const auto entry = pointer_cursors_.get(target->slot);
+                if (entry && (*entry)->node == *target) {
+                    const auto &policy = (*entry)->cursors;
+                    const auto shape = captured && policy.capture ? policy.capture : policy.hover;
+                    if (shape) {
+                        next = Some(PointerCursorState{*shape, captured});
+                        break;
+                    }
+                }
+                target = node->parent;
+            }
+        }
+    }
+    if (next == pointer_cursor_)
+        return;
+    pointer_cursor_ = next;
+    if (native_pointer_cursor_)
+        (*native_pointer_cursor_)->operator()(next);
+}
+
 void EventRouter::capture_native(Pointer &pointer, bool enabled) {
     if (native_capture_.is_none()) {
         pointer.native_capture = NativeCaptureResult::Unsupported;
@@ -911,6 +986,7 @@ auto EventRouter::end() -> Result<empty, InputError> {
         failure_ = Some(InputError::Limit);
     }
     refresh_text_input();
+    refresh_pointer_cursor();
     scope_ = None();
     busy_ = false;
     if (prune_requested_)
@@ -972,6 +1048,7 @@ void EventRouter::prune_routes() {
         return document_.valid(behavior->target) && keep_binding(behavior->binding);
     });
     text_clients_.retain([&](const auto &entry) { return document_.valid(entry.client); });
+    pointer_cursors_.retain([&](const auto &, const auto &entry) { return document_.valid(entry.node); });
     focus_policies_.retain([&](const auto &policy) { return document_.valid(policy.node); });
     focus_observers_.retain([&](const auto &observer) {
         if (!document_.valid(observer.target) && !observer.available.has_focus)
@@ -2047,6 +2124,8 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         if (input.type == EventType::PointerUp && !(state->buttons & mask) &&
             !(state->kind == PointerKind::Touch && state->contact))
             return Ok(empty{});
+        if (state->kind == PointerKind::Mouse)
+            cursor_pointer_ = Some(PointerKey{state->device, state->id});
         if (pointer_enter) {
             state->inside_window = true;
             state->hit_pending = true;
@@ -2319,6 +2398,9 @@ auto EventRouter::close() -> Result<empty, InputError> {
     arena_.close();
     contacts_.clear();
     pointers_.clear();
+    pointer_cursors_.clear();
+    cursor_pointer_ = None();
+    native_pointer_cursor_ = None();
     text_clients_.clear();
     clipboard_pending_.clear();
     delivered_text_state_ = None();

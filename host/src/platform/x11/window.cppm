@@ -14,6 +14,7 @@ import :platform.x11.text;
 import :window;
 import vvk;
 import vui.render;
+import rstd.dlopn;
 
 namespace vui::host::detail {
 using namespace rstd::prelude;
@@ -45,7 +46,13 @@ class X11Window {
     Serial chrome_generation_{};
     Option<int> chrome_pointer_;
     CaptionGesture caption_;
-    unsigned chrome_cursor_edges_{};
+    unsigned chrome_cursor_edges_{}, applied_cursor_edges_{};
+    Option<PointerCursorState> pointer_cursor_;
+    Option<CursorShape> applied_control_cursor_;
+    Option<rstd::dlopn::Library> cursor_library_;
+    using LoadCursor = ffi::Cursor (*)(ffi::Display *, const char *);
+    LoadCursor load_cursor_{};
+    bool cursor_library_checked_{};
     rstd::uint32_t width_{}, height_{};
     rstd::uint32_t minimum_width_{}, minimum_height_{};
     rstd::uint64_t revision_{};
@@ -60,6 +67,8 @@ class X11Window {
     auto request_wm_state(bool enabled, ffi::Atom first, ffi::Atom second = 0) -> bool;
     auto resize_edges(Point position) const -> unsigned;
     void update_chrome_cursor(unsigned edges);
+    void update_pointer_cursor();
+    auto load_control_cursor(CursorShape shape) -> ffi::Cursor;
     auto send_move_resize(Point root, long direction) -> bool;
     auto begin_move_resize(Point root, long direction, int device) -> bool;
     auto caption_at(Point position) const -> bool;
@@ -109,6 +118,7 @@ class X11Window {
     auto maximized() const -> Option<bool> { return window_ ? state_.maximized() : None<bool>(); }
     auto set_maximized(bool enabled) -> Result<empty, WindowActionError>;
     auto capture(bool enabled) -> NativeCaptureResult;
+    void set_pointer_cursor(Option<PointerCursorState> state);
     auto set_text_input(Option<TextInputState> state) -> NativeTextInputResult;
     auto dispatch(bool bounded = false) -> Result<empty, X11WindowError>;
     auto synchronize() -> Result<empty, X11WindowError>;

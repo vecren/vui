@@ -78,6 +78,7 @@ class Window final : public gpu::SurfaceHost {
     // Stamps are taken on native queue insertion; toggling does not change queued events.
     void set_input_tracing(bool enabled);
     auto capture(PointerKind kind, bool enabled) -> NativeCaptureResult;
+    void set_pointer_cursor(Option<PointerCursorState> state);
     auto set_text_input(Option<TextInputState> state) -> NativeTextInputResult;
     auto request_clipboard(Serial id) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(Serial id, Serial activation, ref<str> text) -> Result<empty, ClipboardError>;

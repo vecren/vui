@@ -8,5 +8,6 @@ export import :scroll_view;
 export import :scrollbar;
 export import :slider;
 export import :range_slider;
+export import :split_view;
 export import :popup;
 export import :text_field;

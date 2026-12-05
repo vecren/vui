@@ -10,6 +10,11 @@ auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::E
     }
     session.input().set_native_capture(
         [&window](PointerKind kind, bool enabled) { return window.capture(kind, enabled); });
+    if (session.input().set_native_pointer_cursor([&window](Option<PointerCursorState> state) {
+            window.set_pointer_cursor(state);
+        }).is_err()) {
+        return Err(gpu::Error{gpu::Stage::State});
+    }
     if (session.input()
             .set_native_text_input_state(
                 [&window](Option<TextInputState> state) { return window.set_text_input(rstd::move(state)); })

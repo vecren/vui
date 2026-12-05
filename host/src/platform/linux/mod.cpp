@@ -228,6 +228,12 @@ auto Window::capture(PointerKind kind, bool enabled) -> NativeCaptureResult {
         return (*impl_->wayland)->input().capture(enabled);
     return NativeCaptureResult::Failed;
 }
+void Window::set_pointer_cursor(Option<PointerCursorState> state) {
+    if (impl_->wayland)
+        (*impl_->wayland)->input().set_pointer_cursor(state);
+    if (impl_->x11)
+        (*impl_->x11)->set_pointer_cursor(state);
+}
 auto Window::set_text_input(Option<TextInputState> state) -> NativeTextInputResult {
     if (impl_->wayland.is_some())
         return (*impl_->wayland)->input().set_text_input(rstd::move(state));
