@@ -1,6 +1,6 @@
 [workspace]
 name = "vui"
-members = ["core", "host", "render", "image", "svg", "plugin", "l10n"]
+members = ["core", "host", "render", "image", "plugin", "l10n"]
 
 [workspace.package]
 version = "0.1.0"
