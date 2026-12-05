@@ -196,6 +196,9 @@ auto SlotTable::validate_detached(UiDocument &document) const -> bool {
                     if (!document.valid(id))
                         return false;
             }
+            for (auto id : child->overlays)
+                if (!document.valid(id))
+                    return false;
         }
     }
     return true;
@@ -264,8 +267,10 @@ auto ComposeBuild::claim_movable(Rc<MovableIdentity> identity, Rc<ComposeInstanc
     MovableClaim claim { rstd::move(identity), rstd::move(instance) };
     claim.relocating = relocating;
     auto previous = slots->movable(claim.identity->identity);
-    if (previous)
+    if (previous) {
         committed_roots(*previous, claim.before);
+        committed_overlays(*previous, claim.before);
+    }
     claims.push(rstd::move(claim));
     return Ok(position);
 }
@@ -278,6 +283,7 @@ auto ComposeBuild::claim_reused(const Rc<ComposeInstance> &instance, bool root_c
         if (claimed.is_err())
             return Err(claimed.unwrap_err());
         committed_roots(*instance, claims[claimed.unwrap()].after);
+        committed_overlays(*instance, claims[claimed.unwrap()].after);
     }
     for (auto position : instance->movable_children) {
         auto claimed = claim_reused(instance->children[position]);
@@ -348,7 +354,7 @@ auto ComposeBuild::retired_roots() const -> Vec<UiId> {
     auto collect = [&](auto &&self, const Rc<ComposeInstance> &instance, bool covered) -> void {
         if (retains(instance))
             return;
-        if (instance->element.data().precompose)
+        if (instance->element.data().precompose || instance->element.data().overlay == OverlayRole::Portal)
             covered = false;
         if (!covered && instance->id) {
             bool included {};
@@ -500,6 +506,20 @@ void ComposeBuild::append_roots(const ComposeDraft &draft, Vec<ComposeRoot> &roo
     else
         for (auto root : draft.roots)
             roots.push(rstd::move(root));
+}
+
+void ComposeBuild::committed_overlays(const ComposeInstance &instance, Vec<ComposeRoot> &overlays) {
+    if (!instance.element.data().precompose)
+        for (auto id : instance.overlays)
+            overlays.push({ {}, Some(id) });
+}
+
+void ComposeBuild::append_overlays(const ComposeDraft &draft, Vec<ComposeRoot> &overlays) {
+    if (draft.overlays_unchanged)
+        committed_overlays(*draft.instance, overlays);
+    else
+        for (auto root : draft.overlays)
+            overlays.push(rstd::move(root));
 }
 
 auto ComposeBuild::same_roots(const ComposeInstance &before, const ComposeDraft &after) -> bool {
@@ -741,6 +761,9 @@ auto CompositionRuntime::resolve(ComposeDraft &draft, const UiDocument::Prepared
     if (!draft.roots_unchanged && draft.resolved.is_none() && !draft.instance->id)
         for (auto root : draft.roots)
             draft.resolved_roots.push(root.prepared ? prepared.id(*root.prepared) : *root.existing);
+    if (!draft.overlays_unchanged)
+        for (auto root : draft.overlays)
+            draft.resolved_overlays.push(root.prepared ? prepared.id(*root.prepared) : *root.existing);
     const auto &old = draft.instance->element.data().reference;
     const auto &next = draft.element.data().reference;
     if (!draft.sparse && old && (!next || old->link().get() != next->link().get()))
@@ -848,6 +871,8 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
         }
         if (!draft.roots_unchanged)
             instance.roots = rstd::move(draft.resolved_roots);
+        if (!draft.overlays_unchanged)
+            instance.overlays = rstd::move(draft.resolved_overlays);
         return changed && refresh_subtree(instance);
     }
     if (draft.scope.is_some()) {
@@ -926,6 +951,8 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
         slots.place(instance.children[i], instance.anchor, i);
     if (!draft.roots_unchanged)
         instance.roots = rstd::move(draft.resolved_roots);
+    if (!draft.overlays_unchanged)
+        instance.overlays = rstd::move(draft.resolved_overlays);
     slots.place(draft.instance, parent, position);
     // An inline call can be invalidated after deciding to skip, or before its draft is placed.
     if (instance.scope && instance.scope->dirty && !instance.scope->precomposed) {
@@ -950,7 +977,8 @@ void CompositionRuntime::park(const Rc<ComposeInstance> &instance, const Compose
     });
     for (usize i {}; i < value.children.len(); ++i)
         slots_.get()->place(value.children[i], value.anchor, i);
-    if (!value.id) {
+    const auto role = value.element.data().overlay;
+    if (!value.id && role != OverlayRole::Portal) {
         value.roots.clear();
         for (const auto &child : value.children) {
             if (child->element.data().precompose)
@@ -961,6 +989,17 @@ void CompositionRuntime::park(const Rc<ComposeInstance> &instance, const Compose
                 for (auto id : child->roots)
                     value.roots.push(rstd::move(id));
         }
+    }
+    if (role == OverlayRole::Portal || role == OverlayRole::None) {
+        Vec<ComposeRoot> overlays;
+        if (role == OverlayRole::Portal)
+            for (const auto &child : value.children)
+                ComposeBuild::committed_roots(*child, overlays);
+        for (const auto &child : value.children)
+            ComposeBuild::committed_overlays(*child, overlays);
+        value.overlays.clear();
+        for (auto root : overlays)
+            value.overlays.push(UiId(*root.existing));
     }
     value.detached = true;
     slots_.get()->settle(value.anchor, slots_->stamp(value.anchor));
@@ -1020,6 +1059,8 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
             if (staged.is_err())
                 return;
             auto tree = staged.unwrap();
+            if (!tree->overlays.is_empty())
+                return;
             auto prepared = session.document().prepare(rstd::move(build.edit));
             if (prepared.is_err())
                 return;
@@ -1324,6 +1365,14 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         return Err(rstd::move(error));
     }
     auto draft = built.unwrap();
+    Vec<ComposeRoot> overlays;
+    ComposeBuild::append_overlays(*draft, overlays);
+    if (!overlays.is_empty()) {
+        auto error = ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue));
+        error.operation = String::make("overlay portal requires an ancestor host in this composition"_str);
+        error.source = content_source_;
+        return Err(rstd::move(error));
+    }
     for (auto &call : build.evaluated_calls)
         call.scope = None();
     auto moves = build.preserve_moves();
@@ -1585,6 +1634,8 @@ auto Composition::set_content(Element value, rstd::source_location source) -> Co
 auto compatible(const ElementData &a, const ElementData &b) -> bool {
     if (a.kind != b.kind)
         return false;
+    if ((a.overlay == OverlayRole::Portal) != (b.overlay == OverlayRole::Portal))
+        return false;
     if (a.precompose && !b.precompose && !a.retain_native)
         return false;
     if (!a.retain_native && !b.retain_native &&
@@ -1617,7 +1668,7 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
                                       CompositionEnvironment environment, SavedScopeCursor saved)
     -> ComposeResult<empty> {
     const auto &instance = *draft.instance;
-    bool changed_roots {};
+    bool changed_roots {}, changed_overlays {};
     for (auto i : positions) {
         const auto &previous = instance.children[i];
         const auto &child = previous->element.data();
@@ -1640,21 +1691,72 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
         auto next = built.unwrap();
         next.get()->position = i;
         changed_roots |= !same_roots(*previous, *next);
+        if (!next->overlays_unchanged) {
+            changed_overlays |= previous->overlays.len() != next->overlays.len();
+            if (!changed_overlays)
+                for (usize index {}; index < previous->overlays.len(); ++index)
+                    changed_overlays |= next->overlays[index].existing != Some(previous->overlays[index]);
+        }
         draft.children.push(rstd::move(next));
     }
-    draft.roots_unchanged = instance.id.is_some() || !changed_roots;
-    if (changed_roots) {
-        Vec<ComposeRoot> roots;
-        usize next {};
-        for (usize i {}; i < instance.children.len(); ++i)
-            if (next < draft.children.len() && draft.children[next]->position == i)
-                append_roots(*draft.children[next++], roots);
-            else
-                committed_roots(*instance.children[i], roots);
-        if (instance.id)
-            children(edit.existing(*instance.id), roots);
-        else
+    draft.roots_unchanged = true;
+    draft.overlays_unchanged = true;
+    if (!changed_roots && !changed_overlays)
+        return Ok(empty {});
+    Vec<ComposeRoot> roots, overlays;
+    usize next {};
+    for (usize i {}; i < instance.children.len(); ++i) {
+        if (next < draft.children.len() && draft.children[next]->position == i) {
+            const auto &child = *draft.children[next++];
+            append_roots(child, roots);
+            append_overlays(child, overlays);
+        } else {
+            committed_roots(*instance.children[i], roots);
+            committed_overlays(*instance.children[i], overlays);
+        }
+    }
+    return route_children(draft, rstd::move(roots), rstd::move(overlays));
+}
+
+auto ComposeBuild::route_children(ComposeDraft &draft, Vec<ComposeRoot> roots, Vec<ComposeRoot> overlays)
+    -> ComposeResult<empty> {
+    const auto &data = draft.element.data();
+    const auto hosts = [](OverlayRole role) {
+        return role == OverlayRole::Host || role == OverlayRole::SingleChildHost;
+    };
+    const bool host = hosts(data.overlay);
+    const bool native = data.kind == ElementKind::Native || data.kind == ElementKind::Custom;
+    if (data.overlay == OverlayRole::SingleChildHost && roots.len() != usize(1))
+        return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+    if (data.overlay == OverlayRole::Portal) {
+        for (auto root : overlays)
+            roots.push(rstd::move(root));
+        draft.overlays = rstd::move(roots);
+    } else if (host) {
+        for (auto root : overlays)
+            roots.push(rstd::move(root));
+    } else
+        draft.overlays = rstd::move(overlays);
+    draft.overlays_unchanged = false;
+    if (native) {
+        Vec<ComposeRoot> before;
+        for (const auto &child : draft.instance->children)
+            committed_roots(*child, before);
+        if (hosts(draft.instance->element.data().overlay))
+            for (const auto &child : draft.instance->children)
+                committed_overlays(*child, before);
+        const bool owns_children = draft.sparse ? draft.instance->owns_children : draft.owns_children;
+        if (!owns_children && !same_roots(before, roots)) {
+            if (draft.node.is_none())
+                draft.node = Some(edit.existing(*draft.instance->id));
+            children(*draft.node, roots);
+        }
+        if (!draft.sparse)
+            draft.roots.push({ draft.node, draft.instance->id });
+    } else {
+        if (data.overlay != OverlayRole::Portal)
             draft.roots = rstd::move(roots);
+        draft.roots_unchanged = false;
     }
     return Ok(empty {});
 }
@@ -1830,10 +1932,13 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             return Err(claimed.unwrap_err());
         draft.reused = true;
         draft.roots_unchanged = true;
+        draft.overlays_unchanged = true;
         if (data.evaluation != evaluation)
             trace_retained(*previous, RecomposeActivity::Skipped);
-        if (movable_claim.is_some())
+        if (movable_claim.is_some()) {
             committed_roots(*previous, claims[*movable_claim].after);
+            committed_overlays(*previous, claims[*movable_claim].after);
+        }
         return Ok(rstd::move(plan));
     }
     if (previous && !force && !draft.promoted && !previous->detached && !draft.invalidation &&
@@ -1848,8 +1953,10 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             auto patched = reconcile_children(draft, **route, provided.unwrap(), saved);
             if (patched.is_err())
                 return Err(patched.unwrap_err());
-            if (movable_claim)
+            if (movable_claim) {
                 append_roots(draft, claims[*movable_claim].after);
+                append_overlays(draft, claims[*movable_claim].after);
+            }
             return Ok(rstd::move(plan));
         }
     }
@@ -2067,8 +2174,10 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         const auto recycle = [&](const auto &self, const ComposeInstance &item) -> void {
             if (item.element.data().retain_native) {
                 Vec<ComposeRoot> roots;
-                for (const auto &child : item.children)
+                for (const auto &child : item.children) {
                     committed_roots(*child, roots);
+                    committed_overlays(*child, roots);
+                }
                 for (auto root : roots)
                     if (root.existing)
                         edit.recycle_detached(*root.existing);
@@ -2084,7 +2193,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
     Vec<bool> used;
     for (usize i {}; i < draft.instance->children.len(); ++i)
         used.push(false);
-    Vec<ComposeRoot> descendants;
+    Vec<ComposeRoot> descendants, overlays;
     for (usize i {}; i < children.len(); ++i) {
         const auto &child = children[i].data();
         if (identified(child))
@@ -2114,6 +2223,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             if (child.evaluation != evaluation)
                 trace_retained(*old, RecomposeActivity::Skipped);
             committed_roots(*old.get(), descendants);
+            committed_overlays(*old, overlays);
             draft.committed_children.push(rstd::move(old));
             continue;
         }
@@ -2136,6 +2246,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         auto child_plan = built.unwrap();
         child_plan.get()->position = i;
         append_roots(*child_plan, descendants);
+        append_overlays(*child_plan, overlays);
         draft.committed_children.push(child_plan->instance.clone());
         draft.children.push(rstd::move(child_plan));
     }
@@ -2184,20 +2295,15 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             if (accepts_children(kind.unwrap()))
                 edit.claim_children(*draft.node, tree_owner);
         }
-        Vec<ComposeRoot> before;
-        for (const auto &child : draft.instance->children)
-            committed_roots(*child.get(), before);
-        if (!draft.owns_children && !same_roots(before, descendants)) {
-            if (draft.node.is_none())
-                draft.node = Some(edit.existing(*draft.instance->id));
-            this->children(*draft.node, descendants);
-        }
-        draft.roots.push({ draft.node, draft.instance->id });
-    } else
-        draft.roots = rstd::move(descendants);
-    if (movable_claim.is_some())
+    }
+    auto routed = route_children(draft, rstd::move(descendants), rstd::move(overlays));
+    if (routed.is_err())
+        return Err(routed.unwrap_err());
+    if (movable_claim.is_some()) {
         for (auto root : draft.roots)
             claims[*movable_claim].after.push(ComposeRoot(root));
+        append_overlays(draft, claims[*movable_claim].after);
+    }
     return Ok(rstd::move(plan));
 }
 } // namespace vui::compose

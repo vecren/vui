@@ -7,6 +7,12 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
+enum class PopupPresentation { Inline, Overlay };
+
+// Presents content at the nearest popup or window_popup_host in this composition.
+// The declaration owns the content and contributes no roots to its local layout.
+auto overlay_portal(Element content, rstd::source_location source = rstd::source_location::current()) -> Element;
+
 struct PopupAnchorWidth {
     Option<Scalar> maximum;
     friend auto operator==(const PopupAnchorWidth &, const PopupAnchorWidth &) -> bool = default;
@@ -31,6 +37,7 @@ struct PopupOptions {
     Insets content_insets;
     Option<PopupPlacement> placement;
     PopupInputOptions input;
+    PopupPresentation presentation { PopupPresentation::Inline };
     PopupOptions() = default;
     PopupOptions(const PopupOptions &other)
         : modal(other.modal),
@@ -38,7 +45,7 @@ struct PopupOptions {
           parent_scope(other.parent_scope), restore_focus(other.restore_focus), escape(other.escape),
           outside_press(other.outside_press), backdrop(other.backdrop), content_insets(other.content_insets),
           placement(other.placement.is_some() ? Some(PopupPlacement(*other.placement)) : None<PopupPlacement>()),
-          input(other.input) {}
+          input(other.input), presentation(other.presentation) {}
     PopupOptions(PopupOptions &&) = default;
     auto operator=(PopupOptions other) -> PopupOptions & {
         modal = other.modal;
@@ -51,6 +58,7 @@ struct PopupOptions {
         content_insets = other.content_insets;
         placement = rstd::move(other.placement);
         input = other.input;
+        presentation = other.presentation;
         return *this;
     }
 };
@@ -70,7 +78,6 @@ struct PopupFunction {
 struct PopupElement {
     Rc<PopupFunction> callback;
     PopupOptions options;
-    bool has_overlays {};
     auto prepare(PrepareContext &, Option<UiId>, NodeStyle) -> ComposeResult<UiNodeRef>;
 };
 // The panel must produce one root node; overlays are siblings in popup coordinates.
@@ -90,10 +97,14 @@ auto popup_with_overlays(Element panel, Vec<Element> overlays,
                      .horizontal(Alignment::Stretch)
                      .vertical(Alignment::Stretch)
                      .build();
-    return element(PopupElement { rstd::rc::make_rc<PopupFunction>(rstd::move(on_close_requested)), rstd::move(options), !overlays.is_empty() },
-                   rstd::move(children),
-                   source)
-        .style(style);
+    const auto presentation = options.presentation;
+    auto root = element(PopupElement { rstd::rc::make_rc<PopupFunction>(rstd::move(on_close_requested)), rstd::move(options) },
+                        rstd::move(children), source).style(style);
+    auto hosted = set_overlay_role(rstd::move(root),
+                                   overlays.is_empty() ? OverlayRole::SingleChildHost : OverlayRole::Host);
+    if (presentation == PopupPresentation::Overlay)
+        return overlay_portal(rstd::move(hosted), source);
+    return hosted;
 }
 template <class F>
 auto popup(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F on_close_requested,

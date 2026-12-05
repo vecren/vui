@@ -252,6 +252,7 @@ struct ComposeInstance {
     Vec<Rc<EffectSlot>> mounts;
     Vec<Rc<AttachedBehaviorSlot>> attached;
     Vec<UiId> roots;
+    Vec<UiId> overlays;
     Vec<LocalRead> inherited_reads;
     Vec<usize> movable_children;
     bool owns_children {};
@@ -313,6 +314,8 @@ struct ComposeDraft {
     Vec<Rc<ComposeInstance>> committed_children;
     Vec<ComposeRoot> roots;
     Vec<UiId> resolved_roots;
+    Vec<ComposeRoot> overlays;
+    Vec<UiId> resolved_overlays;
     Option<UiNodeRef> node;
     Option<UiId> resolved;
     Vec<Rc<EffectSlot>> mounts;
@@ -321,7 +324,7 @@ struct ComposeDraft {
     Serial invalidation {};
     CompositionEnvironment precompose_environment;
     CompositionEnvironment modifier_environment;
-    bool fresh {}, reused {}, sparse {}, roots_unchanged {}, owns_children {}, promoted {}, precompose_failed {},
+    bool fresh {}, reused {}, sparse {}, roots_unchanged {}, overlays_unchanged {}, owns_children {}, promoted {}, precompose_failed {},
         precompose_reserved {}, saveable_read_only {};
 };
 class ComposeBuild {
@@ -344,6 +347,7 @@ class ComposeBuild {
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
     auto reconcile_children(ComposeDraft &, const Vec<usize> &, CompositionEnvironment, SavedScopeCursor)
         -> ComposeResult<empty>;
+    auto route_children(ComposeDraft &, Vec<ComposeRoot> roots, Vec<ComposeRoot> overlays) -> ComposeResult<empty>;
     auto reconcile_modifiers(ComposeDraft &, const Vec<Rc<AttachedBehaviorSlot>> &, const Vec<BehaviorDeclaration> &,
                              Vec<NodeStateKey> &, Option<usize> = {}) -> ComposeResult<empty>;
     void stage_modifier_retirement(const AttachedBehaviorSlot &, UiId);
@@ -405,6 +409,8 @@ class ComposeBuild {
                 roots.push({ {}, Some(id) });
     }
     static void append_roots(const ComposeDraft &draft, Vec<ComposeRoot> &roots);
+    static void committed_overlays(const ComposeInstance &instance, Vec<ComposeRoot> &overlays);
+    static void append_overlays(const ComposeDraft &draft, Vec<ComposeRoot> &overlays);
     static auto same_roots(const ComposeInstance &before, const ComposeDraft &after) -> bool;
     static auto same_roots(const Vec<ComposeRoot> &before, const Vec<ComposeRoot> &after) -> bool;
     void children(UiNodeRef node, const Vec<ComposeRoot> &roots);
@@ -774,7 +780,7 @@ class CompositionRuntime {
     static void cleanup(const Rc<ComposeInstance> &instance, const ComposeBuild *retained = nullptr);
     static void invalidate_links(const Rc<ComposeInstance> &instance, const ComposeBuild *retained = nullptr);
     static void native_roots(const ComposeInstance &instance, Vec<UiId> &result, bool covered = false) {
-        if (instance.element.data().precompose)
+        if (instance.element.data().precompose || instance.element.data().overlay == OverlayRole::Portal)
             covered = false;
         if (!covered && instance.id) {
             result.push(UiId(*instance.id));

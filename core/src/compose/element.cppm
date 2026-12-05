@@ -119,6 +119,7 @@ struct ElementModifier {
     }
 };
 struct ElementData;
+enum class OverlayRole { None, Host, SingleChildHost, Portal };
 class [[clang::annotate("vui.compose.element.v1")]] Element {
     Rc<ElementData> data_;
     auto copy() const -> Element;
@@ -128,6 +129,7 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element;
     friend auto apply_modifiers(Element, const Vec<ElementModifier> &) -> ComposeResult<Element>;
     friend auto with_saved_item(Element, Rc<SaveableStateHolder>, Key, SaveableAccess) -> Element;
+    friend auto set_overlay_role(Element, OverlayRole) -> Element;
 
   public:
     Element();
@@ -222,6 +224,7 @@ struct ElementData {
     Option<LayoutConstraints> premeasure;
     Option<SavedItemSource> saved_item;
     RecomposeReason activation_reason {};
+    OverlayRole overlay { OverlayRole::None };
     bool retain_native {};
     bool recycle_children {};
     bool precompose {};
@@ -230,6 +233,7 @@ struct ElementData {
     ElementData() = default;
     ElementData(const ElementData &other);
 };
+auto set_overlay_role(Element, OverlayRole) -> Element;
 inline Element::Element() : data_(rstd::rc::make_rc<ElementData>()) {}
 inline Element::Element(Rc<ElementData> data) : data_(rstd::move(data)) {}
 inline Element::Element(const Element &other) : data_(other.data_.clone()) {}

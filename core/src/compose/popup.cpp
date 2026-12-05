@@ -308,9 +308,9 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
     context.style(node, style);
     auto candidate = rstd::rc::make_rc<PopupCandidate>();
     context.on_prepared(
-        [candidate, node, has_overlays = has_overlays](UiDocument::PreparedEdit &edit) mutable -> ComposeResult<empty> {
+        [candidate, node](UiDocument::PreparedEdit &edit) mutable -> ComposeResult<empty> {
             auto children = edit.children(node);
-            if (children.is_empty() || (!has_overlays && children.len() != usize(1)))
+            if (children.is_empty())
                 return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
             candidate.get()->root = edit.id(node);
             candidate.get()->panel = children[usize()];
@@ -428,6 +428,10 @@ auto window_popup_host(Element body, Vec<Element> overlays, rstd::source_locatio
     children.push(stack({ rstd::move(body) }, source).style(stretch));
     for (auto &overlay : overlays)
         children.push(rstd::move(overlay));
-    return element(WindowPopupHost {}, rstd::move(children), source).style(stretch);
+    return set_overlay_role(element(WindowPopupHost {}, rstd::move(children), source).style(stretch), OverlayRole::Host);
+}
+
+auto overlay_portal(Element content, rstd::source_location source) -> Element {
+    return set_overlay_role(fragment({ rstd::move(content) }, source), OverlayRole::Portal);
 }
 }

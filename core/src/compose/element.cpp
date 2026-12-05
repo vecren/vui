@@ -45,7 +45,7 @@ ElementData::ElementData(const ElementData &other)
       reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
       premeasure(other.premeasure),
       saved_item(other.saved_item ? Some(SavedItemSource(*other.saved_item)) : None<SavedItemSource>()),
-      activation_reason(other.activation_reason),
+      activation_reason(other.activation_reason), overlay(other.overlay),
       retain_native(other.retain_native), recycle_children(other.recycle_children), precompose(other.precompose),
       invalid(other.invalid), source(other.source) {
     if (other.image.is_some()) {
@@ -60,6 +60,12 @@ ElementData::ElementData(const ElementData &other)
         locals.push(LocalBinding(local));
     for (const auto &child : other.children)
         children.push(Element(child));
+}
+
+auto set_overlay_role(Element value, OverlayRole role) -> Element {
+    auto result = rstd::move(value).owned();
+    result.data_.get()->overlay = role;
+    return result;
 }
 
 auto with_saved_item(Element value, Rc<SaveableStateHolder> holder, Key key, SaveableAccess access) -> Element {
