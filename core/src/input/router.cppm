@@ -131,6 +131,7 @@ class EventRouter {
         bool inside_window{true};
         Vec<UiId> hover_path;
         bool hover_dirty{}, hit_pending{true};
+        Option<UiId> passive_hover;
     };
     enum class CommandType { Capture, Release, Focus, RestartText, CancelSubtree };
     struct Command {
@@ -157,6 +158,12 @@ class EventRouter {
     Vec<AvailabilityObserver<bool>> pointer_observers_;
     Vec<AvailabilityObserver<InputAvailability>> input_observers_;
     Vec<AvailabilityObserver<FocusState>> focus_observers_;
+    struct PassiveHoverObserver {
+        UiId target;
+        BindingGuard guard;
+        Box<rstd::dyn<rstd::FnMut<void(bool)>>> changed;
+    };
+    Vec<PassiveHoverObserver> passive_hover_observers_;
     bool availability_dirty_{};
     struct ObserverIndex {
         usize index;
@@ -350,6 +357,8 @@ class EventRouter {
         -> Result<bool, InputError>;
     static auto event(EventType type, const Pointer &pointer) -> InputEvent;
     void hover(Pointer &pointer, Option<UiId> target);
+    void passive_hover(Pointer &pointer, Option<UiId> target);
+    void clear_hover(Pointer &pointer);
     void update_hover(Pointer &pointer);
     void refresh_pointer_cursor();
     void capture_native(Pointer &pointer, bool enabled);
@@ -741,6 +750,30 @@ class EventRouter {
     auto pass_wheel_through(UiId target) -> Result<Binding, InputError>;
     auto pointer_available(UiId id) const -> bool;
     auto hovered(UiId id, PointerKind kind = PointerKind::Mouse) const -> bool;
+    // Observe the topmost registered mouse-hover region without changing event routing or focus.
+    template <class F> auto on_passive_hover_changed(UiId target, F callback) -> Result<Binding, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || document_.routing())
+            return Err(InputError::Reentrant);
+        if (!document_.valid(target))
+            return Err(InputError::InvalidId);
+        passive_hover_observers_.retain([](const auto &entry) { return entry.guard.alive(); });
+        if (passive_hover_observers_.len() >= usize(65536))
+            return Err(InputError::Limit);
+        for (const auto &entry : passive_hover_observers_)
+            if (entry.target == target)
+                return Err(InputError::InvalidSequence);
+        auto binding = document_.bindings().make();
+        passive_hover_observers_.push(
+            {target, binding.guard(), Box<rstd::dyn<rstd::FnMut<void(bool)>>>::make(rstd::move(callback))});
+        for (auto &pointer : pointers_) {
+            if (pointer.passive_hover == Some(target))
+                pointer.passive_hover = None();
+            pointer.hit_pending = true;
+        }
+        return Ok(rstd::move(binding));
+    }
     auto input_availability(UiId id) -> InputAvailability;
     template <class F> auto on_input_availability_changed(UiId target, F callback) -> Result<Binding, InputError> {
         if (closed_)

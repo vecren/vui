@@ -11,7 +11,8 @@ struct HitResult {
 };
 class HitTest {
     template <class Snapshot>
-    static auto target(const Snapshot &update, UiId id, Point parent_point, Index depth, const auto &include)
+    static auto target(const Snapshot &update, UiId id, Point parent_point, Index depth, const auto &include,
+                       auto &observe)
         -> Option<UiId> {
         if (depth >= 256 || !include(id))
             return None();
@@ -39,12 +40,19 @@ class HitTest {
             if (auto to_child_space = node->properties.child_transform.inverse()) {
                 const auto child_point = to_child_space->map(local);
                 for (auto i = children.len(); i > usize(); --i) {
-                    auto hit = target(update, children[i - usize(1)], child_point, depth + 1, include);
-                    if (hit.is_some())
+                    auto hit = target(update, children[i - usize(1)], child_point, depth + 1, include, observe);
+                    if (hit.is_some()) {
+                        if constexpr (requires { observe(id); })
+                            if (node->layout_bounds.contains(local))
+                                observe(id);
                         return hit;
+                    }
                 }
             }
         }
+        if constexpr (requires { observe(id); })
+            if (node->layout_bounds.contains(local))
+                observe(id);
         if (!node->hit_self || !node->layout_bounds.contains(local))
             return None();
         if (node->text_links_revision && !node->text_link_at(local))
@@ -58,9 +66,16 @@ class HitTest {
     }
     template <class Snapshot>
     static auto target_at(const Snapshot &update, Point point, const auto &include) -> Option<UiId> {
+        empty ignore;
+        return target_at_observing(update, point, include, ignore);
+    }
+    // Observe bounded nodes encountered before the normal hit, without changing that hit.
+    template <class Snapshot>
+    static auto target_at_observing(const Snapshot &update, Point point, const auto &include, auto &observe)
+        -> Option<UiId> {
         if (!finite(point.x) || !finite(point.y) || update.root().is_none())
             return None();
-        return target(update, *update.root(), point, 0, include);
+        return target(update, *update.root(), point, 0, include, observe);
     }
     template <class Snapshot> static auto at(const Snapshot &update, Point point) -> Option<HitResult> {
         if (!finite(point.x) || !finite(point.y) || update.root().is_none())

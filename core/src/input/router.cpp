@@ -390,19 +390,60 @@ void EventRouter::hover(Pointer &pointer, Option<UiId> target) {
             route(*update_, id, event(EventType::PointerEnter, pointer), true);
 }
 
+void EventRouter::passive_hover(Pointer &pointer, Option<UiId> target) {
+    if (pointer.passive_hover == target)
+        return;
+    auto previous = pointer.passive_hover;
+    pointer.passive_hover = target;
+    auto notify = [&](UiId id, bool entered) {
+        for (const auto &other : pointers_)
+            if (&other != &pointer && other.passive_hover == Some(id))
+                return;
+        for (auto &entry : passive_hover_observers_)
+            if (entry.target == id && entry.guard.alive()) {
+                (*entry.changed)(entered);
+                return;
+            }
+    };
+    if (previous)
+        notify(*previous, false);
+    if (target)
+        notify(*target, true);
+}
+
+void EventRouter::clear_hover(Pointer &pointer) {
+    hover(pointer, None());
+    passive_hover(pointer, None());
+}
+
 void EventRouter::update_hover(Pointer &pointer) {
     if (pointer.kind == PointerKind::Touch || !pointer.inside_window || !pointer.hit_pending)
         return;
     pointer.hit_pending = false;
     auto probes = document_.active_work_probes_;
     auto work = UiWorkProbes::span(probes, UiWork::HoverHit);
-    auto target = hit_at(*update_, pointer.position);
+    Option<UiId> target, observed;
+    if (pointer.kind == PointerKind::Mouse && !passive_hover_observers_.is_empty()) {
+        const auto observe = [&](UiId id) {
+            if (!observed)
+                for (const auto &entry : passive_hover_observers_)
+                    if (entry.target == id && entry.guard.alive() && scopes_.allows(*update_, id, true)) {
+                        observed = Some(UiId(id));
+                        break;
+                    }
+        };
+        target = HitTest::target_at_observing(*update_, pointer.position, [](UiId) { return true; }, observe);
+        if (target && !scopes_.allows(*update_, *target, true))
+            target = None();
+    } else
+        target = hit_at(*update_, pointer.position);
     if (probes) {
         auto &counts = probes->counts(UiWork::HoverHit);
         ++counts.checked;
         counts.changed += target != pointer.hover;
     }
     hover(pointer, target);
+    passive_hover(pointer, observed);
 }
 
 auto EventRouter::hovered(UiId id, PointerKind kind) const -> bool {
@@ -1841,6 +1882,10 @@ auto EventRouter::cancel_detached() -> Result<empty, InputError> {
         auto lost_sequence =
             pointer.capture.is_none() && pointer.sequence_target.is_some() && detached(*pointer.sequence_target);
         auto lost_hover = pointer.hover.is_some() && detached(*pointer.hover);
+        if (pointer.passive_hover && detached(*pointer.passive_hover)) {
+            passive_hover(pointer, None());
+            pointer.hit_pending = true;
+        }
         if (lost_capture || lost_sequence || (pointer.capture.is_none() && lost_hover))
             cancel(pointer, CancelReason::Detached);
         if (lost_hover) {
@@ -1904,6 +1949,13 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
         counts.changed += !update_ || update_->revision() != update.revision();
     }
     const auto disconnected = document_.bindings().disconnect_revision();
+    const bool hover_observers_changed = !passive_hover_observers_.is_empty() &&
+                                         (route_disconnect_revision_ != disconnected ||
+                                          destruction_revision_ != document_.destruction_revision_);
+    if (hover_observers_changed)
+        passive_hover_observers_.retain([&](const auto &entry) {
+            return entry.guard.alive() && document_.valid(entry.target);
+        });
     const bool destroyed = destruction_revision_ != document_.destruction_revision_;
     destruction_revision_ = document_.destruction_revision_;
     prune_requested_ |= destroyed || route_disconnect_revision_ != disconnected || expired_receivers();
@@ -1930,6 +1982,8 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
                 for (auto owner : arena_.owners({state.device, state.id}))
                     lost_capture |= !same_mount(update, owner, true);
             bool lost_hover = state.hover.is_some() && !same_mount(update, *state.hover, true);
+            if (state.passive_hover && !same_mount(update, *state.passive_hover, true))
+                passive_hover(state, None());
             bool lost_sequence = state.capture.is_none() && state.sequence_target.is_some() &&
                                  !same_mount(update, *state.sequence_target, true);
             if (lost_capture || lost_sequence || (state.capture.is_none() && lost_hover)) {
@@ -1983,7 +2037,7 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
     if (window_focused_)
         for (auto &state : pointers_) {
             state.hover_dirty |= topology_changed;
-            state.hit_pending |= hit_changed || scope_changed || state.hover_dirty;
+            state.hit_pending |= hit_changed || scope_changed || state.hover_dirty || hover_observers_changed;
             update_hover(state);
         }
     return end();
@@ -2156,7 +2210,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         auto value = pointer(input.pointer, input.device);
         if (value) {
             value->inside_window = false;
-            hover(*value, None());
+            clear_hover(*value);
         }
     } else if (reset_event) {
         availability_dirty_ = true;
@@ -2164,7 +2218,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         scopes_.forget_focus();
         for (auto &value : pointers_) {
             cancel(value, CancelReason::InputLost);
-            hover(value, None());
+            clear_hover(value);
         }
         pointers_.clear();
         change_focus(None(), CancelReason::InputLost);
@@ -2178,7 +2232,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         scopes_.forget_focus();
         for (auto &value : pointers_) {
             cancel(value, CancelReason::FocusLost);
-            hover(value, None());
+            clear_hover(value);
         }
         pointers_.clear();
         change_focus(None());
@@ -2192,7 +2246,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         for (auto &value : pointers_)
             if (value.device == input.device) {
                 cancel(value, CancelReason::DeviceLost);
-                hover(value, None());
+                clear_hover(value);
             }
         pointers_.retain([&](const Pointer &value) { return value.device != input.device; });
         controls_ = true;
@@ -2252,7 +2306,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         if (input.type == EventType::PointerCancel) {
             controls_ = false;
             cancel(*state, input.cancel_reason == CancelReason::None ? CancelReason::Native : input.cancel_reason);
-            hover(*state, None());
+            clear_hover(*state);
             state->hit_pending = true;
             controls_ = true;
         } else {
@@ -2353,7 +2407,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
         }
         if (state->kind == PointerKind::Touch &&
             (input.type == EventType::PointerUp || input.type == EventType::PointerCancel)) {
-            hover(*state, None());
+            clear_hover(*state);
             pointers_.retain(
                 [&](const Pointer &value) { return value.id != input.pointer || value.device != input.device; });
         }
@@ -2374,7 +2428,7 @@ auto EventRouter::close() -> Result<empty, InputError> {
         availability_dirty_ = true;
         for (auto &pointer : pointers_) {
             cancel(pointer, CancelReason::Closed);
-            hover(pointer, None());
+            clear_hover(pointer);
         }
         pointers_.clear();
         change_focus(None(), CancelReason::Closed);
@@ -2398,6 +2452,9 @@ auto EventRouter::close() -> Result<empty, InputError> {
     for (auto &observer : focus_observers_)
         observer.guard.disconnect();
     focus_observers_.clear();
+    for (auto &observer : passive_hover_observers_)
+        observer.guard.disconnect();
+    passive_hover_observers_.clear();
     for (const auto &entry : wheel_pass_through_)
         entry.guard.disconnect();
     wheel_pass_through_.clear();
