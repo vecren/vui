@@ -55,6 +55,8 @@ class RoundedPolygon {
                        Option<Point> center = {}) -> Result<RoundedPolygon, PolygonError>;
     auto transformed(Transform transform) const -> Result<RoundedPolygon, PolygonError>;
     auto normalized() const -> Result<RoundedPolygon, PolygonError>;
+    // Fits the outline's cubic starts and midpoints to radius .5 around center (.5, .5).
+    auto radially_normalized() const -> Result<RoundedPolygon, PolygonError>;
     auto bounds() const -> Rect { return data_->bounds; }
     // Conservative distance from center() enclosing the contour at any rotation.
     auto rotation_radius() const -> Scalar;

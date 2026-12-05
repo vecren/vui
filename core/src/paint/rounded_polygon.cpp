@@ -332,6 +332,26 @@ auto RoundedPolygon::normalized() const -> Result<RoundedPolygon, PolygonError> 
     return Ok(RoundedPolygon(rstd::sync::Arc<RoundedPolygonData>::make(rstd::move(data))));
 }
 
+auto RoundedPolygon::radially_normalized() const -> Result<RoundedPolygon, PolygonError> {
+    const auto origin = center();
+    Scalar radius{};
+    bool valid = true;
+    visit_path_cubics(*data_, [&](const detail::PolygonCubic &cubic) {
+        for (const auto point : {cubic.start, cubic.point(.5)}) {
+            const auto offset = point - origin;
+            if (!valid_point(offset)) {
+                valid = false;
+                continue;
+            }
+            radius = max(radius, length(offset));
+        }
+    });
+    if (!valid || !finite(radius)) return Err(PolygonError::InvalidValue);
+    if (radius <= 0) return Err(PolygonError::InvalidContour);
+    auto data = rstd_try(map_polygon(*data_, [=](Point point) { return (point - origin) / radius * .5 + Point{.5, .5}; }));
+    return Ok(RoundedPolygon(rstd::sync::Arc<RoundedPolygonData>::make(rstd::move(data))));
+}
+
 auto RoundedPolygon::rotation_radius() const -> Scalar {
     Scalar radius{};
     for (const auto &cubic : data_->cubics) {
