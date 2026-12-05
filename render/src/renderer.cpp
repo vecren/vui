@@ -1182,21 +1182,25 @@ void replay_resolved_block(OwnedFrame &frame, Vec<PaintItem> &items, const Retai
         frame.paths.push(copy_frame_path(path));
     for (const auto &gradient : block.gradients)
         frame.gradients.push({ Gradient(gradient.gradient), gradient.to_world });
-    auto append = [&](PaintItem item) {
+    auto place = [&](PaintItem &item) {
         item.clip = placement.map_clip(item.clip);
         if (item.kind == DrawKind::Path)
             item.resource_index += path_base;
         if (item.gradient)
             item.data.uv[3] += gradient_base;
         frame.has_images |= item.kind == DrawKind::Image;
-        items.push(rstd::move(item));
     };
     if (culled && !block.cull->all_visible) {
-        for (auto i : block.cull->visible)
-            append(block.items[usize(i)]);
+        items.reserve(block.cull->visible.len());
+        for (auto i : block.cull->visible) {
+            auto item = block.items[usize(i)];
+            place(item);
+            items.push(rstd::move(item));
+        }
     } else {
-        for (const auto &item : block.items)
-            append(item);
+        items.extend_from_slice(block.items.as_slice());
+        for (auto &item : items.deref_mut().subslice(first, block.items.len()))
+            place(item);
     }
     if (culled && frame.options.batching) {
         for (const auto &batch : block.cull->batches) {
@@ -1634,10 +1638,11 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
 auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clips,
                 slice<visibility::ClipCoverage> coverage, float raster_x, float raster_y) -> Result<empty, Error> {
     RasterBounds surface { 0, 0, double(frame.extent.width), double(frame.extent.height) };
+    static_assert(__is_trivially_copyable(PaintItem));
     for (usize pass {}; pass < frame.items.len(); ++pass) {
         auto &items = frame.items[pass];
         Option<visibility::QuadMapping> mapping;
-        Vec<PaintItem> visible;
+        usize kept {};
         auto keep_item = [&](const PaintItem &item) -> Result<bool, Error> {
             float values[sizeof(DrawData) / sizeof(float)];
             rstd::mem::memcpy(values, &item.data, usize(sizeof(DrawData)));
@@ -1677,7 +1682,9 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
                 if (rstd_try(keep_item(items[i]))) {
                     if (result)
                         result->visible.push(Index((i - begin).to_primitive()));
-                    visible.push(rstd::move(items[i]));
+                    if (kept != i)
+                        items[kept] = rstd::move(items[i]);
+                    ++kept;
                 }
             return Ok(empty {});
         };
@@ -1686,7 +1693,12 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
             rstd_try(scan(cursor, run.begin, nullptr));
             cursor = run.end;
             if (run.culled) {
-                visible.extend_from_slice(items.as_slice().subslice(run.begin, run.end - run.begin));
+                const auto count = run.end - run.begin;
+                if (kept != run.begin && count != usize())
+                    rstd::ptr_::copy(ptr<PaintItem>::from_raw_parts(items.data() + run.begin.to_primitive()),
+                                     mut_ptr<PaintItem>::from_raw_parts(items.data() + kept.to_primitive()),
+                                     count);
+                kept += count;
                 continue;
             }
             auto *block = retained.get(run.retained_id);
@@ -1709,7 +1721,7 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
             block->cull = rstd::move(result);
         }
         rstd_try(scan(cursor, items.len(), nullptr));
-        items = rstd::move(visible);
+        items.truncate(kept);
     }
     frame.retained_draws.clear();
     return Ok(empty {});
@@ -1866,7 +1878,9 @@ auto prepare_gradients(OwnedFrame &frame, usize max_words) -> Result<Vec<Gradien
 }
 
 void append_segment(OwnedFrame &frame, DrawSegment segment, Vec<PaintItem> items) {
-    for (const auto &paint : items) {
+    for (usize draw {}; draw < items.len();) {
+        const auto &paint = items[draw];
+        draw += usize(paint.batch_count);
         segment.effects |= paint.kind == DrawKind::BackdropFilter || paint.kind == DrawKind::BackdropComposite;
         segment.layers |= layer_composite(paint.kind) || paint.kind == DrawKind::LayerFilter;
     }
@@ -2523,23 +2537,32 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &
         const bool sampled = tex::has(desc.usage, tex::Usage::Sampled) && view.dimension == tex::Dimension::D2 &&
                              view.range.mip_count == 1 && view.range.layer_count == 1;
         DrawSegment segment { target, 1, target ? rg::AttachmentLoad::Clear : root_load };
-        bool has_effects {};
-        for (auto &paint : logical_items[index]) {
-            if (paint.kind == DrawKind::Composite || layer_composite(paint.kind)) {
+        auto &commands = logical_items[index];
+        Vec<usize> effects;
+        for (usize draw {}; draw < commands.len();) {
+            auto &paint = commands[draw];
+            const auto composite = paint.kind == DrawKind::Composite || layer_composite(paint.kind);
+            if (composite) {
                 paint.source_version = final_versions[usize(paint.source_target)];
                 if (paint.mask_target != no_clip)
                     paint.mask_version = final_versions[usize(paint.mask_target)];
-                has_effects |= paint.resource_index || paint.kind == DrawKind::LayerBlend;
             }
-            has_effects |= paint.kind == DrawKind::BackdropComposite || paint.kind == DrawKind::Effect;
+            if ((composite && paint.resource_index) || paint.kind == DrawKind::LayerBlend ||
+                paint.kind == DrawKind::BackdropComposite || paint.kind == DrawKind::Effect)
+                effects.push(usize(draw));
+            draw += usize(paint.batch_count);
         }
-        if (!has_effects) {
+        if (effects.is_empty()) {
             final_versions[index] = segment.version;
-            append_segment(frame, segment, rstd::move(logical_items[index]));
+            append_segment(frame, segment, rstd::move(commands));
             continue;
         }
         Vec<PaintItem> items;
-        for (auto &paint : logical_items[index]) {
+        usize first {};
+        for (auto effect : effects) {
+            items.extend_from_slice(commands.as_slice().subslice(first, effect - first));
+            first = effect + usize(1);
+            auto &paint = commands[effect];
             if (paint.kind == DrawKind::Effect) {
                 if (frame.custom_effects[usize(paint.resource_index)].is_BackdropEffect()) {
                     rstd_try(append_backdrop_chain(frame, textures, assets, segment, items, rstd::move(paint), coverage, remaining_effect_samples));
@@ -2645,6 +2668,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &
             if (blur->filtered.width != blur->capture.width || blur->filtered.height != blur->capture.height)
                 ++frame.stats->backdrop_downsampled;
         }
+        items.extend_from_slice(commands.as_slice().subslice(first, commands.len() - first));
         final_versions[index] = segment.version;
         append_segment(frame, segment, rstd::move(items));
     }
