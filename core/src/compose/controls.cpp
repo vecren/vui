@@ -8,8 +8,9 @@ using rstd::rc::Rc;
 
 namespace vui::compose {
 namespace {
-struct TextFieldSubmitSlot {
-    Option<TextFieldSubmitAction> action;
+struct TextFieldActions {
+    Option<TextFieldSubmitAction> submitted;
+    Option<TextFieldEditedAction> edited;
 };
 
 struct BasicTextFieldConfig {
@@ -28,6 +29,7 @@ struct BasicTextFieldConfig {
     auto behavior() const -> TextFieldOptions {
         return {.select_all_on_focus = options.select_all_on_focus,
                 .blur_on_submit = options.blur_on_submit,
+                .blur_on_cancel = options.blur_on_cancel,
                 .read_only = options.read_only,
                 .min_lines = options.min_lines,
                 .max_lines = options.max_lines,
@@ -48,8 +50,8 @@ struct BasicTextFieldElement {
         if (!appearance.valid() || !behavior.valid_for(edit_options) ||
             (edit_options.single_line && appearance.format.wrap != TextWrap::None))
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
-        auto runtime = context.runtime<TextFieldSubmitSlot>(
-            []() -> ComposeResult<Rc<TextFieldSubmitSlot>> { return Ok(rstd::rc::make_rc<TextFieldSubmitSlot>()); });
+        auto runtime = context.runtime<TextFieldActions>(
+            []() -> ComposeResult<Rc<TextFieldActions>> { return Ok(rstd::rc::make_rc<TextFieldActions>()); });
         if (runtime.is_err())
             return Err(runtime.unwrap_err());
         auto slot = runtime.unwrap();
@@ -114,22 +116,32 @@ struct BasicTextFieldElement {
                                             config->behavior(), config->options.semantic_label.as_str());
             if (updated.is_err())
                 return Err(effect_error(updated.unwrap_err()));
-            slot.get()->action = config->options.submitted.clone();
+            slot.get()->submitted = config->options.submitted.clone();
+            slot.get()->edited = config->options.edited.clone();
             return Ok(empty{});
         });
         context.on_mount([target, weak = slot.downgrade()](CommittedContext &committed) -> ComposeResult<EffectLease> {
             auto id = committed.resolve(target);
             if (id.is_err())
                 return Err(id.unwrap_err());
-            auto binding = TextField::on_submitted(committed.session().document(), *id,
-                                                   [weak](EventContext &, const TextEditState &value) {
-                                                       if (auto slot = weak.upgrade())
-                                                           if (auto action = slot->get()->action.clone())
-                                                               (*action)(value);
-                                                   });
-            if (binding.is_err())
-                return Err(ComposeError(ComposeStage::Effect, binding.unwrap_err().ui));
-            return Ok(EffectLease([lease = binding.unwrap()]() mutable { lease.disconnect(); }));
+            auto &document = committed.session().document();
+            const auto invoke = [weak](auto member) {
+                return [weak, member](EventContext &, const TextEditState &value) {
+                    if (auto slot = weak.upgrade())
+                        if (auto action = (slot->get()->*member).clone())
+                            (*action)(value);
+                };
+            };
+            auto submitted = TextField::on_submitted(document, *id, invoke(&TextFieldActions::submitted));
+            if (submitted.is_err())
+                return Err(ComposeError(ComposeStage::Effect, submitted.unwrap_err().ui));
+            auto edited = TextField::on_edited(document, *id, invoke(&TextFieldActions::edited));
+            if (edited.is_err())
+                return Err(ComposeError(ComposeStage::Effect, edited.unwrap_err().ui));
+            return Ok(EffectLease([submitted = submitted.unwrap(), edited = edited.unwrap()]() mutable {
+                submitted.disconnect();
+                edited.disconnect();
+            }));
         });
         return Ok(node);
     }

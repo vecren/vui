@@ -19,6 +19,7 @@ export import :animation;
 export import :transition;
 export import :navigation;
 export import :controls;
+export import :clipboard;
 export import :split_view;
 export import :slider;
 export import :range_slider;

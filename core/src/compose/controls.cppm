@@ -93,6 +93,7 @@ auto pressable(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F
     return button(rstd::move(content), rstd::move(clicked), {}, options, source);
 }
 using TextFieldSubmitAction = Action<void(const TextEditState &)>;
+using TextFieldEditedAction = Action<void(const TextEditState &)>;
 struct BasicTextFieldOptions {
     TextFieldStyle appearance;
     String placeholder, semantic_label;
@@ -101,8 +102,11 @@ struct BasicTextFieldOptions {
     bool select_all_on_focus{}, blur_on_submit{}, propagate_escape{};
     TextInputAction input_action{};
     Option<TextFieldSubmitAction> submitted;
+    Option<TextFieldEditedAction> edited;
     bool secure{};
     TextObfuscationMode obfuscation{TextObfuscationMode::Hidden};
+    // Escape first cancels preedit, then releases focus without changing the committed text.
+    bool blur_on_cancel{};
 };
 auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options = {},
                       rstd::source_location source = rstd::source_location::current()) -> Element;

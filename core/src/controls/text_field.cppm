@@ -87,7 +87,7 @@ class TextFieldState {
     Option<state::Version> write_version_;
     bool write_cut_{};
     Option<TextFieldError> error_;
-    Signal<void(EventContext &, const TextEditState &)> submitted_, cancelled_;
+    Signal<void(EventContext &, const TextEditState &)> submitted_, cancelled_, edited_;
     Option<StateBinding<TextEditState>> binding_;
 
     auto describe() -> Result<empty, UiError>;
@@ -115,6 +115,7 @@ class TextFieldState {
         return true;
     }
     void reset_native(EventContext &context, bool composing);
+    void notify_edited(EventContext &context, const TextBoundaries &previous);
     auto layout_index(Index index, TextBoundaryBias bias = TextBoundaryBias::After) const -> Index;
     auto committed_index(Index index) const -> Result<Index, TextError>;
     auto hit(Point point) -> Option<Index>;
@@ -141,6 +142,9 @@ class TextFieldState {
     }
     template <class F> auto on_cancelled(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
         return cancelled_.connect(registry, rstd::move(callback));
+    }
+    template <class F> auto on_edited(BindingRegistry &registry, F callback) -> Result<Binding, SignalError> {
+        return edited_.connect(registry, rstd::move(callback));
     }
     auto bind(UiSession &session, UiId id) -> Result<empty, TextFieldError>;
     auto configure(const TextEdit &edit, TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options,
@@ -183,6 +187,17 @@ class TextField {
         if (!field)
             return Err(TextFieldError{.ui = Some(UiError::InvalidId)});
         auto result = field->on_cancelled(ui.bindings(), rstd::move(callback));
+        if (result.is_err())
+            return Err(TextFieldError{.ui = Some(UiError::Limit)});
+        return Ok(rstd::move(result).unwrap());
+    }
+    // Reports user changes to committed text, not changes to the TextEdit model from callers.
+    template <class F>
+    static auto on_edited(UiDocument &ui, UiId id, F callback) -> Result<Binding, TextFieldError> {
+        auto field = ui.state<TextFieldState>(id);
+        if (!field)
+            return Err(TextFieldError{.ui = Some(UiError::InvalidId)});
+        auto result = field->on_edited(ui.bindings(), rstd::move(callback));
         if (result.is_err())
             return Err(TextFieldError{.ui = Some(UiError::Limit)});
         return Ok(rstd::move(result).unwrap());

@@ -14,6 +14,8 @@ struct TextSelection {
 struct TextEditOptions {
     bool single_line{true};
     Index max_graphemes{}, max_bytes{1048576}, history_limit{64};
+    // When nonzero, truncate excess committed input at a Unicode scalar boundary.
+    Index max_utf16_units{};
 };
 struct TextEditError {
     Option<TextError> text;

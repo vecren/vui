@@ -8,6 +8,36 @@ namespace vui {
 namespace {
 auto edit_error(TextError error) -> TextEditError { return {Some(error), {}}; }
 auto edit_error(state::StateError error) -> TextEditError { return {{}, Some(error)}; }
+auto utf16_width(rstd::Char scalar) -> Index { return scalar.to_primitive() > 0xffff ? 2 : 1; }
+
+auto utf16_units(ref<str> text) -> Index {
+    Index units{};
+    for (auto scalar : text->chars())
+        units += utf16_width(scalar);
+    return units;
+}
+
+auto utf16_prefix(ref<str> text, Index available) -> ref<str> {
+    usize end{};
+    for (auto scalar : text->chars()) {
+        const auto width = utf16_width(scalar);
+        if (width > available)
+            return text->get(usize(), end).unwrap();
+        available -= width;
+        end += scalar.len_utf8();
+    }
+    return text;
+}
+
+auto limit_replacement(ref<str> text, TextRange range, ref<str> replacement, Index cap) -> ref<str> {
+    if (!cap)
+        return replacement;
+    const auto prefix = text->get(usize(), usize(range.start)).unwrap();
+    const auto suffix = text->get(usize(range.end), text->len()).unwrap();
+    const auto retained = utf16_units(prefix) + utf16_units(suffix);
+    return utf16_prefix(replacement, retained < cap ? cap - retained : Index{});
+}
+
 auto normalized(ref<str> text, TextEditOptions options) -> Result<String, TextEditError> {
     if (text->len() > usize(options.max_bytes))
         return Err(edit_error(TextError::Limit));
@@ -126,7 +156,8 @@ struct TextEdit::Impl {
             return Err(read.unwrap_err());
         auto next = rstd::move(read).unwrap();
         String value = String::make(next.text.text());
-        value.replace_range(usize(range.start), usize(range.end), clean->as_str());
+        const auto inserted = limit_replacement(next.text.text(), range, clean->as_str(), options.max_utf16_units);
+        value.replace_range(usize(range.start), usize(range.end), inserted);
         bool changed = value.as_str() != next.text.text();
         if (changed) {
             auto result = analyze(value.as_str(), options);
@@ -135,7 +166,7 @@ struct TextEdit::Impl {
             next.text = rstd::move(result).unwrap();
         }
         auto cursor =
-            next.text.snap(range.start + Index(clean->len().to_primitive()), TextBoundaryBias::After).unwrap();
+            next.text.snap(range.start + Index(inserted->len().to_primitive()), TextBoundaryBias::After).unwrap();
         next.selection = {cursor, cursor};
         clear_composition(next);
         return publish(rstd::move(next), changed ? History::Insert : History::None);
@@ -151,7 +182,9 @@ auto TextEdit::create(ref<str> text, TextEditOptions options) -> Result<TextEdit
     auto clean = normalized(text, options);
     if (clean.is_err())
         return Err(clean.unwrap_err());
-    auto result = analyze(clean->as_str(), options);
+    const auto committed =
+        options.max_utf16_units ? utf16_prefix(clean->as_str(), options.max_utf16_units) : clean->as_str();
+    auto result = analyze(committed, options);
     if (result.is_err())
         return Err(result.unwrap_err());
     auto prepared = rstd::move(result).unwrap();
@@ -178,9 +211,11 @@ auto TextEdit::set_text(ref<str> text) -> Result<bool, TextEditError> {
     if (read.is_err())
         return Err(read.unwrap_err());
     auto next = rstd::move(read).unwrap();
-    if (clean->as_str() == next.text.text())
+    const auto cap = impl().options.max_utf16_units;
+    const auto committed = cap ? utf16_prefix(clean->as_str(), cap) : clean->as_str();
+    if (committed == next.text.text())
         return Ok(false);
-    auto result = analyze(clean->as_str(), impl().options);
+    auto result = analyze(committed, impl().options);
     if (result.is_err())
         return Err(result.unwrap_err());
     next.text = rstd::move(result).unwrap();
@@ -314,6 +349,9 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
             return Err(display.unwrap_err());
         auto previous = next.text.text();
         if (editing.composition.is_none()) {
+            // Absolute host snapshots include byte offsets; don't reinterpret them after truncation.
+            if (const auto cap = impl().options.max_utf16_units; cap && utf16_units(clean->as_str()) > cap)
+                return Err(edit_error(TextError::Limit));
             bool changed = clean->as_str() != previous;
             if (changed)
                 next.text = rstd::move(display).unwrap();
@@ -339,6 +377,8 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         committed.push_str(suffix);
         bool changed = committed.as_str() != previous;
         if (changed) {
+            if (const auto cap = impl().options.max_utf16_units; cap && utf16_units(committed.as_str()) > cap)
+                return Err(edit_error(TextError::Limit));
             auto value = analyze(committed.as_str(), impl().options);
             if (value.is_err())
                 return Err(value.unwrap_err());
@@ -378,8 +418,9 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         auto clean = normalized(transaction.commit.text(), impl().options);
         if (clean.is_err())
             return Err(clean.unwrap_err());
-        value.replace_range(usize(range.start), usize(range.end), clean->as_str());
-        auto index = range.start + Index(clean->len().to_primitive());
+        const auto inserted = limit_replacement(value.as_str(), range, clean->as_str(), impl().options.max_utf16_units);
+        value.replace_range(usize(range.start), usize(range.end), inserted);
+        auto index = range.start + Index(inserted->len().to_primitive());
         next.selection = {index, index};
     }
     bool changed = value.as_str() != text;

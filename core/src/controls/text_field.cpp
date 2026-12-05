@@ -73,6 +73,16 @@ void TextFieldState::reset_native(EventContext &context, bool composing) {
         reset_requested_ = true;
 }
 
+void TextFieldState::notify_edited(EventContext &context, const TextBoundaries &previous) {
+    auto current = edit_.state();
+    if (current.is_err()) {
+        error_ = Some(TextFieldError{.edit = Some(current.unwrap_err())});
+        return;
+    }
+    if (current->text != previous)
+        edited_.emit(context, *current).unwrap();
+}
+
 auto TextFieldState::layout_index(Index index, TextBoundaryBias bias) const -> Index {
     if (!obscured())
         return index;
@@ -572,16 +582,20 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         }
         if (version.is_none() || *version != current->version())
             return;
+        bool applied{};
         if (input.clipboard_error.is_some())
             error_ = Some(TextFieldError{.clipboard = input.clipboard_error});
         else if (write_cut_) {
-            if (accept(edit_.insert(""_str))) {
+            applied = accept(edit_.insert(""_str));
+            if (applied) {
                 reset_native(context, value.composing);
                 reset_blink();
             }
         } else
             error_ = None();
         consume(context);
+        if (applied)
+            notify_edited(context, value.text);
         return;
     }
     if (input.type == EventType::ClipboardResult) {
@@ -596,13 +610,19 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         }
         if (version.is_none() || *version != current->version())
             return;
+        bool applied{};
         if (input.clipboard_error.is_some())
             error_ = Some(TextFieldError{.clipboard = input.clipboard_error});
-        else if (accept(edit_.insert(input.text.text()))) {
-            reset_native(context, value.composing);
-            reset_blink();
+        else {
+            applied = accept(edit_.insert(input.text.text()));
+            if (applied) {
+                reset_native(context, value.composing);
+                reset_blink();
+            }
         }
         consume(context);
+        if (applied)
+            notify_edited(context, value.text);
         return;
     }
     if (options_.read_only && (input.type == EventType::TextInput || input.type == EventType::TextEditing ||
@@ -613,6 +633,8 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
     if (input.type == EventType::TextInput) {
         native_commit_ = accept(edit_.insert(input.text.text()));
         consume(context);
+        if (native_commit_)
+            notify_edited(context, value.text);
         return;
     }
     if (input.type == EventType::TextEditing) {
@@ -627,13 +649,16 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
             return;
         }
         auto result = edit_.apply_input_transaction(transaction);
+        const bool changed = result.is_ok() && *result;
         if (result.is_err())
             error_ = Some(TextFieldError{.edit = Some(result.unwrap_err())});
         else {
-            native_commit_ |= result.unwrap();
+            native_commit_ |= changed;
             error_ = None();
         }
         consume(context);
+        if (changed)
+            notify_edited(context, value.text);
         return;
     }
     PointerKey pointer{input.device, input.pointer};
@@ -789,6 +814,8 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         reset_blink();
     }
     consume(context);
+    if (changed)
+        notify_edited(context, value.text);
 }
 
 auto TextField::create(UiSession &session, NodeStyle style, ref<str> text, TextFieldStyle appearance,
