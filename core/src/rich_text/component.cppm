@@ -1,4 +1,4 @@
-export module vui.rich_text;
+export module vui.rich_text:component;
 export import vui.compose;
 
 using namespace rstd::prelude;

@@ -2,6 +2,7 @@ module;
 #include <rstd/macro.hpp>
 
 module vui.rich_text;
+import :component;
 import veccss.html;
 import rstd;
 

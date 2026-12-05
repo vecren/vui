@@ -1,4 +1,4 @@
-export module vui.svg;
+export module vui.svg:picture;
 export import vui;
 export import vecsvg;
 

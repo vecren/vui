@@ -7,16 +7,6 @@ license.workspace = true
 name = "vui"
 module = "vui"
 archive = "vui"
-when = [
-    { condition = "feature.svg", source-groups = ["svg"] },
-    { condition = "feature.rich-text", source-groups = ["rich-text"] },
-]
-
-[source-groups.svg]
-sources = ["src/svg/picture.cppm", "src/svg/picture.cpp"]
-
-[source-groups.rich-text]
-sources = ["src/rich_text/component.cppm", "src/rich_text/component.cpp"]
 
 [features.svg]
 default = false

@@ -1,4 +1,5 @@
 module vui.svg;
+import :picture;
 
 using namespace rstd::prelude;
 
