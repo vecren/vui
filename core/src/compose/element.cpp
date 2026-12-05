@@ -282,6 +282,15 @@ auto image(ImageData value, ImageFit fit, rstd::source_location source) -> Eleme
     return Element(rstd::move(data));
 }
 
+auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit, rstd::source_location source) -> Element {
+    auto data = rstd::rc::make_rc<ElementData>();
+    data.get()->kind = ElementKind::Native;
+    data.get()->source = source;
+    data.get()->layout = LayoutKind::Image;
+    data.get()->image = Some(UiImageValue{.fit = fit, .resident = Some(ImageResidentRequest{image, ticket})});
+    return Element(rstd::move(data));
+}
+
 auto provide(Vec<LocalBinding> values, Element content, rstd::source_location source) -> Element {
     auto data = rstd::rc::make_rc<ElementData>();
     data.get()->kind = ElementKind::Provider;

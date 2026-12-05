@@ -467,8 +467,8 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, Index depth, 
         auto bounds = (probed ? *probed : *text.layout).logical_bounds();
         desired = {bounds.width, bounds.height};
     }
-    if (node.image.is_some() && (*node.image)->data.is_some())
-        desired = (*node.image)->data->natural_size();
+    if (node.image)
+        desired = (*node.image)->descriptor().natural_size();
 
     if (node.layout_strategy.is_some() || node.kind == LayoutKind::Custom ||
         (node.kind == LayoutKind::Item && !node.children.is_empty())) {

@@ -306,6 +306,8 @@ auto text(UiTextValue value, rstd::source_location source = rstd::source_locatio
 auto image(ImageData value, rstd::source_location source = rstd::source_location::current()) -> Element;
 auto image(ImageData value, ImageFit fit, rstd::source_location source = rstd::source_location::current())
     -> Element;
+auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit = ImageFit::Contain,
+                    rstd::source_location source = rstd::source_location::current()) -> Element;
 namespace detail {
 template <class Tag, class F>
 auto component_data(Key key, F &&evaluate, rstd::source_location source, Rc<ComponentParameters> parameters,

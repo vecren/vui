@@ -232,6 +232,8 @@ auto ThreadedFrames::set_present_mode(gpu::PresentMode mode) -> Result<empty, gp
 }
 
 auto ThreadedFrames::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error> {
+    if (bytes > gpu::max_retained_image_cache_bytes)
+        return Err(gpu::Error{gpu::Stage::Unsupported});
     auto lock = channel_->mutex.lock().unwrap();
     if (closing_ || channel_->stopped || channel_->status.closing)
         return Err(gpu::Error{gpu::Stage::State});

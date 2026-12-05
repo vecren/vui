@@ -271,15 +271,16 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             auto &value = *entry.image;
             if (node->image.is_none() || !value.tint.valid() || !value.radial.valid() ||
                 unsigned(value.fit) > unsigned(ImageFit::Cover) ||
-                unsigned(value.sampling) > unsigned(ImageSampling::Linear))
+                unsigned(value.sampling) > unsigned(ImageSampling::Linear) ||
+                (value.resident && (value.data || !value.resident->valid())))
                 return fail(UiError::InvalidValue);
             auto &old = **node->image;
             if (entry.before_image.is_some()) {
                 auto &before = *entry.before_image;
-                bool same_data = before.data.is_some() == value.data.is_some() &&
-                                 (before.data.is_none() || *before.data == *value.data);
-                if (same_data)
+                if (before.data == value.data && before.resident == value.resident) {
                     value.data = old.data.is_some() ? Some(ImageData(*old.data)) : None<ImageData>();
+                    value.resident = old.resident;
+                }
                 if (before.fit == value.fit)
                     value.fit = old.fit;
                 if (before.sampling == value.sampling)
@@ -289,14 +290,14 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                 if (before.radial == value.radial)
                     value.radial = old.radial;
             }
-            bool same_image =
-                old.data.is_some() == value.data.is_some() && (old.data.is_none() || *old.data == *value.data);
+            bool same_image = old.data == value.data && old.resident == value.resident;
             if (!same_image && value_occupied(*node, UiValueProperty::Image))
                 return fail(UiError::PropertyOwned);
             if (entry.existing.is_none() || !same_image || old.fit != value.fit || old.sampling != value.sampling ||
                 old.tint != value.tint || old.radial != value.radial) {
                 auto image = Box<ImageContent>::make();
                 image->data = value.data.is_some() ? Some(ImageData(*value.data)) : None<ImageData>();
+                image->resident = value.resident;
                 image->fit = value.fit;
                 image->sampling = value.sampling;
                 image->tint = value.tint;

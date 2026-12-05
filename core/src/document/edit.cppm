@@ -87,6 +87,7 @@ struct UiImageValue {
     ImageSampling sampling{ImageSampling::Linear};
     Color tint{1, 1, 1, 1};
     ImageRadialFill radial;
+    Option<ImageResidentRequest> resident;
 };
 struct UiNodeState {
     virtual ~UiNodeState() = default;

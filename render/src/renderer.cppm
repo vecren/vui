@@ -133,12 +133,24 @@ struct ImageCacheLimits {
     Serial max_bytes{64 * 1024 * 1024};
     bool evict_unused{};
 };
+inline constexpr Serial max_retained_image_cache_bytes = 256ull * 1024 * 1024;
 struct ImageCacheStats {
     Serial hits{}, misses{}, uploads{}, uploaded_bytes{}, clears{};
     Index entries{};
+    // Decoded backing owned by this index, excluding frame plans, producers and staging.
     Serial cpu_bytes{}, gpu_bytes{}, retained_gpu_bytes{}, staging_bytes{};
     Serial evictions{};
     Serial sampler_preparations{};
+    // Logical mip bytes charged to the index, even when a culled entry has no texture yet.
+    Serial indexed_bytes{};
+    // Indexed textures are either last displayed, still held by work, or idle. Bytes are logical mip sizes.
+    Index indexed_active_entries{}, indexed_pending_entries{}, indexed_idle_entries{};
+    Serial indexed_active_gpu_bytes{}, indexed_pending_gpu_bytes{}, indexed_idle_gpu_bytes{};
+    // Only an explicit hard limit shares its remaining capacity with the active set after opting into retention.
+    Option<Serial> requested_idle_limit_bytes;
+    Serial effective_idle_limit_bytes{};
+    Index effective_idle_limit_entries{};
+    bool independent_idle_budget{};
 };
 struct DrawOptions {
     bool batching{true}, culling{true}, timings{false};
@@ -261,6 +273,8 @@ class Renderer {
     auto submit() -> Result<Serial, Error>;
     auto poll() -> Result<Option<Completion>, Error>;
     auto wait(Serial timeout_nanoseconds = 1'000'000'000) -> Result<Completion, Error>;
+    // Moves the completed frame's attempted resident bindings out once; rejected presentations are excluded.
+    auto take_resident_image_results() -> Vec<ImageResidentResult>;
     auto readback() -> Result<Pixels, Error>;
     auto present(Option<Serial> target_present_ns = {}) -> Result<PresentResult, Error>;
     auto poll_presentations() -> Vec<PresentationSample>;
@@ -282,8 +296,9 @@ class Renderer {
     auto validation_errors() const -> unsigned;
     auto image_cache_stats() const -> ImageCacheStats;
     auto clear_image_cache() -> Result<empty, Error>;
+    // An explicit hard limit still covers the entire index, including any retained textures.
     auto set_image_cache_limits(ImageCacheLimits) -> Result<empty, Error>;
-    // Caps unused texture bytes independently of ImageCacheLimits; zero disables retention.
+    // Opts into a 0–256 MiB idle cache. Without explicit hard limits, the default limits protect each frame.
     auto set_retained_image_cache_bytes(Serial bytes) -> Result<empty, Error>;
     auto text_cache_stats() const -> TextCacheStats;
     auto clear_text_cache() -> Result<empty, Error>;

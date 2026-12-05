@@ -1814,7 +1814,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 if (data.image.is_some()) {
                     auto &source = *data.image;
                     UiImageValue value{source.data.is_some() ? Some(ImageData(*source.data)) : None<ImageData>(),
-                                       source.fit, source.sampling, source.tint, source.radial};
+                                       source.fit, source.sampling, source.tint, source.radial, source.resident};
                     if (draft.fresh)
                         edit.image(node, rstd::move(value));
                     else

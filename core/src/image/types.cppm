@@ -42,6 +42,43 @@ struct ImageMipLevel {
     Index width, height;
     slice<unsigned char> pixels;
 };
+class ImageResidentRef {
+    friend class ImageData;
+    Serial id_{}, bytes_{};
+    Index width_{}, height_{};
+    Scalar density_{1};
+    ImageTextureOptions options_;
+    ImageResidentRef(Serial id, Serial bytes, Index width, Index height, Scalar density, ImageTextureOptions options)
+        : id_(id), bytes_(bytes), width_(width), height_(height), density_(density), options_(options) {}
+
+  public:
+    ImageResidentRef() = default;
+    auto valid() const -> bool { return id_ != 0; }
+    auto id() const -> Serial { return id_; }
+    auto width() const -> Index { return width_; }
+    auto height() const -> Index { return height_; }
+    auto density() const -> Scalar { return density_; }
+    auto natural_size() const -> Size { return {width_ / density_, height_ / density_}; }
+    auto byte_size() const -> Serial { return bytes_; }
+    auto texture_options() const -> ImageTextureOptions { return options_; }
+    auto valid_source(Rect source) const -> bool {
+        return valid() && source.valid() &&
+               (options_.wrap_u != ImageWrap::Clamp || (source.x >= 0 && source.x + source.width <= width_)) &&
+               (options_.wrap_v != ImageWrap::Clamp || (source.y >= 0 && source.y + source.height <= height_));
+    }
+    auto operator==(const ImageResidentRef &) const -> bool = default;
+};
+struct ImageResidentRequest {
+    ImageResidentRef image;
+    Serial ticket{};
+    auto valid() const -> bool { return ticket != 0 && image.valid(); }
+    auto operator==(const ImageResidentRequest &) const -> bool = default;
+};
+struct ImageResidentResult {
+    Serial ticket{}, image_id{};
+    bool bound{};
+    auto operator==(const ImageResidentResult &) const -> bool = default;
+};
 class ImageData {
     struct Data {
         Serial id{new_session()};
@@ -131,6 +168,11 @@ class ImageData {
     auto byte_size() const -> Serial { return data_->bytes; }
     auto mip_count() const -> Index { return Index(data_->levels.len().to_primitive()); }
     auto texture_options() const -> ImageTextureOptions { return data_->options; }
+    // Describes a texture already uploaded from this image, without owning decoded pixels.
+    auto resident_ref() const -> ImageResidentRef {
+        if (!valid()) return {};
+        return {id(), byte_size(), width(), height(), density(), texture_options()};
+    }
     auto valid_source(Rect source) const -> bool {
         if (!source.valid())
             return false;

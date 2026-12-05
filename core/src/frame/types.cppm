@@ -110,7 +110,12 @@ class FrameDraw {
               (Image, (ImageData data; Rect destination; Rect source; ImageSampling sampling;
                        Color tint; ImageEdges edges; bool clamp_source; Transform transform;
                        Index clip; RenderId node; ImageBlend blend{ImageBlend::SourceOver};
-                       ImageRadialFill radial{}; Transform node_to_surface{};)),
+                       ImageRadialFill radial{}; Transform node_to_surface{}; bool snap_to_pixel{};)),
+              (ResidentImage, (ImageResidentRef image; Serial ticket; Rect destination; Rect source;
+                               ImageSampling sampling; Color tint; ImageEdges edges; bool clamp_source;
+                               Transform transform; Index clip; RenderId node;
+                               ImageBlend blend{ImageBlend::SourceOver}; ImageRadialFill radial{};
+                               Transform node_to_surface{}; bool snap_to_pixel{};)),
               (External, (TextureFrame frame; Serial source_id; Rect destination; Rect source;
                           ImageSampling sampling; Transform transform; Index clip; RenderId node; Color tint{1, 1, 1, 1};
                           ImageBlend blend{ImageBlend::SourceOver};)),
@@ -124,6 +129,7 @@ class FrameDraw {
                       Index clip; RenderId node; Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)),
               (LinearWave, (LinearWaveStroke stroke; Color color; Transform transform; Index clip; RenderId node;)))
 };
+auto image_raster_destination(Rect destination, Transform transform, Scalar scale_x, Scalar scale_y) -> Rect;
 struct FramePass {
     Vec<FrameDraw> draws;
 };
@@ -533,7 +539,15 @@ class FramePlanner {
                     (value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.tint)
                         .modulate(tint),
                     value.edges, value.clamp_source, state.transform, state.clip, id, value.blend, value.radial,
-                    world));
+                    world, value.snap_to_pixel));
+            } else if (op.is_ResidentImage()) {
+                const auto &value = op.as_ResidentImage();
+                output_.passes[usize(target)].draws.push(FrameDraw::ResidentImage(
+                    value.request.image, value.request.ticket, value.destination, value.source, value.sampling,
+                    (value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.tint)
+                        .modulate(tint),
+                    value.edges, value.clamp_source, state.transform, state.clip, id, value.blend, value.radial,
+                    world, value.snap_to_pixel));
             } else if (op.is_External()) {
                 const auto &value = op.as_External();
                 const auto &selected = select(value.source);

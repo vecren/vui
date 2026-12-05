@@ -161,7 +161,8 @@ class UiDocument {
     auto write_character_spacing(UiId id, Node &node, Scalar value) -> bool;
     auto write_text_color(UiId id, Node &node, Color value) -> bool;
     auto write_visible(UiId id, Node &node, bool value) -> bool;
-    auto write_image(UiId id, Node &node, Option<ImageData> data) -> bool;
+    auto write_image(UiId id, Node &node, Option<ImageData> data,
+                     Option<ImageResidentRequest> resident = {}) -> bool;
     template <class T> auto value_target(UiId id, UiValueProperty property) -> Result<UiPropertyTarget<T>, UiError> {
         auto node = resolve(id);
         if (!node)
@@ -742,6 +743,7 @@ class UiDocument {
                                 Color placeholder = {0.15, 0.15, 0.15, 1}) -> Result<empty, UiError>;
     auto scene_placement(UiId id) -> Result<Option<ScenePlacement>, UiError>;
     auto set_image(UiId id, Option<ImageData> data) -> Result<empty, UiError>;
+    auto set_resident_image(UiId id, Option<ImageResidentRequest> request) -> Result<empty, UiError>;
     auto set_image_tint(UiId id, Color tint) -> Result<empty, UiError>;
     auto set_image_radial_fill(UiId id, ImageRadialFill radial) -> Result<empty, UiError>;
     auto set_image_fit(UiId id, ImageFit fit) -> Result<empty, UiError>;

@@ -54,8 +54,8 @@ class Application {
             return Err(gpu::Error{gpu::Stage::State});
         return renderer_.set_image_cache_limits(limits);
     }
-    // Queues a byte limit for unused textures after open(), including during run().
-    // Zero disables retention; visible textures do not count toward this limit.
+    // Queues a 0–256 MiB idle limit after open(), including during run(). Zero disables retention.
+    // Explicit ImageCacheLimits still apply to the whole index; observe the applied limit in frame diagnostics.
     auto set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error>;
     auto frame_waker() const -> Option<FrameWaker> { return window_.frame_waker(); }
     auto backend() const -> WindowBackend { return window_.backend(); }

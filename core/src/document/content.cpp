@@ -4,30 +4,33 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
-auto UiDocument::write_image(UiId id, Node &node, Option<ImageData> data) -> bool {
+auto UiDocument::write_image(UiId id, Node &node, Option<ImageData> data, Option<ImageResidentRequest> resident)
+    -> bool {
     auto &image = **node.image;
-    if (image.data.is_some() == data.is_some() && (data.is_none() || *image.data == *data))
+    if (image.data == data && image.resident == resident)
         return false;
-    auto old_size = image.data.is_some() ? image.data->natural_size() : Size{};
-    auto new_size = data.is_some() ? data->natural_size() : Size{};
+    const auto old_size = image.descriptor().natural_size();
     image.data = rstd::move(data);
+    image.resident = resident;
     node.paint_dirty = true;
-    changed(old_size != new_size, Some(id));
+    changed(old_size != image.descriptor().natural_size(), Some(id));
     return true;
 }
 
 auto UiDocument::place_image_content(const Node &node) -> Option<ImagePlacement> {
     const auto &image = **node.image;
-    if (image.data.is_none())
+    const auto descriptor = image.descriptor();
+    if (!descriptor.valid())
         return None();
+    const Size extent{Scalar(descriptor.width()), Scalar(descriptor.height())};
     if (!node.modifiers.is_empty()) {
         auto size = node.modifier_content_size;
-        auto placed = place_image(*image.data, {0, 0, size.width, size.height}, image.fit).unwrap();
+        auto placed = place_image(extent, {0, 0, size.width, size.height}, image.fit).unwrap();
         placed.local_to_node = node.modifier_content_transform;
         return Some(rstd::move(placed));
     }
     auto padding = node.style.layout.padding;
-    return Some(place_image(*image.data,
+    return Some(place_image(extent,
                             {padding, padding, limit(node.measured.width - 2 * padding, node.measured.width),
                              limit(node.measured.height - 2 * padding, node.measured.height)},
                             image.fit)
@@ -111,6 +114,16 @@ auto UiDocument::set_image(UiId id, Option<ImageData> data) -> Result<empty, UiE
     if (value_occupied(*node, UiValueProperty::Image))
         return Err(UiError::PropertyOwned);
     write_image(id, *node, rstd::move(data));
+    return Ok(empty{});
+}
+
+auto UiDocument::set_resident_image(UiId id, Option<ImageResidentRequest> request) -> Result<empty, UiError> {
+    if (layout_active_ || painting_ || evaluating_ || editing_) return Err(UiError::Routing);
+    auto node = resolve(id);
+    if (!node) return Err(UiError::InvalidId);
+    if (!node->image || (request && !request->valid())) return Err(UiError::InvalidValue);
+    if (value_occupied(*node, UiValueProperty::Image)) return Err(UiError::PropertyOwned);
+    write_image(id, *node, None<ImageData>(), request);
     return Ok(empty{});
 }
 
@@ -204,12 +217,20 @@ auto UiDocument::paint_content(UiId id, Node &node, DisplayListRecorder &recorde
         recorder.text(TextLayout(*text.layout), origin, text.color, text.effects, TextColors(text.colors),
                       TextDecorations(text.decorations), TextInlineImages(text.inline_images));
     }
-    if (node.image.is_some() && (*node.image)->data.is_some()) {
-        auto &image = **node.image;
-        auto placed = chained ? place_image(*image.data, {0, 0, size.width, size.height}, image.fit).unwrap()
-                              : *place_image_content(node);
-        recorder.image(ImageData(*image.data), placed.destination, placed.source, image.sampling, image.tint,
-                       ImageEdges::All, false, ImageBlend::SourceOver, image.radial);
+    if (node.image) {
+        const auto &image = **node.image;
+        const auto descriptor = image.descriptor();
+        if (descriptor.valid()) {
+            const Size extent{Scalar(descriptor.width()), Scalar(descriptor.height())};
+            auto placed = chained ? place_image(extent, {0, 0, size.width, size.height}, image.fit).unwrap()
+                                  : *place_image_content(node);
+            if (image.resident)
+                recorder.resident_image(*image.resident, placed.destination, placed.source, image.sampling,
+                                        image.tint, ImageEdges::All, false, ImageBlend::SourceOver, image.radial);
+            else
+                recorder.image(ImageData(*image.data), placed.destination, placed.source, image.sampling,
+                               image.tint, ImageEdges::All, false, ImageBlend::SourceOver, image.radial);
+        }
     }
     if (node.scene.is_some()) {
         const auto &scene = **node.scene;

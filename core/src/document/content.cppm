@@ -11,6 +11,12 @@ struct DocumentImageContent {
     ImageSampling sampling{ImageSampling::Linear};
     Color tint{1, 1, 1, 1};
     ImageRadialFill radial;
+    Option<ImageResidentRequest> resident;
+
+    auto descriptor() const -> ImageResidentRef {
+        if (resident) return resident->image;
+        return data ? data->resident_ref() : ImageResidentRef{};
+    }
 };
 
 struct DocumentSceneContent {

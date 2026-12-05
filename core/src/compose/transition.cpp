@@ -173,7 +173,8 @@ auto snapshot(UiSession &session, UiId node) -> Rc<GhostPaint> {
         for (const auto &op : ops) {
             if (op.is_BackdropBlur() || op.is_BackdropEffect() || op.is_External() || op.is_Effect())
                 return false;
-            if ((op.is_Image() || op.is_Text() || op.is_Path() || op.is_PathClip()) && ++resources > usize(256))
+            if ((op.is_Image() || op.is_ResidentImage() || op.is_Text() || op.is_Path() || op.is_PathClip()) &&
+                ++resources > usize(256))
                 return false;
         }
         for (auto child : item->stacking_order())

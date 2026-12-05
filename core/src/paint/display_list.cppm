@@ -58,7 +58,11 @@ class DrawOp {
               (Image, (ImageData data; Rect destination; Rect source; ImageSampling sampling;
                        Color tint; ImageEdges edges; bool clamp_source;
                        ImageBlend blend{ImageBlend::SourceOver}; ImageRadialFill radial{};
-                       DrawColorSource color_source{DrawColorSource::Fixed};)),
+                       DrawColorSource color_source{DrawColorSource::Fixed}; bool snap_to_pixel{};)),
+              (ResidentImage, (ImageResidentRequest request; Rect destination; Rect source; ImageSampling sampling;
+                               Color tint; ImageEdges edges; bool clamp_source;
+                               ImageBlend blend{ImageBlend::SourceOver}; ImageRadialFill radial{};
+                               DrawColorSource color_source{DrawColorSource::Fixed}; bool snap_to_pixel{};)),
               (External, (ContentSource source; Rect destination; ImageFit fit;
                           ImageSampling sampling; Color placeholder;
                           ImageBlend blend{ImageBlend::SourceOver};)),
@@ -428,7 +432,7 @@ class Canvas {
         for (const auto &placed : placed_images) {
             const auto &source = inline_images.images()[usize(placed.image)];
             image(ImageData(source.image), placed.destination, source.source, source.sampling, source.tint,
-                  ImageEdges::All, true, source.blend);
+                  ImageEdges::All, true, source.blend, {}, DrawColorSource::Fixed, source.snap_to_pixel);
         }
         for (const auto &decoration : geometry)
             if (decoration.foreground)
@@ -437,7 +441,7 @@ class Canvas {
     void image(ImageData data, Rect destination, Rect source, ImageSampling sampling = ImageSampling::Linear,
                Color tint = {1, 1, 1, 1}, ImageEdges edges = ImageEdges::All, bool clamp_source = false,
                ImageBlend blend = ImageBlend::SourceOver, ImageRadialFill radial = {},
-               DrawColorSource color_source = DrawColorSource::Fixed) {
+               DrawColorSource color_source = DrawColorSource::Fixed, bool snap_to_pixel = false) {
         if (!active())
             return;
         if (!radial.valid() || !valid(blend) || !valid(color_source) || static_cast<unsigned>(edges) > 15 ||
@@ -451,7 +455,27 @@ class Canvas {
         include(destination);
         frame_queries_ = true;
         operations_.push(DrawOp::Image(rstd::move(data), destination, source, sampling, tint, edges, clamp_source,
-                                       blend, radial, color_source));
+                                       blend, radial, color_source, snap_to_pixel));
+    }
+    // A missing texture contributes no pixels; the renderer reports the attempted binding by ticket.
+    void resident_image(ImageResidentRequest request, Rect destination, Rect source,
+                        ImageSampling sampling = ImageSampling::Linear, Color tint = {1, 1, 1, 1},
+                        ImageEdges edges = ImageEdges::All, bool clamp_source = false,
+                        ImageBlend blend = ImageBlend::SourceOver, ImageRadialFill radial = {},
+                        DrawColorSource color_source = DrawColorSource::Fixed, bool snap_to_pixel = false) {
+        if (!active()) return;
+        if (!request.valid() || !radial.valid() || !valid(blend) || !valid(color_source) ||
+            static_cast<unsigned>(edges) > 15 || !tint.valid() || !destination.valid() ||
+            !request.image.valid_source(source) ||
+            (sampling != ImageSampling::Nearest && sampling != ImageSampling::Linear)) {
+            reject(RecordingError::InvalidValue);
+            return;
+        }
+        if (radial.amount == 0) return;
+        include(destination);
+        frame_queries_ = true;
+        operations_.push(DrawOp::ResidentImage(request, destination, source, sampling, tint, edges, clamp_source,
+                                               blend, radial, color_source, snap_to_pixel));
     }
     void nine_patch(const ImageRegion &region, const NinePatchSpec &spec, Rect destination, Color tint = {1, 1, 1, 1},
                     ImageSampling sampling = ImageSampling::Linear, ImageBlend blend = ImageBlend::SourceOver,

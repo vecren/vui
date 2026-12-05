@@ -10,13 +10,15 @@ struct TextInlineImage {
     Color tint{1, 1, 1, 1};
     ImageSampling sampling{ImageSampling::Linear};
     ImageBlend blend{ImageBlend::SourceOver};
+    // Align the image's painted edges to physical pixels without changing its layout box or sampling.
+    bool snap_to_pixel{};
     auto valid() const -> bool {
         return image.valid_source(source) && source.width > 0 && source.height > 0 && tint.valid() &&
                (sampling == ImageSampling::Nearest || sampling == ImageSampling::Linear) && vui::valid(blend);
     }
     auto operator==(const TextInlineImage &other) const -> bool {
         return image == other.image && source == other.source && tint == other.tint && sampling == other.sampling &&
-               blend == other.blend;
+               blend == other.blend && snap_to_pixel == other.snap_to_pixel;
     }
 };
 struct TextInlineImagePlacement {
@@ -27,12 +29,13 @@ class TextInlineImages {
     struct Data {
         TextInlineObjects objects;
         Vec<TextInlineImage> images;
-        Data(TextInlineObjects objects, Vec<TextInlineImage> images)
-            : objects(rstd::move(objects)), images(rstd::move(images)) {}
+        Vec<Option<Index>> slots;
+        Data(TextInlineObjects objects, Vec<TextInlineImage> images, Vec<Option<Index>> slots)
+            : objects(rstd::move(objects)), images(rstd::move(images)), slots(rstd::move(slots)) {}
     };
     Option<rstd::sync::Arc<Data>> data_;
-    TextInlineImages(TextInlineObjects objects, Vec<TextInlineImage> images)
-        : data_(Some(rstd::sync::Arc<Data>::make(rstd::move(objects), rstd::move(images)))) {}
+    TextInlineImages(TextInlineObjects objects, Vec<TextInlineImage> images, Vec<Option<Index>> slots = {})
+        : data_(Some(rstd::sync::Arc<Data>::make(rstd::move(objects), rstd::move(images), rstd::move(slots)))) {}
 
   public:
     TextInlineImages() = default;
@@ -59,6 +62,31 @@ class TextInlineImages {
             return Ok(TextInlineImages{});
         return Ok(TextInlineImages(rstd::move(objects), rstd::move(checked)));
     }
+    // Empty frames still participate in layout but have no drawing operation.
+    static auto create_pending(TextInlineObjects objects, slice<Option<TextInlineImage>> frames)
+        -> Result<TextInlineImages, TextError> {
+        if (objects.objects().len() != frames.len())
+            return Err(TextError::InvalidValue);
+        Vec<TextInlineImage> images;
+        Vec<Option<Index>> slots;
+        bool pending{};
+        for (const auto &frame : frames) {
+            if (!frame) {
+                slots.push(None());
+                pending = true;
+                continue;
+            }
+            if (!frame->valid())
+                return Err(TextError::InvalidValue);
+            slots.push(Some(static_cast<Index>(images.len().to_primitive())));
+            images.push(TextInlineImage(*frame));
+        }
+        if (frames.is_empty())
+            return Ok(TextInlineImages{});
+        if (!pending)
+            slots.clear();
+        return Ok(TextInlineImages(rstd::move(objects), rstd::move(images), rstd::move(slots)));
+    }
     auto images() const -> slice<TextInlineImage> {
         return data_.is_some() ? (*data_)->images.as_slice() : slice<TextInlineImage>{};
     }
@@ -72,10 +100,13 @@ class TextInlineImages {
             return Err(TextError::InvalidValue);
         Vec<TextInlineImagePlacement> result;
         for (const auto &box : layout.inline_boxes()) {
+            auto image = data_ && !(*data_)->slots.is_empty() ? (*data_)->slots[usize(box.object)] : Some(Index(box.object));
+            if (!image)
+                continue;
             Rect bounds{box.ink.x + origin.x, box.ink.y + origin.y, box.ink.width, box.ink.height};
             if (!bounds.valid())
                 return Err(TextError::InvalidValue);
-            result.push(TextInlineImagePlacement{box.object, bounds});
+            result.push(TextInlineImagePlacement{*image, bounds});
         }
         return Ok(rstd::move(result));
     }
@@ -83,7 +114,8 @@ class TextInlineImages {
         if (data_.is_none() || other.data_.is_none())
             return data_.is_none() && other.data_.is_none();
         return rstd::sync::Arc<Data>::ptr_eq(*data_, *other.data_) ||
-               (objects() == other.objects() && images() == other.images());
+               (objects() == other.objects() && images() == other.images() && (*data_)->slots.as_slice() ==
+                                                                            (*other.data_)->slots.as_slice());
     }
 };
 } // namespace vui

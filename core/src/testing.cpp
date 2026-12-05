@@ -160,6 +160,13 @@ auto same_draw(const FrameDraw &a, const FrameDraw &b) -> bool {
                x.clip == y.clip && x.blend == y.blend && x.radial == y.radial &&
                x.node_to_surface == y.node_to_surface && same_image(x.data, y.data);
     }
+    if (a.is_ResidentImage() && b.is_ResidentImage()) {
+        const auto &x = a.as_ResidentImage(), &y = b.as_ResidentImage();
+        return x.image == y.image && x.ticket == y.ticket && x.destination == y.destination && x.source == y.source &&
+               x.sampling == y.sampling && x.tint == y.tint && x.edges == y.edges && x.clamp_source == y.clamp_source &&
+               x.transform == y.transform && x.clip == y.clip && x.blend == y.blend && x.radial == y.radial &&
+               x.node_to_surface == y.node_to_surface && x.snap_to_pixel == y.snap_to_pixel;
+    }
     if (a.is_External() && b.is_External()) {
         const auto &x = a.as_External(), &y = b.as_External();
         return x.destination == y.destination && x.source == y.source && x.sampling == y.sampling &&

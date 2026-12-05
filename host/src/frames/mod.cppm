@@ -54,6 +54,8 @@ struct FrameEvent {
     Option<Serial> presented_ns;
     Option<Serial> platform_frame_id;
     Option<gpu::PresentDamage> damage;
+    // Attempts observed in this completed frame, not in a dropped, rejected or obsolete frame.
+    Vec<ImageResidentResult> resident_images;
     auto completed_view() const -> Option<UiFrame> {
         if (type != FrameEventType::GpuComplete || !view || present == Some(gpu::PresentStatus::OutOfDate) ||
             present == Some(gpu::PresentStatus::Rejected))
@@ -216,8 +218,15 @@ template <class Backend = gpu::Renderer> class FrameExecutor {
         event.platform_frame_id = active_->timing.platform_frame_id;
         if (active_->view)
             event.view = Some(UiFrame(*active_->view));
-        if (type == FrameEventType::GpuComplete)
+        if (type == FrameEventType::GpuComplete) {
             event.present = active_->present;
+            if constexpr (requires { renderer_.take_resident_image_results(); }) {
+                auto results = renderer_.take_resident_image_results();
+                if (!obsolete(active_->frame) && event.present != Some(gpu::PresentStatus::OutOfDate) &&
+                    event.present != Some(gpu::PresentStatus::Rejected))
+                    event.resident_images = rstd::move(results);
+            }
+        }
         if (active_->inputs.is_some()) {
             event.inputs = Some(InputTimings(*active_->inputs));
             event.observed = Some(rstd::time::Instant::now());

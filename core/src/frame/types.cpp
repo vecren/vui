@@ -8,6 +8,22 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+auto image_raster_destination(Rect destination, Transform transform, Scalar scale_x, Scalar scale_y) -> Rect {
+    if (transform.b != 0 || transform.c != 0 || transform.a <= 0 || transform.d <= 0 ||
+        !transform.valid() || !finite(scale_x) || !finite(scale_y) || scale_x <= 0 || scale_y <= 0)
+        return destination;
+
+    // On an exact half-pixel, keep the edge on the side of the pixel the image already covers.
+    const auto snap = [](Scalar value, Scalar scale) { return __builtin_ceil(value * scale - 0.5) / scale; };
+    const auto first = transform.map({destination.x, destination.y});
+    const auto last = transform.map({destination.x + destination.width, destination.y + destination.height});
+    const auto left = snap(first.x, scale_x), right = snap(last.x, scale_x);
+    const auto top = snap(first.y, scale_y), bottom = snap(last.y, scale_y);
+    const Rect aligned{(left - transform.tx) / transform.a, (top - transform.ty) / transform.d,
+                       (right - left) / transform.a, (bottom - top) / transform.d};
+    return aligned.valid() && aligned.width > 0 && aligned.height > 0 ? aligned : destination;
+}
+
 namespace {
 auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDraw {
     auto gradient = [](const Option<GradientPaint> &paint) -> Option<GradientPaint> {
@@ -43,7 +59,13 @@ auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDr
         const auto &v = draw.as_Image();
         return FrameDraw::Image(ImageData(v.data), v.destination, v.source, v.sampling, v.tint, v.edges, v.clamp_source,
                                 at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.blend, v.radial,
-                                at.map_transform(v.node_to_surface));
+                                at.map_transform(v.node_to_surface), v.snap_to_pixel);
+    }
+    if (draw.is_ResidentImage()) {
+        const auto &v = draw.as_ResidentImage();
+        return FrameDraw::ResidentImage(v.image, v.ticket, v.destination, v.source, v.sampling, v.tint, v.edges,
+                                        v.clamp_source, at.map_transform(v.transform), at.map_clip(v.clip), v.node,
+                                        v.blend, v.radial, at.map_transform(v.node_to_surface), v.snap_to_pixel);
     }
     if (draw.is_BackdropBlur()) {
         const auto &v = draw.as_BackdropBlur();
@@ -454,6 +476,8 @@ auto unsupported_content(const FramePlan &plan, Index first_pass) -> Reason {
                 layer = true;
             else if (draw.is_Shape())
                 complex |= draw.as_Shape().gradient.is_some();
+            else if (draw.is_ResidentImage())
+                complex = true;
             else if (draw.is_Image())
                 complex |= draw.as_Image().blend != ImageBlend::SourceOver;
             else if (!draw.is_Text())
@@ -535,6 +559,7 @@ struct DamageReplay {
     slice<FrameDraw> draws;
     slice<ClipInstance> clips;
     RasterEnvelope raster;
+    Size pixels_per_logical;
     Vec<DamageClip> masks;
 
     auto coverage(usize i) -> Result<Bounds, Reason> {
@@ -555,7 +580,11 @@ struct DamageReplay {
             return bounded(shape.shape.bounds, shape.transform, shape.clip);
         }
         const auto &image = draw.as_Image();
-        return bounded(image.destination, image.transform, image.clip);
+        const auto destination = image.snap_to_pixel
+                                     ? image_raster_destination(image.destination, image.transform,
+                                                                pixels_per_logical.width, pixels_per_logical.height)
+                                     : image.destination;
+        return bounded(destination, image.transform, image.clip);
     }
 
     auto next_text(usize i) const -> usize {
@@ -578,7 +607,7 @@ auto same_draw(const DamageReplay &old, usize i, const DamageReplay &now, usize 
         const auto &a = before.as_Image(), &b = after.as_Image();
         return a.data.id() == b.data.id() && a.destination == b.destination && a.source == b.source &&
                a.sampling == b.sampling && a.tint == b.tint && a.edges == b.edges && a.clamp_source == b.clamp_source &&
-               a.radial == b.radial && same_placement(a, b);
+               a.radial == b.radial && a.snap_to_pixel == b.snap_to_pixel && same_placement(a, b);
     }
     if (before.is_Text() && after.is_Text()) {
         const auto &a = before.as_Text(), &b = after.as_Text();
@@ -655,7 +684,9 @@ auto FramePlan::damage_from(const FramePlan &previous) const -> FrameDamage {
     if (min(width, height) < 0x1p-8 || max(width, height) > 0x1p20 || min(pw, ph) < 1 || max(pw, ph) > 65535)
         return full(Reason::UncertainBounds);
     const RasterEnvelope raster{{0, 0, width, height}, max(width / pw, height / ph)};
-    DamageReplay old{previous.draws(old_pass), previous.clips(), raster}, now{draws(new_pass), clips(), raster};
+    const Size pixels_per_logical{pw / width, ph / height};
+    DamageReplay old{previous.draws(old_pass), previous.clips(), raster, pixels_per_logical},
+        now{draws(new_pass), clips(), raster, pixels_per_logical};
     Bounds damage;
     usize i{}, j{};
     while (true) {
