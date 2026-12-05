@@ -304,7 +304,8 @@ class UiDocument {
     auto arrange_modifier(UiId, usize, Size, Transform, Index) -> Option<UiError>;
     auto paint_content(UiId, Node &, DisplayListRecorder &, bool &) -> Option<UiError>;
     auto paint_modifier(UiId, Node &, usize, DisplayListRecorder &, Transform, bool &) -> Option<UiError>;
-    auto register_modifier(UiId, NodeStateKey, BindingGuard, Box<ModifierReceiver>) -> Result<empty, UiError>;
+    auto register_modifier(UiId, NodeStateKey, BindingGuard, Box<ModifierReceiver>, bool input_position)
+        -> Result<empty, UiError>;
     auto install_subcomposition(UiId, Rc<DocumentSubcomposition>) -> Result<empty, UiError>;
     auto require_subcomposition(UiId, LayoutConstraints) -> Option<UiError>;
     auto require_measurement_subcomposition(UiId, LayoutMeasurements) -> Result<empty, UiError>;
@@ -798,17 +799,21 @@ class UiDocument {
     template <class T>
         requires(rstd::Impled<T, LayoutModifier> || rstd::Impled<T, DrawModifier>)
     auto bind_modifier(UiId id, rstd::rc::Weak<T> receiver, NodeStateKey role) -> Result<Binding, UiError> {
-        return bind_modifier_receiver(id, receiver, role, bindings_.make(receiver));
+        return bind_modifier_receiver(id, receiver, role, bindings_.make(receiver), false);
     }
     template <class T>
         requires(rstd::Impled<T, LayoutModifier> || rstd::Impled<T, DrawModifier>)
     auto bind_modifier(UiId id, BindingReceiver<T> &receiver, NodeStateKey role) -> Result<Binding, UiError> {
-        return bind_modifier_receiver(id, receiver.downgrade(), role, bindings_.make(receiver));
+        return bind_modifier_receiver(id, receiver.downgrade(), role, bindings_.make(receiver), false);
+    }
+    template <class T>
+    auto bind_positioned_modifier(UiId id, BindingReceiver<T> &receiver, NodeStateKey role) -> Result<Binding, UiError> {
+        return bind_modifier_receiver(id, receiver.downgrade(), role, bindings_.make(receiver), true);
     }
 
   private:
     template <class T>
-    auto bind_modifier_receiver(UiId id, rstd::rc::Weak<T> receiver, NodeStateKey role, Binding binding)
+    auto bind_modifier_receiver(UiId id, rstd::rc::Weak<T> receiver, NodeStateKey role, Binding binding, bool input_position)
         -> Result<Binding, UiError> {
         struct Adapter final : ModifierReceiver {
             rstd::rc::Weak<T> receiver;
@@ -850,7 +855,8 @@ class UiDocument {
             id,
             role,
             binding.guard(),
-            Box<ModifierReceiver>::from_raw(rstd::move(adapter).into_raw().template cast<ModifierReceiver>()));
+            Box<ModifierReceiver>::from_raw(rstd::move(adapter).into_raw().template cast<ModifierReceiver>()),
+            input_position);
         if (installed.is_err())
             return Err(installed.unwrap_err());
         return Ok(rstd::move(binding));
@@ -858,7 +864,7 @@ class UiDocument {
 
   public:
     auto set_modifier_order(UiId, Vec<NodeStateKey>) -> Result<empty, UiError>;
-    auto invalidate_modifier(UiId, NodeStateKey) -> Result<empty, UiError>;
+    auto invalidate_modifier(UiId, NodeStateKey, bool requested_placement = false) -> Result<empty, UiError>;
     auto modifier_geometry(UiId, NodeStateKey) -> Result<ModifierGeometry, UiError>;
     auto content_geometry(UiId) -> Result<ModifierGeometry, UiError>;
     auto layout_slot(UiId id) const -> Result<Option<Rect>, UiError>;

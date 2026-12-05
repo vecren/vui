@@ -24,7 +24,8 @@ static auto same_hit_geometry(const UiVisual &a, const UiVisual &b) -> bool {
            a.layout_bounds == b.layout_bounds && p.visible == q.visible && p.transform == q.transform &&
            p.child_transform == q.child_transform && p.clip == q.clip && p.layout_clip == q.layout_clip &&
            p.clip_transform == q.clip_transform && p.layout_clip_transform == q.layout_clip_transform &&
-           a.stacking_children().same_storage(b.stacking_children()) && same_text_links(a, b);
+           a.stacking_children().same_storage(b.stacking_children()) && same_text_links(a, b) &&
+           a.modifier_hit.same_storage(b.modifier_hit);
 }
 
 static auto same_visual(const UiVisual &a, const UiVisual &b) -> bool {
@@ -35,7 +36,8 @@ static auto same_visual(const UiVisual &a, const UiVisual &b) -> bool {
            a.layout_rect == b.layout_rect && a.layout_slot == b.layout_slot && a.hit_self == b.hit_self &&
            a.text_input_area == b.text_input_area && a.text_input_action == b.text_input_action &&
            a.content_geometry.size == b.content_geometry.size &&
-           a.content_geometry.local_to_node == b.content_geometry.local_to_node && same_text_links(a, b);
+           a.content_geometry.local_to_node == b.content_geometry.local_to_node && same_text_links(a, b) &&
+           a.modifier_hit.same_storage(b.modifier_hit);
 }
 
 auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool include_geometry,
@@ -100,6 +102,23 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
     visual.text_input_action = node.style.text_input_action;
     if (include_geometry) {
         visual.content_geometry = resolved_content_geometry(node);
+        ModifierHitGeometry geometry;
+        for (const auto &entry : node.modifiers) {
+            if ((!entry.input_position && !entry.content_clip.enabled) || !entry.binding.alive())
+                continue;
+            auto inverse = entry.local_to_node.inverse();
+            if (!inverse)
+                return Err(UiError::InvalidValue);
+            if (entry.input_position)
+                geometry.regions.push({ entry.role, *inverse, entry.measured, geometry.clips.len() });
+            if (entry.content_clip.enabled)
+                geometry.clips.push({ entry.content_clip, *inverse });
+        }
+        if (!geometry.regions.is_empty() || !geometry.clips.is_empty()) {
+            visual.modifier_hit = previous && previous->modifier_hit && previous->modifier_hit->same_geometry(geometry)
+                                      ? previous->modifier_hit
+                                      : ModifierHitData(rstd::move(geometry));
+        }
         if (node.text) {
             const auto &text = **node.text;
             visual.text_links_revision = text.current_links_revision();

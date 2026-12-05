@@ -19,6 +19,8 @@ class ModifierArrangeContext {
     virtual auto node_id() const -> UiId = 0;
     virtual auto role() const -> NodeStateKey = 0;
     virtual auto desired_content() const -> Size = 0;
+    // Applies in this modifier's coordinates to the remaining content.
+    virtual auto clip_content(Clip) -> Result<empty, UiError> = 0;
     virtual auto place_content(LayoutPlacement) -> Result<empty, UiError> = 0;
 };
 class ModifierDrawContext {

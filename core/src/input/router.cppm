@@ -44,6 +44,8 @@ class EventContext {
     Serial registration_ {};
     bool retiring_ {};
     const Option<BindingGuard> *scroll_behavior_ {};
+    Option<Point> host_local_;
+    bool modifier_contains_ {};
     using ScrollCompletion = rstd::dyn<rstd::FnMut<Point()>>;
     auto defer_scroll_completion(Box<ScrollCompletion> completion) -> Result<empty, InputError>;
     friend class EventRouter;
@@ -101,6 +103,7 @@ class EventRouter {
         explicit BehaviorEntry(UiId id, NodeStateKey key = {}) : target(id), role(key) {}
         Option<BindingGuard> binding;
         InputDelivery delivery { InputDelivery::EverySample };
+        bool input_position {};
         virtual ~BehaviorEntry() = default;
         virtual void invoke(EventContext &, const RoutedEvent &) = 0;
     };
@@ -138,6 +141,11 @@ class EventRouter {
         UiId current, target;
         RoutePhase phase;
     };
+    struct PositionedHover {
+        UiId node;
+        Serial registration;
+        auto operator==(const PositionedHover &) const -> bool = default;
+    };
     struct Pointer {
         Index id {};
         Point position {};
@@ -153,6 +161,7 @@ class EventRouter {
         NativeCaptureResult native_capture { NativeCaptureResult::Unsupported };
         bool inside_window { true };
         Vec<UiId> hover_path;
+        Vec<PositionedHover> positioned_hover;
         bool hover_dirty {}, hit_pending { true };
         Option<UiId> passive_hover;
     };
@@ -227,7 +236,7 @@ class EventRouter {
     }
     auto expired_receivers() const -> bool;
     void prune_routes();
-    usize every_sample_ {}, motion_handlers_ {};
+    usize every_sample_ {}, motion_handlers_ {}, positioned_behaviors_ {};
     void index_routes();
     auto node_routes(UiId id) -> NodeRoutes * {
         index_routes();
@@ -386,12 +395,14 @@ class EventRouter {
     auto eligible(const InputSnapshot &update, UiId id, bool pointer, bool require_focus = true) const -> bool {
         return input_eligible(update, id, pointer, require_focus) && scopes_.allows(update, id, pointer);
     }
-    auto hit_at(const InputSnapshot &snapshot, Point position, bool wheel = false) const -> Option<UiId>;
+    auto hit_at(const InputSnapshot &snapshot, Point position, bool wheel = false) -> Option<UiId>;
+    auto hit_self(const UiVisual &, Point host_local, bool ordinary) -> bool;
     static auto local(const InputSnapshot &update, slice<UiId> route, usize index, Point point) -> Point;
     void refresh_contacts();
     auto pointer(Index id, DeviceId device = 0) -> Pointer *;
     static void record_recipient(Pointer *, const RoutedEvent &, Serial registration, Serial group);
-    void behavior(EventContext &context, const RoutedEvent &event, bool prevented, Pointer *pointer = nullptr);
+    void invoke_positioned(BehaviorEntry &, EventContext &, const RoutedEvent &, const ModifierHitRegion *, bool inside);
+    void behavior(const InputSnapshot &, EventContext &, const RoutedEvent &, bool prevented, Pointer *pointer = nullptr);
     void invoke(const InputSnapshot &update, slice<UiId> nodes, usize index, RoutePhase phase, RouteState &route);
     void bubble(const InputSnapshot &update, Vec<UiId> &nodes, usize cursor, RouteState &route);
     auto route(const InputSnapshot &update, UiId target, InputEvent input, bool direct = false) -> bool;
@@ -430,6 +441,7 @@ class EventRouter {
         -> Result<bool, InputError>;
     static auto event(EventType type, const Pointer &pointer) -> InputEvent;
     void hover(Pointer &pointer, Option<UiId> target);
+    void positioned_hover(Pointer &);
     void passive_hover(Pointer &pointer, Option<UiId> target);
     void clear_hover(Pointer &pointer);
     void update_hover(Pointer &pointer);
@@ -570,7 +582,7 @@ class EventRouter {
         requires rstd::Impled<T, vui::Behavior>
     auto prepare_bind_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref,
                                rstd::rc::Weak<T> receiver, InputDelivery delivery = InputDelivery::EverySample,
-                               NodeStateKey role = {}) -> Result<Binding, InputError> {
+                               NodeStateKey role = {}, bool input_position = false) -> Result<Binding, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || document_.routing())
@@ -601,6 +613,7 @@ class EventRouter {
             }
         };
         auto entry = Box<Entry>::make(target, rstd::move(receiver), binding.guard(), role, delivery);
+        entry.get()->input_position = input_position;
         edit.entries_.push(Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
         edit.bindings_.push(binding.guard());
         behaviors_.reserve(edit.entries_.len());

@@ -209,6 +209,27 @@ auto Element::behavior(BehaviorDeclaration value) && -> Element {
     return rstd::move(*this).with_behavior(rstd::move(value), ModifierKind::Behavior);
 }
 
+auto Element::modifier(const Modifier &value) const & -> Element { return Element(*this).modifier(value); }
+
+auto Element::modifier(const Modifier &value) && -> Element {
+    if (value.is_empty())
+        return rstd::move(*this);
+    auto next = rstd::move(*this).owned();
+    auto &data = *next.data_.get();
+    if (forwards_modifiers(data.kind)) {
+        ElementModifier pending(ModifierKind::OuterChain);
+        pending.chain = value;
+        data.modifiers.push(rstd::move(pending));
+    } else {
+        Vec<BehaviorDeclaration> chain;
+        chain.reserve(value.elements().len() + data.behaviors.len());
+        chain.extend_from_slice(value.elements());
+        chain.append(data.behaviors);
+        data.behaviors = rstd::move(chain);
+    }
+    return next;
+}
+
 auto Element::with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element {
     auto next = rstd::move(*this).owned();
     auto &data = *next.data_.get();
@@ -389,6 +410,9 @@ auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> Co
         case ModifierKind::Behavior:
         case ModifierKind::Semantics:
             value = rstd::move(value).with_behavior(BehaviorDeclaration(*modifier.behavior), modifier.kind);
+            break;
+        case ModifierKind::OuterChain:
+            value = rstd::move(value).modifier(modifier.chain);
             break;
         case ModifierKind::Focus:
             value = rstd::move(value).with_focus(*modifier.focus);

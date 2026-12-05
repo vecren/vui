@@ -1,6 +1,7 @@
 export module vui.compose:element;
 import :types;
-import :modifier.element;
+export import :modifier.element;
+import :modifier.value;
 import :environment;
 import :saveable;
 using namespace rstd::prelude;
@@ -63,14 +64,6 @@ struct ElementFocus {
     Rc<ElementFocusRoute> route, restore_route;
     bool group {};
 };
-struct BehaviorDeclaration {
-    Rc<ErasedModifierNodeElement> element;
-    template <class T>
-        requires(!rstd::mtp::same_as<T, BehaviorDeclaration> && rstd::Impled<T, ModifierNodeElement>)
-    explicit BehaviorDeclaration(T value)
-        : element(Rc<ErasedModifierNodeElement>(new ModifierNodeElementModel<T>(rstd::move(value)))) {}
-};
-
 enum class ModifierKind {
     Style,
     Layout,
@@ -82,6 +75,7 @@ enum class ModifierKind {
     Color,
     Reference,
     Behavior,
+    OuterChain,
     Semantics,
     Focus,
     LinearLayout,
@@ -101,6 +95,7 @@ struct ElementModifier {
     Color color;
     Option<NodeRef> reference;
     Option<BehaviorDeclaration> behavior;
+    Modifier chain;
     Rc<ElementFocus> focus;
     explicit ElementModifier(ModifierKind value) : kind(value) {}
     ElementModifier(const ElementModifier &other)
@@ -109,7 +104,7 @@ struct ElementModifier {
           reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
           behavior(other.behavior.is_some() ? Some(BehaviorDeclaration(*other.behavior))
                                             : None<BehaviorDeclaration>()),
-          focus(other.focus) {}
+          chain(other.chain), focus(other.focus) {}
     ElementModifier(ElementModifier &&) = default;
     auto operator=(ElementModifier other) -> ElementModifier & {
         kind = other.kind;
@@ -119,6 +114,7 @@ struct ElementModifier {
         color = other.color;
         reference = rstd::move(other.reference);
         behavior = rstd::move(other.behavior);
+        chain = rstd::move(other.chain);
         focus = rstd::move(other.focus);
         return *this;
     }
@@ -191,6 +187,9 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto reference(NodeRef) && -> Element;
     auto behavior(BehaviorDeclaration) const & -> Element;
     auto behavior(BehaviorDeclaration) && -> Element;
+    // Wraps this element's existing modifier chain.
+    auto modifier(const Modifier &) const & -> Element;
+    auto modifier(const Modifier &) && -> Element;
     auto with_focus(ElementFocus) && -> Element;
     template <class T>
     auto behavior(T value) const & -> Element {

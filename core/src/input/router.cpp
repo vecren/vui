@@ -133,6 +133,7 @@ void EventRouter::index_routes() {
     }
     every_sample_ = {};
     motion_handlers_ = {};
+    positioned_behaviors_ = {};
     auto row = [&](UiId id) -> NodeRoutes & {
         while (node_routes_.len() <= usize(id.slot))
             node_routes_.push(NodeRoutes {});
@@ -141,8 +142,12 @@ void EventRouter::index_routes() {
     for (usize i {}; i < behaviors_.len(); ++i) {
         const auto &entry = behaviors_[i];
         row(entry->target).behaviors.push(usize(i));
-        if ((entry->binding.is_none() || entry->binding->alive()) && entry->delivery == InputDelivery::EverySample)
-            ++every_sample_;
+        if (!entry->binding || entry->binding->alive()) {
+            if (entry->delivery == InputDelivery::EverySample)
+                ++every_sample_;
+            if (entry->input_position)
+                ++positioned_behaviors_;
+        }
     }
     for (usize i {}; i < handlers_.len(); ++i) {
         const auto &entry = handlers_[i];
@@ -234,7 +239,22 @@ void EventRouter::record_recipient(Pointer *pointer, const RoutedEvent &event, S
     pointer->recipients.push({ registration, group, event.current, event.target, event.phase });
 }
 
-void EventRouter::behavior(EventContext &context, const RoutedEvent &event, bool prevented, Pointer *pointer) {
+void EventRouter::invoke_positioned(BehaviorEntry &entry, EventContext &context, const RoutedEvent &event,
+                                    const ModifierHitRegion *region, bool inside) {
+    auto positioned = event;
+    if (region)
+        positioned.local = region->node_to_local.map(event.local);
+    EventContext scoped(*this, positioned, context.stopped_, context.prevented_, context.remaining_scroll_);
+    scoped.registration_ = entry.registration;
+    scoped.retiring_ = context.retiring_;
+    scoped.scroll_behavior_ = context.scroll_behavior_;
+    scoped.host_local_ = Some(Point(event.local));
+    scoped.modifier_contains_ = inside;
+    entry.invoke(scoped, positioned);
+}
+
+void EventRouter::behavior(const InputSnapshot &snapshot, EventContext &context, const RoutedEvent &event,
+                           bool prevented, Pointer *pointer) {
     auto type = event.input.type;
     if (sharing_ && event.phase == RoutePhase::Bubble)
         for (auto target : shared_targets_)
@@ -247,11 +267,21 @@ void EventRouter::behavior(EventContext &context, const RoutedEvent &event, bool
     if (event.phase != RoutePhase::Capture && (!prevented || cleanup)) {
         auto row = node_routes(event.current);
         if (row) {
+            const auto *visual = snapshot.get(event.current);
+            const auto *geometry = visual ? visual->modifier_hit.get() : nullptr;
+            auto positioned_pointer_event = type == EventType::PointerDown || type == EventType::PointerMove ||
+                                            type == EventType::PointerUp || type == EventType::PointerCancel ||
+                                            type == EventType::CaptureGained || type == EventType::CaptureLost ||
+                                            type == EventType::Wheel;
+            auto inside_position = [&](const BehaviorEntry &entry, const ModifierHitRegion *region) {
+                return !entry.input_position || (region && geometry->contains(*region, event.local));
+            };
             const BehaviorEntry *last = nullptr;
             if (type == EventType::Wheel && wheel_deferral_)
                 for (auto index : row->behaviors) {
                     auto &item = behaviors_[index];
-                    if (item->target == event.current && (item->binding.is_none() || item->binding->alive()))
+                    if (item->target == event.current && (item->binding.is_none() || item->binding->alive()) &&
+                        inside_position(*item, item->input_position && geometry ? geometry->find(item->role) : nullptr))
                         last = item.get();
                 }
             for (auto index : row->behaviors) {
@@ -260,11 +290,43 @@ void EventRouter::behavior(EventContext &context, const RoutedEvent &event, bool
                 if (item->target == event.current && (item->binding.is_none() || item->binding->alive())) {
                     if (context.default_prevented() && !cleanup)
                         break;
+                    const auto positioned = item->input_position && positioned_pointer_event;
+                    const auto *region = positioned && geometry ? geometry->find(item->role) : nullptr;
+                    const bool inside = !positioned || inside_position(*item, region);
+                    auto tracked = pointer;
+                    if (item->input_position) {
+                        if (type == EventType::PointerEnter || type == EventType::PointerLeave)
+                            continue; // Scoped hover is dispatched per registration.
+                        if (positioned && !tracked && event.input.sequence) {
+                            tracked = this->pointer(event.input.pointer, event.input.device);
+                            if (tracked && tracked->sequence != event.input.sequence)
+                                tracked = nullptr;
+                        }
+                        if (positioned) {
+                            bool participating = tracked && tracked->capture_registration == item->registration;
+                            if (tracked && !participating)
+                                for (const auto &recipient : tracked->recipients)
+                                    participating |= recipient.registration == item->registration;
+                            if (type == EventType::PointerUp || type == EventType::PointerCancel ||
+                                type == EventType::CaptureGained || type == EventType::CaptureLost ||
+                                (type == EventType::PointerMove && tracked && (tracked->buttons || tracked->contact))) {
+                                if (!participating)
+                                    continue;
+                            } else if (!inside)
+                                continue;
+                        }
+                    }
                     if (item.get() == last)
                         context.scroll_behavior_ = &item->binding;
                     context.registration_ = item->registration;
-                    record_recipient(pointer, event, item->registration, item->group);
-                    item->invoke(context, event);
+                    if (positioned) {
+                        if (type == EventType::PointerDown || type == EventType::PointerMove || type == EventType::PointerCancel)
+                            record_recipient(tracked, event, item->registration, item->group);
+                        invoke_positioned(*item, context, event, region, inside);
+                    } else {
+                        record_recipient(pointer, event, item->registration, item->group);
+                        item->invoke(context, event);
+                    }
                     context.scroll_behavior_ = nullptr;
                 }
             }
@@ -309,7 +371,7 @@ void EventRouter::invoke(const InputSnapshot &update, slice<UiId> nodes, usize i
             }
         }
     if (allowed)
-        behavior(context, event, route.prevented, route.pointer);
+        behavior(update, context, event, route.prevented, route.pointer);
 }
 
 void EventRouter::bubble(const InputSnapshot &update, Vec<UiId> &nodes, usize cursor, RouteState &route) {
@@ -349,7 +411,7 @@ auto EventRouter::route(const InputSnapshot &update, UiId target, InputEvent inp
                             local(update, nodes.as_slice(), last, input.position),
                             update.revision() };
         EventContext context(*this, event, route.stopped, suppressed, route.remaining);
-        behavior(context, event, true, route.pointer);
+        behavior(update, context, event, true, route.pointer);
     }
     if (!direct)
         bubble(update, nodes, last, route);
@@ -406,8 +468,10 @@ auto EventRouter::event(EventType type, const Pointer &pointer) -> InputEvent {
 }
 
 void EventRouter::hover(Pointer &pointer, Option<UiId> target) {
-    if (pointer.hover == target && !pointer.hover_dirty)
+    if (pointer.hover == target && !pointer.hover_dirty) {
+        positioned_hover(pointer);
         return;
+    }
     auto old = rstd::move(pointer.hover_path);
     if (old.is_empty() && pointer.hover.is_some())
         old = path(*update_, *pointer.hover);
@@ -428,6 +492,77 @@ void EventRouter::hover(Pointer &pointer, Option<UiId> target) {
     for (auto id : next)
         if (!contains(old, id))
             route(*update_, id, event(EventType::PointerEnter, pointer), true);
+    positioned_hover(pointer);
+}
+
+void EventRouter::positioned_hover(Pointer &pointer) {
+    index_routes();
+    if (positioned_behaviors_ == usize() && pointer.positioned_hover.is_empty())
+        return;
+    Vec<PositionedHover> next;
+    Transform to_surface;
+    usize projected {};
+    for (usize index {}; index < pointer.hover_path.len(); ++index) {
+        const auto id = pointer.hover_path[index];
+        const auto *node = update_->get(id);
+        if (!node || !node->modifier_hit || node->modifier_hit->regions.is_empty())
+            continue;
+        const auto row = node_routes(id);
+        if (!row || !scopes_.allows(*update_, id, true))
+            continue;
+        for (; projected <= index; ++projected)
+            to_surface = to_surface * visual_to_parent(*update_, *update_->get(pointer.hover_path[projected]));
+        const auto inverse = to_surface.inverse();
+        if (!inverse)
+            continue;
+        const auto local_position = inverse->map(pointer.position);
+        const auto &geometry = *node->modifier_hit.get();
+        for (auto entry_index : row->behaviors) {
+            const auto &entry = *behaviors_[entry_index];
+            if (!entry.input_position || entry.target != id || (entry.binding && !entry.binding->alive()))
+                continue;
+            const auto *region = geometry.find(entry.role);
+            if (region && geometry.contains(*region, local_position))
+                next.push({ id, entry.registration });
+        }
+    }
+    auto contains = [](const Vec<PositionedHover> &set, const PositionedHover &candidate) {
+        for (const auto &entry : set)
+            if (entry == candidate)
+                return true;
+        return false;
+    };
+    auto notify = [&](const PositionedHover &hovered, bool entered) {
+        const auto row = node_routes(hovered.node);
+        const auto *node = update_->get(hovered.node);
+        if (!row || !node)
+            return;
+        auto transform = update_->local_to_surface(hovered.node);
+        auto inverse = transform ? transform->inverse() : None<Transform>();
+        if (!inverse)
+            return;
+        for (auto index : row->behaviors) {
+            auto &entry = *behaviors_[index].get();
+            if (entry.registration != hovered.registration || (entry.binding && !entry.binding->alive()))
+                continue;
+            RoutedEvent hovered_event { event(entered ? EventType::PointerEnter : EventType::PointerLeave, pointer),
+                                        hovered.node, hovered.node, RoutePhase::Target, inverse->map(pointer.position),
+                                        update_->revision() };
+            bool stopped {}, prevented {};
+            Point remaining;
+            EventContext context(*this, hovered_event, stopped, prevented, remaining);
+            const auto region = node->modifier_hit ? node->modifier_hit->find(entry.role) : nullptr;
+            invoke_positioned(entry, context, hovered_event, region, entered);
+            return;
+        }
+    };
+    auto old = rstd::exchange(pointer.positioned_hover, rstd::move(next));
+    for (auto i = old.len(); i > usize(); --i)
+        if (!contains(pointer.positioned_hover, old[i - usize(1)]))
+            notify(old[i - usize(1)], false);
+    for (const auto &entry : pointer.positioned_hover)
+        if (!contains(old, entry))
+            notify(entry, true);
 }
 
 void EventRouter::passive_hover(Pointer &pointer, Option<UiId> target) {
@@ -475,7 +610,9 @@ void EventRouter::update_hover(Pointer &pointer) {
         target = HitTest::target_at_observing(*update_, pointer.position, [](UiId) {
             return true;
         },
-                                              observe);
+                                              observe, [this](const UiVisual &node, Point local, bool ordinary) {
+                                                  return hit_self(node, local, ordinary);
+                                              });
         if (target && !scopes_.allows(*update_, *target, true))
             target = None();
     } else
@@ -589,7 +726,6 @@ void EventRouter::capture_native(Pointer &pointer, bool enabled) {
 void EventRouter::release(Pointer &pointer, bool shared) {
     auto owners = shared ? arena_.owners({ pointer.device, pointer.id }) : Vec<UiId> {};
     auto previous = pointer.capture.take();
-    pointer.capture_registration = 0;
     if (previous.is_some()) {
         arena_.clear_capture({ pointer.device, pointer.id });
         capture_native(pointer, false);
@@ -600,6 +736,7 @@ void EventRouter::release(Pointer &pointer, bool shared) {
         for (auto target : owners)
             if (previous != Some(UiId(target)))
                 route(*update_, target, event(EventType::CaptureLost, pointer), true);
+    pointer.capture_registration = 0;
 }
 
 void EventRouter::cancel(Pointer &pointer, CancelReason reason) {
@@ -1381,6 +1518,14 @@ auto EventRouter::cancel_retiring_registrations(slice<BehaviorEntry *> retiring_
         Point remaining {};
         EventContext context(*this, cancelled, stopped, prevented, remaining);
         context.retiring_ = true;
+        if constexpr (requires { registration.input_position; }) {
+            if (registration.input_position) {
+                const auto *node = update_->get(recipient.current);
+                const auto *region = node && node->modifier_hit ? node->modifier_hit->find(registration.role) : nullptr;
+                invoke_positioned(registration, context, cancelled, region, false);
+                return;
+            }
+        }
         registration.invoke(context, cancelled);
     };
     for (auto &pointer : pointers_) {
@@ -1705,15 +1850,48 @@ auto EventRouter::pass_wheel_through(UiId target) -> Result<Binding, InputError>
     return Ok(rstd::move(binding));
 }
 
-auto EventRouter::hit_at(const InputSnapshot &snapshot, Point position, bool wheel) const -> Option<UiId> {
+auto EventRouter::hit_self(const UiVisual &node, Point local, bool ordinary) -> bool {
+    if (!node.modifier_hit || node.modifier_hit->regions.is_empty())
+        return ordinary;
+    const auto row = node_routes(node.id);
+    if (!row)
+        return false;
+    const auto &geometry = *node.modifier_hit.get();
+    for (auto index : row->behaviors) {
+        const auto &entry = *behaviors_[index];
+        if (entry.target != node.id || (entry.binding && !entry.binding->alive()))
+            continue;
+        if (!entry.input_position) {
+            if (ordinary)
+                return true;
+            continue;
+        }
+        const auto *region = geometry.find(entry.role);
+        if (region && geometry.contains(*region, local))
+            return true;
+    }
+    if (ordinary)
+        for (auto index : row->handlers) {
+            const auto &entry = *handlers_[index];
+            if (entry.target == node.id && entry.active && (!entry.binding || entry.binding->alive()))
+                return true;
+        }
+    return false;
+}
+
+auto EventRouter::hit_at(const InputSnapshot &snapshot, Point position, bool wheel) -> Option<UiId> {
     auto include = [&](UiId node) {
-        for (const auto &entry : wheel_pass_through_)
-            if (entry.target == node && entry.guard.alive())
-                return false;
+        if (wheel)
+            for (const auto &entry : wheel_pass_through_)
+                if (entry.target == node && entry.guard.alive())
+                    return false;
         return true;
     };
-    auto target = wheel && !wheel_pass_through_.is_empty() ? HitTest::target_at(snapshot, position, include)
-                                                           : HitTest::target_at(snapshot, position);
+    empty ignore;
+    auto target = HitTest::target_at_observing(snapshot, position, include, ignore,
+                                                [this](const UiVisual &node, Point local, bool ordinary) {
+                                                    return hit_self(node, local, ordinary);
+                                                });
     return target.is_some() && scopes_.allows(snapshot, *target, true) ? target : None<UiId>();
 }
 
@@ -2828,7 +3006,7 @@ auto EventContext::write_clipboard(ref<str> text) -> Result<empty, ClipboardErro
 auto EventContext::visual(UiId id) const -> const UiVisual * { return router_.update_->get(id); }
 auto EventContext::content_position() const -> Option<Point> {
     auto node = visual(event_.current);
-    return node ? node->content_position(event_.local) : None<Point>();
+    return node ? node->content_position(host_local_ ? *host_local_ : event_.local) : None<Point>();
 }
 auto EventContext::completed_content(UiId id, Serial source_id) const -> Result<Option<FrameContent>, FrameError> {
     return router_.completed_content(id, source_id);
@@ -2838,7 +3016,14 @@ auto EventContext::completed_image(UiId id, Serial image_id) const -> Result<Opt
     return router_.completed_image(id, image_id);
 }
 auto EventContext::hit_within() const -> bool {
-    auto hit = HitTest::target_at(*router_.update_, event_.input.position);
+    if (host_local_ && !modifier_contains_)
+        return false;
+    const auto snapshot = &*router_.update_;
+    empty ignore;
+    auto hit = HitTest::target_at_observing(*snapshot, event_.input.position, [](UiId) { return true; }, ignore,
+                                            [this](const UiVisual &node, Point local, bool ordinary) {
+                                                return router_.hit_self(node, local, ordinary);
+                                            });
     if (hit.is_none())
         return false;
     auto cursor = hit;

@@ -12,7 +12,7 @@ struct HitResult {
 class HitTest {
     template <class Snapshot>
     static auto target(const Snapshot &update, UiId id, Point parent_point, Index depth, const auto &include,
-                       auto &observe)
+                       auto &observe, const auto &self)
         -> Option<UiId> {
         if (depth >= 256 || !include(id))
             return None();
@@ -36,11 +36,12 @@ class HitTest {
                 return None();
         }
         const auto children = node->stacking_order();
-        if (!children.is_empty()) {
+        if (!children.is_empty() && (!node->modifier_hit ||
+                                     node->modifier_hit->inside_clips(local, node->modifier_hit->clips.len()))) {
             if (auto to_child_space = node->properties.child_transform.inverse()) {
                 const auto child_point = to_child_space->map(local);
                 for (auto i = children.len(); i > usize(); --i) {
-                    auto hit = target(update, children[i - usize(1)], child_point, depth + 1, include, observe);
+                    auto hit = target(update, children[i - usize(1)], child_point, depth + 1, include, observe, self);
                     if (hit.is_some()) {
                         if constexpr (requires { observe(id); })
                             if (node->layout_bounds.contains(local))
@@ -53,11 +54,9 @@ class HitTest {
         if constexpr (requires { observe(id); })
             if (node->layout_bounds.contains(local))
                 observe(id);
-        if (!node->hit_self || !node->layout_bounds.contains(local))
-            return None();
-        if (node->text_links_revision && !node->text_link_at(local))
-            return None();
-        return Some(UiId(id));
+        const bool ordinary = node->hit_self && node->layout_bounds.contains(local) &&
+                              (!node->text_links_revision || node->text_link_at(local).is_some());
+        return self(*node, local, ordinary) ? Some(UiId(id)) : None<UiId>();
     }
 
   public:
@@ -76,9 +75,22 @@ class HitTest {
     template <class Snapshot>
     static auto target_at_observing(const Snapshot &update, Point point, const auto &include, auto &observe)
         -> Option<UiId> {
+        return target_at_observing(update, point, include, observe, [](const UiVisual &node, Point local, bool ordinary) {
+            if (ordinary)
+                return true;
+            if (node.modifier_hit)
+                for (const auto &region : node.modifier_hit->regions)
+                    if (node.modifier_hit->contains(region, local))
+                        return true;
+            return false;
+        });
+    }
+    template <class Snapshot>
+    static auto target_at_observing(const Snapshot &update, Point point, const auto &include, auto &observe,
+                                    const auto &self) -> Option<UiId> {
         if (!finite(point.x) || !finite(point.y) || update.root().is_none())
             return None();
-        return target(update, *update.root(), point, 0, include, observe);
+        return target(update, *update.root(), point, 0, include, observe, self);
     }
     template <class Snapshot>
     static auto at(const Snapshot &update, Point point) -> Option<HitResult> {

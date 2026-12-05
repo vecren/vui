@@ -51,6 +51,62 @@ class UiChildren {
         return ids_ ? other.ids_ && Storage::ptr_eq(*ids_, *other.ids_) : !other.ids_;
     }
 };
+struct ModifierHitRegion {
+    NodeStateKey role;
+    Transform node_to_local;
+    Size size;
+    usize enclosing_clips;
+    auto operator==(const ModifierHitRegion &) const -> bool = default;
+};
+struct ModifierHitClip {
+    Clip clip;
+    Transform node_to_local;
+    auto operator==(const ModifierHitClip &) const -> bool = default;
+};
+struct ModifierHitGeometry {
+    Vec<ModifierHitRegion> regions;
+    Vec<ModifierHitClip> clips;
+
+    auto find(NodeStateKey role) const -> const ModifierHitRegion * {
+        for (const auto &region : regions)
+            if (region.role == role)
+                return &region;
+        return nullptr;
+    }
+    auto inside_clips(Point local, usize count) const -> bool {
+        for (usize index {}; index < count; ++index)
+            if (!clips[index].clip.contains(clips[index].node_to_local.map(local)))
+                return false;
+        return true;
+    }
+    auto contains(const ModifierHitRegion &region, Point host_local) const -> bool {
+        const Rect bounds { 0, 0, region.size.width, region.size.height };
+        return bounds.contains(region.node_to_local.map(host_local)) && inside_clips(host_local, region.enclosing_clips);
+    }
+    auto same_geometry(const ModifierHitGeometry &other) const -> bool {
+        return regions.as_slice() == other.regions.as_slice() && clips.as_slice() == other.clips.as_slice();
+    }
+};
+class ModifierHitData {
+    using Storage = rstd::sync::Arc<ModifierHitGeometry>;
+    Option<Storage> value_;
+
+  public:
+    ModifierHitData() = default;
+    explicit ModifierHitData(ModifierHitGeometry geometry) : value_(Some(Storage::make(rstd::move(geometry)))) {}
+    ModifierHitData(const ModifierHitData &other) : value_(other ? Some(other.value_->clone()) : None<Storage>()) {}
+    auto operator=(ModifierHitData other) -> ModifierHitData & {
+        value_ = rstd::move(other.value_);
+        return *this;
+    }
+    ModifierHitData(ModifierHitData &&) = default;
+    explicit operator bool() const { return bool(value_); }
+    auto get() const -> const ModifierHitGeometry * { return value_ ? &**value_ : nullptr; }
+    auto operator->() const -> const ModifierHitGeometry * { return get(); }
+    auto same_storage(const ModifierHitData &other) const -> bool {
+        return value_ ? other.value_ && Storage::ptr_eq(*value_, *other.value_) : !other.value_;
+    }
+};
 struct UiVisual {
     UiId id;
     RenderProperties properties;
@@ -71,6 +127,7 @@ struct UiVisual {
     TextLinkProjection text_links;
     Point text_links_origin;
     Serial text_links_revision {}; // Nonzero for declared links even when none are visible.
+    ModifierHitData modifier_hit;
     auto stacking_children() const -> const UiChildren & {
         return stacked_children.is_empty() ? children : stacked_children;
     }

@@ -71,4 +71,12 @@ struct ModifierNodeElementModel final : ErasedModifierNodeElement {
         return rstd::as<ModifierNodeElement>(value).update(receiver, context);
     }
 };
+
+struct BehaviorDeclaration {
+    Rc<ErasedModifierNodeElement> element;
+    template <class T>
+        requires (!rstd::mtp::same_as<T, BehaviorDeclaration> && rstd::Impled<T, ModifierNodeElement>)
+    explicit BehaviorDeclaration(T value)
+        : element(Rc<ErasedModifierNodeElement>(new ModifierNodeElementModel<T>(rstd::move(value)))) {}
+};
 } // namespace vui::compose

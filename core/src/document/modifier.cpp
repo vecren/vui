@@ -66,6 +66,7 @@ struct UiDocument::ModifierArrange final : ModifierArrangeContext {
     usize index;
     Index depth;
     Transform local_to_node;
+    Clip clip;
     bool called {};
     Option<UiError> error;
     ModifierArrange(UiDocument &owner, UiId target, usize position, Index level, Transform mapping)
@@ -73,13 +74,26 @@ struct UiDocument::ModifierArrange final : ModifierArrangeContext {
     auto node_id() const -> UiId override { return id; }
     auto role() const -> NodeStateKey override { return document.resolve(id)->modifiers[index].role; }
     auto desired_content() const -> Size override { return document.resolve(id)->modifiers[index].content_desired; }
+    auto clip_content(Clip value) -> Result<empty, UiError> override {
+        if (called || !value.valid()) {
+            error = Some(UiError::InvalidValue);
+            return Err(*error);
+        }
+        clip = value;
+        return Ok(empty {});
+    }
     auto place_content(LayoutPlacement placement) -> Result<empty, UiError> override {
         if (called || !placement.valid() || placement.local_to_slot.inverse().is_none()) {
             error = Some(UiError::InvalidValue);
             return Err(*error);
         }
         called = true;
-        auto &entry = document.resolve(id)->modifiers[index];
+        auto &node = *document.resolve(id);
+        auto &entry = node.modifiers[index];
+        if (entry.content_clip != clip) {
+            entry.content_clip = clip;
+            node.paint_dirty = true;
+        }
         entry.content_placement = placement;
         Transform offset { 1, 0, 0, 1, placement.slot.x, placement.slot.y };
         auto mapping = local_to_node * offset * placement.local_to_slot;
@@ -153,6 +167,9 @@ struct UiDocument::ModifierDraw final : ModifierDrawContext {
             return Err(*error);
         }
         recorder.save();
+        const auto &clip = node.modifiers[index].content_clip;
+        if (clip.enabled)
+            recorder.clip(clip.shape);
         recorder.transform(*inverse * coordinates);
         error = document.paint_modifier(id, node, next, recorder, coordinates, repaint);
         recorder.restore();
@@ -177,7 +194,8 @@ auto UiDocument::paint_modifier(UiId id, Node &node, usize index, DisplayListRec
     return result.is_err() ? Some(result.unwrap_err()) : None<UiError>();
 }
 
-auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard binding, Box<ModifierReceiver> receiver)
+auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard binding, Box<ModifierReceiver> receiver,
+                                   bool input_position)
     -> Result<empty, UiError> {
     if (!can_route())
         return Err(UiError::Routing);
@@ -203,7 +221,8 @@ auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard bind
             ++i;
     }
     track_binding(id, binding);
-    node->modifiers.push(DocumentModifier { role, rstd::move(binding), rstd::move(receiver) });
+    node->modifiers.push(DocumentModifier { .role = role, .binding = rstd::move(binding), .receiver = rstd::move(receiver),
+                                             .input_position = input_position });
     node->paint_dirty = true;
     changed(true, Some(id));
     return Ok(empty {});
@@ -251,7 +270,7 @@ auto UiDocument::set_modifier_order(UiId id, Vec<NodeStateKey> order) -> Result<
     return Ok(empty {});
 }
 
-auto UiDocument::invalidate_modifier(UiId id, NodeStateKey role) -> Result<empty, UiError> {
+auto UiDocument::invalidate_modifier(UiId id, NodeStateKey role, bool requested_placement) -> Result<empty, UiError> {
     if (!can_route())
         return Err(UiError::Routing);
     auto node = resolve(id);
@@ -261,6 +280,8 @@ auto UiDocument::invalidate_modifier(UiId id, NodeStateKey role) -> Result<empty
         if (entry.role == role && entry.binding.alive()) {
             node->paint_dirty |= entry.receiver->drawing();
             const bool layout = entry.receiver->layout();
+            if (requested_placement && !layout)
+                return invalidate_placement(id);
             changed(layout, Some(id), "invalidate_modifier", layout && !layout_dirty_ && collect_trace_ ? entry.receiver->diagnostic_type() : "");
             return Ok(empty {});
         }

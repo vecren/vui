@@ -11,5 +11,7 @@ struct DocumentModifier {
     Size desired, content_desired, measured;
     Transform local_to_node;
     LayoutPlacement content_placement;
+    Clip content_clip;
+    bool input_position {};
 };
 }

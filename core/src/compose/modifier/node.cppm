@@ -10,19 +10,24 @@ class BehaviorContext {
     UiId target_;
     NodeStateKey role_;
     rstd::rc::Weak<ComposeSignal> signal_;
-    bool draw_requested_ {}, layout_requested_ {};
+    bool draw_requested_ {}, layout_requested_ {}, placement_requested_ {};
     friend class CompositionRuntime;
 
     auto apply_invalidation(bool automatic = false) -> Result<empty, UiError> {
         const bool layout = rstd::exchange(layout_requested_, false);
         const bool draw = rstd::exchange(draw_requested_, false);
+        const bool placement = rstd::exchange(placement_requested_, false) && !layout;
         if (layout) {
             auto invalidated = document().invalidate_layout(target_);
             if (invalidated.is_err())
                 return invalidated;
         }
         if (automatic) {
-            auto invalidated = document().invalidate_modifier(target_, role_);
+            auto invalidated = document().invalidate_modifier(target_, role_, placement);
+            if (invalidated.is_err())
+                return invalidated;
+        } else if (placement) {
+            auto invalidated = document().invalidate_placement(target_);
             if (invalidated.is_err())
                 return invalidated;
         }
@@ -42,6 +47,7 @@ class BehaviorContext {
     // Requests are applied after a successful update or attach.
     void invalidate_draw() { draw_requested_ = true; }
     void invalidate_layout() { layout_requested_ = true; }
+    void invalidate_placement() { placement_requested_ = true; }
 };
 
 struct ModifierNodeLifecycle {
@@ -88,6 +94,12 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
     BindingReceiver<Node> receiver;
     explicit AttachedModifierNodeModel(Node value) : receiver(rstd::move(value)) {}
 
+    static constexpr bool positioned_input = [] {
+        if constexpr (rstd::Impled<Node, vui::Behavior> && requires { Node::hit_test_at_modifier; })
+            return bool(Node::hit_test_at_modifier);
+        return false;
+    }();
+
     auto attach(BehaviorContext &context) -> ComposeResult<EffectLease> override {
         if constexpr (rstd::Impled<Node, ModifierNodeLifecycle>)
             return rstd::as<ModifierNodeLifecycle>(*receiver.get()).attach(context, receiver.downgrade());
@@ -96,15 +108,19 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
     }
     auto input() const -> bool override { return rstd::Impled<Node, vui::Behavior>; }
     auto modifier() const -> bool override {
-        return rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>;
+        return positioned_input || rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>;
     }
     auto should_auto_invalidate() const -> bool override {
+        if constexpr (!(rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>))
+            return false;
         if constexpr (requires { Node::auto_invalidate; })
             return Node::auto_invalidate;
         return true;
     }
     auto bind_modifier(UiDocument &document, UiId target, NodeStateKey role) -> Result<Binding, UiError> override {
-        if constexpr (rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>)
+        if constexpr (positioned_input)
+            return document.bind_positioned_modifier(target, receiver, role);
+        else if constexpr (rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>)
             return document.bind_modifier(target, receiver, role);
         else
             return Err(UiError::InvalidValue);
@@ -112,7 +128,8 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
     auto prepare_input(EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &document,
                        UiNodeRef target, NodeStateKey role) -> Result<Binding, InputError> override {
         if constexpr (rstd::Impled<Node, vui::Behavior>)
-            return input.prepare_bind_behavior(edit, document, target, receiver.downgrade(), InputDelivery::EverySample, role);
+            return input.prepare_bind_behavior(edit, document, target, receiver.downgrade(), InputDelivery::EverySample, role,
+                                               positioned_input);
         else
             return Err(InputError::InvalidSequence);
     }
