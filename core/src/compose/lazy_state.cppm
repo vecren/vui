@@ -59,6 +59,11 @@ struct LazyScrollPosition {
     Scalar offset {};
 };
 
+struct LazyScrollAvailability {
+    bool can_scroll_forward {}, can_scroll_backward {};
+    friend auto operator==(const LazyScrollAvailability &, const LazyScrollAvailability &) -> bool = default;
+};
+
 struct LazyScrollAnchor {
     Index index {};
     Option<Key> key;
@@ -93,6 +98,7 @@ struct LazyStateObservation {
     state::Graph graph;
     Option<state::Cell<LazyLayoutInfo>> layout;
     Option<state::Cell<Index>> first_index;
+    Option<state::Cell<LazyScrollAvailability>> availability;
 };
 
 using LazyAnchor = LazyScrollAnchor;
@@ -149,6 +155,8 @@ class LazyState {
     }
     auto layout_info_value() const -> Result<state::Value<LazyLayoutInfo>, state::StateError>;
     auto first_visible_index_value() const -> Result<state::Value<Index>, state::StateError>;
+    // A position-only change does not invalidate readers of the boundaries.
+    auto scroll_availability_value() const -> Result<state::Value<LazyScrollAvailability>, state::StateError>;
     auto scroll_position() const -> LazyScrollPosition {
         return { data_->info.first_visible_index, data_->info.first_visible_offset };
     }

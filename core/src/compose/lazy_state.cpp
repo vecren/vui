@@ -31,6 +31,10 @@ auto same_layout(const LazyLayoutInfo &a, const LazyLayoutInfo &b) -> bool {
     return same_entries(a.visible, b.visible) && same_entries(a.range_observations, b.range_observations);
 }
 
+auto scroll_availability(const LazyLayoutInfo &info) -> LazyScrollAvailability {
+    return { info.can_scroll_forward, info.can_scroll_backward };
+}
+
 auto ui_error(state::StateError error) -> UiError {
     if (error == state::StateError::Capacity)
         return UiError::Limit;
@@ -49,8 +53,12 @@ auto prepare_observation(LazyStateData &data) -> Result<empty, state::StateError
     auto index = observation.get()->graph.cell(data.info.first_visible_index);
     if (index.is_err())
         return Err(index.unwrap_err());
+    auto availability = observation.get()->graph.cell(scroll_availability(data.info));
+    if (availability.is_err())
+        return Err(availability.unwrap_err());
     observation.get()->layout = Some(layout.unwrap());
     observation.get()->first_index = Some(index.unwrap());
+    observation.get()->availability = Some(availability.unwrap());
     data.observation = rstd::move(observation);
     return Ok(empty {});
 }
@@ -102,6 +110,15 @@ auto LazyState::first_visible_index_value() const -> Result<state::Value<Index>,
     return Ok(data->observation->first_index->value());
 }
 
+auto LazyState::scroll_availability_value() const
+    -> Result<state::Value<LazyScrollAvailability>, state::StateError> {
+    auto data = data_.clone();
+    auto prepared = prepare_observation(*data.get());
+    if (prepared.is_err())
+        return Err(prepared.unwrap_err());
+    return Ok(data->observation->availability->value());
+}
+
 auto LazyState::scroll_anchor() const -> Option<LazyScrollAnchor> {
     const auto &anchor = data_->pending_anchor ? data_->pending_anchor : data_->anchor;
     if (!anchor)
@@ -139,6 +156,12 @@ auto LazyStateData::publish_layout(LazyLayoutInfo next, Option<LazyAnchor> next_
         return Err(ui_error(layout.unwrap_err()));
     if (info.first_visible_index != next.first_visible_index) {
         auto written = update.set(*observation->first_index, next.first_visible_index);
+        if (written.is_err())
+            return Err(ui_error(written.unwrap_err()));
+    }
+    auto availability = scroll_availability(next);
+    if (availability != scroll_availability(info)) {
+        auto written = update.set(*observation->availability, rstd::move(availability));
         if (written.is_err())
             return Err(ui_error(written.unwrap_err()));
     }
