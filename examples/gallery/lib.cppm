@@ -6,6 +6,7 @@ import :choices;
 import :controls;
 import :lists;
 import :motion;
+import :text;
 import :canvas_recording;
 import :canvas_svg;
 import :canvas_workload;
@@ -21,8 +22,8 @@ namespace cx = vui::compose;
 namespace {
 using namespace examples::gallery::detail;
 
-enum class Page { Controls, Lists, Motion, Canvas };
-constexpr unsigned tab_count = unsigned(Page::Canvas) + 1;
+enum class Page { Controls, Lists, Motion, Canvas, Text };
+constexpr unsigned tab_count = unsigned(Page::Text) + 1;
 
 auto page_title(Page page) -> ref<str> {
     switch (page) {
@@ -30,6 +31,7 @@ auto page_title(Page page) -> ref<str> {
     case Page::Lists: return "Lists"_str;
     case Page::Motion: return "Motion"_str;
     case Page::Canvas: return "Canvas"_str;
+    case Page::Text: return "Text"_str;
     }
     return ""_str;
 }
@@ -92,6 +94,42 @@ struct Tabs {
 
 struct TabButtons { cx::NodeRef nodes[tab_count]; };
 
+struct TabLayout {
+    static constexpr Scalar gap = 6, height = 44;
+    bool vertical;
+
+    auto operator==(const TabLayout &) const -> bool = default;
+
+    auto item_width(Scalar width) const -> Scalar {
+        return vertical ? width : rstd::cmp::max(Scalar(0), (width - (tab_count - 1) * gap) / tab_count);
+    }
+
+    auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
+        const auto width = limits.max_width.unwrap_or(GalleryLayout::sidebar);
+        for (usize i {}; i < context.child_count(); ++i) {
+            auto measured = context.measure_child(i, {Some(item_width(width)), Some(Scalar(height))});
+            if (!measured) return Err(measured.unwrap_err());
+        }
+        return Ok(Size{width, vertical ? tab_count * height + (tab_count - 1) * gap : height});
+    }
+
+    auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+        const auto width = item_width(size.width);
+        for (usize i {}; i < context.child_count(); ++i) {
+            const auto index = Scalar(i.to_primitive());
+            auto placed = context.arrange_child(i, {vertical ? 0 : index * (width + gap),
+                                                    vertical ? index * (height + gap) : 0, width, height});
+            if (!placed) return placed;
+        }
+        return Ok(empty{});
+    }
+
+    auto prepare(cx::PrepareContext &context, Option<UiId> previous, NodeStyle style)
+        -> cx::ComposeResult<UiNodeRef> {
+        return Ok(context.layout_adapter(previous, style, *this));
+    }
+};
+
 struct TabKeys {
     using Node = TabKeys;
     cx::Borrowed<Tabs> tabs;
@@ -124,43 +162,40 @@ struct TabKeys {
     }
 };
 
-auto tab(cx::Borrowed<Tabs> tabs, const TabButtons &buttons, Page page, bool selected, bool desktop, Scalar width)
+auto tab(cx::Borrowed<Tabs> tabs, const TabButtons &buttons, Page page, bool selected, bool desktop)
     -> cx::Element {
     const auto normal = selected ? selected_surface : white(0);
-    auto style = NodeStyleBuilder{}.height(44);
-    if (desktop) style.horizontal(Alignment::Stretch);
-    else style.width(width);
     auto title = label(page_title(page), 14, selected ? foreground : muted, true)
         .style(label_style().horizontal(desktop ? Alignment::Start : Alignment::Center).build());
     if (desktop)
         title = cx::Stack{rstd::move(title)}.style(fill().padding(12).hit_test_visible(false).build());
     auto appearance = ButtonStyleBuilder{}.normal(normal).pressed(pressed_surface).focused(normal).radius(22).build();
     return control_finish(cx::button(rstd::move(title), [tabs, page] { tabs->selected.set(page).unwrap(); }, appearance)
-        .style(style.build()).reference(buttons.nodes[unsigned(page)])
+        .style(NodeStyleBuilder{}.height(TabLayout::height).horizontal(Alignment::Stretch).radius(appearance.radius).build())
+        .reference(buttons.nodes[unsigned(page)])
         .behavior(TabKeys{tabs, buttons, page, desktop}), selected);
 }
 
 [[vui::compose]]
-auto tab_list(cx::Borrowed<Tabs> tabs, Page current, Scalar width, bool desktop, bool show_wordmark) -> cx::Element {
+auto tab_list(cx::Borrowed<Tabs> tabs, Page current, bool desktop, bool show_wordmark) -> cx::Element {
     auto remembered = cx::remember<TabButtons>([] { return TabButtons{}; });
     auto buttons = remembered.get();
     if (buttons.is_err())
         vui::compose::fail(buttons.unwrap_err());
     constexpr Scalar padding = 12;
-    constexpr Scalar spacing = 6;
-    const auto tab_width = rstd::cmp::max(Scalar(0), (width - 2 * padding - (tab_count - 1) * spacing) / tab_count);
     auto items = cx::elements({
-        tab(tabs, **buttons, Page::Controls, current == Page::Controls, desktop, tab_width),
-        tab(tabs, **buttons, Page::Lists, current == Page::Lists, desktop, tab_width),
-        tab(tabs, **buttons, Page::Motion, current == Page::Motion, desktop, tab_width),
-        tab(tabs, **buttons, Page::Canvas, current == Page::Canvas, desktop, tab_width),
+        tab(tabs, **buttons, Page::Controls, current == Page::Controls, desktop),
+        tab(tabs, **buttons, Page::Lists, current == Page::Lists, desktop),
+        tab(tabs, **buttons, Page::Motion, current == Page::Motion, desktop),
+        tab(tabs, **buttons, Page::Canvas, current == Page::Canvas, desktop),
+        tab(tabs, **buttons, Page::Text, current == Page::Text, desktop),
     });
-    auto group = desktop ? cx::Element{cx::Column{rstd::move(items)}} : cx::Element{cx::Row{rstd::move(items)}};
+    auto group = cx::element(TabLayout{desktop}, rstd::move(items));
     Vec<cx::Element> sections;
     if (show_wordmark)
         sections.push(label("vui gallery"_str, 20, foreground, true)
                           .style(label_style().horizontal(desktop ? Alignment::Start : Alignment::Center).build()));
-    sections.push(rstd::move(group).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()).gap(spacing));
+    sections.push(rstd::move(group).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()));
     return cx::Column{rstd::move(sections)}
         .style(fill().padding(padding).background(navigation_surface).build())
         .gap(desktop ? 26 : 10);
@@ -190,15 +225,19 @@ auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::
         auto workload = canvas_workload(canvas_options, canvas_recording, content_width);
         canvas_page = workload;
     }
+    cx::Element text_examples = cx::Stack{};
+    if (current == Page::Text)
+        text_examples = text_page(content_width);
     auto panels =
         cx::Stack{
             tab_panel(Page::Controls, current, controls_page),
             tab_panel(Page::Lists, current, lists_page),
             tab_panel(Page::Motion, current, motion_page),
             tab_panel(Page::Canvas, current, rstd::move(canvas_page)),
+            tab_panel(Page::Text, current, rstd::move(text_examples)),
         }
             .style(fill().hit_self(false).build());
-    auto navigation = tab_list(tabs, current, available.value(), GalleryLayout::wide(available.value()), show_wordmark);
+    auto navigation = tab_list(tabs, current, GalleryLayout::wide(available.value()), show_wordmark);
     auto body = layout_part(GalleryLayout{}, cx::elements({
                                                  rstd::move(navigation),
                                                  label(page_title(current), 30, foreground, true),
@@ -247,8 +286,9 @@ class View {
         return false;
     }
 
-    explicit View(UiSession &session, Option<CanvasLaunch> canvas = {})
-        : session_(session), tabs_{session_, graph_.cell(canvas ? Page::Canvas : Page::Controls).unwrap()},
+    explicit View(UiSession &session, Option<CanvasLaunch> canvas = {}, bool show_text = false)
+        : session_(session),
+          tabs_{session_, graph_.cell(canvas ? Page::Canvas : show_text ? Page::Text : Page::Controls).unwrap()},
           canvas_options_(graph_.cell(CanvasOptions{.particles = canvas ? canvas->particles : detail::canvas_loads[1],
                                                     .scene = canvas ? canvas->scene : CanvasScene::Particles,
                                                     .svg = {.sample = canvas ? canvas->svg_sample : SvgSample::Fill}}).unwrap()) {}
