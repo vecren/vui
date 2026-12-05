@@ -148,13 +148,40 @@ struct EffectPacket {
     rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry> pipeline, composite;
 };
 struct PassDrawSources {
-    Vec<vrento::fg::ResourceVersion> sampled;
+    Index sampled_count {};
     Vec<DrawSources> draws;
     Index effect[max_effect_inputs] {};
+};
+struct SampledSlot {
+    vrento::fg::ResourceVersion version;
+    vk::GraphBindingSlot binding;
 };
 struct SampleUse {
     rg::PassId pass;
     Index ordinal {};
+};
+class SampleMask {
+    static constexpr Index word_bits = 64;
+    Vec<rstd::uint64_t> words_;
+
+  public:
+    explicit SampleMask(usize count) {
+        words_.resize(usize((count.to_primitive() + word_bits - 1) / word_bits), 0);
+    }
+    void clear() {
+        for (auto &word : words_)
+            word = 0;
+    }
+    void set(Index index) { words_[usize(index / word_bits)] |= rstd::uint64_t { 1 } << (index % word_bits); }
+    auto visit(auto visit_slot) const -> Result<empty, Error> {
+        Index base {};
+        for (auto word : words_) {
+            for (; word; word &= word - 1)
+                rstd_try(visit_slot(base + rstd::u64(word).trailing_zeros().to_primitive()));
+            base += word_bits;
+        }
+        return Ok(empty {});
+    }
 };
 struct SampleBinding {
     DrawKind kind;
@@ -162,14 +189,14 @@ struct SampleBinding {
     rstd::sync::Arc<SampledImage> gpu;
     Vec<tex::TextureUpload> uploads;
     rg::ResourceId texture;
-    SampleUse use;
+    Index ordinal {};
     Serial image_id {};
 };
 struct ExternalBinding {
     TextureFrame frame;
     tex::TextureViewRef view;
     rg::ResourceId texture;
-    SampleUse use;
+    Index ordinal {};
 };
 struct OwnedFrame;
 struct UiFrameData;
@@ -278,7 +305,7 @@ struct FrameFence {
 };
 struct UiExecutor {
     Vec<PreparedDraw> draws;
-    auto prepare(const rg::PassExecutionInfo &, const vk::GraphBindings &, PrepareContext &)
+    auto prepare(rg::PassId, slice<SampledSlot>, const vk::GraphBindings &, PrepareContext &)
         -> Result<empty, vk::GraphExecutionError>;
     auto record(VkCommandBuffer, const RecordContext &, const FrameGpu &, DrawStats &) const
         -> Result<empty, vk::GraphExecutionError>;
@@ -689,7 +716,8 @@ auto draw_descriptor(const vvk::Device &device, FrameGpu &gpu, DrawStats &stats,
     rstd::move(entry.as_Vacant().value).insert({ key, hash, descriptor });
     return VK_SUCCESS;
 }
-auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindings &bindings, PrepareContext &context)
+auto UiExecutor::prepare(rg::PassId pass, slice<SampledSlot> sampled_slots, const vk::GraphBindings &bindings,
+                         PrepareContext &context)
     -> Result<empty, vk::GraphExecutionError> {
     const auto &frame = context.frame;
     CpuSample prepare(frame.options.timings ? &frame.gpu->draw_prepare : nullptr);
@@ -701,25 +729,18 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
     Index instance = frame.first;
     usize paint_index {};
     Vec<VkImageView> sampled_views;
-    sampled_views.reserve(frame.sources.sampled.len());
-    for (const auto &use : pass.uses) {
-        if (use.access != rg::GraphAccess::Read || use.usage != rg::PassUsage::Sampled)
-            continue;
-        // Lowering keeps sampled inputs in declaration order. Never use a different version's view.
-        const auto i = sampled_views.len();
-        if (i >= frame.sources.sampled.len() ||
-            frame.sources.sampled[i] != vrento::fg::ResourceVersion { use.resource, use.version })
-            return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass.id, use.resource });
-        auto bound = bindings.resolve(use.binding);
+    if (sampled_slots.len() != usize(frame.sources.sampled_count))
+        return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass });
+    sampled_views.reserve(sampled_slots.len());
+    for (const auto &slot : sampled_slots) {
+        auto bound = bindings.resolve(slot.binding);
         auto texture = bound ? (*bound)->Texture() : None<tex::TextureViewRef>();
         if (!texture)
-            return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass.id, use.resource });
+            return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass, slot.version.resource });
         auto native = rstd_try(vk::native_view(*texture),
-                               Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass.id, use.resource, vk::GraphExecutionCause::Texture(rstd::move(_e)) }));
+                               Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass, slot.version.resource, vk::GraphExecutionCause::Texture(rstd::move(_e)) }));
         sampled_views.push(VkImageView(native));
     }
-    if (sampled_views.len() != frame.sources.sampled.len())
-        return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass.id, frame.sources.sampled[sampled_views.len()].resource });
     const auto view = [&](Index index) -> VkImageView {
         return index == DrawSources::none ? VK_NULL_HANDLE : sampled_views[usize(index)];
     };
@@ -741,7 +762,7 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
             if (result != VK_SUCCESS)
                 return Err(vk::GraphExecutionError {
                     vk::GraphExecutionStage::Prepare,
-                    pass.id,
+                    pass,
                     {},
                     vk::GraphExecutionCause::Native(result) });
             VkDescriptorBufferInfo buffers[] {
@@ -759,7 +780,7 @@ auto UiExecutor::prepare(const rg::PassExecutionInfo &pass, const vk::GraphBindi
                               view(frame.sources.effect[i]),
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
                 if (!images[i].imageView)
-                    return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass.id });
+                    return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass });
                 writes[count++] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, item.descriptor, i + 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[i] };
             }
             dispatch.vkUpdateDescriptorSets(*device, count, writes, 0, nullptr);
@@ -990,7 +1011,9 @@ struct UiDrawPassDesc {
 struct UiDrawPass {
     using FrameData = UiFrameData;
     rstd::sync::Arc<UiAssets> assets;
-    vk::PassExecutionInfo description;
+    rg::PassId id;
+    rg::GraphSerial kind;
+    Vec<SampledSlot> sampled;
     rstd::sync::Arc<Vec<vrento::resource_registry::PipelineResourceResult>> pipelines;
     auto Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::Arc<FrameData> frame) const
         -> Result<vrento::Preparation<rstd::sync::Arc<dyn<vk::VulkanPass>>>, vk::GraphExecutionError>;
@@ -1025,9 +1048,26 @@ struct UiPassFactory {
                 return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, description.id });
             pipelines.push(prepared.pipeline.take().unwrap());
         }
+        Vec<SampledSlot> sampled;
+        for (const auto &use : description.uses)
+            if (use.access == rg::GraphAccess::Read && use.usage == rg::PassUsage::Sampled)
+                sampled.push({ { use.resource, use.version }, use.binding });
+        usize ordinal {};
+        for (const auto &input : desc.io.inputs) {
+            if (input.usage != rg::PassUsage::Sampled)
+                continue;
+            const auto version = input.content.version();
+            if (ordinal >= sampled.len() || sampled[ordinal].version != version)
+                return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Schema, description.id, version.resource });
+            ++ordinal;
+        }
+        if (ordinal != sampled.len())
+            return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Schema, description.id });
         return Ok(rstd::sync::Arc<dyn<vk::VulkanPass>>::make(UiDrawPass {
             assets.clone(),
-            description.clone(),
+            description.id,
+            description.kind,
+            rstd::move(sampled),
             rstd::sync::Arc<Vec<vrento::resource_registry::PipelineResourceResult>>::make(rstd::move(pipelines)) }));
     }
 };
@@ -2528,24 +2568,25 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &
     return Ok(empty {});
 }
 auto prepare_atlas(OwnedFrame &frame, GlyphCache &cache, vk::TextureContext &textures) -> Result<empty, Error> {
-    for (usize i {}; i < cache.pages.len(); ++i) {
-        bool used {};
-        for (const auto &items : frame.items)
-            for (const auto &item : items)
-                used |= item.kind == DrawKind::Glyph && item.resource_index == i.to_primitive();
-        if (!used)
-            continue;
-        auto &page = cache.pages[i];
+    if (cache.pages.is_empty())
+        return Ok(empty {});
+    SampleMask used(cache.pages.len());
+    for (const auto &items : frame.items)
+        for (const auto &item : items)
+            if (item.kind == DrawKind::Glyph && usize(item.resource_index) < cache.pages.len())
+                used.set(item.resource_index);
+    return used.visit([&](Index index) -> Result<empty, Error> {
+        auto &page = cache.pages[usize(index)];
         if (page.gpu.is_none()) {
             page.gpu = Some(rstd_try(make_sampled(textures, { page.width, page.height }, VK_FORMAT_R8_UNORM)));
             cache.stats.gpu_bytes += Serial(page.width) * page.height;
         }
-        SampleBinding binding { DrawKind::Glyph, static_cast<Index>(i.to_primitive()), page.gpu->clone(), {}, {} };
+        SampleBinding binding { DrawKind::Glyph, index, page.gpu->clone(), {}, {} };
         if (!page.resident)
             binding.uploads.push(rstd_try(make_upload(page.gpu->clone(), page.pixels.as_slice())));
         frame.samples.push(rstd::move(binding));
-    }
-    return Ok(empty {});
+        return Ok(empty {});
+    });
 }
 auto prepare_images(OwnedFrame &frame, ImageCache &cache, vk::TextureContext &textures) -> Result<empty, Error> {
     if (!frame.has_images && frame.gpu->effects.is_empty())
@@ -2644,7 +2685,7 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
         context.effect_layout =
             *(**assets->descriptors.Resolve(assets->effect_layout->physical->descriptor_layouts[usize()])).layout;
     UiExecutor executor;
-    rstd_try(executor.prepare(description, inputs.bindings, context));
+    rstd_try(executor.prepare(id, sampled.as_slice(), inputs.bindings, context));
     RecordContext native {
         inputs.session.device().handle().Dispatch(),
         *assets->layout->physical->layout,
@@ -2657,11 +2698,11 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
         *(*pipelines)[usize(6)].pipeline->pipeline.handle,
         *(*pipelines)[usize(7)].pipeline->pipeline.handle
     };
-    if (description.kind == ui_effect_kind || description.kind == ui_layer_kind) {
+    if (kind == ui_effect_kind || kind == ui_layer_kind) {
         native.backdrop_filter = *(*pipelines)[ui_pipeline_count].pipeline->pipeline.handle;
         native.backdrop_composite = *(*pipelines)[ui_pipeline_count + usize(1)].pipeline->pipeline.handle;
     }
-    if (description.kind == ui_layer_kind) {
+    if (kind == ui_layer_kind) {
         native.layer_mask = *(*pipelines)[ui_backdrop_pipeline_count].pipeline->pipeline.handle;
         native.layer_blend = *(*pipelines)[ui_backdrop_pipeline_count + usize(1)].pipeline->pipeline.handle;
         native.layer_filter = *(*pipelines)[ui_backdrop_pipeline_count + usize(2)].pipeline->pipeline.handle;
@@ -3764,15 +3805,14 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             indices.resize(cache + usize(1), DrawSources::none);
         indices[cache] = Index(i.to_primitive());
     }
-    auto cached_sample = [&](const PaintItem &paint) -> SampleBinding * {
+    auto cached_sample_index = [&](const PaintItem &paint) -> Index {
         const auto &indices = paint.kind == DrawKind::Glyph ? glyph_samples : image_samples;
         const auto cache = usize(paint.resource_index);
-        if (cache >= indices.len() || indices[cache] == DrawSources::none)
-            return nullptr;
-        return &frame.samples[usize(indices[cache])];
+        return cache < indices.len() ? indices[cache] : DrawSources::none;
     };
     Vec<PassDrawSources> draw_sources;
     draw_sources.reserve(frame.segments.len());
+    SampleMask sampled_pages(frame.samples.len()), sampled_externals(frame.externals.len());
     Vec<Vec<SampleUse>> target_reads;
     target_reads.resize_with(frame.textures.len(), [] {
         return Vec<SampleUse> {};
@@ -3793,18 +3833,36 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         if (path_data.valid()) {
             pass.uses.push(buffer_read(path_data, frame.gpu->path_data.capacity, rg::PassUsage::Storage, rg::PassStages::Fragment));
         }
-        if (gradient_data.valid())
-            for (const auto &item : frame.items[index]) {
-                if (!paints_geometry(item.kind) && item.kind != DrawKind::LayerFilter)
-                    continue;
-                pass.uses.push(buffer_read(gradient_data, frame.gpu->gradient_data.capacity, rg::PassUsage::Storage, rg::PassStages::Fragment));
-                break;
+        sampled_pages.clear();
+        sampled_externals.clear();
+        bool needs_gradient = false, needs_effect_uniforms = false;
+        const bool has_gradients = gradient_data.valid();
+        for (const auto &item : frame.items[index]) {
+            if (has_gradients && !needs_gradient)
+                needs_gradient = paints_geometry(item.kind) || item.kind == DrawKind::LayerFilter;
+            if (item.kind == DrawKind::Glyph || item.kind == DrawKind::Image) {
+                const auto slot = cached_sample_index(item);
+                if (slot == DrawSources::none)
+                    return Err(Error::graph(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass.id }));
+                sampled_pages.set(slot);
+            } else if (item.kind == DrawKind::External) {
+                sampled_externals.set(item.resource_index);
+            } else if (item.kind == DrawKind::Effect) {
+                needs_effect_uniforms = true;
+                const auto &packet = frame.gpu->effects[usize(item.resource_index)];
+                for (Index i {}; i < packet.count; ++i) {
+                    const auto &input = packet.inputs[i];
+                    if (input.kind == DrawKind::Image)
+                        sampled_pages.set(image_samples[usize(input.index)]);
+                    else if (input.kind == DrawKind::External)
+                        sampled_externals.set(input.index);
+                }
             }
-        for (const auto &item : frame.items[index])
-            if (item.kind == DrawKind::Effect) {
-                pass.uses.push(buffer_read(effect_uniforms, frame.gpu->effect_uniforms.capacity, rg::PassUsage::Uniform, rg::PassStages::Fragment));
-                break;
-            }
+        }
+        if (needs_gradient)
+            pass.uses.push(buffer_read(gradient_data, frame.gpu->gradient_data.capacity, rg::PassUsage::Storage, rg::PassStages::Fragment));
+        if (needs_effect_uniforms)
+            pass.uses.push(buffer_read(effect_uniforms, frame.gpu->effect_uniforms.capacity, rg::PassUsage::Uniform, rg::PassStages::Fragment));
         PassDrawSources sources;
         auto sample = [&](rg::ResourceId id, rg::GraphIndex version) -> Result<Index, Error> {
             if (!id.valid() || id.value > graph.resources.len().to_primitive() ||
@@ -3815,9 +3873,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             use.range.mip_count = resource.mips;
             use.range.layer_count = resource.layers;
             pass.uses.push(rstd::move(use));
-            const auto ordinal = Index(sources.sampled.len().to_primitive());
-            sources.sampled.push({ id, version });
-            return Ok(Index(ordinal));
+            return Ok(Index(sources.sampled_count++));
         };
         auto target_sample = [&](Index target, Index version) -> Result<Index, Error> {
             auto &reads = target_reads[usize(target)];
@@ -3828,54 +3884,38 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 use = { pass.id, rstd_try(sample(frame.textures[usize(target)], version)) };
             return Ok(Index(use.ordinal));
         };
-        for (const auto &item : frame.items[index]) {
-            if (item.kind == DrawKind::Glyph || item.kind == DrawKind::Image) {
-                auto *page = cached_sample(item);
-                if (!page)
-                    return Err(Error::graph(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass.id }));
-                page->use.pass = pass.id;
-            } else if (item.kind == DrawKind::External)
-                frame.externals[usize(item.resource_index)].use.pass = pass.id;
-            else if (item.kind == DrawKind::Effect) {
-                const auto &packet = frame.gpu->effects[usize(item.resource_index)];
-                for (Index i {}; i < packet.count; ++i) {
-                    const auto &input = packet.inputs[i];
-                    if (input.kind == DrawKind::Image)
-                        frame.samples[usize(image_samples[usize(input.index)])].use.pass = pass.id;
-                    else if (input.kind == DrawKind::External)
-                        frame.externals[usize(input.index)].use.pass = pass.id;
-                }
-            }
-        }
-        for (auto &page : frame.samples)
-            if (page.use.pass == pass.id)
-                page.use.ordinal = rstd_try(sample(page.texture, 0));
-        for (auto &external : frame.externals) {
-            if (external.use.pass != pass.id)
-                continue;
+        // Keep graph declarations in resource-table order, independent of item order within a pass.
+        rstd_try(sampled_pages.visit([&](Index slot) -> Result<empty, Error> {
+            auto &page = frame.samples[usize(slot)];
+            page.ordinal = rstd_try(sample(page.texture, 0));
+            return Ok(empty {});
+        }));
+        rstd_try(sampled_externals.visit([&](Index slot) -> Result<empty, Error> {
+            auto &external = frame.externals[usize(slot)];
             if (!external.texture.valid()) {
                 external.texture = texture(external.view, true);
                 ++frame.stats->used_external_frames;
             }
-            external.use.ordinal = rstd_try(sample(external.texture, 0));
-        }
+            external.ordinal = rstd_try(sample(external.texture, 0));
+            return Ok(empty {});
+        }));
         sources.draws.reserve(frame.items[index].len());
         for (const auto &item : frame.items[index]) {
             DrawSources draw;
             if (uses_pass_texture(item.kind))
                 draw.primary = rstd_try(target_sample(item.source_target, item.source_version));
             else if (item.kind == DrawKind::External)
-                draw.primary = frame.externals[usize(item.resource_index)].use.ordinal;
+                draw.primary = frame.externals[usize(item.resource_index)].ordinal;
             else if (item.kind == DrawKind::Glyph || item.kind == DrawKind::Image)
-                draw.primary = cached_sample(item)->use.ordinal;
+                draw.primary = frame.samples[usize(cached_sample_index(item))].ordinal;
             else if (item.kind == DrawKind::Effect) {
                 const auto &packet = frame.gpu->effects[usize(item.resource_index)];
                 for (Index i {}; i < packet.count; ++i) {
                     const auto &input = packet.inputs[i];
                     if (input.kind == DrawKind::Image)
-                        sources.effect[i] = frame.samples[usize(image_samples[usize(input.index)])].use.ordinal;
+                        sources.effect[i] = frame.samples[usize(image_samples[usize(input.index)])].ordinal;
                     else if (input.kind == DrawKind::External)
-                        sources.effect[i] = frame.externals[usize(input.index)].use.ordinal;
+                        sources.effect[i] = frame.externals[usize(input.index)].ordinal;
                     else
                         sources.effect[i] = rstd_try(target_sample(input.index, input.version));
                 }
