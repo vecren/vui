@@ -11,7 +11,7 @@ enum class SliderDragPhase { Started, Finished, Cancelled };
 struct SliderOptions {
     Scalar minimum{}, maximum{1}, step{}, keyboard_step{.1};
     SliderAxis axis{SliderAxis::Horizontal};
-    bool reversed{};
+    bool reversed{}, focus_on_press{};
     auto valid() const -> bool;
     auto ratio(Scalar value) const -> Scalar { return (value - minimum) / (maximum - minimum); }
     auto bounded(Scalar value) const -> Scalar;
@@ -21,7 +21,7 @@ struct SliderParts {
 };
 struct SliderStatus {
     Scalar value{}, ratio{};
-    bool dragging{};
+    bool dragging{}, pressed{};
 };
 }
 
@@ -63,7 +63,7 @@ class SliderState {
     Option<Scalar> composed_value_;
     UiId id_;
     String label_;
-    bool semantics_pending_{};
+    bool semantics_pending_{}, presented_pressed_{};
     Option<PointerKey> pointer_;
     struct CapturePress {
         PointerKey pointer;
@@ -86,6 +86,8 @@ class SliderState {
     auto describe() -> Result<empty, UiError>;
     auto refresh_semantics() -> Result<empty, UiError>;
     auto refresh_presentation(bool position_changed) -> Result<empty, UiError>;
+    auto pressed() const -> bool { return pointer_ || capture_press_ || touch_.pending(); }
+    void refresh_pressed();
     void start_drag(PointerKey pointer, Option<Scalar> value);
     void clear_press(SliderDragPhase phase = SliderDragPhase::Cancelled);
     auto write(Scalar value) -> bool;
@@ -116,7 +118,7 @@ class SliderState {
     void layout_parts(SliderParts parts) { parts_ = parts; }
     auto parts(UiDocument &ui, SliderParts value) -> Result<empty, UiError>;
     auto set(Scalar value) -> Result<empty, UiError>;
-    auto status() const -> SliderStatus { return {value_, options_.ratio(value_), pointer_.is_some()}; }
+    auto status() const -> SliderStatus { return {value_, options_.ratio(value_), pointer_.is_some(), pressed()}; }
     auto on_changed(UiDocument &ui, auto callback) -> Result<Binding, ControlError> {
         auto connected = changed_.connect(ui.bindings(), rstd::move(callback));
         if (connected.is_err())

@@ -539,9 +539,14 @@ void EventRouter::cancel(Pointer &pointer, CancelReason reason) {
     pointer.sequence_target = None();
 }
 
-void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason) {
-    if (focus_ == target)
+void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, FocusOrigin origin) {
+    if (focus_ == target) {
+        if (target && origin != FocusOrigin::Programmatic && focus_visible_ != (origin == FocusOrigin::Keyboard)) {
+            focus_visible_ = origin == FocusOrigin::Keyboard;
+            focus_dirty_ = true;
+        }
         return;
+    }
     if (focus_revision_ == ~Serial{})
         rstd::panic("vui focus revision exhausted");
     ++focus_revision_;
@@ -550,6 +555,7 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason) {
     auto old = focus_;
     remember_focus_exit(old, target);
     focus_ = target;
+    focus_visible_ = target.is_some() && origin == FocusOrigin::Keyboard;
     if (target)
         scopes_.remember_focus(*update_, *target);
     focus_captured_ = false;
@@ -564,7 +570,8 @@ auto EventRouter::focus_state(UiId target) const -> FocusState {
     if (!update_ || !focus_)
         return {};
     const bool active = *focus_ == target;
-    return {active, active || input_descendant(*update_, target, *focus_), active && focus_captured_};
+    return {active, active || input_descendant(*update_, target, *focus_), active && focus_captured_,
+            active && focus_visible_};
 }
 
 auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<empty, InputError> {
@@ -586,11 +593,13 @@ auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<emp
     return Ok(empty{});
 }
 
-auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direction, bool force, Option<UiId> scope)
+auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direction, bool force, Option<UiId> scope,
+                                      FocusOrigin origin)
     -> Result<empty, InputError> {
     if (focus_ == target) {
         if (!target)
             scopes_.forget_focus();
+        change_focus(target, CancelReason::FocusLost, origin);
         return Ok(empty{});
     }
     if (focus_captured_ && !force)
@@ -606,7 +615,7 @@ auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direct
         return Err(InputError::InvalidId);
     if (!target)
         scopes_.forget_focus();
-    change_focus(target);
+    change_focus(target, CancelReason::FocusLost, origin);
     return Ok(empty{});
 }
 
@@ -810,7 +819,8 @@ void EventRouter::drain() {
         if (command.type == CommandType::CancelSubtree) {
             cancel_subtree_inputs(*command.target);
         } else if (command.type == CommandType::Focus) {
-            auto result = apply_focus_request(command.target, command.direction, command.force_focus);
+            auto result = apply_focus_request(command.target, command.direction, command.force_focus, {},
+                                              command.focus_origin);
             if (command.report_focus_refusal && result.is_err() && !failure_)
                 failure_ = Some(result.unwrap_err());
         } else if (command.type == CommandType::RestartText) {
@@ -1679,7 +1689,8 @@ auto EventRouter::move_focus(bool backwards) -> Result<empty, InputError> {
 auto EventRouter::navigate_focus(Option<UiId> target, FocusDirection direction) -> Result<empty, InputError> {
     if (!target || focus_ == target)
         return Ok(empty{});
-    return command({.type = CommandType::Focus, .target = target, .direction = direction});
+    return command({.type = CommandType::Focus, .target = target, .direction = direction,
+                    .focus_origin = FocusOrigin::Keyboard});
 }
 
 auto EventRouter::move_focus(FocusDirection direction) -> Result<empty, InputError> {
@@ -2455,5 +2466,24 @@ auto EventContext::release_pointer() -> Result<empty, InputError> {
     return router_.command(
         {EventRouter::CommandType::Release, event_.input.pointer, Some(UiId(event_.current)), {}, event_.input.device});
 }
-auto EventContext::focus() -> Result<empty, InputError> { return router_.request_focus(Some(UiId(event_.current))); }
+auto EventContext::focus() -> Result<empty, InputError> {
+    auto origin = FocusOrigin::Programmatic;
+    switch (event_.input.type) {
+    case EventType::KeyDown:
+    case EventType::KeyUp:
+        origin = FocusOrigin::Keyboard;
+        break;
+    case EventType::PointerDown:
+    case EventType::PointerUp:
+    case EventType::PointerMove:
+    case EventType::PointerEnter:
+    case EventType::PointerLeave:
+    case EventType::CaptureGained:
+        origin = FocusOrigin::Pointer;
+        break;
+    default:
+        break;
+    }
+    return router_.request_focus(Some(UiId(event_.current)), FocusDirection::Enter, origin);
+}
 } // namespace vui

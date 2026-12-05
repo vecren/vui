@@ -257,6 +257,11 @@ auto options_for(const PopupOptions &options, CommittedContext &context)
             return Err(target.unwrap_err());
         result.initial_focus = Some(target.unwrap());
     }
+    if (!options.modal && options.placement && options.placement->outside_press_anchor_inside) {
+        auto anchor = context.resolve(options.placement->anchor);
+        if (anchor.is_ok())
+            result.outside_press_exempt = Some(anchor.unwrap());
+    }
     return Ok(result);
 }
 }

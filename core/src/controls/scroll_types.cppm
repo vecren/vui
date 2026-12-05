@@ -28,6 +28,12 @@ struct ScrollNestedOffer {
     UiId source;
     Point consumed, available;
 };
+enum class ScrollNestedDragEnd { Released, Cancelled };
+struct ScrollNestedDragFinish {
+    UiId source;
+    ScrollNestedDragEnd end;
+    Point velocity;
+};
 struct ScrollMotionOptions {
     friend auto operator==(const ScrollMotionOptions &, const ScrollMotionOptions &) -> bool = default;
     bool enabled{}, inertia{true};
@@ -35,6 +41,8 @@ struct ScrollMotionOptions {
     Scalar threshold{8}, deceleration_rate{.135}, elasticity{.1}, rubber_scale{1};
     ScrollFlingCurve fling{};
     ScrollSnapOptions snap;
+    // After the pan threshold is reached, begin scrolling from the original press position.
+    bool synchronous_drag{};
     auto valid() const -> bool;
 };
 struct ScrollStyle {

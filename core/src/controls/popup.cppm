@@ -17,6 +17,8 @@ struct PopupOptions {
     EscapePolicy escape{EscapePolicy::Ignore};
     OutsidePressPolicy outside_press{OutsidePressPolicy::Ignore};
     Color backdrop{0, 0, 0, 0};
+    // For a nonmodal popup, this node and its children are not outside press targets.
+    Option<UiId> outside_press_exempt;
     auto operator==(const PopupOptions &) const -> bool = default;
 };
 class Popup {

@@ -6,11 +6,12 @@ using namespace rstd::prelude;
 export namespace vui {
 enum class FocusDirection { Next, Previous, Left, Right, Up, Down, Enter, Exit };
 enum class Focusability { Inherit, Always, SystemDefined, Never };
+enum class FocusOrigin { Programmatic, Keyboard, Pointer };
 enum class InputMode { Keyboard, Touch };
 enum class AutoClearFocusBehavior { None, CursorBased, Default = CursorBased };
 
 struct FocusState {
-    bool is_focused{}, has_focus{}, is_captured{};
+    bool is_focused{}, has_focus{}, is_captured{}, is_focus_visible{};
     auto operator==(const FocusState &) const -> bool = default;
 };
 

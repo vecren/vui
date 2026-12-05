@@ -394,7 +394,13 @@ auto Popup::State::close() -> Result<empty, ControlError> {
 void Popup::State::outside_press(EventContext &, const RoutedEvent &event) {
     if (!opened || options.modal || options.outside_press != OutsidePressPolicy::RequestClose)
         return;
-    auto inside = session.document().is_descendant(root, event.target);
+    auto &document = session.document();
+    if (options.outside_press_exempt && session.input().pointer_scope_allows(event.target)) {
+        const auto exempt = document.is_descendant(*options.outside_press_exempt, event.target);
+        if (exempt.is_ok() && *exempt)
+            return;
+    }
+    auto inside = document.is_descendant(root, event.target);
     if (inside.is_ok() && !inside.unwrap())
         requested.emit(PopupCloseReason::OutsidePress).unwrap();
 }

@@ -72,8 +72,11 @@ using ScrollDeltaResolver = rstd::dyn<rstd::FnMut<Result<Option<ScrollDeltaResol
     Point, ViewportMetrics, bool, Option<ScrollDeltaLease>)>>;
 using ScrollSnapLayout = rstd::dyn<rstd::FnMut<Option<Point>(const ScrollSnapRequest &)>>;
 using ScrollNestedCallback = rstd::dyn<rstd::FnMut<Point(ScrollNestedPhase, const ScrollNestedOffer &)>>;
+// For pointer drags only. Velocity uses the connection node's axes and is zero on cancellation.
+using ScrollNestedDragCallback = rstd::dyn<rstd::FnMut<void(const ScrollNestedDragFinish &)>>;
 struct ScrollNestedReceiver {
     Box<ScrollNestedCallback> invoke;
+    Option<Box<ScrollNestedDragCallback>> finish;
 };
 
 class ScrollNestedBinding {
@@ -171,6 +174,12 @@ class ScrollInteraction {
         ScrollNestedPhase phase;
         UiId source;
         Point consumed, remaining;
+        ScrollInteraction *drag_source{};
+    };
+    struct NestedDragListener {
+        UiId node;
+        BindingGuard guard;
+        rstd::rc::Weak<ScrollNestedReceiver> receiver;
     };
     struct BoundaryHit {
         Scalar velocity;
@@ -179,6 +188,7 @@ class ScrollInteraction {
     Option<NestedOrigin> nested_origin_;
     Point drag_delta_, nested_remaining_, nested_consumed_;
     Vec<rstd::rc::Weak<ScrollInteraction>> nested_drag_members_;
+    Vec<NestedDragListener> nested_drag_listeners_;
     bool nested_scroll_{}, handoff_pending_{};
     usize scrollbar_activities_{};
     auto ui() -> UiDocument & { return session_.document(); }
@@ -242,6 +252,7 @@ class ScrollInteraction {
     auto matches_origin(const ScrollInteraction &origin) const -> bool;
     auto offer_drag(Point remaining, const ViewportMetrics &metrics) -> bool;
     void release_nested_drag();
+    void finish_nested_drag(ScrollNestedDragEnd end, Point velocity = {});
     auto boundary_hit(const Axis &axis, Scalar edge, Serial time) const -> BoundaryHit;
     auto start_boundary_spring(Scalar remaining, const ViewportMetrics &metrics, BoundaryHit hit, Serial time) -> bool;
     auto handoff_fling(Point velocity, Point remaining, const ViewportMetrics &metrics, Serial hit, Serial time,
@@ -387,11 +398,18 @@ class ScrollView {
         -> Result<empty, UiError>;
     static auto set_snap_layout(UiDocument &ui, UiId id, Option<Box<ScrollSnapLayout>> layout)
         -> Result<empty, UiError>;
-    static auto bind_nested_scroll(UiDocument &ui, UiId id, Box<ScrollNestedCallback> callback)
+    static auto bind_nested_scroll(UiDocument &ui, UiId id, Box<ScrollNestedCallback> callback,
+                                   Option<Box<ScrollNestedDragCallback>> finish = {})
         -> Result<ScrollNestedBinding, UiError>;
     template <class F>
     static auto on_nested_scroll(UiDocument &ui, UiId id, F callback) -> Result<ScrollNestedBinding, UiError> {
         return bind_nested_scroll(ui, id, Box<ScrollNestedCallback>::make(rstd::move(callback)));
+    }
+    template <class F, class G>
+    static auto on_nested_scroll(UiDocument &ui, UiId id, F callback, G finish)
+        -> Result<ScrollNestedBinding, UiError> {
+        return bind_nested_scroll(ui, id, Box<ScrollNestedCallback>::make(rstd::move(callback)),
+                                  Some(Box<ScrollNestedDragCallback>::make(rstd::move(finish))));
     }
     static auto finish_configuration(UiDocument &ui, UiId id) -> Result<empty, UiError> {
         auto state = ui.state<ScrollState>(id);

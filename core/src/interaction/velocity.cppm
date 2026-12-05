@@ -121,17 +121,17 @@ class PanRecognizer {
     };
     Vec<Start> starts_;
 
-    auto delta(PointerKey key, Point position) const -> Option<Point> {
+  public:
+    explicit PanRecognizer(PanOptions options = {}) : options_(options) {}
+    auto displacement(PointerKey key, Point position) const -> Option<Point> {
         for (const auto &start : starts_)
             if (start.key == key)
                 return Some(Point{position.x - start.position.x, position.y - start.position.y});
         return None();
     }
 
-  public:
-    explicit PanRecognizer(PanOptions options = {}) : options_(options) {}
     auto over_slop(PointerKey key, Point position) const -> Point {
-        const auto moved = delta(key, position);
+        const auto moved = displacement(key, position);
         if (!moved)
             return {};
         const auto along = options_.axis == PanAxis::Free ? __builtin_hypot(moved->x, moved->y)
@@ -153,7 +153,7 @@ class PanRecognizer {
             return {};
         }
         if (packet.input.type == EventType::PointerMove)
-            if (const auto moved = delta(key, packet.input.position)) {
+            if (const auto moved = displacement(key, packet.input.position)) {
                 const auto dx = __builtin_fabs(moved->x);
                 const auto dy = __builtin_fabs(moved->y);
                 const auto enough = options_.axis == PanAxis::Free

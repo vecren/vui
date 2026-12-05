@@ -65,6 +65,7 @@ auto ScrollDeltaLease::reached_boundary(Point remaining, const ViewportMetrics &
 
 ScrollInteraction::~ScrollInteraction() {
     release_nested_drag();
+    finish_nested_drag(ScrollNestedDragEnd::Cancelled);
     if (animation_)
         *animation_->status.get() = ScrollAnimationStatus::Cancelled;
 }
@@ -287,7 +288,7 @@ auto ScrollInteraction::drag_by(Point delta, const ViewportMetrics &before) -> b
         return true;
     if (delta == Point{}) {
         if (nested_scroll_) {
-            NestedRoute route{ScrollNestedPhase::PostScroll, root_, {}, {}};
+            NestedRoute route{ScrollNestedPhase::PostScroll, root_, {}, {}, this};
             (void)ancestor({}, this, true, &route);
         }
         return true;
@@ -408,6 +409,18 @@ void ScrollInteraction::notify_nested(const InputSnapshot &snapshot, UiId node, 
     auto consumed = transfer_delta(snapshot, root_, node, route.consumed);
     if (!available || !consumed)
         return;
+    if (route.drag_source && callback->get()->finish) {
+        auto &listeners = route.drag_source->nested_drag_listeners_;
+        bool tracked = false;
+        for (const auto &listener : listeners) {
+            if (listener.node == node && listener.guard.same_binding(connection->guard)) {
+                tracked = true;
+                break;
+            }
+        }
+        if (!tracked)
+            listeners.push(NestedDragListener{node, connection->guard, connection->callback.clone()});
+    }
     const ScrollNestedOffer offer{route.source, *consumed, *available};
     const auto taken = (*callback->get()->invoke)(route.phase, offer);
     DeltaOffer valid(*available);
@@ -447,7 +460,8 @@ auto ScrollInteraction::pre_nested(ScrollNestedPhase phase, Point amount) -> Poi
         if (nested_connection(ui(), cursor))
             connections.push(UiId(cursor));
     }
-    NestedRoute route{phase, root_, {}, amount};
+    NestedRoute route{phase, root_, {}, amount,
+                      phase == ScrollNestedPhase::PreScroll && mode_ == Mode::Drag ? this : nullptr};
     const auto gesture = gesture_;
     for (auto i = connections.len(); i != usize() && gesture_ == gesture;)
         notify_nested(*snapshot, connections[--i], route);
@@ -521,7 +535,7 @@ auto ScrollInteraction::offer_drag(Point remaining, const ViewportMetrics &metri
     nested_remaining_ = {};
     nested_consumed_ = {};
     const auto gesture = gesture_;
-    NestedRoute route{ScrollNestedPhase::PostScroll, (*source)->root_, consumed, remaining};
+    NestedRoute route{ScrollNestedPhase::PostScroll, (*source)->root_, consumed, remaining, source->get()};
     auto next = nested_scroll_ || mode_ == Mode::NestedDrag ? ancestor(remaining, source->get(), true, &route)
                                                             : None<Ancestor>();
     if (gesture_ != gesture || (*source)->mode_ != Mode::Drag)
@@ -564,6 +578,25 @@ void ScrollInteraction::release_nested_drag() {
     for (const auto &member : members)
         if (auto owner = member.upgrade(); owner && (*owner)->matches_origin(*this))
             owner->get()->stop(true, false, false);
+}
+
+void ScrollInteraction::finish_nested_drag(ScrollNestedDragEnd end, Point velocity) {
+    auto listeners = rstd::exchange(nested_drag_listeners_, Vec<NestedDragListener>{});
+    for (const auto &listener : listeners) {
+        if (!listener.guard.alive())
+            continue;
+        auto receiver = listener.receiver.upgrade();
+        if (!receiver)
+            continue;
+        ScrollNestedDragFinish event{root_, ScrollNestedDragEnd::Cancelled, {}};
+        if (end == ScrollNestedDragEnd::Released && session_.input().pointer_available(listener.node)) {
+            auto snapshot = session_.input().snapshot();
+            auto mapped = snapshot ? transfer_delta(*snapshot, root_, listener.node, velocity) : None<Point>();
+            if (mapped)
+                event = {root_, end, *mapped};
+        }
+        (**receiver->get()->finish)(event);
+    }
 }
 
 auto ScrollInteraction::rebase_offset(Point value) -> Result<empty, UiError> {
@@ -1259,6 +1292,7 @@ void ScrollInteraction::stop(bool clamp, bool release, bool request) {
 auto ScrollInteraction::reset_motion(bool clamp, bool release, bool request) -> bool {
     const auto gesture = gesture_;
     release_nested_drag();
+    finish_nested_drag(ScrollNestedDragEnd::Cancelled);
     if (gesture != gesture_)
         return false;
     bool owned = mode_ != Mode::Idle || lease_.active() || boundary_owned_;
@@ -1344,11 +1378,14 @@ auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) 
         pointer_ = Some(PointerKey{event.input.device, event.input.pointer});
         nested_scroll_ = has_nested_connection() || ancestor(masked({1, 1}), this, false).is_some();
         mode_ = Mode::Drag;
-        const auto excess = event.input.pointer_kind == PointerKind::Touch
-                                ? pan_.over_slop(*pointer_, local->position)
-                                : Point{};
-        anchor_ = difference(local->position, excess);
-        last_local_ = uses_scroll_deltas() ? difference(map_delta(*inverse_, event.input.position), excess) : anchor_;
+        const auto initial_delta =
+            style_.motion.synchronous_drag
+                ? masked(pan_.displacement(*pointer_, local->position).unwrap_or(Point{}))
+                : event.input.pointer_kind == PointerKind::Touch ? pan_.over_slop(*pointer_, local->position)
+                                                                  : Point{};
+        anchor_ = difference(local->position, initial_delta);
+        last_local_ = uses_scroll_deltas() ? difference(map_delta(*inverse_, event.input.position), initial_delta)
+                                           : anchor_;
         origin_ = metrics->offset;
         rebase_ = false;
         tracked_offset_ = metrics->offset;
@@ -1416,10 +1453,13 @@ auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) 
             return true;
         pending_delta_ = None();
         track(rstd::move(local).unwrap(), *metrics, metrics->offset, measured);
-        auto velocity = tracker_.velocity(key);
+        const auto velocity = tracker_.velocity(key).unwrap_or(Point{});
+        finish_nested_drag(ScrollNestedDragEnd::Released, masked(velocity));
+        if (gesture != gesture_)
+            return true;
         tracker_.remove(key);
         pointer_ = None();
-        begin_motion(*metrics, velocity.is_some() ? *velocity : Point{}, now());
+        begin_motion(*metrics, velocity, now());
     }
     context.prevent_default();
     return true;
@@ -1924,13 +1964,14 @@ auto ScrollView::set_snap_layout(UiDocument &ui, UiId id, Option<Box<ScrollSnapL
     return Ok(empty{});
 }
 
-auto ScrollView::bind_nested_scroll(UiDocument &ui, UiId id, Box<ScrollNestedCallback> callback)
+auto ScrollView::bind_nested_scroll(UiDocument &ui, UiId id, Box<ScrollNestedCallback> callback,
+                                    Option<Box<ScrollNestedDragCallback>> finish)
     -> Result<ScrollNestedBinding, UiError> {
     const NodeStateKey key{rstd::any::TypeId::of<NestedConnection>(), 0};
     auto previous = ui.state<NestedConnection>(id, key);
     if (previous && previous->guard.alive())
         return Err(UiError::PropertyOwned);
-    auto owner = rstd::rc::make_rc<ScrollNestedReceiver>(rstd::move(callback));
+    auto owner = rstd::rc::make_rc<ScrollNestedReceiver>(rstd::move(callback), rstd::move(finish));
     auto binding = ui.bindings().make();
     NestedConnection entry{owner.downgrade(), binding.guard()};
     if (previous)

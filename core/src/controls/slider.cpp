@@ -249,8 +249,15 @@ auto SliderState::refresh_presentation(bool position_changed) -> Result<empty, U
     return Ok(empty{});
 }
 
+void SliderState::refresh_pressed() {
+    const auto active = pressed();
+    if (rstd::exchange(presented_pressed_, active) != active)
+        (void)refresh_presentation(false);
+}
+
 void SliderState::start_drag(PointerKey pointer, Option<Scalar> value) {
     pointer_ = Some(pointer);
+    presented_pressed_ = true;
     drag_phase_.emit(SliderDragPhase::Started).unwrap();
     if (value)
         write(*value);
@@ -261,9 +268,12 @@ void SliderState::clear_press(SliderDragPhase phase) {
     capture_press_ = None();
     touch_.clear();
     touch_tap_ = None();
-    if (pointer_.is_none())
+    if (pointer_.is_none()) {
+        refresh_pressed();
         return;
+    }
     pointer_ = None();
+    presented_pressed_ = false;
     (void)refresh_presentation(false);
     drag_phase_.emit(phase).unwrap();
     change_finished_.emit().unwrap();
@@ -360,6 +370,7 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
         } else if (capture_press_ && capture_press_->pointer == pointer) {
             capture_press_ = None();
         }
+        refresh_pressed();
         return;
     }
     if (input.type == EventType::CaptureGained) {
@@ -425,6 +436,7 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
     if (input.type != EventType::PointerDown && pointer_ != Some(pointer)) {
         if (capture_press_ && capture_press_->pointer == pointer)
             capture_press_ = None();
+        refresh_pressed();
         return;
     }
     if (input.type != EventType::PointerMove && !touch &&
@@ -449,6 +461,8 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
                                                                      : PointerCaptureMode::Routed;
         if (!touch && context.capture_pointer(capture).is_err())
             return;
+        if (!touch && options_.focus_on_press)
+            (void)context.focus();
         grab_ = 0;
         const auto on_handle = shape->handle_length > 0 && shape->handle.contains(shape->point);
         if (on_handle) {
@@ -467,6 +481,7 @@ void SliderState::handle(EventContext &context, const RoutedEvent &event) {
             // The router applies the capture request after this event.
             capture_press_ = Some(CapturePress{pointer, input.sequence, value});
         }
+        refresh_pressed();
     } else {
         write(value_at(*shape));
         if (input.type == EventType::PointerUp) {

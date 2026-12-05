@@ -140,6 +140,7 @@ class EventRouter {
         InputEvent input;
         DeviceId device{};
         FocusDirection direction{FocusDirection::Enter};
+        FocusOrigin focus_origin{FocusOrigin::Programmatic};
         bool force_focus{}, report_focus_refusal{};
         PointerCaptureMode capture_mode{PointerCaptureMode::Routed};
     };
@@ -209,7 +210,7 @@ class EventRouter {
     Serial focus_revision_{};
     InputMode input_mode_{InputMode::Keyboard};
     AutoClearFocusBehavior auto_clear_focus_{AutoClearFocusBehavior::Default};
-    bool focus_captured_{}, focus_dirty_{};
+    bool focus_captured_{}, focus_dirty_{}, focus_visible_{};
     bool sharing_{};
     Vec<UiId> shared_targets_;
     Vec<UiId> route_nodes_, owner_targets_;
@@ -354,8 +355,10 @@ class EventRouter {
     void release(Pointer &pointer, bool shared = true);
     void cancel(Pointer &pointer, CancelReason reason = CancelReason::Explicit);
     void dispatch_text_cancelled(UiId client, CancelReason reason);
-    void change_focus(Option<UiId> target, CancelReason text_reason = CancelReason::FocusLost);
-    auto apply_focus_request(Option<UiId> target, FocusDirection direction, bool force = false, Option<UiId> scope = {})
+    void change_focus(Option<UiId> target, CancelReason text_reason = CancelReason::FocusLost,
+                      FocusOrigin origin = FocusOrigin::Programmatic);
+    auto apply_focus_request(Option<UiId> target, FocusDirection direction, bool force = false, Option<UiId> scope = {},
+                             FocusOrigin origin = FocusOrigin::Programmatic)
         -> Result<empty, InputError>;
     auto change_focus_capture(UiId target, bool captured) -> Result<empty, InputError>;
     void update_input_mode(InputMode mode);
@@ -877,10 +880,12 @@ class EventRouter {
     auto scope_diagnostics() const -> ScopeDiagnostics { return scopes_.diagnostics(); }
     auto focus_request_result(FocusRequestId id) const -> Option<FocusRequestEvent> { return scopes_.focus_result(id); }
     auto pending_sync() const -> bool;
-    auto request_focus(Option<UiId> target, FocusDirection direction = FocusDirection::Enter) -> Result<empty, InputError> {
+    auto request_focus(Option<UiId> target, FocusDirection direction = FocusDirection::Enter,
+                       FocusOrigin origin = FocusOrigin::Programmatic) -> Result<empty, InputError> {
         if (!target && direction == FocusDirection::Enter)
             direction = FocusDirection::Exit;
         return command({.type = CommandType::Focus, .target = target, .direction = direction,
+                        .focus_origin = origin,
                         .report_focus_refusal = true});
     }
     auto clear_focus(bool force = false) -> Result<empty, InputError> {

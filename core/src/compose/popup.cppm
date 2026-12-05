@@ -11,6 +11,7 @@ struct PopupPlacement {
     NodeRef anchor;
     // Receives anchor bounds, available bounds and measured content size in popup coordinates.
     Action<Point(Rect, Rect, Size)> position;
+    bool outside_press_anchor_inside{};
 };
 struct PopupOptions {
     bool modal{true};
