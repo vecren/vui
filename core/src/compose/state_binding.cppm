@@ -1,6 +1,7 @@
 export module vui.compose:state_binding;
-import :behavior;
 import :element;
+import :modifier.element;
+import :modifier.node;
 import :runtime;
 import :types;
 using namespace rstd::prelude;

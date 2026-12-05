@@ -1,6 +1,5 @@
 module vui.compose;
 import :pointer_cursor;
-import :behavior;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;

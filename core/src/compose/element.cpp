@@ -1,6 +1,5 @@
 module vui.compose;
 import :element;
-import :behavior;
 import :callables;
 import :focus;
 using namespace rstd::prelude;

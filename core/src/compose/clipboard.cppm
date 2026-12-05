@@ -2,11 +2,12 @@ module;
 #include <rstd/macro.hpp>
 
 export module vui.compose:clipboard;
-import :behavior;
 import :callables;
 import :controls;
 import :element;
 import :focus;
+import :modifier.element;
+import :modifier.node;
 import :types;
 
 using namespace rstd::prelude;

@@ -1,7 +1,6 @@
 module vui.compose;
 import :long_press;
 import vui.controls;
-import :behavior;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;

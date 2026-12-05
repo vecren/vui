@@ -1,6 +1,5 @@
 module vui.compose;
 import :text_links;
-import :behavior;
 import :element;
 import :types;
 using namespace rstd::prelude;

@@ -1,7 +1,6 @@
 module vui.compose;
 import :focus;
 import :element;
-import :behavior;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;

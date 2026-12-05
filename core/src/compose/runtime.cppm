@@ -1,6 +1,8 @@
 export module vui.compose:runtime;
 import :element;
 import :environment;
+import :modifier.element;
+import :modifier.node;
 import :saveable;
 import :types;
 using namespace rstd::prelude;

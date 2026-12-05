@@ -1,6 +1,6 @@
 export module vui.compose:element;
 import :types;
-import :behavior;
+import :modifier.element;
 import :environment;
 import :saveable;
 using namespace rstd::prelude;
@@ -63,6 +63,21 @@ struct ElementFocus {
     Rc<ElementFocusRoute> route, restore_route;
     bool group {};
 };
+struct BehaviorDeclaration {
+    Key key;
+    Rc<ErasedModifierNodeElement> element;
+    template <rstd::Impled<ModifierNodeElement> T>
+    BehaviorDeclaration(Key name, T value)
+        : key(rstd::move(name)), element(Rc<ErasedModifierNodeElement>(new ModifierNodeElementModel<T>(rstd::move(value)))) {}
+    BehaviorDeclaration(const BehaviorDeclaration &other) : key(other.key), element(other.element) {}
+    BehaviorDeclaration(BehaviorDeclaration &&) = default;
+    auto operator=(BehaviorDeclaration other) -> BehaviorDeclaration & {
+        key = rstd::move(other.key);
+        element = rstd::move(other.element);
+        return *this;
+    }
+};
+
 enum class ModifierKind {
     Style,
     Layout,
