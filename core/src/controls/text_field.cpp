@@ -206,12 +206,19 @@ auto TextFieldState::show_text() -> Result<empty, UiError> {
     return ui.set_visible(placeholder_, displayed_.display.text()->is_empty());
 }
 
-void TextFieldState::update_surrounding(const TextEditState &value) {
+void TextFieldState::update_surrounding(const TextEditState &value, bool resend) {
     if (options_.secure)
         return;
+    TextInputComposition composition;
+    if (value.composing && value.display_selection) {
+        composition = {
+            {TextBoundaries(value.display), value.display_selection->anchor, value.display_selection->cursor},
+            value.composition.start, value.composition.end};
+    }
     auto surrounding = session_->input().set_text_input_surrounding(
         id_, {TextBoundaries(value.text), value.selection.anchor, value.selection.cursor},
-        native_commit_ ? TextChangeCause::InputMethod : TextChangeCause::Other);
+        native_commit_ && !resend ? TextChangeCause::InputMethod : TextChangeCause::Other, rstd::move(composition),
+        resend);
     if (surrounding.is_err())
         error_ = Some(TextFieldError{.input = Some(surrounding.unwrap_err())});
 }
@@ -655,6 +662,23 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         else {
             native_commit_ |= changed;
             error_ = None();
+        }
+        if (transaction.editing.present()) {
+            auto applied = edit_.state();
+            if (applied.is_ok()) {
+                const auto &editing = transaction.editing;
+                const auto selection = applied->display_selection.unwrap_or(applied->selection);
+                const auto composing = applied->composing
+                                           ? Some(TextInputSelection{applied->composition.start,
+                                                                     Some(Index(applied->composition.end))})
+                                           : None<TextInputSelection>();
+                if (result.is_err() || applied->display.text() != editing.text.text() ||
+                    selection != TextSelection{editing.anchor, editing.cursor} || composing != editing.composition) {
+                    reset_requested_ |= changed;
+                    native_commit_ = false;
+                    update_surrounding(*applied, true);
+                }
+            }
         }
         consume(context);
         if (changed)

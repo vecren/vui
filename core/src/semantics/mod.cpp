@@ -226,44 +226,42 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                         exported.actions &= ~semantics_action_mask(SemanticsAction::Focus);
                     SemanticsId identity{id, visual->mount_generation};
                     merge = value.merge_descendants ? Some(Merge{nodes.len(), value.label.is_empty()}) : None<Merge>();
-                    nodes.push({identity, parent, bounds, rstd::move(exported), enabled, focused == Some(id)});
+                    nodes.push({identity, parent, bounds, rstd::move(exported), enabled,
+                                focused == Some(id) && !input_.focused_text_link(id)});
                     parent = Some(identity);
                 }
             }
         }
-        if (in_scope && !visual->text_links.links().is_empty() && visual->text_links_revision &&
-            document_.frame_current(snapshot->revision()) &&
+        if (in_scope && input_.text_link_view(*snapshot, id) && document_.frame_current(snapshot->revision()) &&
             !(description && description->password) && !(stored && stored->defaults && stored->defaults->password)) {
-            const auto revision = document_.text_links_revision(id);
-            const auto mount = document_.mount_state(id);
-            if (revision.is_ok() && *revision == visual->text_links_revision && mount.is_ok() && mount->mounted &&
-                mount->generation == visual->mount_generation) {
-                const auto layout_clip = intersect(clip, map_bounds(visual->layout_bounds, transform));
-                const ClipChain local_clip{visual->layout_bounds, transform, chain};
-                const auto origin = visual->text_links_origin;
-                const auto text_space = transform * visual->content_geometry.local_to_node *
-                                        Transform{.tx = origin.x, .ty = origin.y};
-                if (has_area(layout_clip) && text_space.is_invertible())
-                    for (const auto &link : visual->text_links.links()) {
-                        Rect bounds;
-                        for (const auto &box : link.boxes) {
-                            const auto visible = project({box.bounds.x, box.bounds.y, box.bounds.width,
-                                                          box.bounds.height}, text_space, layout_clip,
-                                                         axis_aligned(transform) ? chain : &local_clip);
-                            if (has_area(visible))
-                                bounds = unite(bounds, visible);
-                        }
-                        if (has_area(bounds)) {
-                            SemanticsId identity{id, visual->mount_generation, *revision, Some(Serial(link.id))};
-                            SemanticsProperties link_properties{
-                                .role = SemanticsRole::Link,
-                                .label = link.label.clone(),
-                                .actions = enabled ? semantics_action_mask(SemanticsAction::Activate) : 0u,
-                            };
-                            nodes.push({identity, parent, bounds, rstd::move(link_properties), enabled, false});
-                        }
+            const auto layout_clip = intersect(clip, map_bounds(visual->layout_bounds, transform));
+            const ClipChain local_clip{visual->layout_bounds, transform, chain};
+            const auto text_space = transform * visual->text_links_to_node();
+            const auto focused_link = input_.focused_text_link(id);
+            auto actions = enabled ? semantics_action_mask(SemanticsAction::Activate) : 0u;
+            if (enabled && input_.focus_eligible(*snapshot, id))
+                actions |= semantics_action_mask(SemanticsAction::Focus);
+            if (has_area(layout_clip) && text_space.is_invertible())
+                for (const auto &link : visual->text_links.links()) {
+                    Rect bounds;
+                    for (const auto &box : link.boxes) {
+                        const auto visible = project({box.bounds.x, box.bounds.y, box.bounds.width, box.bounds.height},
+                                                     text_space, layout_clip,
+                                                     axis_aligned(transform) ? chain : &local_clip);
+                        if (has_area(visible))
+                            bounds = unite(bounds, visible);
                     }
-            }
+                    if (!has_area(bounds))
+                        continue;
+                    SemanticsId identity{id, visual->mount_generation, visual->text_links_revision, Some(Serial(link.id))};
+                    SemanticsProperties link_properties{
+                        .role = SemanticsRole::Link,
+                        .label = link.label.clone(),
+                        .actions = actions,
+                    };
+                    nodes.push({identity, parent, bounds, rstd::move(link_properties), enabled,
+                                focused_link == Some(Serial(link.id))});
+                }
         }
         const auto child_space = transform * properties.child_transform;
         for (auto child : visual->children)
@@ -286,7 +284,8 @@ auto Semantics::perform(SemanticsId id, SemanticsAction action, Option<Semantics
         return Ok(false);
     if (id.text_link) {
         const auto revision = document_.text_links_revision(id.node);
-        if (action != SemanticsAction::Activate || revision.is_err() || *revision != id.text_links_revision)
+        if ((action != SemanticsAction::Activate && action != SemanticsAction::Focus) ||
+            revision.is_err() || *revision != id.text_links_revision)
             return Ok(false);
     }
     for (auto current = Some(id.node); current.is_some();) {

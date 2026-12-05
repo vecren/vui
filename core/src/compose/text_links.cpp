@@ -13,8 +13,13 @@ struct TextLinkState {
         SequenceId sequence;
         Serial link, revision, mount;
     };
+    struct KeyPress {
+        vui::Key key;
+        Serial link, focus;
+    };
     TextLinkAction activate;
     Option<Press> press;
+    Option<KeyPress> key_press;
 
     void handle(EventContext &context, const RoutedEvent &event) {
         const auto &input = event.input;
@@ -29,16 +34,13 @@ struct TextLinkState {
                        ? view
                        : nullptr;
         };
-        if (input.type == EventType::SemanticAction) {
-            if (event.phase != RoutePhase::Target || input.semantic_action != SemanticsAction::Activate ||
-                !input.semantic_text_link || context.default_prevented())
-                return;
-            if (const auto *view = current_view())
-                for (const auto &link : view->text_links.links())
-                    if (link.id == *input.semantic_text_link) {
-                        complete(context, link.id);
-                        break;
-                    }
+        if (input.type == EventType::FocusLost) {
+            key_press = None();
+            return;
+        }
+        if (input.type == EventType::KeyDown || input.type == EventType::KeyUp) {
+            if (event.phase == RoutePhase::Target)
+                handle_key(context, input);
             return;
         }
         const PointerKey pointer{input.device, input.pointer};
@@ -75,11 +77,31 @@ struct TextLinkState {
         complete(context, down.link);
     }
 
+    void handle_key(EventContext &context, const InputEvent &input) {
+        if (input.key != vui::Key::Enter && input.key != vui::Key::Space)
+            return;
+        auto link = context.focused_text_link();
+        if (input.type == EventType::KeyDown) {
+            if (!link || input.modifiers != Modifiers{} || context.default_prevented())
+                return;
+            if (!key_press && !input.repeat)
+                key_press = Some(KeyPress{input.key, *link, context.focus_revision()});
+            context.prevent_default();
+            context.stop_propagation();
+            return;
+        }
+        if (!key_press || key_press->key != input.key)
+            return;
+        const auto down = key_press.take().unwrap();
+        if (link == Some(Serial(down.link)) && context.focus_revision() == down.focus && !context.default_prevented())
+            complete(context, down.link);
+    }
+
     void complete(EventContext &context, Serial link) const {
-        context.prevent_default();
-        context.stop_propagation();
-        const auto callback = activate;
-        callback(link);
+        if (context.activate_text_link(link)) {
+            context.prevent_default();
+            context.stop_propagation();
+        }
     }
 };
 } // namespace vui::compose
@@ -95,8 +117,26 @@ namespace {
 struct TextLinkBehavior {
     using State = TextLinkState;
     TextLinkAction activate;
-    auto create() const -> State { return {activate, {}}; }
+    auto create() const -> State { return {activate, {}, {}}; }
     void update(State &state, BehaviorContext &) const { state.activate = activate; }
+    auto attach(State &, BehaviorContext &context, rstd::rc::Weak<State> receiver) const -> ComposeResult<EffectLease> {
+        auto action = Box<rstd::dyn<rstd::FnMut<bool(Serial)>>>::make(
+            [receiver = rstd::move(receiver)](Serial id) {
+                const auto state = receiver.upgrade();
+                if (!state)
+                    return false;
+                const auto callback = (*state)->activate;
+                callback(id);
+                return true;
+            });
+        auto binding = context.session().input().bind_text_link_action(context.target(), rstd::move(action));
+        if (binding.is_err()) {
+            auto error = ComposeError(ComposeStage::Effect);
+            error.input = Some(binding.unwrap_err());
+            return Err(rstd::move(error));
+        }
+        return Ok(EffectLease([binding = binding.unwrap()]() mutable { binding.disconnect(); }));
+    }
 };
 } // namespace
 

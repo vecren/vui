@@ -92,7 +92,7 @@ class TextFieldState {
 
     auto describe() -> Result<empty, UiError>;
     auto show_text() -> Result<empty, UiError>;
-    void update_surrounding(const TextEditState &value);
+    void update_surrounding(const TextEditState &value, bool resend = false);
     auto observe() -> Result<empty, TextFieldError>;
     auto configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options)
         -> Result<empty, TextFieldError>;

@@ -580,7 +580,7 @@ void ScrollInteraction::release_nested_drag() {
             owner->get()->stop(true, false, false);
 }
 
-void ScrollInteraction::finish_nested_drag(ScrollNestedDragEnd end, Point velocity) {
+void ScrollInteraction::finish_nested_drag(ScrollNestedDragEnd end) {
     auto listeners = rstd::exchange(nested_drag_listeners_, Vec<NestedDragListener>{});
     for (const auto &listener : listeners) {
         if (!listener.guard.alive())
@@ -588,13 +588,8 @@ void ScrollInteraction::finish_nested_drag(ScrollNestedDragEnd end, Point veloci
         auto receiver = listener.receiver.upgrade();
         if (!receiver)
             continue;
-        ScrollNestedDragFinish event{root_, ScrollNestedDragEnd::Cancelled, {}};
-        if (end == ScrollNestedDragEnd::Released && session_.input().pointer_available(listener.node)) {
-            auto snapshot = session_.input().snapshot();
-            auto mapped = snapshot ? transfer_delta(*snapshot, root_, listener.node, velocity) : None<Point>();
-            if (mapped)
-                event = {root_, end, *mapped};
-        }
+        const ScrollNestedDragFinish event{
+            root_, session_.input().pointer_available(listener.node) ? end : ScrollNestedDragEnd::Cancelled};
         (**receiver->get()->finish)(event);
     }
 }
@@ -798,23 +793,32 @@ void ScrollInteraction::begin_axis(Axis &axis, Scalar value, Scalar velocity, Sc
 
 void ScrollInteraction::begin_motion(const ViewportMetrics &metrics, Point velocity, Serial started, bool transferred) {
     const auto settle_drag = mode_ == Mode::Drag;
-    velocity_ = style_.motion.inertia ? masked(velocity) : Point{};
     const auto gesture = gesture_;
-    const auto offer_fling = !transferred && nested_scroll_ && velocity_ != Point{};
-    if (offer_fling) {
-        velocity_ = masked(pre_nested(ScrollNestedPhase::PreFling, velocity_));
-        if (gesture == gesture_ && velocity_ == Point{}) {
-            NestedRoute route{ScrollNestedPhase::PostFling, root_, {}, {}};
-            (void)ancestor({}, nullptr, true, &route);
-        }
-    }
+    auto available = masked(velocity);
+    const auto offer_fling = !transferred && nested_scroll_ && (settle_drag || available != Point{});
+    if (offer_fling)
+        available = masked(pre_nested(ScrollNestedPhase::PreFling, available));
     if (gesture != gesture_)
         return;
+    velocity_ = style_.motion.inertia ? available : Point{};
     fling_velocity_ = velocity_;
     post_fling_delivered_ = false;
     begin_axis(x_, metrics.offset.x, velocity_.x, metrics.maximum.x, style_.axes.horizontal, started);
     begin_axis(y_, metrics.offset.y, velocity_.y, metrics.maximum.y, style_.axes.vertical, started);
-    if (x_.phase == Phase::Rest && y_.phase == Phase::Rest) {
+    const auto at_rest = x_.phase == Phase::Rest && y_.phase == Phase::Rest;
+    if (offer_fling && (at_rest || velocity_ == Point{})) {
+        post_fling_delivered_ = true;
+        auto dispatched = dispatch_post_fling({}, available, started);
+        if (gesture != gesture_)
+            return;
+        if (dispatched.is_err())
+            error_ = Some(dispatched.unwrap_err());
+    }
+    if (settle_drag)
+        finish_nested_drag(ScrollNestedDragEnd::Released);
+    if (gesture != gesture_)
+        return;
+    if (at_rest) {
         if (settle_drag && begin_snap(metrics, started))
             wake();
         else if (gesture == gesture_)
@@ -990,12 +994,40 @@ auto ScrollInteraction::start_boundary_spring(Scalar remaining, const ViewportMe
     return sample_edge_spring(metrics, time);
 }
 
+auto ScrollInteraction::dispatch_post_fling(Point consumed, Point available, Serial hit) -> Result<Point, UiError> {
+    NestedRoute route{ScrollNestedPhase::PostFling, root_, consumed, available};
+    const auto gesture = gesture_;
+    auto next = ancestor(available, nullptr, true, &route);
+    UiId basis = root_;
+    for (unsigned depth{}; next && depth < 256 && gesture_ == gesture; ++depth) {
+        auto &target = *next->owner.get();
+        basis = target.root_;
+        const auto delta = next->delta;
+        if (target.style_.motion.movement == ScrollMovement::Elastic) {
+            auto boundary = ui().set_viewport_boundary(target.viewport_, ViewportBoundary::Unclamped);
+            if (boundary.is_err())
+                return Err(boundary.unwrap_err());
+            target.boundary_owned_ = true;
+        }
+        target.nested_scroll_ = target.has_nested_connection() || target.ancestor(delta, nullptr, false).is_some();
+        target.begin_motion(next->metrics, delta, hit, true);
+        const bool accepted = target.mode_ == Mode::Animate;
+        route.remaining = accepted ? next->remainder : sum(delta, next->remainder);
+        route.consumed = accepted ? sum(next->consumed, delta) : next->consumed;
+        next = target.ancestor(route.remaining, nullptr, true, &route);
+    }
+    if (basis == root_)
+        return Ok(route.remaining);
+    auto snapshot = session_.input().snapshot();
+    return Ok(snapshot ? transfer_delta(*snapshot, basis, root_, route.remaining).unwrap_or(Point{}) : Point{});
+}
+
 auto ScrollInteraction::handoff_fling(Point velocity, Point remaining, const ViewportMetrics &metrics, Serial hit,
                                       Serial time, bool complete) -> bool {
     if (!nested_scroll_ || (!ancestor(velocity, nullptr) && !has_nested_connection()))
         return false;
     auto queued = ui().defer([weak = owner_, gesture = gesture_, remaining, metrics, hit, time, velocity,
-                              complete](UiDocument &doc) -> Result<empty, UiError> {
+                              complete](UiDocument &) -> Result<empty, UiError> {
         auto live = weak.upgrade();
         if (!live || (*live)->gesture_ != gesture || (*live)->mode_ != Mode::Animate || !(*live)->lease_.active())
             return Ok(empty{});
@@ -1006,37 +1038,14 @@ auto ScrollInteraction::handoff_fling(Point velocity, Point remaining, const Vie
             return Ok(empty{});
         }
         source.post_fling_delivered_ = true;
-        NestedRoute route{ScrollNestedPhase::PostFling, source.root_, difference(source.fling_velocity_, velocity),
-                          velocity};
-        auto next = source.ancestor(velocity, nullptr, true, &route);
-        UiId basis = source.root_;
-        for (unsigned depth{}; next && depth < 256 && source.gesture_ == gesture; ++depth) {
-            auto &target = *next->owner.get();
-            basis = target.root_;
-            auto available = next->delta;
-            if (target.style_.motion.movement == ScrollMovement::Elastic) {
-                auto boundary = doc.set_viewport_boundary(target.viewport_, ViewportBoundary::Unclamped);
-                if (boundary.is_err())
-                    return boundary;
-                target.boundary_owned_ = true;
-            }
-            target.nested_scroll_ =
-                target.has_nested_connection() || target.ancestor(available, nullptr, false).is_some();
-            target.begin_motion(next->metrics, available, hit, true);
-            const bool accepted = target.mode_ == Mode::Animate;
-            route.remaining = accepted ? next->remainder : sum(available, next->remainder);
-            route.consumed = accepted ? sum(next->consumed, available) : next->consumed;
-            next = target.ancestor(route.remaining, nullptr, true, &route);
-        }
+        auto available = source.dispatch_post_fling(difference(source.fling_velocity_, velocity), velocity, hit);
+        if (available.is_err())
+            return Err(available.unwrap_err());
         if (source.gesture_ != gesture || !complete)
             return Ok(empty{});
-        if (source.uses_elastic_deltas() && route.remaining != Point{}) {
-            auto snapshot = source.session_.input().snapshot();
-            auto available = snapshot ? transfer_delta(*snapshot, basis, source.root_, route.remaining) : None<Point>();
-            if (available && __builtin_fabs(source.along(*available)) >= 1 &&
-                source.start_boundary_spring(source.along(remaining), metrics, {source.along(*available), hit}, time))
-                return Ok(empty{});
-        }
+        if (source.uses_elastic_deltas() && __builtin_fabs(source.along(*available)) >= 1 &&
+            source.start_boundary_spring(source.along(remaining), metrics, {source.along(*available), hit}, time))
+            return Ok(empty{});
         if (source.begin_snap(metrics, time))
             source.wake();
         else if (source.gesture_ == gesture)
@@ -1454,9 +1463,6 @@ auto ScrollInteraction::handle(EventContext &context, const RoutedEvent &event) 
         pending_delta_ = None();
         track(rstd::move(local).unwrap(), *metrics, metrics->offset, measured);
         const auto velocity = tracker_.velocity(key).unwrap_or(Point{});
-        finish_nested_drag(ScrollNestedDragEnd::Released, masked(velocity));
-        if (gesture != gesture_)
-            return true;
         tracker_.remove(key);
         pointer_ = None();
         begin_motion(*metrics, velocity, now());

@@ -47,7 +47,9 @@ struct ImageCache {
     Serial indexed_bytes_{};
     Serial frame_demand_bytes_{};
     auto cached_index(Serial id) const -> Option<Index>;
+    auto resident_index(const ImageResidentRef &image) const -> Option<Index>;
     auto index_entry(Serial id) -> decltype(indices_)::Entry;
+    auto reserve_image(Serial id, Serial bytes) -> bool;
     auto demanded(Serial id) const -> bool;
     auto visible(const ImageEntry &entry) const -> bool { return entry.last_visible == visibility_; }
     auto independent_budget() const -> bool { return retained_limit.is_some() && !explicit_limits; }

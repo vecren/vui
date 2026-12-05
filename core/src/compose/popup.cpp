@@ -251,13 +251,15 @@ auto options_for(const PopupOptions &options, CommittedContext &context)
     result.escape = options.escape;
     result.outside_press = options.outside_press;
     result.backdrop = options.backdrop;
+    result.input = options.input;
     if (options.initial_focus.is_some()) {
         auto target = context.resolve(*options.initial_focus);
         if (target.is_err())
             return Err(target.unwrap_err());
         result.initial_focus = Some(target.unwrap());
     }
-    if (!options.modal && options.placement && options.placement->outside_press_anchor_inside) {
+    if (options.input.pointer_boundary(options.modal) == PointerBoundary::Unrestricted && options.placement &&
+        options.placement->outside_press_anchor_inside) {
         auto anchor = context.resolve(options.placement->anchor);
         if (anchor.is_ok())
             result.outside_press_exempt = Some(anchor.unwrap());

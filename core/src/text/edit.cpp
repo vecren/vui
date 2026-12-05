@@ -2,6 +2,7 @@ module vui;
 import :text.edit;
 using namespace rstd::prelude;
 using namespace rstd::literals;
+using rstd::cmp::min;
 using rstd::rc::Rc;
 
 namespace vui {
@@ -36,6 +37,47 @@ auto limit_replacement(ref<str> text, TextRange range, ref<str> replacement, Ind
     const auto suffix = text->get(usize(range.end), text->len()).unwrap();
     const auto retained = utf16_units(prefix) + utf16_units(suffix);
     return utf16_prefix(replacement, retained < cap ? cap - retained : Index{});
+}
+
+auto trim_editing_snapshot(ref<str> previous, TextRange selection, String &snapshot, Index cap) -> TextRange {
+    auto value = snapshot.as_str();
+    if (!cap || utf16_units(value) <= cap)
+        return {};
+    const auto prefix = previous->get(usize(), usize(selection.start)).unwrap();
+    const auto suffix = previous->get(usize(selection.end), previous->len()).unwrap();
+    auto start = usize(selection.start);
+    auto old_end = usize(selection.end);
+    auto new_end = value->len();
+    if (prefix->len() + suffix->len() <= new_end && value->starts_with(prefix) && value->ends_with(suffix)) {
+        new_end -= suffix->len();
+    } else {
+        const auto old_bytes = previous->as_bytes(), new_bytes = value->as_bytes();
+        const auto common = min(old_bytes.len(), new_bytes.len());
+        start = usize();
+        while (start < common && old_bytes[start] == new_bytes[start])
+            ++start;
+        while (!value->is_char_boundary(start))
+            --start;
+        old_end = old_bytes.len();
+        while (old_end > start && new_end > start && old_bytes[old_end - usize(1)] == new_bytes[new_end - usize(1)]) {
+            --old_end;
+            --new_end;
+        }
+        while (!value->is_char_boundary(new_end)) {
+            ++old_end;
+            ++new_end;
+        }
+    }
+    const auto replacement = value->get(start, new_end).unwrap();
+    const auto inserted = limit_replacement(previous, {Index(start.to_primitive()), Index(old_end.to_primitive())},
+                                            replacement, cap);
+    const auto kept_end = start + inserted->len();
+    snapshot.replace_range(kept_end, new_end, ""_str);
+    return {Index(kept_end.to_primitive()), Index(new_end.to_primitive())};
+}
+
+auto after_removal(Index index, TextRange removed) -> Index {
+    return index > removed.start ? index - (min(index, removed.end) - removed.start) : index;
 }
 
 auto normalized(ref<str> text, TextEditOptions options) -> Result<String, TextEditError> {
@@ -337,37 +379,35 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         return Err(edit_error(TextError::InvalidValue));
     if (transaction.editing.present()) {
         const auto &editing = transaction.editing;
-        auto clean = normalized(editing.text.text(), impl().options);
+        const auto options = impl().options;
+        auto clean = normalized(editing.text.text(), options);
         if (clean.is_err())
             return Err(clean.unwrap_err());
         if (clean->as_str() != editing.text.text())
             return Err(edit_error(TextError::InvalidValue));
-        auto display = clean->as_str() == next.display.text()
-                           ? Result<TextBoundaries, TextEditError>(Ok(TextBoundaries(next.display)))
-                           : analyze(clean->as_str(), impl().options, editing.composition.is_none());
-        if (display.is_err())
-            return Err(display.unwrap_err());
-        auto previous = next.text.text();
+        const auto previous = next.text.text();
+        const auto selection = next.selection.range();
         if (editing.composition.is_none()) {
-            // Absolute host snapshots include byte offsets; don't reinterpret them after truncation.
-            if (const auto cap = impl().options.max_utf16_units; cap && utf16_units(clean->as_str()) > cap)
-                return Err(edit_error(TextError::Limit));
-            bool changed = clean->as_str() != previous;
-            if (changed)
-                next.text = rstd::move(display).unwrap();
-            next.selection = {editing.anchor, editing.cursor};
+            const auto removed = trim_editing_snapshot(previous, selection, *clean, options.max_utf16_units);
+            const bool changed = clean->as_str() != previous;
+            if (changed) {
+                auto text = analyze(clean->as_str(), options);
+                if (text.is_err())
+                    return Err(text.unwrap_err());
+                next.text = rstd::move(text).unwrap();
+            }
+            next.selection = {after_removal(editing.anchor, removed), after_removal(editing.cursor, removed)};
             clear_composition(next);
-            next.caret = next.display.snap(editing.cursor, TextBoundaryBias::After).unwrap();
+            next.caret = next.display.snap(next.selection.cursor, TextBoundaryBias::After).unwrap();
             return impl().publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
         }
-        auto region = *editing.composition;
-        auto end = *region.end;
-        auto prefix = clean->as_str()->get(usize(), usize(region.start)).unwrap();
-        auto suffix = clean->as_str()->get(usize(end), clean->len()).unwrap();
+        const auto region = *editing.composition;
+        const auto end = *region.end;
+        const auto prefix = clean->as_str()->get(usize(), usize(region.start)).unwrap();
+        const auto suffix = clean->as_str()->get(usize(end), clean->len()).unwrap();
         ref<str> replacement = ""_str;
         if (next.composing) {
-            auto selected = next.selection.range();
-            replacement = previous->get(usize(selected.start), usize(selected.end)).unwrap();
+            replacement = previous->get(usize(selection.start), usize(selection.end)).unwrap();
         } else if (previous->len() >= prefix->len() + suffix->len() && previous->starts_with(prefix) &&
                    previous->ends_with(suffix)) {
             replacement = previous->get(prefix->len(), previous->len() - suffix->len()).unwrap();
@@ -375,23 +415,44 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         String committed = String::make(prefix);
         committed.push_str(replacement);
         committed.push_str(suffix);
-        bool changed = committed.as_str() != previous;
+        const auto replaced_end = region.start + Index(replacement->len().to_primitive());
+        const auto removed = trim_editing_snapshot(previous, selection, committed, options.max_utf16_units);
+        const auto start = after_removal(region.start, removed);
+        const auto finish = after_removal(replaced_end, removed);
+        const auto composition_end = start + end - region.start;
+        auto display_index = [&](Index index) {
+            if (index < region.start)
+                return after_removal(index, removed);
+            if (index <= end)
+                return start + (index - region.start);
+            return composition_end + (after_removal(replaced_end + (index - end), removed) - finish);
+        };
+        const bool changed = committed.as_str() != previous;
         if (changed) {
-            if (const auto cap = impl().options.max_utf16_units; cap && utf16_units(committed.as_str()) > cap)
-                return Err(edit_error(TextError::Limit));
-            auto value = analyze(committed.as_str(), impl().options);
+            auto value = analyze(committed.as_str(), options);
             if (value.is_err())
                 return Err(value.unwrap_err());
             next.text = rstd::move(value).unwrap();
         }
-        next.selection = {region.start, region.start + Index(replacement->len().to_primitive())};
-        next.display = rstd::move(display).unwrap();
+        if (removed.start != removed.end) {
+            const auto preedit = clean->as_str()->get(usize(region.start), usize(end)).unwrap();
+            committed.replace_range(usize(start), usize(finish), preedit);
+        } else {
+            committed = rstd::move(clean).unwrap();
+        }
+        if (committed.as_str() != next.display.text()) {
+            auto display = analyze(committed.as_str(), options, false);
+            if (display.is_err())
+                return Err(display.unwrap_err());
+            next.display = rstd::move(display).unwrap();
+        }
+        next.selection = {start, finish};
         next.composing = true;
-        next.composition = {region.start, end};
+        next.composition = {start, composition_end};
         next.preedit_cursor = None();
         next.preedit_selection = None();
-        next.display_selection = Some(TextSelection{editing.anchor, editing.cursor});
-        next.caret = next.display.snap(editing.cursor, TextBoundaryBias::After).unwrap();
+        next.display_selection = Some(TextSelection{display_index(editing.anchor), display_index(editing.cursor)});
+        next.caret = next.display.snap(next.display_selection->cursor, TextBoundaryBias::After).unwrap();
         return impl().publish(rstd::move(next), changed ? Impl::History::Insert : Impl::History::None);
     }
     if (!transaction.commit.present() && !transaction.delete_before && !transaction.delete_after &&

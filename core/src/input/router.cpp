@@ -580,8 +580,11 @@ void EventRouter::cancel(Pointer &pointer, CancelReason reason) {
     pointer.sequence_target = None();
 }
 
-void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, FocusOrigin origin) {
-    if (focus_ == target) {
+void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, FocusOrigin origin, Option<Serial> link) {
+    auto link_focus = target && !link && focus_ == target ? text_link_focus_ : None<TextLinkFocus>();
+    if (target && (link || focus_ != target))
+        link_focus = text_link_target(*target, link);
+    if (focus_ == target && text_link_focus_ == link_focus) {
         if (target && origin != FocusOrigin::Programmatic && focus_visible_ != (origin == FocusOrigin::Keyboard)) {
             focus_visible_ = origin == FocusOrigin::Keyboard;
             focus_dirty_ = true;
@@ -592,15 +595,20 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, Fo
         rstd::panic("vui focus revision exhausted");
     ++focus_revision_;
     clipboard_pending_.clear();
-    cancel_text_input(text_reason);
-    auto old = focus_;
-    remember_focus_exit(old, target);
-    focus_ = target;
+    const auto old = focus_;
+    if (old != target) {
+        cancel_text_input(text_reason);
+        remember_focus_exit(old, target);
+        focus_ = target;
+        if (target)
+            scopes_.remember_focus(*update_, *target);
+        focus_captured_ = false;
+    }
+    text_link_focus_ = link_focus;
     focus_visible_ = target.is_some() && origin == FocusOrigin::Keyboard;
-    if (target)
-        scopes_.remember_focus(*update_, *target);
-    focus_captured_ = false;
     focus_dirty_ = true;
+    if (old == target)
+        return;
     if (old.is_some())
         route(*update_, *old, {EventType::FocusLost}, true);
     if (target.is_some())
@@ -612,7 +620,7 @@ auto EventRouter::focus_state(UiId target) const -> FocusState {
         return {};
     const bool active = *focus_ == target;
     return {active, active || input_descendant(*update_, target, *focus_), active && focus_captured_,
-            active && focus_visible_};
+            active && focus_visible_, active ? focused_text_link(target) : None<Serial>()};
 }
 
 auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<empty, InputError> {
@@ -635,12 +643,16 @@ auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<emp
 }
 
 auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direction, bool force, Option<UiId> scope,
-                                      FocusOrigin origin)
+                                     FocusOrigin origin, Option<Serial> link)
     -> Result<empty, InputError> {
+    if (link && (!target || !text_link_target(*target, link) || !focus_eligible(*update_, *target)))
+        return Err(InputError::InvalidId);
+    if (link && focus_captured_ && !force && link != focused_text_link(*target))
+        return Err(InputError::FocusCaptured);
     if (focus_ == target) {
         if (!target)
             scopes_.forget_focus();
-        change_focus(target, CancelReason::FocusLost, origin);
+        change_focus(target, CancelReason::FocusLost, origin, link);
         return Ok(empty{});
     }
     if (focus_captured_ && !force)
@@ -649,14 +661,17 @@ auto EventRouter::apply_focus_request(Option<UiId> target, FocusDirection direct
         const auto destination = resolve_focus_request(target, direction);
         if (destination.kind == FocusDestination::Kind::Cancel)
             return Err(InputError::FocusCancelled);
-        if (destination.kind == FocusDestination::Kind::Target)
+        if (destination.kind == FocusDestination::Kind::Target) {
+            if (target != Some(destination.target))
+                link = None();
             target = Some(UiId(destination.target));
+        }
     }
     if (target && (!focus_eligible(*update_, *target) || (scope && !input_descendant(*update_, *scope, *target))))
         return Err(InputError::InvalidId);
     if (!target)
         scopes_.forget_focus();
-    change_focus(target, CancelReason::FocusLost, origin);
+    change_focus(target, CancelReason::FocusLost, origin, link);
     return Ok(empty{});
 }
 
@@ -708,7 +723,7 @@ auto EventRouter::current_text_state() const -> Option<TextInputState> {
         return None();
     const auto *entry = text_client_entry(*text_client_);
     if (entry && !entry->secure && !text_request_->secure)
-        return Some(TextInputState{*text_request_, TextSurrounding(entry->surrounding), entry->cause});
+        return Some(TextInputState{*text_request_, TextSurrounding(entry->surrounding), entry->cause, entry->composition});
     return Some(TextInputState{*text_request_});
 }
 
@@ -740,6 +755,8 @@ void EventRouter::cancel_text_input(CancelReason reason) {
     if (text_client_.is_none())
         return;
     auto client = *text_client_;
+    if (auto *entry = text_client_entry(client))
+        entry->composition = {};
     text_client_ = None();
     text_request_ = None();
     notify_text_input(true);
@@ -776,15 +793,18 @@ void EventRouter::refresh_text_input(bool force) {
     if (client.is_none())
         return;
     const auto action = node->text_input_action;
-    const auto *entry = text_client_entry(*client);
+    auto *entry = text_client_entry(*client);
     const bool secure = entry && entry->secure;
     const bool restart = text_request_ && (text_request_->action != action || text_request_->secure != secure);
+    if (restart && entry)
+        entry->composition = {};
     TextInputRequest request{text_request_ && !restart ? text_request_->session : new_session(), *area, action, secure};
     if (!force && text_request_ == Some(request) && native_text_state_.is_none())
         return;
     text_client_ = client;
     text_request_ = Some(request);
-    notify_text_input(force);
+    const bool resend = entry && rstd::exchange(entry->resend, false);
+    notify_text_input(force || resend);
     if (restart)
         dispatch_text_cancelled(*client, CancelReason::Explicit);
 }
@@ -861,11 +881,13 @@ void EventRouter::drain() {
             cancel_subtree_inputs(*command.target);
         } else if (command.type == CommandType::Focus) {
             auto result = apply_focus_request(command.target, command.direction, command.force_focus, {},
-                                              command.focus_origin);
+                                              command.focus_origin, command.text_link);
             if (command.report_focus_refusal && result.is_err() && !failure_)
                 failure_ = Some(result.unwrap_err());
         } else if (command.type == CommandType::RestartText) {
             if (command.target == text_client_) {
+                if (auto *entry = text_client_entry(*text_client_))
+                    entry->composition = {};
                 text_request_->session = new_session();
                 notify_text_input(true);
                 dispatch_text_cancelled(*text_client_, CancelReason::Explicit);
@@ -1100,6 +1122,9 @@ void EventRouter::prune_routes() {
     });
     text_clients_.retain([&](const auto &entry) { return document_.valid(entry.client); });
     pointer_cursors_.retain([&](const auto &, const auto &entry) { return document_.valid(entry.node); });
+    text_link_actions_.retain([&](const auto &, const auto &entry) {
+        return entry.guard.alive() && document_.valid(entry.node);
+    });
     focus_policies_.retain([&](const auto &policy) { return document_.valid(policy.node); });
     focus_observers_.retain([&](const auto &observer) {
         if (!document_.valid(observer.target) && !observer.available.has_focus)
@@ -1352,6 +1377,8 @@ auto EventRouter::set_text_input_secure(UiId client, bool secure) -> Result<empt
         entry->secure = secure;
         entry->surrounding = {};
         entry->cause = TextChangeCause::Other;
+        entry->composition = {};
+        entry->resend = false;
     } else if (secure)
         text_clients_.push({.client = client, .secure = true});
     else
@@ -1359,21 +1386,25 @@ auto EventRouter::set_text_input_secure(UiId client, bool secure) -> Result<empt
     return text_client_changed(client);
 }
 
-auto EventRouter::set_text_input_surrounding(UiId client, TextSurrounding surrounding, TextChangeCause cause)
+auto EventRouter::set_text_input_surrounding(UiId client, TextSurrounding surrounding, TextChangeCause cause,
+                                            TextInputComposition composition, bool resend)
     -> Result<empty, InputError> {
     if (closed_)
         return Err(InputError::Unavailable);
     if (!document_.valid(client))
         return Err(InputError::InvalidId);
-    if (!surrounding.valid() || unsigned(cause) > unsigned(TextChangeCause::Other))
+    if (!surrounding.valid() || !composition.valid() || (composition.present() && !surrounding.present()) ||
+        unsigned(cause) > unsigned(TextChangeCause::Other))
         return Err(InputError::InvalidEvent);
     if (auto *entry = text_client_entry(client)) {
-        if (entry->secure || entry->surrounding == surrounding)
+        if (entry->secure || (!resend && entry->surrounding == surrounding && entry->composition == composition))
             return Ok(empty{});
         entry->surrounding = rstd::move(surrounding);
         entry->cause = cause;
+        entry->composition = rstd::move(composition);
+        entry->resend |= resend;
     } else if (surrounding.present())
-        text_clients_.push({client, rstd::move(surrounding), cause});
+        text_clients_.push({client, rstd::move(surrounding), cause, rstd::move(composition), false, resend});
     else
         return Ok(empty{});
     return text_client_changed(client);
@@ -1728,10 +1759,13 @@ auto EventRouter::move_focus(bool backwards) -> Result<empty, InputError> {
 }
 
 auto EventRouter::navigate_focus(Option<UiId> target, FocusDirection direction) -> Result<empty, InputError> {
-    if (!target || focus_ == target)
+    if (!target)
+        return Ok(empty{});
+    auto link = tab_text_link(*target, direction == FocusDirection::Previous);
+    if (focus_ == target && (!link || link == focused_text_link(*target)))
         return Ok(empty{});
     return command({.type = CommandType::Focus, .target = target, .direction = direction,
-                    .focus_origin = FocusOrigin::Keyboard});
+                    .focus_origin = FocusOrigin::Keyboard, .text_link = link});
 }
 
 auto EventRouter::move_focus(FocusDirection direction) -> Result<empty, InputError> {
@@ -1751,6 +1785,11 @@ auto EventRouter::move_focus(FocusDirection direction) -> Result<empty, InputErr
         const auto target = focus_request_eligible(*update_, custom.target) ? Some(UiId(custom.target)) : None<UiId>();
         return navigate_focus(target, direction);
     }
+    if (focus_ && (direction == FocusDirection::Next || direction == FocusDirection::Previous))
+        if (auto current = focused_text_link(*focus_))
+            if (auto link = tab_text_link(*focus_, direction == FocusDirection::Previous, current))
+                return command({.type = CommandType::Focus, .target = focus_, .direction = direction,
+                                .focus_origin = FocusOrigin::Keyboard, .text_link = link});
     const auto neighbor = focus_neighbor(direction, false);
     if (focus_ && direction != FocusDirection::Enter && direction != FocusDirection::Exit) {
         if (auto provider = enclosing_focus_provider(*focus_, neighbor)) {
@@ -2021,6 +2060,8 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
         }
     }
     update_ = Some(rstd::move(update));
+    if (focus_ && text_link_focus_ && !focused_text_link(*focus_))
+        change_focus(None());
     controls_ = true;
     if (window_focused_) {
         if (restore.is_some())
@@ -2100,14 +2141,15 @@ auto EventRouter::dispatch_semantics(UiId target, SemanticsAction action, Option
         !(focus ? focus_eligible(*update_, target) : input_eligible(*update_, target, false, false)))
         return Ok(false);
     if (focus) {
-        auto result = request_focus(Some(target));
+        auto result = command({.type = CommandType::Focus, .target = Some(target),
+                               .report_focus_refusal = true, .text_link = text_link});
         if (result.is_err()) {
             const auto error = result.unwrap_err();
             if (error == InputError::FocusCaptured || error == InputError::FocusCancelled)
                 return Ok(false);
             return Err(error);
         }
-        return Ok(focus_ == Some(target));
+        return Ok(focus_ == Some(target) && (!text_link || focused_text_link(target) == text_link));
     }
     begin();
     InputEvent input{.type = EventType::SemanticAction,
@@ -2115,6 +2157,8 @@ auto EventRouter::dispatch_semantics(UiId target, SemanticsAction action, Option
                      .semantic_position = position,
                      .semantic_text_link = text_link};
     auto handled = route(*update_, target, input, true);
+    if (!handled && text_link && action == SemanticsAction::Activate)
+        handled = activate_text_link(target, *text_link);
     auto result = end();
     if (result.is_err())
         return Err(result.unwrap_err());
@@ -2442,6 +2486,10 @@ auto EventRouter::close() -> Result<empty, InputError> {
         provider.guard.disconnect();
     focus_providers_.clear();
     focus_policies_.clear();
+    text_link_actions_.retain([](const auto &, const auto &entry) {
+        entry.guard.disconnect();
+        return false;
+    });
     for (auto &observer : pointer_observers_)
         observer.guard.disconnect();
     pointer_observers_.clear();
@@ -2546,5 +2594,15 @@ auto EventContext::focus() -> Result<empty, InputError> {
         break;
     }
     return router_.request_focus(Some(UiId(event_.current)), FocusDirection::Enter, origin);
+}
+
+auto EventContext::focused_text_link() const -> Option<Serial> {
+    return router_.focused_text_link(event_.current);
+}
+
+auto EventContext::focus_revision() const -> Serial { return router_.focus_revision(); }
+
+auto EventContext::activate_text_link(Serial id) -> bool {
+    return event_.phase == RoutePhase::Target && router_.activate_text_link(event_.current, id);
 }
 } // namespace vui

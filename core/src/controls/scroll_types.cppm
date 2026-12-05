@@ -29,10 +29,10 @@ struct ScrollNestedOffer {
     Point consumed, available;
 };
 enum class ScrollNestedDragEnd { Released, Cancelled };
+// Release velocity is offered separately through the nested fling phases.
 struct ScrollNestedDragFinish {
     UiId source;
     ScrollNestedDragEnd end;
-    Point velocity;
 };
 struct ScrollMotionOptions {
     friend auto operator==(const ScrollMotionOptions &, const ScrollMotionOptions &) -> bool = default;

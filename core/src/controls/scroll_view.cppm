@@ -252,9 +252,10 @@ class ScrollInteraction {
     auto matches_origin(const ScrollInteraction &origin) const -> bool;
     auto offer_drag(Point remaining, const ViewportMetrics &metrics) -> bool;
     void release_nested_drag();
-    void finish_nested_drag(ScrollNestedDragEnd end, Point velocity = {});
+    void finish_nested_drag(ScrollNestedDragEnd end);
     auto boundary_hit(const Axis &axis, Scalar edge, Serial time) const -> BoundaryHit;
     auto start_boundary_spring(Scalar remaining, const ViewportMetrics &metrics, BoundaryHit hit, Serial time) -> bool;
+    auto dispatch_post_fling(Point consumed, Point available, Serial hit) -> Result<Point, UiError>;
     auto handoff_fling(Point velocity, Point remaining, const ViewportMetrics &metrics, Serial hit, Serial time,
                        bool complete) -> bool;
     auto reached_boundary(Point remaining, const ViewportMetrics &metrics, Serial time) -> bool;

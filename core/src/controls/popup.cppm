@@ -9,6 +9,22 @@ enum class PopupCloseReason { Escape, OutsidePress };
 enum class EscapePolicy { Ignore, RequestClose };
 enum class OutsidePressPolicy { Ignore, RequestClose };
 enum class RestoreFocus { None, Previous };
+struct PopupInputOptions {
+    // An omitted boundary inherits the modal setting.
+    Option<FocusBoundary> focus;
+    Option<PointerBoundary> pointer;
+    auto focus_boundary(bool modal) const -> FocusBoundary {
+        if (focus)
+            return *focus;
+        return modal ? FocusBoundary::Contained : FocusBoundary::Unrestricted;
+    }
+    auto pointer_boundary(bool modal) const -> PointerBoundary {
+        if (pointer)
+            return *pointer;
+        return modal ? PointerBoundary::BlockOutside : PointerBoundary::Unrestricted;
+    }
+    auto operator==(const PopupInputOptions &) const -> bool = default;
+};
 struct PopupOptions {
     bool modal{true}, owns_content{};
     Option<UiId> initial_focus;
@@ -17,8 +33,9 @@ struct PopupOptions {
     EscapePolicy escape{EscapePolicy::Ignore};
     OutsidePressPolicy outside_press{OutsidePressPolicy::Ignore};
     Color backdrop{0, 0, 0, 0};
-    // For a nonmodal popup, this node and its children are not outside press targets.
+    // When outside pointers pass through, treat this subtree as part of the popup for dismissal.
     Option<UiId> outside_press_exempt;
+    PopupInputOptions input;
     auto operator==(const PopupOptions &) const -> bool = default;
 };
 class Popup {

@@ -23,13 +23,15 @@ struct PopupOptions {
     Color backdrop{0, 0, 0, .28f};
     Insets content_insets;
     Option<PopupPlacement> placement;
+    PopupInputOptions input;
     PopupOptions() = default;
     PopupOptions(const PopupOptions &other)
         : modal(other.modal),
           initial_focus(other.initial_focus.is_some() ? Some(NodeRef(*other.initial_focus)) : None<NodeRef>()),
           parent_scope(other.parent_scope), restore_focus(other.restore_focus), escape(other.escape),
           outside_press(other.outside_press), backdrop(other.backdrop), content_insets(other.content_insets),
-          placement(other.placement.is_some() ? Some(PopupPlacement(*other.placement)) : None<PopupPlacement>()) {}
+          placement(other.placement.is_some() ? Some(PopupPlacement(*other.placement)) : None<PopupPlacement>()),
+          input(other.input) {}
     PopupOptions(PopupOptions &&) = default;
     auto operator=(PopupOptions other) -> PopupOptions & {
         modal = other.modal;
@@ -41,6 +43,7 @@ struct PopupOptions {
         backdrop = other.backdrop;
         content_insets = other.content_insets;
         placement = rstd::move(other.placement);
+        input = other.input;
         return *this;
     }
 };
@@ -76,7 +79,7 @@ auto popup_with_overlays(Element panel, Vec<Element> overlays,
     auto style = NodeStyleBuilder{}
                      .background(options.backdrop)
                      .visible(false)
-                     .hit_self(options.modal)
+                     .hit_self(options.input.pointer_boundary(options.modal) == PointerBoundary::BlockOutside)
                      .horizontal(Alignment::Stretch)
                      .vertical(Alignment::Stretch)
                      .build();

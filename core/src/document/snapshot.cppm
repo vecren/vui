@@ -86,8 +86,11 @@ struct UiVisual {
     auto text_link_at(Point local) const -> Option<Serial> {
         if (text_links.links().is_empty())
             return None();
-        auto point = content_position(local);
-        return point ? text_links.hit({point->x - text_links_origin.x, point->y - text_links_origin.y}) : None<Serial>();
+        const auto inverse = text_links_to_node().inverse();
+        return inverse ? text_links.hit(inverse->map(local)) : None<Serial>();
+    }
+    auto text_links_to_node() const -> Transform {
+        return content_geometry.local_to_node * Transform{.tx = text_links_origin.x, .ty = text_links_origin.y};
     }
 };
 enum class RevealStatus { Contained, Partial, Hidden, NonInvertible };

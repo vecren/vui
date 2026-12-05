@@ -236,6 +236,7 @@ class LazyRuntime {
     Option<LayoutConstraints> parent_bounds_;
     bool geometry_ready_{}, pending_{}, rebase_{true};
     Option<LazyAnchor> anchor_;
+    Vec<LazyAnchor> masonry_lane_anchors_;
     Option<Scalar> last_logical_offset_;
     Option<ScrollAnimation> scroll_animation_;
     Serial animation_request_{};
@@ -377,15 +378,52 @@ class LazyRuntime {
         const auto item = usize(index - cursor.row.first);
         return Ok(Cell{cursor.line, cursor.lanes[item], cursor.row.spans[item]});
     }
-    auto anchor_index(const LazyContent &content) const -> Index {
-        if (!anchor_ || !content.count())
-            return 0;
-        auto located = nearby_lazy_index(content, anchor_->index, anchor_->key);
-        if (!located && masonry_ && anchor_->key)
-            for (Index i{}; i < content.count(); ++i)
-                if (content.describe(i).key == anchor_->key)
-                    return i;
-        return located ? *located : rstd::cmp::min(anchor_->index, content.count() - 1);
+    struct LocatedAnchor {
+        Index index;
+        const LazyAnchor *previous;
+    };
+
+    auto locate_anchor(const LazyContent &content) const -> LocatedAnchor {
+        const auto &primary = *anchor_;
+        if (const auto located = nearby_lazy_index(content, primary.index, primary.key))
+            return {*located, &primary};
+        if (masonry_ && primary.key) {
+            Option<LocatedAnchor> fallback;
+            for (const auto &lane : masonry_lane_anchors_)
+                if (lane.key && lane.key != primary.key)
+                    if (auto located = nearby_lazy_index(content, lane.index, lane.key)) {
+                        fallback = Some(LocatedAnchor{*located, &lane});
+                        break;
+                    }
+            for (Index i{}; i < content.count(); ++i) {
+                const auto key = content.describe(i).key;
+                if (key == primary.key)
+                    return {i, &primary};
+                if (!fallback && key)
+                    for (const auto &lane : masonry_lane_anchors_)
+                        if (lane.key == key) {
+                            fallback = Some(LocatedAnchor{i, &lane});
+                            break;
+                        }
+            }
+            if (fallback)
+                return *fallback;
+        }
+        return {rstd::cmp::min(primary.index, content.count() - 1), &primary};
+    }
+
+    void capture_masonry_anchors(Scalar logical, Scalar viewport) {
+        masonry_lane_anchors_.clear();
+        const auto begin = logical - start_padding();
+        for (Index lane{}; lane < masonry_geometry_.lane_count(); ++lane) {
+            const auto index = masonry_geometry_.lane_anchor(lane, begin);
+            if (!index)
+                continue;
+            const auto item = masonry_geometry_.item(*index).unwrap();
+            if (item.start < begin + viewport && item.start + item.extent > begin)
+                masonry_lane_anchors_.push(LazyAnchor{*index, content_.describe(*index).key,
+                                                     logical - item.start});
+        }
     }
 
     auto restore_index(const LazyAnchor &saved) const -> Index {
@@ -1447,12 +1485,12 @@ class LazyRuntime {
         } else if (rebase_ || restoring) {
             auto adjusted = logical;
             if (anchor_ && content_.count()) {
-                const auto index = anchor_index(content_);
+                const auto [index, previous] = locate_anchor(content_);
                 const auto line = rstd_try(line_for(index));
                 if (old_line_count != line_count())
                     return document_->invalidate_layout(node_);
                 rebased_index = Some(Index(index));
-                rebased_offset = masonry_ ? Some(Scalar(anchor_->offset)) : measured_anchor_offset(line, anchor_->offset);
+                rebased_offset = masonry_ ? Some(Scalar(previous->offset)) : measured_anchor_offset(line, previous->offset);
                 // Start at the line when its measured extent cannot yet locate the anchor.
                 adjusted = smaller(larger(0, line_position(line) + rebased_offset.unwrap_or(0)), maximum);
             } else if (options_.reverse_layout && !anchor_) {
@@ -1498,11 +1536,15 @@ class LazyRuntime {
                 anchor_ = Some(LazyAnchor{*rebased_index, content_.describe(*rebased_index).key, *rebased_offset});
         } else if (!content_.count()) {
             anchor_ = None();
+            masonry_lane_anchors_.clear();
         } else if (!anchor_ || requested || rebased_index || !last_logical_offset_ ||
                    __builtin_fabs(logical - *last_logical_offset_) > 1e-6) {
             anchor_ = Some(LazyAnchor{position.index, content_.describe(position.index).key,
                                       masonry_ ? offset : position.offset});
         }
+        if (masonry_ && !rebase_ && content_.count() &&
+            (requested || rebased_index || !last_logical_offset_ || logical != *last_logical_offset_))
+            capture_masonry_anchors(logical, viewport);
         last_logical_offset_ = Some(logical);
         if (scroll_delta_ && !item_window_revision_)
             finish_scroll_delta();
@@ -1612,9 +1654,11 @@ class LazyRuntime {
 
     auto compose_slots(const LazyContent &content, const LazyOptions &options, bool nested) const
         -> ComposeResult<Vec<LazySlot>> {
-        const auto shift = anchor_ && content.identity() != content_.identity()
-                               ? rstd::int64_t(anchor_index(content)) - anchor_->index
-                               : 0;
+        rstd::int64_t shift{};
+        if (anchor_ && content.count() && content.identity() != content_.identity()) {
+            const auto [index, previous] = locate_anchor(content);
+            shift = rstd::int64_t(index) - previous->index;
+        }
         Vec<LazySlot> slots;
         Vec<bool> claimed;
         for (const auto &slot : slots_in_use_) {
@@ -1780,22 +1824,26 @@ class LazyRuntime {
         const bool content_changed = content_.identity() != content.identity();
         const bool changed =
             content_changed || options_ != options || horizontal_ != horizontal || grid_ != grid || masonry_ != masonry;
-        if (masonry_ && !masonry)
+        if (masonry_ && !masonry) {
             masonry_geometry_ = {};
+            masonry_lane_anchors_.clear();
+        }
         if (!masonry_ || !masonry || grid_ != grid || options_.cross_spacing != options.cross_spacing ||
             options_.spacing != options.spacing || options_.estimated_extent != options.estimated_extent ||
             options_.masonry_estimate_aspect_ratio != options.masonry_estimate_aspect_ratio) {
             masonry_stable_prefix_ = 0;
         } else if (content_changed) {
-            const auto limit = rstd::cmp::min(masonry_stable_prefix_, rstd::cmp::min(content.count(), content_.count()));
-            Index prefix{};
-            while (prefix < limit) {
-                const auto before = content_.describe(prefix);
-                const auto after = content.describe(prefix);
-                if (!before.key || before.key != after.key || before.content_type != after.content_type ||
-                    before.measurement_revision != after.measurement_revision)
+            auto prefix = rstd::cmp::min(masonry_stable_prefix_, content.count());
+            for (const auto index : masonry_geometry_.measured_items()) {
+                if (index >= prefix)
                     break;
-                ++prefix;
+                const auto before = content_.describe(index);
+                const auto after = content.describe(index);
+                if (!before.key || before.key != after.key || before.content_type != after.content_type ||
+                    before.measurement_revision != after.measurement_revision) {
+                    prefix = index;
+                    break;
+                }
             }
             masonry_stable_prefix_ = prefix;
         }
@@ -1869,6 +1917,7 @@ class LazyRuntime {
             state_ = rstd::move(state);
             state_.get()->owner = this;
             anchor_ = None();
+            masonry_lane_anchors_.clear();
             last_logical_offset_ = None();
             if (state_->anchor)
                 anchor_ = Some(LazyAnchor{state_->anchor->index, copy_key(state_->anchor->key), state_->anchor->offset});

@@ -38,7 +38,7 @@ struct ViewState {
         auto type = env->GetObjectClass(value);
         schedule = env->GetMethodID(type, "schedulePump", "()V");
         schedule_renderer = env->GetMethodID(type, "scheduleRendererPump", "()V");
-        update_text = env->GetMethodID(type, "updateText", "(JJLjava/lang/String;IIZZ)V");
+        update_text = env->GetMethodID(type, "updateText", "(JJLjava/lang/String;IIIIZZ)V");
         revision = env->GetMethodID(type, "updateTextRevision", "(J)V");
         read = env->GetMethodID(type, "readClipboard", "()Ljava/lang/String;");
         write = env->GetMethodID(type, "writeClipboard", "(Ljava/lang/String;)V");
@@ -312,10 +312,11 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
             !value ? nullptr
                    : env->NewObject(type, constructor, jlong(node.id.node.session), jint(node.id.node.slot),
                                     jlong(node.id.node.generation), jlong(node.id.mount_generation),
-                                    jlong(node.id.text_links_revision), jlong(node.id.text_link.unwrap_or(Serial{})),
+                                    jlong(node.id.text_links_revision),
+                                    node.id.text_link ? jlong(*node.id.text_link) : 0L,
                                     jlong(parent.node.session), jint(parent.node.slot), jlong(parent.node.generation),
                                     jlong(parent.mount_generation), jlong(parent.text_links_revision),
-                                    jlong(parent.text_link.unwrap_or(Serial{})), class_name, label, value,
+                                    parent.text_link ? jlong(*parent.text_link) : 0L, class_name, label, value,
                                     jfloat(bounds.x * scale),
                                     jfloat(bounds.y * scale), jfloat((bounds.x + bounds.width) * scale),
                                     jfloat((bounds.y + bounds.height) * scale), action(SemanticsAction::Activate),
@@ -645,20 +646,34 @@ auto AndroidHost::key(int code, bool down, bool repeat, int meta, int device, Se
 void AndroidHost::editing(JNIEnv *env, Serial session, Serial revision, jstring text, int anchor, int cursor, int start,
                           int end) {
     if (!data_->focused || data_->text.is_none() || session != data_->text->request.session ||
-        data_->text->request.secure || !data_->text->surrounding.present() ||
-        revision != data_->text->surrounding.text.identity())
+        data_->text->request.secure || !data_->text->surrounding.present())
         return;
+    const auto resync = [&] {
+        auto state = *data_->text;
+        state.change_cause = TextChangeCause::Other;
+        (void)text_input(Some(rstd::move(state)));
+    };
+    if (revision != data_->text->surrounding.text.identity()) {
+        resync();
+        return;
+    }
     auto decoded = decode(env, text);
-    if (decoded.is_none())
+    if (decoded.is_none()) {
+        resync();
         return;
+    }
     auto a = decoded->offset(anchor), c = decoded->offset(cursor);
-    if (a.is_none() || c.is_none())
+    if (a.is_none() || c.is_none()) {
+        resync();
         return;
+    }
     TextInputEditing editing{TextInput::create(decoded->text.as_str()).unwrap(), *a, *c};
     if (start >= 0 && end >= start) {
         auto begin = decoded->offset(start), finish = decoded->offset(end);
-        if (begin.is_none() || finish.is_none())
+        if (begin.is_none() || finish.is_none()) {
+            resync();
             return;
+        }
         editing.composition = Some(TextInputSelection{*begin, Some(Index(*finish))});
     }
     TextInputTransaction transaction;
@@ -666,8 +681,10 @@ void AndroidHost::editing(JNIEnv *env, Serial session, Serial revision, jstring 
     transaction.expected_surrounding = Some(TextSurroundingRevision{revision, surrounding.anchor, surrounding.cursor});
     transaction.editing = rstd::move(editing);
     auto value = TextTransaction::create(rstd::move(transaction));
-    if (value.is_err())
+    if (value.is_err()) {
+        resync();
         return;
+    }
     InputEvent event;
     event.type = EventType::TextTransaction;
     event.text_session = session;
@@ -717,16 +734,19 @@ auto AndroidHost::text_input(Option<TextInputState> state) -> NativeTextInputRes
         current.env->CallVoidMethod(data_->view->view, data_->view->revision,
                                     jlong(data_->text->surrounding.text.identity()));
     } else {
-        auto text =
-            data_->text.is_some() && data_->text->surrounding.present() ? data_->text->surrounding.text.text() : ""_str;
+        const auto *composition = data_->text && data_->text->composition.present() ? &data_->text->composition : nullptr;
+        const auto *display = composition ? &composition->display : data_->text ? &data_->text->surrounding : nullptr;
+        auto text = display && display->present() ? display->text.text() : ""_str;
         auto encoded = secure ? nullptr : encode(current.env, text);
         auto session = data_->text.is_some() ? data_->text->request.session : 0;
         auto revision = data_->text.is_some() ? data_->text->surrounding.text.identity() : 0;
-        auto anchor = data_->text.is_some() ? utf16_offset(text, data_->text->surrounding.anchor) : 0;
-        auto cursor = data_->text.is_some() ? utf16_offset(text, data_->text->surrounding.cursor) : 0;
+        auto anchor = display ? utf16_offset(text, display->anchor) : 0;
+        auto cursor = display ? utf16_offset(text, display->cursor) : 0;
+        auto start = composition ? utf16_offset(text, composition->start) : -1;
+        auto end = composition ? utf16_offset(text, composition->end) : -1;
         const bool searching = data_->text && data_->text->request.action == TextInputAction::Search;
         current.env->CallVoidMethod(data_->view->view, data_->view->update_text, jlong(session), jlong(revision),
-                                    encoded, anchor, cursor, jboolean(searching), jboolean(secure));
+                                    encoded, anchor, cursor, start, end, jboolean(searching), jboolean(secure));
         current.env->DeleteLocalRef(encoded);
     }
     if (!current.env->ExceptionCheck())

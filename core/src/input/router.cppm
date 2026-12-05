@@ -68,6 +68,9 @@ class EventContext {
     auto capture_pointer(PointerCaptureMode mode = PointerCaptureMode::Routed) -> Result<empty, InputError>;
     auto release_pointer() -> Result<empty, InputError>;
     auto focus() -> Result<empty, InputError>;
+    auto focus_revision() const -> Serial;
+    auto focused_text_link() const -> Option<Serial>;
+    auto activate_text_link(Serial id) -> bool;
     auto restart_text_input() -> Result<empty, InputError>;
     auto read_clipboard() -> Result<String, ClipboardError>;
     auto request_clipboard() -> Result<Serial, ClipboardError>;
@@ -144,6 +147,7 @@ class EventRouter {
         FocusOrigin focus_origin{FocusOrigin::Programmatic};
         bool force_focus{}, report_focus_refusal{};
         PointerCaptureMode capture_mode{PointerCaptureMode::Routed};
+        Option<Serial> text_link;
     };
     UiDocument &document_;
     Serial owner_{new_session()}, next_handler_{1};
@@ -214,6 +218,18 @@ class EventRouter {
     Serial completed_frame_id_{};
     Option<UiDocument::RouteScope> scope_;
     Option<UiId> focus_;
+    struct TextLinkFocus {
+        Serial id, revision, mount;
+        auto operator==(const TextLinkFocus &) const -> bool = default;
+    };
+    Option<TextLinkFocus> text_link_focus_;
+    using TextLinkActivation = Box<rstd::dyn<rstd::FnMut<bool(Serial)>>>;
+    struct TextLinkBinding {
+        UiId node;
+        BindingGuard guard;
+        TextLinkActivation activate;
+    };
+    rstd::collections::HashMap<Index, TextLinkBinding> text_link_actions_;
     Serial focus_revision_{};
     InputMode input_mode_{InputMode::Keyboard};
     AutoClearFocusBehavior auto_clear_focus_{AutoClearFocusBehavior::Default};
@@ -294,7 +310,9 @@ class EventRouter {
         UiId client;
         TextSurrounding surrounding;
         TextChangeCause cause{TextChangeCause::Other};
+        TextInputComposition composition;
         bool secure{};
+        bool resend{};
     };
     Vec<TextClientEntry> text_clients_;
     Option<TextInputState> delivered_text_state_;
@@ -335,6 +353,12 @@ class EventRouter {
     auto focus_policy(UiId id) const -> const FocusPolicy *;
     auto focus_area(UiId id) const -> Option<Rect>;
     auto focus_eligible(const InputSnapshot &snapshot, UiId id) const -> bool;
+    auto text_link_view(const InputSnapshot &snapshot, UiId id) const -> const UiVisual *;
+    auto text_link_target(UiId node, Option<Serial> link = {}) const -> Option<TextLinkFocus>;
+    auto tab_text_link(UiId node, bool backwards, Option<Serial> after = {}) const -> Option<Serial>;
+    auto focused_text_link(UiId node) const -> Option<Serial>;
+    auto focused_text_link_bounds() const -> Option<Rect>;
+    auto activate_text_link(UiId node, Serial link) -> bool;
     auto focus_request_eligible(const InputSnapshot &snapshot, UiId id) const -> bool;
     auto focus_branch(UiId id) const -> bool;
     auto focus_override(const FocusPolicy &, FocusRouteRequest) -> FocusDestination;
@@ -366,9 +390,9 @@ class EventRouter {
     void cancel(Pointer &pointer, CancelReason reason = CancelReason::Explicit);
     void dispatch_text_cancelled(UiId client, CancelReason reason);
     void change_focus(Option<UiId> target, CancelReason text_reason = CancelReason::FocusLost,
-                      FocusOrigin origin = FocusOrigin::Programmatic);
+                      FocusOrigin origin = FocusOrigin::Programmatic, Option<Serial> link = {});
     auto apply_focus_request(Option<UiId> target, FocusDirection direction, bool force = false, Option<UiId> scope = {},
-                             FocusOrigin origin = FocusOrigin::Programmatic)
+                             FocusOrigin origin = FocusOrigin::Programmatic, Option<Serial> link = {})
         -> Result<empty, InputError>;
     auto change_focus_capture(UiId target, bool captured) -> Result<empty, InputError>;
     void update_input_mode(InputMode mode);
@@ -694,7 +718,9 @@ class EventRouter {
     auto text_input_result() const -> NativeTextInputResult { return text_result_; }
     auto set_text_input_secure(UiId client, bool secure) -> Result<empty, InputError>;
     auto set_text_input_surrounding(UiId client, TextSurrounding surrounding,
-                                    TextChangeCause cause = TextChangeCause::Other) -> Result<empty, InputError>;
+                                    TextChangeCause cause = TextChangeCause::Other,
+                                    TextInputComposition composition = {}, bool resend = false)
+        -> Result<empty, InputError>;
     auto restart_text_input(UiId client) -> Result<empty, InputError> {
         if (text_client_ != Some(client))
             return Err(InputError::Unavailable);
@@ -850,6 +876,8 @@ class EventRouter {
     auto work() const -> InputWork { return work_; }
     auto contacts() const -> slice<PointerContact> { return contacts_.as_slice(); }
     auto focused() const -> Option<UiId> { return focus_; }
+    // Attach activation to the links projected by this text node.
+    auto bind_text_link_action(UiId node, TextLinkActivation action) -> Result<Binding, InputError>;
     auto focus_state(UiId target) const -> FocusState;
     auto input_mode() const -> InputMode { return input_mode_; }
     auto auto_clear_focus_behavior() const -> AutoClearFocusBehavior { return auto_clear_focus_; }

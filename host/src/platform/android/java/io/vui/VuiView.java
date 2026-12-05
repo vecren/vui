@@ -414,8 +414,8 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         imm.restartInput(this);
     }
 
-    public void updateText(long session, long revision, String text, int anchor, int cursor, boolean searchAction,
-                           boolean secure) {
+    public void updateText(long session, long revision, String text, int anchor, int cursor, int composingStart,
+                           int composingEnd, boolean searchAction, boolean secure) {
         if (handle == 0) return;
         boolean changed = textSession != session || textSecure != secure;
         boolean actionChanged = textSearchAction != searchAction;
@@ -438,6 +438,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
             editor.editable.replace(0, editor.editable.length(), text);
             Selection.setSelection(editor.editable, Math.max(0, Math.min(anchor, text.length())),
                 Math.max(0, Math.min(cursor, text.length())));
+            if (composingStart >= 0) editor.setComposingRegion(composingStart, composingEnd);
             applyingText = false;
         }
         if (changed || actionChanged) imm.restartInput(this);

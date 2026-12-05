@@ -168,7 +168,7 @@ class UiSession {
         }
         if (revealed_focus_ != input_.focus_revision()) {
             if (auto target = input_.focused(); target.is_some()) {
-                auto revealed = document_.bring_into_view(snapshot, *target);
+                auto revealed = document_.bring_into_view(snapshot, *target, input_.focused_text_link_bounds());
                 if (revealed.is_err())
                     return Err(SessionError{SessionStage::Update, Some(revealed.unwrap_err())});
             }

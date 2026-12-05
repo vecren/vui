@@ -300,6 +300,18 @@ struct TextSurrounding {
     }
     auto operator==(const TextSurrounding &) const -> bool = default;
 };
+struct TextInputComposition {
+    TextSurrounding display;
+    Index start{}, end{};
+    auto present() const -> bool { return display.present(); }
+    auto valid() const -> bool {
+        if (!present())
+            return start == 0 && end == 0 && display.valid();
+        return display.valid() && start <= end && usize(end) <= display.text.text()->len() &&
+               display.text.text()->is_char_boundary(usize(start)) && display.text.text()->is_char_boundary(usize(end));
+    }
+    auto operator==(const TextInputComposition &) const -> bool = default;
+};
 enum class TextInputAction { Default, Search };
 constexpr auto valid_text_input_action(TextInputAction action) -> bool {
     return action == TextInputAction::Default || action == TextInputAction::Search;
@@ -316,8 +328,10 @@ struct TextInputState {
     TextInputRequest request;
     TextSurrounding surrounding;
     TextChangeCause change_cause{TextChangeCause::Other};
+    TextInputComposition composition;
     auto valid() const -> bool {
         return request.valid() && surrounding.valid() && (!request.secure || !surrounding.present()) &&
+               composition.valid() && (!composition.present() || surrounding.present()) &&
                unsigned(change_cause) <= unsigned(TextChangeCause::Other);
     }
     auto operator==(const TextInputState &) const -> bool = default;

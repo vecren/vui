@@ -26,12 +26,15 @@ static constexpr auto image_id_hash(Serial id) noexcept -> u64 {
 }
 
 template <class F>
-auto for_each_image_source(const FramePlan &plan, bool effects, F &&visit) -> Result<empty, Error> {
+auto for_each_image_source(const FramePlan &plan, F &&visit, Vec<ImageResidentRef> *residents = nullptr)
+    -> Result<empty, Error> {
     for (Index pass{}; pass < plan.pass_count().to_primitive(); ++pass) {
         rstd_try(plan.for_each_draw(pass, [&](const FrameDraw &draw, const FrameDrawPlacement &) -> Result<empty, Error> {
             if (draw.is_Image())
                 return visit(draw.as_Image().data);
-            if (effects && draw.is_Effect())
+            if (residents && draw.is_ResidentImage())
+                residents->push(ImageResidentRef(draw.as_ResidentImage().image));
+            if (draw.is_Effect())
                 for (const auto &input : draw.as_Effect().inputs)
                     if (input.source.is_Image())
                         rstd_try(visit(input.source.as_Image().data));
@@ -54,6 +57,17 @@ auto ImageCache::index_entry(Serial id) -> decltype(indices_)::Entry {
 
 auto ImageCache::demanded(Serial id) const -> bool {
     return frame_demand_.find(image_id_hash(id), [id](Serial seen) { return seen == id; }).is_some();
+}
+
+auto ImageCache::reserve_image(Serial id, Serial bytes) -> bool {
+    auto demand = frame_demand_.entry(image_id_hash(id), [id](Serial seen) { return seen == id; }, image_id_hash);
+    if (demand.is_Occupied())
+        return true;
+    if (frame_demand_.len() >= usize(limits.max_entries) || bytes > limits.max_bytes - frame_demand_bytes_)
+        return false;
+    frame_demand_bytes_ += bytes;
+    rstd::move(demand.as_Vacant().value).insert(id);
+    return true;
 }
 
 void ImageCache::finish_compaction(usize previous_count) {
@@ -212,27 +226,26 @@ auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Resul
     auto total_entries = stats.entries;
     auto total_bytes = indexed_bytes_;
     const auto independent = independent_budget();
+    Vec<ImageResidentRef> residents;
     auto collect = [&](const ImageData &image) -> Result<empty, Error> {
         const auto id = image.id();
-        auto demand = frame_demand_.entry(image_id_hash(id), [id](Serial seen) { return seen == id; }, image_id_hash);
-        if (demand.is_Occupied())
+        if (demanded(id))
             return Ok(empty{});
-        if (image.width() > max_extent || image.height() > max_extent)
-            return Err(Error{Stage::ImageCacheLimit});
         const auto image_bytes = image.byte_size();
-        if (frame_demand_.len() >= usize(limits.max_entries) || image_bytes > limits.max_bytes - frame_demand_bytes_)
+        if (image.width() > max_extent || image.height() > max_extent || !reserve_image(id, image_bytes))
             return Err(Error{Stage::ImageCacheLimit});
-        frame_demand_bytes_ += image_bytes;
-        rstd::move(demand.as_Vacant().value).insert(id);
         if (!independent && !cached_index(id)) {
             ++total_entries;
             total_bytes += image_bytes;
         }
         return Ok(empty{});
     };
-    rstd_try(for_each_image_source(plan, independent, collect));
+    rstd_try(for_each_image_source(plan, collect, independent ? nullptr : &residents));
     if (independent || (total_entries <= limits.max_entries && total_bytes <= limits.max_bytes))
         return Ok(empty{});
+    for (const auto &image : residents)
+        if (resident_index(image))
+            (void)reserve_image(image.id(), image.byte_size());
     const auto count = entries.len();
     // Reserve before resolving indices; completed frames retain their GPU bindings.
     entries.retain([&](const ImageEntry &entry) {
@@ -280,7 +293,7 @@ auto ImageCache::resolve(const ImageData &data, Index max_extent) -> Result<Inde
     return Ok(index);
 }
 
-auto ImageCache::resolve_resident(const ImageResidentRef &image) -> Option<Index> {
+auto ImageCache::resident_index(const ImageResidentRef &image) const -> Option<Index> {
     const auto index = cached_index(image.id());
     if (!index)
         return None();
@@ -288,23 +301,19 @@ auto ImageCache::resolve_resident(const ImageResidentRef &image) -> Option<Index
     if (!entry.resident || !entry.gpu || entry.bytes != image.byte_size() ||
         (*entry.gpu)->extent.width != image.width() || (*entry.gpu)->extent.height != image.height())
         return None();
-    if (independent_budget()) {
-        const auto id = entry.id;
-        auto demand = frame_demand_.entry(image_id_hash(id), [id](Serial seen) { return seen == id; }, image_id_hash);
-        if (demand.is_Vacant()) {
-            // Decoded draws and effect inputs have already reserved the required part of the frame budget.
-            if (frame_demand_.len() >= usize(limits.max_entries) || entry.bytes > limits.max_bytes - frame_demand_bytes_)
-                return None();
-            frame_demand_bytes_ += entry.bytes;
-            rstd::move(demand.as_Vacant().value).insert(id);
-        }
-    }
+    return index;
+}
+
+auto ImageCache::resolve_resident(const ImageResidentRef &image) -> Option<Index> {
+    auto index = resident_index(image);
+    if (index && independent_budget() && !reserve_image(image.id(), image.byte_size()))
+        return None();
     return index;
 }
 
 auto ImageCache::upload_sources(const FramePlan &plan) const -> UploadSources {
     UploadSources sources;
-    for_each_image_source(plan, true, [&](const ImageData &data) -> Result<empty, Error> {
+    for_each_image_source(plan, [&](const ImageData &data) -> Result<empty, Error> {
         if (auto index = cached_index(data.id()); index && !entries[usize(*index)].resident)
             sources.insert(data.id(), &data);
         return Ok(empty{});

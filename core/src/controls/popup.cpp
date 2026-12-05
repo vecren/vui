@@ -6,22 +6,27 @@ using namespace rstd::literals;
 namespace vui {
 namespace {
 auto valid_popup_options(const PopupOptions &options) -> bool {
+    const auto focus = options.input.focus_boundary(options.modal);
+    const auto pointer = options.input.pointer_boundary(options.modal);
     return options.backdrop.valid() &&
+           (focus == FocusBoundary::Unrestricted || focus == FocusBoundary::Contained) &&
+           (pointer == PointerBoundary::Unrestricted || pointer == PointerBoundary::BlockOutside) &&
            (options.restore_focus == RestoreFocus::None || options.restore_focus == RestoreFocus::Previous) &&
            (options.escape == EscapePolicy::Ignore || options.escape == EscapePolicy::RequestClose) &&
            (options.outside_press == OutsidePressPolicy::Ignore ||
             options.outside_press == OutsidePressPolicy::RequestClose);
 }
 auto popup_scope_options(const PopupOptions &options) -> InputScopeOptions {
-    return {options.modal ? FocusBoundary::Contained : FocusBoundary::Unrestricted,
-            options.modal ? PointerBoundary::BlockOutside : PointerBoundary::Unrestricted, options.parent_scope,
-            options.modal && options.outside_press == OutsidePressPolicy::RequestClose,
-            options.modal && options.restore_focus == RestoreFocus::Previous};
+    const auto focus = options.input.focus_boundary(options.modal);
+    const auto pointer = options.input.pointer_boundary(options.modal);
+    return {focus, pointer, options.parent_scope,
+            pointer == PointerBoundary::BlockOutside && options.outside_press == OutsidePressPolicy::RequestClose,
+            focus == FocusBoundary::Contained && options.restore_focus == RestoreFocus::Previous};
 }
 auto popup_style(UiDocument &ui, UiId root, const PopupOptions &options) -> Result<empty, UiError> {
     NodeStyle style;
     style.background = options.backdrop;
-    style.hit_self = options.modal;
+    style.hit_self = options.input.pointer_boundary(options.modal) == PointerBoundary::BlockOutside;
     return ui.patch_style(root, NodeStylePatch::select(style, {NodeStyleField::Background, NodeStyleField::HitSelf}));
 }
 auto popup_focus(UiSession &session, UiId root, Option<UiId> target, const InputScopeRegistration &scope,
@@ -252,7 +257,7 @@ auto Popup::create(UiSession &session, UiId parent, UiId content, PopupOptions o
     style.layout.horizontal = Alignment::Stretch;
     style.layout.vertical = Alignment::Stretch;
     style.background = options.backdrop;
-    style.hit_self = options.modal;
+    style.hit_self = options.input.pointer_boundary(options.modal) == PointerBoundary::BlockOutside;
     style.visible = false;
     auto created = ui.append<Stack>(parent, style);
     if (created.is_err())
@@ -287,8 +292,7 @@ auto Popup::State::open() -> Result<empty, ControlError> {
     auto global = connect_outside();
     if (global.is_err())
         return global;
-    if (!options.modal)
-        bookmark = session.input().bookmark_focus();
+    bookmark = session.input().bookmark_focus();
     opened = false;
     auto visible = session.document().set_visible(root, true);
     if (visible.is_err())
@@ -363,7 +367,8 @@ auto Popup::State::replace_content(UiId value) -> Result<empty, ControlError> {
 }
 
 auto Popup::State::restore() -> Option<FocusBookmark> {
-    if (options.modal || options.restore_focus != RestoreFocus::Previous)
+    if (options.input.focus_boundary(options.modal) == FocusBoundary::Contained ||
+        options.restore_focus != RestoreFocus::Previous)
         return None();
     auto focused = session.input().focused();
     if (focused.is_some()) {
@@ -392,7 +397,8 @@ auto Popup::State::close() -> Result<empty, ControlError> {
 }
 
 void Popup::State::outside_press(EventContext &, const RoutedEvent &event) {
-    if (!opened || options.modal || options.outside_press != OutsidePressPolicy::RequestClose)
+    if (!opened || options.input.pointer_boundary(options.modal) == PointerBoundary::BlockOutside ||
+        options.outside_press != OutsidePressPolicy::RequestClose)
         return;
     auto &document = session.document();
     if (options.outside_press_exempt && session.input().pointer_scope_allows(event.target)) {
@@ -413,7 +419,8 @@ void Popup::State::key(EventContext &context, const RoutedEvent &event) {
     requested.emit(PopupCloseReason::Escape).unwrap();
 }
 void Popup::State::press(EventContext &context, const RoutedEvent &event) {
-    if (!opened || event.target != root)
+    if (!opened || event.target != root ||
+        options.input.pointer_boundary(options.modal) != PointerBoundary::BlockOutside)
         return;
     context.prevent_default();
     context.stop_propagation();

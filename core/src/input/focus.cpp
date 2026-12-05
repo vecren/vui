@@ -1,5 +1,6 @@
 module vui;
 import :input.router;
+import :document.reveal;
 
 using namespace rstd::prelude;
 
@@ -45,7 +46,9 @@ auto EventRouter::focus_policy(UiId id) const -> const FocusPolicy * {
 
 auto EventRouter::focus_area(UiId id) const -> Option<Rect> {
     const auto policy = focus_policy(id);
-    return policy ? policy->properties.focus_rect : None<Rect>();
+    if (policy && policy->properties.focus_rect)
+        return policy->properties.focus_rect;
+    return focus_ == Some(id) ? focused_text_link_bounds() : None<Rect>();
 }
 
 auto EventRouter::focus_retention_boundary(const InputSnapshot &snapshot, UiId target) const -> UiId {
@@ -116,7 +119,102 @@ auto EventRouter::focus_eligible(const InputSnapshot &snapshot, UiId id) const -
     const auto capability = policy ? policy->properties.focusability : Focusability::Inherit;
     if (capability == Focusability::Never || (capability == Focusability::SystemDefined && input_mode_ == InputMode::Touch))
         return false;
-    return eligible(snapshot, id, false, capability == Focusability::Inherit);
+    const bool require_focus = capability == Focusability::Inherit && !text_link_view(snapshot, id);
+    return eligible(snapshot, id, false, require_focus);
+}
+
+auto EventRouter::bind_text_link_action(UiId node, TextLinkActivation action) -> Result<Binding, InputError> {
+    if (closed_)
+        return Err(InputError::Unavailable);
+    if (busy_ || document_.routing())
+        return Err(InputError::Reentrant);
+    if (!document_.valid(node))
+        return Err(InputError::InvalidId);
+    if (auto current = text_link_actions_.get(node.slot);
+        current && (*current)->node == node && (*current)->guard.alive())
+        return Err(InputError::InvalidSequence);
+    auto binding = document_.bindings().make();
+    (void)text_link_actions_.insert(node.slot, TextLinkBinding{node, binding.guard(), rstd::move(action)});
+    document_.bindings().wake();
+    return Ok(rstd::move(binding));
+}
+
+auto EventRouter::text_link_view(const InputSnapshot &snapshot, UiId id) const -> const UiVisual * {
+    const auto *view = snapshot.get(id);
+    if (!view || view->text_links.links().is_empty())
+        return nullptr;
+    const auto action = text_link_actions_.get(id.slot);
+    if (!action || (*action)->node != id || !(*action)->guard.alive())
+        return nullptr;
+    const auto revision = document_.text_links_revision(id);
+    return revision.is_ok() && *revision == view->text_links_revision &&
+                   input_current_mount(document_, snapshot, id)
+               ? view
+               : nullptr;
+}
+
+auto EventRouter::text_link_target(UiId node, Option<Serial> link) const -> Option<TextLinkFocus> {
+    if (update_)
+        if (const auto *view = text_link_view(*update_, node))
+            for (const auto &span : view->text_links.links())
+                if (!link || span.id == *link)
+                    return Some(TextLinkFocus{span.id, view->text_links_revision, view->mount_generation});
+    return None();
+}
+
+auto EventRouter::tab_text_link(UiId node, bool backwards, Option<Serial> after) const -> Option<Serial> {
+    const auto *view = update_ ? text_link_view(*update_, node) : nullptr;
+    if (!view)
+        return None();
+    const auto links = view->text_links.links();
+    for (usize offset{}; offset < links.len(); ++offset) {
+        const auto id = links[backwards ? links.len() - offset - usize(1) : offset].id;
+        if (!after)
+            return Some(Serial(id));
+        if (id == *after)
+            after = None();
+    }
+    return None();
+}
+
+auto EventRouter::focused_text_link(UiId node) const -> Option<Serial> {
+    if (focus_ == Some(node) && text_link_focus_ &&
+        text_link_target(node, Some(Serial(text_link_focus_->id))) == text_link_focus_)
+        return Some(Serial(text_link_focus_->id));
+    return None();
+}
+
+auto EventRouter::focused_text_link_bounds() const -> Option<Rect> {
+    auto focused = focus_ ? focused_text_link(*focus_) : None<Serial>();
+    if (!focused)
+        return None();
+    const auto *view = update_->get(*focus_);
+    for (const auto &link : view->text_links.links()) {
+        if (link.id != *focused || link.boxes.is_empty())
+            continue;
+        const auto first = link.boxes[usize()].bounds;
+        Scalar left = first.x, right = first.x + first.width;
+        Scalar top = first.y, bottom = first.y + first.height;
+        for (const auto &box : link.boxes) {
+            left = rstd::cmp::min(left, box.bounds.x);
+            top = rstd::cmp::min(top, box.bounds.y);
+            right = rstd::cmp::max(right, box.bounds.x + box.bounds.width);
+            bottom = rstd::cmp::max(bottom, box.bounds.y + box.bounds.height);
+        }
+        DocumentRevealRegion region({left, top, right - left, bottom - top});
+        if (region.map(view->text_links_to_node()).is_ok())
+            if (auto bounds = region.bounds(); bounds.is_ok())
+                return Some(bounds.unwrap());
+    }
+    return None();
+}
+
+auto EventRouter::activate_text_link(UiId node, Serial link) -> bool {
+    if (!window_focused_ || !text_link_target(node, Some(Serial(link))) ||
+        !input_eligible(*update_, node, false, false))
+        return false;
+    auto action = text_link_actions_.get_mut(node.slot);
+    return (*action)->activate->operator()(link);
 }
 
 auto EventRouter::focus_request_eligible(const InputSnapshot &snapshot, UiId id) const -> bool {

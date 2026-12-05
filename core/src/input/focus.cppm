@@ -12,6 +12,7 @@ enum class AutoClearFocusBehavior { None, CursorBased, Default = CursorBased };
 
 struct FocusState {
     bool is_focused{}, has_focus{}, is_captured{}, is_focus_visible{};
+    Option<Serial> text_link;
     auto operator==(const FocusState &) const -> bool = default;
 };
 
