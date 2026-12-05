@@ -4,7 +4,6 @@ import vui.examples;
 import vui.compose;
 import vui.compose.window_caption;
 import vui.host.chrome;
-import vui.image;
 import rstd;
 
 using namespace vui;
@@ -219,16 +218,6 @@ int main(int argc, char **argv) {
     Option<cx::Element> bar;
     if (client_decoration) bar = Some(caption_view(cx::borrow(caption)));
     if (gallery.mount(rstd::move(bar)).is_err()) return 1;
-    const auto publish_image_diagnostics = [&] {
-        if (diagnostics) {
-            const auto stats = gallery.image_loader_stats();
-            app.native().set_diagnostic_image_loader_stats(Some(host::ImageLoaderDiagnosticStats {
-                stats.bytes,
-                stats.limits.max_bytes,
-                stats.evictions }));
-        }
-    };
-    publish_image_diagnostics();
     Serial animation_samples{}, animation_completions{};
     Scalar opacity_min{1}, opacity_max{};
     gpu::TextCacheStats cache; gpu::ImageCacheStats images;
@@ -255,7 +244,6 @@ int main(int argc, char **argv) {
         auto snapshot = app.snapshot();
         cache = snapshot.text;
         images = snapshot.images;
-        publish_image_diagnostics();
         if (canvas) profile.observe(snapshot);
     }, canvas.is_none());
     if (canvas) profile.report(*canvas, gallery.canvas_paint_time());

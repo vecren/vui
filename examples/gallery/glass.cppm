@@ -99,13 +99,8 @@ auto sheen_image() -> ImageData {
     });
 }
 
-auto glass_loader() -> ImageLoader & {
-    static ImageLoader loader;
-    return loader;
-}
-
 auto glass_image(GlassTexture texture) -> ImageRegion {
-    return ImageRegion::whole(glass_loader().resolve(GlassTextureProvider { texture }).unwrap());
+    return ImageRegion::whole(default_image_loader().resolve(GlassTextureProvider { texture }).unwrap());
 }
 } // namespace
 
@@ -125,10 +120,6 @@ auto GlassTextureProvider::load(const ImageKey &key) const -> Result<ImageData, 
         return Ok(sheen_image());
     }
     return Err(ImageReadError { ImageReadStage::InvalidInput });
-}
-
-auto glass_image_stats() -> ImageLoaderStats {
-    return glass_loader().stats();
 }
 
 constexpr auto white(float opacity) -> Color { return {opacity, opacity, opacity, opacity}; }

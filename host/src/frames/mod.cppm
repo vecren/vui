@@ -29,10 +29,6 @@ struct CaptureSelection {
     Serial surface_generation;
     Serial min_ui_revision;
 };
-struct ImageLoaderDiagnosticStats {
-    Serial bytes {}, max_bytes {}, evictions {};
-    friend auto operator==(const ImageLoaderDiagnosticStats &, const ImageLoaderDiagnosticStats &) -> bool = default;
-};
 struct RenderSnapshot {
     unsigned validation_errors {};
     Option<gpu::DrawStats> draws;

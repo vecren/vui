@@ -112,8 +112,7 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         rstd::format("{} / {}", integer_value(sample.items).as_str(), integer_value(sample.batches).as_str()),
         sample.gpu_bytes ? rstd::format("{:.1f} {}", bytes_in(*sample.gpu_bytes, memory_unit), byte_unit_symbol(memory_unit))
                          : String::make("--"_str),
-        loader ? cache_value(loader->bytes, Some(Serial(loader->max_bytes)), Some(Serial(loader->evictions)))
-               : String::make("--"_str),
+        cache_value(loader.bytes, Some(Serial(loader.limits.max_bytes)), Some(Serial(loader.evictions))),
         cache_value(images.gpu_bytes, vram_budget, Some(Serial(images.evictions))),
         images.requested_idle_limit_bytes
             ? cache_value(images.indexed_idle_gpu_bytes, Some(Serial(images.effective_idle_limit_bytes)))

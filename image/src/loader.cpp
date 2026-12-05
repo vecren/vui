@@ -93,6 +93,11 @@ struct ImageLoader::State {
 ImageLoader::ImageLoader(ImageLoaderLimits limits) : state_(Box<State>::make(limits)) {}
 ImageLoader::~ImageLoader() = default;
 
+auto default_image_loader() -> const ImageLoader & {
+    static const ImageLoader loader;
+    return loader;
+}
+
 auto ImageLoader::stats() const -> ImageLoaderStats {
     auto cache = state_->cache.lock().unwrap();
     return { cache->limits, cache->completed.len(), cache->bytes, cache->evictions };

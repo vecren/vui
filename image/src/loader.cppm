@@ -85,6 +85,9 @@ class ImageLoader {
         return resolve(rstd::dyn<ImageProvider>::from_ref(provider), configuration);
     }
 };
+
+// Reuses decoded images across components in the same process.
+auto default_image_loader() -> const ImageLoader &;
 } // namespace vui
 
 export namespace rstd {

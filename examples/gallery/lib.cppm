@@ -11,7 +11,6 @@ import :canvas_svg;
 import :canvas_workload;
 import vui.compose;
 import vui.examples;
-import vui.image;
 import rstd;
 
 using namespace vui;
@@ -233,8 +232,6 @@ class View {
     Option<cx::Composition> composition_, caption_composition_;
 
   public:
-    auto image_loader_stats() const -> ImageLoaderStats { return detail::glass_image_stats(); }
-
     static constexpr Serial canvas_warmup_frames = detail::canvas_warmup;
     using CanvasScene = detail::CanvasScene;
     using SvgSample = detail::SvgSample;

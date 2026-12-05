@@ -1,6 +1,7 @@
 module vui.host:diagnostics;
-import :frames;
 import vui;
+import vui.image;
+import vui.render;
 import rstd;
 using namespace rstd::prelude;
 
@@ -10,7 +11,7 @@ struct DiagnosticSample {
     Option<Scalar> ui_ms {}, gpu_ms {};
     Option<Serial> ui_revision {}, render_revision {}, items {}, batches {}, gpu_bytes {};
     bool allocator_memory {};
-    Option<ImageLoaderDiagnosticStats> image_loader;
+    ImageLoaderStats image_loader;
     gpu::ImageCacheStats image_cache;
 };
 
