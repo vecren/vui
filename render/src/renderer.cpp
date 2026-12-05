@@ -5047,7 +5047,7 @@ auto Renderer::set_image_cache_limits(ImageCacheLimits limits) -> Result<empty, 
 }
 auto Renderer::set_image_cache_limits_impl(ImageCacheLimits limits) -> Result<empty, Error> {
     if (!limits.max_entries || limits.max_entries > 65536 || !limits.max_bytes ||
-        limits.max_bytes > 256ull * 1024 * 1024)
+        limits.max_bytes > 256 * bytes_per(ByteUnit::MiB))
         return Err(Error { Stage::Unsupported });
     auto cleared = clear_image_cache();
     if (cleared.is_err())

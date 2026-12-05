@@ -1,4 +1,5 @@
 module vui.host:diagnostics;
+import :frames;
 import vui;
 import rstd;
 using namespace rstd::prelude;
@@ -9,15 +10,17 @@ struct DiagnosticSample {
     Option<Scalar> ui_ms {}, gpu_ms {};
     Option<Serial> ui_revision {}, render_revision {}, items {}, batches {}, gpu_bytes {};
     bool allocator_memory {};
+    Option<ImageLoaderDiagnosticStats> image_loader;
+    gpu::ImageCacheStats image_cache;
 };
 
 class DiagnosticsOverlay {
-    static constexpr unsigned row_count_ = 5;
+    static constexpr unsigned max_rows_ = 8;
 
     Option<Box<vectext::SystemTextService>> text_;
     struct Row {
         Option<TextLayout> label, value;
-    } rows_[row_count_];
+    } rows_[max_rows_];
 
     void draw_text(Vec<FrameDraw> &, Option<TextLayout> &, ref<str>, Rect, Color, TextAlignment);
 

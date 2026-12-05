@@ -68,6 +68,7 @@ class ThreadedFrames {
         SurfaceInfo surface;
         Vec<Scalar> intervals_ms;
         Option<DiagnosticCompletion> completion;
+        Option<ImageLoaderDiagnosticStats> image_loader;
     };
     Option<Box<Diagnostics>> diagnostics_;
     bool closing_ {}, windowed_;
@@ -411,6 +412,7 @@ class ThreadedFrames {
     auto request() -> Result<Serial, FrameRequestError>;
     void set_surface(VkExtent2D extent, Serial generation);
     void set_diagnostic_surface(const SurfaceInfo &surface);
+    auto set_diagnostic_image_loader_stats(Option<ImageLoaderDiagnosticStats> stats) -> bool;
     void set_suspended(bool value);
     void set_frame_opportunity(Option<Serial> sequence, FrameTiming timing);
     auto visual_opportunity(FrameTiming timing) const -> Option<FrameTiming>;

@@ -124,6 +124,11 @@ auto Application::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, 
     return (*execution_)->frames.set_retained_image_cache_bytes(bytes);
 }
 
+void Application::set_diagnostic_image_loader_stats(Option<ImageLoaderDiagnosticStats> stats) {
+    if (opened_ && !finished_ && (*execution_)->frames.set_diagnostic_image_loader_stats(stats))
+        request_redraw();
+}
+
 auto Application::set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
     if (finished_ || unsigned(mode) > unsigned(gpu::PresentMode::FifoRelaxed))
         return Err(gpu::Error { gpu::Stage::State });

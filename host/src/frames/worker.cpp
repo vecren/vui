@@ -51,6 +51,13 @@ void ThreadedFrames::set_diagnostic_surface(const SurfaceInfo &surface) {
     diagnostics.surface = surface;
 }
 
+auto ThreadedFrames::set_diagnostic_image_loader_stats(Option<ImageLoaderDiagnosticStats> stats) -> bool {
+    if (!diagnostics_ || (**diagnostics_).image_loader == stats)
+        return false;
+    (**diagnostics_).image_loader = stats;
+    return true;
+}
+
 void ThreadedFrames::observe_diagnostic_completion(DiagnosticCompletion completion) {
     auto &diagnostics = **diagnostics_;
     if (completion.frame.surface_generation != diagnostics.surface.generation)
@@ -87,6 +94,8 @@ auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
         sample.gpu_bytes = Some(memory->usage_bytes);
         sample.allocator_memory = memory->source == vrento::vulkan::GpuMemorySource::Allocator;
     }
+    sample.image_loader = diagnostics.image_loader;
+    sample.image_cache = snapshot_.images;
     return diagnostics.overlay.draw(diagnostics.surface, {}, sample);
 }
 

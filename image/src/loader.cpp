@@ -53,7 +53,7 @@ struct ImageLoader::State {
         ImageLoaderLimits limits;
         LruMap<ImageKey, ImageData> completed;
         HashMap<ImageKey, Arc<Pending>> pending;
-        Serial bytes {};
+        Serial bytes {}, evictions {};
 
         explicit Cache(ImageLoaderLimits options) : limits(options) {}
 
@@ -64,6 +64,7 @@ struct ImageLoader::State {
             while (completed.len() >= limits.max_entries || bytes > limits.max_bytes - size) {
                 auto oldest = completed.pop_lru().unwrap();
                 bytes -= oldest.get<1>().byte_size();
+                ++evictions;
                 evicted.push(rstd::move(oldest).get<1>());
             }
             completed.insert(key.clone(), ImageData(image));
@@ -91,6 +92,11 @@ struct ImageLoader::State {
 
 ImageLoader::ImageLoader(ImageLoaderLimits limits) : state_(Box<State>::make(limits)) {}
 ImageLoader::~ImageLoader() = default;
+
+auto ImageLoader::stats() const -> ImageLoaderStats {
+    auto cache = state_->cache.lock().unwrap();
+    return { cache->limits, cache->completed.len(), cache->bytes, cache->evictions };
+}
 
 auto ImageLoader::resolve(ref<rstd::dyn<ImageProvider>> provider, const ImageConfiguration &configuration) const
     -> ImageLoadResult {

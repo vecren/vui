@@ -182,6 +182,7 @@ void ImageCache::trim_retained() {
 
 auto ImageCache::diagnostics() const -> ImageCacheStats {
     auto result = stats;
+    result.limits = limits;
     result.indexed_bytes = indexed_bytes_;
     for (const auto &entry : entries) {
         if (!entry.gpu)

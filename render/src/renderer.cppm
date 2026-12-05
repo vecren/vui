@@ -156,10 +156,10 @@ struct TextCacheStats {
 };
 struct ImageCacheLimits {
     Index max_entries { 1024 };
-    Serial max_bytes { 64 * 1024 * 1024 };
+    Serial max_bytes { 64 * bytes_per(ByteUnit::MiB) };
     bool evict_unused {};
 };
-inline constexpr Serial max_retained_image_cache_bytes = 256ull * 1024 * 1024;
+inline constexpr Serial max_retained_image_cache_bytes = 256 * bytes_per(ByteUnit::MiB);
 struct ImageCacheStats {
     Serial hits {}, misses {}, uploads {}, uploaded_bytes {}, clears {};
     Index entries {};
@@ -177,6 +177,7 @@ struct ImageCacheStats {
     Serial effective_idle_limit_bytes {};
     Index effective_idle_limit_entries {};
     bool independent_idle_budget {};
+    ImageCacheLimits limits;
 };
 struct DrawOptions {
     bool batching { true }, culling { true }, timings { false };

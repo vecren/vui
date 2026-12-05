@@ -1,6 +1,7 @@
 export module vui;
 export import rstd;
 export import :types;
+export import :units;
 export import :diagnostics;
 export import :binding;
 export import :node;

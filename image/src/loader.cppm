@@ -51,7 +51,13 @@ struct ImageProvider {
 
 struct ImageLoaderLimits {
     usize max_entries { 256 };
-    Serial max_bytes { 64 * 1024 * 1024 };
+    Serial max_bytes { 64 * bytes_per(ByteUnit::MiB) };
+};
+
+struct ImageLoaderStats {
+    ImageLoaderLimits limits;
+    usize entries {};
+    Serial bytes {}, evictions {};
 };
 
 using ImageLoadResult = Result<ImageData, Arc<ImageReadError>>;
@@ -65,6 +71,9 @@ class ImageLoader {
     ~ImageLoader();
     ImageLoader(const ImageLoader &) = delete;
     auto operator=(const ImageLoader &) -> ImageLoader & = delete;
+
+    // Counts decoded pixels held in the completed cache.
+    auto stats() const -> ImageLoaderStats;
 
     // Runs the provider on the caller's thread and waits for any matching in-flight request.
     auto resolve(ref<rstd::dyn<ImageProvider>> provider, const ImageConfiguration &configuration = {}) const

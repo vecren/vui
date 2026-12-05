@@ -32,6 +32,7 @@ lito-apk = { version = "0.1.0", condition = 'target.os == "android"' }
 lito-spirv = { version = "0.1.0" }
 vui-compose-plugin = { path = "../../plugin" }
 vui = { workspace = true, features = ["svg"] }
+vui-image = { path = "../../image" }
 vui-host = { workspace = true, condition = 'target.os != "android"' }
 vui-render = { path = "../../render" }
 rstd-std = { workspace = true }

@@ -57,6 +57,8 @@ class Application {
     // Queues a 0–256 MiB idle limit after open(), including during run(). Zero disables retention.
     // Explicit ImageCacheLimits still apply to the whole index; observe the applied limit in frame diagnostics.
     auto set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error>;
+    // Publishes a RAM cache sample to an enabled diagnostics overlay after open().
+    void set_diagnostic_image_loader_stats(Option<ImageLoaderDiagnosticStats> stats);
     auto frame_waker() const -> Option<FrameWaker> { return window_.frame_waker(); }
     auto backend() const -> WindowBackend { return window_.backend(); }
     auto resize(Index width, Index height) -> Result<empty, gpu::Error> { return window_.resize(width, height); }
