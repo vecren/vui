@@ -5,6 +5,7 @@ module;
 module vui.render;
 import :atlas;
 using namespace rstd::prelude;
+using namespace rstd::literals;
 
 namespace vui::gpu::detail {
 auto GlyphKey::hash() const noexcept -> u64 {
@@ -46,19 +47,19 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
     }
     ++stats.misses;
     if (entries.len() >= usize(limits.max_entries))
-        return Err(Error { Stage::TextCacheLimit });
+        return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_entries"_str, entries.len() + usize(1), limits.max_entries));
     GlyphBitmap bitmap;
     if (outline > 0) {
         auto base = rstd_try(resolve(font, glyph, scale, max_extent, 0, options));
         if (entries.len() >= usize(limits.max_entries))
-            return Err(Error { Stage::TextCacheLimit });
+            return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_entries"_str, entries.len() + usize(1), limits.max_entries));
         if (base.width && base.height) {
             if (!finite(outline) || outline > 64)
-                return Err(Error { Stage::TextCacheLimit });
+                return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_outline"_str, outline, 64));
             auto radius = Index(std::ceil(outline));
-            if (max_extent < 2 * radius + 3 || base.width > max_extent - 2 * radius - 2 ||
-                base.height > max_extent - 2 * radius - 2)
-                return Err(Error { Stage::TextCacheLimit });
+            const auto extent = Serial(rstd::cmp::max(base.width, base.height)) + 2 * radius + 2;
+            if (extent > max_extent)
+                return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_extent"_str, extent, max_extent));
             bitmap.width = base.width + radius * 2;
             bitmap.height = base.height + radius * 2;
             bitmap.origin = { base.bearing.x - radius, base.bearing.y - radius };
@@ -100,8 +101,9 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
     entry.height = bitmap.height;
     entry.bearing = { bitmap.origin.x, bitmap.origin.y };
     if (bitmap.width && bitmap.height) {
-        if (max_extent < 3 || bitmap.width > max_extent - 2 || bitmap.height > max_extent - 2)
-            return Err(Error { Stage::TextCacheLimit });
+        const auto extent = Serial(rstd::cmp::max(bitmap.width, bitmap.height)) + 2;
+        if (extent > max_extent)
+            return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_extent"_str, extent, max_extent));
         Index page_index {};
         Index x {}, y {}, row {};
         for (; page_index < pages.len().to_primitive(); ++page_index) {
@@ -123,9 +125,12 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
             auto width = bitmap.width + 2 > limits.page_extent ? bitmap.width + 2 : limits.page_extent;
             auto height = bitmap.height + 2 > limits.page_extent ? bitmap.height + 2 : limits.page_extent;
             auto bytes = Serial(width) * height;
-            if (pages.len() >= usize(limits.max_pages) || width > max_extent || height > max_extent ||
-                bytes > limits.max_bytes || stats.cpu_bytes > limits.max_bytes - bytes)
-                return Err(Error { Stage::TextCacheLimit });
+            if (pages.len() >= usize(limits.max_pages))
+                return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_pages"_str, pages.len() + usize(1), limits.max_pages));
+            if (auto page_extent = rstd::cmp::max(width, height); page_extent > max_extent)
+                return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_page_extent"_str, page_extent, max_extent));
+            if (bytes > limits.max_bytes || stats.cpu_bytes > limits.max_bytes - bytes)
+                return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_bytes"_str, stats.cpu_bytes + bytes, limits.max_bytes));
             AtlasPage page;
             page.width = width;
             page.height = height;

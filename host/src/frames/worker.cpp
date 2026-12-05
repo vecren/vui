@@ -25,6 +25,16 @@ void ThreadedFrames::collect() {
     for (auto &event : events) {
         if (event.capture == capture_pending_ && event.capture)
             capture_pending_ = 0;
+        if (opportunity_request_ && event.request == opportunity_request_ && detail::is_terminal_frame_event(event.type)) {
+            opportunity_request_ = 0;
+            if (event.type == FrameEventType::Skipped && event.error && event.error->is_frame_limit() &&
+                consumed_opportunity_ == opportunity_ && !opportunity_timing_.deadline_ns &&
+                !opportunity_timing_.expected_present_ns) {
+                // A Wayland compositor callback is only armed by a commit.
+                consumed_opportunity_ = sampled_opportunity_ = 0;
+                opportunity_retry_ns_ = clock().now_ns + 16'666'667;
+            }
+        }
         events_.push(rstd::move(event));
     }
     channel_->changed.notify_one();
@@ -124,6 +134,7 @@ auto ThreadedFrames::change_surface(gpu::SurfaceHost *host, Serial generation) -
     }
     auto request = ++channel_->control.surface_request;
     consumed_opportunity_ = opportunity_;
+    opportunity_request_ = opportunity_retry_ns_ = 0;
     channel_->control.replacement = host;
     channel_->control.surface_generation = generation;
     channel_->control.suspended = true;
@@ -147,6 +158,7 @@ void ThreadedFrames::set_surface(VkExtent2D extent, Serial generation) {
         control.generation == generation)
         return;
     consumed_opportunity_ = opportunity_;
+    opportunity_request_ = opportunity_retry_ns_ = 0;
     control.extent = extent;
     control.generation = generation;
     ++control.revision;
@@ -157,8 +169,10 @@ void ThreadedFrames::set_suspended(bool value) {
     auto lock = channel_->mutex.lock().unwrap();
     if (channel_->control.suspended == value)
         return;
-    if (value)
+    if (value) {
         consumed_opportunity_ = opportunity_;
+        opportunity_request_ = opportunity_retry_ns_ = 0;
+    }
     channel_->control.suspended = value;
     ++channel_->control.revision;
     channel_->changed.notify_one();
@@ -169,6 +183,7 @@ void ThreadedFrames::set_frame_opportunity(Option<Serial> sequence, FrameTiming 
     if (paced != paced_) {
         paced_ = paced;
         opportunity_ = consumed_opportunity_ = sampled_opportunity_ = 0;
+        opportunity_request_ = opportunity_retry_ns_ = 0;
         opportunity_timing_ = {};
         auto lock = channel_->mutex.lock().unwrap();
         channel_->control.paced = paced;
@@ -178,9 +193,12 @@ void ThreadedFrames::set_frame_opportunity(Option<Serial> sequence, FrameTiming 
     if (paced_ && *sequence > opportunity_) {
         opportunity_ = *sequence;
         opportunity_timing_ = timing;
+        opportunity_retry_ns_ = 0;
         auto lock = channel_->mutex.lock().unwrap();
-        if (channel_->control.suspended || !channel_->control.extent.width || !channel_->control.extent.height)
+        if (channel_->control.suspended || !channel_->control.extent.width || !channel_->control.extent.height) {
             consumed_opportunity_ = opportunity_;
+            opportunity_request_ = 0;
+        }
     }
 }
 
@@ -300,8 +318,10 @@ auto ThreadedFrames::pump_pending(FrameTiming timing) -> Result<empty, gpu::Erro
         return Ok(empty {});
     }
     auto id = *pending_;
-    if (paced_)
+    if (paced_) {
         consumed_opportunity_ = opportunity_;
+        opportunity_request_ = id;
+    }
     packet.timing = *opportunity;
     leases_.push({ id, FramePlan(packet.plan), Some(UiFrame(*packet.view)) });
     packet.frozen = true;
@@ -360,6 +380,9 @@ auto ThreadedFrames::wait_milliseconds(bool animating, FrameTiming timing, Optio
             return 1;
     }
     auto target = deadline;
+    if (opportunity_retry_ns_ > timing.now_ns && (animating || pending_) &&
+        (!target || opportunity_retry_ns_ < *target))
+        target = Some(Serial(opportunity_retry_ns_));
     if (animating && timing.expected_present_ns.is_some() && *timing.expected_present_ns > timing.now_ns &&
         (target.is_none() || *timing.expected_present_ns < *target))
         target = timing.expected_present_ns;

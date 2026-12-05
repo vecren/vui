@@ -105,6 +105,18 @@ inline auto is_terminal_frame_event(FrameEventType type) -> bool {
     return type == FrameEventType::GpuComplete || type == FrameEventType::Skipped ||
            type == FrameEventType::Cancelled || type == FrameEventType::Failed;
 }
+class FrameLimitWarnings {
+    struct Warning {
+        gpu::Stage stage;
+        String name;
+        Serial reported_ns, repeated {};
+    };
+    Vec<Warning> warnings_;
+
+  public:
+    ~FrameLimitWarnings();
+    void record(const gpu::Error &error, Serial now);
+};
 } // namespace vui::host::detail
 
 export namespace vui::host {
@@ -142,6 +154,7 @@ class FrameExecutor {
     bool surface_invalid_ {}, surface_check_ {}, closing_ {}, closed_ {}, waiting_ {}, externally_suspended_ {};
     bool paced_ {}, feedback_delayed_ {};
     Option<gpu::Error> fault_;
+    detail::FrameLimitWarnings limit_warnings_;
 
     static auto waiting(const gpu::Error &error) -> bool {
         return (error.stage == gpu::Stage::Acquire || error.stage == gpu::Stage::Timeout ||
@@ -581,7 +594,11 @@ class FrameExecutor {
             }
             if (waiting(error))
                 return retry_or_fail(error);
-            events_.push({ id, FrameEventType::Failed, Some(identity), 0, {}, Some(gpu::Error(error)) });
+            const bool limited = error.is_frame_limit();
+            if (limited)
+                limit_warnings_.record(error, timing.now_ns);
+            events_.push({ id, limited ? FrameEventType::Skipped : FrameEventType::Failed,
+                           Some(identity), 0, {}, Some(gpu::Error(error)) });
             pending_ = None();
             if (error.result == VK_ERROR_DEVICE_LOST)
                 return fail(error);

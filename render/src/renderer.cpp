@@ -3577,10 +3577,15 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         width = extent.width;
         height = extent.height;
     }
-    if (!(surface.logical_size.width > 0 && surface.logical_size.height > 0) || width < 1 || height < 1 ||
-        width > self.device().limits().maxImageDimension2D || height > self.device().limits().maxImageDimension2D ||
-        plan.pass_count() > usize(1024) || plan.clips().len() > usize(65535))
+    if (!(surface.logical_size.width > 0 && surface.logical_size.height > 0) || width < 1 || height < 1)
         return Err(Error { Stage::Unsupported });
+    const auto max_extent = self.device().limits().maxImageDimension2D;
+    if (auto extent = rstd::cmp::max(width, height); extent > max_extent)
+        return Err(Error::limit_exceeded("frame_extent"_str, extent, max_extent));
+    if (plan.pass_count() > usize(1024))
+        return Err(Error::limit_exceeded("frame_passes"_str, plan.pass_count(), 1024));
+    if (plan.clips().len() > usize(65535))
+        return Err(Error::limit_exceeded("frame_clips"_str, plan.clips().len(), 65535));
     auto &assets = **self.assets;
     auto ready = rstd_try(assets.warm({ .color_format = format }));
     auto target_format = target_override ? vk::ToVkType(target_override->texture().description().format) : format;
@@ -4884,9 +4889,10 @@ auto Renderer::set_frame_resource_limits_impl(FrameResourceLimits limits) -> Res
         limits.max_buffer_bytes > maximum || limits.max_cached_bytes > maximum || limits.max_cached_entries > 65536)
         return Err(Error { Stage::Unsupported });
     auto &pool = *self.frame_resources;
-    if (pool.stats.target_bytes - pool.stats.cached_target_bytes > limits.max_target_bytes ||
-        pool.stats.buffer_bytes - pool.stats.cached_buffer_bytes > limits.max_buffer_bytes)
-        return Err(pool.budget_failure());
+    if (auto current = pool.stats.target_bytes - pool.stats.cached_target_bytes; current > limits.max_target_bytes)
+        return Err(pool.budget_failure("frame_target_bytes"_str, current, limits.max_target_bytes));
+    if (auto current = pool.stats.buffer_bytes - pool.stats.cached_buffer_bytes; current > limits.max_buffer_bytes)
+        return Err(pool.budget_failure("frame_buffer_bytes"_str, current, limits.max_buffer_bytes));
     pool.clear();
     pool.limits = limits;
     return Ok(empty {});

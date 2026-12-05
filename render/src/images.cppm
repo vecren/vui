@@ -16,7 +16,7 @@ struct ImageEntry {
 struct ImageCache {
     static constexpr Index max_idle_entries = 65536;
     using UploadSources = rstd::collections::HashMap<Serial, const ImageData *>;
-    ImageCacheLimits limits;
+    ImageCacheLimits limits { .evict_unused = true };
     ImageCacheStats stats;
     bool explicit_limits {};
     // Structural changes go through ImageCache to keep vector indices in sync.
@@ -49,7 +49,7 @@ struct ImageCache {
     auto cached_index(Serial id) const -> Option<Index>;
     auto resident_index(const ImageResidentRef &image) const -> Option<Index>;
     auto index_entry(Serial id) -> decltype(indices_)::Entry;
-    auto reserve_image(Serial id, Serial bytes) -> bool;
+    auto reserve_image(Serial id, Serial bytes) -> Result<empty, Error>;
     auto demanded(Serial id) const -> bool;
     auto visible(const ImageEntry &entry) const -> bool { return entry.last_visible == visibility_; }
     auto independent_budget() const -> bool { return retained_limit.is_some() && !explicit_limits; }

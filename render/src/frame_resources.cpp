@@ -3,6 +3,7 @@ module;
 module vui.render;
 import :frame_resources;
 using namespace rstd::prelude;
+using namespace rstd::literals;
 
 namespace vui::gpu::detail {
 auto FrameResources::can_cache(Serial bytes) const -> bool {
@@ -93,7 +94,7 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
     if (!fits(bytes, stats.target_bytes, limits.max_target_bytes))
         clear_targets();
     if (!fits(bytes, stats.target_bytes, limits.max_target_bytes))
-        return Err(budget_failure());
+        return Err(budget_failure("frame_target_bytes"_str, stats.target_bytes + bytes, limits.max_target_bytes));
     Target result;
     result.extent = extent;
     result.use = use;
@@ -133,7 +134,7 @@ auto FrameResources::buffer(const vk::Device &device, Serial bytes, FrameBufferK
     if (!fits(capacity, stats.buffer_bytes, limits.max_buffer_bytes))
         clear_buffers();
     if (!fits(capacity, stats.buffer_bytes, limits.max_buffer_bytes))
-        return Err(budget_failure());
+        return Err(budget_failure("frame_buffer_bytes"_str, stats.buffer_bytes + capacity, limits.max_buffer_bytes));
     VkBufferCreateInfo info { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
     info.size = capacity;
     info.usage = kind == FrameBufferKind::Storage   ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT

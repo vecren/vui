@@ -74,13 +74,15 @@ class ThreadedFrames {
     gpu::DrawOptions draw_;
     Serial capture_pending_ {};
     Serial opportunity_ {}, consumed_opportunity_ {}, sampled_opportunity_ {};
+    Serial opportunity_request_ {}, opportunity_retry_ns_ {};
     FrameTiming opportunity_timing_;
     bool paced_ {};
     auto opportunity_ready(Serial now) const -> bool {
         auto cutoff = opportunity_timing_.deadline_ns;
         if (!cutoff)
             cutoff = opportunity_timing_.expected_present_ns;
-        return !paced_ || (opportunity_ > consumed_opportunity_ && (!cutoff || now < *cutoff));
+        return !paced_ || (opportunity_ > consumed_opportunity_ && now >= opportunity_retry_ns_ &&
+                           (!cutoff || now < *cutoff));
     }
     auto accepts_packet(const Channel &) const -> bool;
     auto packet_opportunity(FrameTiming timing) const -> Option<FrameTiming>;

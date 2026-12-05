@@ -53,9 +53,9 @@ struct FrameResources {
     }
     void release(Target target, bool reusable);
     void release(FrameBuffer buffer, bool reusable);
-    auto budget_failure() -> Error {
+    auto budget_failure(ref<str> limit, Serial actual, Serial maximum) -> Error {
         ++stats.budget_failures;
-        return Error { Stage::FrameResourceLimit };
+        return Error::limit_exceeded(Stage::FrameResourceLimit, limit, actual, maximum);
     }
     auto allocation_failure(VkResult result) -> Error {
         ++stats.allocation_failures;

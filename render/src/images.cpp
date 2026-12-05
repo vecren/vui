@@ -4,6 +4,7 @@ module vui.render;
 import :images;
 import licolor;
 using namespace rstd::prelude;
+using namespace rstd::literals;
 
 namespace vui::gpu::detail {
 struct SrgbPremultiplication {
@@ -68,18 +69,20 @@ auto ImageCache::demanded(Serial id) const -> bool {
         .is_some();
 }
 
-auto ImageCache::reserve_image(Serial id, Serial bytes) -> bool {
+auto ImageCache::reserve_image(Serial id, Serial bytes) -> Result<empty, Error> {
     auto demand = frame_demand_.entry(image_id_hash(id), [id](Serial seen) {
         return seen == id;
     },
                                       image_id_hash);
     if (demand.is_Occupied())
-        return true;
-    if (frame_demand_.len() >= usize(limits.max_entries) || bytes > limits.max_bytes - frame_demand_bytes_)
-        return false;
+        return Ok(empty {});
+    if (frame_demand_.len() >= usize(limits.max_entries))
+        return Err(Error::limit_exceeded(Stage::ImageCacheLimit, "frame_image_entries"_str, frame_demand_.len() + usize(1), limits.max_entries));
+    if (bytes > limits.max_bytes - frame_demand_bytes_)
+        return Err(Error::limit_exceeded(Stage::ImageCacheLimit, "frame_image_bytes"_str, frame_demand_bytes_ + bytes, limits.max_bytes));
     frame_demand_bytes_ += bytes;
     rstd::move(demand.as_Vacant().value).insert(id);
-    return true;
+    return Ok(empty {});
 }
 
 void ImageCache::finish_compaction(usize previous_count) {
@@ -246,8 +249,9 @@ auto ImageCache::reserve_frame(const FramePlan &plan, Index max_extent) -> Resul
         if (demanded(id))
             return Ok(empty {});
         const auto image_bytes = image.byte_size();
-        if (image.width() > max_extent || image.height() > max_extent || !reserve_image(id, image_bytes))
-            return Err(Error { Stage::ImageCacheLimit });
+        if (auto extent = rstd::cmp::max(image.width(), image.height()); extent > max_extent)
+            return Err(Error::limit_exceeded(Stage::ImageCacheLimit, "image_extent"_str, extent, max_extent));
+        rstd_try(reserve_image(id, image_bytes));
         if (!independent && !cached_index(id)) {
             ++total_entries;
             total_bytes += image_bytes;
@@ -294,10 +298,19 @@ auto ImageCache::resolve(const ImageData &data, Index max_extent) -> Result<Inde
     }
     ++stats.misses;
     auto bytes = data.byte_size();
-    if (data.width() > max_extent || data.height() > max_extent || bytes > limits.max_bytes ||
-        (independent_budget() ? !demanded(id)
-                              : (entries.len() >= usize(limits.max_entries) || indexed_bytes_ > limits.max_bytes - bytes)))
-        return Err(Error { Stage::ImageCacheLimit });
+    if (auto extent = rstd::cmp::max(data.width(), data.height()); extent > max_extent)
+        return Err(Error::limit_exceeded(Stage::ImageCacheLimit, "image_extent"_str, extent, max_extent));
+    if (bytes > limits.max_bytes)
+        return Err(Error::limit_exceeded(Stage::ImageCacheLimit, "image_bytes"_str, bytes, limits.max_bytes));
+    if (independent_budget()) {
+        if (!demanded(id))
+            return Err(Error { Stage::ImageCacheLimit });
+    } else {
+        if (entries.len() >= usize(limits.max_entries))
+            return Err(Error::limit_exceeded(Stage::ImageCacheLimit, "image_cache_entries"_str, entries.len() + usize(1), limits.max_entries));
+        if (indexed_bytes_ > limits.max_bytes - bytes)
+            return Err(Error::limit_exceeded(Stage::ImageCacheLimit, "image_cache_bytes"_str, indexed_bytes_ + bytes, limits.max_bytes));
+    }
     const auto index = static_cast<Index>(entries.len().to_primitive());
     auto entry = index_entry(id);
     entries.push(ImageEntry { id, bytes });

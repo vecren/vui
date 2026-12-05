@@ -39,12 +39,15 @@ struct Error {
     Option<vrento::vulkan::GraphExecutionErrorSnapshot> graph_error {};
     Option<vrento::ErrorDiagnostic> backend;
     Option<String> draw_limit;
+    Option<String> limit_name;
+    Option<String> resource_limit;
     Error(Stage value, VkResult native = VK_SUCCESS, Option<TextError> text_error = {},
           Option<vrento::texture::ErrorSnapshot> texture_error = {})
         : stage(value), result(native), text(rstd::move(text_error)), content(rstd::move(texture_error)) {}
     Error(const Error &other)
         : stage(other.stage), result(other.result), text(other.text.clone()), content(other.content.clone()),
-          graph_error(other.graph_error.clone()), backend(other.backend.clone()), draw_limit(other.draw_limit.clone()) {}
+          graph_error(other.graph_error.clone()), backend(other.backend.clone()), draw_limit(other.draw_limit.clone()),
+          limit_name(other.limit_name.clone()), resource_limit(other.resource_limit.clone()) {}
     Error(Error &&) = default;
     auto operator=(Error &&) -> Error & = default;
     auto operator=(const Error &other) -> Error & {
@@ -56,10 +59,28 @@ struct Error {
     static auto graph(vrento::vulkan::GraphExecutionError cause) -> Error;
     static auto graph(vrento::fg::Error cause) -> Error;
     static auto resource(Stage stage, vrento::resource::ResourceError cause) -> Error;
-    static auto limit_exceeded(ref<str> limit, auto actual, auto maximum) -> Error {
-        Error error { Stage::DrawLimit };
-        error.draw_limit = Some(rstd::format("draw_limit={} actual={} max={}", limit, actual, maximum));
+    auto is_frame_limit() const -> bool {
+        return result == VK_SUCCESS && (stage == Stage::DrawLimit || stage == Stage::TextCacheLimit ||
+                                        stage == Stage::ImageCacheLimit || stage == Stage::FrameResourceLimit);
+    }
+    auto limit_message() const -> Option<ref<str>> {
+        if (draw_limit)
+            return Some(draw_limit->as_str());
+        if (resource_limit)
+            return Some(resource_limit->as_str());
+        return None();
+    }
+    static auto limit_exceeded(Stage stage, ref<str> limit, auto actual, auto maximum) -> Error {
+        Error error { stage };
+        error.limit_name = Some(String::make(limit));
+        if (stage == Stage::DrawLimit)
+            error.draw_limit = Some(rstd::format("draw_limit={} actual={} max={}", limit, actual, maximum));
+        else
+            error.resource_limit = Some(rstd::format("limit={} actual={} max={}", limit, actual, maximum));
         return error;
+    }
+    static auto limit_exceeded(ref<str> limit, auto actual, auto maximum) -> Error {
+        return limit_exceeded(Stage::DrawLimit, limit, actual, maximum);
     }
     static auto texture(Stage stage, vrento::texture::Error cause) -> Error {
         return { stage, VkResult(cause.native), {}, Some(vrento::texture::ErrorSnapshot::capture(cause)) };
