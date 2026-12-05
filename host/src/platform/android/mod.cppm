@@ -63,6 +63,8 @@ class AndroidHost final : public gpu::SurfaceHost {
     auto secure_editing(JNIEnv *, Serial session, jstring text, bool composing, int cursor) -> bool;
     auto text_input(Option<TextInputState> state) -> NativeTextInputResult;
     auto read_clipboard() -> Result<String, ClipboardError>;
+    auto long_press_timeout_ns() const -> Serial;
+    auto perform_haptic_feedback(HapticFeedback feedback) const -> bool;
     auto accessibility_nodes(JNIEnv *, const SemanticsSnapshot &) const -> jobjectArray;
     auto write_clipboard(ref<str>) -> Result<empty, ClipboardError>;
     auto request_clipboard(Serial) -> Result<empty, ClipboardError>;

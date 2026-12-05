@@ -389,8 +389,8 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
         if (tint_.is_some())
             tint_->get()->update(current);
         status_changed_.emit(context.document(), event.current, current).unwrap();
-        auto publish = [&](ButtonInteractionKind kind, Option<Point> position = {}) {
-            interactions_.emit(context.document(), {event.current, kind, position}).unwrap();
+        auto publish = [&](ButtonInteractionKind kind, Option<Point> position = {}, Option<Key> key = {}) {
+            interactions_.emit(context.document(), {event.current, kind, position, key, input.modifiers}).unwrap();
         };
         using enum ButtonInteractionKind;
         if (previous.hovered != current.hovered)
@@ -400,7 +400,7 @@ void ButtonState::handle(EventContext &context, const RoutedEvent &event) {
             publish(current.focused ? Focus : Unfocus);
         if (previous.held != current.held) {
             if (current.held)
-                publish(Press, input.type == EventType::PointerDown ? Some(Point(event.local)) : None<Point>());
+                publish(Press, input.type == EventType::PointerDown ? Some(Point(event.local)) : None<Point>(), key_);
             else
                 publish(activate ? Release : Cancel);
         }

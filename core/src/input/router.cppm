@@ -306,6 +306,8 @@ class EventRouter {
     };
     Option<FocusSearch> focus_search_;
     Option<Box<rstd::dyn<rstd::FnMut<NativeCaptureResult(PointerKind, bool)>>>> native_capture_;
+    Option<Box<rstd::dyn<rstd::Fn<Serial()>>>> native_long_press_timeout_;
+    Option<Box<rstd::dyn<rstd::Fn<bool(HapticFeedback)>>>> native_haptic_feedback_;
     struct CursorEntry {
         UiId node;
         PointerCursors cursors;
@@ -676,6 +678,14 @@ class EventRouter {
         return result;
     }
     auto disconnect(ConnectionId id) -> bool;
+    template <class F> void set_native_long_press_timeout(F callback) {
+        native_long_press_timeout_ = Some(Box<rstd::dyn<rstd::Fn<Serial()>>>::make(rstd::move(callback)));
+    }
+    auto long_press_timeout_ns() const -> Serial;
+    template <class F> void set_native_haptic_feedback(F callback) {
+        native_haptic_feedback_ = Some(Box<rstd::dyn<rstd::Fn<bool(HapticFeedback)>>>::make(rstd::move(callback)));
+    }
+    auto perform_haptic_feedback(HapticFeedback feedback) const -> bool;
     template <class F> void set_native_capture(F callback) {
         native_capture_ =
             Some(Box<rstd::dyn<rstd::FnMut<NativeCaptureResult(PointerKind, bool)>>>::make(rstd::move(callback)));

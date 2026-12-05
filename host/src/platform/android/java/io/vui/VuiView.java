@@ -13,6 +13,7 @@ import android.text.Selection;
 import android.text.SpannableStringBuilder;
 import android.text.InputType;
 import android.view.Choreographer;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -88,6 +89,10 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     public void scheduleRendererPump() {
         schedulePump(RENDERER_WAKE);
     }
+
+    int longPressTimeoutMillis() { return ViewConfiguration.getLongPressTimeout(); }
+
+    boolean performLongPressFeedback() { return performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); }
 
     private void schedulePump(int reason) {
         if (posted.getAndAccumulate(reason, Math::max) == 0) handler.post(advance);

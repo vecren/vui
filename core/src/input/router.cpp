@@ -521,6 +521,15 @@ void EventRouter::refresh_pointer_cursor() {
         (*native_pointer_cursor_)->operator()(next);
 }
 
+auto EventRouter::long_press_timeout_ns() const -> Serial {
+    const auto timeout = native_long_press_timeout_ ? (**native_long_press_timeout_)() : 0;
+    return timeout ? timeout : 500'000'000;
+}
+
+auto EventRouter::perform_haptic_feedback(HapticFeedback feedback) const -> bool {
+    return !closed_ && native_haptic_feedback_ && (**native_haptic_feedback_)(feedback);
+}
+
 void EventRouter::capture_native(Pointer &pointer, bool enabled) {
     if (native_capture_.is_none()) {
         pointer.native_capture = NativeCaptureResult::Unsupported;

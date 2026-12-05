@@ -41,14 +41,15 @@ enum class EventType {
     InputReset,
     SemanticAction
 };
-enum class SemanticsAction { Activate, Increment, Decrement, ScrollForward, ScrollBackward, Focus, ScrollToPosition };
+enum class SemanticsAction { Activate, Increment, Decrement, ScrollForward, ScrollBackward, Focus, ScrollToPosition, LongPress };
+enum class HapticFeedback { LongPress };
 struct SemanticsPosition {
     Index row{}, column{};
     friend auto operator==(const SemanticsPosition &, const SemanticsPosition &) -> bool = default;
 };
 constexpr auto semantics_action_mask(SemanticsAction action) -> unsigned {
     auto index = static_cast<unsigned>(action);
-    return index <= static_cast<unsigned>(SemanticsAction::ScrollToPosition) ? 1u << index : 0u;
+    return index <= static_cast<unsigned>(SemanticsAction::LongPress) ? 1u << index : 0u;
 }
 enum class InputDelivery { EverySample, LatestWithHistory };
 enum class RoutePhase { Capture, Target, Bubble };

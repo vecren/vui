@@ -12,7 +12,8 @@ namespace {
 struct ButtonLongPress {
     struct Press {
         LongPressEvent event;
-        SequenceId sequence;
+        SequenceId sequence{};
+        Serial ticket{}, delay_ns{};
         Option<Serial> deadline;
     };
 
@@ -23,10 +24,13 @@ struct ButtonLongPress {
     Weak<ButtonLongPress> receiver;
     ParticipantRegistration participant;
     MotionRegistration timer;
+    Binding keyboard, semantics;
     Option<Press> press;
+    Serial ticket{};
 
     auto matches(PointerKey pointer, SequenceId sequence) const -> bool {
-        return press && press->event.pointer == pointer && press->sequence == sequence;
+        return press && press->event.source == LongPressSource::Pointer && press->event.pointer == pointer &&
+               press->sequence == sequence;
     }
 
     auto outside_slop(Point position) const -> bool {
@@ -42,6 +46,14 @@ struct ButtonLongPress {
         (void)session->motion().request(timer.id);
     }
 
+    auto begin(LongPressEvent event, SequenceId sequence = {}) -> bool {
+        if (session->motion().request(timer.id).is_err())
+            return false;
+        const auto delay = options.delay_ns ? options.delay_ns : session->input().long_press_timeout_ns();
+        press = Some(Press{event, sequence, ++ticket, delay});
+        return true;
+    }
+
     auto observe(InputContext &context, const InputPacket &packet) -> InputDecision {
         const auto &input = packet.input;
         const auto pointer = context.pointer();
@@ -49,9 +61,9 @@ struct ButtonLongPress {
         if (input.type == EventType::PointerDown) {
             if (matches(pointer, input.sequence))
                 return {};
-            if (!primary || press || session->motion().request(timer.id).is_err())
+            if (!primary || press ||
+                !begin({target, pointer, input.pointer_kind, input.position, input.modifiers}, input.sequence))
                 return InputDecision::reject();
-            press = Some(Press{{target, pointer, input.pointer_kind, input.position, input.modifiers}, input.sequence});
             return {};
         }
         if (!matches(pointer, input.sequence))
@@ -69,23 +81,53 @@ struct ButtonLongPress {
     }
 
     void cancel(InputContext &context, CancelReason) {
-        if (press && press->event.pointer == context.pointer())
+        if (press && matches(context.pointer(), press->sequence))
             cancel_press();
     }
 
-    auto claim(PointerKey pointer, SequenceId sequence) -> bool {
-        if (!matches(pointer, sequence) || !participant.binding.alive())
-            return false;
-        auto event = press->event;
-        press = None();
-        auto &input = session->input();
+    void on_interaction(const ButtonInteraction &interaction) {
+        using enum ButtonInteractionKind;
+        if (interaction.kind == Press && interaction.key) {
+            (void)begin({.target = target,
+                         .modifiers = interaction.modifiers,
+                         .source = LongPressSource::Keyboard,
+                         .key = interaction.key});
+        } else if ((interaction.kind == Release || interaction.kind == Cancel) && press &&
+                   press->event.source == LongPressSource::Keyboard)
+            cancel_press();
+    }
+
+    void on_semantics(EventContext &context, const RoutedEvent &event) {
+        if (event.input.semantic_action != SemanticsAction::LongPress || context.default_prevented())
+            return;
         const auto *button = session->document().state<ButtonState>(target);
+        if (!button || !button->activation_enabled())
+            return;
+        context.prevent_default();
+        context.stop_propagation();
+        action({.target = target, .source = LongPressSource::Accessibility});
+    }
+
+    auto claim(Serial request) -> bool {
+        if (!press || press->ticket != request || !participant.binding.alive())
+            return false;
+        const auto pending = press.take().unwrap();
+        const auto &event = pending.event;
+        auto *button = session->document().state<ButtonState>(target);
+        if (event.source == LongPressSource::Keyboard) {
+            if (!button || session->input().focused() != Some(UiId(target)) || !button->consume_key_click(*event.key))
+                return false;
+            action(event);
+            return true;
+        }
+        const auto pointer = event.pointer;
+        auto &input = session->input();
         if (!button || !button->pointer_activation_pending(pointer) || !input.pointer_available(target) ||
             !input.arena().can_capture(pointer))
             return false;
         bool active{};
         for (const auto &contact : input.contacts())
-            if (contact.key == pointer && contact.sequence == sequence && contact.active) {
+            if (contact.key == pointer && contact.sequence == pending.sequence && contact.active) {
                 active = true;
                 break;
             }
@@ -95,8 +137,11 @@ struct ButtonLongPress {
         if (input.captured(pointer.pointer, pointer.device) == Some(UiId(target))) {
             if (auto *button = session->document().state<ButtonState>(target))
                 button->suppress_pointer_click(pointer);
-            if (participant.binding.alive())
+            if (participant.binding.alive()) {
                 action(event);
+                if (options.haptic_feedback_enabled)
+                    (void)input.perform_haptic_feedback(HapticFeedback::LongPress);
+            }
         }
         return true;
     }
@@ -106,18 +151,17 @@ struct ButtonLongPress {
             return Ok(MotionStatus::Idle);
         const auto now = timing.now_ns;
         if (!press->deadline)
-            press->deadline = Some(now + rstd::min(options.delay_ns, ~Serial{} - now));
+            press->deadline = Some(now + rstd::min(press->delay_ns, ~Serial{} - now));
         if (now < *press->deadline) {
             auto tick = context.request_tick(*press->deadline);
             if (tick.is_err())
                 return Err(tick.unwrap_err());
             return Ok(MotionStatus::Running);
         }
-        auto queued = session->defer_after_input(
-            [receiver = receiver.clone(), pointer = press->event.pointer, sequence = press->sequence] {
-                auto state = receiver.upgrade();
-                return state && state->get()->claim(pointer, sequence);
-            });
+        auto queued = session->defer_after_input([receiver = receiver.clone(), request = press->ticket] {
+            auto state = receiver.upgrade();
+            return state && state->get()->claim(request);
+        });
         if (queued.is_err())
             press = None();
         return Ok(MotionStatus::Idle);
@@ -150,18 +194,28 @@ struct LongPressBehavior {
 
     auto create() const -> State { return {action, options}; }
     auto validate(const State &) const -> ComposeResult<empty> {
-        if (!options.delay_ns || !finite(options.slop) || options.slop < 0)
+        if (!finite(options.slop) || options.slop < 0)
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
         return Ok(empty{});
     }
-    void update(State &state, BehaviorContext &) const {
-        if (state.options != options)
+    auto update(State &state, BehaviorContext &context) const -> ComposeResult<empty> {
+        if (state.options.delay_ns != options.delay_ns || state.options.slop != options.slop)
             state.cancel_press();
         state.options = options;
         state.action = action;
+        if (state.semantics.alive()) {
+            const auto *button = context.document().state<ButtonState>(context.target());
+            auto result = context.session().semantics().set_long_press(context.target(), state.semantics.guard(),
+                                                                       button && button->activation_enabled());
+            if (result.is_err())
+                return Err(ComposeError(ComposeStage::Effect, Some(result.unwrap_err())));
+        }
+        return Ok(empty{});
     }
     auto attach(State &state, BehaviorContext &context, Weak<State> receiver) const -> ComposeResult<EffectLease> {
-        if (!context.document().state<ButtonState>(context.target()))
+        auto &document = context.document();
+        auto *button = document.state<ButtonState>(context.target());
+        if (!button)
             return Err(ComposeError(ComposeStage::Effect, Some(UiError::InvalidValue)));
         auto &session = context.session();
         auto participant = session.input().arena().bind(context.target(), receiver.clone());
@@ -178,14 +232,39 @@ struct LongPressBehavior {
                                                              : UiError::Cancelled;
             return Err(ComposeError(ComposeStage::Effect, Some(UiError(cause))));
         }
+        auto keyboard = button->on_interaction(document.bindings(),
+                                               [weak = receiver.clone()](UiDocument &, const ButtonInteraction &event) {
+                                                   if (auto state = weak.upgrade())
+                                                       state->get()->on_interaction(event);
+                                               });
+        if (keyboard.is_err())
+            return Err(ComposeError(ComposeStage::Effect, Some(UiError::Limit)));
+        auto semantics = session.input().bind_on(
+            context.target(), EventType::SemanticAction, receiver.clone(),
+            [](State &state, EventContext &context, const RoutedEvent &event) { state.on_semantics(context, event); });
+        if (semantics.is_err()) {
+            ComposeError error(ComposeStage::Effect);
+            error.input = Some(semantics.unwrap_err());
+            return Err(error);
+        }
+        auto semantic_binding = semantics.unwrap();
+        auto described = session.semantics().set_long_press(context.target(), semantic_binding.guard(),
+                                                            button->activation_enabled());
+        if (described.is_err())
+            return Err(ComposeError(ComposeStage::Effect, Some(described.unwrap_err())));
         state.session = &session;
         state.target = context.target();
         state.receiver = rstd::move(receiver);
         state.participant = participant.unwrap();
         state.timer = timer.unwrap();
-        return Ok(EffectLease([participant = state.participant.binding.guard(), timer = state.timer.binding.guard()] {
+        state.keyboard = keyboard.unwrap();
+        state.semantics = rstd::move(semantic_binding);
+        return Ok(EffectLease([participant = state.participant.binding.guard(), timer = state.timer.binding.guard(),
+                               keyboard = state.keyboard.guard(), semantics = state.semantics.guard()] {
             participant.disconnect();
             timer.disconnect();
+            keyboard.disconnect();
+            semantics.disconnect();
         }));
     }
 };

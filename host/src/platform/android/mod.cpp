@@ -30,6 +30,7 @@ struct ViewState {
     JavaVM *vm{};
     jobject view{};
     jmethodID schedule{}, schedule_renderer{}, update_text{}, revision{}, read{}, write{}, finish{}, system_bar_icons{};
+    jmethodID long_press_timeout{}, long_press_feedback{};
     mutable rstd::sync::Mutex<empty> mutex;
     mutable bool alive{true};
     ViewState(JNIEnv *env, jobject value) {
@@ -44,6 +45,8 @@ struct ViewState {
         write = env->GetMethodID(type, "writeClipboard", "(Ljava/lang/String;)V");
         finish = env->GetMethodID(type, "finishHost", "()V");
         system_bar_icons = env->GetMethodID(type, "setSystemBarIcons", "(ZZ)V");
+        long_press_timeout = env->GetMethodID(type, "longPressTimeoutMillis", "()I");
+        long_press_feedback = env->GetMethodID(type, "performLongPressFeedback", "()Z");
         env->DeleteLocalRef(type);
     }
     ~ViewState() {
@@ -270,7 +273,29 @@ AndroidHost::~AndroidHost() {
 }
 auto AndroidHost::valid() const -> bool {
     return data_->view->view && data_->view->schedule && data_->view->update_text && data_->view->revision &&
-           data_->view->system_bar_icons;
+           data_->view->system_bar_icons && data_->view->long_press_timeout && data_->view->long_press_feedback;
+}
+auto AndroidHost::long_press_timeout_ns() const -> Serial {
+    Environment current(data_->view->vm);
+    if (!current.env)
+        return 0;
+    const auto timeout = current.env->CallIntMethod(data_->view->view, data_->view->long_press_timeout);
+    if (current.env->ExceptionCheck()) {
+        current.env->ExceptionClear();
+        return 0;
+    }
+    return timeout > 0 ? Serial(timeout) * 1'000'000 : 0;
+}
+auto AndroidHost::perform_haptic_feedback(HapticFeedback feedback) const -> bool {
+    Environment current(data_->view->vm);
+    if (!current.env || feedback != HapticFeedback::LongPress)
+        return false;
+    const auto performed = current.env->CallBooleanMethod(data_->view->view, data_->view->long_press_feedback);
+    if (current.env->ExceptionCheck()) {
+        current.env->ExceptionClear();
+        return false;
+    }
+    return performed;
 }
 auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snapshot) const -> jobjectArray {
     auto nodes = snapshot.nodes();
@@ -279,7 +304,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
         return nullptr;
     auto constructor = env->GetMethodID(
         type, "<init>",
-        "(JIJJJJJIJJJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIIIZZZZZZZFFF)V");
+        "(JIJJJJJIJJJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIIIZZZZZZZFFFILjava/lang/String;)V");
     if (!constructor || nodes.len() > usize(0x7fffffff))
         return nullptr;
     auto array = env->NewObjectArray(jsize(nodes.len().to_primitive()), type, nullptr);
@@ -288,7 +313,7 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     auto scale = data_->metrics.surface.scale;
     jsize index{};
     for (const auto &node : nodes) {
-        if (env->PushLocalFrame(4) < 0)
+        if (env->PushLocalFrame(5) < 0)
             return nullptr;
         const auto &properties = node.properties;
         auto action = [&](SemanticsAction value) -> jint {
@@ -311,8 +336,9 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
                                   : accessibility_class(properties.role));
         auto label = class_name ? encode(env, properties.label.as_str()) : nullptr;
         auto value = label ? encode(env, properties.value.as_str()) : nullptr;
+        auto long_press_label = value ? encode(env, properties.long_press_label.as_str()) : nullptr;
         auto result =
-            !value
+            !long_press_label
                 ? nullptr
                 : env->NewObject(
                       type, constructor, jlong(node.id.node.session), jint(node.id.node.slot),
@@ -334,7 +360,8 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
                       jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused),
                       jboolean(properties.role == SemanticsRole::Tab), jboolean(properties.role == SemanticsRole::Link),
                       jboolean(properties.selected && *properties.selected), jboolean(properties.password),
-                      progress.minimum, progress.maximum, progress.value);
+                      progress.minimum, progress.maximum, progress.value, action(SemanticsAction::LongPress),
+                      long_press_label);
         auto written = result != nullptr;
         if (written)
             env->SetObjectArrayElement(array, index++, result);
@@ -592,6 +619,8 @@ auto AndroidHost::key(int code, bool down, bool repeat, int meta, int device, Se
             key = Key::Tab;
             break;
         case AKEYCODE_ENTER:
+        case AKEYCODE_NUMPAD_ENTER:
+        case AKEYCODE_DPAD_CENTER:
             key = Key::Enter;
             break;
         case AKEYCODE_SPACE:

@@ -11,6 +11,8 @@ namespace vui {
 namespace {
 struct StoredSemantics {
     Option<SemanticsProperties> defaults, custom;
+    BindingGuard long_press;
+    bool long_press_enabled{};
 
     auto get() const -> const SemanticsProperties * {
         return custom.is_some() ? &*custom : defaults.is_some() ? &*defaults : nullptr;
@@ -25,7 +27,7 @@ auto equal_properties(const SemanticsProperties &a, const SemanticsProperties &b
            a.collection == b.collection && a.exclude_subtree == b.exclude_subtree && a.progress == b.progress &&
            a.indeterminate == b.indeterminate && a.selected == b.selected &&
            a.collection_position == b.collection_position && a.password == b.password && a.expanded == b.expanded &&
-           a.live_region == b.live_region;
+           a.live_region == b.live_region && a.long_press_label.as_str() == b.long_press_label.as_str();
 }
 
 auto valid_progress(const SemanticsProgress &progress) -> bool {
@@ -125,7 +127,7 @@ auto Semantics::set_default(UiId id, SemanticsProperties properties) -> Result<e
 auto Semantics::set_impl(UiId id, SemanticsProperties properties, bool defaults) -> Result<empty, UiError> {
     if (document_.routing() || !document_.can_animate())
         return Err(UiError::Routing);
-    constexpr auto valid_actions = semantics_action_mask(SemanticsAction::ScrollToPosition) * 2u - 1u;
+    constexpr auto valid_actions = semantics_action_mask(SemanticsAction::LongPress) * 2u - 1u;
     const auto allowed_actions = properties.role == SemanticsRole::ProgressBar
         ? semantics_action_mask(SemanticsAction::Focus) : valid_actions;
     if (static_cast<unsigned>(properties.role) > static_cast<unsigned>(SemanticsRole::ComboBox) ||
@@ -157,6 +159,24 @@ auto Semantics::clear(UiId id) -> Result<empty, UiError> {
         stored->custom = None();
         document_.bindings().wake();
     }
+    return Ok(empty{});
+}
+
+auto Semantics::set_long_press(UiId id, BindingGuard action, bool enabled) -> Result<empty, UiError> {
+    if (document_.routing() || !document_.can_animate())
+        return Err(UiError::Routing);
+    if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
+        if (stored->long_press.same_binding(action) && stored->long_press_enabled == enabled)
+            return Ok(empty{});
+        stored->long_press = rstd::move(action);
+        stored->long_press_enabled = enabled;
+    } else {
+        auto attached = document_.attach_state(id, StoredSemantics{.long_press = rstd::move(action),
+                                                                   .long_press_enabled = enabled}, semantics_key());
+        if (attached.is_err())
+            return attached;
+    }
+    document_.bindings().wake();
     return Ok(empty{});
 }
 
@@ -210,7 +230,14 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
             if (has_area(bounds) && mount.is_ok() && mount.unwrap().mounted &&
                 mount.unwrap().generation == visual->mount_generation) {
                 const auto &value = *description;
-                auto independent = value.actions || value.role == SemanticsRole::Dialog ||
+                auto actions = value.actions;
+                constexpr auto long_press = semantics_action_mask(SemanticsAction::LongPress);
+                if (stored->long_press.alive()) {
+                    actions &= ~long_press;
+                    if (stored->long_press_enabled && value.role != SemanticsRole::ProgressBar)
+                        actions |= long_press;
+                }
+                auto independent = actions || value.role == SemanticsRole::Dialog ||
                                    value.role == SemanticsRole::ProgressBar || value.role == SemanticsRole::Tab ||
                                    value.role == SemanticsRole::TabList || value.role == SemanticsRole::Link ||
                                    value.role == SemanticsRole::ComboBox ||
@@ -220,6 +247,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                         append_label(nodes[merge->owner].properties.label, value.label.as_str());
                 } else {
                     auto exported = value.clone();
+                    exported.actions = actions;
                     exported.password |= stored->defaults && stored->defaults->password;
                     if (exported.password)
                         exported.value = {};
@@ -227,6 +255,8 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                         exported.actions = 0;
                     else if (!input_.focus_eligible(*snapshot, id))
                         exported.actions &= ~semantics_action_mask(SemanticsAction::Focus);
+                    if (!(exported.actions & long_press))
+                        exported.long_press_label = {};
                     SemanticsId identity{id, visual->mount_generation};
                     merge = value.merge_descendants ? Some(Merge{nodes.len(), value.label.is_empty()}) : None<Merge>();
                     nodes.push({identity, parent, bounds, rstd::move(exported), enabled,

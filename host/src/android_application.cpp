@@ -115,6 +115,8 @@ struct AndroidBridge {
             return 0;
         }
         auto &input = data.session.input();
+        input.set_native_long_press_timeout([&host] { return host.long_press_timeout_ns(); });
+        input.set_native_haptic_feedback([&host](HapticFeedback feedback) { return host.perform_haptic_feedback(feedback); });
         input.set_native_capture([](PointerKind kind, bool) {
             return kind == PointerKind::Mouse ? NativeCaptureResult::Unsupported : NativeCaptureResult::Succeeded;
         });
@@ -237,7 +239,7 @@ struct AndroidBridge {
     static auto perform_semantics(jlong handle, SemanticsId id, jint action, jint row, jint column) -> bool {
         auto &data = *get(handle).data_;
         if (data.failed || data.closed || !host(handle).attached() || action <= 0 ||
-            action > jint(SemanticsAction::ScrollToPosition) + 1)
+            action > jint(SemanticsAction::LongPress) + 1)
             return false;
         auto position =
             row >= 0 && column >= 0 ? Some(SemanticsPosition{Index(row), Index(column)}) : None<SemanticsPosition>();

@@ -40,11 +40,12 @@ struct SemanticsProperties {
     bool password{};
     Option<bool> expanded;
     SemanticsLiveRegion live_region{};
+    String long_press_label;
 
     auto clone() const -> SemanticsProperties {
         return {role,     label.clone(),       value.clone(),   actions,  merge_descendants,
                 checked,  collection,          exclude_subtree, progress, indeterminate,
-                selected, collection_position, password,        expanded, live_region};
+                selected, collection_position, password,        expanded, live_region, long_press_label.clone()};
     }
 };
 
@@ -96,6 +97,7 @@ class Semantics {
     auto operator=(const Semantics &) -> Semantics & = delete;
     auto set(UiId id, SemanticsProperties properties) -> Result<empty, UiError>;
     auto set_default(UiId id, SemanticsProperties properties) -> Result<empty, UiError>;
+    auto set_long_press(UiId id, BindingGuard action, bool enabled) -> Result<empty, UiError>;
     auto clear(UiId id) -> Result<empty, UiError>;
     auto snapshot() const -> SemanticsSnapshot;
     auto perform(SemanticsId id, SemanticsAction action, Option<SemanticsPosition> position = {})

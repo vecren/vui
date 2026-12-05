@@ -106,6 +106,12 @@ class ButtonState {
         if (pointer_ == Some(PointerKey(pointer)))
             suppress_release_ = true;
     }
+    auto consume_key_click(Key key) -> bool {
+        if (!options_.activation_enabled || suppress_release_ || key_ != Some(Key(key)))
+            return false;
+        suppress_release_ = true;
+        return true;
+    }
     auto configured_style(NodeStyle style) const -> NodeStyle;
     explicit ButtonState(ButtonStyle style, ButtonOptions options = {}) : ButtonState(style, options, Color{}, 0) {}
     ButtonState(ButtonStyle style, ButtonOptions options, Color background, Scalar radius)

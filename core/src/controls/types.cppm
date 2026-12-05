@@ -19,6 +19,8 @@ struct ButtonInteraction {
     UiId source;
     ButtonInteractionKind kind;
     Option<Point> position;
+    Option<Key> key;
+    Modifiers modifiers;
 };
 enum class ButtonVisualState { Normal, Hovered, Pressed, Focused, Disabled };
 inline auto button_visual_state(ButtonStatus status, bool enabled, bool retain_press_outside = false)
