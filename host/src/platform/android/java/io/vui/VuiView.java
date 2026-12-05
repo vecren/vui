@@ -165,6 +165,10 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
 
     public boolean back() { return handle != 0 && nativeBack(handle); }
 
+    void beginBackGesture() { if (handle != 0) nativeBackGesture(handle, 0, 0); }
+    void progressBackGesture(float progress) { if (handle != 0) nativeBackGesture(handle, 1, progress); }
+    void cancelBackGesture() { if (handle != 0) nativeBackGesture(handle, 2, 0); }
+
     public void close() {
         accessibility.detach();
         handler.removeCallbacksAndMessages(null);
@@ -639,6 +643,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
     private static native void nativeFocus(long handle, boolean focused);
     private static native void nativeWindowFocus(long handle, boolean focused);
     private static native boolean nativeBack(long handle);
+    private static native void nativeBackGesture(long handle, int phase, float progress);
     private static native boolean nativeCanBack(long handle);
     private static native void nativeRedraw(long handle);
     private static native void nativeRedrawAsync(long handle, Runnable done);

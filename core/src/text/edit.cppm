@@ -11,11 +11,37 @@ struct TextSelection {
     auto range() const -> TextRange { return {rstd::cmp::min(anchor, cursor), rstd::cmp::max(anchor, cursor)}; }
     auto operator==(const TextSelection &) const -> bool = default;
 };
+struct TextOutputInsertion {
+    Index at{};
+    String text;
+};
+
+using TextInputFilter = bool (*)(ref<str> proposed);
+using TextOutputTransform = Vec<TextOutputInsertion> (*)(const TextBoundaries &source);
+
+class TextDisplayProjection {
+    struct Insertion {
+        Index source{}, begin{}, end{};
+    };
+    TextBoundaries text_;
+    Vec<Insertion> insertions_;
+    friend class TextEdit;
+
+  public:
+    auto text() const -> const TextBoundaries & { return text_; }
+    auto layout_index(Index source, TextBoundaryBias bias = TextBoundaryBias::After) const -> Index;
+    auto source_index(Index projected) const -> Index;
+};
+
 struct TextEditOptions {
     bool single_line{true};
     Index max_graphemes{}, max_bytes{1048576}, history_limit{64};
     // When nonzero, truncate excess committed input at a Unicode scalar boundary.
     Index max_utf16_units{};
+    // Reject a proposed committed edit atomically. Programmatic set_text and undo/redo bypass the filter.
+    TextInputFilter input_filter{};
+    // Return display-only insertions in source grapheme order, with UTF-8 byte indices.
+    TextOutputTransform output_transform{};
 };
 struct TextEditError {
     Option<TextError> text;
@@ -69,6 +95,7 @@ class TextEdit {
     auto options() const -> TextEditOptions;
     auto value() const -> state::Value<TextEditState>;
     auto state() const -> Result<TextEditState, TextEditError>;
+    auto display_projection(const TextBoundaries &source) const -> Result<TextDisplayProjection, TextError>;
     auto set_text(ref<str>) -> Result<bool, TextEditError>;
     auto select(TextSelection) -> Result<bool, TextEditError>;
     auto select_all() -> Result<bool, TextEditError>;

@@ -11,6 +11,8 @@ enum class SemanticsRole {
     Tab, TabList, Link, ComboBox
 };
 
+enum class SemanticsLiveRegion { None, Polite, Assertive };
+
 struct SemanticsCollection {
     Option<Index> rows, columns;
     bool horizontal{};
@@ -37,10 +39,12 @@ struct SemanticsProperties {
     Option<SemanticsPosition> collection_position;
     bool password{};
     Option<bool> expanded;
+    SemanticsLiveRegion live_region{};
 
     auto clone() const -> SemanticsProperties {
-        return {role, label.clone(), value.clone(), actions, merge_descendants, checked, collection, exclude_subtree,
-                progress, indeterminate, selected, collection_position, password, expanded};
+        return {role,     label.clone(),       value.clone(),   actions,  merge_descendants,
+                checked,  collection,          exclude_subtree, progress, indeterminate,
+                selected, collection_position, password,        expanded, live_region};
     }
 };
 

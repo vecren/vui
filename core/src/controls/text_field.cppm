@@ -66,6 +66,7 @@ class TextFieldState {
     UiId label_, placeholder_;
     String semantic_label_;
     TextEditState displayed_;
+    Option<TextDisplayProjection> projection_;
     Option<TextPlacement> placement_;
     Point origin_;
     Rect content_clip_, caret_;

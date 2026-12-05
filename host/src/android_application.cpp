@@ -299,10 +299,19 @@ JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeWindowFocus(JNIEnv *, jclass, j
     AndroidBridge::host(handle).window_focus(value);
 }
 JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativeBack(JNIEnv *, jclass, jlong handle) {
-    return AndroidBridge::get(handle).on_back_requested();
+    auto &app = AndroidBridge::get(handle);
+    return app.session().input().platform_back({vui::PlatformBackPhase::Commit, 1}) || app.on_back_requested();
 }
 JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativeCanBack(JNIEnv *, jclass, jlong handle) {
-    return AndroidBridge::get(handle).can_handle_back();
+    auto &app = AndroidBridge::get(handle);
+    return app.session().input().can_handle_platform_back() || app.can_handle_back();
+}
+JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeBackGesture(JNIEnv *, jclass, jlong handle, jint phase, jfloat progress) {
+    if (phase < 0 || phase > int(vui::PlatformBackPhase::Cancel))
+        return;
+    auto &app = AndroidBridge::get(handle);
+    if (app.session().input().platform_back({vui::PlatformBackPhase(phase), progress}))
+        app.request_redraw();
 }
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeRedraw(JNIEnv *, jclass, jlong handle) {
     AndroidBridge::host(handle).redraw();

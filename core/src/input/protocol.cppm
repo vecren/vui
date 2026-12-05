@@ -5,6 +5,13 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 export namespace vui {
+enum class PlatformBackPhase { Begin, Progress, Cancel, Commit };
+
+struct PlatformBackGesture {
+    PlatformBackPhase phase;
+    Scalar progress{};
+};
+
 enum class EventType {
     PointerMove,
     PointerDown,

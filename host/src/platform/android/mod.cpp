@@ -278,7 +278,8 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
     if (!type)
         return nullptr;
     auto constructor = env->GetMethodID(
-        type, "<init>", "(JIJJJJJIJJJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIIZZZZZZZFFF)V");
+        type, "<init>",
+        "(JIJJJJJIJJJJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;FFFFIIIIIIIIIIIIZZZZZZZFFF)V");
     if (!constructor || nodes.len() > usize(0x7fffffff))
         return nullptr;
     auto array = env->NewObjectArray(jsize(nodes.len().to_primitive()), type, nullptr);
@@ -311,31 +312,29 @@ auto AndroidHost::accessibility_nodes(JNIEnv *env, const SemanticsSnapshot &snap
         auto label = class_name ? encode(env, properties.label.as_str()) : nullptr;
         auto value = label ? encode(env, properties.value.as_str()) : nullptr;
         auto result =
-            !value ? nullptr
-                   : env->NewObject(type, constructor, jlong(node.id.node.session), jint(node.id.node.slot),
-                                    jlong(node.id.node.generation), jlong(node.id.mount_generation),
-                                    jlong(node.id.text_links_revision),
-                                    node.id.text_link ? jlong(*node.id.text_link) : 0L,
-                                    jlong(parent.node.session), jint(parent.node.slot), jlong(parent.node.generation),
-                                    jlong(parent.mount_generation), jlong(parent.text_links_revision),
-                                    parent.text_link ? jlong(*parent.text_link) : 0L, class_name, label, value,
-                                    jfloat(bounds.x * scale),
-                                    jfloat(bounds.y * scale), jfloat((bounds.x + bounds.width) * scale),
-                                    jfloat((bounds.y + bounds.height) * scale), action(SemanticsAction::Activate),
-                                    forward ? forward : action(SemanticsAction::ScrollForward),
-                                    backward ? backward : action(SemanticsAction::ScrollBackward),
-                                    action(SemanticsAction::Focus), checked, action(SemanticsAction::ScrollToPosition),
-                                    collection ? collection_count(collection->rows) : -1,
-                                    collection ? collection_count(collection->columns) : -1,
-                                    position ? collection_count(Some(Index(position->row))) : -1,
-                                    position ? collection_count(Some(Index(position->column))) : -1,
-                                    properties.expanded ? jint(*properties.expanded ? 3 : 1) : jint(0),
-                                    jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused),
-                                    jboolean(properties.role == SemanticsRole::Tab),
-                                    jboolean(properties.role == SemanticsRole::Link),
-                                    jboolean(properties.selected && *properties.selected),
-                                    jboolean(properties.password),
-                                    progress.minimum, progress.maximum, progress.value);
+            !value
+                ? nullptr
+                : env->NewObject(
+                      type, constructor, jlong(node.id.node.session), jint(node.id.node.slot),
+                      jlong(node.id.node.generation), jlong(node.id.mount_generation),
+                      jlong(node.id.text_links_revision), node.id.text_link ? jlong(*node.id.text_link) : 0L,
+                      jlong(parent.node.session), jint(parent.node.slot), jlong(parent.node.generation),
+                      jlong(parent.mount_generation), jlong(parent.text_links_revision),
+                      parent.text_link ? jlong(*parent.text_link) : 0L, class_name, label, value,
+                      jfloat(bounds.x * scale), jfloat(bounds.y * scale), jfloat((bounds.x + bounds.width) * scale),
+                      jfloat((bounds.y + bounds.height) * scale), action(SemanticsAction::Activate),
+                      forward ? forward : action(SemanticsAction::ScrollForward),
+                      backward ? backward : action(SemanticsAction::ScrollBackward), action(SemanticsAction::Focus),
+                      checked, action(SemanticsAction::ScrollToPosition),
+                      collection ? collection_count(collection->rows) : -1,
+                      collection ? collection_count(collection->columns) : -1,
+                      position ? collection_count(Some(Index(position->row))) : -1,
+                      position ? collection_count(Some(Index(position->column))) : -1,
+                      properties.expanded ? jint(*properties.expanded ? 3 : 1) : jint(0), jint(properties.live_region),
+                      jboolean(collection.is_some()), jboolean(node.enabled), jboolean(node.focused),
+                      jboolean(properties.role == SemanticsRole::Tab), jboolean(properties.role == SemanticsRole::Link),
+                      jboolean(properties.selected && *properties.selected), jboolean(properties.password),
+                      progress.minimum, progress.maximum, progress.value);
         auto written = result != nullptr;
         if (written)
             env->SetObjectArrayElement(array, index++, result);

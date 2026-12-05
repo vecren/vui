@@ -2165,6 +2165,70 @@ auto EventRouter::dispatch_semantics(UiId target, SemanticsAction action, Option
     return Ok(handled);
 }
 
+auto EventRouter::platform_back_available(const PlatformBackTarget &target) const -> bool {
+    return target.guard.alive() && update_ && input_current_mount(document_, *update_, target.node) &&
+           eligible(*update_, target.node, false, false);
+}
+
+auto EventRouter::can_handle_platform_back() const -> bool {
+    if (closed_)
+        return false;
+    if (platform_back_active_)
+        return true;
+    for (const auto &target : platform_back_targets_)
+        if (platform_back_available(target))
+            return true;
+    return false;
+}
+
+auto EventRouter::platform_back(PlatformBackGesture gesture) -> bool {
+    if (closed_ || busy_ || delivering_platform_back_ || !document_.can_route() || !finite(gesture.progress) ||
+        gesture.progress < 0 || gesture.progress > 1 || unsigned(gesture.phase) > unsigned(PlatformBackPhase::Commit))
+        return false;
+    if (!platform_back_active_ && gesture.phase == PlatformBackPhase::Commit)
+        (void)platform_back({PlatformBackPhase::Begin});
+    delivering_platform_back_ = true;
+    struct Reset {
+        bool &active;
+        ~Reset() { active = false; }
+    } reset{delivering_platform_back_};
+    if (gesture.phase == PlatformBackPhase::Begin) {
+        if (platform_back_active_)
+            return true;
+        for (auto index = platform_back_targets_.len(); index > usize();) {
+            const auto &target = platform_back_targets_[--index];
+            if (!platform_back_available(target))
+                continue;
+            const auto mount = update_->get(target.node)->mount_generation;
+            auto callback = target.callback.clone();
+            if ((*callback.get())->operator()(gesture)) {
+                platform_back_active_ = Some(PlatformBackTarget{target.node, target.guard, rstd::move(callback)});
+                platform_back_mount_ = mount;
+                platform_back_invalidated_ = false;
+                return true;
+            }
+        }
+        return false;
+    }
+    if (!platform_back_active_)
+        return false;
+    const auto &active = *platform_back_active_;
+    const PlatformBackTarget target{active.node, active.guard, active.callback.clone()};
+    if (gesture.phase == PlatformBackPhase::Cancel || gesture.phase == PlatformBackPhase::Commit)
+        platform_back_active_ = None();
+    const bool mounted = target.guard.alive() && update_ && input_current_mount(document_, *update_, target.node) &&
+                         update_->get(target.node)->mount_generation == platform_back_mount_;
+    if (mounted && !platform_back_invalidated_) {
+        if (!eligible(*update_, target.node, false, false)) {
+            platform_back_invalidated_ = true;
+            gesture = {PlatformBackPhase::Cancel};
+        }
+        auto callback = target.callback.clone();
+        (void)(*callback.get())->operator()(gesture);
+    }
+    return true;
+}
+
 auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
     work_ = {};
     if (closed_)
@@ -2359,6 +2423,7 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                        state->inside_window && input.type == EventType::PointerDown ? hit_at(*update_, input.position)
                                                                                    : None<UiId>();
             bool starting = input.type == EventType::PointerDown && !state->buttons && !state->contact;
+            retain_pointer_focus_ = false;
             if (starting) {
                 if (next_sequence_ == ~Serial{}) {
                     failure_ = Some(InputError::Limit);
@@ -2431,7 +2496,8 @@ auto EventRouter::dispatch(InputEvent input) -> Result<empty, InputError> {
                     route(*update_, *target, input, true);
             }
             drain();
-            if (starting && state->inside_window && input.pointer_kind == PointerKind::Mouse && focus_ &&
+            if (starting && !retain_pointer_focus_ && state->inside_window &&
+                input.pointer_kind == PointerKind::Mouse && focus_ &&
                 auto_clear_focus_ == AutoClearFocusBehavior::CursorBased &&
                 cursor_outside_layout_bounds(*update_, focus_retention_boundary(*update_, *focus_), input.position))
                 (void)apply_focus_request(None<UiId>(), FocusDirection::Exit, false);
@@ -2465,6 +2531,10 @@ auto EventRouter::close() -> Result<empty, InputError> {
         return Ok(empty{});
     if (busy_ || !document_.can_route())
         return Err(InputError::Reentrant);
+    (void)platform_back({PlatformBackPhase::Cancel});
+    for (auto &target : platform_back_targets_)
+        target.guard.disconnect();
+    platform_back_targets_.clear();
     if (update_.is_some()) {
         begin();
         controls_ = false;
@@ -2575,6 +2645,11 @@ auto EventContext::release_pointer() -> Result<empty, InputError> {
     return router_.command(
         {EventRouter::CommandType::Release, event_.input.pointer, Some(UiId(event_.current)), {}, event_.input.device});
 }
+void EventContext::retain_focus_on_pointer_press() {
+    if (event_.input.type == EventType::PointerDown)
+        router_.retain_pointer_focus_ = true;
+}
+
 auto EventContext::focus() -> Result<empty, InputError> {
     auto origin = FocusOrigin::Programmatic;
     switch (event_.input.type) {

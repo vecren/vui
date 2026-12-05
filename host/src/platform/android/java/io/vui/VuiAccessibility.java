@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.util.SparseArray;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewParent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
@@ -98,7 +99,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         final String className, label, value;
         final Rect bounds;
         final int activate, forward, backward, focus, checked, scrollToPosition, rows, columns, itemRow, itemColumn,
-                  expandedState;
+                  expandedState, liveRegion;
         final boolean collection, enabled, focused, tab, linkRole, selected, password;
         final float progressMinimum, progressMaximum, progressValue;
         final ArrayList<Integer> children = new ArrayList<>();
@@ -109,7 +110,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
              long parentLinkRevision, long parentLink,
              String className, String label, String value, float left, float top, float right, float bottom,
              int activate, int forward, int backward, int focus, int checked, int scrollToPosition,
-             int rows, int columns, int itemRow, int itemColumn, int expandedState,
+             int rows, int columns, int itemRow, int itemColumn, int expandedState, int liveRegion,
              boolean collection, boolean enabled, boolean focused, boolean tab, boolean linkRole, boolean selected,
              boolean password,
              float progressMinimum, float progressMaximum, float progressValue) {
@@ -131,6 +132,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             this.itemRow = itemRow;
             this.itemColumn = itemColumn;
             this.expandedState = expandedState;
+            this.liveRegion = liveRegion;
             this.collection = collection;
             this.enabled = enabled;
             this.focused = focused;
@@ -150,7 +152,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
                 focus == other.focus && checked == other.checked && scrollToPosition == other.scrollToPosition &&
                 rows == other.rows && columns == other.columns && collection == other.collection &&
                 itemRow == other.itemRow && itemColumn == other.itemColumn &&
-                expandedState == other.expandedState &&
+                expandedState == other.expandedState && liveRegion == other.liveRegion &&
                 enabled == other.enabled && focused == other.focused && tab == other.tab && linkRole == other.linkRole &&
                 selected == other.selected && password == other.password &&
                 progressMinimum == other.progressMinimum && progressMaximum == other.progressMaximum &&
@@ -167,6 +169,26 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
 
         String stateDescription(boolean nativePartial) {
             return value.isEmpty() && checked == PARTIALLY_CHECKED && !nativePartial ? PARTIAL_DESCRIPTION : value;
+        }
+
+        int liveRegionChanges(Node previous) {
+            if (liveRegion == View.ACCESSIBILITY_LIVE_REGION_NONE || password || (label.isEmpty() && value.isEmpty()))
+                return 0;
+            if (previous != null && (previous.liveRegion == View.ACCESSIBILITY_LIVE_REGION_NONE || previous.password))
+                previous = null;
+            String oldLabel = previous == null ? "" : previous.label;
+            String oldValue = previous == null ? "" : previous.value;
+            boolean editor = TEXT_FIELD.equals(className);
+            int changes = 0;
+            if (!label.equals(oldLabel)) {
+                changes |= editor ? AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION
+                    : AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT;
+            }
+            if (!value.equals(oldValue)) {
+                changes |= editor ? AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
+                    : AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION;
+            }
+            return changes;
         }
     }
 
@@ -271,10 +293,13 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         }
         state = next;
         for (Node node : nodes) {
-            if (!node.tab || !node.selected) continue;
+            if (node.id == NONE) continue;
             Node previous = old.nodes.get(node.id);
-            if (previous != null && !previous.selected)
+            if (node.tab && node.selected && previous != null && !previous.selected)
                 send(node.id, node, AccessibilityEvent.TYPE_VIEW_SELECTED);
+            int changes = node.liveRegionChanges(previous);
+            if (changes != 0)
+                send(node.id, node, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, changes);
         }
         if (accessibilityFocus != NONE && next.nodes.get(accessibilityFocus) == null) {
             int previous = accessibilityFocus;
@@ -316,6 +341,7 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
         info.setPackageName(view.getContext().getPackageName());
         info.setClassName(node.className);
         info.setPassword(node.password);
+        info.setLiveRegion(node.password ? View.ACCESSIBILITY_LIVE_REGION_NONE : node.liveRegion);
         info.setSelected(node.selected);
         if (node.expandedState != 0 && (Build.VERSION.SDK_INT < 36 || !Api36.setExpandedState(info, node.expandedState)))
             info.getExtras().putInt(EXPANDED_STATE_KEY, node.expandedState);
@@ -492,12 +518,17 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
     }
 
     private void send(int id, Node node, int type) {
+        send(id, node, type, node == null ? AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE : 0);
+    }
+
+    private void send(int id, Node node, int type, int contentChanges) {
         if (!enabled() || id == NONE) return;
         ViewParent parent = view.getParent();
         if (parent == null) return;
         AccessibilityEvent event = AccessibilityEvent.obtain(type);
         event.setSource(view, id);
         event.setPackageName(view.getContext().getPackageName());
+        event.setContentChangeTypes(contentChanges);
         if (node != null) {
             event.setClassName(node.className);
             event.setPassword(node.password);
@@ -508,7 +539,6 @@ final class VuiAccessibility extends AccessibilityNodeProvider {
             if (!description.isEmpty()) event.getText().add(description);
         } else {
             event.setClassName(view.getAccessibilityClassName());
-            event.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
         }
         parent.requestSendAccessibilityEvent(view, event);
     }

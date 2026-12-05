@@ -5,7 +5,7 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui {
-enum class PopupCloseReason { Escape, OutsidePress };
+enum class PopupCloseReason { Escape, OutsidePress, SystemBack };
 enum class EscapePolicy { Ignore, RequestClose };
 enum class OutsidePressPolicy { Ignore, RequestClose };
 enum class RestoreFocus { None, Previous };

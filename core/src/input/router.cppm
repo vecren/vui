@@ -67,6 +67,8 @@ class EventContext {
     auto hit_within() const -> bool;
     auto capture_pointer(PointerCaptureMode mode = PointerCaptureMode::Routed) -> Result<empty, InputError>;
     auto release_pointer() -> Result<empty, InputError>;
+    // Suppress cursor-based focus clearing for this PointerDown. Explicit focus requests still apply.
+    void retain_focus_on_pointer_press();
     auto focus() -> Result<empty, InputError>;
     auto focus_revision() const -> Serial;
     auto focused_text_link() const -> Option<Serial>;
@@ -204,6 +206,17 @@ class EventRouter {
     Vec<PointerContact> contacts_;
     InputArena arena_{document_};
     InputScopes scopes_{document_};
+    using PlatformBackCallback = Box<rstd::dyn<rstd::FnMut<bool(const PlatformBackGesture &)>>>;
+    struct PlatformBackTarget {
+        UiId node;
+        BindingGuard guard;
+        rstd::rc::Rc<PlatformBackCallback> callback;
+    };
+    Vec<PlatformBackTarget> platform_back_targets_;
+    Option<PlatformBackTarget> platform_back_active_;
+    Serial platform_back_mount_{};
+    bool delivering_platform_back_{}, platform_back_invalidated_{};
+    auto platform_back_available(const PlatformBackTarget &target) const -> bool;
     SequenceId next_sequence_{1};
     Vec<Command> commands_;
     struct Transfer {
@@ -234,6 +247,7 @@ class EventRouter {
     InputMode input_mode_{InputMode::Keyboard};
     AutoClearFocusBehavior auto_clear_focus_{AutoClearFocusBehavior::Default};
     bool focus_captured_{}, focus_dirty_{}, focus_visible_{};
+    bool retain_pointer_focus_{};
     bool sharing_{};
     Vec<UiId> shared_targets_;
     Vec<UiId> route_nodes_, owner_targets_;
@@ -770,6 +784,25 @@ class EventRouter {
         navigation_ =
             Some(Box<rstd::dyn<rstd::FnMut<void(EventRouter &, const InputEvent &)>>>::make(rstd::move(policy)));
     }
+    // A successful Begin captures subsequent samples, including the terminal event, for this mounted target.
+    template <class F> auto on_platform_back(UiId target, F callback) -> Result<Binding, InputError> {
+        if (closed_)
+            return Err(InputError::Unavailable);
+        if (busy_ || delivering_platform_back_ || document_.routing())
+            return Err(InputError::Reentrant);
+        if (!document_.valid(target))
+            return Err(InputError::InvalidId);
+        platform_back_targets_.retain([](const auto &entry) { return entry.guard.alive(); });
+        if (platform_back_targets_.len() >= usize(4096))
+            return Err(InputError::Limit);
+        auto binding = document_.bindings().make();
+        platform_back_targets_.push(
+            {target, binding.guard(),
+             rstd::rc::make_rc<PlatformBackCallback>(PlatformBackCallback::make(rstd::move(callback)))});
+        return Ok(rstd::move(binding));
+    }
+    auto can_handle_platform_back() const -> bool;
+    auto platform_back(PlatformBackGesture gesture) -> bool;
     // Route an unhandled, non-repeating key press again with its unmodified alias before navigation.
     void set_key_press_aliases(Vec<KeyPressAlias> aliases) { key_press_aliases_ = rstd::move(aliases); }
     // Skip this subtree during wheel hit testing while the binding is alive.

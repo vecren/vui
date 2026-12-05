@@ -7,6 +7,8 @@ import android.os.Build;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
@@ -59,7 +61,10 @@ public class VuiActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (view != null) view.setActive(false);
+        if (view != null) {
+            view.cancelBackGesture();
+            view.setActive(false);
+        }
         super.onPause();
     }
 
@@ -81,11 +86,33 @@ public class VuiActivity extends Activity {
     void setBackEnabled(boolean enabled) {
         if (Build.VERSION.SDK_INT < 33) return;
         if (enabled && backCallback == null) {
-            backCallback = () -> { if (view == null || !view.back()) finish(); };
+            backCallback = Build.VERSION.SDK_INT >= 34 ? animatedBackCallback() : this::invokeBack;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         } else if (!enabled && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
             backCallback = null;
         }
+    }
+
+    private void invokeBack() {
+        if (view == null || !view.back()) finish();
+    }
+
+    private OnBackInvokedCallback animatedBackCallback() {
+        return new OnBackAnimationCallback() {
+            @Override public void onBackStarted(BackEvent event) {
+                if (view != null) view.beginBackGesture();
+            }
+
+            @Override public void onBackProgressed(BackEvent event) {
+                if (view != null) view.progressBackGesture(event.getProgress());
+            }
+
+            @Override public void onBackCancelled() {
+                if (view != null) view.cancelBackGesture();
+            }
+
+            @Override public void onBackInvoked() { invokeBack(); }
+        };
     }
 }

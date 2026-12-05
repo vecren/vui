@@ -136,6 +136,7 @@ struct TextEdit::Impl {
     Option<state::Cell<TextEditState>> cell;
     Vec<Saved> undo, redo;
     explicit Impl(TextEditOptions options) : options(options) {}
+    auto allows(ref<str> proposed) const -> bool { return !options.input_filter || options.input_filter(proposed); }
     auto current() const -> Result<TextEditState, TextEditError> {
         auto result = state::read(cell->value());
         if (result.is_err())
@@ -202,6 +203,10 @@ struct TextEdit::Impl {
         value.replace_range(usize(range.start), usize(range.end), inserted);
         bool changed = value.as_str() != next.text.text();
         if (changed) {
+            if (!allows(value.as_str())) {
+                clear_composition(next);
+                return publish(rstd::move(next));
+            }
             auto result = analyze(value.as_str(), options);
             if (result.is_err())
                 return Err(result.unwrap_err());
@@ -245,6 +250,75 @@ auto TextEdit::same_instance(const TextEdit &other) const -> bool { return data_
 auto TextEdit::options() const -> TextEditOptions { return impl().options; }
 auto TextEdit::value() const -> state::Value<TextEditState> { return impl().cell->value(); }
 auto TextEdit::state() const -> Result<TextEditState, TextEditError> { return impl().current(); }
+auto TextDisplayProjection::layout_index(Index source, TextBoundaryBias bias) const -> Index {
+    Index offset{};
+    for (const auto &insertion : insertions_) {
+        if (source < insertion.source || (source == insertion.source && bias == TextBoundaryBias::Before))
+            break;
+        offset = insertion.end - insertion.source;
+    }
+    return source + offset;
+}
+
+auto TextDisplayProjection::source_index(Index projected) const -> Index {
+    Index offset{};
+    for (const auto &insertion : insertions_) {
+        if (projected < insertion.begin)
+            break;
+        if (projected <= insertion.end)
+            return insertion.source;
+        offset = insertion.end - insertion.source;
+    }
+    return projected - offset;
+}
+
+auto TextEdit::display_projection(const TextBoundaries &source) const -> Result<TextDisplayProjection, TextError> {
+    TextDisplayProjection projection;
+    projection.text_ = source;
+    const auto transform = impl().options.output_transform;
+    const auto raw = source.text();
+    if (!transform || raw->is_empty())
+        return Ok(rstd::move(projection));
+    auto insertions = transform(source);
+    if (insertions.is_empty())
+        return Ok(rstd::move(projection));
+
+    String result;
+    const auto limit = usize(impl().options.max_bytes);
+    if (raw->len() > limit)
+        return Err(TextError::Limit);
+    const auto remaining = limit - raw->len();
+    usize inserted{}, previous{};
+    for (const auto &insertion : insertions) {
+        const auto at = usize(insertion.at);
+        const auto size = insertion.text.len();
+        if (at < previous || !source.contains(insertion.at))
+            return Err(TextError::InvalidIndex);
+        if (size > remaining - inserted)
+            return Err(TextError::Limit);
+        if (insertion.text.is_empty())
+            continue;
+        result.push_str(raw->get(previous, at).unwrap());
+        const auto begin = Index(result.len().to_primitive());
+        result.push_str(insertion.text.as_str());
+        projection.insertions_.push({insertion.at, begin, Index(result.len().to_primitive())});
+        inserted += size;
+        previous = at;
+    }
+    result.push_str(raw->get(previous, raw->len()).unwrap());
+    auto clean = normalized(result.as_str(), impl().options);
+    if (clean.is_err() || clean->as_str() != result.as_str())
+        return Err(TextError::InvalidValue);
+    auto boundaries = TextBoundaries::create(result.as_str());
+    if (boundaries.is_err())
+        return Err(boundaries.unwrap_err());
+    for (const auto &insertion : projection.insertions_)
+        if (!boundaries->contains(insertion.begin) || !boundaries->contains(insertion.end))
+            return Err(TextError::InvalidValue);
+    projection.text_ = rstd::move(boundaries).unwrap();
+    return Ok(rstd::move(projection));
+}
+
 auto TextEdit::set_text(ref<str> text) -> Result<bool, TextEditError> {
     auto clean = normalized(text, impl().options);
     if (clean.is_err())
@@ -391,6 +465,8 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
             const auto removed = trim_editing_snapshot(previous, selection, *clean, options.max_utf16_units);
             const bool changed = clean->as_str() != previous;
             if (changed) {
+                if (!impl().allows(clean->as_str()))
+                    return cancel_composition();
                 auto text = analyze(clean->as_str(), options);
                 if (text.is_err())
                     return Err(text.unwrap_err());
@@ -429,6 +505,8 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
         };
         const bool changed = committed.as_str() != previous;
         if (changed) {
+            if (!impl().allows(committed.as_str()))
+                return Ok(false);
             auto value = analyze(committed.as_str(), options);
             if (value.is_err())
                 return Err(value.unwrap_err());
@@ -486,6 +564,8 @@ auto TextEdit::apply_input_transaction(const TextInputTransaction &transaction) 
     }
     bool changed = value.as_str() != text;
     if (changed) {
+        if (!impl().allows(value.as_str()))
+            return cancel_composition();
         auto analyzed = analyze(value.as_str(), impl().options);
         if (analyzed.is_err())
             return Err(analyzed.unwrap_err());

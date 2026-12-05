@@ -85,7 +85,7 @@ void TextFieldState::notify_edited(EventContext &context, const TextBoundaries &
 
 auto TextFieldState::layout_index(Index index, TextBoundaryBias bias) const -> Index {
     if (!obscured())
-        return index;
+        return projection_ ? projection_->layout_index(index, bias) : index;
     const auto boundaries = displayed_.display.graphemes();
     usize low{}, high = boundaries.len();
     while (low < high) {
@@ -107,6 +107,8 @@ auto TextFieldState::committed_index(Index index) const -> Result<Index, TextErr
         if (index % secure_mask_width || ordinal >= boundaries.len())
             return Err(TextError::InvalidIndex);
         index = boundaries[ordinal];
+    } else if (projection_) {
+        index = projection_->source_index(index);
     }
     return displayed_.committed_index(index);
 }
@@ -191,9 +193,15 @@ auto TextFieldState::describe() -> Result<empty, UiError> {
 
 auto TextFieldState::show_text() -> Result<empty, UiError> {
     auto &ui = session_->document();
+    projection_ = None();
+    if (!options_.secure && edit_.options().output_transform) {
+        auto projection = edit_.display_projection(displayed_.display);
+        if (projection.is_ok())
+            projection_ = Some(projection.unwrap());
+    }
     const auto write = [&]() -> Result<empty, UiError> {
         if (!obscured())
-            return ui.set_text(label_, displayed_.display);
+            return ui.set_text(label_, projection_ ? projection_->text() : displayed_.display);
         const auto count = displayed_.display.graphemes().len() - usize(1);
         auto masked = String::with_capacity(count * usize(secure_mask_width));
         for (usize i{}; i < count; ++i)
@@ -395,7 +403,7 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
             if (described.is_err())
                 return Err(TextFieldError{.ui = Some(described.unwrap_err())});
         }
-        if (obfuscation_changed) {
+        if (obfuscation_changed || secure_changed) {
             placement_ = None();
             caret_affinity_ = TextAffinity::Downstream;
             vertical_cursor_x_ = None();
@@ -638,9 +646,12 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         return;
     }
     if (input.type == EventType::TextInput) {
-        native_commit_ = accept(edit_.insert(input.text.text()));
+        auto result = edit_.insert(input.text.text());
+        const bool changed = result.is_ok() && *result;
+        (void)accept(rstd::move(result));
+        native_commit_ |= changed;
         consume(context);
-        if (native_commit_)
+        if (changed)
             notify_edited(context, value.text);
         return;
     }
