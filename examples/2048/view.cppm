@@ -359,8 +359,8 @@ class View {
                 .style(NodeStyleBuilder { examples::block(board_size, board_size, { 0, 0, 0, 0 }) }
                            .transform({ 1, 0, 0, 1, board.x, board.y })
                            .build())
-                .behavior(cx::Key { 1 }, BoardDecorationDescriptor {})
-                .behavior(cx::Key { 2 }, BoardSwipeDescriptor { move }),
+                .behavior(BoardDecorationDescriptor {})
+                .behavior(BoardSwipeDescriptor { move }),
             label(message, 16, wide ? Point { panel_x, 238 } : Point { 0, 538 }),
             button(
                 "重新开始"_str,
@@ -389,7 +389,7 @@ class View {
                        .focusable(true)
                        .build())
             .reference(owner->input_)
-            .behavior(cx::Key { 1 }, GameInputDescriptor { move });
+            .behavior(GameInputDescriptor { move });
     }
     [[vui::compose]]
     static auto result_dialog(cx::Borrowed<View> owner, state::Value<Rc<Model>> source, state::Value<Insets> insets)

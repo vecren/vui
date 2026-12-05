@@ -103,7 +103,7 @@ auto mark(Mark kind, bool checked = false, Color color = foreground) -> cx::Elem
                    .vertical(Alignment::Center)
                    .hit_test_visible(false)
                    .build())
-        .behavior(cx::Key{1}, ChoiceMark{kind, checked, color});
+        .behavior(ChoiceMark{kind, checked, color});
 }
 
 auto close_choice(cx::Borrowed<ChoiceState> state, const Rc<ChoiceRequest> &request) -> void {
@@ -277,7 +277,7 @@ auto choice_overlay(cx::Borrowed<ChoiceState> state, state::Value<Scalar> height
                                                     .enabled(item.enabled)
                                                     .build())
                                          .reference(node)
-                                         .behavior(cx::Key{2}, ChoiceKeys{targets, request, i}),
+                                         .behavior(ChoiceKeys{targets, request, i}),
                                      false);
         auto properties = Button::default_semantics();
         properties.label = String::make(item.label);

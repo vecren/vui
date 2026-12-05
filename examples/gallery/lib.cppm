@@ -137,7 +137,7 @@ auto tab(cx::Borrowed<Tabs> tabs, const TabButtons &buttons, Page page, bool sel
     auto appearance = ButtonStyleBuilder{}.normal(normal).pressed(pressed_surface).focused(normal).radius(22).build();
     return control_finish(cx::button(rstd::move(title), [tabs, page] { tabs->selected.set(page).unwrap(); }, appearance)
         .style(style.build()).reference(buttons.nodes[unsigned(page)])
-        .behavior(cx::Key{1}, TabKeys{tabs, buttons, page, desktop}), selected);
+        .behavior(TabKeys{tabs, buttons, page, desktop}), selected);
 }
 
 [[vui::compose]]

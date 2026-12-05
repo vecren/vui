@@ -52,7 +52,7 @@ struct MeterPaint {
 auto meter_track(Scalar fraction) -> cx::Element {
     return cx::native(LayoutKind::Leaf)
         .style(fill().height(12).hit_test_visible(false).build())
-        .behavior(cx::Key{"controls-meter"_str}, MeterPaint{fraction});
+        .behavior(MeterPaint{fraction});
 }
 
 auto value_heading(ref<str> name, Scalar value) -> cx::Element {
@@ -215,7 +215,7 @@ auto text_input(const TextEdit &edit) -> cx::Element {
                                        .placeholder = String::make("Enter a name"_str),
                                        .semantic_label = String::make("Text input"_str)})
         .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).padding(field_inset).build())
-        .behavior(cx::Key{"field-chrome"_str}, FieldChrome { field_inset });
+        .behavior(FieldChrome { field_inset });
 }
 
 auto action_button(ref<str> name, Scalar width, bool primary, auto action, bool enabled = true,
@@ -292,7 +292,7 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit,
     auto preview =
         cx::native(LayoutKind::Leaf)
             .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(64).hit_test_visible(false).build())
-            .behavior(cx::Key{"controls-preview"_str}, PreviewPaint{view});
+            .behavior(PreviewPaint{view});
     const auto action_width = rstd::cmp::max(Scalar(0), right_width - 2 * panel_padding - 8);
     auto actions = cx::Row{
         action_button("Open dialog"_str, rstd::min(Scalar(128), action_width * .64), true,

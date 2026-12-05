@@ -209,7 +209,6 @@ struct NativeValue final : NativePayload {
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
 };
 struct AttachedBehaviorSlot {
-    Key key;
     rstd::any::TypeId type;
     NodeStateKey role { rstd::any::TypeId::of<AttachedBehaviorSlot>(), new_session() };
     Rc<AttachedModifierNode> node;
@@ -218,8 +217,8 @@ struct AttachedBehaviorSlot {
     Option<Binding> modifier;
     Option<EffectLease> lease;
     bool attempted {};
-    AttachedBehaviorSlot(Key name, rstd::any::TypeId element_type, Rc<AttachedModifierNode> value)
-        : key(rstd::move(name)), type(element_type), node(rstd::move(value)) {}
+    AttachedBehaviorSlot(rstd::any::TypeId element_type, Rc<AttachedModifierNode> value)
+        : type(element_type), node(rstd::move(value)) {}
     void close() {
         if (input.is_some())
             input->disconnect();

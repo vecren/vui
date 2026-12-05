@@ -261,6 +261,6 @@ struct AnimationPainter {
 
 auto animation_canvas(CanvasAnimationOptions options) -> cx::Element {
     return cx::native(LayoutKind::Leaf).style(fill().hit_test_visible(false).build())
-        .behavior(cx::Key{"canvas-animation"_str}, AnimationPainter{options});
+        .behavior(AnimationPainter{options});
 }
 } // namespace examples::gallery::detail

@@ -98,8 +98,9 @@ struct ObserveNode {
 // Applies a state value to a mounted root without subscribing its composition.
 // An empty source pauses observation; changing the source or refresh keys reapplies its value.
 template <class T, class F>
-auto observe_node(Element element, Key key, state::Value<T> source,
+auto observe_node(Element element, state::Value<T> source,
                   [[clang::annotate("vui.compose.deferred.v2")]] F apply, EffectKeys refresh = {}) -> Element {
-    return rstd::move(element).behavior(rstd::move(key), compiler::ObserveNode<T, F> { source, rstd::move(refresh), rstd::rc::make_rc<F>(rstd::move(apply)) });
+    return rstd::move(element).behavior(
+        compiler::ObserveNode<T, F> { source, rstd::move(refresh), rstd::rc::make_rc<F>(rstd::move(apply)) });
 }
 } // namespace vui::compose

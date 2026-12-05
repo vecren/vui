@@ -105,7 +105,7 @@ auto Screen() -> cx::Element {
                                     auto target = cx::node();
                                     children.add(
                                         cx::Stack { card(Counter(id, target), target) }
-                                            .behavior(cx::Key { 90 }, PhaseDecorationDescriptor { phase.value() }));
+                                            .behavior(PhaseDecorationDescriptor { phase.value() }));
                                 }
                             })
                                 .gap(16);

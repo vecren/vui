@@ -379,7 +379,7 @@ struct FourierPainter {
 
 auto fourier_canvas(FourierOptions options, cx::Borrowed<CanvasRecording> recording) -> cx::Element {
     auto drawing = cx::native(LayoutKind::Leaf).style(fill().build())
-        .behavior(cx::Key{"canvas-fourier"_str}, FourierPainter{options, recording});
+        .behavior(FourierPainter{options, recording});
     auto tip = cx::Column{label("Draw a shape to replay it"_str, 12, ink)}.style(
         fill().padding(14).hit_test_visible(false).build());
     return cx::Stack{rstd::move(drawing), rstd::move(tip)}.style(fill().hit_self(false).build());

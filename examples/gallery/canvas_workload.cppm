@@ -333,7 +333,7 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
                 value.particles_playing = !value.particles_playing;
             })}.gap(gap);
         scene = cx::native(LayoutKind::Leaf).style(fill().hit_test_visible(false).build())
-            .behavior(cx::Key{"canvas-particles"_str}, CanvasPainter{options.particles, options.particles_playing, recording});
+            .behavior(CanvasPainter{options.particles, options.particles_playing, recording});
         break;
     }
     case CanvasScene::Fourier: {

@@ -126,7 +126,7 @@ auto effect_canvas(Scalar width) -> cx::Element {
                                   .height(extent / preview_width * panel_height)
                                   .hit_test_visible(false)
                                   .build())
-                       .behavior(cx::Key{"canvas-spirv"_str}, EffectPainter{});
+                       .behavior(EffectPainter{});
     auto preview = cx::Column{cx::Row{caption("Texture"_str), caption("Backdrop"_str)}, rstd::move(artwork)}
                        .style(NodeStyleBuilder{}.width(extent).horizontal(Alignment::Center).build())
                        .gap(8);

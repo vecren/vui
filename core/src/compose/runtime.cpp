@@ -1,4 +1,5 @@
 module vui.compose;
+import :modifier.chain;
 import :runtime;
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -1063,9 +1064,10 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
             activate(*child.get(), context);
         return;
     }
-    for (const auto &behavior : draft.attached) {
+    for (usize index {}; index < draft.attached.len(); ++index) {
         if (signal->closed)
             return;
+        const auto &behavior = draft.attached[index];
         auto slot = behavior.slot.clone();
         BehaviorContext attached(context.session(), *draft.instance->id, slot->role, signal.downgrade());
         auto report = [&](ComposeError error) {
@@ -1074,7 +1076,7 @@ void CompositionRuntime::activate(ComposeDraft &draft, CommittedContext &context
             if (!error.source.line())
                 error.source = draft.element.data().source;
             if (error.path.is_empty())
-                error.path = slot->key.label();
+                error.path = rstd::format("modifier[{}]", index);
             signal.get()->report(rstd::move(error));
         };
         auto &node = *slot.get()->node.get();
@@ -1936,39 +1938,38 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         if (!used[i])
             retire(draft.instance->children[i].clone());
     if (data.kind == ElementKind::Native || data.kind == ElementKind::Custom) {
+        const auto &previous_chain = draft.instance->attached;
+        const auto matches = detail::match_modifier_chain(previous_chain, data.behaviors);
         Vec<NodeStateKey> input_order;
         for (usize i {}; i < data.behaviors.len(); ++i) {
             const auto &declaration = data.behaviors[i];
-            for (usize j {}; j < i; ++j)
-                if (declaration.key == data.behaviors[j].key)
-                    return Err(ComposeError(ComposeStage::Key));
             Rc<AttachedBehaviorSlot> slot;
-            for (const auto &previous : draft.instance->attached)
-                if (previous->key == declaration.key) {
-                    if (previous->type != declaration.element->type())
-                        return Err(ComposeError(ComposeStage::Type));
-                    slot = previous.clone();
-                    break;
-                }
-            auto created = !slot;
+            const auto previous = matches.previous(i);
+            if (previous)
+                slot = previous_chain[*previous].clone();
+            auto at_modifier = [i](ComposeError error) {
+                if (error.path.is_empty())
+                    error.path = rstd::format("modifier[{}]", i);
+                return Err(rstd::move(error));
+            };
             {
                 auto reading = session.document().acquire_read();
                 if (reading.is_err())
-                    return Err(ComposeError(ComposeStage::Prepare, Some(reading.unwrap_err())));
+                    return at_modifier(ComposeError(ComposeStage::Prepare, Some(reading.unwrap_err())));
                 auto guard = reading.unwrap();
-                if (created) {
+                if (!slot) {
                     auto made = declaration.element->create();
                     if (made.is_err())
-                        return Err(made.unwrap_err());
-                    slot = rstd::rc::make_rc<AttachedBehaviorSlot>(Key(declaration.key), declaration.element->type(), made.unwrap());
+                        return at_modifier(made.unwrap_err());
+                    slot = rstd::rc::make_rc<AttachedBehaviorSlot>(declaration.element->type(), made.unwrap());
                 }
                 auto valid = declaration.element->validate(*slot.get()->node.get());
                 if (valid.is_err())
-                    return Err(valid.unwrap_err());
+                    return at_modifier(valid.unwrap_err());
             }
             if (!speculative && slot->node->input()) {
                 input_order.push(NodeStateKey(slot->role));
-                if (created || !slot->input) {
+                if (!slot->input || !slot->input->alive()) {
                     if (draft.node.is_none())
                         draft.node = Some(edit.existing(*draft.instance->id));
                     behaviors.push(
@@ -1984,12 +1985,16 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             }
             draft.attached.push({ rstd::move(slot), declaration.element.clone() });
         }
-        for (const auto &previous : draft.instance->attached) {
-            bool retained {};
-            for (const auto &next : draft.attached)
-                retained |= next.slot.get() == previous.get();
-            if (retained)
+        usize next {};
+        for (usize i {}; i < previous_chain.len(); ++i) {
+            auto retained = matches.previous(next);
+            while (!retained && next < data.behaviors.len())
+                retained = matches.previous(++next);
+            if (retained && *retained == i) {
+                ++next;
                 continue;
+            }
+            const auto &previous = previous_chain[i];
             retired_behaviors.push(previous.clone());
             if (previous->input.is_some()) {
                 auto target = *draft.instance->id;

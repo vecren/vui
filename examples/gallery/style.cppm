@@ -87,7 +87,7 @@ struct ControlFinish {
 };
 
 auto control_finish(cx::Element control, bool highlight = true) -> cx::Element {
-    return rstd::move(control).behavior(cx::Key{"control-finish"_str}, ControlFinish{highlight});
+    return rstd::move(control).behavior(ControlFinish{highlight});
 }
 
 struct SliderTrackPaint {

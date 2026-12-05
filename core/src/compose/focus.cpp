@@ -3,7 +3,6 @@ import :focus;
 import :element;
 
 using namespace rstd::prelude;
-using namespace rstd::literals;
 using rstd::rc::Rc;
 using rstd::rc::Weak;
 
@@ -206,8 +205,7 @@ auto focus_policy_behavior(const ElementFocus &declaration) -> BehaviorDeclarati
         properties.restore = true;
         properties.fallback = *declaration.restorer;
     }
-    return BehaviorDeclaration(Key { "vui.focus.policy"_str },
-                               FocusPolicyBehavior { properties, declaration.route, declaration.restore_route });
+    return BehaviorDeclaration(FocusPolicyBehavior { properties, declaration.route, declaration.restore_route });
 }
 
 auto focusable(Element element, Focusability mode) -> Element {
@@ -236,10 +234,10 @@ auto focus_restorer(Element element, FocusRequester fallback) -> Element {
 }
 
 auto focus_requester(Element element, FocusRequester requester) -> Element {
-    return rstd::move(element).behavior(Key { "vui.focus.requester"_str }, FocusRequesterBehavior { rstd::move(requester) });
+    return rstd::move(element).behavior(FocusRequesterBehavior { rstd::move(requester) });
 }
 
 auto on_focus_changed(Element element, FocusChangedAction changed) -> Element {
-    return rstd::move(element).behavior(Key { "vui.focus.changed"_str }, FocusChangedBehavior { rstd::move(changed) });
+    return rstd::move(element).behavior(FocusChangedBehavior { rstd::move(changed) });
 }
 }

@@ -228,9 +228,9 @@ struct PaintingPainter {
 
 auto painting_canvas(CanvasPaintingOptions options) -> cx::Element {
     auto artwork = cx::native(LayoutKind::Leaf).style(fill().hit_test_visible(false).build())
-        .behavior(cx::Key{"canvas-rosette"_str}, PaintingArtwork{});
+        .behavior(PaintingArtwork{});
     auto strokes = cx::native(LayoutKind::Leaf).style(fill().build())
-        .behavior(cx::Key{"canvas-painting"_str}, PaintingPainter{options});
+        .behavior(PaintingPainter{options});
     return cx::Stack{rstd::move(artwork), rstd::move(strokes)}.style(fill().hit_self(false).build());
 }
 } // namespace examples::gallery::detail

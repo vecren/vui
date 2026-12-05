@@ -3,7 +3,6 @@ import :long_press;
 import vui.controls;
 
 using namespace rstd::prelude;
-using namespace rstd::literals;
 using rstd::rc::Weak;
 
 namespace vui::compose {
@@ -275,6 +274,6 @@ struct LongPressBehavior {
 } // namespace
 
 auto on_long_press(Element button, LongPressAction action, LongPressOptions options) -> Element {
-    return rstd::move(button).behavior(Key { "vui.long-press"_str }, LongPressBehavior { rstd::move(action), options });
+    return rstd::move(button).behavior(LongPressBehavior { rstd::move(action), options });
 }
 } // namespace vui::compose

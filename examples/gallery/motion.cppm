@@ -303,7 +303,7 @@ auto fade_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<MotionDemo
                                      }))
         .style(panel().build())
         .gap(8)
-        .behavior(cx::Key{"fade-playback"_str}, FadeDriver{player});
+        .behavior(FadeDriver{player});
 }
 } // namespace
 

@@ -142,6 +142,6 @@ struct GradientPainter {
 auto gradient_canvas(CanvasGradientOptions options) -> cx::Element {
     return cx::native(LayoutKind::Leaf)
         .style(fill().hit_test_visible(false).build())
-        .behavior(cx::Key{"canvas-gradient"_str}, GradientPainter{options});
+        .behavior(GradientPainter{options});
 }
 } // namespace examples::gallery::detail

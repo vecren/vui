@@ -64,18 +64,11 @@ struct ElementFocus {
     bool group {};
 };
 struct BehaviorDeclaration {
-    Key key;
     Rc<ErasedModifierNodeElement> element;
-    template <rstd::Impled<ModifierNodeElement> T>
-    BehaviorDeclaration(Key name, T value)
-        : key(rstd::move(name)), element(Rc<ErasedModifierNodeElement>(new ModifierNodeElementModel<T>(rstd::move(value)))) {}
-    BehaviorDeclaration(const BehaviorDeclaration &other) : key(other.key), element(other.element) {}
-    BehaviorDeclaration(BehaviorDeclaration &&) = default;
-    auto operator=(BehaviorDeclaration other) -> BehaviorDeclaration & {
-        key = rstd::move(other.key);
-        element = rstd::move(other.element);
-        return *this;
-    }
+    template <class T>
+        requires(!rstd::mtp::same_as<T, BehaviorDeclaration> && rstd::Impled<T, ModifierNodeElement>)
+    explicit BehaviorDeclaration(T value)
+        : element(Rc<ErasedModifierNodeElement>(new ModifierNodeElementModel<T>(rstd::move(value)))) {}
 };
 
 enum class ModifierKind {
@@ -200,12 +193,12 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto behavior(BehaviorDeclaration) && -> Element;
     auto with_focus(ElementFocus) && -> Element;
     template <class T>
-    auto behavior(Key key, T value) const & -> Element {
-        return behavior(BehaviorDeclaration(rstd::move(key), rstd::move(value)));
+    auto behavior(T value) const & -> Element {
+        return behavior(BehaviorDeclaration(rstd::move(value)));
     }
     template <class T>
-    auto behavior(Key key, T value) && -> Element {
-        return rstd::move(*this).behavior(BehaviorDeclaration(rstd::move(key), rstd::move(value)));
+    auto behavior(T value) && -> Element {
+        return rstd::move(*this).behavior(BehaviorDeclaration(rstd::move(value)));
     }
 };
 struct ElementData {

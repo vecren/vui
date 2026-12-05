@@ -3,7 +3,6 @@ import :text_links;
 import :element;
 import :types;
 using namespace rstd::prelude;
-using namespace rstd::literals;
 
 namespace vui::compose {
 struct TextLinkNode {
@@ -147,6 +146,6 @@ struct TextLinkBehavior {
 } // namespace
 
 auto linked_text(UiTextValue value, TextLinkAction activate, source_location source) -> Element {
-    return text(rstd::move(value), source).behavior(Key { "vui.text-links"_str }, TextLinkBehavior { rstd::move(activate) });
+    return text(rstd::move(value), source).behavior(TextLinkBehavior { rstd::move(activate) });
 }
 } // namespace vui::compose

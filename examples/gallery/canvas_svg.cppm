@@ -314,6 +314,6 @@ struct SvgPainter {
 auto svg_canvas(CanvasSvgOptions options) -> cx::Element {
     return cx::native(LayoutKind::Leaf)
         .style(fill().hit_test_visible(false).build())
-        .behavior(cx::Key{"canvas-svg"_str}, SvgPainter{options});
+        .behavior(SvgPainter{options});
 }
 }

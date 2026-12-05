@@ -2,7 +2,6 @@ module vui.compose;
 import :pointer_cursor;
 
 using namespace rstd::prelude;
-using namespace rstd::literals;
 using rstd::rc::Weak;
 
 namespace vui::compose {
@@ -36,6 +35,6 @@ struct PointerCursorBehavior {
 }
 
 auto with_pointer_cursors(Element element, PointerCursors cursors) -> Element {
-    return rstd::move(element).behavior(Key { "vui.pointer-cursors"_str }, PointerCursorBehavior { cursors });
+    return rstd::move(element).behavior(PointerCursorBehavior { cursors });
 }
 } // namespace vui::compose

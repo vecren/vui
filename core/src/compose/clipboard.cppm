@@ -11,7 +11,6 @@ import :modifier.node;
 import :types;
 
 using namespace rstd::prelude;
-using namespace rstd::literals;
 using rstd::rc::Weak;
 
 namespace vui::compose {
@@ -110,6 +109,6 @@ struct ClipboardButton {
 // Decorates the existing Button node. Success denotes clipboard ownership, not a paste.
 export auto with_clipboard_write(Element button, String text, ClipboardWriteCompletion complete) -> Element {
     return focusable(rstd::move(button), Focusability::Always)
-        .behavior(Key { "vui.clipboard.write"_str }, ClipboardButton { rstd::move(text), rstd::move(complete) });
+        .behavior(ClipboardButton { rstd::move(text), rstd::move(complete) });
 }
 } // namespace vui::compose

@@ -105,8 +105,9 @@ struct MeasureBinding {
     struct Node {
         Rc<compiler::ConstraintBoundary> owner;
         compose::State<Option<MeasureRequest>> requested;
+        bool attached {};
 
-        auto attach(BehaviorContext &context, rstd::rc::Weak<Node>) -> ComposeResult<EffectLease> {
+        auto connect(BehaviorContext &context) -> ComposeResult<empty> {
             auto lease = context.document().bind_measurement_subcomposition(
                 context.target(),
                 [requested = requested](SubcompositionRequest request, const LayoutMeasurements &measured)
@@ -120,8 +121,19 @@ struct MeasureBinding {
             if (lease.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(lease.unwrap_err())));
             owner.get()->lease = Some(lease.unwrap());
-            return Ok(EffectLease([owner = owner.clone()]() mutable {
-                owner.get()->lease = None();
+            return Ok(empty {});
+        }
+
+        auto attach(BehaviorContext &context, rstd::rc::Weak<Node> receiver) -> ComposeResult<EffectLease> {
+            auto connected = connect(context);
+            if (connected.is_err())
+                return Err(connected.unwrap_err());
+            attached = true;
+            return Ok(EffectLease([receiver = rstd::move(receiver)] {
+                if (auto live = receiver.upgrade()) {
+                    live->get()->attached = false;
+                    live->get()->owner.get()->lease = None();
+                }
             }));
         }
     };
@@ -129,7 +141,20 @@ struct MeasureBinding {
     compose::State<Option<MeasureRequest>> requested;
 
     auto create() const -> ComposeResult<Node> { return Ok(Node { owner.clone(), requested }); }
-    auto update(Node &, BehaviorContext &) const -> ComposeResult<ModifierChange> { return Ok(ModifierChange::None); }
+    auto update(Node &node, BehaviorContext &context) const -> ComposeResult<ModifierChange> {
+        if (node.owner.get() != owner.get() || node.requested.value().id() != requested.value().id()) {
+            if (node.attached)
+                node.owner.get()->lease = None();
+            node.owner = owner;
+            node.requested = requested;
+        }
+        if (node.attached && !node.owner->lease) {
+            auto connected = node.connect(context);
+            if (connected.is_err())
+                return Err(connected.unwrap_err());
+        }
+        return Ok(ModifierChange::None);
+    }
 };
 } // namespace
 
@@ -165,6 +190,6 @@ auto layout_measurements(CompositionContext &context, Key key) -> ComposeResult<
     }
     auto measured = current ? Some(LayoutMeasurements(current->measurements)) : None<LayoutMeasurements>();
     return Ok(LayoutMeasurementFeedback(rstd::move(measured),
-                                        BehaviorDeclaration(rstd::move(key), MeasureBinding { rstd::move(owner), state })));
+                                        BehaviorDeclaration(MeasureBinding { rstd::move(owner), state })));
 }
 }

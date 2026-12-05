@@ -219,7 +219,7 @@ auto Element::with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> 
     } else {
         if (kind == ModifierKind::Semantics)
             for (auto &existing : data.behaviors)
-                if (existing.key == value.key && existing.element->type() == value.element->type()) {
+                if (existing.element->type() == value.element->type()) {
                     existing = rstd::move(value);
                     return next;
                 }
@@ -252,7 +252,7 @@ auto Element::with_focus(ElementFocus value) && -> Element {
     auto declaration = focus_policy_behavior(focus);
     data.focus = rstd::rc::make_rc<ElementFocus>(rstd::move(focus));
     for (auto &behavior : data.behaviors) {
-        if (behavior.key == declaration.key) {
+        if (behavior.element->type() == declaration.element->type()) {
             behavior = rstd::move(declaration);
             return next;
         }
@@ -263,7 +263,7 @@ auto Element::with_focus(ElementFocus value) && -> Element {
 
 auto with_semantics(Element element, SemanticsProperties properties) -> Element {
     return rstd::move(element).with_behavior(
-        BehaviorDeclaration(Key { "vui.semantics"_str }, SemanticsModifier { rstd::move(properties) }),
+        BehaviorDeclaration(SemanticsModifier { rstd::move(properties) }),
         ModifierKind::Semantics);
 }
 
