@@ -889,7 +889,7 @@ struct ValueEqual {
 template <class T, class Equal>
 auto allocate_node(Rc<GraphData> &data, Equal comparison, NodeOptions options, bool observed = false)
     -> Result<Rc<Node>, StateError> {
-    if (ReadTracking::current())
+    if (!observed && ReadTracking::current())
         return Err(StateError::Reentrant);
     if (auto error = data.get()->check(); error.is_some())
         return Err(*error);
