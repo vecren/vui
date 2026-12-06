@@ -2969,7 +2969,7 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
             }
             SampleBinding binding { kind, index, page.gpu->clone(), frame_vector<tex::TextureUpload>(), {} };
             if (!page.resident)
-                binding.uploads.push(make_upload(**page.gpu, page.pixels.as_slice()));
+                binding.uploads.push(rstd_try(page.prepare_upload()));
             frame.samples.push(rstd::move(binding));
             return Ok(empty {});
         });

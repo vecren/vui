@@ -16,6 +16,7 @@ struct AtlasPage {
     auto texture_format() const -> vrento::TextureFormat {
         return format == AtlasFormat::Color ? vrento::TextureFormat::RGBA8 : vrento::TextureFormat::R8;
     }
+    auto prepare_upload() const -> Result<vrento::texture::TextureUpload, Error>;
 };
 struct GlyphKey {
     Serial font;

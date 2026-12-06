@@ -1,4 +1,5 @@
 module;
+#include <array>
 #include <bit>
 #include <cmath>
 #include <rstd/macro.hpp>
@@ -9,6 +10,38 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::gpu::detail {
+namespace {
+constexpr auto glyph_coverage_lut = [] {
+    // Skia's default A8 contrast for linear blending, quantized to 8 bits.
+    constexpr float contrast = 128.0f / 255.0f;
+    std::array<unsigned char, 256> table {};
+    for (unsigned i {}; i < table.size(); ++i) {
+        const float coverage = float(i) / 255.0f;
+        const float adjusted = coverage + (1.0f - coverage) * contrast * coverage;
+        table[i] = static_cast<unsigned char>(adjusted * 255.0f + 0.5f);
+    }
+    return table;
+}();
+}
+
+auto AtlasPage::prepare_upload() const -> Result<vrento::texture::TextureUpload, Error> {
+    if (format == AtlasFormat::Color)
+        return Ok(make_upload(**gpu, pixels.as_slice()));
+
+    // Outlines read the original coverage from the CPU page.
+    auto output = rstd_try(rstd::bytes::BytesMut::try_with_capacity_in(
+                               pixels.len(), memory_allocator(MemoryKind::RenderFrame)),
+                           Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
+    [[unsafe]] {
+        auto *dst = output.data();
+        const auto *src = pixels.data();
+        for (rstd::size_t i {}; i < pixels.len().to_primitive(); ++i)
+            dst[i] = static_cast<byte>(glyph_coverage_lut[src[i]]);
+        output.advance_mut_unchecked(pixels.len());
+    }
+    return Ok(make_upload(**gpu, output.freeze()));
+}
+
 auto GlyphKey::hash() const noexcept -> u64 {
     Serial h = font;
     auto mix = [&](Serial word) {
