@@ -19,6 +19,7 @@ struct DiagnosticSample {
 class DiagnosticsOverlay {
     static constexpr unsigned row_count_ = 4;
     static constexpr unsigned memory_categories_ = 6;
+    static constexpr unsigned gpu_entries_ = memory_categories_ + 1;
     static constexpr unsigned ram_categories_ = unsigned(MemoryKind::Count);
     static constexpr unsigned ram_entries_ = ram_categories_ + 1;
 
@@ -27,12 +28,13 @@ class DiagnosticsOverlay {
     struct Row {
         Option<TextLayout> label, value;
     } rows_[row_count_];
-    Row memory_rows_[memory_categories_];
+    Row memory_rows_[gpu_entries_];
     Row ram_rows_[ram_entries_];
     struct MemoryEntry {
         ref<str> label;
         Serial bytes;
         Color color;
+        bool estimated {};
     };
 
     void draw_text(Vec<FrameDraw> &, Option<TextLayout> &, ref<str>, Rect, Color, TextAlignment, Scalar size,

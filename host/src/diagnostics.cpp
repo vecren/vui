@@ -81,16 +81,17 @@ auto memory_overview(const Option<GpuMemoryUsage> &usage) -> String {
     return rstd::format("{:.1f} {}", used, byte_unit_symbol(memory_unit));
 }
 
-auto memory_legend_value(Serial bytes) -> String {
+auto memory_legend_value(Serial bytes, bool estimated) -> String {
     const auto value = bytes_in(bytes, memory_unit);
     const auto symbol = byte_unit_symbol(memory_unit);
+    const auto prefix = estimated ? "~"_str : ""_str;
     if (value < 0.01)
-        return rstd::format("<0.01 {}", symbol);
+        return rstd::format("{}<0.01 {}", prefix, symbol);
     if (value < 1000)
-        return rstd::format("{:.2f} {}", value, symbol);
+        return rstd::format("{}{:.2f} {}", prefix, value, symbol);
     if (value < 10000)
-        return rstd::format("{:.1f} {}", value, symbol);
-    return rstd::format("{:.0f} {}", value, symbol);
+        return rstd::format("{}{:.1f} {}", prefix, value, symbol);
+    return rstd::format("{}{:.0f} {}", prefix, value, symbol);
 }
 
 void shape(Vec<FrameDraw> &draws, Shape value, Color color) {
@@ -164,7 +165,7 @@ void DiagnosticsOverlay::draw_memory_breakdown(Vec<FrameDraw> &draws, Rect rect,
         const auto y = legend_y + (cell / columns) * row_height;
         const auto value_x = x + cell_width - cell_value_width;
         shape(draws, Shape::rectangle({ x, y + (row_height - legend_swatch) / 2, legend_swatch, legend_swatch }), category.color);
-        const auto value = memory_legend_value(bytes);
+        const auto value = memory_legend_value(bytes, category.estimated);
         auto &layout = rows[index.to_primitive()];
         draw_text(draws, layout.label, category.label, { x + legend_inset, y, value_x - x - legend_inset - memory_gap, row_height },
                   label_color, TextAlignment::Left, legend_font);
@@ -185,7 +186,10 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
     static_assert(sizeof(memory_categories) / sizeof(MemoryCategory) == memory_categories_);
     static_assert(sizeof(ram_categories) / sizeof(RamCategory) == ram_categories_);
     const auto *gpu_breakdown = sample.gpu_memory && sample.gpu_memory->breakdown ? &*sample.gpu_memory->breakdown : nullptr;
-    unsigned gpu_categories {}, ram_categories_shown {};
+    const auto swapchain_bytes = sample.gpu_memory ? sample.gpu_memory->swapchain_pixel_bytes : 0;
+    const auto gpu_bytes = (gpu_breakdown ? gpu_breakdown->block_bytes : 0) + swapchain_bytes;
+    unsigned gpu_categories = swapchain_bytes != 0;
+    unsigned ram_categories_shown {};
     Serial live_bytes {};
     if (gpu_breakdown && gpu_breakdown->block_bytes)
         for (const auto &category : memory_categories)
@@ -269,14 +273,17 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         draw_text(draws, rows_[i].value, values[i].as_str(), { value_x, y, value_width, row_height }, i == ram_row ? ram_color : value_color, TextAlignment::Right, row_font);
         y += row_height;
         if (i == memory_row && show_gpu_breakdown) {
-            MemoryEntry entries[memory_categories_] {};
-            for (unsigned index {}; index < memory_categories_; ++index) {
-                const auto &category = memory_categories[index];
-                entries[index] = { category.label, gpu_breakdown->*category.bytes,
-                                   Color::from_srgba8(category.red, category.green, category.blue).unwrap() };
+            MemoryEntry entries[gpu_entries_] {};
+            if (gpu_breakdown) {
+                for (unsigned index {}; index < memory_categories_; ++index) {
+                    const auto &category = memory_categories[index];
+                    entries[index] = { category.label, gpu_breakdown->*category.bytes,
+                                       Color::from_srgba8(category.red, category.green, category.blue).unwrap() };
+                }
             }
-            draw_memory_breakdown(draws, { x, y, width, gpu_height }, slice<MemoryEntry>::from_raw_parts(entries, usize(memory_categories_)),
-                                  gpu_breakdown->block_bytes, legend_columns, memory_rows_);
+            entries[memory_categories_] = { "Swapchain"_str, swapchain_bytes, Color::from_srgba8(0xe0, 0x87, 0xb5).unwrap(), true };
+            draw_memory_breakdown(draws, { x, y, width, gpu_height }, slice<MemoryEntry>::from_raw_parts(entries, usize(gpu_entries_)),
+                                  gpu_bytes, legend_columns, memory_rows_);
             y += gpu_height;
         }
         if (i == ram_row && show_ram_breakdown) {
