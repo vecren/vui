@@ -3,6 +3,7 @@ module;
 
 module vui;
 import :frame.types;
+import :memory;
 import rstd;
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -143,23 +144,23 @@ auto FramePlan::draws(Index pass) const -> slice<FrameDraw> {
     if (!needs_expansion(pass))
         return recording.passes[index].draws.as_slice();
     const auto &passes = *data_->absolute_draws.get_or_init([&] {
-        Vec<FramePass> result;
+        auto result = detail::frame_vector<Draws>();
         result.resize_with(pass_count(), [] {
-            return FramePass {};
+            return detail::frame_vector<FrameDraw>();
         });
         for (usize i {}; i < result.len(); ++i) {
             if (!needs_expansion(Index(i.to_primitive())))
                 continue;
             for_each_draw(Index(i.to_primitive()),
                           [&](const FrameDraw &draw, const FrameDrawPlacement &at) -> Result<empty, FrameError> {
-                              result[i].draws.push(placed_draw(draw, at));
+                              result[i].push(placed_draw(draw, at));
                               return Ok(empty {});
                           })
                 .unwrap();
         }
         return result;
     });
-    return passes[index].draws.as_slice();
+    return passes[index].as_slice();
 }
 
 auto FramePlan::contents() const -> Option<slice<DisplayList>> {
@@ -170,7 +171,7 @@ auto FramePlan::contents() const -> Option<slice<DisplayList>> {
     if (snapshot.instances.is_empty())
         return Some(snapshot.direct.as_slice());
     const auto &contents = *snapshot.flattened.get_or_init([&] {
-        Vec<DisplayList> result;
+        auto result = detail::frame_vector<DisplayList>();
         usize i {};
         for (const auto &instance : snapshot.instances) {
             for (; i < instance.before; ++i)
@@ -361,7 +362,7 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
         FramePlanner local(depth_limit_ ? Some(Index(*depth_limit_ - depth)) : None<Index>());
         local.output_.passes.push(FramePlan::Pass {});
         if (output_.content_snapshot)
-            local.output_.content_snapshot = Some(Box<FramePlan::ContentSnapshot>::make());
+            local.output_.content_snapshot = Some(FramePlan::ContentBox::make_in(memory_allocator(MemoryKind::FramePlan)));
         auto error = local.append(scene, read, {}, no_clip, {}, 0, 0);
         output_.planning.replayed_ops += local.output_.planning.replayed_ops;
         output_.planning.appended_nodes += local.output_.planning.appended_nodes;
@@ -371,10 +372,10 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
             bool concurrent = true;
             for (const auto &draw : pass.draws)
                 concurrent &= FramePlan::draw_is_concurrent(draw);
-            Vec<DisplayList> contents;
+            auto contents = detail::frame_vector<DisplayList>();
             if (local.output_.content_snapshot)
                 contents = rstd::move((*local.output_.content_snapshot)->direct);
-            value = Some(rstd::sync::Arc<FramePlan::LocalReplay>::make(
+            value = Some(rstd::sync::Arc<FramePlan::LocalReplay>::make_in(memory_allocator(MemoryKind::FramePlan),
                 FramePlan::LocalReplay { new_session(), rstd::move(pass.draws), rstd::move(local.output_.clips), rstd::move(contents), concurrent }));
         }
         if (value)
@@ -438,7 +439,7 @@ void FramePlanner::finish_clips() {
         output_.shared_clips = Some(cached_clips_->clips.clone());
         output_.planning.retained_clip_reuses = retained_clip_count_.to_primitive();
     } else {
-        Vec<ClipInstance> clips;
+        auto clips = detail::frame_vector<ClipInstance>();
         const auto count = clip_count();
         clips.reserve(count);
         usize direct {};
@@ -454,16 +455,16 @@ void FramePlanner::finish_clips() {
         for (; direct < output_.clips.len(); ++direct)
             clips.push(rstd::move(output_.clips[direct]));
         output_.planning.retained_clip_maps = retained_clip_count_.to_primitive();
-        Vec<ClipRunKey> keys;
+        auto keys = detail::frame_vector<ClipRunKey>(MemoryKind::FramePlanner);
         keys.reserve(clip_runs_.len());
         for (const auto &run : clip_runs_)
             keys.push(ClipRunKey(run.key));
-        auto shared = rstd::sync::Arc<Vec<ClipInstance>>::make(rstd::move(clips));
+        auto shared = rstd::sync::Arc<FramePlan::Clips>::make_in(memory_allocator(MemoryKind::FramePlan), rstd::move(clips));
         cached_clips_ = Some(CachedClips { output_.surface, rstd::move(keys), shared.clone() });
         output_.shared_clips = Some(rstd::move(shared));
     }
     if (output_.shared_clips)
-        output_.clips = Vec<ClipInstance> {};
+        output_.clips = detail::frame_vector<ClipInstance>();
     clip_runs_.clear();
     retained_clip_count_ = {};
 }
@@ -567,8 +568,8 @@ struct DamageClip {
     Reason reason {};
 };
 
-auto clip_envelopes(slice<ClipInstance> clips, RasterEnvelope raster) -> Vec<DamageClip> {
-    Vec<DamageClip> masks;
+auto clip_envelopes(slice<ClipInstance> clips, RasterEnvelope raster) -> detail::FrameVector<DamageClip> {
+    auto masks = detail::frame_vector<DamageClip>(MemoryKind::FramePlanner);
     masks.reserve(clips.len());
     for (const auto &clip : clips) {
         const auto parent = clip.parent == no_clip ? DamageClip { raster.surface } : masks[usize(clip.parent)];
@@ -602,7 +603,7 @@ struct DamageReplay {
     slice<ClipInstance> clips;
     RasterEnvelope raster;
     Size pixels_per_logical;
-    Vec<DamageClip> masks;
+    detail::FrameVector<DamageClip> masks;
 
     auto coverage(usize i) -> Result<Bounds, Reason> {
         const auto &draw = draws[i];

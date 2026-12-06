@@ -98,11 +98,11 @@ auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
     }
     sample.gpu_memory = snapshot_.gpu_memory;
     const auto now = clock().now_ns;
-    if (!diagnostics.last_image_memory_sample_ns || now - *diagnostics.last_image_memory_sample_ns >= 500'000'000) {
-        diagnostics.image_memory = image_memory_stats();
-        diagnostics.last_image_memory_sample_ns = Some(Serial(now));
+    if (!diagnostics.last_memory_sample_ns || now - *diagnostics.last_memory_sample_ns >= 500'000'000) {
+        diagnostics.memory = memory_stats();
+        diagnostics.last_memory_sample_ns = Some(Serial(now));
     }
-    sample.image_memory = diagnostics.image_memory;
+    sample.memory = diagnostics.memory;
     sample.image_cache = snapshot_.images;
     return diagnostics.overlay.draw(diagnostic_surface_, {}, sample);
 }

@@ -2,6 +2,7 @@ module;
 #include <rstd/enum.hpp>
 export module vui:frame.types;
 import :diagnostics;
+import :memory;
 import :paint.effect;
 import :paint.gradient;
 import :paint.layer;
@@ -10,6 +11,21 @@ import :paint.path_clip;
 import :persistent_index;
 import :scene.composition;
 using namespace rstd::prelude;
+
+namespace vui::detail {
+template <class T>
+using FrameVector = Vec<T, rstd::alloc::SharedAllocator>;
+
+template <class T>
+auto frame_vector(MemoryKind kind = MemoryKind::FramePlan) -> FrameVector<T> {
+    return FrameVector<T>(memory_allocator(kind));
+}
+
+template <class T>
+using PlannerMap = rstd::collections::HashMap<Index, T, rstd::hash::RandomState,
+                                              ::alloc::collections::DefaultHashEqual<Index>,
+                                              rstd::alloc::SharedAllocator>;
+}
 
 export namespace vui {
 constexpr Index no_clip = ~Index {};
@@ -189,11 +205,15 @@ enum class FrameContentCapture { None,
 
 class FramePlanner;
 class FramePlan {
+    using Draws = detail::FrameVector<FrameDraw>;
+    using Clips = detail::FrameVector<ClipInstance>;
+    using Contents = detail::FrameVector<DisplayList>;
+
     struct LocalReplay {
         const Serial id;
-        Vec<FrameDraw> draws;
-        Vec<ClipInstance> clips;
-        Vec<DisplayList> contents;
+        Draws draws;
+        Clips clips;
+        Contents contents;
         bool concurrent;
     };
     struct Instance {
@@ -202,8 +222,8 @@ class FramePlan {
         FrameDrawPlacement placement;
     };
     struct Pass {
-        Vec<FrameDraw> draws;
-        Vec<Instance> instances;
+        Draws draws = detail::frame_vector<FrameDraw>();
+        detail::FrameVector<Instance> instances = detail::frame_vector<Instance>();
     };
     struct ContentInstance {
         usize before;
@@ -211,17 +231,18 @@ class FramePlan {
         usize instance;
     };
     struct ContentSnapshot {
-        Vec<DisplayList> direct;
-        Vec<ContentInstance> instances;
-        rstd::sync::OnceLock<Vec<DisplayList>> flattened;
+        Contents direct = detail::frame_vector<DisplayList>();
+        detail::FrameVector<ContentInstance> instances = detail::frame_vector<ContentInstance>();
+        rstd::sync::OnceLock<Contents> flattened;
     };
+    using ContentBox = Box<ContentSnapshot, rstd::alloc::SharedAllocator>;
     struct Recording {
         Index surface_clip { no_clip };
-        Vec<ClipInstance> clips;
-        Option<rstd::sync::Arc<Vec<ClipInstance>>> shared_clips;
-        Vec<Pass> passes;
-        Vec<ContentSelection> sources;
-        Option<Box<ContentSnapshot>> content_snapshot;
+        Clips clips = detail::frame_vector<ClipInstance>();
+        Option<rstd::sync::Arc<Clips>> shared_clips;
+        detail::FrameVector<Pass> passes = detail::frame_vector<Pass>();
+        detail::FrameVector<ContentSelection> sources = detail::frame_vector<ContentSelection>();
+        Option<ContentBox> content_snapshot;
         bool concurrent { true };
 
         auto all_clips() const -> slice<ClipInstance> {
@@ -230,7 +251,7 @@ class FramePlan {
     };
     struct Replacement {
         usize begin, end, preceding_instances;
-        Vec<FrameDraw> draws;
+        Draws draws;
     };
     using PassEdits = detail::PersistentIndex<Replacement>;
     using Edits = detail::PersistentIndex<PassEdits>;
@@ -239,7 +260,7 @@ class FramePlan {
         SurfaceInfo surface;
         rstd::sync::Arc<Recording> recording;
         Edits edits;
-        rstd::sync::OnceLock<Vec<FramePass>> absolute_draws;
+        rstd::sync::OnceLock<detail::FrameVector<Draws>> absolute_draws;
         FramePlanningStats planning;
 
         Data(FrameIdentity id, SurfaceInfo target, rstd::sync::Arc<Recording> body, Edits changes,
@@ -249,7 +270,8 @@ class FramePlan {
     rstd::sync::Arc<Data> data_;
     FramePlan(FrameIdentity id, SurfaceInfo target, rstd::sync::Arc<Recording> body, Edits changes,
               FramePlanningStats stats)
-        : data_(rstd::sync::Arc<Data>::make(id, target, rstd::move(body), rstd::move(changes), stats)) {}
+        : data_(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::FramePlan),
+                                              id, target, rstd::move(body), rstd::move(changes), stats)) {}
     friend class FramePlanner;
     static auto draw_is_concurrent(const FrameDraw &draw) -> bool;
 
@@ -383,7 +405,7 @@ class FramePlanner {
         Serial generation, revision, used;
         Option<rstd::sync::Arc<FramePlan::LocalReplay>> replay;
     };
-    rstd::collections::HashMap<Index, Retained> retained_;
+    detail::PlannerMap<Retained> retained_ = detail::PlannerMap<Retained>::make_in(memory_allocator(MemoryKind::FramePlanner));
     Serial retained_scene_ {}, retained_session_ {}, epoch_ {};
     struct ClipRunKey {
         Serial replay;
@@ -397,10 +419,10 @@ class FramePlanner {
     };
     struct CachedClips {
         SurfaceInfo surface;
-        Vec<ClipRunKey> runs;
-        rstd::sync::Arc<Vec<ClipInstance>> clips;
+        detail::FrameVector<ClipRunKey> runs;
+        rstd::sync::Arc<FramePlan::Clips> clips;
     };
-    Vec<ClipRun> clip_runs_;
+    detail::FrameVector<ClipRun> clip_runs_ = detail::frame_vector<ClipRun>(MemoryKind::FramePlanner);
     usize retained_clip_count_ {};
     Option<CachedClips> cached_clips_;
 
@@ -419,7 +441,7 @@ class FramePlanner {
         FrameClipPolicy policy;
         FrameClipCulling culling;
     };
-    rstd::collections::HashMap<Index, PatchSite> patch_sites_;
+    detail::PlannerMap<PatchSite> patch_sites_ = detail::PlannerMap<PatchSite>::make_in(memory_allocator(MemoryKind::FramePlanner));
     Option<Incremental> incremental_;
     bool record_patch_sites_ {};
     usize clip_offset_ {};
@@ -513,7 +535,7 @@ class FramePlanner {
                                node->children.values().is_empty() && read.replay().local;
         const auto draw_begin = patchable ? output_.passes[usize(target)].draws.len() : usize();
         State state { world, base_clip };
-        Vec<Saved> stack;
+        auto stack = detail::frame_vector<Saved>(MemoryKind::FramePlanner);
         auto tint_gradient = [](const Option<GradientPaint> &paint, Color tint)
             -> Option<GradientPaint> {
             if (!paint)
@@ -788,7 +810,7 @@ class FramePlanner {
         output_ = Output {};
         CpuTimer total(measure_ ? &output_.planning.total : nullptr);
         if (capture_ == FrameContentCapture::Original)
-            output_.content_snapshot = Some(Box<FramePlan::ContentSnapshot>::make());
+            output_.content_snapshot = Some(FramePlan::ContentBox::make_in(memory_allocator(MemoryKind::FramePlan)));
         if (retain_local_subtrees_) {
             CpuTimer timer(measure_ ? &output_.planning.maintenance : nullptr);
             begin_replay(scene);
@@ -836,7 +858,8 @@ class FramePlanner {
             if (!output_.concurrent)
                 break;
         }
-        auto recording = rstd::sync::Arc<FramePlan::Recording>::make(rstd::move(static_cast<FramePlan::Recording &>(output_)));
+        auto recording = rstd::sync::Arc<FramePlan::Recording>::make_in(
+            memory_allocator(MemoryKind::FramePlan), rstd::move(static_cast<FramePlan::Recording &>(output_)));
         if (record_patch_sites_ && !patch_sites_.is_empty() && recording->sources.is_empty() && recording->concurrent)
             incremental_ = Some(Incremental { recording.clone(), {}, scene.replay_identity(), identity.scene_session,
                                               identity.scene_revision, surface, clip_policy, culling });

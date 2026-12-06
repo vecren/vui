@@ -3,6 +3,7 @@ export import rstd;
 export import :types;
 export import :units;
 export import :diagnostics;
+export import :memory;
 export import :binding;
 export import :node;
 export import :style;
