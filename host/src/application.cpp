@@ -118,10 +118,10 @@ void Application::set_frame_interval(Serial value) {
     session_.document().bindings().wake();
 }
 
-auto Application::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error> {
+auto Application::set_image_retention_bytes(Serial bytes) -> Result<empty, gpu::Error> {
     if (!opened_ || finished_)
         return Err(gpu::Error { gpu::Stage::State });
-    return (*execution_)->frames.set_retained_image_cache_bytes(bytes);
+    return (*execution_)->frames.set_image_retention_bytes(bytes);
 }
 
 void Application::set_diagnostics_enabled(bool enabled) {

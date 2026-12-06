@@ -158,7 +158,7 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
     -> Vec<FrameDraw> {
     Vec<FrameDraw> draws;
     const auto &images = sample.image_cache;
-    const unsigned row_count = images.requested_idle_limit_bytes ? max_rows_ : max_rows_ - 1;
+    const unsigned row_count = images.retention_limit_bytes ? max_rows_ : max_rows_ - 1;
     const auto base_height = 2 * padding + header_height + chart_gap + chart_height + rows_gap + row_count * row_height;
     const auto available_width = surface.logical_size.width - insets.left - insets.right - 2 * margin;
     const auto available_height = surface.logical_size.height - insets.top - insets.bottom - 2 * margin;
@@ -216,20 +216,17 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         sample.gpu_memory && sample.gpu_memory->source == GpuMemorySource::Allocator ? "VRAM alloc"_str : "VRAM"_str,
         "Images RAM"_str,
         "Images VRAM"_str,
-        "VRAM idle"_str,
+        "Image retention"_str,
     };
     const auto &loader = sample.image_loader;
-    const auto vram_budget = images.independent_idle_budget ? None<Serial>() : Some(Serial(images.limits.max_bytes));
     const String values[max_rows_] {
         rstd::format("{} / {} ms", time_value(sample.ui_ms).as_str(), time_value(sample.gpu_ms).as_str()),
         rstd::format("{} / {}", integer_value(sample.items).as_str(), integer_value(sample.batches).as_str()),
         rstd::format("{} / {}", integer_value(sample.ui_revision).as_str(), integer_value(sample.render_revision).as_str()),
         memory_overview(sample.gpu_memory),
         cache_value(loader.bytes, Some(Serial(loader.limits.max_bytes)), Some(Serial(loader.evictions))),
-        cache_value(images.gpu_bytes, vram_budget, Some(Serial(images.evictions))),
-        images.requested_idle_limit_bytes
-            ? cache_value(images.indexed_idle_gpu_bytes, Some(Serial(images.effective_idle_limit_bytes)))
-            : String {},
+        cache_value(images.gpu_bytes, {}),
+        cache_value(images.retained_bytes, Some(Serial(images.retention_limit_bytes)), Some(Serial(images.evictions))),
     };
     const auto value_x = x + label_width + column_gap;
     const auto value_width = width - label_width - column_gap;

@@ -4,7 +4,7 @@ using namespace rstd::prelude;
 
 namespace vui {
 auto ImageData::operator==(const ImageData &other) const -> bool {
-    return id() == other.id() && metadata_.is_some() == other.metadata_.is_some() &&
+    return id() == other.id() && retain_on_gpu_ == other.retain_on_gpu_ && metadata_.is_some() == other.metadata_.is_some() &&
            (!metadata_ || *metadata_ == *other.metadata_);
 }
 auto ImageData::concurrent_read() const -> bool { return !metadata_ || metadata_->concurrent_read(); }

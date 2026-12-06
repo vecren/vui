@@ -40,8 +40,6 @@ FrameLimitWarnings::~FrameLimitWarnings() {
 }
 
 void FrameLimitWarnings::record(const gpu::Error &error, Serial now) {
-    if (error.stage == gpu::Stage::ImageCacheLimit)
-        return;
     constexpr Serial interval_ns = 5'000'000'000;
     auto name = error.limit_name ? error.limit_name->as_str() : "unnamed_limit"_str;
     auto details = error.limit_message().unwrap_or(name);

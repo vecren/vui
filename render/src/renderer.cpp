@@ -112,12 +112,13 @@ struct PaintItem {
     DrawData data {};
     DrawKind kind { DrawKind::Shape };
     Index clip { no_clip }, source_target {}, resource_index {};
+    Serial image_id {};
     Index source_version {}, original_target { no_clip }, original_version { 1 }, mask_target { no_clip }, mask_version {};
     Index batch_count { 1 };
     Scalar sigma {};
     ImageSampling sampling { ImageSampling::Linear };
     ImageBlend blend { ImageBlend::SourceOver };
-    bool gradient {}, resident_only {};
+    bool gradient {}, resident_only {}, retain_image {};
     VkSampler sampler {};
     MeshSpan mesh {};
     MeshMode mesh_mode {};
@@ -149,6 +150,8 @@ struct EffectInput {
     DrawKind kind { DrawKind::Image };
     Index index {}, version {};
     ImageSampling sampling { ImageSampling::Linear };
+    Serial image_id {};
+    bool retain_image {};
 };
 struct EffectPacket {
     EffectMapping roi;
@@ -229,6 +232,7 @@ struct SampleBinding {
     rg::ResourceId texture;
     Index ordinal {};
     Serial image_id {};
+    bool retain_image {};
 };
 struct ExternalBinding {
     TextureFrame frame;
@@ -412,7 +416,9 @@ struct RetainedCull {
                     const auto &tail = items[usize(visible[last])];
                     if (head.kind != tail.kind || head.clip != tail.clip || head.blend != tail.blend ||
                         head.sampling != tail.sampling || head.sampler != tail.sampler ||
-                        (sampled && head.resource_index != tail.resource_index))
+                        (is_glyph(head.kind) && head.resource_index != tail.resource_index) ||
+                        (head.kind == DrawKind::Image &&
+                         (head.image_id != tail.image_id || head.retain_image != tail.retain_image)))
                         break;
                     ++last;
                 }
@@ -468,7 +474,7 @@ class DrawBlockCache {
     struct Context {
         SurfaceInfo surface;
         PixelSize raster;
-        Serial images, glyphs, color_glyphs;
+        Serial glyphs, color_glyphs;
         auto operator==(const Context &) const -> bool = default;
     };
     rstd::collections::HashMap<Serial, RetainedDrawBlock> blocks_;
@@ -482,9 +488,9 @@ class DrawBlockCache {
         epoch_ = {};
     }
 
-    void begin(const SurfaceInfo &surface, VkExtent2D extent, Serial images, Serial glyphs, Serial color_glyphs,
+    void begin(const SurfaceInfo &surface, VkExtent2D extent, Serial glyphs, Serial color_glyphs,
                bool enabled) {
-        const Context key { surface, { extent.width, extent.height }, images, glyphs, color_glyphs };
+        const Context key { surface, { extent.width, extent.height }, glyphs, color_glyphs };
         if (!enabled || context_ != Some(Context(key)) || epoch_ == ~Serial {}) {
             clear();
             if (!enabled)
@@ -1397,7 +1403,7 @@ struct DrawTrace {
 };
 
 auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cache, GlyphCache &color_cache,
-                   ImageCache &images, Index max_extent,
+                   Index max_extent,
                    const vk::DeviceSession &session, float raster_x, float raster_y, Index first_pass, DrawTrace *trace)
     -> Result<empty, Error> {
     auto surface = frame.plan.surface();
@@ -1575,10 +1581,8 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 const auto transform = placement.map_transform(value.transform);
                 if (!value.destination.width || !value.destination.height || transform.inverse().is_none())
                     return Ok(empty {});
-                auto resolved = images.resolve(value.data, max_extent);
-                if (resolved.is_err())
-                    return Err(resolved.unwrap_err());
-                item.resource_index = resolved.unwrap();
+                item.image_id = value.data.id();
+                item.retain_image = value.data.retain_on_gpu();
                 image_geometry(value, value.data.width(), value.data.height(), transform);
             } else if (draw.is_ResidentImage()) {
                 const auto &value = draw.as_ResidentImage();
@@ -1587,6 +1591,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                     !value.image.valid())
                     return Ok(empty {});
                 item.resident_only = true;
+                item.image_id = value.image.id();
                 item.resource_index = Index(frame.resident_requests.len().to_primitive());
                 frame.resident_requests.push({ value.image, value.ticket });
                 image_geometry(value, value.image.width(), value.image.height(), transform);
@@ -1908,40 +1913,6 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
     }
     frame.retained_draws.clear();
     return Ok(empty {});
-}
-
-void resolve_resident_images(OwnedFrame &frame, ImageCache &cache) {
-    if (frame.resident_requests.is_empty())
-        return;
-    rstd::collections::HashMap<Serial, Index> tickets;
-    for (auto &items : frame.items) {
-        usize count {};
-        for (usize i {}; i < items.len(); ++i) {
-            auto &item = items[i];
-            if (item.resident_only) {
-                const auto &request = frame.resident_requests[usize(item.resource_index)];
-                const auto resolved = cache.resolve_resident(request.image);
-                if (request.ticket) {
-                    if (auto found = tickets.get(request.ticket)) {
-                        auto &previous = frame.resident_results[usize(**found)];
-                        previous.bound &= resolved.is_some() && previous.image_id == request.image.id();
-                    } else {
-                        tickets.insert(request.ticket, Index(frame.resident_results.len().to_primitive()));
-                        frame.resident_results.push({ request.ticket, request.image.id(), resolved.is_some() });
-                    }
-                }
-                if (!resolved)
-                    continue;
-                item.resource_index = *resolved;
-                item.resident_only = false;
-            }
-            if (count != i)
-                items[count] = rstd::move(item);
-            ++count;
-        }
-        items.truncate(count);
-    }
-    frame.resident_requests.clear();
 }
 
 auto append_mesh(Vec<PathVertex> &vertices, const PathMesh &mesh, usize limit) -> Result<MeshSpan, Error> {
@@ -2299,7 +2270,7 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
     return Ok(steps.is_empty() ? PassSample(source) : inputs.pop().unwrap());
 }
 
-auto effect_texture(OwnedFrame &frame, ImageCache &images, const vk::DeviceSession &session,
+auto effect_texture(OwnedFrame &frame, const vk::DeviceSession &session,
                     const ResolvedEffectTexture &input, EffectGeometry::Input &gpu) -> Result<EffectInput, Error> {
     Index width {}, height {};
     bool flip {};
@@ -2308,7 +2279,8 @@ auto effect_texture(OwnedFrame &frame, ImageCache &images, const vk::DeviceSessi
         const auto &image = input.source.as_Image().data;
         width = image.width();
         height = image.height();
-        result.index = rstd_try(images.resolve(image, session.device().limits().maxImageDimension2D));
+        result.image_id = image.id();
+        result.retain_image = image.retain_on_gpu();
     } else {
         const auto &value = input.source.as_Frame().frame;
         const auto info = value.info();
@@ -2433,7 +2405,7 @@ auto append_custom_pass(OwnedFrame &frame, UiAssets &assets, Index target, Effec
     return index;
 }
 
-auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &images, UiAssets &assets,
+auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &assets,
                           DrawSegment &segment, Vec<PaintItem> &items, PaintItem paint,
                           slice<visibility::ClipCoverage> clips) -> Result<empty, Error> {
     const auto &effect = frame.custom_effects[usize(paint.resource_index)].as_Effect();
@@ -2512,7 +2484,7 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, Image
     }
     Index slot = backdrop;
     for (const auto &input : effect.inputs) {
-        auto resolved = effect_texture(frame, images, assets.session, input, geometry.inputs[slot]);
+        auto resolved = effect_texture(frame, assets.session, input, geometry.inputs[slot]);
         if (resolved.is_err()) {
             if (assets.session.lost())
                 return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
@@ -2747,7 +2719,7 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
     return Ok(empty {});
 }
 
-auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &images, UiAssets &assets,
+auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &assets,
                    slice<GpuClip> clips, slice<visibility::ClipCoverage> coverage, rg::AttachmentLoad root_load,
                    Vec<GradientWord> &constants, usize max_words) -> Result<empty, Error> {
     auto logical_items = rstd::move(frame.items);
@@ -2796,7 +2768,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, ImageCache &
                 if (frame.custom_effects[usize(paint.resource_index)].is_BackdropEffect()) {
                     rstd_try(append_backdrop_chain(frame, textures, assets, segment, items, rstd::move(paint), coverage));
                 } else {
-                    rstd_try(append_custom_effect(frame, textures, images, assets, segment, items, rstd::move(paint), coverage));
+                    rstd_try(append_custom_effect(frame, textures, assets, segment, items, rstd::move(paint), coverage));
                 }
                 continue;
             }
@@ -2934,55 +2906,93 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
         rstd_try(prepare(color, *used_color, DrawKind::ColorGlyph));
     return Ok(empty {});
 }
-auto prepare_images(OwnedFrame &frame, ImageCache &cache, vk::TextureContext &textures) -> Result<empty, Error> {
+auto prepare_images(OwnedFrame &frame, ImageRegistry &images, vk::TextureContext &textures) -> Result<empty, Error> {
     if (!frame.has_images && frame.gpu->effects.is_empty())
         return Ok(empty {});
-    Vec<bool> bound;
-    Option<ImageCache::UploadSources> sources;
-    auto prepare = [&](Index resource) -> Result<empty, Error> {
-        const auto index = usize(resource);
-        if (index >= bound.len())
-            bound.resize(index + usize(1), false);
-        if (bound[index])
-            return Ok(empty {});
-        const auto &entry = cache.entries[index];
-        const ImageData *source = nullptr;
-        if (!entry.resident) {
-            // Replayed draws contain indices, so borrow pixels from this frame only on upload.
-            if (!sources)
-                sources = Some(cache.upload_sources(frame.plan));
-            if (auto found = sources->get(entry.id))
-                source = **found;
+    rstd::collections::HashMap<Serial, Index> bound;
+    rstd::collections::HashMap<Serial, Index> tickets;
+    Option<ImageUploadSources> sources;
+    auto matches = [](const SampledImage &image, const ImageResidentRef *resident) {
+        return !resident || (image.image.ready().valid() && image.bytes == resident->byte_size() &&
+                             image.extent.width == resident->width() && image.extent.height == resident->height());
+    };
+    auto prepare = [&](Serial id, bool retain, const ImageResidentRef *resident = nullptr)
+        -> Result<Option<Index>, Error> {
+        if (auto found = bound.get(id)) {
+            const Index index = **found;
+            auto &sample = frame.samples[usize(index)];
+            if (!matches(*sample.gpu, resident))
+                return Ok(None());
+            sample.retain_image |= retain;
+            return Ok(Some(Index(index)));
         }
-        auto image = rstd_try(cache.prepare(resource, textures, source));
+        auto ready = images.reuse(id);
+        if (resident && (!ready || !matches(**ready, resident)))
+            return Ok(None());
+        if (!ready && !sources)
+            sources = Some(image_upload_sources(frame.plan));
+        auto make = [&]() -> Result<PreparedImage, Error> {
+            if (ready)
+                return Ok(PreparedImage { ready.take().unwrap(), {} });
+            if (auto found = sources->get(id))
+                return images.upload(textures, ***found);
+            return Err(Error { Stage::State });
+        };
+        auto image = rstd_try(make());
         if (image.gpu->nearest)
             frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->nearest->lease));
         if (image.gpu->linear)
             frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->linear->lease));
-        frame.samples.push({ DrawKind::Image, resource, rstd::move(image.gpu), rstd::move(image.uploads), {}, {}, entry.id });
-        bound[index] = true;
+        const auto index = Index(frame.samples.len().to_primitive());
+        frame.samples.push({ DrawKind::Image, index, rstd::move(image.gpu), rstd::move(image.uploads), {}, {}, id, retain });
+        bound.insert(id, index);
         ++frame.stats->image_bindings;
-        return Ok(empty {});
+        return Ok(Some(Index(index)));
     };
-    for (const auto &effect : frame.gpu->effects)
-        for (Index i {}; i < effect.count; ++i)
-            if (effect.inputs[i].kind == DrawKind::Image)
-                rstd_try(prepare(effect.inputs[i].index));
+    for (auto &effect : frame.gpu->effects)
+        for (Index i {}; i < effect.count; ++i) {
+            auto &input = effect.inputs[i];
+            if (input.kind == DrawKind::Image)
+                input.index = rstd_try(prepare(input.image_id, input.retain_image)).unwrap();
+        }
     Serial visits {};
     for (auto &items : frame.items) {
+        usize count {};
         for (usize draw {}; draw < items.len();) {
             auto &item = items[draw];
-            draw += usize(item.batch_count);
+            const auto batch = usize(item.batch_count);
             ++visits;
-            if (item.kind != DrawKind::Image)
-                continue;
-            rstd_try(prepare(item.resource_index));
-            const auto &image = **cache.entries[usize(item.resource_index)].gpu;
-            const auto &sampler = item.sampling == ImageSampling::Linear ? image.linear : image.nearest;
-            if (sampler)
-                item.sampler = sampler->handle;
+            if (item.kind == DrawKind::Image) {
+                const auto *request = item.resident_only ? &frame.resident_requests[usize(item.resource_index)] : nullptr;
+                auto resolved = rstd_try(prepare(item.image_id, item.retain_image, request ? &request->image : nullptr));
+                if (request && request->ticket) {
+                    if (auto found = tickets.get(request->ticket)) {
+                        auto &previous = frame.resident_results[usize(**found)];
+                        previous.bound &= resolved.is_some() && previous.image_id == item.image_id;
+                    } else {
+                        tickets.insert(request->ticket, Index(frame.resident_results.len().to_primitive()));
+                        frame.resident_results.push({ request->ticket, item.image_id, resolved.is_some() });
+                    }
+                }
+                if (!resolved) {
+                    draw += batch;
+                    continue;
+                }
+                item.resource_index = *resolved;
+                const auto &image = *frame.samples[usize(*resolved)].gpu;
+                const auto &sampler = item.sampling == ImageSampling::Linear ? image.linear : image.nearest;
+                if (sampler)
+                    item.sampler = sampler->handle;
+            }
+            if (count != draw)
+                for (usize i {}; i < batch; ++i)
+                    items[count + i] = rstd::move(items[draw + i]);
+            count += batch;
+            draw += batch;
         }
+        items.truncate(count);
     }
+    frame.resident_requests.clear();
     frame.stats->image_prepare_visits += visits;
     return Ok(empty {});
 }
@@ -3466,11 +3476,15 @@ struct Renderer::Impl {
     Option<rstd::sync::Arc<UiAssets>> assets;
     mutable GlyphCache glyph_cache;
     mutable GlyphCache color_glyph_cache { AtlasFormat::Color };
-    mutable ImageCache image_cache;
+    mutable ImageRegistry images;
+    mutable ImageRetention image_retention;
+    Vec<rstd::sync::Arc<SampledImage>> presented_images;
     struct RecordedImageFrame {
         struct Sample {
             Serial id;
             rstd::sync::Weak<SampledImage> image;
+            Option<rstd::sync::Arc<SampledImage>> candidate;
+            bool retain;
         };
         tex::SubmissionReceipt receipt;
         Vec<Sample> samples;
@@ -3495,9 +3509,15 @@ struct Renderer::Impl {
     void track_recorded_images(OwnedFrame &frame) {
         RecordedImageFrame recorded { *frame.gpu->receipt, {} };
         for (const auto &sample : frame.samples)
-            if (sample.kind == DrawKind::Image)
-                recorded.samples.push({ sample.image_id, sample.gpu.downgrade() });
-        recorded_image_frames.push(rstd::move(recorded));
+            if (sample.kind == DrawKind::Image) {
+                Option<rstd::sync::Arc<SampledImage>> candidate;
+                if (sample.retain_image && image_retention.eligible(sample.gpu->bytes))
+                    candidate = Some(sample.gpu.clone());
+                recorded.samples.push({ sample.image_id, sample.gpu.downgrade(), rstd::move(candidate),
+                                        sample.retain_image });
+            }
+        if (!recorded.samples.is_empty())
+            recorded_image_frames.push(rstd::move(recorded));
     }
     void acknowledge_recorded_images() const {
         if (recorded_image_frames.is_empty())
@@ -3526,10 +3546,11 @@ struct Renderer::Impl {
                 return a.submission < b.submission || (a.submission == b.submission && a.index < b.index);
             });
         for (const auto &use : accepted) {
-            image_cache.reset_visibility();
             for (const auto &sample : recorded_image_frames[use.index].samples)
-                if (auto image = sample.image.upgrade())
-                    image_cache.mark_visible(sample.id, image);
+                if (auto image = sample.image.upgrade(); image && image->image.ready().valid()) {
+                    images.submitted(sample.id, image);
+                    image_retention.sampled(sample.id, image, sample.retain);
+                }
         }
         recorded_image_frames.retain([](const RecordedImageFrame &recorded) {
             return recorded.receipt.status() == tex::SubmissionStatus::Recording;
@@ -3545,12 +3566,6 @@ struct Renderer::Impl {
                     ++cache->stats.uploads;
                     cache->stats.uploaded_bytes += page.byte_size();
                 }
-        for (auto &entry : image_cache.entries)
-            if (!entry.resident && entry.gpu && (*entry.gpu)->image.ready().valid()) {
-                entry.resident = true;
-                ++image_cache.stats.uploads;
-                image_cache.stats.uploaded_bytes += entry.bytes;
-            }
     }
     rstd::sync::Arc<FrameResources> frame_resources { rstd::sync::Arc<FrameResources>::make() };
     Option<rstd::sync::Arc<OwnedFrame>> frame;
@@ -3766,18 +3781,21 @@ struct Renderer::Impl {
                        Lost } state { State::Empty };
     void accept_visible_images(const OwnedFrame &visible) {
         acknowledge_recorded_images();
-        image_cache.reset_visibility();
-        for (const auto &sample : visible.samples)
-            if (sample.kind == DrawKind::Image)
-                image_cache.mark_visible(sample.image_id, sample.gpu);
-    }
-    void trim_retained_images() {
-        // A prepared frame still uses cache indices, and a window frame may present after wait().
-        if (state == State::Ready || state == State::Unavailable ||
-            (state == State::Complete && !(windowed && !(**frame).output.presented))) {
-            acknowledge_recorded_images();
-            image_cache.trim_retained();
+        // The worker can release the submitted frame while its content is still on screen.
+        if (windowed)
+            presented_images.clear();
+        for (const auto &sample : visible.samples) {
+            if (sample.kind == DrawKind::Image) {
+                image_retention.sampled(sample.image_id, sample.gpu, sample.retain_image);
+                if (windowed)
+                    presented_images.push(sample.gpu.clone());
+            }
         }
+    }
+    void trim_retained_images() const {
+        acknowledge_recorded_images();
+        image_retention.trim();
+        images.prune();
     }
     Serial submission {};
     bool reported {};
@@ -3811,7 +3829,9 @@ struct Renderer::Impl {
         glyph_cache.clear();
         color_glyph_cache.clear();
         recorded_image_frames.clear();
-        image_cache.clear();
+        presented_images.clear();
+        image_retention.clear();
+        images.clear();
         path_cache.clear();
         draw_blocks.clear();
         compiler = None();
@@ -4054,6 +4074,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         ready &= rstd_try(assets.warm({ .color_format = target_format }));
     if (!ready)
         return Err(Error { Stage::Pending, VK_NOT_READY });
+    self.trim_retained_images();
     self.acknowledge_uploads();
     self.scopes.collect();
     if (self.assets)
@@ -4095,13 +4116,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     CpuSample resolve(frame.metric(&FrameTimings::resolve));
     const auto raster_x = frame.extent.width / static_cast<float>(surface.logical_size.width);
     const auto raster_y = frame.extent.height / static_cast<float>(surface.logical_size.height);
-    rstd_try(self.image_cache.reserve_frame(frame.plan, self.device().limits().maxImageDimension2D));
-    self.draw_blocks.begin(surface, frame.extent, self.image_cache.index_epoch(), self.glyph_cache.index_epoch(),
+    self.draw_blocks.begin(surface, frame.extent, self.glyph_cache.index_epoch(),
                            self.color_glyph_cache.index_epoch(), options.retain_draw_blocks);
     Option<DrawTrace> trace;
     if (self.sample_draw_trace())
         trace = Some(DrawTrace {});
-    rstd_try(resolve_items(frame, self.draw_blocks, self.glyph_cache, self.color_glyph_cache, self.image_cache,
+    rstd_try(resolve_items(frame, self.draw_blocks, self.glyph_cache, self.color_glyph_cache,
                            self.device().limits().maxImageDimension2D, *self.session, raster_x, raster_y, first_pass,
                            trace ? &*trace : nullptr));
     Vec<PathVertex> path_vertices;
@@ -4118,7 +4138,6 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     rstd_try(culled);
     if (trace)
         trace->log(frame);
-    resolve_resident_images(frame, self.image_cache);
     resolve.resume();
     CpuSample path_prepare(frame.metric(&FrameTimings::path_prepare));
     rstd_try(prepare_paths(frame, self.path_cache, path_vertices, raster_x, raster_y, max_path_vertices));
@@ -4176,8 +4195,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             }
         }
     }
-    rstd_try(segment_draws(frame, *self.textures, self.image_cache, **self.assets, clip_data.as_slice(), coverage.as_slice(), target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
-    rstd_try(prepare_images(frame, self.image_cache, *self.textures));
+    rstd_try(segment_draws(frame, *self.textures, **self.assets, clip_data.as_slice(), coverage.as_slice(), target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
+    rstd_try(prepare_images(frame, self.images, *self.textures));
     bool backdrop {}, layers {};
     for (const auto &segment : frame.segments) {
         backdrop |= segment.effects;
@@ -4881,9 +4900,7 @@ auto Renderer::submit_impl() -> Result<Serial, Error> {
             ++cache.stats.uploads;
             cache.stats.uploaded_bytes += entry.byte_size();
         } else if (!page.uploads.is_empty() && page.kind == DrawKind::Image) {
-            self.image_cache.entries[usize(page.cache_index)].resident = true;
-            ++self.image_cache.stats.uploads;
-            self.image_cache.stats.uploaded_bytes += page.gpu->bytes;
+            self.images.submitted(page.image_id, page.gpu);
         }
     }
     if (!self.windowed)
@@ -5221,10 +5238,10 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
         self.presentation = *mode;
     if (!extent.width || !extent.height) {
         self.frame = None();
+        self.presented_images.clear();
         self.frame_resources->set_window_extent({});
         self.presentation_timing.reset();
         self.state = Impl::State::Unavailable;
-        self.image_cache.reset_visibility();
         self.trim_retained_images();
         return Ok(empty {});
     }
@@ -5233,6 +5250,7 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
         return Err(Error { idle == VK_ERROR_DEVICE_LOST ? Stage::Lost : Stage::Device, idle });
     self.surface_resize.last_wait_nanoseconds = elapsed_nanoseconds(wait_start);
     self.frame = None();
+    self.presented_images.clear();
     self.frame_resources->set_window_extent(effective);
     self.presents.clear();
     self.presentation_timing.reset();
@@ -5274,6 +5292,7 @@ auto Renderer::detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, 
     if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST)
         return Err(Error { Stage::Device, idle });
     self.frame = None();
+    self.presented_images.clear();
     self.frame_resources->set_window_extent({});
     self.presents.clear();
     self.presentation_timing.reset();
@@ -5284,7 +5303,6 @@ auto Renderer::detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, 
     self.session->detach_surface();
     self.surface_preparation = {};
     self.state = self.is_lost() ? Impl::State::Lost : Impl::State::Unavailable;
-    self.image_cache.reset_visibility();
     self.trim_retained_images();
     return Ok(empty {});
 }
@@ -5450,6 +5468,7 @@ auto Renderer::release_completed_frame_impl() -> Result<empty, Error> {
     }
     self.frame = None();
     self.state = Impl::State::Ready;
+    self.trim_retained_images();
     return Ok(empty {});
 }
 auto Renderer::frame_timings() const -> Option<FrameTimings> {
@@ -5466,17 +5485,15 @@ auto Renderer::draw_stats() const -> Option<DrawStats> {
     return Some(DrawStats(*(**impl_->frame).stats));
 }
 auto Renderer::image_cache_stats() const -> ImageCacheStats {
-    impl_->acknowledge_uploads();
-    auto stats = impl_->image_cache.diagnostics();
+    impl_->trim_retained_images();
+    auto stats = impl_->images.diagnostics();
+    impl_->image_retention.diagnose(stats);
     if (impl_->frame.is_some()) {
         for (const auto &binding : (**impl_->frame).samples) {
             if (binding.kind != DrawKind::Image)
                 continue;
-            auto bytes = binding.gpu->bytes;
             if (!binding.uploads.is_empty())
-                stats.staging_bytes += bytes;
-            if (!impl_->image_cache.contains_gpu(binding.image_id, binding.gpu))
-                stats.retained_gpu_bytes += bytes;
+                stats.staging_bytes += binding.gpu->bytes;
         }
     }
     return stats;
@@ -5490,35 +5507,28 @@ auto Renderer::clear_image_cache_impl() -> Result<empty, Error> {
     auto &self = *impl_;
     if (self.state != Impl::State::Ready && self.state != Impl::State::Complete)
         return Err(Error { Stage::State });
-    self.recorded_image_frames.clear();
-    self.image_cache.clear();
+    self.acknowledge_recorded_images();
+    for (auto &recorded : self.recorded_image_frames)
+        for (auto &sample : recorded.samples) {
+            sample.candidate = None();
+            sample.retain = false;
+        }
+    self.image_retention.clear();
+    self.images.prune();
+    ++self.images.stats.clears;
     return Ok(empty {});
 }
-auto Renderer::set_image_cache_limits(ImageCacheLimits limits) -> Result<empty, Error> {
-    if (impl_->is_lost())
-        return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
-    return impl_->observe_result(set_image_cache_limits_impl(limits));
-}
-auto Renderer::set_image_cache_limits_impl(ImageCacheLimits limits) -> Result<empty, Error> {
-    if (!limits.max_entries || limits.max_entries > 65536 || !limits.max_bytes ||
-        limits.max_bytes > 256 * bytes_per(ByteUnit::MiB))
-        return Err(Error { Stage::Unsupported });
-    auto cleared = clear_image_cache();
-    if (cleared.is_err())
-        return cleared;
-    impl_->image_cache.limits = limits;
-    impl_->image_cache.explicit_limits = true;
-    return Ok(empty {});
-}
-auto Renderer::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, Error> {
+auto Renderer::set_image_retention_bytes(Serial bytes) -> Result<empty, Error> {
     auto &self = *impl_;
     if (self.is_lost())
         return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
     if (!self.initialized || self.state == Impl::State::Closed)
         return Err(Error { Stage::State });
-    if (bytes > max_retained_image_cache_bytes)
-        return Err(Error { Stage::Unsupported });
-    self.image_cache.retained_limit = Some(bytes);
+    self.image_retention.set_limit(bytes);
+    for (auto &recorded : self.recorded_image_frames)
+        for (auto &sample : recorded.samples)
+            if (sample.candidate && !self.image_retention.eligible((*sample.candidate)->bytes))
+                sample.candidate = None();
     self.trim_retained_images();
     return Ok(empty {});
 }

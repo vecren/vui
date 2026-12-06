@@ -13,7 +13,7 @@ class ThreadedFrames {
         gpu::SurfaceHost *replacement {};
         Serial surface_request {}, surface_generation {};
         gpu::PresentMode mode { gpu::PresentMode::Fifo };
-        Option<Serial> retained_image_cache_bytes;
+        Option<Serial> image_retention_bytes;
         Option<Serial> diagnostics_after_request;
         bool suspended {}, close {}, paced {};
     };
@@ -107,7 +107,7 @@ class ThreadedFrames {
         FrameExecutor frames(renderer, windowed, draw);
         Option<FramePacket> packet;
         Serial request {}, revision {}, surface_completed {};
-        Option<Serial> retained_image_cache_bytes;
+        Option<Serial> image_retention_bytes;
         Option<Serial> diagnostics_after_request;
         Option<CaptureRequest> capture;
         Option<Serial> last_memory_sample_ns;
@@ -145,11 +145,10 @@ class ThreadedFrames {
                     gpu_memory = None();
                     last_memory_sample_ns = None();
                 }
-                if (control.retained_image_cache_bytes &&
-                    retained_image_cache_bytes != control.retained_image_cache_bytes) {
-                    retained_image_cache_bytes = control.retained_image_cache_bytes;
-                    if constexpr (requires { renderer.set_retained_image_cache_bytes(Serial {}); })
-                        (void)renderer.set_retained_image_cache_bytes(*retained_image_cache_bytes);
+                if (control.image_retention_bytes && image_retention_bytes != control.image_retention_bytes) {
+                    image_retention_bytes = control.image_retention_bytes;
+                    if constexpr (requires { renderer.set_image_retention_bytes(Serial {}); })
+                        (void)renderer.set_image_retention_bytes(*image_retention_bytes);
                 }
             }
             bool changing_surface = control.surface_request != surface_completed;
@@ -446,7 +445,7 @@ class ThreadedFrames {
         return channel_->control.mode;
     }
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error>;
-    auto set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error>;
+    auto set_image_retention_bytes(Serial bytes) -> Result<empty, gpu::Error>;
     // Captures the next GPU completion observed after the render thread accepts this request.
     auto request_capture() -> Result<Serial, FrameRequestError> { return enqueue_capture({}); }
     // A superseded surface generation finishes the request with CaptureCancelled.

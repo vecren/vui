@@ -264,17 +264,15 @@ auto ThreadedFrames::set_present_mode(gpu::PresentMode mode) -> Result<empty, gp
     return Ok(empty {});
 }
 
-auto ThreadedFrames::set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error> {
-    if (bytes > gpu::max_retained_image_cache_bytes)
-        return Err(gpu::Error { gpu::Stage::Unsupported });
+auto ThreadedFrames::set_image_retention_bytes(Serial bytes) -> Result<empty, gpu::Error> {
     auto lock = channel_->mutex.lock().unwrap();
     if (closing_ || channel_->stopped || channel_->status.closing)
         return Err(gpu::Error { gpu::Stage::State });
     if (channel_->status.fault.is_some())
         return Err(*channel_->status.fault);
     auto &control = channel_->control;
-    if (control.retained_image_cache_bytes != Some(bytes)) {
-        control.retained_image_cache_bytes = Some(bytes);
+    if (control.image_retention_bytes != Some(bytes)) {
+        control.image_retention_bytes = Some(bytes);
         ++control.revision;
         channel_->changed.notify_one();
     }

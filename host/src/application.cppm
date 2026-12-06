@@ -50,14 +50,8 @@ class Application {
             return Err(gpu::Error { gpu::Stage::State });
         return renderer_.device_session();
     }
-    auto set_image_cache_limits(gpu::ImageCacheLimits limits) -> Result<empty, gpu::Error> {
-        if (!opened_ || running_)
-            return Err(gpu::Error { gpu::Stage::State });
-        return renderer_.set_image_cache_limits(limits);
-    }
-    // Queues a 0–256 MiB idle limit after open(), including during run(). Zero disables retention.
-    // Explicit ImageCacheLimits still apply to the whole index; observe the applied limit in frame diagnostics.
-    auto set_retained_image_cache_bytes(Serial bytes) -> Result<empty, gpu::Error>;
+    // Queues the budget for opted-in idle textures, including during run(). Zero disables retention.
+    auto set_image_retention_bytes(Serial bytes) -> Result<empty, gpu::Error>;
     void set_diagnostics_enabled(bool enabled);
     auto frame_waker() const -> Option<FrameWaker> { return window_.frame_waker(); }
     auto backend() const -> WindowBackend { return window_.backend(); }

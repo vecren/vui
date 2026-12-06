@@ -104,11 +104,12 @@ class ImageData {
     };
     rstd::sync::Arc<Data> data_;
     Option<detail::FrameMetadata> metadata_;
+    bool retain_on_gpu_ {};
     ImageData(Index w, Index h, Scalar d, ImageTextureOptions o, Vec<Vec<unsigned char>> p, Serial b)
         : data_(rstd::sync::Arc<Data>::make(w, h, d, o, rstd::move(p), b)) {}
 
   public:
-    ImageData(const ImageData &other) : data_(other.data_.clone()) {
+    ImageData(const ImageData &other) : data_(other.data_.clone()), retain_on_gpu_(other.retain_on_gpu_) {
         if (other.metadata_)
             metadata_ = Some(other.metadata_->clone());
     }
@@ -116,6 +117,7 @@ class ImageData {
         if (this != &other) {
             data_ = other.data_.clone();
             metadata_ = other.metadata_ ? Some(other.metadata_->clone()) : None<detail::FrameMetadata>();
+            retain_on_gpu_ = other.retain_on_gpu_;
         }
         return *this;
     }
@@ -164,6 +166,13 @@ class ImageData {
     auto valid() const -> bool { return bool(data_); }
     auto id() const -> Serial { return data_->id; }
     auto operator==(const ImageData &other) const -> bool;
+    // Opts a sampled use into retaining the uploaded pixels without changing their identity.
+    auto with_gpu_retention(bool keep = true) const -> ImageData {
+        auto result = ImageData(*this);
+        result.retain_on_gpu_ = keep;
+        return result;
+    }
+    auto retain_on_gpu() const -> bool { return retain_on_gpu_; }
     template <class T>
     auto with_metadata(T value, bool concurrent_read = false) const -> ImageData {
         auto result = ImageData(*this);

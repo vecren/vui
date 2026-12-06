@@ -26,7 +26,6 @@ enum class Stage {
     TextRaster,
     TextCacheLimit,
     DrawLimit,
-    ImageCacheLimit,
     ExternalContent,
     FrameResourceLimit,
     Pending
@@ -61,7 +60,7 @@ struct Error {
     static auto resource(Stage stage, vrento::resource::ResourceError cause) -> Error;
     auto is_frame_limit() const -> bool {
         return result == VK_SUCCESS && (stage == Stage::DrawLimit || stage == Stage::TextCacheLimit ||
-                                        stage == Stage::ImageCacheLimit || stage == Stage::FrameResourceLimit);
+                                        stage == Stage::FrameResourceLimit);
     }
     auto limit_message() const -> Option<ref<str>> {
         if (draw_limit)
@@ -155,30 +154,14 @@ struct TextCacheStats {
     Index pages {}, entries {}, color_pages {};
     Serial cpu_bytes {}, gpu_bytes {}, retained_gpu_bytes {}, staging_bytes {};
 };
-struct ImageCacheLimits {
-    Index max_entries { 1024 };
-    Serial max_bytes { 64 * bytes_per(ByteUnit::MiB) };
-    bool evict_unused {};
-};
-inline constexpr Serial max_retained_image_cache_bytes = 256 * bytes_per(ByteUnit::MiB);
 struct ImageCacheStats {
     Serial hits {}, misses {}, uploads {}, uploaded_bytes {}, clears {};
     Index entries {};
-    // Decoded backing owned by this index, excluding frame plans, producers and staging.
-    Serial cpu_bytes {}, gpu_bytes {}, retained_gpu_bytes {}, staging_bytes {};
+    Serial cpu_bytes {}, gpu_bytes {}, staging_bytes {};
     Serial evictions {};
     Serial sampler_preparations {};
-    // Logical mip bytes charged to the index, even when a culled entry has no texture yet.
-    Serial indexed_bytes {};
-    // Indexed textures are either last displayed, still held by work, or idle. Bytes are logical mip sizes.
-    Index indexed_active_entries {}, indexed_pending_entries {}, indexed_idle_entries {};
-    Serial indexed_active_gpu_bytes {}, indexed_pending_gpu_bytes {}, indexed_idle_gpu_bytes {};
-    // Only an explicit hard limit shares its remaining capacity with the active set after opting into retention.
-    Option<Serial> requested_idle_limit_bytes;
-    Serial effective_idle_limit_bytes {};
-    Index effective_idle_limit_entries {};
-    bool independent_idle_budget {};
-    ImageCacheLimits limits;
+    Serial retained_bytes {}, retention_limit_bytes {};
+    Index retained_entries {};
 };
 struct DrawOptions {
     bool batching { true }, culling { true }, timings { false };
@@ -256,7 +239,6 @@ class Renderer {
     auto clear_frame_resource_cache_impl() -> Result<empty, Error>;
     auto set_frame_resource_limits_impl(FrameResourceLimits limits) -> Result<empty, Error>;
     auto clear_image_cache_impl() -> Result<empty, Error>;
-    auto set_image_cache_limits_impl(ImageCacheLimits limits) -> Result<empty, Error>;
     auto clear_text_cache_impl() -> Result<empty, Error>;
     auto set_text_cache_limits_impl(TextCacheLimits limits) -> Result<empty, Error>;
     auto finish_initialize() -> Result<empty, Error>;
@@ -330,10 +312,7 @@ class Renderer {
     auto validation_errors() const -> unsigned;
     auto image_cache_stats() const -> ImageCacheStats;
     auto clear_image_cache() -> Result<empty, Error>;
-    // An explicit hard limit still covers the entire index, including any retained textures.
-    auto set_image_cache_limits(ImageCacheLimits) -> Result<empty, Error>;
-    // Opts into a 0–256 MiB idle cache. Without explicit hard limits, the default limits protect each frame.
-    auto set_retained_image_cache_bytes(Serial bytes) -> Result<empty, Error>;
+    auto set_image_retention_bytes(Serial bytes) -> Result<empty, Error>;
     auto text_cache_stats() const -> TextCacheStats;
     auto clear_text_cache() -> Result<empty, Error>;
     auto set_text_cache_limits(TextCacheLimits) -> Result<empty, Error>;
