@@ -19,8 +19,6 @@ auto invalidation_reason(const ScopeState &scope) -> RecomposeReason {
         reason = reason | RecomposeReason::Explicit;
     if (scope.causes[unsigned(ScopeInvalidation::Content)])
         reason = reason | RecomposeReason::ContentChanged;
-    if (scope.causes[unsigned(ScopeInvalidation::LazyRequest)])
-        reason = reason | RecomposeReason::ObservedState | RecomposeReason::LazyRequest;
     return reason;
 }
 }
@@ -172,6 +170,8 @@ void SlotTable::remove(const Rc<ComposeInstance> &instance, const ComposeBuild *
     if (instance->element.data().kind == ElementKind::Movable)
         movable_.remove(instance->element.data().movable->identity);
     invalidations_.remove(instance->anchor);
+    if (instance->subcompose_slots)
+        subcompositions_.remove(instance->anchor);
     detached_.remove(instance->anchor);
     groups_.remove(instance->anchor);
 }
@@ -217,35 +217,57 @@ auto SlotTable::validate_detached(UiDocument &document) const -> bool {
 void SlotTable::clear() {
     groups_.clear();
     invalidations_.clear();
+    subcompositions_.clear();
     movable_.clear();
     references_.clear();
     detached_.clear();
 }
 
 void ComposeBuild::index_invalidations() {
-    auto invalid = slots->invalidations();
-    while (auto entry = invalid.next()) {
-        auto anchor = *entry->template get<0>();
+    const auto index = [&](Serial anchor) {
         if (routes_.contains_key(anchor))
-            continue;
+            return;
         routes_.insert(anchor, {});
         for (auto child = slots->group(anchor); child && child->parent; child = slots->group(child->parent)) {
-            if (auto children = routes_.get_mut(child->parent)) {
-                (**children).push(usize(child->position));
+            if (auto route = routes_.get_mut(child->parent)) {
+                (*route)->children.push(usize(child->position));
                 break;
             }
-            Vec<usize> positions;
-            positions.push(usize(child->position));
-            routes_.insert(child->parent, rstd::move(positions));
+            InvalidationRoute route;
+            route.children.push(usize(child->position));
+            routes_.insert(child->parent, rstd::move(route));
         }
+    };
+    auto invalid = slots->invalidations();
+    while (auto entry = invalid.next())
+        index(*entry->template get<0>());
+    auto requests = slots->subcompositions_.iter();
+    while (auto entry = requests.next()) {
+        auto anchor = *entry->template get<0>();
+        index(anchor);
+        (*routes_.get_mut(anchor))->subcomposition = entry->template get<1>()->clone();
     }
     auto routes = routes_.values_mut();
-    while (auto children = routes.next())
-        if ((**children).len() > usize(1))
-            rstd::slice_::sort_unstable_by((**children).as_mut_slice().as_mut_ref(),
-                                           [](usize a, usize b) {
-                                               return a < b;
-                                           });
+    while (auto route = routes.next()) {
+        auto &children = (*route)->children;
+        if (children.len() > usize(1))
+            rstd::slice_::sort_unstable_by(children.as_mut_slice().as_mut_ref(), [](usize a, usize b) {
+                return a < b;
+            });
+    }
+}
+
+void ComposeBuild::on_subcompose_commit(Serial anchor, const Rc<SlotTable::SubcomposeRequest> &request) {
+    actions.push(CommitAction::make(
+        [table = slots.clone(), anchor, request = request.clone()](CommittedContext &context) mutable
+            -> ComposeResult<empty> {
+            auto &pending = table.get()->subcompositions_;
+            auto current = pending.get(anchor);
+            if (!current || (*current)->get() != request.get())
+                return Ok(empty {});
+            pending.remove(anchor);
+            return (*request.get()->committed)(context);
+        }));
 }
 
 auto ComposeBuild::discards(const ComposeInstance &instance) const -> bool {
@@ -885,8 +907,16 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
         for (auto &child : draft.children) {
             auto &next = *child.get();
             changed |= commit(next, old, instance.anchor, next.position, trace, speculative, component);
-            changed |= instance.children[next.position].get() != next.instance.get();
-            instance.children[next.position] = next.instance.clone();
+            if (!draft.replaces_children) {
+                changed |= instance.children[next.position].get() != next.instance.get();
+                instance.children[next.position] = next.instance.clone();
+            }
+        }
+        if (draft.replaces_children) {
+            changed = true;
+            instance.children = rstd::move(draft.committed_children);
+            for (usize i {}; i < instance.children.len(); ++i)
+                slots.place(instance.children[i], instance.anchor, i);
         }
         if (!draft.roots_unchanged)
             instance.roots = rstd::move(draft.resolved_roots);
@@ -906,6 +936,10 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
             instance.detached_children = Some(Box<DetachedChildStore>::make());
         instance.detached_children->get()->environment = draft.detached_environment.unwrap();
     }
+    if (instance.subcompose_slots &&
+        (!draft.subcompose_slots || &draft.element.data() != &instance.element.data()))
+        slots.subcompositions_.remove(instance.anchor);
+    instance.subcompose_slots = draft.subcompose_slots;
     if (speculative && draft.element.data().precompose)
         instance.saved_preview = draft.saved_preview.clone();
     if (draft.scope.is_some()) {
@@ -1035,6 +1069,8 @@ void CompositionRuntime::park(const Rc<ComposeInstance> &instance, const Compose
             value.overlays.push(UiId(*root.existing));
     }
     value.detached = true;
+    if (value.subcompose_slots)
+        slots_.get()->subcompositions_.remove(value.anchor);
     slots_.get()->settle(value.anchor, slots_->stamp(value.anchor));
     value.saved_activation.reset();
     value.saved_preview.reset();
@@ -1205,6 +1241,28 @@ auto DetachedChildren::prepare(UiSession &session, Element child) const -> bool 
     auto runtime = runtime_.upgrade();
     auto parent = parent_.upgrade();
     return runtime && parent && runtime->get()->prepare_detached(session, *parent->get(), rstd::move(child));
+}
+
+auto CompositionRuntime::submit_slots(const ComposeInstance &parent, Vec<Element> children, CommitAction committed)
+    -> ComposeResult<empty> {
+    if (signal->closed || !signal->lifetime.alive() || !parent.subcompose_slots || parent.detached ||
+        parent.element.data().precompose || slots_->group(parent.anchor) != &parent || !parent.id ||
+        !signal->document->valid(*parent.id))
+        return Err(ComposeError(ComposeStage::Closed));
+    slots_.get()->subcompositions_.insert(
+        parent.anchor,
+        rstd::rc::make_rc<SlotTable::SubcomposeRequest>(
+            SlotTable::SubcomposeRequest { rstd::move(children), rstd::move(committed) }));
+    signal.get()->invalidate();
+    return Ok(empty {});
+}
+
+auto SubcomposeSlots::submit(Vec<Element> children, CommitAction committed) const -> ComposeResult<empty> {
+    auto runtime = runtime_.upgrade();
+    auto parent = parent_.upgrade();
+    if (!runtime || !parent)
+        return Err(ComposeError(ComposeStage::Closed));
+    return runtime->get()->submit_slots(*parent->get(), rstd::move(children), rstd::move(committed));
 }
 
 void DetachedChildren::cancel(UiSession &session, const Key &key) const {
@@ -1823,6 +1881,106 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
     return route_children(draft, rstd::move(roots), rstd::move(overlays));
 }
 
+auto ComposeBuild::replace_children(ComposeDraft &draft, const Vec<Element> &children, bool force, bool subcomposed,
+                                    const CompositionEnvironment &environment, SavedScopeCursor saved,
+                                    Vec<ComposeRoot> &descendants, Vec<ComposeRoot> &overlays) -> ComposeResult<empty> {
+    if (draft.element.data().recycle_children && !draft.fresh) {
+        const auto recycle = [&](const auto &self, const ComposeInstance &item) -> void {
+            if (item.element.data().retain_native) {
+                Vec<ComposeRoot> roots;
+                for (const auto &child : item.children) {
+                    committed_roots(*child, roots);
+                    committed_overlays(*child, roots);
+                }
+                for (auto root : roots)
+                    if (root.existing)
+                        edit.recycle_detached(*root.existing);
+                return;
+            }
+            if (!item.id)
+                for (const auto &child : item.children)
+                    self(self, *child);
+        };
+        for (const auto &child : draft.instance->children)
+            recycle(recycle, *child);
+    }
+    Vec<bool> used;
+    for (usize i {}; i < draft.instance->children.len(); ++i)
+        used.push(false);
+    for (usize i {}; i < children.len(); ++i) {
+        const auto &child = children[i].data();
+        if (identified(child))
+            for (usize j {}; j < i; ++j)
+                if (same_identity(child, children[j].data()))
+                    return Err(ComposeError(ComposeStage::Key));
+        Rc<ComposeInstance> old;
+        for (usize j {}; j < draft.instance->children.len(); ++j) {
+            if (used[j])
+                continue;
+            const auto &candidate = draft.instance->children[j]->element.data();
+            bool match = identified(child) ? same_identity(child, candidate) : !identified(candidate) && i == j;
+            if (match) {
+                old = draft.instance->children[j].clone();
+                used[j] = true;
+                break;
+            }
+        }
+        // A detached child did not inherit the enclosing saveable cursor.
+        if (!old && !speculative && !saved.item && child.key && draft.instance->detached_children)
+            for (const auto &candidate : (*draft.instance->detached_children)->slots)
+                if (same_identity(child, candidate->element.data()) && compatible(child, candidate->element.data())) {
+                    old = candidate.clone();
+                    break;
+                }
+        const bool shared = old && &child == &old->element.data();
+        const bool retained = shared && child.reuse_when_shared && !draft.promoted && !old->detached &&
+                              !saved.item && !saved.read_only && !old->saveable_read_only;
+        const bool child_force = subcomposed ? !shared || draft.promoted
+                                             : (force && !retained) || (old && old->subcompose_slots && !shared);
+        if (old && !child_force && child.precompose == old->element.data().precompose &&
+            child.retain_native == old->element.data().retain_native &&
+            child.premeasure == old->element.data().premeasure && compatible(child, old->element.data()) &&
+            !needs_visit(*old, environment)) {
+            auto claimed = claim_reused(old);
+            if (claimed.is_err())
+                return Err(claimed.unwrap_err());
+            ++skipped_groups;
+            if (child.evaluation != evaluation)
+                trace_retained(*old, RecomposeActivity::Skipped);
+            committed_roots(*old.get(), descendants);
+            committed_overlays(*old, overlays);
+            draft.committed_children.push(rstd::move(old));
+            continue;
+        }
+        const SavedPathFrame child_path { saved.path, &child, i };
+        auto child_scope = saved;
+        if (child_scope.item)
+            child_scope.path = &child_path;
+        auto built = reconcile(children[i], rstd::move(old), child_force, environment, child_scope);
+        if (built.is_err()) {
+            auto error = built.unwrap_err();
+            if (!error.source.line())
+                error.source = child.source;
+            auto label = child.key.is_some() ? child.key->label()
+                         : child.identity.is_some()
+                             ? rstd::format("{}#{}", child.identity->site, child.identity->occurrence)
+                             : rstd::format("{}", i);
+            error.path = rstd::format("{}/{}", label.as_str(), error.path.as_str());
+            return Err(rstd::move(error));
+        }
+        auto child_plan = built.unwrap();
+        child_plan.get()->position = i;
+        append_roots(*child_plan, descendants);
+        append_overlays(*child_plan, overlays);
+        draft.committed_children.push(child_plan->instance.clone());
+        draft.children.push(rstd::move(child_plan));
+    }
+    for (usize i {}; i < used.len(); ++i)
+        if (!used[i])
+            retire(draft.instance->children[i].clone());
+    return Ok(empty {});
+}
+
 auto ComposeBuild::route_children(ComposeDraft &draft, Vec<ComposeRoot> roots, Vec<ComposeRoot> overlays)
     -> ComposeResult<empty> {
     const auto &data = draft.element.data();
@@ -2024,13 +2182,15 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
     }
     draft.promoted =
         previous && (previous->element.data().precompose || previous->detached) && !data.precompose && !speculative;
+    const bool same_declaration = previous && &data == &previous->element.data();
     if (data.precompose)
         draft.precompose_environment = environment;
     if (draft.promoted && (data.kind == ElementKind::Custom || previous->detached_parent))
         force = true;
     if (previous)
         force |= data.retain_native != previous->element.data().retain_native ||
-                 data.premeasure != previous->element.data().premeasure;
+                 data.premeasure != previous->element.data().premeasure ||
+                 (previous->subcompose_slots && !same_declaration);
     if (previous && !force && !draft.promoted && !needs_visit(*previous, environment)) {
         auto claimed = claim_reused(previous, data.kind == ElementKind::Movable);
         if (claimed.is_err())
@@ -2046,24 +2206,39 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         }
         return Ok(rstd::move(plan));
     }
-    if (previous && !force && !draft.promoted && !previous->detached && !draft.invalidation &&
-        &data == &previous->element.data() &&
+    const InvalidationRoute *route = nullptr;
+    if (same_declaration)
+        if (auto found = routes_.get(previous->anchor))
+            route = &**found;
+    if (same_declaration && !force && !draft.promoted && !previous->detached && !draft.invalidation && route &&
+        (route->subcomposition || !route->children.is_empty()) &&
         !environment.changed(previous->inherited_reads.as_slice())) {
-        if (auto route = routes_.get(previous->anchor); route && !(**route).is_empty()) {
-            auto provided = environment.extended(data.locals.as_slice());
-            if (provided.is_err())
-                return Err(provided.unwrap_err());
-            draft.sparse = true;
-            trace_retained(*previous, RecomposeActivity::Visited);
-            auto patched = reconcile_children(draft, **route, provided.unwrap(), saved);
+        auto provided = environment.extended(data.locals.as_slice());
+        if (provided.is_err())
+            return Err(provided.unwrap_err());
+        draft.sparse = true;
+        trace_retained(*previous, RecomposeActivity::Visited);
+        if (route->subcomposition) {
+            draft.replaces_children = true;
+            draft.roots_unchanged = true;
+            on_subcompose_commit(previous->anchor, route->subcomposition);
+            Vec<ComposeRoot> descendants, overlays;
+            auto replaced = replace_children(draft, route->subcomposition->children, false, true, provided.unwrap(), saved, descendants, overlays);
+            if (replaced.is_err())
+                return Err(replaced.unwrap_err());
+            auto routed = route_children(draft, rstd::move(descendants), rstd::move(overlays));
+            if (routed.is_err())
+                return Err(routed.unwrap_err());
+        } else {
+            auto patched = reconcile_children(draft, route->children, provided.unwrap(), saved);
             if (patched.is_err())
                 return Err(patched.unwrap_err());
-            if (movable_claim) {
-                append_roots(draft, claims[*movable_claim].after);
-                append_overlays(draft, claims[*movable_claim].after);
-            }
-            return Ok(rstd::move(plan));
         }
+        if (movable_claim) {
+            append_roots(draft, claims[*movable_claim].after);
+            append_overlays(draft, claims[*movable_claim].after);
+        }
+        return Ok(rstd::move(plan));
     }
     if (data.retain_native) {
         auto scope = draft.instance->scope ? draft.instance->scope.clone() : rstd::rc::make_rc<ScopeState>();
@@ -2079,6 +2254,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
     for (const auto &payload : draft.instance->native)
         draft.native.push(payload.clone());
     draft.owns_children = draft.instance->owns_children;
+    draft.subcompose_slots = draft.instance->subcompose_slots;
     Vec<Element> children;
     if (data.kind == ElementKind::Component || data.kind == ElementKind::Movable) {
         auto refresh_modifiers = force;
@@ -2209,8 +2385,9 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         if (refresh_modifiers && (!data.modifiers.is_empty() || !draft.instance->element.data().modifiers.is_empty()))
             force = true;
     } else {
-        for (const auto &child : data.children)
-            children.push(Element(child));
+        if (data.kind != ElementKind::Custom)
+            for (const auto &child : data.children)
+                children.push(Element(child));
         if ((data.kind == ElementKind::Fragment || data.kind == ElementKind::Provider) && !data.modifiers.is_empty()) {
             if (children.len() != usize(1)) {
                 auto error = ComposeError(ComposeStage::Type);
@@ -2252,6 +2429,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             }
         } else if (data.kind == ElementKind::Custom) {
             if (force || draft.fresh) {
+                draft.subcompose_slots = false;
                 PrepareContext context(*this, draft);
                 auto adapter = data.adapter.clone();
                 auto prepared = [&]() -> ComposeResult<UiNodeRef> {
@@ -2267,8 +2445,6 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             }
         }
     }
-    if (draft.owns_children && !children.is_empty())
-        return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
     if (!data.locals.is_empty()) {
         auto provided = environment.extended(data.locals.as_slice());
         if (provided.is_err())
@@ -2277,101 +2453,26 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
     }
     if (draft.detached_environment || draft.instance->detached_children)
         draft.detached_environment = Some(CompositionEnvironment(environment));
-    if (data.recycle_children && previous) {
-        const auto recycle = [&](const auto &self, const ComposeInstance &item) -> void {
-            if (item.element.data().retain_native) {
-                Vec<ComposeRoot> roots;
-                for (const auto &child : item.children) {
-                    committed_roots(*child, roots);
-                    committed_overlays(*child, roots);
-                }
-                for (auto root : roots)
-                    if (root.existing)
-                        edit.recycle_detached(*root.existing);
-                return;
-            }
-            if (!item.id)
-                for (const auto &child : item.children)
-                    self(self, *child);
-        };
-        for (const auto &child : previous->children)
-            recycle(recycle, *child);
+    const Vec<Element> *desired = &children;
+    if (draft.subcompose_slots && same_declaration) {
+        if (route && route->subcomposition) {
+            desired = &route->subcomposition->children;
+            on_subcompose_commit(draft.instance->anchor, route->subcomposition);
+        } else {
+            // The Element still holds the original seeds, not the committed window.
+            for (const auto &child : previous->children)
+                children.push(Element(child->element));
+        }
+    } else if (data.kind == ElementKind::Custom) {
+        for (const auto &child : data.children)
+            children.push(Element(child));
     }
-    Vec<bool> used;
-    for (usize i {}; i < draft.instance->children.len(); ++i)
-        used.push(false);
+    if (draft.owns_children && (draft.subcompose_slots || !children.is_empty()))
+        return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
     Vec<ComposeRoot> descendants, overlays;
-    for (usize i {}; i < children.len(); ++i) {
-        const auto &child = children[i].data();
-        if (identified(child))
-            for (usize j {}; j < i; ++j)
-                if (same_identity(child, children[j].data()))
-                    return Err(ComposeError(ComposeStage::Key));
-        Rc<ComposeInstance> old;
-        for (usize j {}; j < draft.instance->children.len(); ++j) {
-            if (used[j])
-                continue;
-            const auto &candidate = draft.instance->children[j]->element.data();
-            bool match = identified(child) ? same_identity(child, candidate) : !identified(candidate) && i == j;
-            if (match) {
-                old = draft.instance->children[j].clone();
-                used[j] = true;
-                break;
-            }
-        }
-        // A detached child did not inherit the enclosing saveable cursor.
-        if (!old && !speculative && !saved.item && child.key && draft.instance->detached_children)
-            for (const auto &candidate : (*draft.instance->detached_children)->slots)
-                if (same_identity(child, candidate->element.data()) && compatible(child, candidate->element.data())) {
-                    old = candidate.clone();
-                    break;
-                }
-        // A retained wrapper is the same declaration, even when its siblings changed.
-        const bool retained = force && child.reuse_when_shared && old && &child == &old->element.data() &&
-                              !draft.promoted && !old->detached && !saved.item && !saved.read_only &&
-                              !old->saveable_read_only;
-        const bool child_force = force && !retained;
-        if (old && !child_force && child.precompose == old->element.data().precompose &&
-            child.retain_native == old->element.data().retain_native &&
-            child.premeasure == old->element.data().premeasure && compatible(child, old->element.data()) &&
-            !needs_visit(*old, environment)) {
-            auto claimed = claim_reused(old);
-            if (claimed.is_err())
-                return Err(claimed.unwrap_err());
-            ++skipped_groups;
-            if (child.evaluation != evaluation)
-                trace_retained(*old, RecomposeActivity::Skipped);
-            committed_roots(*old.get(), descendants);
-            committed_overlays(*old, overlays);
-            draft.committed_children.push(rstd::move(old));
-            continue;
-        }
-        const SavedPathFrame child_path { saved.path, &child, i };
-        auto child_scope = saved;
-        if (child_scope.item)
-            child_scope.path = &child_path;
-        auto built = reconcile(children[i], rstd::move(old), child_force, environment, child_scope);
-        if (built.is_err()) {
-            auto error = built.unwrap_err();
-            if (!error.source.line())
-                error.source = child.source;
-            auto label = child.key.is_some() ? child.key->label()
-                         : child.identity.is_some()
-                             ? rstd::format("{}#{}", child.identity->site, child.identity->occurrence)
-                             : rstd::format("{}", i);
-            error.path = rstd::format("{}/{}", label.as_str(), error.path.as_str());
-            return Err(rstd::move(error));
-        }
-        auto child_plan = built.unwrap();
-        child_plan.get()->position = i;
-        append_roots(*child_plan, descendants);
-        append_overlays(*child_plan, overlays);
-        draft.committed_children.push(child_plan->instance.clone());
-        draft.children.push(rstd::move(child_plan));
-    }
-    for (usize i {}; i < used.len(); ++i)
-        if (!used[i])
-            retire(draft.instance->children[i].clone());
+    auto replaced = replace_children(draft, *desired, force, draft.subcompose_slots && same_declaration, environment, saved, descendants, overlays);
+    if (replaced.is_err())
+        return Err(replaced.unwrap_err());
     if (data.kind == ElementKind::Native || data.kind == ElementKind::Custom) {
         if (!data.behaviors.is_empty() || !draft.instance->attached.is_empty())
             draft.modifier_environment = environment;

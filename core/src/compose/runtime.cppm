@@ -9,6 +9,10 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::rc::Rc;
 
+namespace vui::compose::detail {
+struct SubcomposeSlotsAccess;
+}
+
 export namespace vui::compose {
 enum class MemoryKind { Remember,
                         State,
@@ -135,7 +139,6 @@ struct ScopeCall {
 enum class ScopeInvalidation { Observed,
                                Explicit,
                                Content,
-                               LazyRequest,
                                Count };
 struct ScopeState {
     Serial invalidation {};
@@ -261,7 +264,7 @@ struct ComposeInstance {
     Vec<UiId> overlays;
     Vec<LocalRead> inherited_reads;
     Vec<usize> movable_children;
-    bool owns_children {};
+    bool owns_children {}, subcompose_slots {};
     bool detached {}, native_active {}, saveable_read_only {};
     Rc<NodeLink> link { rstd::rc::make_rc<NodeLink>() };
     auto has_movable() const -> bool {
@@ -273,8 +276,15 @@ struct ComposeRoot {
     Option<UiId> existing;
 };
 class SlotTable {
+    friend class ComposeBuild;
+    friend class CompositionRuntime;
+    struct SubcomposeRequest {
+        Vec<Element> children;
+        CommitAction committed;
+    };
     rstd::collections::HashMap<Serial, ComposeInstance *> groups_;
     rstd::collections::HashMap<Serial, Serial> invalidations_;
+    rstd::collections::HashMap<Serial, Rc<SubcomposeRequest>> subcompositions_;
     rstd::collections::HashMap<Serial, rstd::rc::Weak<ComposeInstance>> movable_;
     rstd::collections::HashMap<Serial, const ComposeInstance *> references_;
     rstd::collections::HashMap<Serial, const ComposeInstance *> detached_;
@@ -332,10 +342,19 @@ struct ComposeDraft {
     CompositionEnvironment precompose_environment;
     Option<CompositionEnvironment> detached_environment;
     CompositionEnvironment modifier_environment;
-    bool fresh {}, reused {}, sparse {}, roots_unchanged {}, overlays_unchanged {}, owns_children {}, promoted {}, precompose_failed {},
-        precompose_reserved {}, saveable_read_only {};
+    bool fresh {}, reused {}, sparse {}, replaces_children {}, roots_unchanged {}, overlays_unchanged {}, owns_children {},
+        subcompose_slots {}, promoted {}, precompose_failed {}, precompose_reserved {}, saveable_read_only {};
 };
 class CompositionRuntime;
+
+class SubcomposeSlots {
+    rstd::rc::Weak<CompositionRuntime> runtime_;
+    rstd::rc::Weak<ComposeInstance> parent_;
+    friend class PrepareContext;
+
+  public:
+    auto submit(Vec<Element> children, CommitAction committed) const -> ComposeResult<empty>;
+};
 
 class DetachedChildren {
     rstd::rc::Weak<CompositionRuntime> runtime_;
@@ -357,8 +376,12 @@ class ComposeBuild {
         Rc<SavedItemActivation> activation;
         Rc<SavedItemValues> values;
     };
+    struct InvalidationRoute {
+        Vec<usize> children;
+        Rc<SlotTable::SubcomposeRequest> subcomposition;
+    };
     Vec<ItemSave> saved_items_;
-    rstd::collections::HashMap<Serial, Vec<usize>> routes_;
+    rstd::collections::HashMap<Serial, InvalidationRoute> routes_;
     rstd::collections::HashMap<Serial, empty> retired_anchors_;
     RecomposeTrace trace_;
     usize trace_capacity_ {};
@@ -367,6 +390,10 @@ class ComposeBuild {
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
     auto reconcile_children(ComposeDraft &, const Vec<usize> &, CompositionEnvironment, SavedScopeCursor)
         -> ComposeResult<empty>;
+    auto replace_children(ComposeDraft &, const Vec<Element> &, bool force, bool subcomposed,
+                          const CompositionEnvironment &, SavedScopeCursor, Vec<ComposeRoot> &, Vec<ComposeRoot> &)
+        -> ComposeResult<empty>;
+    void on_subcompose_commit(Serial anchor, const Rc<SlotTable::SubcomposeRequest> &);
     auto route_children(ComposeDraft &, Vec<ComposeRoot> roots, Vec<ComposeRoot> overlays) -> ComposeResult<empty>;
     auto reconcile_modifiers(ComposeDraft &, const Vec<Rc<AttachedBehaviorSlot>> &, const Vec<BehaviorDeclaration> &,
                              Vec<NodeStateKey> &, Option<usize> = {}) -> ComposeResult<empty>;
@@ -451,7 +478,6 @@ class CompositionContext {
     };
     Vec<Occurrence> occurrences_;
     Vec<CallIdentity> groups_seen_;
-    friend struct LazyObservation;
     friend struct LazySavedState;
 
     template <class T, class Snapshot, auto Capture, class Restore>
@@ -693,6 +719,15 @@ inline auto current() -> CompositionContext * { return active_context; }
 class PrepareContext {
     ComposeBuild &build_;
     ComposeDraft &draft_;
+    friend struct detail::SubcomposeSlotsAccess;
+
+    auto subcompose_slots() -> SubcomposeSlots {
+        draft_.subcompose_slots = true;
+        SubcomposeSlots slots;
+        slots.runtime_ = build_.runtime;
+        slots.parent_ = draft_.instance.downgrade();
+        return slots;
+    }
 
   public:
     PrepareContext(ComposeBuild &build, ComposeDraft &draft) : build_(build), draft_(draft) {}
@@ -793,6 +828,7 @@ auto same_identity(const ElementData &a, const ElementData &b) -> bool;
 class CompositionRuntime {
     friend class Composition;
     friend class DetachedChildren;
+    friend class SubcomposeSlots;
     struct RootTag {};
     UiId mount_;
     UiTreeOwner children_claim_;
@@ -843,6 +879,7 @@ class CompositionRuntime {
                 bool speculative = false, const rstd::source_location *component = nullptr)
         -> bool;
     void park(const Rc<ComposeInstance> &instance, const ComposeBuild &retained);
+    auto submit_slots(const ComposeInstance &, Vec<Element>, CommitAction) -> ComposeResult<empty>;
     auto publish_detached(ComposeBuild &, ComposeDraft &, Serial parent, usize position, UiCommitReport &) -> bool;
     auto prepare_detached(UiSession &, ComposeInstance &, Element) -> bool;
     void cancel_detached(UiSession &, ComposeInstance &, const Key &);

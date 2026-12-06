@@ -35,11 +35,11 @@ struct Impl<vui::Paint, vui::compose::LazyRangePaint> : ImplBase<vui::compose::L
 }
 
 namespace vui::compose {
-struct LazyObservation {
-    static auto read(CompositionContext &context, const State<Serial> &epoch) {
-        return context.read_observed(epoch.value(), ScopeInvalidation::LazyRequest);
-    }
+namespace detail {
+struct SubcomposeSlotsAccess {
+    static auto bind(PrepareContext &context) -> SubcomposeSlots { return context.subcompose_slots(); }
 };
+} // namespace detail
 
 namespace {
 using rstd::rc::Rc;
@@ -229,6 +229,12 @@ struct CachedLazyWrapper {
 };
 using LazyWrapperCache = rstd::collections::HashMap<Serial, CachedLazyWrapper>;
 
+struct LazyWindowDraft {
+    Vec<LazySlot> slots;
+    LazyWrapperCache wrappers;
+    Vec<Element> children;
+};
+
 class LazyRuntime;
 auto make_lazy_wrapper(const Rc<LazyRuntime> &, const LazyContent &, const LazySlot &, rstd::source_location) -> Element;
 
@@ -260,7 +266,7 @@ class LazyRuntime {
     Rc<LazyStateData> default_state_;
     // The holder stays the same for all saved item declarations in this runtime.
     Rc<SaveableStateHolder> saved_state_ { rstd::rc::make_rc<SaveableStateHolder>() };
-    Option<State<Serial>> signal_;
+    SubcomposeSlots subcompose_;
     Serial revision_ {};
 
     LazyGeometry geometry_;
@@ -313,7 +319,7 @@ class LazyRuntime {
     Serial prefetch_generation_ { 1 };
     bool prefetch_queued_ {};
     bool prefetch_constraints_changed_ {};
-    rstd::rc::Weak<LazyRuntime> prefetch_owner_;
+    rstd::rc::Weak<LazyRuntime> owner_;
     UiSession *session_ {};
     struct Placement {
         Cell cell;
@@ -499,7 +505,7 @@ class LazyRuntime {
         (void)refresh_slots();
     }
 
-    auto refresh_slots() -> bool { return signal_ && signal_->set(++revision_).is_ok(); }
+    auto refresh_slots() -> bool { return submit_window().is_ok(); }
 
     static auto pin_limit(const LazyOptions &options) -> usize {
         return usize(rstd::cmp::min(Index(64), options.max_materialized / 2));
@@ -645,12 +651,12 @@ class LazyRuntime {
         for (usize i {}; !changed && i < wanted.len(); ++i)
             changed = wanted[i] != requested_[i];
         if (changed) {
-            requested_ = rstd::move(wanted);
-            auto notified = signal_->set(++revision_);
-            if (notified.is_err())
-                return Err(UiError::InvalidValue);
-            item_window_revision_ = Some(Serial(revision_));
-            state_.get()->layout_current = false;
+            auto previous = rstd::exchange(requested_, rstd::move(wanted));
+            auto submitted = submit_window();
+            if (submitted.is_err()) {
+                requested_ = rstd::move(previous);
+                return Err(submitted.unwrap_err().ui.unwrap_or(UiError::InvalidValue));
+            }
         }
         return Ok(empty {});
     }
@@ -861,7 +867,7 @@ class LazyRuntime {
         for (const auto &item : prefetched_)
             if (item.slot.key == slot.key)
                 return false;
-        auto owner = prefetch_owner_.upgrade();
+        auto owner = owner_.upgrade();
         if (!owner || next_slot_ == ~Serial {})
             return false;
         slot.id = next_slot_++;
@@ -875,7 +881,7 @@ class LazyRuntime {
     void queue_prefetch() {
         if ((masonry_ ? masonry_prefetch_next_ >= masonry_prefetch_.len() : !prefetch_line_) || prefetch_queued_)
             return;
-        auto queued = session_->defer_idle([weak = prefetch_owner_, generation = prefetch_generation_]() mutable {
+        auto queued = session_->defer_idle([weak = owner_, generation = prefetch_generation_]() mutable {
             auto owner = weak.upgrade();
             if (!owner || owner->get()->prefetch_generation_ != generation)
                 return false;
@@ -1744,7 +1750,28 @@ class LazyRuntime {
         wrapper_slots_current_ = true;
     }
 
-    auto item_animator() -> LazyItemAnimator & { return item_animator_; }
+    auto window_revision() const -> Serial { return revision_; }
+
+    auto build_window(const Rc<LazyRuntime> &owner, const LazyContent &content, const LazyOptions &options,
+                      bool nested, bool cache_wrappers, bool reuse_wrappers, rstd::source_location source)
+        -> ComposeResult<LazyWindowDraft> {
+        LazyWindowDraft window;
+        window.slots = rstd_try(compose_slots(content, options, nested));
+        window.children.reserve(window.slots.len() + usize(1));
+        for (usize i {}; i < window.slots.len(); ++i) {
+            const auto &slot = window.slots[i];
+            const bool cacheable = cache_wrappers && slot.cacheable_wrapper();
+            const auto *cached = cacheable && reuse_wrappers ? committed_wrapper(slot) : nullptr;
+            auto wrapper = cached ? Element(*cached) : make_lazy_wrapper(owner, content, slot, source);
+            if (cacheable)
+                window.wrappers.insert(slot.id, CachedLazyWrapper { i, wrapper });
+            window.children.push(rstd::move(wrapper));
+        }
+        window.children.push(item_animator_.layer(source));
+        return Ok(rstd::move(window));
+    }
+
+    void stage_item_changes(Vec<LazyItemGhost> ghosts) { item_animator_.stage_changes(rstd::move(ghosts)); }
 
     auto capture_item_changes(UiDocument &document, const LazyContent &content, const Vec<LazySlot> &slots) const
         -> Option<Vec<LazyItemGhost>> {
@@ -1956,15 +1983,10 @@ class LazyRuntime {
     }
 
     auto configure(const Rc<LazyRuntime> &owner, LazyContent content, LazyOptions options, bool horizontal,
-                   Option<GridCells> grid, bool masonry, Rc<LazyStateData> state, State<Serial> signal, Serial slot_revision,
+                   Option<GridCells> grid, bool masonry, Rc<LazyStateData> state, Serial slot_revision,
                    Vec<LazySlot> slots) -> Result<empty, UiError> {
-        // A failed commit action can leave the old cache out of sync with the published children.
-        wrapper_slots_current_ = false;
         if (state->owner && state->owner != this)
             return Err(UiError::PropertyOwned);
-        const bool window_committed = item_window_revision_ && slot_revision >= *item_window_revision_;
-        if (window_committed)
-            item_window_revision_ = None();
         const bool content_changed = content_.identity() != content.identity();
         const bool changed =
             content_changed || options_ != options || horizontal_ != horizontal || grid_ != grid || masonry_ != masonry;
@@ -1991,8 +2013,6 @@ class LazyRuntime {
             }
             masonry_stable_prefix_ = prefix;
         }
-        auto previous_rendered = rstd::move(rendered_);
-        auto previous_slots = rstd::move(slots_in_use_);
         if (changed) {
             completed_moves_.clear();
             clear_prefetch();
@@ -2026,43 +2046,6 @@ class LazyRuntime {
         horizontal_ = horizontal;
         masonry_ = masonry;
         grid_ = grid;
-        slots_in_use_ = rstd::move(slots);
-        usize remaining = usize(options_.max_materialized) - slots_in_use_.len();
-        prune_prefetch([&](const Prefetch &item) {
-            if (remaining == usize())
-                return false;
-            for (const auto &slot : slots_in_use_)
-                if (slot.placed() && slot.index == item.slot.index)
-                    return false;
-            --remaining;
-            return true;
-        });
-        rendered_ = Vec<Index> {};
-        Index spares {}, prefetched {};
-        for (const auto &slot : slots_in_use_) {
-            switch (slot.kind) {
-            case LazySlot::Kind::Active:
-            case LazySlot::Kind::Probe:
-            case LazySlot::Kind::Moving:
-            case LazySlot::Kind::Pinned:
-                rendered_.push(Index(slot.index));
-                break;
-            case LazySlot::Kind::Spare:
-                ++spares;
-                break;
-            case LazySlot::Kind::Prefetched:
-                ++prefetched;
-                break;
-            }
-            if (next_slot_ <= slot.id)
-                next_slot_ = slot.id + 1;
-        }
-        bool placed_changed = previous_rendered.len() != rendered_.len();
-        for (usize i {}; !placed_changed && i < rendered_.len(); ++i)
-            placed_changed =
-                previous_rendered[i] != rendered_[i] ||
-                (previous_slots[i].kind == LazySlot::Kind::Moving) != (slots_in_use_[i].kind == LazySlot::Kind::Moving);
-        signal_ = Some(rstd::move(signal));
         const bool state_changed = state_.get() != state.get();
         if (state_changed) {
             if (document_ && scroll_animation_)
@@ -2097,26 +2080,96 @@ class LazyRuntime {
             const auto index = restore_index(saved);
             anchor_ = Some(LazyAnchor { index, content_.describe(index).key, saved.offset });
         }
-        const bool slot_counts_changed = nested_prefetched_count_ != prefetched || retained_count_ != spares;
-        nested_prefetched_count_ = prefetched;
-        retained_count_ = spares;
-        if (changed || placed_changed || rebase_)
-            state_.get()->layout_current = false;
         if (changed) {
             geometry_.reset(options.estimated_extent, options.spacing);
             geometry_ready_ = false;
             rebase_ = true;
             lines_.reset(content_.count(), slots_.count(), content_.has_spans());
-            if (document_) {
+            if (document_)
                 rstd_try(bind_range_painter());
-                return document_->invalidate_layout(node_);
-            }
         }
-        if (document_ && placed_changed)
+        return commit_window(rstd::move(slots), slot_revision, changed);
+    }
+
+    auto commit_window(Vec<LazySlot> slots, Serial slot_revision, bool configuration_changed = false)
+        -> Result<empty, UiError> {
+        wrapper_slots_current_ = false;
+        const bool window_committed = item_window_revision_ && slot_revision >= *item_window_revision_;
+        if (window_committed)
+            item_window_revision_ = None();
+        const auto previous_count = rendered_.len();
+        usize placed {};
+        bool placed_changed {};
+        Index spares {}, prefetched {};
+        for (const auto &slot : slots) {
+            if (slot.placed()) {
+                if (placed < previous_count) {
+                    placed_changed |= rendered_[placed] != slot.index ||
+                                      (slots_in_use_[placed].kind == LazySlot::Kind::Moving) !=
+                                          (slot.kind == LazySlot::Kind::Moving);
+                    rendered_[placed] = slot.index;
+                } else {
+                    rendered_.push(Index(slot.index));
+                }
+                ++placed;
+            } else if (slot.kind == LazySlot::Kind::Spare) {
+                ++spares;
+            } else {
+                ++prefetched;
+            }
+            if (next_slot_ <= slot.id)
+                next_slot_ = slot.id + 1;
+        }
+        rendered_.truncate(placed);
+        placed_changed |= placed != previous_count;
+        slots_in_use_ = rstd::move(slots);
+        usize remaining = usize(options_.max_materialized) - slots_in_use_.len();
+        prune_prefetch([&](const Prefetch &item) {
+            if (remaining == usize())
+                return false;
+            for (const auto &slot : slots_in_use_)
+                if (slot.placed() && slot.index == item.slot.index)
+                    return false;
+            --remaining;
+            return true;
+        });
+        const bool slot_counts_changed = nested_prefetched_count_ != prefetched || retained_count_ != spares;
+        nested_prefetched_count_ = prefetched;
+        retained_count_ = spares;
+        if (configuration_changed || placed_changed || rebase_)
+            state_.get()->layout_current = false;
+        if (document_ && (configuration_changed || placed_changed))
             rstd_try(document_->invalidate_layout(node_));
-        return document_ && (rebase_ || placed_changed || window_committed || slot_counts_changed)
+        return document_ && !configuration_changed && (rebase_ || placed_changed || window_committed || slot_counts_changed)
                    ? document_->invalidate_viewport_observation(viewport_)
                    : Result<empty, UiError>(Ok(empty {}));
+    }
+
+    auto submit_window() -> ComposeResult<empty> {
+        auto owner = owner_.upgrade();
+        if (!owner || !state_)
+            return Err(ComposeError(ComposeStage::Action, Some(UiError::Cancelled)));
+        if (revision_ == ~Serial {})
+            return Err(ComposeError(ComposeStage::Limit));
+        const auto next = revision_ + 1;
+        const auto source = wrapper_source_;
+        const bool cache = can_cache_wrappers();
+        auto window = rstd_try(build_window(*owner, content_, options_, parent_pin_target_.is_some(), cache, cache && wrapper_slots_current_, source));
+        auto committed = CommitAction::make([weak = owner_, next, source, slots = rstd::move(window.slots), wrappers = rstd::move(window.wrappers)](CommittedContext &) mutable
+                                                -> ComposeResult<empty> {
+            auto live = weak.upgrade();
+            if (!live || !live->get()->session_ || live->get()->revision_ != next)
+                return Ok(empty {});
+            auto &runtime = *live->get();
+            rstd_try(runtime.commit_window(rstd::move(slots), next), Err(ComposeError(ComposeStage::Action, Some(_e))));
+            runtime.commit_wrappers(rstd::move(wrappers), source);
+            return Ok(empty {});
+        });
+        rstd_try(subcompose_.submit(rstd::move(window.children), rstd::move(committed)));
+        revision_ = next;
+        item_window_revision_ = Some(Serial(next));
+        state_.get()->layout_current = false;
+        return Ok(empty {});
     }
 
     void schedule(const Rc<LazyRuntime> &owner) {
@@ -2133,7 +2186,7 @@ class LazyRuntime {
     }
 
     auto attach(const Rc<LazyRuntime> &owner, UiSession &session, UiId node, UiId viewport, UiId scroll,
-                DetachedChildren prefetch_children)
+                DetachedChildren prefetch_children, SubcomposeSlots subcompose)
         -> Result<empty, UiError> {
         if (!state_)
             return Err(UiError::PropertyOwned);
@@ -2194,8 +2247,9 @@ class LazyRuntime {
         }));
         document_ = &document;
         session_ = &session;
-        prefetch_owner_ = owner.downgrade();
+        owner_ = owner.downgrade();
         prefetch_children_ = rstd::move(prefetch_children);
+        subcompose_ = rstd::move(subcompose);
         node_ = node;
         viewport_ = viewport;
         scroll_ = scroll;
@@ -2213,6 +2267,8 @@ class LazyRuntime {
         focus_line_ = None();
         focus_invalidated_ = false;
         session_ = nullptr;
+        owner_ = {};
+        subcompose_ = {};
         metrics_ = None();
         user_scroll_activity_ = None();
         range_painter_ = None();
@@ -2423,8 +2479,8 @@ struct LazyElement {
         context.style(node, style);
         if (context.activating())
             context.edit().layout(node, LazyLayout { runtime.clone() });
-        context.on_mount([runtime = runtime, target = context.target(), prefetch = context.detached_children()](
-                             CommittedContext &committed) mutable -> ComposeResult<EffectLease> {
+        context.on_mount([runtime = runtime, target = context.target(), prefetch = context.detached_children(), subcompose = detail::SubcomposeSlotsAccess::bind(context)](CommittedContext &committed) mutable
+                             -> ComposeResult<EffectLease> {
             const auto node = rstd_try(committed.resolve(target));
             auto &document = committed.session().document();
             const auto viewport = rstd_try(parent(document, node), Err(ComposeError(ComposeStage::Effect, Some(_e))));
@@ -2442,7 +2498,7 @@ struct LazyElement {
                 return Err(ComposeError(ComposeStage::Effect, Some(UiError::Routing)));
             rstd_try(document.set_viewport_requires_bounds(viewport, true),
                      Err(ComposeError(ComposeStage::Effect, Some(_e))));
-            rstd_try(runtime.get()->attach(runtime, committed.session(), node, viewport, scroll, prefetch),
+            rstd_try(runtime.get()->attach(runtime, committed.session(), node, viewport, scroll, prefetch, subcompose),
                      Err(ComposeError(ComposeStage::Effect, Some(_e))));
             return Ok(EffectLease([runtime, action = rstd::move(action)]() mutable {
                 action = {};
@@ -2524,45 +2580,27 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                     return Ok(rstd::rc::make_rc<LazyRuntime>());
                 }));
             auto runtime = require(remembered.get())->clone();
-            auto epoch = require(context.state<Serial>(Key { 2 }, 0));
-            auto observed = require(LazyObservation::read(context, epoch));
             auto enclosing_pin = require(context.read(lazy_parent_pin));
             const auto &pin_target = enclosing_pin.value().value;
             auto parent_pin = pin_target ? Some(LazyPinTarget(*pin_target)) : None<LazyPinTarget>();
             const bool nested = parent_pin.is_some();
-            Vec<Element> children;
-            auto slots = require(runtime->compose_slots(content, options, nested));
             auto state = runtime.get()->state_for(supplied);
             const bool cache_wrappers = context.synchronous() && runtime->can_cache_wrappers();
             const bool reuse_wrappers =
                 cache_wrappers && runtime->matches_wrapper_configuration(
                                       context.session(), content, options, horizontal, grid, masonry, state,
                                       parent_pin, source);
-            LazyWrapperCache wrappers;
-            for (usize i {}; i < slots.len(); ++i) {
-                const auto &slot = slots[i];
-                const bool cacheable = cache_wrappers && slot.cacheable_wrapper();
-                const auto *cached = cacheable && reuse_wrappers ? runtime->committed_wrapper(slot) : nullptr;
-                auto wrapper = cached ? Element(*cached) : make_lazy_wrapper(runtime, content, slot, source);
-                if (cacheable)
-                    wrappers.insert(slot.id, CachedLazyWrapper { i, wrapper });
-                children.push(rstd::move(wrapper));
-            }
-            auto &animator = runtime.get()->item_animator();
-            children.push(animator.layer(source));
-            auto ghosts = runtime->capture_item_changes(context.session().document(), content, slots);
+            auto window = require(runtime.get()->build_window(runtime, content, options, nested, cache_wrappers, reuse_wrappers, source));
+            auto ghosts = runtime->capture_item_changes(context.session().document(), content, window.slots);
             context.on_commit(
-                [runtime, content, options, horizontal, grid, masonry, state = rstd::move(state), epoch,
-                 slot_revision = observed.value(), parent_pin = rstd::move(parent_pin), slots = rstd::move(slots),
-                 ghosts = rstd::move(ghosts), wrappers = rstd::move(wrappers), source](CommittedContext &) mutable
+                [runtime, content, options, horizontal, grid, masonry, state = rstd::move(state), slot_revision = runtime->window_revision(), parent_pin = rstd::move(parent_pin), slots = rstd::move(window.slots), ghosts = rstd::move(ghosts), wrappers = rstd::move(window.wrappers), source](CommittedContext &) mutable
                     -> ComposeResult<empty> {
-                    rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, masonry,
-                                                      rstd::move(state), epoch, slot_revision, rstd::move(slots)),
+                    rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, masonry, rstd::move(state), slot_revision, rstd::move(slots)),
                              Err(ComposeError(ComposeStage::Action, Some(_e))));
                     rstd_try(runtime.get()->set_parent_pin_target(rstd::move(parent_pin)),
                              Err(ComposeError(ComposeStage::Action, Some(_e))));
                     if (ghosts)
-                        runtime.get()->item_animator().stage_changes(ghosts.unwrap());
+                        runtime.get()->stage_item_changes(ghosts.unwrap());
                     runtime.get()->commit_wrappers(rstd::move(wrappers), source);
                     return Ok(empty {});
                 });
@@ -2571,7 +2609,7 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                                  .motion = motion,
                                  .user_scroll_enabled = options.user_scroll_enabled,
                                  .reverse_semantics = options.reverse_layout };
-            auto body = element(LazyElement { runtime }, rstd::move(children), source);
+            auto body = element(LazyElement { runtime }, rstd::move(window.children), source);
             auto style = NodeStyleBuilder {};
             if (horizontal)
                 style.horizontal(Alignment::Stretch);
