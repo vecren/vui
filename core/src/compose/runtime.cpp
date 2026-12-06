@@ -2005,11 +2005,16 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
             Vec<ComposeRoot> roots;
             for (const auto &child : item.children) {
                 committed_roots(*child, roots);
+                for (auto root : roots)
+                    if (root.existing)
+                        edit.recycle_detached(*root.existing);
+                roots.clear();
                 committed_overlays(*child, roots);
+                for (auto root : roots)
+                    if (root.existing)
+                        edit.recycle_detached(*root.existing, false);
+                roots.clear();
             }
-            for (auto root : roots)
-                if (root.existing)
-                    edit.recycle_detached(*root.existing);
         } else if (!item.id) {
             for (const auto &child : item.children)
                 self(self, *child);

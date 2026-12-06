@@ -31,6 +31,10 @@ using rstd::rc::Rc;
 
 export namespace vui {
 class UiDocument {
+  public:
+    class PreparedEdit;
+
+  private:
     friend class UiSession;
     friend class EventRouter;
     using GeometryObserver = DocumentGeometryObserver;
@@ -345,7 +349,7 @@ class UiDocument {
     void publish_input_transforms(const Vec<UiId> &inverse_changes);
     auto collect(UiId id, const Node *parent, UiUpdate::Data &output, Vec<UiId> &inverse_changes,
                  Vec<UiId> *deferred_paint) -> Option<UiError>;
-    void erase(UiId id);
+    void erase(UiId id, PreparedEdit *rebind = nullptr);
 
   public:
     class ReadScope {
@@ -376,6 +380,8 @@ class UiDocument {
             Option<ParentData> parent_data;
             bool relation_changed {}, children_changed {}, created {}, updated {};
             bool preserve_mount {}, remount_required {}, premeasured {};
+            bool reuse_storage {};
+            Option<usize> rebound_content;
             Vec<UiNodeStateSlot> states;
             Vec<UiNodeStateUpdate> patches;
             struct StateType {
@@ -402,8 +408,10 @@ class UiDocument {
         UiEditBatch::EntryIndex indices_;
         Vec<UiId> retired_;
         Vec<UiId> recycled_;
+        Vec<TextContent> rebound_text_;
+        Vec<ImageContent> rebound_image_;
         Vec<UiId> preserved_;
-        usize slots_ {};
+        usize slots_ {}, reuse_count_ {};
         Option<Box<Retirement>> retirement_;
         friend class UiDocument;
         PreparedEdit() = default;
@@ -453,10 +461,12 @@ class UiDocument {
             auto &entry = entries_[ref.index];
             if (state_type(ref, key).is_some())
                 return Err(UiError::InvalidValue);
-            auto node = entry.fresh.is_some() ? &*entry.fresh : document_->resolve(entry.id);
-            if (!node)
-                return Err(UiError::InvalidId);
-            node->states.reserve(entry.states.len() + usize(1));
+            if (!entry.reuse_storage) {
+                auto node = entry.fresh.is_some() ? &*entry.fresh : document_->resolve(entry.id);
+                if (!node)
+                    return Err(UiError::InvalidId);
+                node->states.reserve(entry.states.len() + usize(1));
+            }
             auto stored = Box<UiStoredState<T>>::make(rstd::move(value));
             entry.states.push(
                 { key, Box<UiNodeState>::from_raw(rstd::move(stored).into_raw().template cast<UiNodeState>()) });

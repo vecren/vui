@@ -189,7 +189,11 @@ class UiEditBatch {
     Vec<Entry> entries_;
     EntryIndex indices_;
     Vec<UiId> removed_;
-    Vec<UiId> recycled_;
+    struct Recycle {
+        UiId root;
+        bool reuse_storage;
+    };
+    Vec<Recycle> recycled_;
     UiTreeAccess access_;
     Serial owner_ { new_session() };
     Option<UiError> error_;
@@ -220,8 +224,8 @@ class UiEditBatch {
         entries_.push({ {}, kind, Some(NodeStylePatch::all(style)) });
         return result;
     }
-    // Each detached root is retired at publish, with compatible native slots receiving new generations.
-    void recycle_detached(UiId root) { recycled_.push(UiId(root)); }
+    // A detached subtree is retired at publish; eligible nodes take a new identity in the same storage.
+    void recycle_detached(UiId root, bool reuse_storage = true) { recycled_.push({ root, reuse_storage }); }
     template <class T>
         requires rstd::Impled<T, Layout>
     void layout(UiNodeRef ref, T value) {
@@ -325,7 +329,7 @@ struct UiEditRetirement {
 struct UiCommitReport {
     Serial revision {};
     Vec<UiId> retired;
-    usize created {}, updated {};
+    usize created {}, updated {}, native_reused {};
     Option<Box<UiEditRetirement>> retirement;
 };
 } // namespace vui

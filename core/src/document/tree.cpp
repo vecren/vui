@@ -141,7 +141,7 @@ auto UiDocument::mounted(UiId id) const -> bool {
     return false;
 }
 
-void UiDocument::erase(UiId id) {
+void UiDocument::erase(UiId id, PreparedEdit *rebind) {
     invalidate_input(id);
     auto &slot = slots_[usize(id.slot)];
     if (slot.node->viewport.is_some() && (*slot.node->viewport)->observer.is_some())
@@ -156,14 +156,41 @@ void UiDocument::erase(UiId id) {
         state->get()->guard.disconnect();
     auto children = rstd::move(slot.node->children);
     for (auto child : children)
-        erase(child);
-    slot.node = None();
+        erase(child, rebind);
+    const auto *next = rebind && id.generation < ~Serial {}
+                           ? rebind->lookup(UiId { id.session, id.slot, id.generation + 1 })
+                           : nullptr;
+    if (next && next->reuse_storage) {
+        // Neither incarnation is addressable until all old nodes have been retired.
+        slot.generation = 0;
+        auto &node = *slot.node;
+        for (auto &observation : node.phase_observations)
+            if (observation)
+                observation.get()->close();
+        auto states = rstd::move(node.states);
+        while (!states.is_empty())
+            (void)states.pop();
+        children.clear();
+        auto text = node.text.take();
+        auto image = node.image.take();
+        if (text)
+            **text = rstd::move(rebind->rebound_text_[*next->rebound_content]);
+        if (image)
+            **image = rstd::move(rebind->rebound_image_[*next->rebound_content]);
+        node = Node(next->kind, NodeStyle {});
+        node.states = rstd::move(states);
+        node.children = rstd::move(children);
+        node.text = rstd::move(text);
+        node.image = rstd::move(image);
+    } else {
+        slot.node = None();
+        if (slot.generation != ~Serial {})
+            ++slot.generation;
+    }
     if (destruction_revision_ == ~Serial {})
         rstd::panic("vui node destruction revision exhausted");
     ++destruction_revision_;
     invalidate_input_eligibility(id);
-    if (slot.generation != ~Serial {})
-        ++slot.generation;
 }
 
 auto UiDocument::claim_children(UiId id, const UiTreeOwner &owner) -> Result<empty, UiError> {
