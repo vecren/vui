@@ -144,7 +144,7 @@ class ScrollInteraction {
     Serial gesture_ {};
     ParticipantRegistration participant_;
     MotionRegistration motion_;
-    Binding press_, up_, metrics_, availability_;
+    Binding pointer_routes_, metrics_, availability_;
     PanRecognizer pan_;
     VelocityTracker tracker_;
     PresentationLease lease_;

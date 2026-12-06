@@ -605,6 +605,22 @@ class EventRouter {
     auto prepare_bind_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref,
                                rstd::rc::Weak<T> receiver, InputDelivery delivery = InputDelivery::EverySample,
                                NodeStateKey role = {}, bool input_position = false) -> Result<Binding, InputError> {
+        return prepare_receiver_behavior<T>(edit, document, ref, rstd::move(receiver), nullptr, delivery, role, input_position);
+    }
+    template <class T>
+        requires rstd::Impled<T, vui::Behavior>
+    auto prepare_bind_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref,
+                               BindingReceiver<T> &receiver, InputDelivery delivery = InputDelivery::EverySample,
+                               NodeStateKey role = {}, bool input_position = false) -> Result<Binding, InputError> {
+        return prepare_receiver_behavior(edit, document, ref, receiver.downgrade(), &receiver, delivery, role, input_position);
+    }
+
+  private:
+    template <class T>
+        requires rstd::Impled<T, vui::Behavior>
+    auto prepare_receiver_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref,
+                                   rstd::rc::Weak<T> receiver, BindingReceiver<T> *lifetime, InputDelivery delivery,
+                                   NodeStateKey role, bool input_position) -> Result<Binding, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (busy_ || document_.routing())
@@ -620,7 +636,7 @@ class EventRouter {
                 return Err(InputError::InvalidSequence);
         if (behaviors_.len() + edit.entries_.len() >= usize(65536))
             return Err(InputError::Limit);
-        auto binding = document_.bindings().make(receiver);
+        auto binding = lifetime ? document_.bindings().make(*lifetime) : document_.bindings().make(receiver);
         struct Entry : BehaviorEntry {
             rstd::rc::Weak<T> receiver;
             Entry(UiId id, rstd::rc::Weak<T> value, BindingGuard guard, NodeStateKey key, InputDelivery delivery)
@@ -641,6 +657,8 @@ class EventRouter {
         behaviors_.reserve(edit.entries_.len());
         return Ok(rstd::move(binding));
     }
+
+  public:
     auto retire_behavior(BehaviorEdit &edit, UiId target, NodeStateKey role, bool include_group = false)
         -> Result<empty, InputError>;
     auto prepare_behavior_order(BehaviorEdit &edit, UiId target, Vec<NodeStateKey> roles) -> Result<empty, InputError>;

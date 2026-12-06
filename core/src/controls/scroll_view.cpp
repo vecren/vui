@@ -1234,28 +1234,30 @@ auto ScrollInteraction::make(UiSession &session, UiId root, UiId viewport, Scrol
     if (motion.is_err())
         return Err(ControlError { Some(UiError::Limit), {} });
     owner.get()->motion_ = rstd::move(motion).unwrap();
-    auto press = session.input().bind_on(
+    owner.get()->pointer_routes_ = session.document().bindings().make();
+    const auto pointer_guard = owner.get()->pointer_routes_.guard();
+    auto press = session.input().on(
         root,
         EventType::PointerDown,
-        self,
-        [](auto &owner, auto &context, const auto &event) {
-            owner.press(context, event);
+        pointer_guard,
+        [self](auto &context, const auto &event) {
+            if (auto owner = self.upgrade(); owner)
+                owner->get()->press(context, event);
         },
         RoutePhase::Capture);
     if (press.is_err())
         return Err(ControlError { {}, Some(press.unwrap_err()) });
-    owner.get()->press_ = rstd::move(press).unwrap();
-    auto up = session.input().bind_on(
+    auto up = session.input().on(
         root,
         EventType::PointerUp,
-        self,
-        [](auto &owner, auto &context, const auto &event) {
-            owner.pending_up(context, event);
+        pointer_guard,
+        [self](auto &context, const auto &event) {
+            if (auto owner = self.upgrade(); owner)
+                owner->get()->pending_up(context, event);
         },
         RoutePhase::Capture);
     if (up.is_err())
         return Err(ControlError { {}, Some(up.unwrap_err()) });
-    owner.get()->up_ = rstd::move(up).unwrap();
     auto availability = session.input().on_input_availability_changed(
         root,
         [self, generation = session.input().input_availability(root).mount_generation](

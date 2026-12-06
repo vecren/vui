@@ -142,7 +142,7 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
         }
     };
     BindingReceiver<Node> receiver;
-    rstd::rc::Rc<DelegateInputReceiver> delegate_input;
+    Option<Box<BindingReceiver<DelegateInputReceiver>>> delegate_input;
     explicit AttachedModifierNodeModel(Node value) : receiver(rstd::move(value)) {}
 
     static constexpr bool positioned_input = [] {
@@ -169,7 +169,7 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
     }
     void enable_delegate_input() override {
         if (delegate_input)
-            delegate_input.get()->enabled = true;
+            (*delegate_input)->get()->enabled = true;
     }
     auto should_auto_invalidate() const -> bool override {
         if constexpr (!(rstd::Impled<Node, vui::LayoutModifier> || rstd::Impled<Node, vui::DrawModifier>))
@@ -195,12 +195,11 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
         if constexpr (rstd::Impled<Node, vui::Behavior>) {
             if (delegated) {
                 if (!delegate_input)
-                    delegate_input = rstd::rc::make_rc<DelegateInputReceiver>(DelegateInputReceiver { receiver.downgrade() });
-                return input.prepare_bind_behavior(edit, document, target, delegate_input.downgrade(),
-                                                   InputDelivery::EverySample, role, true);
+                    delegate_input = Some(Box<BindingReceiver<DelegateInputReceiver>>::make(
+                        DelegateInputReceiver { receiver.downgrade() }));
+                return input.prepare_bind_behavior(edit, document, target, **delegate_input, InputDelivery::EverySample, role, true);
             }
-            return input.prepare_bind_behavior(edit, document, target, receiver.downgrade(), InputDelivery::EverySample, role,
-                                               positioned_input);
+            return input.prepare_bind_behavior(edit, document, target, receiver, InputDelivery::EverySample, role, positioned_input);
         }
         return Err(InputError::InvalidSequence);
     }
