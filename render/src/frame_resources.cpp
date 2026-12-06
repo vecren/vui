@@ -86,10 +86,13 @@ void FrameResources::release(FrameBuffer buffer, bool reusable) {
 }
 
 auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format,
-                            TargetUse use) -> Result<Target, Error> {
+                            TargetUse use, Index samples) -> Result<Target, Error> {
+    namespace tex = vrento::texture;
+    const auto aspect = tex::format_aspect(format);
     for (usize i {}; i < targets.len(); ++i) {
         if (targets[i].extent.width != extent.width || targets[i].extent.height != extent.height ||
-            targets[i].use != use || targets[i].image.description().format != format)
+            targets[i].use != use || targets[i].image.description().format != format ||
+            targets[i].image.description().samples != samples)
             continue;
         auto result = take(targets, i);
         stats.cached_target_bytes -= result.bytes();
@@ -97,7 +100,7 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
         ++stats.target_hits;
         return Ok(rstd::move(result));
     }
-    auto bytes = Serial(extent.width) * extent.height * 4;
+    auto bytes = target_bytes(extent, format, samples);
     if (!fits(bytes, stats.target_bytes, limits.max_target_bytes))
         clear_targets();
     if (!fits(bytes, stats.target_bytes, limits.max_target_bytes))
@@ -108,10 +111,14 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
     vrento::texture::TextureDesc image;
     image.extent = { extent.width, extent.height, 1 };
     image.format = format;
-    image.usage = vrento::texture::Usage::ColorAttachment | vrento::texture::Usage::Sampled |
-                  vrento::texture::Usage::TransferSource;
+    image.samples = samples;
+    image.usage = tex::is_depth_stencil(aspect) ? tex::Usage::DepthAttachment : tex::Usage::ColorAttachment;
+    if (aspect == tex::Aspect::Color && samples == 1)
+        image.usage = image.usage | tex::Usage::Sampled | tex::Usage::TransferSource;
+    tex::ViewDesc view;
+    view.range.aspect = aspect;
     result.image = rstd_try(textures.CreateTexture(image), Err(allocation_failure(VkResult(_e.native))));
-    result.view = rstd_try(textures.CreateView(result.image, {}), Err(allocation_failure(VkResult(_e.native))));
+    result.view = rstd_try(textures.CreateView(result.image, view), Err(allocation_failure(VkResult(_e.native))));
     result.binding = Some(rstd::sync::Arc<dyn<vk::GraphBinding>>::make(vk::GraphTextureBinding(result.view)));
     ++stats.target_allocations;
     stats.target_bytes += bytes;

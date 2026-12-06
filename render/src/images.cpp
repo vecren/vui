@@ -336,7 +336,8 @@ auto ImageCache::prepare(Index index, vk::TextureContext &textures, const ImageD
     if (!source || source->id() != entry.id)
         return Err(Error { Stage::State });
     if (!entry.gpu) {
-        auto image = rstd_try(make_sampled(textures, { source->width(), source->height() }, format, source->mip_count()));
+        auto image = rstd_try(make_sampled(textures, { source->width(), source->height() },
+                                           vrento::TextureFormat::RGBA8_SRGB, source->mip_count()));
         image->bytes = entry.bytes;
         if (source->texture_options() != ImageTextureOptions {}) {
             auto sampler = [&](bool linear) -> Result<ImageSampler, Error> {

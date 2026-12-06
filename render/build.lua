@@ -14,6 +14,7 @@ for _, shader in ipairs({
   { name = "composite", source = "composite.frag", stage = "fragment" },
   { name = "present", source = "present.frag", stage = "fragment" },
   { name = "glyph", source = "glyph.frag", stage = "fragment" },
+  { name = "glyph_color", source = "glyph_color.frag", stage = "fragment" },
   { name = "image", source = "image.frag", stage = "fragment" },
   { name = "backdrop_filter", source = "backdrop_filter.frag", stage = "fragment" },
   { name = "backdrop_composite", source = "backdrop_composite.frag", stage = "fragment" },
@@ -22,6 +23,8 @@ for _, shader in ipairs({
   { name = "layer_composite", source = "layer_composite.frag", stage = "fragment" },
   { name = "layer_filter", source = "layer_filter.frag", stage = "fragment" },
   { name = "path", source = "path.frag", stage = "fragment" },
+  { name = "path_mesh", source = "path_mesh.vert", stage = "vertex" },
+  { name = "stencil", source = "stencil.frag", stage = "fragment" },
 }) do
   local result = spirv.compile({
     backend = "glslang", tool = compiler, language = "glsl",

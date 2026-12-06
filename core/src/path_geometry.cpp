@@ -1,19 +1,18 @@
-module vui.render;
-import :path;
-import :path.tiles;
+module vui.path_geometry;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
-namespace vui::gpu::detail {
+namespace vui::path_geometry {
 namespace {
 constexpr double max_coordinate = 0x1p22;
 constexpr double flatness = 0.125;
 constexpr double pi = 3.141592653589793;
 constexpr unsigned max_subdivision = 16;
-constexpr usize max_path_edges { 4096 }, max_frame_edges { 65536 };
+constexpr unsigned max_path_edges = 4096;
+constexpr Scalar max_scalar = f64::MAX.to_primitive();
 
-auto edge_bounds(slice<PathEdge> edges) -> FrameClipBounds {
+auto edge_bounds(slice<Edge> edges) -> FrameClipBounds {
     const auto &head = edges[usize()];
     FrameClipBounds bounds { head.start_x, head.start_y, head.start_x, head.start_y };
     auto include = [&](float x, float y) {
@@ -52,18 +51,22 @@ auto near(Point a, Point b) -> bool {
     return x * x + y * y <= flatness * flatness;
 }
 
+auto within_horizontal_span(Point point, Point a, Point b) -> bool {
+    return point.y == a.y && point.y == b.y && point.x >= rstd::cmp::min(a.x, b.x) &&
+           point.x <= rstd::cmp::max(a.x, b.x);
+}
+
 struct CurveEnds {
     bool start { true }, end { true };
 };
 
 struct EdgeList {
-    Vec<PathEdge> &edges;
-    usize first, limit, cached;
+    Vec<Edge> edges;
     Option<Error> failure;
 
-    auto fail(ref<str> name, auto actual, auto maximum) -> bool {
+    auto fail(ref<str> name, Scalar actual, Scalar maximum) -> bool {
         if (!failure)
-            failure = Some(Error::limit_exceeded(name, actual, maximum));
+            failure = Some(Error { name, actual, maximum });
         return false;
     }
 
@@ -78,25 +81,21 @@ struct EdgeList {
     }
 
     auto line(Point a, Point b) -> bool {
-        // Horizontal edges never cross a sample ray.
-        const auto ay = static_cast<float>(a.y), by = static_cast<float>(b.y);
-        if (ay == by)
+        const Edge edge { static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(b.x),
+                          static_cast<float>(b.y) };
+        if (edge.start_x == edge.end_x && edge.start_y == edge.end_y)
             return true;
-        if (edges.len() == limit) {
-            const auto required = edges.len() + usize(1);
-            if (limit == max_frame_edges - cached)
-                return fail("frame_path_edges"_str, required + cached, max_frame_edges);
-            return fail("path_edges_per_path"_str, required - first, max_path_edges);
-        }
-        edges.push(PathEdge { static_cast<float>(a.x), ay, static_cast<float>(b.x), by });
+        if (edges.len() == usize(max_path_edges))
+            return fail("path_edges_per_path"_str, max_path_edges + 1, max_path_edges);
+        edges.push(Edge(edge));
         return true;
     }
 
     auto flat_quad(Point a, Point b, Point c, CurveEnds) const -> bool {
-        return (a.y == b.y && b.y == c.y) || near(b, between(a, c, .5));
+        return within_horizontal_span(b, a, c) || near(b, between(a, c, .5));
     }
     auto flat_cubic(Point a, Point b, Point c, Point d, CurveEnds) const -> bool {
-        return (a.y == b.y && b.y == c.y && c.y == d.y) ||
+        return (within_horizontal_span(b, a, d) && within_horizontal_span(c, a, d)) ||
                (near(b, between(a, d, 1.0 / 3)) && near(c, between(a, d, 2.0 / 3)));
     }
 };
@@ -233,7 +232,7 @@ struct Stroker {
 
     auto wedge(Point center, Point from, Point to, Scalar angle) -> bool {
         const auto slices = f64(angle / arc_step).ceil().to_primitive();
-        if (!finite(slices) || slices > max_path_edges.to_primitive())
+        if (!finite(slices) || slices > max_path_edges)
             return edges.fail("path_stroke_arc_slices"_str, slices, max_path_edges);
         const auto count = static_cast<unsigned>(slices);
         const auto pivot = to_pixels.map(center);
@@ -284,7 +283,7 @@ struct Stroker {
             first_direction = Some(Point(tangent));
         last_direction = Some(Point(tangent));
         const auto side = scale(normal(tangent), radius);
-        // All pieces use the same winding so overlap is filled only once by the coverage shader.
+        // A shared winding preserves the union of overlapping stroke pieces under nonzero fill.
         return polygon({ subtract(a, side), subtract(b, side), add(b, side), add(a, side) });
     }
 
@@ -448,9 +447,9 @@ struct MeasuredPath {
             }
             const auto arc = measure.measure(curve, measure.tolerance);
             if (!finite(arc))
-                return measure.edges.fail("path_dash_segment_length"_str, arc, f64::MAX);
+                return measure.edges.fail("path_dash_segment_length"_str, arc, max_scalar);
             if (!finite(position + arc))
-                return measure.edges.fail("path_dash_subpath_length"_str, position + arc, f64::MAX);
+                return measure.edges.fail("path_dash_subpath_length"_str, position + arc, max_scalar);
             segments.push({ curve, position, arc });
             position += arc;
             cursor = end;
@@ -459,7 +458,7 @@ struct MeasuredPath {
                 finish(true);
         }
         finish(false);
-        return finite(length) || measure.edges.fail("path_dash_length"_str, length, f64::MAX);
+        return finite(length) || measure.edges.fail("path_dash_length"_str, length, max_scalar);
     }
 };
 
@@ -508,9 +507,9 @@ struct DashCycle {
         }
         phase = convert(dash.offset());
         if (!finite(period.finite_part))
-            return edges.fail("path_dash_period"_str, period.finite_part, f64::MAX);
+            return edges.fail("path_dash_period"_str, period.finite_part, max_scalar);
         if (!finite(phase.finite_part))
-            return edges.fail("path_dash_phase_magnitude"_str, f64(phase.finite_part).abs(), f64::MAX);
+            return edges.fail("path_dash_phase_magnitude"_str, f64(phase.finite_part).abs().to_primitive(), max_scalar);
         solid = period.infinite == 0 && period.finite_part == 0;
         if (solid)
             return true;
@@ -529,7 +528,7 @@ struct DashCycle {
                 phase.finite_part += period.finite_part;
         }
         return finite(phase.finite_part) ||
-               edges.fail("path_dash_phase_magnitude"_str, f64(phase.finite_part).abs(), f64::MAX);
+               edges.fail("path_dash_phase_magnitude"_str, f64(phase.finite_part).abs().to_primitive(), max_scalar);
     }
 
     auto spans(Vec<DashSpan> &output, Scalar length) -> bool {
@@ -666,7 +665,8 @@ auto append_stroke(EdgeList &edges, const Path &path, Transform to_pixels, const
                    Scalar raster_y) -> bool {
     Transform to_stroke;
     if (style.non_scaling) {
-        to_stroke = { to_pixels.a / raster_x, to_pixels.b / raster_y, to_pixels.c / raster_x, to_pixels.d / raster_y, to_pixels.tx / raster_x, to_pixels.ty / raster_y };
+        to_stroke = { to_pixels.a / raster_x, to_pixels.b / raster_y, to_pixels.c / raster_x,
+                      to_pixels.d / raster_y, to_pixels.tx / raster_x, to_pixels.ty / raster_y };
         to_pixels = { raster_x, 0, 0, raster_y };
     }
     const auto a = f64(to_pixels.a).abs().to_primitive(), b = f64(to_pixels.b).abs().to_primitive();
@@ -677,7 +677,7 @@ auto append_stroke(EdgeList &edges, const Path &path, Transform to_pixels, const
         return true;
     const auto radius_pixels = radius * stretch;
     if (!finite(radius_pixels))
-        return edges.fail("path_stroke_radius_pixels"_str, radius_pixels, f64::MAX);
+        return edges.fail("path_stroke_radius_pixels"_str, radius_pixels, max_scalar);
     const auto arc_step = rstd::cmp::min(pi / 4, f64(8 * flatness / radius_pixels).sqrt().to_primitive());
     Stroker stroker { edges, to_pixels, style, radius, flatness / stretch, arc_step };
     Curves curves { stroker, edges };
@@ -724,205 +724,16 @@ auto append_stroke(EdgeList &edges, const Path &path, Transform to_pixels, const
     }
     return stroker.finish(start, cursor, false, drew);
 }
+} // namespace
 
-auto append_path_edges(Vec<PathEdge> &edges, const Path &path, Transform to_pixels, const Option<PathStroke> &stroke,
-                       Scalar raster_x = 1, Scalar raster_y = 1, usize cached = {}) -> Result<empty, Error> {
-    const auto limit = rstd::cmp::min(edges.len() + max_path_edges, max_frame_edges - cached);
-    EdgeList list { edges, edges.len(), limit, cached };
+auto flatten(const Path &path, Transform to_pixels, const Option<PathStroke> &stroke, Scalar raster_x, Scalar raster_y)
+    -> Result<Geometry, Error> {
+    EdgeList list;
     const bool appended =
         stroke ? append_stroke(list, path, to_pixels, *stroke, raster_x, raster_y) : append_fill(list, path, to_pixels);
     if (!appended)
         return Err(rstd::move(list.failure).unwrap());
-    return Ok(empty {});
+    const auto bounds = list.edges.is_empty() ? FrameClipBounds {} : edge_bounds(list.edges.as_slice());
+    return Ok(Geometry { rstd::move(list.edges), bounds });
 }
-} // namespace
-
-void PathCache::clear() {
-    entries_.clear();
-    bytes_ = {};
-    tile_words_ = {};
-    frame_cached_edges_ = {};
-}
-
-void PathCache::begin_frame(const SurfaceInfo &surface, PixelSize extent, float raster_x, float raster_y) {
-    const Raster raster { extent, surface.generation, surface.scale, raster_x, raster_y };
-    if (raster_ != raster) {
-        clear();
-        raster_ = raster;
-        return;
-    }
-    frame_cached_edges_ = {};
-    entries_.retain([&](const PathCommand *, Entry &entry) {
-        if (entry.used) {
-            entry.used = false;
-            return true;
-        }
-        bytes_ -= entry.bytes;
-        tile_words_ -= entry.tile_words();
-        return false;
-    });
-}
-
-auto PathCache::append(Vec<PathEdge> &edges, Vec<PathEdge> &words, const Path &path, Transform to_pixels,
-                       const Option<PathStroke> &stroke, bool even_odd, usize max_words)
-    -> Result<PreparedPath, Error> {
-    constexpr usize max_entries { 128 }, max_bytes { 2 * 1024 * 1024 };
-    constexpr usize max_cached_words { 8 * 1024 * 1024 / sizeof(PathEdge) };
-    auto same_stroke = [](const Option<PathStroke> &a, const Option<PathStroke> &b) {
-        if (!a || !b)
-            return a.is_some() == b.is_some();
-        const auto dash_id = [](const Option<StrokeDash> &dash) {
-            return dash ? dash->intervals().as_raw_ptr() : nullptr;
-        };
-        return a->width == b->width && a->cap == b->cap && a->join == b->join && a->miter_limit == b->miter_limit &&
-               a->path_length == b->path_length && a->non_scaling == b->non_scaling &&
-               dash_id(a->dashes) == dash_id(b->dashes);
-    };
-
-    const auto commands = path.commands();
-    // The retained Path and StrokeDash own the immutable arrays used for identity.
-    const auto key = commands.as_raw_ptr();
-    auto entry = commands.is_empty() ? None<mut_ref<Entry>>() : entries_.get_mut(key);
-    if (entry && ((*entry)->to_pixels != to_pixels || !same_stroke((*entry)->stroke, stroke)))
-        entry = None();
-    const auto first = edges.len();
-    PreparedPath prepared;
-    if (entry && (*entry)->prepared) {
-        prepared.geometry = *(*entry)->prepared;
-        const auto required = first + frame_cached_edges_ + prepared.geometry.count;
-        if (required > max_frame_edges)
-            return Err(Error::limit_exceeded("frame_path_edges"_str, required, max_frame_edges));
-        frame_cached_edges_ += prepared.geometry.count;
-        (*entry)->used = true;
-        prepared.edges_reused = true;
-    } else {
-        auto built = append_path_edges(edges, path, to_pixels, stroke, raster_.x, raster_.y, frame_cached_edges_);
-        if (built.is_err())
-            return Err(built.unwrap_err());
-        prepared.geometry.count = edges.len() - first;
-        const auto segments = edges.as_slice().subslice(first, prepared.geometry.count);
-        if (!segments.is_empty())
-            prepared.geometry.bounds = edge_bounds(segments);
-        if (entry) {
-            (*entry)->used = true;
-            const auto bytes = prepared.geometry.count * usize(sizeof(PathEdge));
-            if (bytes <= max_bytes - bytes_) {
-                (*entry)->edges = Vec<PathEdge>::from(segments);
-                (*entry)->prepared = Some(PathGeometry(prepared.geometry));
-                (*entry)->bytes += bytes;
-                bytes_ += bytes;
-            }
-        } else if (!commands.is_empty()) {
-            const auto previous = entries_.remove(key);
-            if (previous) {
-                bytes_ -= previous->bytes;
-                tile_words_ -= previous->tile_words();
-            }
-            const auto dash_bytes =
-                stroke && stroke->dashes ? stroke->dashes->intervals().len() * usize(sizeof(StrokeDashValue)) : usize();
-            const auto bytes = usize(sizeof(Entry)) + commands.len() * usize(sizeof(PathCommand)) + dash_bytes;
-            // Do not retain geometry or tile words for one-off paths.
-            if (entries_.len() < max_entries && bytes <= max_bytes - bytes_) {
-                entries_.insert(key, { Path(path), stroke ? Some(stroke->clone()) : None<PathStroke>(), to_pixels, {}, {}, {}, bytes, true });
-                bytes_ += bytes;
-            }
-        }
-    }
-    if (prepared.geometry.count == usize())
-        return Ok(prepared);
-
-    auto *program = entry && (*entry)->prepared ? &(*entry)->tiles[even_odd ? 1 : 0] : nullptr;
-    const auto base = words.len();
-    if (program && !program->is_empty()) {
-        const auto required = base + program->len();
-        if (required > max_words)
-            return Err(Error::limit_exceeded("path_tile_storage_words"_str, required, max_words));
-        // Shader offsets inside the program are relative to its base in this frame.
-        words.extend_from_slice(program->as_slice());
-        prepared.tile = Index(base.to_primitive());
-        prepared.tiles_reused = true;
-        return Ok(prepared);
-    }
-
-    const auto segments =
-        prepared.edges_reused ? (*entry)->edges.as_slice() : edges.as_slice().subslice(first, prepared.geometry.count);
-    auto tile = append_path_tiles(words, segments, prepared.geometry.bounds, raster_.extent, even_odd, max_words);
-    if (tile.is_err())
-        return Err(tile.unwrap_err());
-    prepared.tile = tile.unwrap();
-    const auto count = words.len() - base;
-    if (program && count <= max_cached_words - tile_words_) {
-        *program = Vec<PathEdge>::from(words.as_slice().subslice(base, count));
-        tile_words_ += count;
-    }
-    return Ok(prepared);
-}
-
-auto append_path_clip(Vec<PathEdge> &edges, Vec<PathEdge> &words, const PathClip &clip, Transform to_world,
-                      float scale_x, float scale_y, PixelSize extent, usize max_words)
-    -> Result<PathClipProgram, Error> {
-    static_assert(PathClip::max_depth <= 16);
-    static_assert(static_cast<unsigned>(PathClipKind::Empty) == 0 && static_cast<unsigned>(PathClipKind::Path) == 1 &&
-                  static_cast<unsigned>(PathClipKind::Union) == 2 &&
-                  static_cast<unsigned>(PathClipKind::Intersect) == 3);
-
-    // Postfix operators refer to the tile programs of the leaves.
-    PathEdge ops[PathClip::max_nodes];
-    Index count {};
-    Option<FrameClipBounds> bounds;
-    auto encode = [&](auto &&self, const PathClip &node) -> Result<empty, Error> {
-        PathEdge op { static_cast<float>(node.kind()), 0, 0, 0 };
-        if (node.kind() == PathClipKind::Path) {
-            const auto first = edges.len();
-            const auto world = to_world * node.transform();
-            // Use the same transform precision as a painted path before raster scaling.
-            const Transform pixels { Scalar(float(world.a)) * scale_x, Scalar(float(world.b)) * scale_y, Scalar(float(world.c)) * scale_x, Scalar(float(world.d)) * scale_y, Scalar(float(world.tx)) * scale_x, Scalar(float(world.ty)) * scale_y };
-            auto prepared = append_path_edges(edges, node.geometry(), pixels, None());
-            if (prepared.is_err())
-                return prepared;
-            const auto geometry = edges.as_slice().subslice(first, edges.len() - first);
-            if (geometry.is_empty()) {
-                op.start_x = static_cast<float>(PathClipKind::Empty);
-            } else {
-                const auto leaf = edge_bounds(geometry);
-                const bool even_odd = node.rule() == PathFillRule::EvenOdd;
-                auto tile = append_path_tiles(words, geometry, leaf, extent, even_odd, max_words);
-                if (tile.is_err())
-                    return Err(tile.unwrap_err());
-                op.start_y = static_cast<float>(tile.unwrap());
-                op.end_y = even_odd ? 1 : 0;
-                if (bounds) {
-                    bounds->left = rstd::cmp::min(bounds->left, leaf.left);
-                    bounds->top = rstd::cmp::min(bounds->top, leaf.top);
-                    bounds->right = rstd::cmp::max(bounds->right, leaf.right);
-                    bounds->bottom = rstd::cmp::max(bounds->bottom, leaf.bottom);
-                } else {
-                    bounds = Some(FrameClipBounds(leaf));
-                }
-            }
-        } else if (node.kind() != PathClipKind::Empty) {
-            auto left = self(self, node.left());
-            if (left.is_err())
-                return left;
-            auto right = self(self, node.right());
-            if (right.is_err())
-                return right;
-        }
-        if (count == PathClip::max_nodes)
-            return Err(Error::limit_exceeded("path_clip_nodes"_str, count + 1, PathClip::max_nodes));
-        ops[count++] = op;
-        return Ok(empty {});
-    };
-    auto program = encode(encode, clip);
-    if (program.is_err())
-        return Err(program.unwrap_err());
-    if (!bounds)
-        return Ok(PathClipProgram { .empty = true });
-    const auto first = words.len();
-    if (usize(count) > max_words - first)
-        return Err(Error::limit_exceeded("path_tile_buffer_words"_str, first + usize(count), max_words));
-    for (Index index {}; index < count; ++index)
-        words.push(PathEdge(ops[index]));
-    return Ok(PathClipProgram { static_cast<Index>(first.to_primitive()), count, *bounds });
-}
-} // namespace vui::gpu::detail
+} // namespace vui::path_geometry

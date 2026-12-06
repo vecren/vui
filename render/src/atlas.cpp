@@ -36,6 +36,8 @@ void GlyphCache::clear() {
 
 auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index max_extent, Scalar outline,
                          vectext::GlyphRasterOptions options) -> Result<GlyphEntry, Error> {
+    if (format_ != AtlasFormat::Coverage)
+        return Err(Error { Stage::Unsupported });
     const GlyphKey key { font.id(), glyph, scale, outline, options };
     const auto hash = key.hash();
     auto matches = [&](const GlyphEntry &entry) {
@@ -96,12 +98,39 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
         bitmap = rstd_try(font.rasterize(glyph, scale, options),
                           Err(Error { Stage::TextRaster, VK_SUCCESS, Some(rstd::move(_e)) }));
     }
-    GlyphEntry entry { key };
-    entry.width = bitmap.width;
-    entry.height = bitmap.height;
-    entry.bearing = { bitmap.origin.x, bitmap.origin.y };
-    if (bitmap.width && bitmap.height) {
-        const auto extent = Serial(rstd::cmp::max(bitmap.width, bitmap.height)) + 2;
+    return insert({ key, ~Index {}, 0, 0, bitmap.width, bitmap.height, { bitmap.origin.x, bitmap.origin.y } },
+                  bitmap.coverage.as_slice(), max_extent);
+}
+
+auto GlyphCache::resolve_color(const FontFace &font, Index glyph, Scalar scale, Index max_extent,
+                               vectext::GlyphRasterOptions options) -> Result<Option<GlyphEntry>, Error> {
+    if (format_ != AtlasFormat::Color)
+        return Err(Error { Stage::Unsupported });
+    if (font.glyph_color(glyph) != vectext::GlyphColor::Color)
+        return Ok(None());
+    const GlyphKey key { font.id(), glyph, scale, 0, options };
+    if (auto hit = entries.find(key.hash(), [&](const GlyphEntry &entry) { return entry.key == key; })) {
+        ++stats.hits;
+        return Ok(Some(GlyphEntry(**hit)));
+    }
+    ++stats.misses;
+    if (entries.len() >= usize(limits.max_entries))
+        return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_entries"_str, entries.len() + usize(1), limits.max_entries));
+    ++stats.rasterizations;
+    auto bitmap = rstd_try(font.rasterize_color(glyph, scale, options),
+                          Err(Error { Stage::TextRaster, VK_SUCCESS, Some(rstd::move(_e)) }));
+    if (!bitmap)
+        return Ok(None());
+    auto entry = rstd_try(insert({ key, ~Index {}, 0, 0, bitmap->width, bitmap->height,
+                                   { bitmap->origin.x, bitmap->origin.y } }, bitmap->rgba.as_slice(), max_extent));
+    return Ok(Some(rstd::move(entry)));
+}
+
+auto GlyphCache::insert(GlyphEntry entry, slice<unsigned char> pixels, Index max_extent) -> Result<GlyphEntry, Error> {
+    const auto width = entry.width;
+    const auto height = entry.height;
+    if (width && height) {
+        const auto extent = Serial(rstd::cmp::max(width, height)) + 2;
         if (extent > max_extent)
             return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_extent"_str, extent, max_extent));
         Index page_index {};
@@ -111,32 +140,31 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
             x = page.x;
             y = page.y;
             row = page.row_height;
-            if (bitmap.width + 2 > page.width || bitmap.height + 2 > page.height)
+            if (width + 2 > page.width || height + 2 > page.height)
                 continue;
-            if (x + bitmap.width + 1 > page.width) {
+            if (Serial(x) + width + 1 > page.width) {
                 x = 1;
+                if (Serial(y) + row + 2 > page.height)
+                    continue;
                 y += row + 2;
                 row = 0;
             }
-            if (y + bitmap.height + 1 <= page.height)
+            if (Serial(y) + height + 1 <= page.height)
                 break;
         }
         if (page_index == pages.len().to_primitive()) {
-            auto width = bitmap.width + 2 > limits.page_extent ? bitmap.width + 2 : limits.page_extent;
-            auto height = bitmap.height + 2 > limits.page_extent ? bitmap.height + 2 : limits.page_extent;
-            auto bytes = Serial(width) * height;
+            AtlasPage page { .format = format_, .width = rstd::cmp::max(width + 2, limits.page_extent),
+                             .height = rstd::cmp::max(height + 2, limits.page_extent) };
             if (pages.len() >= usize(limits.max_pages))
                 return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_pages"_str, pages.len() + usize(1), limits.max_pages));
-            if (auto page_extent = rstd::cmp::max(width, height); page_extent > max_extent)
+            if (auto page_extent = rstd::cmp::max(page.width, page.height); page_extent > max_extent)
                 return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_page_extent"_str, page_extent, max_extent));
+            if (Serial(page.width) * page.height > ~Serial {} / page.bytes_per_pixel())
+                return Err(Error { Stage::TextCacheLimit });
+            const auto bytes = page.byte_size();
             if (bytes > limits.max_bytes || stats.cpu_bytes > limits.max_bytes - bytes)
                 return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_bytes"_str, stats.cpu_bytes + bytes, limits.max_bytes));
-            AtlasPage page;
-            page.width = width;
-            page.height = height;
-            page.pixels.reserve(usize(bytes));
-            for (Serial i {}; i < bytes; ++i)
-                page.pixels.push(0);
+            page.pixels.resize(usize(bytes), 0);
             pages.push(rstd::move(page));
             stats.cpu_bytes += bytes;
             stats.pages = static_cast<Index>(pages.len().to_primitive());
@@ -145,22 +173,23 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
         }
         auto &page = pages[usize(page_index)];
         if (page.gpu.is_some()) {
-            stats.gpu_bytes -= Serial(page.width) * page.height;
+            stats.gpu_bytes -= page.byte_size();
             page.gpu = None();
         }
         page.resident = false;
-        for (Index i {}; i < bitmap.height; ++i)
-            rstd::mem::memcpy(page.pixels.as_mut_slice().as_raw_ptr() + (y + i) * page.width + x,
-                              bitmap.coverage.as_slice().as_raw_ptr() + i * bitmap.width,
-                              usize(bitmap.width));
-        page.x = x + bitmap.width + 2;
+        const auto bpp = page.bytes_per_pixel();
+        const auto row_bytes = Serial(width) * bpp;
+        for (Index i {}; i < height; ++i)
+            rstd::mem::memcpy(page.pixels.as_mut_slice().as_raw_ptr() + (Serial(y + i) * page.width + x) * bpp,
+                              pixels.as_raw_ptr() + i * row_bytes, usize(row_bytes));
+        page.x = Serial(x) + width + 2 > page.width ? page.width : x + width + 2;
         page.y = y;
-        page.row_height = bitmap.height > row ? bitmap.height : row;
+        page.row_height = height > row ? height : row;
         entry.page = page_index;
         entry.x = x;
         entry.y = y;
     }
-    auto slot = entries.entry(hash, matches, [](const GlyphEntry &e) {
+    auto slot = entries.entry(entry.key.hash(), [&](const GlyphEntry &value) { return value.key == entry.key; }, [](const GlyphEntry &e) {
         return e.key.hash();
     });
     rstd::move(slot.as_Vacant().value).insert(GlyphEntry(entry));
