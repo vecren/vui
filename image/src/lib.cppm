@@ -1,5 +1,6 @@
 export module vui.image;
 export import :reader;
+export import :animation;
 export import :loader;
 
 #if LITO_FEAT_HTTP

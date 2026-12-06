@@ -1,0 +1,73 @@
+export module vui.image:animation;
+import :reader;
+
+using namespace rstd::prelude;
+using rstd::alloc::SharedAllocator;
+using rstd::bytes::Bytes;
+using rstd::io::ReadRange;
+using rstd::time::Duration;
+using rstd::time::Instant;
+
+export namespace vui {
+enum class ImageAnimationLoop { Source,
+                                Repeat };
+
+struct DecodedAnimationFrame {
+    DecodedImage frame;
+    Duration duration;
+};
+
+class ImageAnimation {
+    struct State;
+    Option<Box<State>> state_;
+    bool failed_ {};
+    explicit ImageAnimation(Box<State> state);
+
+  public:
+    ImageAnimation(ImageAnimation &&other) noexcept;
+    auto operator=(ImageAnimation &&other) noexcept -> ImageAnimation &;
+    ~ImageAnimation();
+
+    // Keeps the encoded source alive, including when restarting a loop.
+    static auto open(Bytes source, const ImageDecodeSpec &spec, SharedAllocator memory = {},
+                     ImageAnimationLoop loop = ImageAnimationLoop::Source) -> Result<ImageAnimation, ImageReadError>;
+    static auto open(ReadRange source, const ImageDecodeSpec &spec, SharedAllocator memory = {},
+                     ImageAnimationLoop loop = ImageAnimationLoop::Source) -> Result<ImageAnimation, ImageReadError>;
+    auto next() -> Result<Option<DecodedAnimationFrame>, ImageReadError>;
+};
+
+class ImagePlaybackClock {
+    Option<Instant> deadline_;
+    Option<Duration> remaining_;
+
+    static auto frame_time(Duration duration) noexcept -> Duration {
+        return rstd::cmp::max(duration, Duration::from_millis(u64(10)));
+    }
+
+  public:
+    void update(Instant now, bool playing, Duration duration) noexcept {
+        if (!playing) {
+            if (auto deadline = deadline_.take())
+                remaining_ = Some(now < *deadline ? *deadline - now : Duration {});
+        } else if (!deadline_) {
+            deadline_ = now.checked_add(remaining_.take().unwrap_or(frame_time(duration)));
+        }
+    }
+
+    auto due(Instant now) const noexcept -> bool { return deadline_ && now >= *deadline_; }
+    auto deadline() const noexcept -> Option<Instant> { return deadline_; }
+
+    void presented(Instant now, Duration duration) noexcept {
+        const auto delay = frame_time(duration);
+        // Keep the cadence for small delays, but avoid a burst after a stall.
+        const auto base = due(now) && now - *deadline_ <= delay ? *deadline_ : now;
+        deadline_ = base.checked_add(delay);
+        remaining_ = None();
+    }
+
+    void reset() noexcept {
+        deadline_ = None();
+        remaining_ = None();
+    }
+};
+} // namespace vui
