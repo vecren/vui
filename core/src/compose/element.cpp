@@ -46,7 +46,8 @@ ElementData::ElementData(const ElementData &other)
       premeasure(other.premeasure),
       saved_item(other.saved_item ? Some(SavedItemSource(*other.saved_item)) : None<SavedItemSource>()),
       activation_reason(other.activation_reason), overlay(other.overlay),
-      retain_native(other.retain_native), recycle_children(other.recycle_children), precompose(other.precompose),
+      retain_native(other.retain_native), recycle_children(other.recycle_children),
+      reuse_when_shared(other.reuse_when_shared), precompose(other.precompose),
       invalid(other.invalid), source(other.source) {
     if (other.image.is_some()) {
         const auto &source = *other.image;

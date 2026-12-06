@@ -227,6 +227,7 @@ struct ElementData {
     OverlayRole overlay { OverlayRole::None };
     bool retain_native {};
     bool recycle_children {};
+    bool reuse_when_shared {};
     bool precompose {};
     bool invalid {};
     rstd::source_location source;

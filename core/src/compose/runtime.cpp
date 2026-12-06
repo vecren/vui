@@ -2326,7 +2326,12 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                     old = candidate.clone();
                     break;
                 }
-        if (old && !force && child.precompose == old->element.data().precompose &&
+        // A retained wrapper is the same declaration, even when its siblings changed.
+        const bool retained = force && child.reuse_when_shared && old && &child == &old->element.data() &&
+                              !draft.promoted && !old->detached && !saved.item && !saved.read_only &&
+                              !old->saveable_read_only;
+        const bool child_force = force && !retained;
+        if (old && !child_force && child.precompose == old->element.data().precompose &&
             child.retain_native == old->element.data().retain_native &&
             child.premeasure == old->element.data().premeasure && compatible(child, old->element.data()) &&
             !needs_visit(*old, environment)) {
@@ -2345,7 +2350,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         auto child_scope = saved;
         if (child_scope.item)
             child_scope.path = &child_path;
-        auto built = reconcile(children[i], rstd::move(old), force, environment, child_scope);
+        auto built = reconcile(children[i], rstd::move(old), child_force, environment, child_scope);
         if (built.is_err()) {
             auto error = built.unwrap_err();
             if (!error.source.line())

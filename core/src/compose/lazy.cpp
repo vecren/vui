@@ -2480,6 +2480,7 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
         auto data = rstd::rc::make_rc<ElementData>(wrapper.data());
         data.get()->locals.push(lazy_parent_pin.provides(runtime->pin_context(runtime, slot.key)));
         data.get()->recycle_children = slot.recycle;
+        data.get()->reuse_when_shared = slot.cacheable_wrapper();
         wrapper = Element(rstd::move(data));
     }
     if (!slot.placed())
