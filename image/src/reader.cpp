@@ -121,6 +121,8 @@ template <class Source>
 auto decode_thumbnail(Source &&source, Serial input_size, const ImageDecodeSpec &spec)
     -> Result<DecodedImage, ImageReadError> {
     auto limits = rstd_try(read_limits(input_size, spec.options));
+    limits.png_jpeg_only = false;
+    limits.allow_gif_first_frame = false;
     auto image = rstd_try(liimage::Image::open(rstd::forward<Source>(source), limits), Err(read_error(_e)));
     rstd_try(validate_color(image.info(), spec.options));
     return prepare_thumbnail(rstd::move(image), spec, limits.max_working_bytes);
