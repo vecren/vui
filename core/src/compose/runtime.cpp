@@ -46,6 +46,7 @@ void CompositionRuntime::stage_trace(ComposeBuild &build) const {
     if (trace_capacity_ == usize())
         return;
     build.trace_capacity_ = trace_capacity_ - trace_.entries.len();
+    build.lazy_trace_capacity_ = trace_capacity_ - trace_.lazy_slots.len();
     build.trace_generation_ = trace_generation_;
 }
 
@@ -53,6 +54,12 @@ void CompositionRuntime::publish_trace(ComposeBuild &build, Serial revision) {
     if (!build.tracing() || build.trace_generation_ != trace_generation_)
         return;
     trace_.omitted += rstd::min(build.trace_.omitted, ~Serial {} - trace_.omitted);
+    trace_.lazy_slots_omitted += rstd::min(build.trace_.lazy_slots_omitted, ~Serial {} - trace_.lazy_slots_omitted);
+    if (trace_.lazy_slots.is_empty())
+        trace_.lazy_slots = rstd::move(build.trace_.lazy_slots);
+    else
+        for (const auto &entry : build.trace_.lazy_slots)
+            trace_.lazy_slots.push(LazySlotTraceEntry(entry));
     for (auto &entry : build.trace_.entries) {
         entry.attempt = attempt_;
         entry.revision = revision;
@@ -1265,6 +1272,11 @@ auto SubcomposeSlots::identity(const Element &element) -> Option<Serial> {
     return Some(Serial(data.key->number_));
 }
 
+auto SubcomposeSlots::trace_enabled() const -> bool {
+    auto runtime = runtime_.upgrade();
+    return runtime && (*runtime)->trace_capacity_ != usize();
+}
+
 auto SubcomposeSlots::submit(Vec<SubcomposeSlot> slots, CommitAction committed) const -> ComposeResult<empty> {
     auto runtime = runtime_.upgrade();
     auto parent = parent_.upgrade();
@@ -1892,26 +1904,6 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
 auto ComposeBuild::replace_children(ComposeDraft &draft, const Vec<Element> &children, bool force,
                                     const CompositionEnvironment &environment, SavedScopeCursor saved,
                                     Vec<ComposeRoot> &descendants, Vec<ComposeRoot> &overlays) -> ComposeResult<empty> {
-    if (draft.element.data().recycle_children && !draft.fresh) {
-        const auto recycle = [&](const auto &self, const ComposeInstance &item) -> void {
-            if (item.element.data().retain_native) {
-                Vec<ComposeRoot> roots;
-                for (const auto &child : item.children) {
-                    committed_roots(*child, roots);
-                    committed_overlays(*child, roots);
-                }
-                for (auto root : roots)
-                    if (root.existing)
-                        edit.recycle_detached(*root.existing);
-                return;
-            }
-            if (!item.id)
-                for (const auto &child : item.children)
-                    self(self, *child);
-        };
-        for (const auto &child : draft.instance->children)
-            recycle(recycle, *child);
-    }
     Vec<bool> used;
     for (usize i {}; i < draft.instance->children.len(); ++i)
         used.push(false);
@@ -1953,7 +1945,22 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
                                                               : instance.children.len();
     auto next = Box<SubcomposeIndex>::make(SubcomposeIndex::with_capacity(count));
     draft.committed_children.reserve(count);
-    const auto stage = [&](Serial id, const Element *declaration, usize position) -> ComposeResult<empty> {
+    const auto recycle_parked = [&](const auto &self, const ComposeInstance &item) -> void {
+        if (item.element.data().retain_native) {
+            Vec<ComposeRoot> roots;
+            for (const auto &child : item.children) {
+                committed_roots(*child, roots);
+                committed_overlays(*child, roots);
+            }
+            for (auto root : roots)
+                if (root.existing)
+                    edit.recycle_detached(*root.existing);
+        } else if (!item.id) {
+            for (const auto &child : item.children)
+                self(self, *child);
+        }
+    };
+    const auto stage = [&](Serial id, const Element *declaration, usize position, bool recycle, const SubcomposeSlot *trace_slot = nullptr) -> ComposeResult<empty> {
         if (next->insert(id, usize(position)).is_some())
             return Err(ComposeError(ComposeStage::Key));
         Rc<ComposeInstance> old;
@@ -1963,24 +1970,32 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
         if (!declaration && !old)
             return Err(ComposeError(ComposeStage::Key));
         const auto &child = declaration ? *declaration : old->element;
-        return stage_child(draft, child, rstd::move(old), position, force, !seeds, environment, saved, descendants, overlays);
+        if (recycle && declaration && old && compatible(child.data(), old->element.data()))
+            for (const auto &previous : old->children)
+                recycle_parked(recycle_parked, *previous);
+        return stage_child(draft, child, rstd::move(old), position, force || recycle, !seeds, environment, saved, descendants, overlays, trace_slot);
     };
     if (request) {
         for (usize i {}; i < count; ++i) {
             const auto &slot = request->slots[i];
             if (slot.declaration && SubcomposeSlots::identity(*slot.declaration) != Some(Serial(slot.id)))
                 return Err(ComposeError(ComposeStage::Key));
-            auto staged = stage(slot.id, slot.declaration ? &*slot.declaration : nullptr, i);
+            auto staged = stage(slot.id, slot.declaration ? &*slot.declaration : nullptr, i, slot.recycle, tracing() && slot.origin != LazySlotOrigin::None ? &slot : nullptr);
             if (staged.is_err())
                 return staged;
         }
     } else {
+        usize recycle_seed {};
         for (usize i {}; i < count; ++i) {
             const auto &element = seeds ? (*seeds)[i] : instance.children[i]->element;
             const auto id = SubcomposeSlots::identity(element);
             if (!id)
                 return Err(ComposeError(ComposeStage::Key));
-            auto staged = stage(*id, seeds ? &element : nullptr, i);
+            const bool recycle = seeds && recycle_seed < draft.recycle_seeds.len() &&
+                                 draft.recycle_seeds[recycle_seed] == i;
+            if (recycle)
+                ++recycle_seed;
+            auto staged = stage(*id, seeds ? &element : nullptr, i, recycle);
             if (staged.is_err())
                 return staged;
         }
@@ -1994,9 +2009,60 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
     return Ok(empty {});
 }
 
+void ComposeBuild::trace_lazy_slot(const SubcomposeSlot &slot, const ComposeDraft &parent, const ElementData &child,
+                                   const ComposeInstance *old, const CompositionEnvironment &environment,
+                                   bool reconciled, bool shared) {
+    if (trace_.lazy_slots.len() >= lazy_trace_capacity_) {
+        if (trace_.lazy_slots_omitted != ~Serial {})
+            ++trace_.lazy_slots_omitted;
+        return;
+    }
+    LazySlotTraceEntry entry { .list = child.source, .origin = slot.origin, .reconciled = reconciled };
+    if (reconciled && slot.origin == LazySlotOrigin::Unchanged) {
+        if (!old) {
+            entry.cause = LazySlotCause::MissingInstance;
+        } else if (!shared) {
+            entry.cause = slot.replacement != LazySlotCause::None ? slot.replacement : LazySlotCause::NewDeclaration;
+            entry.trigger = parent.element.data().source;
+        } else if (parent.promoted) {
+            entry.cause = LazySlotCause::ParentPromoted;
+            entry.trigger = parent.element.data().source;
+        } else {
+            // Report the first invalidated descendant on the indexed route.
+            for (auto current = old; current;) {
+                entry.trigger = current->element.data().source;
+                if (slots->stamp(current->anchor)) {
+                    entry.cause = LazySlotCause::ScopeInvalidated;
+                    if (current->scope)
+                        entry.reason = invalidation_reason(*current->scope);
+                    break;
+                }
+                auto route = routes_.get(current->anchor);
+                if (!route)
+                    break;
+                if ((*route)->subcomposition) {
+                    entry.cause = LazySlotCause::NestedRequest;
+                    break;
+                }
+                auto &children = (*route)->children;
+                if (children.is_empty() || children[usize()] >= current->children.len())
+                    break;
+                current = current->children[children[usize()]].get();
+            }
+            if (entry.cause == LazySlotCause::None) {
+                entry.cause = environment.changed(old->inherited_reads.as_slice()) ? LazySlotCause::LocalsChanged
+                                                                                   : LazySlotCause::Unknown;
+                entry.trigger = old->element.data().source;
+            }
+        }
+    }
+    trace_.lazy_slots.push(rstd::move(entry));
+}
+
 auto ComposeBuild::stage_child(ComposeDraft &draft, const Element &declaration, Rc<ComposeInstance> old, usize position,
                                bool force, bool subcomposed, const CompositionEnvironment &environment,
-                               SavedScopeCursor saved, Vec<ComposeRoot> &descendants, Vec<ComposeRoot> &overlays)
+                               SavedScopeCursor saved, Vec<ComposeRoot> &descendants, Vec<ComposeRoot> &overlays,
+                               const SubcomposeSlot *trace_slot)
     -> ComposeResult<empty> {
     const auto &child = declaration.data();
     // A detached child did not inherit the enclosing saveable cursor.
@@ -2021,12 +2087,16 @@ auto ComposeBuild::stage_child(ComposeDraft &draft, const Element &declaration, 
             trace_retained(*old, RecomposeActivity::Skipped);
         committed_roots(*old, descendants);
         committed_overlays(*old, overlays);
+        if (trace_slot)
+            trace_lazy_slot(*trace_slot, draft, child, old.get(), environment, false, shared);
         draft.committed_children.push(rstd::move(old));
         return Ok(empty {});
     }
     const SavedPathFrame child_path { saved.path, &child, position };
     if (saved.item)
         saved.path = &child_path;
+    if (trace_slot)
+        trace_lazy_slot(*trace_slot, draft, child, old.get(), environment, true, shared);
     auto built = reconcile(declaration, rstd::move(old), child_force, environment, saved);
     if (built.is_err()) {
         auto error = built.unwrap_err();

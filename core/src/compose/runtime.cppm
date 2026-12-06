@@ -249,6 +249,9 @@ using SubcomposeIndex = rstd::collections::HashMap<Serial, usize>;
 struct SubcomposeSlot {
     Serial id;
     Option<Element> declaration; // Absent when the caller keeps the committed declaration.
+    bool recycle {};
+    LazySlotOrigin origin {};
+    LazySlotCause replacement {};
 };
 struct ComposeInstance {
     Serial anchor { new_session() }, parent {};
@@ -335,6 +338,7 @@ struct ComposeDraft {
     Vec<Rc<NativePayload>> native;
     Vec<Rc<ComposeDraft>> children;
     Vec<Rc<ComposeInstance>> committed_children;
+    Vec<usize> recycle_seeds;
     Option<Box<SubcomposeIndex>> subcompose_index;
     Vec<ComposeRoot> roots;
     Vec<UiId> resolved_roots;
@@ -362,6 +366,7 @@ class SubcomposeSlots {
     static auto identity(const Element &) -> Option<Serial>;
 
   public:
+    auto trace_enabled() const -> bool;
     auto submit(Vec<SubcomposeSlot>, CommitAction committed) const -> ComposeResult<empty>;
 };
 
@@ -393,7 +398,7 @@ class ComposeBuild {
     rstd::collections::HashMap<Serial, InvalidationRoute> routes_;
     rstd::collections::HashMap<Serial, empty> retired_anchors_;
     RecomposeTrace trace_;
-    usize trace_capacity_ {};
+    usize trace_capacity_ {}, lazy_trace_capacity_ {};
     Serial trace_generation_ {};
     friend class CompositionRuntime;
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
@@ -406,8 +411,11 @@ class ComposeBuild {
                        const CompositionEnvironment &, SavedScopeCursor, Vec<ComposeRoot> &, Vec<ComposeRoot> &)
         -> ComposeResult<empty>;
     auto stage_child(ComposeDraft &, const Element &, Rc<ComposeInstance>, usize, bool force, bool subcomposed,
-                     const CompositionEnvironment &, SavedScopeCursor, Vec<ComposeRoot> &, Vec<ComposeRoot> &)
+                     const CompositionEnvironment &, SavedScopeCursor, Vec<ComposeRoot> &, Vec<ComposeRoot> &,
+                     const SubcomposeSlot *trace_slot = nullptr)
         -> ComposeResult<empty>;
+    void trace_lazy_slot(const SubcomposeSlot &, const ComposeDraft &, const ElementData &, const ComposeInstance *,
+                         const CompositionEnvironment &, bool reconciled, bool shared);
     void on_subcompose_commit(Serial anchor, const Rc<SlotTable::SubcomposeRequest> &);
     auto route_children(ComposeDraft &, Vec<ComposeRoot> roots, Vec<ComposeRoot> overlays) -> ComposeResult<empty>;
     auto reconcile_modifiers(ComposeDraft &, const Vec<Rc<AttachedBehaviorSlot>> &, const Vec<BehaviorDeclaration> &,
@@ -736,8 +744,12 @@ class PrepareContext {
     ComposeDraft &draft_;
     friend struct detail::SubcomposeSlotsAccess;
 
-    auto subcompose_slots() -> SubcomposeSlots {
+    auto subcompose_slots(const Vec<usize> &recycle_seeds) -> SubcomposeSlots {
         draft_.subcompose_slots = true;
+        // Seed operations belong to a new adapter, not later visits to the same adapter.
+        if (!recycle_seeds.is_empty() && !draft_.fresh &&
+            draft_.instance->element.data().adapter.get() != draft_.element.data().adapter.get())
+            draft_.recycle_seeds = recycle_seeds.clone();
         SubcomposeSlots slots;
         slots.runtime_ = build_.runtime;
         slots.parent_ = draft_.instance.downgrade();

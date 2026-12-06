@@ -226,7 +226,6 @@ struct ElementData {
     RecomposeReason activation_reason {};
     OverlayRole overlay { OverlayRole::None };
     bool retain_native {};
-    bool recycle_children {};
     bool reuse_when_shared {};
     bool precompose {};
     bool invalid {};

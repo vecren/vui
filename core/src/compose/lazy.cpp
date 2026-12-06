@@ -37,7 +37,9 @@ struct Impl<vui::Paint, vui::compose::LazyRangePaint> : ImplBase<vui::compose::L
 namespace vui::compose {
 namespace detail {
 struct SubcomposeSlotsAccess {
-    static auto bind(PrepareContext &context) -> SubcomposeSlots { return context.subcompose_slots(); }
+    static auto bind(PrepareContext &context, const Vec<usize> &recycle_seeds) -> SubcomposeSlots {
+        return context.subcompose_slots(recycle_seeds);
+    }
 };
 } // namespace detail
 
@@ -214,11 +216,11 @@ struct LazySlot {
     Serial id {};
     Kind kind { Kind::Active };
     Option<LayoutConstraints> premeasure;
-    bool recycle {};
+    bool recycle {}; // Pending in slot selection; moved into the window operation before commit.
     Option<bool> moving_before;
     auto placed() const -> bool { return kind <= Kind::Moving; }
     auto cacheable_wrapper() const -> bool {
-        return kind == Kind::Active && !premeasure && !recycle && !moving_before;
+        return kind == Kind::Active && !premeasure && !moving_before;
     }
     friend auto operator==(const LazySlot &, const LazySlot &) -> bool = default;
 };
@@ -231,6 +233,7 @@ using LazyWrapperCache = rstd::collections::HashMap<Serial, CachedLazyWrapper>;
 
 struct LazyWindowDraft {
     Vec<LazySlot> slots;
+    Vec<usize> recycle_seeds;
     LazyWrapperCache wrappers;
     Vec<Element> children;
     Vec<SubcomposeSlot> requested;
@@ -1763,22 +1766,61 @@ class LazyRuntime {
             window.requested.reserve(window.slots.len() + usize(1));
         else
             window.children.reserve(window.slots.len() + usize(1));
+        const bool trace = submit_slots && subcompose_.trace_enabled();
+        const bool same_content = trace && content.identity() == content_.identity() && options == options_;
+        const auto add_request = [&](const LazySlot &slot, Option<Element> declaration, bool recycle = false) {
+            SubcomposeSlot request { slot.id, rstd::move(declaration), recycle };
+            if (trace && slot.kind == LazySlot::Kind::Active) {
+                request.origin = recycle ? LazySlotOrigin::Recycled : LazySlotOrigin::First;
+                if (!recycle) {
+                    if (same_content)
+                        for (const auto &pending : prefetched_)
+                            if (pending.slot.id == slot.id && pending.slot.key == slot.key) {
+                                request.origin = LazySlotOrigin::Prefetched;
+                                break;
+                            }
+                    if (request.origin == LazySlotOrigin::First)
+                        for (const auto &previous : slots_in_use_) {
+                            if (previous.id != slot.id || previous.key != slot.key)
+                                continue;
+                            if (previous.kind == LazySlot::Kind::Prefetched)
+                                request.origin = LazySlotOrigin::Prefetched;
+                            else if (!previous.placed())
+                                request.origin = LazySlotOrigin::Retained;
+                            else
+                                request.origin = same_content && previous == slot ? LazySlotOrigin::Unchanged
+                                                                                  : LazySlotOrigin::Changed;
+                            break;
+                        }
+                }
+                if (request.origin == LazySlotOrigin::Unchanged && request.declaration &&
+                    request.replacement == LazySlotCause::None)
+                    request.replacement = !cache_wrappers   ? LazySlotCause::WrapperCacheDisabled
+                                          : !reuse_wrappers ? LazySlotCause::WrapperCacheStale
+                                                            : LazySlotCause::WrapperCacheMiss;
+            }
+            window.requested.push(rstd::move(request));
+        };
         for (usize i {}; i < window.slots.len(); ++i) {
-            const auto &slot = window.slots[i];
+            auto &slot = window.slots[i];
+            const bool recycle = rstd::exchange(slot.recycle, false);
             const bool cacheable = cache_wrappers && slot.cacheable_wrapper();
-            const auto *cached = cacheable && reuse_wrappers ? committed_wrapper(slot) : nullptr;
+            const auto *cached = cacheable && reuse_wrappers && !recycle ? committed_wrapper(slot) : nullptr;
             if (cached && submit_slots) {
                 window.wrappers.insert(slot.id, CachedLazyWrapper { i, *cached });
-                window.requested.push({ slot.id, None() });
+                add_request(slot, None());
                 continue;
             }
             auto wrapper = cached ? Element(*cached) : make_lazy_wrapper(owner, content, slot, source);
             if (cacheable)
                 window.wrappers.insert(slot.id, CachedLazyWrapper { i, wrapper });
             if (submit_slots)
-                window.requested.push({ slot.id, Some(rstd::move(wrapper)) });
-            else
+                add_request(slot, Some(rstd::move(wrapper)), recycle);
+            else {
+                if (recycle)
+                    window.recycle_seeds.push(usize(i));
                 window.children.push(rstd::move(wrapper));
+            }
         }
         if (submit_slots)
             window.requested.push({ LazyItemAnimator::layer_slot, None() });
@@ -2490,12 +2532,14 @@ auto parent(UiDocument &document, UiId id) -> Result<UiId, UiError> {
 
 struct LazyElement {
     Rc<LazyRuntime> runtime;
+    Vec<usize> recycle_seeds;
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
         auto node = previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
         context.style(node, style);
         if (context.activating())
             context.edit().layout(node, LazyLayout { runtime.clone() });
-        context.on_mount([runtime = runtime, target = context.target(), prefetch = context.detached_children(), subcompose = detail::SubcomposeSlotsAccess::bind(context)](CommittedContext &committed) mutable
+        auto slots = detail::SubcomposeSlotsAccess::bind(context, recycle_seeds);
+        context.on_mount([runtime = runtime, target = context.target(), prefetch = context.detached_children(), subcompose = rstd::move(slots)](CommittedContext &committed) mutable
                              -> ComposeResult<EffectLease> {
             const auto node = rstd_try(committed.resolve(target));
             auto &document = committed.session().document();
@@ -2551,7 +2595,6 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
     if (slot.kind != LazySlot::Kind::Spare) {
         auto data = rstd::rc::make_rc<ElementData>(wrapper.data());
         data.get()->locals.push(lazy_parent_pin.provides(runtime->pin_context(runtime, slot.key)));
-        data.get()->recycle_children = slot.recycle;
         data.get()->reuse_when_shared = slot.cacheable_wrapper();
         wrapper = Element(rstd::move(data));
     }
@@ -2625,7 +2668,7 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                                  .motion = motion,
                                  .user_scroll_enabled = options.user_scroll_enabled,
                                  .reverse_semantics = options.reverse_layout };
-            auto body = element(LazyElement { runtime }, rstd::move(window.children), source);
+            auto body = element(LazyElement { runtime, rstd::move(window.recycle_seeds) }, rstd::move(window.children), source);
             auto style = NodeStyleBuilder {};
             if (horizontal)
                 style.horizontal(Alignment::Stretch);

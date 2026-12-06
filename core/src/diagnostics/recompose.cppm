@@ -67,8 +67,41 @@ struct RecomposeTraceEntry {
         return (unsigned(reason) & unsigned(flag)) != 0;
     }
 };
+enum class LazySlotOrigin : unsigned {
+    None,
+    First,
+    Prefetched,
+    Retained,
+    Recycled,
+    Changed,
+    Unchanged,
+    Count,
+};
+enum class LazySlotCause {
+    None,
+    MissingInstance,
+    NewDeclaration,
+    WrapperCacheDisabled,
+    WrapperCacheStale,
+    WrapperCacheMiss,
+    RecycleMarkerCleared,
+    ParentPromoted,
+    ScopeInvalidated,
+    NestedRequest,
+    LocalsChanged,
+    Unknown,
+};
+struct LazySlotTraceEntry {
+    rstd::source_location list, trigger;
+    LazySlotOrigin origin {};
+    LazySlotCause cause {};
+    RecomposeReason reason {};
+    bool reconciled {};
+};
 struct RecomposeTrace {
     Vec<RecomposeTraceEntry> entries;
     Serial omitted {};
+    Vec<LazySlotTraceEntry> lazy_slots;
+    Serial lazy_slots_omitted {};
 };
 }
