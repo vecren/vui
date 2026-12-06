@@ -2906,7 +2906,8 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
         return used.visit([&](Index index) -> Result<empty, Error> {
             auto &page = cache.pages[usize(index)];
             if (!page.gpu) {
-                page.gpu = Some(rstd_try(make_sampled(textures, { page.width, page.height }, page.texture_format())));
+                page.gpu = Some(rstd_try(make_sampled(textures, { page.width, page.height }, page.texture_format(),
+                                                       tex::TextureMemoryPurpose::GlyphAtlas)));
                 (*page.gpu)->bytes = page.byte_size();
                 cache.stats.gpu_bytes += page.byte_size();
             }

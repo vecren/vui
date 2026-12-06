@@ -5,7 +5,8 @@ import :sampled;
 using namespace rstd::prelude;
 
 namespace vui::gpu::detail {
-auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format, Index mip_levels)
+auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format,
+                  vrento::texture::TextureMemoryPurpose purpose, Index mip_levels)
     -> Result<rstd::sync::Arc<SampledImage>, Error> {
     const auto &device = textures.session().device();
     auto features = device.gpu().GetFormatProperties(vk::ToVkType(format)).optimalTilingFeatures;
@@ -17,6 +18,7 @@ auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::Textu
     info.extent = { extent.width, extent.height, 1 };
     info.mip_levels = mip_levels;
     info.format = format;
+    info.memory_purpose = purpose;
     auto image = rstd_try(textures.CreateTexture(info), Err(Error { Stage::Allocation, VkResult(_e.native) }));
     auto view = rstd_try(textures.CreateView(image, {}), Err(Error { Stage::Allocation, VkResult(_e.native) }));
     auto binding = rstd::sync::Arc<dyn<vk::GraphBinding>>::make(vk::GraphTextureBinding(view));

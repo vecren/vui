@@ -74,7 +74,7 @@ void ThreadedFrames::observe_diagnostic_completion(DiagnosticCompletion completi
         if (interval_ns >= 1'000'000'000) {
             diagnostics.intervals_ms.clear();
         } else {
-            if (diagnostics.intervals_ms.len() == usize(32))
+            if (diagnostics.intervals_ms.len() == detail::diagnostic_history_capacity)
                 (void)diagnostics.intervals_ms.remove(usize(0));
             diagnostics.intervals_ms.push(Scalar(interval_ns / 1'000'000.));
         }
@@ -97,10 +97,7 @@ auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
         sample.items = completion->items;
         sample.batches = completion->batches;
     }
-    if (auto &memory = snapshot_.gpu_memory; memory) {
-        sample.gpu_bytes = Some(memory->usage_bytes);
-        sample.allocator_memory = memory->source == vrento::vulkan::GpuMemorySource::Allocator;
-    }
+    sample.gpu_memory = snapshot_.gpu_memory;
     sample.image_loader = default_image_loader().stats();
     sample.image_cache = snapshot_.images;
     return diagnostics.overlay.draw(diagnostic_surface_, {}, sample);

@@ -15,7 +15,8 @@ struct SampledImage {
     Serial bytes {};
     Option<ImageSampler> nearest {}, linear {};
 };
-auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format, Index mip_levels = 1)
+auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format,
+                  vrento::texture::TextureMemoryPurpose purpose, Index mip_levels = 1)
     -> Result<rstd::sync::Arc<SampledImage>, Error>;
 auto make_upload(rstd::sync::Arc<SampledImage> image, slice<unsigned char> pixels, Index mip = 0)
     -> Result<vrento::texture::TextureUpload, Error>;

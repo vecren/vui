@@ -112,6 +112,7 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
     image.extent = { extent.width, extent.height, 1 };
     image.format = format;
     image.samples = samples;
+    image.memory_purpose = tex::TextureMemoryPurpose::RenderTarget;
     image.usage = tex::is_depth_stencil(aspect) ? tex::Usage::DepthAttachment : tex::Usage::ColorAttachment;
     if (aspect == tex::Aspect::Color && samples == 1)
         image.usage = image.usage | tex::Usage::Sampled | tex::Usage::TransferSource;
@@ -156,8 +157,7 @@ auto FrameResources::buffer(const vk::Device &device, Serial bytes, FrameBufferK
                  : kind == FrameBufferKind::Uniform ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
                                                     : VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     auto request = kind == FrameBufferKind::Readback ? vvk::MemoryRequest::Readback() : vvk::MemoryRequest::Upload();
-    auto allocation =
-        rstd_try(device.memory_allocator().create_buffer(info, request), Err(allocation_failure(_e.api_result)));
+    auto allocation = rstd_try(device.create_buffer(info, request), Err(allocation_failure(_e.api_result)));
     FrameBuffer result { rstd::move(allocation), capacity, kind };
     ++stats.buffer_allocations;
     stats.buffer_bytes += capacity;
