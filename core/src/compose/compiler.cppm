@@ -99,8 +99,22 @@ struct Arguments final : ComponentParameters {
 consteval auto source(Serial id, const char *file, const char *function, unsigned line, unsigned column) -> CallSite {
     return { id, rstd::source_location::current(file, function, line, column) };
 }
+#if LITO_FEAT_COMPOSE_STATISTICS
+[[clang::annotate("vui.compose.named-source.v1")]]
+consteval auto named_source(Serial id, const char *file, const char *function, unsigned line, unsigned column,
+                            const char *diagnostic_name) -> CallSite {
+    auto site = source(id, file, function, line, column);
+    site.diagnostic_name = diagnostic_name;
+    return site;
+}
+#endif
 inline auto identity(CallSite site) -> CallIdentity {
-    return current() ? current()->identity(site.id) : CallIdentity { site.id, 0 };
+    auto *context = current();
+    auto value = context ? context->identity(site.id) : CallIdentity { site.id, 0 };
+#if LITO_FEAT_COMPOSE_STATISTICS
+    value.diagnostic_name = site.diagnostic_name;
+#endif
+    return value;
 }
 template <class Tag, class Signature, class F>
 struct Invocation {
@@ -135,7 +149,7 @@ struct Invocation {
         require(site.id != 0, "compose invocation requires a compiler site"_str, site.source);
         auto *context = current();
         if (context && context->synchronous())
-            return context->invoke(context->identity(site.id), rstd::any::TypeId::of<Tag>(), site.source, { this, evaluate, retain, restart, Signature::comparable });
+            return context->invoke(identity(site), rstd::any::TypeId::of<Tag>(), site.source, { this, evaluate, retain, restart, Signature::comparable });
         auto data = make_composition_rc<ElementData>();
         data.get()->kind = ElementKind::Component;
         data.get()->identity = Some(identity(site));

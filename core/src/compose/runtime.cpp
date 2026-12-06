@@ -2,6 +2,7 @@ module vui.compose;
 import :modifier.chain;
 import :types;
 import :runtime;
+import :statistics;
 using namespace rstd::prelude;
 using vui::compose::detail::make_composition_rc;
 using vui::compose::detail::composition_allocator;
@@ -28,7 +29,12 @@ auto invalidation_reason(const ScopeState &scope) -> RecomposeReason {
 }
 
 void ComposeBuild::trace_scope(const ScopeState &scope, source_location source, RecomposeActivity activity,
-                               RecomposeReason reason, bool precompose) {
+                               RecomposeReason reason, bool precompose, [[maybe_unused]] const ElementData *element) {
+#if LITO_FEAT_COMPOSE_STATISTICS
+    if (statistics_)
+        statistics_.get()->scope(source, element ? element->diagnostic_call_name() : nullptr, activity,
+                                 precompose || speculative);
+#endif
     if (!tracing())
         return;
     if (trace_.entries.len() >= trace_capacity_) {
@@ -42,11 +48,20 @@ void ComposeBuild::trace_scope(const ScopeState &scope, source_location source, 
 }
 
 void ComposeBuild::trace_retained(const ComposeInstance &instance, RecomposeActivity activity) {
-    if (tracing() && instance.scope)
-        trace_scope(*instance.scope.get(), instance.element.data().source, activity, {}, instance.element.data().precompose);
+    if ((tracing()
+#if LITO_FEAT_COMPOSE_STATISTICS
+         || statistics_
+#endif
+        ) && instance.scope)
+        trace_scope(*instance.scope.get(), instance.element.data().source, activity, {}, instance.element.data().precompose,
+                    &instance.element.data());
 }
 
 void CompositionRuntime::stage_trace(ComposeBuild &build) const {
+#if LITO_FEAT_COMPOSE_STATISTICS
+    if (auto value = statistics_.upgrade(); value && (*value)->active)
+        build.statistics_ = value.take().unwrap();
+#endif
     if (trace_capacity_ == usize())
         return;
     build.trace_capacity_ = trace_capacity_ - trace_.entries.len();
@@ -270,14 +285,26 @@ void ComposeBuild::index_invalidations() {
 
 void ComposeBuild::on_subcompose_commit(Serial anchor, const Rc<SlotTable::SubcomposeRequest> &request) {
     actions.push(CommitAction::make(
-        [table = slots.clone(), anchor, request = request.clone()](CommittedContext &context) mutable
+        [table = slots.clone(), anchor, request = request.clone()
+#if LITO_FEAT_COMPOSE_STATISTICS
+         , statistics = statistics_.downgrade()
+#endif
+        ](CommittedContext &context) mutable
             -> ComposeResult<empty> {
             auto &pending = table.get()->subcompositions_;
             auto current = pending.get(anchor);
             if (!current || (*current)->get() != request.get())
                 return Ok(empty {});
             pending.remove(anchor);
-            return (*request.get()->committed)(context);
+            auto result = (*request.get()->committed)(context);
+#if LITO_FEAT_COMPOSE_STATISTICS
+            if (result.is_ok())
+                if (auto value = statistics.upgrade())
+                    if (auto *parent = table->group(anchor))
+                        if (auto *row = value->get()->window(parent->element.data().source, request->cause))
+                            ++row->committed;
+#endif
+            return result;
         }));
 }
 
@@ -744,7 +771,8 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
                 const auto &old = (*previous)->element.data();
                 if (data->parameters->type() == old.parameters->type() && data->parameters->equal(*old.parameters)) {
                     ++build_.skipped;
-                    build_.trace_scope(*scope.get(), source, RecomposeActivity::Skipped);
+                    build_.trace_scope(*scope.get(), source, RecomposeActivity::Skipped, {}, false,
+                                       data.get());
                     data.get()->children.push(Element(*(*previous)->output));
                     data.get()->evaluated_call = build_.evaluated_calls.len();
                     build_.evaluated_calls.push({ None(), rstd::move(scope) });
@@ -762,7 +790,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     CompositionContext context(build_, *staged, environment_, saved);
     compiler::Activation activation(context);
     ++build_.evaluations;
-    build_.trace_scope(*scope.get(), source, RecomposeActivity::Evaluated, reason);
+    build_.trace_scope(*scope.get(), source, RecomposeActivity::Evaluated, reason, false, data.get());
     auto output = [&] {
         try {
             return invocation.evaluate(invocation.arguments);
@@ -1310,16 +1338,31 @@ auto DetachedChildren::prepare(UiSession &session, Element child) const -> bool 
     return runtime && parent && runtime->get()->prepare_detached(session, *parent->get(), rstd::move(child));
 }
 
-auto CompositionRuntime::submit_slots(const ComposeInstance &parent, Vec<SubcomposeSlot> slots, CommitAction committed)
+auto CompositionRuntime::submit_slots(const ComposeInstance &parent, Vec<SubcomposeSlot> slots, CommitAction committed,
+                                      [[maybe_unused]] LazyWindowCause cause)
     -> ComposeResult<empty> {
     if (signal->closed || !signal->lifetime.alive() || !parent.subcompose_index || parent.detached ||
         parent.element.data().precompose || slots_->group(parent.anchor) != &parent || !parent.id ||
         !signal->document->valid(*parent.id))
         return Err(ComposeError(ComposeStage::Closed));
+#if LITO_FEAT_COMPOSE_STATISTICS
+    if (auto value = statistics_.upgrade(); value && (*value)->active) {
+        const auto source = parent.element.data().source;
+        if (auto previous = slots_->subcompositions_.get(parent.anchor))
+            if (auto *row = value->get()->window(source, (**previous)->cause))
+                ++row->replaced;
+        if (auto *row = value->get()->window(source, cause))
+            ++row->requested;
+    }
+#endif
     slots_.get()->subcompositions_.insert(
         parent.anchor,
         make_composition_rc<SlotTable::SubcomposeRequest>(
-            SlotTable::SubcomposeRequest { rstd::move(slots), rstd::move(committed) }));
+            SlotTable::SubcomposeRequest { rstd::move(slots), rstd::move(committed)
+#if LITO_FEAT_COMPOSE_STATISTICS
+                                           , cause
+#endif
+            }));
     signal.get()->invalidate();
     return Ok(empty {});
 }
@@ -1336,12 +1379,22 @@ auto SubcomposeSlots::trace_enabled() const -> bool {
     return runtime && (*runtime)->trace_capacity_ != usize();
 }
 
-auto SubcomposeSlots::submit(Vec<SubcomposeSlot> slots, CommitAction committed) const -> ComposeResult<empty> {
+auto SubcomposeSlots::statistics_enabled() const -> bool {
+#if LITO_FEAT_COMPOSE_STATISTICS
+    if (auto runtime = runtime_.upgrade())
+        if (auto statistics = (*runtime)->statistics_.upgrade())
+            return (*statistics)->active;
+#endif
+    return false;
+}
+
+auto SubcomposeSlots::submit(Vec<SubcomposeSlot> slots, CommitAction committed, LazyWindowCause cause) const
+    -> ComposeResult<empty> {
     auto runtime = runtime_.upgrade();
     auto parent = parent_.upgrade();
     if (!runtime || !parent)
         return Err(ComposeError(ComposeStage::Closed));
-    return runtime->get()->submit_slots(*parent->get(), rstd::move(slots), rstd::move(committed));
+    return runtime->get()->submit_slots(*parent->get(), rstd::move(slots), rstd::move(committed), cause);
 }
 
 void DetachedChildren::cancel(UiSession &session, const Key &key) const {
@@ -1596,6 +1649,9 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
         data.get()->component_type = rstd::any::TypeId::of<RootTag>();
         data.get()->view = content_;
         data.get()->source = content_source_;
+#if LITO_FEAT_COMPOSE_STATISTICS
+        data.get()->diagnostic_label = "WindowRoot";
+#endif
         return Element(rstd::move(data));
     }();
     auto built = build.reconcile(rstd::move(content), root.clone(), force);
@@ -1777,7 +1833,20 @@ auto CompositionRuntime::update(UiSession &session) -> Result<empty, UiError> {
     ++attempt_;
     signal.get()->published = false;
     signal.get()->attempt = attempt_;
+#if LITO_FEAT_COMPOSE_STATISTICS
+    auto statistics = statistics_.upgrade();
+    if (statistics && (*statistics)->active)
+        ++statistics->get()->transactions.started;
+#endif
     auto result = perform(session);
+#if LITO_FEAT_COMPOSE_STATISTICS
+    if (statistics && (*statistics)->active) {
+        if (signal->published)
+            ++statistics->get()->transactions.committed;
+        else if (result.is_err())
+            ++statistics->get()->transactions.failed;
+    }
+#endif
     if (result.is_ok())
         last_ = Some(result.unwrap());
     else {
@@ -1787,6 +1856,19 @@ auto CompositionRuntime::update(UiSession &session) -> Result<empty, UiError> {
         signal.get()->report(rstd::move(error));
     }
     return Ok(empty {});
+}
+
+auto Composition::start_statistics([[maybe_unused]] StatisticsOptions options) -> Option<StatisticsSession> {
+#if LITO_FEAT_COMPOSE_STATISTICS
+    if (runtime_ && !runtime_->signal->closed) {
+        if (auto previous = runtime_->statistics_.upgrade(); previous && (*previous)->active)
+            return None();
+        auto state = make_composition_rc<detail::StatisticsState>(options);
+        runtime_.get()->statistics_ = state.downgrade();
+        return Some(StatisticsSession(rstd::move(state)));
+    }
+#endif
+    return None();
 }
 
 void CompositionRuntime::retry_effects() {
@@ -2045,9 +2127,21 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
             const auto &slot = request->slots[i];
             if (slot.declaration && SubcomposeSlots::identity(*slot.declaration) != Some(Serial(slot.id)))
                 return Err(ComposeError(ComposeStage::Key));
+#if LITO_FEAT_COMPOSE_STATISTICS
+            const auto before = draft.children.len();
+#endif
             auto staged = stage(slot.id, slot.declaration ? &*slot.declaration : nullptr, i, slot.recycle, tracing() && slot.origin != LazySlotOrigin::None ? &slot : nullptr);
             if (staged.is_err())
                 return staged;
+#if LITO_FEAT_COMPOSE_STATISTICS
+            if (statistics_)
+                if (auto *row = statistics_.get()->window(instance.element.data().source, request->cause)) {
+                    if (draft.children.len() != before)
+                        ++row->reconciled;
+                    else
+                        ++row->skipped;
+                }
+#endif
         }
     } else {
         usize recycle_seed {};
@@ -2522,7 +2616,11 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 if (read.is_err())
                     return Err(ComposeError(ComposeStage::Evaluation, Some(read.unwrap_err())));
                 auto guard = read.unwrap();
-                if (tracing()) {
+                if (tracing()
+#if LITO_FEAT_COMPOSE_STATISTICS
+                    || statistics_
+#endif
+                ) {
                     auto reason = invalidation_reason(*scope) | activation;
                     if (!draft.instance->scope)
                         reason = reason | RecomposeReason::NewScope;
@@ -2530,7 +2628,8 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                         reason = reason | RecomposeReason::LocalsChanged;
                     if (parameters_changed)
                         reason = reason | RecomposeReason::ParametersChanged;
-                    trace_scope(*scope.get(), data.source, RecomposeActivity::Evaluated, reason, data.precompose);
+                    trace_scope(*scope.get(), data.source, RecomposeActivity::Evaluated, reason, data.precompose,
+                                &data);
                 }
                 try {
                     return Ok(evaluate.get()->invoke->operator()(context));
@@ -2560,7 +2659,8 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         else if (!data.precompose)
             return Err(ComposeError(ComposeStage::Type));
         if (!evaluated && !needs_evaluation)
-            trace_scope(*scope.get(), data.source, parameters_equal ? RecomposeActivity::Skipped : RecomposeActivity::Visited, activation, data.precompose);
+            trace_scope(*scope.get(), data.source, parameters_equal ? RecomposeActivity::Skipped : RecomposeActivity::Visited,
+                        activation, data.precompose, &data);
         if (draft.scope)
             for (auto &action : (**draft.scope).actions)
                 actions.push(rstd::move(action));

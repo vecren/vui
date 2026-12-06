@@ -52,12 +52,16 @@ class Key {
 struct CallSite {
     Serial id {};
     rstd::source_location source;
+    const char *diagnostic_name {};
 };
 struct CallIdentity {
     Serial site {}, occurrence {};
     Vec<Key> groups;
+    // Optional static label; it does not participate in identity or keys.
+    const char *diagnostic_name {};
     explicit CallIdentity(Serial value = 0, Serial index = 0) : site(value), occurrence(index) {}
-    CallIdentity(const CallIdentity &other) : site(other.site), occurrence(other.occurrence) {
+    CallIdentity(const CallIdentity &other)
+        : site(other.site), occurrence(other.occurrence), diagnostic_name(other.diagnostic_name) {
         for (const auto &key : other.groups)
             groups.push(Key(key));
     }
@@ -66,6 +70,7 @@ struct CallIdentity {
         site = other.site;
         occurrence = other.occurrence;
         groups = rstd::move(other.groups);
+        diagnostic_name = other.diagnostic_name;
         return *this;
     }
     auto same_group(const CallIdentity &other) const -> bool;

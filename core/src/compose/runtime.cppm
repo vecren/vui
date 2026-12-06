@@ -5,6 +5,7 @@ import :modifier.element;
 import :modifier.node;
 import :saveable;
 import :types;
+export import :statistics;
 using namespace rstd::prelude;
 using vui::compose::detail::make_composition_rc;
 using vui::compose::detail::composition_allocator;
@@ -294,6 +295,9 @@ class SlotTable {
     struct SubcomposeRequest {
         Vec<SubcomposeSlot> slots;
         CommitAction committed;
+#if LITO_FEAT_COMPOSE_STATISTICS
+        LazyWindowCause cause {};
+#endif
     };
     CompositionMap<Serial, ComposeInstance *> groups_ = decltype(groups_)::make_in(composition_allocator());
     CompositionMap<Serial, Serial> invalidations_ = decltype(invalidations_)::make_in(composition_allocator());
@@ -371,7 +375,9 @@ class SubcomposeSlots {
 
   public:
     auto trace_enabled() const -> bool;
-    auto submit(Vec<SubcomposeSlot>, CommitAction committed) const -> ComposeResult<empty>;
+    auto statistics_enabled() const -> bool;
+    auto submit(Vec<SubcomposeSlot>, CommitAction committed, LazyWindowCause cause = LazyWindowCause::Normal) const
+        -> ComposeResult<empty>;
 };
 
 class DetachedChildren {
@@ -404,6 +410,9 @@ class ComposeBuild {
     RecomposeTrace trace_;
     usize trace_capacity_ {}, lazy_trace_capacity_ {};
     Serial trace_generation_ {};
+#if LITO_FEAT_COMPOSE_STATISTICS
+    Rc<detail::StatisticsState> statistics_;
+#endif
     friend class CompositionRuntime;
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
     auto reconcile_children(ComposeDraft &, const Vec<usize> &, CompositionEnvironment, SavedScopeCursor)
@@ -456,7 +465,8 @@ class ComposeBuild {
         : session(ui), runtime(composition), tree_owner(owner), local(graph), signal(rstd::move(source)), slots(table.clone()),
           edit(owner.access()), precompose_budget(budget) {}
     auto tracing() const -> bool { return trace_generation_ != 0; }
-    void trace_scope(const ScopeState &, rstd::source_location, RecomposeActivity, RecomposeReason = {}, bool = false);
+    void trace_scope(const ScopeState &, rstd::source_location, RecomposeActivity, RecomposeReason = {}, bool = false,
+                     const ElementData *element = nullptr);
     void trace_retained(const ComposeInstance &, RecomposeActivity);
     auto observe(vui::state::GraphView graph) -> ComposeResult<vui::state::ObservationBatch *>;
     void retire(Rc<ComposeInstance> instance) {
@@ -872,6 +882,9 @@ class CompositionRuntime {
     RecomposeTrace trace_;
     usize trace_capacity_ {};
     Serial trace_generation_ {};
+#if LITO_FEAT_COMPOSE_STATISTICS
+    rstd::rc::Weak<detail::StatisticsState> statistics_;
+#endif
     void stage_trace(ComposeBuild &) const;
     void publish_trace(ComposeBuild &, Serial revision);
     static void cleanup(const Rc<ComposeInstance> &instance, const ComposeBuild *retained = nullptr);
@@ -909,7 +922,7 @@ class CompositionRuntime {
                 bool speculative = false, const rstd::source_location *component = nullptr)
         -> bool;
     void park(const Rc<ComposeInstance> &instance, const ComposeBuild &retained);
-    auto submit_slots(const ComposeInstance &, Vec<SubcomposeSlot>, CommitAction) -> ComposeResult<empty>;
+    auto submit_slots(const ComposeInstance &, Vec<SubcomposeSlot>, CommitAction, LazyWindowCause) -> ComposeResult<empty>;
     auto publish_detached(ComposeBuild &, ComposeDraft &, Serial parent, usize position, UiCommitReport &) -> bool;
     auto prepare_detached(UiSession &, ComposeInstance &, Element) -> bool;
     void cancel_detached(UiSession &, ComposeInstance &, const Key &);
@@ -1003,6 +1016,7 @@ class Composition {
     auto take_diagnostics() -> ComposeDiagnostics {
         return runtime_ ? runtime_.get()->take_diagnostics() : ComposeDiagnostics {};
     }
+    auto start_statistics(StatisticsOptions = {}) -> Option<StatisticsSession>;
     // Reconfiguring clears buffered entries. Zero disables tracing.
     void enable_recompose_trace(usize capacity = usize(4096)) {
         if (runtime_)

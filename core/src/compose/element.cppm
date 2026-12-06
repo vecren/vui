@@ -184,6 +184,8 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto color(Color) && -> Element;
     auto key(Key) const & -> Element;
     auto key(Key) && -> Element;
+    // The label must have static storage duration.
+    auto diagnostic_name(const char *) && -> Element;
     auto identity(CallIdentity) const & -> Element;
     auto identity(CallIdentity) && -> Element;
     auto reference(NodeRef) const & -> Element;
@@ -233,8 +235,12 @@ struct ElementData {
     bool precompose {};
     bool invalid {};
     rstd::source_location source;
+    const char *diagnostic_label {};
     ElementData() = default;
     ElementData(const ElementData &other);
+    auto diagnostic_call_name() const -> const char * {
+        return diagnostic_label ? diagnostic_label : identity ? identity->diagnostic_name : nullptr;
+    }
 };
 auto set_overlay_role(Element, OverlayRole) -> Element;
 inline Element::Element() : data_(make_composition_rc<ElementData>()) {}
@@ -282,6 +288,11 @@ inline auto Element::behavior(BehaviorDeclaration value) const & -> Element {
 inline auto Element::key(Key value) && -> Element {
     auto next = rstd::move(*this).owned();
     next.data_.get()->key = Some(rstd::move(value));
+    return next;
+}
+inline auto Element::diagnostic_name(const char *name) && -> Element {
+    auto next = rstd::move(*this).owned();
+    next.data_.get()->diagnostic_label = name;
     return next;
 }
 inline auto Element::identity(CallIdentity value) && -> Element {

@@ -47,7 +47,7 @@ ElementData::ElementData(const ElementData &other)
       saved_item(other.saved_item ? Some(SavedItemSource(*other.saved_item)) : None<SavedItemSource>()),
       activation_reason(other.activation_reason), overlay(other.overlay),
       retain_native(other.retain_native), reuse_when_shared(other.reuse_when_shared), precompose(other.precompose),
-      invalid(other.invalid), source(other.source) {
+      invalid(other.invalid), source(other.source), diagnostic_label(other.diagnostic_label) {
     if (other.image.is_some()) {
         const auto &source = *other.image;
         image = Some(UiImageValue { source.data.is_some() ? Some(ImageData(*source.data)) : None<ImageData>(), source.fit, source.sampling, source.tint, source.radial });

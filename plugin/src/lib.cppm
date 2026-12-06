@@ -91,6 +91,8 @@ class Consumer final : public clang::ASTConsumer {
     clang::FunctionTemplateDecl *invoke_ {};
     clang::FunctionTemplateDecl *memo_action_input_ {};
     clang::FunctionDecl *source_ {};
+    clang::FunctionDecl *named_source_ {};
+    bool looked_up_named_source_ {};
     struct Region {
         std::uint64_t identity;
         unsigned next {};
@@ -180,10 +182,22 @@ class Consumer final : public clang::ASTConsumer {
         return clang::IntegerLiteral::Create(context, llvm::APInt(context.getTypeSize(type), value), type, location);
     }
     auto site(Region &region) -> std::uint64_t { return hash(std::to_string(++region.next), region.identity); }
-    auto call_site(Region &region, clang::SourceLocation location) -> clang::Expr * {
-        if (!source_)
-            source_ = llvm::dyn_cast_or_null<clang::FunctionDecl>(intrinsic("source", "vui.compose.source.v2"));
-        if (!source_) {
+    auto call_site(Region &region, clang::SourceLocation location, llvm::StringRef name = {}) -> clang::Expr * {
+        clang::FunctionDecl *helper = nullptr;
+        if (!name.empty()) {
+            if (!looked_up_named_source_) {
+                named_source_ = llvm::dyn_cast_or_null<clang::FunctionDecl>(
+                    intrinsic("named_source", "vui.compose.named-source.v1"));
+                looked_up_named_source_ = true;
+            }
+            helper = named_source_;
+        }
+        if (!helper) {
+            if (!source_)
+                source_ = llvm::dyn_cast_or_null<clang::FunctionDecl>(intrinsic("source", "vui.compose.source.v2"));
+            helper = source_;
+        }
+        if (!helper) {
             diagnose(compiler_, location, "compose requires the compatible CallSite source bridge; import vui.compose");
             return nullptr;
         }
@@ -195,9 +209,9 @@ class Consumer final : public clang::ASTConsumer {
             return clang::StringLiteral::Create(context, text, clang::StringLiteralKind::Ordinary, false, type, { location });
         };
         auto *reference =
-            new (context) clang::DeclRefExpr(context, source_, false, source_->getType(), clang::VK_LValue, location);
+            new (context) clang::DeclRefExpr(context, helper, false, helper->getType(), clang::VK_LValue, location);
         llvm::SmallVector<clang::Expr *> arguments {
-            integer(site(region), source_->getParamDecl(0)->getType(), location),
+            integer(site(region), helper->getParamDecl(0)->getType(), location),
             literal(origin.isValid() ? origin.getFilename() : ""),
             literal(sema.CurContext->isFunctionOrMethod()
                         ? clang::Decl::castFromDeclContext(sema.CurContext)->getDeclKindName()
@@ -207,6 +221,8 @@ class Consumer final : public clang::ASTConsumer {
         };
         if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(clang::Decl::castFromDeclContext(sema.CurContext)))
             arguments[2] = literal(function->getQualifiedNameAsString());
+        if (helper == named_source_)
+            arguments.push_back(literal(name));
         auto result = sema.BuildCallExpr(nullptr, reference, location, arguments, location);
         if (result.isInvalid())
             return nullptr;
@@ -216,6 +232,24 @@ class Consumer final : public clang::ASTConsumer {
             return nullptr;
         }
         return clang::ConstantExpr::Create(context, result.get(), value.Val);
+    }
+    auto callable_name(const clang::CallExpr &call, llvm::StringRef fallback) -> std::string {
+        const clang::Expr *object = nullptr;
+        if (auto *operation = llvm::dyn_cast<clang::CXXOperatorCallExpr>(&call); operation && operation->getNumArgs())
+            object = operation->getArg(0);
+        else if (auto *member = llvm::dyn_cast<clang::CXXMemberCallExpr>(&call))
+            object = member->getImplicitObjectArgument();
+        if (object) {
+            const clang::NamedDecl *binding = nullptr;
+            object = object->IgnoreParenImpCasts();
+            if (auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(object))
+                binding = reference->getDecl();
+            else if (auto *member = llvm::dyn_cast<clang::MemberExpr>(object))
+                binding = member->getMemberDecl();
+            if (binding && binding->getIdentifier())
+                return (fallback + ": " + binding->getName()).str();
+        }
+        return fallback.str();
     }
     auto lambda(clang::Expr *expression) -> clang::LambdaExpr * {
         expression = expression->IgnoreParenImpCasts();
@@ -443,7 +477,8 @@ class Consumer final : public clang::ASTConsumer {
         if (reference.isInvalid())
             return &original;
         llvm::SmallVector<clang::Expr *> arguments;
-        auto *origin = call_site(region, location);
+        auto name = closure ? callable_name(original, "lambda") : function.getQualifiedNameAsString();
+        auto *origin = call_site(region, location, name);
         if (!origin)
             return &original;
         arguments.push_back(origin);
@@ -530,7 +565,8 @@ class Consumer final : public clang::ASTConsumer {
                     return statement;
                 auto last = call->getNumArgs() - 1;
                 if (llvm::isa<clang::CXXDefaultArgExpr>(call->getArg(last))) {
-                    if (auto *origin = call_site(region, call->getExprLoc()))
+                    auto name = content_call ? callable_name(*call, "Content") : std::string {};
+                    if (auto *origin = call_site(region, call->getExprLoc(), name))
                         call->setArg(last, origin);
                 }
             } else if (marked(*callee, compose_marker))

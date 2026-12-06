@@ -14,6 +14,9 @@ default = false
 [features.rich-text]
 default = false
 
+[features.compose-statistics]
+default = false
+
 [usage]
 exceptions = true
 

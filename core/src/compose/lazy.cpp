@@ -220,11 +220,23 @@ struct LazySlot {
     Option<LayoutConstraints> premeasure;
     bool recycle {}; // Pending in slot selection; moved into the window operation before commit.
     Option<bool> moving_before;
+#if LITO_FEAT_COMPOSE_STATISTICS
+    bool scroll_probe {};
+#endif
     auto placed() const -> bool { return kind <= Kind::Moving; }
     auto cacheable_wrapper() const -> bool {
         return kind == Kind::Active && !premeasure && !moving_before;
     }
+#if LITO_FEAT_COMPOSE_STATISTICS
+    friend auto operator==(const LazySlot &a, const LazySlot &b) -> bool {
+        // Demand provenance does not affect the wrapper or its reuse.
+        return a.key == b.key && a.saved_key == b.saved_key && a.content_type == b.content_type &&
+               a.index == b.index && a.id == b.id && a.kind == b.kind && a.premeasure == b.premeasure &&
+               a.recycle == b.recycle && a.moving_before == b.moving_before;
+    }
+#else
     friend auto operator==(const LazySlot &, const LazySlot &) -> bool = default;
+#endif
 };
 
 struct CachedLazyWrapper {
@@ -291,6 +303,9 @@ class LazyRuntime {
     Serial animation_request_ {};
     Scalar extent_ {}, arranged_extent_ {}, masonry_estimate_ {};
     Vec<Index> requested_, rendered_;
+#if LITO_FEAT_COMPOSE_STATISTICS
+    Vec<Index> requested_probes_;
+#endif
     Vec<LazySlot> slots_in_use_;
     LazyWrapperCache committed_wrappers_;
     rstd::source_location wrapper_source_;
@@ -652,18 +667,46 @@ class LazyRuntime {
         return true;
     }
 
-    auto publish_requested(Vec<Index> wanted) -> Result<empty, UiError> {
+#if LITO_FEAT_COMPOSE_STATISTICS
+    auto is_requested_probe(Index index) const -> bool {
+        for (auto probe : requested_probes_)
+            if (probe == index)
+                return true;
+        return false;
+    }
+
+    void update_probe_origins(Vec<LazySlot> &slots) const {
+        for (auto &slot : slots.as_mut_slice().as_mut_ref())
+            slot.scroll_probe = slot.kind == LazySlot::Kind::Active && is_requested_probe(slot.index);
+    }
+#endif
+
+    auto publish_requested(Vec<Index> wanted
+#if LITO_FEAT_COMPOSE_STATISTICS
+                           , Vec<Index> probes = {}
+#endif
+    ) -> Result<empty, UiError> {
         bool changed = wanted.len() != requested_.len();
         for (usize i {}; !changed && i < wanted.len(); ++i)
             changed = wanted[i] != requested_[i];
+#if LITO_FEAT_COMPOSE_STATISTICS
+        auto previous_probes = rstd::exchange(requested_probes_, rstd::move(probes));
+#endif
         if (changed) {
             auto previous = rstd::exchange(requested_, rstd::move(wanted));
-            auto submitted = submit_window();
+            auto submitted = submit_window(true);
             if (submitted.is_err()) {
                 requested_ = rstd::move(previous);
+#if LITO_FEAT_COMPOSE_STATISTICS
+                requested_probes_ = rstd::move(previous_probes);
+#endif
                 return Err(submitted.unwrap_err().ui.unwrap_or(UiError::InvalidValue));
             }
         }
+#if LITO_FEAT_COMPOSE_STATISTICS
+        else if (!item_window_revision_ && (!requested_probes_.is_empty() || !previous_probes.is_empty()))
+            update_probe_origins(slots_in_use_);
+#endif
         return Ok(empty {});
     }
 
@@ -716,6 +759,9 @@ class LazyRuntime {
         if (masonry_)
             return request_masonry_window(logical, viewport, center_line ? center_line : measure.map([](const ScrollProbe &probe) { return probe.first; }));
         Vec<Index> wanted;
+#if LITO_FEAT_COMPOSE_STATISTICS
+        Vec<Index> probes;
+#endif
         const auto visible_begin = geometry_.line_at(larger(0, logical - start_padding()), line_count());
         auto begin = visible_begin > options_.overscan ? visible_begin - options_.overscan : 0;
         const auto end = geometry_.line_at(larger(0, logical + viewport - start_padding()), line_count());
@@ -773,11 +819,24 @@ class LazyRuntime {
              ++line)
             rstd_try(add_line(line));
         if (measure) {
+#if LITO_FEAT_COMPOSE_STATISTICS
+            const bool track_probes = scroll_delta_ && scroll_delta_->wheel_ahead &&
+                                      subcompose_.statistics_enabled();
+#endif
             const auto last = measure->last;
             auto line = measure->first;
             for (unsigned count {}; count < max_wheel_probe_lines && wanted.len() < regular_limit; ++count) {
-                if (line < begin || Serial(line) > keep_end)
+                if (line < begin || Serial(line) > keep_end) {
+#if LITO_FEAT_COMPOSE_STATISTICS
+                    const auto before = wanted.len();
+#endif
                     rstd_try(add_line(line));
+#if LITO_FEAT_COMPOSE_STATISTICS
+                    if (track_probes)
+                        for (auto i = before; i < wanted.len(); ++i)
+                            probes.push(Index(wanted[i]));
+#endif
+                }
                 if (line == last)
                     break;
                 line = line < last ? line + 1 : line - 1;
@@ -804,7 +863,11 @@ class LazyRuntime {
             if (!header_in_target)
                 wanted.push(Index(*active_header));
         }
+#if LITO_FEAT_COMPOSE_STATISTICS
+        rstd_try(publish_requested(rstd::move(wanted), rstd::move(probes)));
+#else
         rstd_try(publish_requested(rstd::move(wanted)));
+#endif
         if ((active_header && sticky_offset_ != logical) || previous_header != active_header) {
             sticky_offset_ = logical;
             rstd_try(document_->invalidate_placement(node_));
@@ -2039,6 +2102,10 @@ class LazyRuntime {
                          previous.id,
                          LazySlot::Kind::Spare });
         }
+#if LITO_FEAT_COMPOSE_STATISTICS
+        if (!requested_probes_.is_empty() && content.identity() == content_.identity() && options == options_)
+            update_probe_origins(slots);
+#endif
         return Ok(rstd::move(slots));
     }
 
@@ -2205,7 +2272,55 @@ class LazyRuntime {
                    : Result<empty, UiError>(Ok(empty {}));
     }
 
-    auto submit_window() -> ComposeResult<empty> {
+#if LITO_FEAT_COMPOSE_STATISTICS
+    auto requested_window_cause(const Vec<LazySlot> &slots) const -> LazyWindowCause {
+        bool has_probe = !requested_probes_.is_empty();
+        for (const auto &slot : slots_in_use_)
+            has_probe |= slot.scroll_probe;
+        if (!has_probe)
+            return LazyWindowCause::Normal;
+
+        rstd::collections::HashMap<Serial, usize> previous;
+        usize previous_normal {}, previous_probe {};
+        for (usize i {}; i < slots_in_use_.len(); ++i) {
+            const auto &slot = slots_in_use_[i];
+            if (!slot.placed())
+                continue;
+            previous.insert(slot.id, i);
+            ++(slot.scroll_probe ? previous_probe : previous_normal);
+        }
+        bool normal_changed {}, probe_changed {};
+        Option<usize> last_normal;
+        for (const auto &slot : slots) {
+            if (!slot.placed())
+                continue;
+            const auto old = previous.get(slot.id);
+            if (old) {
+                const auto position = **old;
+                const auto &prior = slots_in_use_[position];
+                --(prior.scroll_probe ? previous_probe : previous_normal);
+                if (prior == slot) {
+                    if (!prior.scroll_probe && !slot.scroll_probe) {
+                        normal_changed |= last_normal && position < *last_normal;
+                        last_normal = Some(usize(position));
+                    }
+                    continue;
+                }
+                if (prior.kind == LazySlot::Kind::Active && slot.kind != LazySlot::Kind::Active) {
+                    (prior.scroll_probe ? probe_changed : normal_changed) = true;
+                    continue;
+                }
+            }
+            (slot.scroll_probe ? probe_changed : normal_changed) = true;
+        }
+        probe_changed |= previous_probe != usize();
+        normal_changed |= previous_normal != usize();
+        return !probe_changed ? LazyWindowCause::Normal
+                             : normal_changed ? LazyWindowCause::Mixed : LazyWindowCause::ScrollMeasurement;
+    }
+#endif
+
+    auto submit_window([[maybe_unused]] bool attribute_request = false) -> ComposeResult<empty> {
         auto owner = owner_.upgrade();
         if (!owner || !state_)
             return Err(ComposeError(ComposeStage::Action, Some(UiError::Cancelled)));
@@ -2215,17 +2330,34 @@ class LazyRuntime {
         const auto source = wrapper_source_;
         const bool cache = can_cache_wrappers();
         auto window = rstd_try(build_window(*owner, content_, options_, parent_pin_target_.is_some(), cache, cache && wrapper_slots_current_, source, true));
-        auto committed = CommitAction::make([weak = owner_, next, source, slots = rstd::move(window.slots), wrappers = rstd::move(window.wrappers)](CommittedContext &) mutable
+#if LITO_FEAT_COMPOSE_STATISTICS
+        const auto cause = attribute_request && subcompose_.statistics_enabled()
+                               ? requested_window_cause(window.slots)
+                               : LazyWindowCause::Normal;
+#endif
+        auto committed = CommitAction::make([weak = owner_, next, source,
+#if LITO_FEAT_COMPOSE_STATISTICS
+                                             had_probes = !requested_probes_.is_empty(),
+#endif
+                                             slots = rstd::move(window.slots), wrappers = rstd::move(window.wrappers)](CommittedContext &) mutable
                                                 -> ComposeResult<empty> {
             auto live = weak.upgrade();
             if (!live || !live->get()->session_ || live->get()->revision_ != next)
                 return Ok(empty {});
             auto &runtime = *live->get();
+#if LITO_FEAT_COMPOSE_STATISTICS
+            if (had_probes || !runtime.requested_probes_.is_empty())
+                runtime.update_probe_origins(slots);
+#endif
             rstd_try(runtime.commit_window(rstd::move(slots), next), Err(ComposeError(ComposeStage::Action, Some(_e))));
             runtime.commit_wrappers(rstd::move(wrappers), source);
             return Ok(empty {});
         });
+#if LITO_FEAT_COMPOSE_STATISTICS
+        rstd_try(subcompose_.submit(rstd::move(window.requested), rstd::move(committed), cause));
+#else
         rstd_try(subcompose_.submit(rstd::move(window.requested), rstd::move(committed)));
+#endif
         revision_ = next;
         item_window_revision_ = Some(Serial(next));
         state_.get()->layout_current = false;
@@ -2614,7 +2746,7 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                       Option<LazyState> state, rstd::source_location source, bool masonry) -> Element {
     auto name = rstd::ffi::CStr::from_ptr(source.file_name()).to_str().unwrap();
     auto site = rstd::format("lazy:{}:{}:{}", name, source.line(), source.column());
-    return component<LazyRootTag>(
+    auto root = component<LazyRootTag>(
         Key(site.as_str()),
         [content = rstd::move(content), options, horizontal, grid, masonry, supplied = state ? LazyStateAccess::share(*state) : Rc<LazyStateData> {}, source](CompositionContext &context) -> Element {
             if (!options.padding.valid() || (options.cache_window && !options.cache_window->valid()) ||
@@ -2693,5 +2825,10 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                 { .role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection) });
         },
         source);
+#if LITO_FEAT_COMPOSE_STATISTICS
+    return rstd::move(root).diagnostic_name("LazyRoot");
+#else
+    return root;
+#endif
 }
 } // namespace vui::compose
