@@ -230,6 +230,14 @@ struct CachedLazyWrapper {
 using LazyWrapperCache = rstd::collections::HashMap<Serial, CachedLazyWrapper>;
 
 class LazyRuntime;
+auto make_lazy_wrapper(const Rc<LazyRuntime> &, const LazyContent &, const LazySlot &, rstd::source_location) -> Element;
+
+auto describe_slot(const LazyContent &content, Index index, LazySlot::Kind kind,
+                   Option<LayoutConstraints> limits = {}) -> LazySlot {
+    auto metadata = content.describe(index);
+    auto encoded = metadata.key ? rstd::format("k{}", metadata.key->encoded().as_str()) : rstd::format("p{}", index);
+    return { Key(encoded.as_str()), rstd::move(metadata.key), rstd::move(metadata.content_type), index, {}, kind, limits };
+}
 
 struct LazyPinTarget {
     rstd::rc::Weak<LazyRuntime> owner;
@@ -290,11 +298,11 @@ class LazyRuntime {
     Option<Binding> focus_search_;
     Serial next_slot_ { 1 };
     struct Prefetch {
-        Index index;
+        LazySlot slot;
         Index line;
-        Option<LayoutConstraints> constraints;
     };
     Vec<Prefetch> prefetched_;
+    DetachedChildren prefetch_children_;
     Vec<Index> masonry_prefetch_;
     usize masonry_prefetch_next_ {};
     Option<Index> prefetch_line_, prefetch_start_, prefetch_end_;
@@ -316,7 +324,7 @@ class LazyRuntime {
     Vec<MeasuredLine> measured_lines_;
     Rc<LazyRangePaint> range_paints_;
     Option<Binding> range_painter_;
-    Index retained_count_ {}, prefetched_count_ {};
+    Index retained_count_ {}, nested_prefetched_count_ {};
     struct ScrollProbe {
         Index first, last;
     };
@@ -802,9 +810,64 @@ class LazyRuntime {
         prefetch_forward_ = None();
         prefetch_item_count_ = 0;
         prefetch_item_offset_ = 0;
-        prefetched_.clear();
+        prune_prefetch([](const Prefetch &) {
+            return false;
+        });
         masonry_prefetch_.clear();
         masonry_prefetch_next_ = usize(0);
+    }
+
+    template <class F>
+    void prune_prefetch(F keep) {
+        prefetched_.retain([&](const Prefetch &item) {
+            if (keep(item))
+                return true;
+            if (session_)
+                prefetch_children_.cancel(*session_, Key(item.slot.id));
+            return false;
+        });
+    }
+
+    auto prefetch_count() const -> Index { return nested_prefetched_count_ + Index(prefetched_.len().to_primitive()); }
+
+    auto publish_prefetch_count() -> Result<empty, UiError> {
+        if (!state_ || !state_->layout_current || state_->info.prefetched_count == prefetch_count())
+            return Ok(empty {});
+        auto info = state_->info;
+        info.prefetched_count = prefetch_count();
+        return state_.get()->publish_layout(rstd::move(info), None(), false);
+    }
+
+    auto waiting_for_activation(Index index) const -> bool {
+        // The demand range advances before its composition commits.
+        if (item_window_revision_)
+            for (auto wanted : requested_)
+                if (wanted == index)
+                    return true;
+        return false;
+    }
+
+    auto has_prefetch_capacity() const -> bool {
+        return slots_in_use_.len() + prefetched_.len() < usize(options_.max_materialized);
+    }
+
+    auto prepare_prefetch(Index index, Index line) -> bool {
+        auto slot = describe_slot(content_, index, LazySlot::Kind::Prefetched, premeasure_constraints(index));
+        for (const auto &active : slots_in_use_)
+            if (active.kind != LazySlot::Kind::Spare && active.key == slot.key)
+                return false;
+        for (const auto &item : prefetched_)
+            if (item.slot.key == slot.key)
+                return false;
+        auto owner = prefetch_owner_.upgrade();
+        if (!owner || next_slot_ == ~Serial {})
+            return false;
+        slot.id = next_slot_++;
+        if (!prefetch_children_.prepare(*session_, make_lazy_wrapper(*owner, content_, slot, wrapper_source_)))
+            return false;
+        prefetched_.push({ rstd::move(slot), line });
+        (void)publish_prefetch_count();
+        return true;
     }
 
     void queue_prefetch() {
@@ -821,18 +884,14 @@ class LazyRuntime {
     }
 
     auto precompose_next() -> bool {
-        if (requested_.len() + prefetched_.len() >= usize(options_.max_materialized))
+        if (!has_prefetch_capacity())
             return false;
         if (masonry_) {
             while (masonry_prefetch_next_ < masonry_prefetch_.len()) {
                 const auto index = masonry_prefetch_[masonry_prefetch_next_++];
-                bool cached {};
-                for (const auto &item : prefetched_)
-                    cached |= item.index == index;
-                if (!cached) {
-                    prefetched_.push({ index, index, premeasure_constraints(index) });
+                if (prepare_prefetch(index, index)) {
                     queue_prefetch();
-                    return signal_->set(++revision_).is_ok();
+                    return true;
                 }
             }
             return false;
@@ -860,14 +919,10 @@ class LazyRuntime {
                 prefetch_item_count_ = 0;
                 prefetch_item_offset_ = 0;
             }
-            bool cached {};
-            for (const auto &item : prefetched_)
-                cached |= item.index == index;
-            if (cached)
+            if (!prepare_prefetch(index, line))
                 continue;
-            prefetched_.push({ index, line, premeasure_constraints(index) });
             queue_prefetch();
-            return signal_->set(++revision_).is_ok();
+            return true;
         }
         return false;
     }
@@ -887,15 +942,14 @@ class LazyRuntime {
         if (next.as_slice() != masonry_prefetch_.as_slice()) {
             masonry_prefetch_ = rstd::move(next);
             masonry_prefetch_next_ = usize(0);
-            const auto count = prefetched_.len();
-            prefetched_.retain([&](const Prefetch &item) {
+            prune_prefetch([&](const Prefetch &item) {
+                if (waiting_for_activation(item.slot.index))
+                    return true;
                 for (const auto index : masonry_prefetch_)
-                    if (item.index == index)
+                    if (item.slot.index == index)
                         return true;
                 return false;
             });
-            if (count != prefetched_.len() && signal_->set(++revision_).is_err())
-                return Err(UiError::InvalidValue);
         }
         queue_prefetch();
         return Ok(empty {});
@@ -905,11 +959,6 @@ class LazyRuntime {
         if (!options_.prefetch || !session_ || requested_.is_empty())
             return Ok(empty {});
         if (rstd::exchange(prefetch_constraints_changed_, false)) {
-            if (!prefetched_.is_empty()) {
-                auto invalidated = signal_->set(++revision_);
-                if (invalidated.is_err())
-                    return Err(UiError::InvalidValue);
-            }
             clear_prefetch();
         }
         const auto previous = prefetch_offset_;
@@ -944,7 +993,7 @@ class LazyRuntime {
             }
         }
         if (next == prefetch_start_ && end == prefetch_end_) {
-            if (requested_.len() + prefetched_.len() < usize(options_.max_materialized))
+            if (has_prefetch_capacity())
                 queue_prefetch();
             return Ok(empty {});
         }
@@ -953,17 +1002,13 @@ class LazyRuntime {
         prefetch_line_ = next;
         prefetch_item_count_ = 0;
         prefetch_item_offset_ = 0;
-        const auto count = prefetched_.len();
-        prefetched_.retain([&](const Prefetch &item) {
+        prune_prefetch([&](const Prefetch &item) {
+            if (waiting_for_activation(item.slot.index))
+                return true;
             if (!next || !end)
                 return false;
             return forward ? *next <= item.line && item.line <= *end : *end <= item.line && item.line <= *next;
         });
-        if (count != prefetched_.len()) {
-            auto invalidated = signal_->set(++revision_);
-            if (invalidated.is_err())
-                return Err(UiError::InvalidValue);
-        }
         queue_prefetch();
         return Ok(empty {});
     }
@@ -1170,7 +1215,7 @@ class LazyRuntime {
             anchor_ ? Some(LazyAnchor { anchor_->index, copy_key(anchor_->key), anchor_->offset }) : None<LazyAnchor>();
         const auto lines = line_count();
         rstd_try(state_.get()->publish_layout(
-            { first.index, first.offset, content_.count(), Index(rendered_.len().to_primitive()), viewport, start_padding(), end_padding(), options_.reverse_layout, visible.to_const(), options_.reverse_layout ? physical > 0 : physical < maximum, options_.reverse_layout ? physical < maximum : physical > 0, prefetched_count_, retained_count_, lines, grid_ && !masonry_ ? lines_.line_count_upper_bound() : lines, observed_ranges ? observed_ranges.to_const() : Rc<const Vec<LazyRangeObservation>> {}, masonry_ ? Some(larger(0, masonry_geometry_.shortest_extent() + start_padding() - logical - viewport_extent)) : None<Scalar>() },
+            { first.index, first.offset, content_.count(), Index(rendered_.len().to_primitive()), viewport, start_padding(), end_padding(), options_.reverse_layout, visible.to_const(), options_.reverse_layout ? physical > 0 : physical < maximum, options_.reverse_layout ? physical < maximum : physical > 0, prefetch_count(), retained_count_, lines, grid_ && !masonry_ ? lines_.line_count_upper_bound() : lines, observed_ranges ? observed_ranges.to_const() : Rc<const Vec<LazyRangeObservation>> {}, masonry_ ? Some(larger(0, masonry_geometry_.shortest_extent() + start_padding() - logical - viewport_extent)) : None<Scalar>() },
             rstd::move(anchor),
             restored));
         return item_animator_.update(*document_, content_, rstd::move(animated), *visible, animation_viewport, point(rstd::exchange(item_rebase_delta_, 0)), move_completion_);
@@ -1638,8 +1683,8 @@ class LazyRuntime {
         const auto physical = axis(physical_offset(logical, maximum));
         if (!item_window_revision_)
             rstd_try(place_moving_items(first, physical + stretch, viewport));
-        rstd_try(publish_geometry(position, metrics->viewport, physical, stretch, maximum, restoring && rebased_offset.is_some()));
-        return update_prefetch(logical, viewport);
+        rstd_try(update_prefetch(logical, viewport));
+        return publish_geometry(position, metrics->viewport, physical, stretch, maximum, restoring && rebased_offset.is_some());
     }
 
   public:
@@ -1771,29 +1816,29 @@ class LazyRuntime {
                     slot.kind = kind;
                 return Ok(empty {});
             }
-            auto metadata = content.describe(index);
-            auto encoded =
-                metadata.key ? rstd::format("k{}", metadata.key->encoded().as_str()) : rstd::format("p{}", index);
-            Key key(encoded.as_str());
+            auto next = describe_slot(content, index, kind, limits);
             for (const auto &slot : slots)
-                if (slot.key == key)
+                if (slot.key == next.key)
                     return Err(ComposeError(ComposeStage::Key));
-            Serial id {};
             for (usize i {}; i < slots_in_use_.len(); ++i) {
                 const auto &previous = slots_in_use_[i];
-                if (previous.key != key)
+                if (previous.key != next.key)
                     continue;
-                if (previous.kind == LazySlot::Kind::Spare && previous.content_type != metadata.content_type)
+                if (previous.kind == LazySlot::Kind::Spare && previous.content_type != next.content_type)
                     continue;
-                id = previous.id;
+                next.id = previous.id;
                 claimed[i] = true;
-                if (kind == LazySlot::Kind::Moving && previous.kind == kind && previous.index == index) {
-                    slots.push({ rstd::move(key), rstd::move(metadata.key), rstd::move(metadata.content_type), index, id, kind, limits, false, previous.moving_before });
-                    return Ok(empty {});
-                }
+                if (kind == LazySlot::Kind::Moving && previous.kind == kind && previous.index == index)
+                    next.moving_before = previous.moving_before;
                 break;
             }
-            slots.push({ rstd::move(key), rstd::move(metadata.key), rstd::move(metadata.content_type), index, id, kind, limits });
+            if (next.placed() && content.identity() == content_.identity() && options == options_)
+                for (const auto &item : prefetched_)
+                    if (item.slot.index == index && item.slot.key == next.key) {
+                        next.id = item.slot.id;
+                        break;
+                    }
+            slots.push(rstd::move(next));
             return Ok(empty {});
         };
         auto kept_pins = usize();
@@ -1851,15 +1896,6 @@ class LazyRuntime {
                                                return true;
                                            return a.index < b.index;
                                        });
-        if (options.prefetch && content.identity() == content_.identity()) {
-            for (const auto &item : prefetched_) {
-                if (slots.len() >= usize(options.max_materialized))
-                    break;
-                auto added = add(item.index, LazySlot::Kind::Prefetched, item.constraints);
-                if (added.is_err())
-                    continue;
-            }
-        }
         if (nested && options.prefetch && !geometry_ready_ && requested_.is_empty()) {
             const auto count = rstd::cmp::min(content.count(),
                                               options.cache_window ? options.cache_window->nested_prefetch : Index(2));
@@ -1887,7 +1923,16 @@ class LazyRuntime {
             }
         }
         const auto active_and_prefetched = slots.len();
-        for (auto i = slots_in_use_.len(); i > usize() && slots.len() < usize(options.max_materialized);) {
+        auto spare_limit = usize(options.max_materialized);
+        if (content.identity() == content_.identity() && options == options_)
+            for (const auto &item : prefetched_) {
+                bool claimed_by_window {};
+                for (const auto &slot : slots)
+                    claimed_by_window |= slot.id == item.slot.id;
+                if (!claimed_by_window && spare_limit > active_and_prefetched)
+                    --spare_limit;
+            }
+        for (auto i = slots_in_use_.len(); i > usize() && slots.len() < spare_limit;) {
             --i;
             if (claimed[i])
                 continue;
@@ -1980,6 +2025,16 @@ class LazyRuntime {
         masonry_ = masonry;
         grid_ = grid;
         slots_in_use_ = rstd::move(slots);
+        usize remaining = usize(options_.max_materialized) - slots_in_use_.len();
+        prune_prefetch([&](const Prefetch &item) {
+            if (remaining == usize())
+                return false;
+            for (const auto &slot : slots_in_use_)
+                if (slot.placed() && slot.index == item.slot.index)
+                    return false;
+            --remaining;
+            return true;
+        });
         rendered_ = Vec<Index> {};
         Index spares {}, prefetched {};
         for (const auto &slot : slots_in_use_) {
@@ -2040,8 +2095,8 @@ class LazyRuntime {
             const auto index = restore_index(saved);
             anchor_ = Some(LazyAnchor { index, content_.describe(index).key, saved.offset });
         }
-        const bool slot_counts_changed = prefetched_count_ != prefetched || retained_count_ != spares;
-        prefetched_count_ = prefetched;
+        const bool slot_counts_changed = nested_prefetched_count_ != prefetched || retained_count_ != spares;
+        nested_prefetched_count_ = prefetched;
         retained_count_ = spares;
         if (changed || placed_changed || rebase_)
             state_.get()->layout_current = false;
@@ -2075,7 +2130,8 @@ class LazyRuntime {
         pending_ = queued.is_ok();
     }
 
-    auto attach(const Rc<LazyRuntime> &owner, UiSession &session, UiId node, UiId viewport, UiId scroll)
+    auto attach(const Rc<LazyRuntime> &owner, UiSession &session, UiId node, UiId viewport, UiId scroll,
+                DetachedChildren prefetch_children)
         -> Result<empty, UiError> {
         if (!state_)
             return Err(UiError::PropertyOwned);
@@ -2137,6 +2193,7 @@ class LazyRuntime {
         document_ = &document;
         session_ = &session;
         prefetch_owner_ = owner.downgrade();
+        prefetch_children_ = rstd::move(prefetch_children);
         node_ = node;
         viewport_ = viewport;
         scroll_ = scroll;
@@ -2364,7 +2421,7 @@ struct LazyElement {
         context.style(node, style);
         if (context.activating())
             context.edit().layout(node, LazyLayout { runtime.clone() });
-        context.on_mount([runtime = runtime, target = context.target()](
+        context.on_mount([runtime = runtime, target = context.target(), prefetch = context.detached_children()](
                              CommittedContext &committed) mutable -> ComposeResult<EffectLease> {
             const auto node = rstd_try(committed.resolve(target));
             auto &document = committed.session().document();
@@ -2383,7 +2440,7 @@ struct LazyElement {
                 return Err(ComposeError(ComposeStage::Effect, Some(UiError::Routing)));
             rstd_try(document.set_viewport_requires_bounds(viewport, true),
                      Err(ComposeError(ComposeStage::Effect, Some(_e))));
-            rstd_try(runtime.get()->attach(runtime, committed.session(), node, viewport, scroll),
+            rstd_try(runtime.get()->attach(runtime, committed.session(), node, viewport, scroll, prefetch),
                      Err(ComposeError(ComposeStage::Effect, Some(_e))));
             return Ok(EffectLease([runtime, action = rstd::move(action)]() mutable {
                 action = {};

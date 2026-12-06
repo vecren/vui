@@ -106,6 +106,11 @@ auto SlotTable::group(Serial anchor) const -> const ComposeInstance * {
     return found ? **found : nullptr;
 }
 
+auto SlotTable::mutable_group(Serial anchor) -> ComposeInstance * {
+    auto found = groups_.get(anchor);
+    return found ? **found : nullptr;
+}
+
 auto SlotTable::stamp(Serial anchor) const -> Serial {
     auto found = invalidations_.get(anchor);
     return found ? **found : Serial {};
@@ -139,9 +144,9 @@ void SlotTable::place(Rc<ComposeInstance> &instance, Serial parent, usize positi
         if (value.element.data().kind == ElementKind::Movable)
             movable_.insert(value.element.data().movable->identity, instance.downgrade());
     }
-    if (value.element.data().reference)
+    if (!value.detached && value.element.data().reference)
         references_.insert(reference_key(value.element.data().reference->link().get()), &value);
-    if (value.element.data().precompose)
+    if (value.element.data().precompose || value.detached_parent)
         detached_.insert(value.anchor, &value);
     else if (!detached_.is_empty())
         detached_.remove(value.anchor);
@@ -155,11 +160,14 @@ void SlotTable::release_reference(const ComposeInstance &group) {
     }
 }
 
-void SlotTable::remove(const Rc<ComposeInstance> &instance, const ComposeBuild &build) {
-    if (build.retains(instance) || group(instance->anchor) != instance.get())
+void SlotTable::remove(const Rc<ComposeInstance> &instance, const ComposeBuild *build) {
+    if ((build && build->retains(instance)) || group(instance->anchor) != instance.get())
         return;
     for (const auto &child : instance->children)
         remove(child, build);
+    if (instance->detached_children)
+        for (const auto &child : (*instance->detached_children)->slots)
+            remove(child, build);
     release_reference(*instance);
     if (instance->element.data().kind == ElementKind::Movable)
         movable_.remove(instance->element.data().movable->identity);
@@ -185,6 +193,8 @@ auto SlotTable::validate_detached(UiDocument &document) const -> bool {
     auto iter = detached_.values();
     while (auto entry = iter.next()) {
         const auto &group = ***entry;
+        if (group.id && !document.valid(*group.id))
+            return false;
         for (const auto &child : group.children) {
             if (child->element.data().precompose)
                 continue;
@@ -366,6 +376,9 @@ auto ComposeBuild::retired_roots() const -> Vec<UiId> {
         }
         for (const auto &child : instance->children)
             self(self, child, covered);
+        if (instance->detached_children)
+            for (const auto &child : (*instance->detached_children)->slots)
+                self(self, child, false);
     };
     for (const auto &instance : retired)
         collect(collect, instance, false);
@@ -687,6 +700,9 @@ void CompositionRuntime::cleanup(const Rc<ComposeInstance> &instance, const Comp
     auto value = instance.clone();
     for (auto &child : value.get()->children)
         cleanup(child, retained);
+    if (value->detached_children)
+        for (const auto &child : (*value->detached_children)->slots)
+            cleanup(child, retained);
     for (usize i = value->attached.len(); i > usize(); --i)
         value.get()->attached[i - usize(1)].get()->close();
     value.get()->attached.clear();
@@ -728,6 +744,9 @@ void CompositionRuntime::invalidate_links(const Rc<ComposeInstance> &instance, c
     }
     for (const auto &child : value->children)
         invalidate_links(child, retained);
+    if (value->detached_children)
+        for (const auto &child : (*value->detached_children)->slots)
+            invalidate_links(child, retained);
 }
 
 auto CompositionRuntime::Resolution::validate(const ComposeBuild &build) const -> ComposeResult<empty> {
@@ -875,6 +894,20 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
             instance.overlays = rstd::move(draft.resolved_overlays);
         return changed && refresh_subtree(instance);
     }
+    if (draft.promoted && instance.detached_parent) {
+        if (auto *owner = slots.mutable_group(instance.detached_parent); owner && owner->detached_children)
+            (*owner->detached_children)->slots.retain([&](const auto &child) {
+                return child.get() != &instance;
+            });
+        instance.detached_parent = 0;
+    }
+    if (draft.detached_environment) {
+        if (!instance.detached_children)
+            instance.detached_children = Some(Box<DetachedChildStore>::make());
+        instance.detached_children->get()->environment = draft.detached_environment.unwrap();
+    }
+    if (speculative && draft.element.data().precompose)
+        instance.saved_preview = draft.saved_preview.clone();
     if (draft.scope.is_some()) {
         auto &scope = (**draft.scope).scope;
         old.push({ scope.clone(), rstd::move(scope.get()->memories), rstd::move(scope.get()->effects), rstd::move(scope.get()->reads) });
@@ -1046,7 +1079,7 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
                     return;
                 --budget;
             }
-            ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, budget);
+            ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, budget, weak_);
             build.speculative = true;
             stage_trace(build);
             auto output = apply_modifiers(*instance.output, data.modifiers);
@@ -1059,41 +1092,10 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
             if (staged.is_err())
                 return;
             auto tree = staged.unwrap();
-            if (!tree->overlays.is_empty())
+            if (!publish_detached(build, *tree.get(), instance.anchor, instance.children.len(), report))
                 return;
-            auto prepared = session.document().prepare(rstd::move(build.edit));
-            if (prepared.is_err())
-                return;
-            for (auto &prepare : build.preparers) {
-                auto read = session.document().acquire_read();
-                if (read.is_err())
-                    return;
-                auto guard = read.unwrap();
-                if ((*prepare)(*prepared).is_err())
-                    return;
-            }
-            Resolution resolution;
-            if (resolve(*tree.get(), *prepared, resolution).is_err() || resolution.validate(build).is_err())
-                return;
-            for (auto &observation : build.observations) {
-                if (observation.batch.ready().is_err())
-                    return;
-                observation.batch.finish_reads();
-            }
-            auto published = session.document().publish(prepared.unwrap());
-            if (published.is_err())
-                return;
-            Vec<OldScope> old;
-            resolution.release(*slots_.get());
-            commit(*tree.get(), old, instance.anchor, instance.children.len(), session.document().collect_trace(), true);
-            for (auto &observation : build.observations)
-                observation.batch.publish();
             instance.children.push(tree->instance.clone());
             refresh_subtree(instance);
-            report.created += published->created;
-            report.revision = published->revision;
-            signal.get()->committed_revision = report.revision;
-            publish_trace(build, report.revision);
             prepare_native(*tree.get(), session, report, budget);
         }
         if (!data.premeasure)
@@ -1108,6 +1110,108 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
     }
     for (auto &child : draft.children)
         prepare_native(*child.get(), session, report, budget);
+}
+
+auto CompositionRuntime::publish_detached(ComposeBuild &build, ComposeDraft &tree, Serial parent, usize position,
+                                          UiCommitReport &report) -> bool {
+    if (!tree.overlays.is_empty())
+        return false;
+    auto &document = build.session.document();
+    auto prepared = document.prepare(rstd::move(build.edit));
+    if (prepared.is_err())
+        return false;
+    for (auto &prepare : build.preparers) {
+        auto read = document.acquire_read();
+        if (read.is_err())
+            return false;
+        auto guard = read.unwrap();
+        if ((*prepare)(*prepared).is_err())
+            return false;
+    }
+    Resolution resolution;
+    if (resolve(tree, *prepared, resolution).is_err() || resolution.validate(build).is_err())
+        return false;
+    for (auto &observation : build.observations) {
+        if (observation.batch.ready().is_err())
+            return false;
+        observation.batch.finish_reads();
+    }
+    auto published = document.publish(prepared.unwrap());
+    if (published.is_err())
+        return false;
+    Vec<OldScope> old;
+    resolution.release(*slots_.get());
+    commit(tree, old, parent, position, document.collect_trace(), true);
+    for (auto &observation : build.observations)
+        observation.batch.publish();
+    report.created += published->created;
+    report.revision = published->revision;
+    signal.get()->committed_revision = report.revision;
+    publish_trace(build, report.revision);
+    return true;
+}
+
+auto CompositionRuntime::prepare_detached(UiSession &session, ComposeInstance &parent, Element child) -> bool {
+    if (signal->closed || parent.detached || !parent.detached_children ||
+        slots_->group(parent.anchor) != &parent || !child.data().key)
+        return false;
+    auto &store = *parent.detached_children->get();
+    for (const auto &existing : store.slots)
+        if (existing->element.data().key == child.data().key)
+            return false;
+    for (const auto &existing : parent.children)
+        if (existing->element.data().key == child.data().key)
+            return false;
+    auto budget = usize(16);
+    ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, budget, weak_);
+    build.speculative = true;
+    stage_trace(build);
+    auto staged = build.reconcile(rstd::move(child), {}, true, store.environment);
+    if (staged.is_err())
+        return false;
+    auto tree = staged.unwrap();
+    auto report = UiCommitReport {};
+    tree.get()->instance.get()->detached_parent = parent.anchor;
+    if (!publish_detached(build, *tree.get(), parent.anchor, {}, report))
+        return false;
+    store.slots.push(tree->instance.clone());
+    prepare_native(*tree.get(), session, report, budget);
+    session.document().notify_edit_targets();
+    return true;
+}
+
+void CompositionRuntime::cancel_detached(UiSession &session, ComposeInstance &parent, const Key &key) {
+    if (signal->closed || !parent.detached_children || slots_->group(parent.anchor) != &parent)
+        return;
+    auto &staged = parent.detached_children->get()->slots;
+    for (usize i {}; i < staged.len(); ++i) {
+        const auto &existing = staged[i]->element.data().key;
+        if (!existing || *existing != key)
+            continue;
+        auto child = staged.remove(i);
+        slots_.get()->remove(child);
+        Vec<UiId> roots;
+        native_roots(*child, roots);
+        cleanup(child);
+        invalidate_links(child);
+        for (auto id : roots)
+            if (session.document().valid(id))
+                (void)session.document().destroy(id, children_claim_.access());
+        return;
+    }
+}
+
+auto DetachedChildren::prepare(UiSession &session, Element child) const -> bool {
+    auto runtime = runtime_.upgrade();
+    auto parent = parent_.upgrade();
+    return runtime && parent && runtime->get()->prepare_detached(session, *parent->get(), rstd::move(child));
+}
+
+void DetachedChildren::cancel(UiSession &session, const Key &key) const {
+    auto runtime = runtime_.upgrade();
+    auto parent = parent_.upgrade();
+    if (runtime && parent)
+        runtime->get()->cancel_detached(session, *parent->get(), key);
 }
 
 auto CompositionRuntime::publish_modifier_environment(const ComposeDraft &draft) -> ComposeResult<empty> {
@@ -1343,7 +1447,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     if (slots.validated_revision != session.document().revision() && !slots.validate_detached(session.document()))
         return Err(ComposeError(ComposeStage::External, Some(UiError::InvalidId)));
     auto precompose_budget = usize(16);
-    ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, precompose_budget);
+    ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, precompose_budget, weak_);
     stage_trace(build);
     build.index_invalidations();
     const bool force = !root || root->scope->dirty;
@@ -1438,7 +1542,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     build.apply_saved_items(*draft.get());
     resolution.release(slots);
     for (const auto &instance : build.retired)
-        slots.remove(instance, build);
+        slots.remove(instance, &build);
     commit(*draft.get(), old, {}, {}, session.document().collect_trace());
     root = draft.get()->instance.clone();
     for (auto &claim : build.claims)
@@ -1618,6 +1722,7 @@ auto Composition::create(UiSession &session, UiId mount) -> ComposeResult<Compos
     if (claim.is_err())
         return Err(ComposeError(ComposeStage::Prepare, Some(claim.unwrap_err())));
     auto runtime = rstd::rc::make_rc<CompositionRuntime>(document, mount, claim.unwrap());
+    runtime.get()->weak_ = runtime.downgrade();
     auto registered = session.updates().bind(runtime);
     if (registered.is_err())
         return Err(ComposeError(ComposeStage::Prepare, Some(registered.unwrap_err())));
@@ -1921,7 +2026,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         previous && (previous->element.data().precompose || previous->detached) && !data.precompose && !speculative;
     if (data.precompose)
         draft.precompose_environment = environment;
-    if (draft.promoted && data.kind == ElementKind::Custom)
+    if (draft.promoted && (data.kind == ElementKind::Custom || previous->detached_parent))
         force = true;
     if (previous)
         force |= data.retain_native != previous->element.data().retain_native ||
@@ -2170,6 +2275,8 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             return Err(provided.unwrap_err());
         environment = provided.unwrap();
     }
+    if (draft.detached_environment || draft.instance->detached_children)
+        draft.detached_environment = Some(CompositionEnvironment(environment));
     if (data.recycle_children && previous) {
         const auto recycle = [&](const auto &self, const ComposeInstance &item) -> void {
             if (item.element.data().retain_native) {
@@ -2212,6 +2319,13 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 break;
             }
         }
+        // A detached child did not inherit the enclosing saveable cursor.
+        if (!old && !speculative && !saved.item && child.key && draft.instance->detached_children)
+            for (const auto &candidate : (*draft.instance->detached_children)->slots)
+                if (same_identity(child, candidate->element.data()) && compatible(child, candidate->element.data())) {
+                    old = candidate.clone();
+                    break;
+                }
         if (old && !force && child.precompose == old->element.data().precompose &&
             child.retain_native == old->element.data().retain_native &&
             child.premeasure == old->element.data().premeasure && compatible(child, old->element.data()) &&

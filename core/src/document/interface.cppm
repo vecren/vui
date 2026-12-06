@@ -375,6 +375,7 @@ class UiDocument {
             Option<UiId> parent;
             Option<ParentData> parent_data;
             bool relation_changed {}, children_changed {}, created {}, updated {};
+            bool preserve_mount {}, remount_required {}, premeasured {};
             Vec<UiNodeStateSlot> states;
             Vec<UiNodeStateUpdate> patches;
             struct StateType {

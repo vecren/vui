@@ -315,6 +315,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         }
         prepared.kind = entry.kind;
         prepared.created = entry.existing.is_none();
+        prepared.preserve_mount = entry.preserve_mount;
         if (prepared.created)
             result.indices_.insert(prepared.id, result.entries_.len());
         result.entries_.push(rstd::move(prepared));
@@ -403,11 +404,22 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         active_ref = Some(UiNodeRef { edit.owner_, entry_index++ });
         operation = UiEditOperation::Relation;
         auto cursor = entry.parent;
+        entry.remount_required = entry.relation_changed && !entry.created && !entry.preserve_mount;
+        auto check_remount = entry.remount_required;
         // A chain longer than the slot count must revisit a node.
         for (usize remaining = result.slots_; cursor; --remaining) {
             if (*cursor == entry.id || remaining == usize())
                 return fail(UiError::Cycle);
             auto ancestor = result.lookup(*cursor);
+            if (check_remount && ancestor) {
+                if (ancestor->preserve_mount) {
+                    check_remount = false;
+                } else if (ancestor->relation_changed && !ancestor->created) {
+                    // Remounting the ancestor also visits this node in the published tree.
+                    entry.remount_required = false;
+                    check_remount = false;
+                }
+            }
             cursor = ancestor ? ancestor->parent : resolve(*cursor)->parent;
         }
         auto node = entry.fresh.is_some() ? &*entry.fresh : resolve(entry.id);
@@ -519,6 +531,7 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
         if (entry.viewport_layout.is_some())
             (*node->viewport)->options = *entry.viewport_layout;
         if (entry.relation_changed) {
+            entry.premeasured = !entry.created && node->premeasured;
             ++node->relation_generation;
             node->parent = entry.parent;
             invalidate_input_eligibility(entry.id);
@@ -536,8 +549,8 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
         invalidate_input_eligibility(id);
     }
     for (auto &entry : edit.entries_) {
-        const bool measured = entry.relation_changed && !entry.created && resolve(entry.id)->premeasured;
-        if (entry.relation_changed && !entry.created)
+        const bool measured = entry.premeasured;
+        if (entry.remount_required)
             remount(entry.id, edit.preserved_.as_slice());
         if (entry.previous_style.is_some())
             style_changed(entry.id, *resolve(entry.id), *entry.previous_style);

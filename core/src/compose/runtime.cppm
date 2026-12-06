@@ -238,6 +238,10 @@ struct AttachedBehaviorDraft {
     Rc<ErasedModifierNodeElement> element;
     Option<usize> owner;
 };
+struct DetachedChildStore {
+    CompositionEnvironment environment;
+    Vec<Rc<ComposeInstance>> slots;
+};
 struct ComposeInstance {
     Serial anchor { new_session() }, parent {};
     usize position {};
@@ -249,6 +253,8 @@ struct ComposeInstance {
     Rc<SavedItemValues> saved_preview;
     Vec<Rc<NativePayload>> native;
     Vec<Rc<ComposeInstance>> children;
+    Option<Box<DetachedChildStore>> detached_children;
+    Serial detached_parent {};
     Vec<Rc<EffectSlot>> mounts;
     Vec<Rc<AttachedBehaviorSlot>> attached;
     Vec<UiId> roots;
@@ -281,6 +287,7 @@ class SlotTable {
         return Serial(reinterpret_cast<rstd::uintptr_t>(link));
     }
     auto group(Serial anchor) const -> const ComposeInstance *;
+    auto mutable_group(Serial anchor) -> ComposeInstance *;
     auto invalidations() const { return invalidations_.iter(); }
     auto stamp(Serial anchor) const -> Serial;
     void invalidate(ScopeState &scope, ScopeInvalidation cause);
@@ -288,7 +295,7 @@ class SlotTable {
     void settle(Serial anchor, Serial stamp);
     void place(Rc<ComposeInstance> &group, Serial parent, usize position);
     void release_reference(const ComposeInstance &group);
-    void remove(const Rc<ComposeInstance> &group, const ComposeBuild &build);
+    void remove(const Rc<ComposeInstance> &group, const ComposeBuild *build = nullptr);
     auto movable(Serial identity) const -> Rc<ComposeInstance>;
     auto reference(Serial key) const -> const ComposeInstance *;
     auto validate_detached(UiDocument &document) const -> bool;
@@ -323,10 +330,23 @@ struct ComposeDraft {
     usize position {};
     Serial invalidation {};
     CompositionEnvironment precompose_environment;
+    Option<CompositionEnvironment> detached_environment;
     CompositionEnvironment modifier_environment;
     bool fresh {}, reused {}, sparse {}, roots_unchanged {}, overlays_unchanged {}, owns_children {}, promoted {}, precompose_failed {},
         precompose_reserved {}, saveable_read_only {};
 };
+class CompositionRuntime;
+
+class DetachedChildren {
+    rstd::rc::Weak<CompositionRuntime> runtime_;
+    rstd::rc::Weak<ComposeInstance> parent_;
+    friend class PrepareContext;
+
+  public:
+    auto prepare(UiSession &session, Element child) const -> bool;
+    void cancel(UiSession &session, const Key &key) const;
+};
+
 class ComposeBuild {
     struct Observation {
         vui::state::GraphView graph;
@@ -354,6 +374,7 @@ class ComposeBuild {
 
   public:
     UiSession &session;
+    const rstd::rc::Weak<CompositionRuntime> &runtime;
     const UiTreeOwner &tree_owner;
     vui::state::GraphView local;
     Rc<ComposeSignal> signal;
@@ -377,8 +398,8 @@ class ComposeBuild {
     usize &precompose_budget;
     bool speculative {};
     ComposeBuild(UiSession &ui, vui::state::GraphView graph, Rc<ComposeSignal> source, const Rc<SlotTable> &table,
-                 const UiTreeOwner &owner, usize &budget)
-        : session(ui), tree_owner(owner), local(graph), signal(rstd::move(source)), slots(table.clone()),
+                 const UiTreeOwner &owner, usize &budget, const rstd::rc::Weak<CompositionRuntime> &composition)
+        : session(ui), runtime(composition), tree_owner(owner), local(graph), signal(rstd::move(source)), slots(table.clone()),
           edit(owner.access()), precompose_budget(budget) {}
     auto tracing() const -> bool { return trace_generation_ != 0; }
     void trace_scope(const ScopeState &, rstd::source_location, RecomposeActivity, RecomposeReason = {}, bool = false);
@@ -712,6 +733,13 @@ class PrepareContext {
     auto activating() const -> bool { return draft_.fresh || draft_.promoted; }
     auto source() const -> rstd::source_location { return draft_.element.data().source; }
     auto target() -> NodeRef { return NodeRef(draft_.instance->link.clone()); }
+    auto detached_children() -> DetachedChildren {
+        draft_.detached_environment = Some(CompositionEnvironment {});
+        DetachedChildren children;
+        children.runtime_ = build_.runtime;
+        children.parent_ = draft_.instance.downgrade();
+        return children;
+    }
     void owns_children() { draft_.owns_children = true; }
     template <class T, class F>
     auto runtime(F make) -> ComposeResult<Rc<T>> {
@@ -763,9 +791,12 @@ inline auto identified(const ElementData &value) -> bool {
 auto same_identity(const ElementData &a, const ElementData &b) -> bool;
 
 class CompositionRuntime {
+    friend class Composition;
+    friend class DetachedChildren;
     struct RootTag {};
     UiId mount_;
     UiTreeOwner children_claim_;
+    rstd::rc::Weak<CompositionRuntime> weak_;
     vui::state::Graph graph_;
     Rc<SlotTable> slots_ { rstd::rc::make_rc<SlotTable>() };
     Rc<ViewFunction> content_;
@@ -788,6 +819,9 @@ class CompositionRuntime {
         }
         for (const auto &child : instance.children)
             native_roots(*child.get(), result, covered);
+        if (instance.detached_children)
+            for (const auto &child : (*instance.detached_children)->slots)
+                native_roots(*child, result);
     }
     struct OldScope {
         Rc<ScopeState> scope;
@@ -809,6 +843,9 @@ class CompositionRuntime {
                 bool speculative = false, const rstd::source_location *component = nullptr)
         -> bool;
     void park(const Rc<ComposeInstance> &instance, const ComposeBuild &retained);
+    auto publish_detached(ComposeBuild &, ComposeDraft &, Serial parent, usize position, UiCommitReport &) -> bool;
+    auto prepare_detached(UiSession &, ComposeInstance &, Element) -> bool;
+    void cancel_detached(UiSession &, ComposeInstance &, const Key &);
     void prepare_native(ComposeDraft &draft, UiSession &session, UiCommitReport &report, usize &budget);
     auto publish_modifier_environment(const ComposeDraft &) -> ComposeResult<empty>;
     void activate(ComposeDraft &draft, CommittedContext &context);
