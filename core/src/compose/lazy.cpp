@@ -2588,10 +2588,21 @@ class LazyRuntime {
         placements_.clear();
         measured_lines_.clear();
         GridMeasureCursor cursor;
+        bool pending {};
         for (usize child {}; child < rendered_.len(); ++child) {
             const auto cell = rstd_try(cell_for(rendered_[child], cursor));
             const auto constraints = rstd_try(item_constraints(rendered_[child], cell));
-            const auto child_size = rstd_try(context.measure_child(child, constraints));
+            auto measured = context.measure_child(child, constraints);
+            if (measured.is_err()) {
+                const auto error = measured.unwrap_err();
+                if (error != UiError::LayoutPending || masonry_)
+                    return Err(error);
+                // Sibling cell constraints do not depend on the pending child's size.
+                pending = true;
+            }
+            if (pending)
+                continue;
+            const auto child_size = measured.unwrap();
             const auto child_id = rstd_try(context.child_id(child));
             const auto extent = main(child_size);
             placements_.push({ cell, extent, cross(child_size), child_id });
@@ -2614,6 +2625,8 @@ class LazyRuntime {
                 measured_lines_.insert(position, { cell.line, extent, 1, line_items });
             }
         }
+        if (pending)
+            return Err(UiError::LayoutPending);
         for (auto child = rendered_.len(); child < context.child_count(); ++child)
             rstd_try(context.measure_child(child, { Some(Scalar(0)), Some(Scalar(0)) }));
         if (!masonry_)
