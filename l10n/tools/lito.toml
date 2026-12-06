@@ -1,0 +1,20 @@
+[package]
+name = "vui-arb"
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+rstd-std = { workspace = true }
+rstd-json = { version = "0.1.9" }
+vui-l10n = { workspace = true }
+
+[external-dependencies.pkg-config]
+icu-i18n = { module = "icu-i18n" }
+icu-uc = { module = "icu-uc" }
+
+[[bin]]
+name = "vui-arb"
+module = "vui.arb"
+path = "main.cppm"
+source-root = "."
+host-tool = true

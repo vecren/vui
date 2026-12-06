@@ -1,5 +1,10 @@
 module;
 #include <rstd/macro.hpp>
+#include <climits>
+#include <string>
+#include <unicode/locid.h>
+#include <unicode/messagepattern.h>
+#include <unicode/stringpiece.h>
 
 export module vui.arb;
 import rstd;
@@ -19,6 +24,86 @@ struct Bundle {
     String locale;
     json::Value root;
 };
+
+enum class ArgumentKind { Any, Integer, Text };
+
+struct MessageParameter {
+    String name;
+    ArgumentKind kind;
+};
+
+auto icu_bytes(ref<str> value) -> icu::StringPiece {
+    return { reinterpret_cast<const char *>(value->as_bytes().as_raw_ptr()),
+             static_cast<int32_t>(value->len().to_primitive()) };
+}
+
+auto utf8(const std::string &value) -> String {
+    const auto raw =
+        slice<u8>::from_raw_parts(ptr<u8>::from_raw_parts(reinterpret_cast<ptr<u8>::value_type *>(value.data())),
+                                  usize(value.size()));
+    return String::make(rstd::str_::from_utf8_unchecked(raw));
+}
+
+auto utf8(const icu::UnicodeString &value) -> String {
+    std::string output;
+    return utf8(value.toUTF8String(output));
+}
+
+auto canonical_locale(ref<str> tag) -> Result<String, String> {
+    if (tag->is_empty() || tag->len() > usize(128))
+        return Err(rstd::format("invalid locale '{}'", tag));
+    UErrorCode status = U_ZERO_ERROR;
+    auto locale = icu::Locale::forLanguageTag(icu_bytes(tag), status);
+    locale.canonicalize(status);
+    if (U_FAILURE(status) || locale.isBogus() || !*locale.getLanguage())
+        return Err(rstd::format("invalid locale '{}'", tag));
+    auto canonical = locale.toLanguageTag<std::string>(status);
+    if (U_FAILURE(status))
+        return Err(rstd::format("invalid locale: {}", u_errorName(status)));
+    return Ok(utf8(canonical));
+}
+
+auto parse_message(ref<str> message) -> Result<icu::MessagePattern, String> {
+    if (message->len() > usize(INT_MAX))
+        return Err("message exceeds ICU size limit"_Str);
+    UErrorCode status = U_ZERO_ERROR;
+    UParseError error {};
+    auto parsed = icu::MessagePattern(icu::UnicodeString::fromUTF8(icu_bytes(message)), &error, status);
+    if (U_FAILURE(status))
+        return Err(rstd::format("invalid message at {}: {}", error.offset, u_errorName(status)));
+    return Ok(rstd::move(parsed));
+}
+
+auto inspect_message(const icu::MessagePattern &pattern) -> Result<Vec<MessageParameter>, String> {
+    Vec<MessageParameter> fields;
+    for (int32_t i = 0; i < pattern.countParts(); ++i) {
+        const auto &part = pattern.getPart(i);
+        if (part.getType() != UMSGPAT_PART_TYPE_ARG_START)
+            continue;
+        if (pattern.getPartType(i + 1) != UMSGPAT_PART_TYPE_ARG_NAME)
+            return Err("message arguments must be named"_Str);
+        auto name = utf8(pattern.getSubstring(pattern.getPart(i + 1)));
+        auto kind = ArgumentKind::Any;
+        if (part.getArgType() == UMSGPAT_ARG_TYPE_PLURAL)
+            kind = ArgumentKind::Integer;
+        else if (part.getArgType() != UMSGPAT_ARG_TYPE_NONE)
+            return Err(rstd::format("unsupported format for argument '{}'; use a placeholder or integer plural",
+                                    name.as_str()));
+
+        bool seen = false;
+        for (auto &field : fields) {
+            if (field.name != name)
+                continue;
+            if (kind != ArgumentKind::Any)
+                field.kind = kind;
+            seen = true;
+            break;
+        }
+        if (!seen)
+            fields.push({ rstd::move(name), kind });
+    }
+    return Ok(rstd::move(fields));
+}
 
 auto text(const json::Value &object, ref<str> key) -> Option<ref<str>> {
     if (auto field = object.get(key))
@@ -78,7 +163,7 @@ auto read_bundle(ref<str> source) -> Result<Bundle, String> {
     const auto requested = text(root, "@@locale"_str);
     if (!requested)
         return Err(rstd::format("{}: an ARB object with @@locale is required", source));
-    auto locale = l10n::canonical_locale(*requested);
+    auto locale = canonical_locale(*requested);
     if (!locale)
         return Err(rstd::format("{}: {}", source, locale.unwrap_err()));
     if (locale->as_str() != *requested)
@@ -86,8 +171,9 @@ auto read_bundle(ref<str> source) -> Result<Bundle, String> {
     return Ok(Bundle { source, locale.unwrap(), rstd::move(root) });
 }
 
-auto placeholders(const Bundle &base, ref<str> id, ref<str> message) -> Result<Vec<l10n::MessageParameter>, String> {
-    auto fields = rstd_try(l10n::inspect_message(message));
+auto placeholders(const Bundle &base, ref<str> id, const icu::MessagePattern &pattern)
+    -> Result<Vec<MessageParameter>, String> {
+    auto fields = rstd_try(inspect_message(pattern));
     const auto metadata = base.root.get(rstd::format("@{}", id));
     const auto declared = metadata ? (*metadata)->get("placeholders"_str) : None<ref<json::Value>>();
     if (declared && !(*declared)->is_object())
@@ -101,34 +187,35 @@ auto placeholders(const Bundle &base, ref<str> id, ref<str> message) -> Result<V
         const auto kind = descriptor ? text(**descriptor, "type"_str) : None<ref<str>>();
         if (!kind || (*kind != "int"_str && *kind != "String"_str))
             return Err(rstd::format("placeholder '{}' needs type int or String", parameter.name));
-        const auto typed = *kind == "int"_str ? l10n::ArgumentKind::Integer : l10n::ArgumentKind::Text;
-        if (parameter.kind != l10n::ArgumentKind::Any && parameter.kind != typed)
+        const auto typed = *kind == "int"_str ? ArgumentKind::Integer : ArgumentKind::Text;
+        if (parameter.kind != ArgumentKind::Any && parameter.kind != typed)
             return Err(rstd::format("placeholder '{}' used with a different type", parameter.name));
         parameter.kind = typed;
     }
     return Ok(rstd::move(fields));
 }
 
-auto translated_pattern(const Bundle &bundle, ref<str> id, slice<l10n::MessageParameter> declared)
-    -> Result<Option<ref<str>>, String> {
+auto translated_pattern(const Bundle &bundle, ref<str> id, slice<MessageParameter> declared)
+    -> Result<Option<icu::MessagePattern>, String> {
     auto value = bundle.root.get(id);
     if (!value)
-        return Ok(None<ref<str>>());
+        return Ok(None<icu::MessagePattern>());
     auto pattern = (*value)->as_str();
     if (!pattern)
         return Err("expected a message string"_Str);
-    auto fields = rstd_try(l10n::inspect_message(*pattern));
+    auto parsed = rstd_try(parse_message(*pattern));
+    auto fields = rstd_try(inspect_message(parsed));
     if (fields.len() != declared.len())
         return Err("translated placeholders do not match the source message"_Str);
     for (const auto &field : fields) {
         bool valid = false;
         for (const auto &parameter : declared)
-            if (parameter.name == field.name && (field.kind == l10n::ArgumentKind::Any || parameter.kind == field.kind))
+            if (parameter.name == field.name && (field.kind == ArgumentKind::Any || parameter.kind == field.kind))
                 valid = true;
         if (!valid)
             return Err(rstd::format("unexpected placeholder or incompatible type for '{}'", field.name));
     }
-    return Ok(pattern);
+    return Ok(Some(rstd::move(parsed)));
 }
 
 auto cxx_literal(ref<str> value) -> String {
@@ -151,6 +238,168 @@ auto cxx_literal(ref<str> value) -> String {
     return result;
 }
 
+auto plural_category_name(ref<str> selector) -> Option<ref<str>> {
+    if (selector == "zero"_str) return Some("Zero"_str);
+    if (selector == "one"_str) return Some("One"_str);
+    if (selector == "two"_str) return Some("Two"_str);
+    if (selector == "few"_str) return Some("Few"_str);
+    if (selector == "many"_str) return Some("Many"_str);
+    if (selector == "other"_str) return Some("Other"_str);
+    return None();
+}
+
+struct PluralVariant {
+    Option<i64> exact;
+    Option<ref<str>> category;
+    int32_t start;
+};
+
+struct MessageCompiler {
+    const icu::MessagePattern &pattern;
+    slice<MessageParameter> fields;
+    ref<str> locale;
+    String output;
+
+    void line(unsigned depth, ref<str> text) {
+        while (depth > 0) {
+            output.push_str("  "_str);
+            --depth;
+        }
+        output.push_str(text);
+        output.push_ascii('\n');
+    }
+
+    void literal(unsigned depth, const icu::UnicodeString &value) {
+        if (value.isEmpty())
+            return;
+        auto text = utf8(value);
+        if (fields.is_empty())
+            output.push_str(text.as_str());
+        else
+            line(depth, rstd::format("output.push_str({});", cxx_literal(text.as_str())).as_str());
+    }
+
+    auto field_index(ref<str> name) const -> Option<usize> {
+        for (usize i {}; i < fields.len(); ++i)
+            if (fields[i].name.as_str() == name)
+                return Some(usize(i));
+        return None();
+    }
+
+    void append_integer(unsigned depth, usize index) {
+        line(depth, rstd::format("vui::l10n::append_integer(output, {}, value{});", cxx_literal(locale), index).as_str());
+    }
+
+    auto emit_plural(int32_t arg, unsigned depth, usize index) -> Result<empty, String> {
+        auto i = arg + 2;
+        const auto limit = pattern.getLimitPartIndex(arg);
+        if (pattern.getPartType(i) != UMSGPAT_PART_TYPE_ARG_SELECTOR) {
+            if (pattern.getNumericValue(pattern.getPart(i)) != 0)
+                return Err("nonzero plural offsets are not supported"_Str);
+            ++i;
+        }
+
+        Vec<PluralVariant> variants;
+        while (i < limit) {
+            auto selector = utf8(pattern.getSubstring(pattern.getPart(i++)));
+            Option<i64> exact;
+            Option<ref<str>> category;
+            const auto kind = pattern.getPartType(i);
+            if (kind == UMSGPAT_PART_TYPE_ARG_INT || kind == UMSGPAT_PART_TYPE_ARG_DOUBLE) {
+                auto number = utf8(pattern.getSubstring(pattern.getPart(i++)));
+                exact = rstd::from_str<i64>(number.as_str()).ok();
+                if (!exact)
+                    return Err(rstd::format("expected an integer plural selector, found '{}'", selector.as_str()));
+            } else {
+                category = plural_category_name(selector.as_str());
+                if (!category)
+                    return Err(rstd::format("unsupported plural selector '{}'", selector.as_str()));
+            }
+            for (const auto &previous : variants)
+                if (previous.exact == exact && previous.category == category)
+                    return Err(rstd::format("duplicate plural selector '{}'", selector.as_str()));
+            variants.push({ exact, category, i });
+            i = pattern.getLimitPartIndex(i) + 1;
+        }
+        for (const auto &variant : variants) {
+            if (!variant.exact)
+                continue;
+            const auto number = *variant.exact == i64::MIN ? "(-9223372036854775807LL - 1LL)"_Str
+                                                         : rstd::format("{}", *variant.exact);
+            line(depth, rstd::format("if (value{} == i64({})) {{", index, number.as_str()).as_str());
+            rstd_try(emit(variant.start, depth + 1, Some(usize(index))));
+            line(depth, "} else"_str);
+        }
+        if (variants.len() == usize(1) && variants[usize()].category == Some("Other"_str))
+            return emit(variants[usize()].start, depth, Some(usize(index)));
+        line(depth, rstd::format("switch (vui::l10n::cardinal_plural({}, value{})) {{",
+                                 cxx_literal(locale), index).as_str());
+        for (const auto &variant : variants) {
+            if (!variant.category)
+                continue;
+            if (*variant.category == "Other"_str)
+                line(depth, "default:"_str);
+            else
+                line(depth, rstd::format("case vui::l10n::PluralCategory::{}:", *variant.category).as_str());
+            rstd_try(emit(variant.start, depth + 1, Some(usize(index))));
+            line(depth + 1, "break;"_str);
+        }
+        line(depth, "}"_str);
+        return Ok(empty {});
+    }
+
+    auto emit(int32_t start, unsigned depth, Option<usize> plural = {}) -> Result<empty, String> {
+        const auto limit = pattern.getLimitPartIndex(start);
+        auto cursor = pattern.getPart(start).getLimit();
+        const auto &source = pattern.getPatternString();
+        icu::UnicodeString pending;
+        for (auto i = start + 1; i < limit; ++i) {
+            const auto &part = pattern.getPart(i);
+            if (part.getType() == UMSGPAT_PART_TYPE_INSERT_CHAR)
+                continue;
+            pending.append(source, cursor, part.getIndex() - cursor);
+            cursor = part.getLimit();
+            if (part.getType() == UMSGPAT_PART_TYPE_SKIP_SYNTAX)
+                continue;
+            literal(depth, pending);
+            pending.remove();
+            if (part.getType() == UMSGPAT_PART_TYPE_REPLACE_NUMBER) {
+                if (!plural)
+                    return Err("number replacement outside of plural message"_Str);
+                append_integer(depth, *plural);
+            } else if (part.getType() == UMSGPAT_PART_TYPE_ARG_START) {
+                auto name = utf8(pattern.getSubstring(pattern.getPart(i + 1)));
+                auto index = field_index(name.as_str());
+                if (!index)
+                    return Err(rstd::format("unknown placeholder '{}'", name.as_str()));
+                if (part.getArgType() == UMSGPAT_ARG_TYPE_PLURAL)
+                    rstd_try(emit_plural(i, depth, *index));
+                else if (fields[*index].kind == ArgumentKind::Integer)
+                    append_integer(depth, *index);
+                else
+                    line(depth, rstd::format("output.push_str(value{});", *index).as_str());
+                i = pattern.getLimitPartIndex(i);
+                cursor = pattern.getPart(i).getLimit();
+            } else {
+                return Err("unexpected message pattern part"_Str);
+            }
+        }
+        pending.append(source, cursor, pattern.getPart(limit).getIndex() - cursor);
+        literal(depth, pending);
+        return Ok(empty {});
+    }
+};
+
+auto compile_message(const icu::MessagePattern &pattern, slice<MessageParameter> fields, ref<str> locale)
+    -> Result<String, String> {
+    for (const auto &field : fields)
+        if (field.kind == ArgumentKind::Integer && !l10n::has_integer_format(locale))
+            return Err(rstd::format("no integer format for locale '{}'", locale));
+    MessageCompiler compiler { pattern, fields, locale, {} };
+    rstd_try(compiler.emit(0, 3));
+    return Ok(rstd::move(compiler.output));
+}
+
 auto report_error(const Bundle &bundle, ref<str> id, String reason) -> String {
     return rstd::format("{}: {}: {}", bundle.source, id, reason);
 }
@@ -165,7 +414,7 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         }
     }
 
-    auto output = rstd::format("export module {};\nimport vui;\nimport vui.compose;\nimport vui.l10n;\n"
+    auto output = rstd::format("export module {};\nimport vui.compose;\nimport vui.l10n;\n"
                                "using namespace rstd::prelude;\nusing namespace rstd::literals;\n"
                                "namespace {} {{\n",
                                module,
@@ -189,68 +438,61 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         const auto message = value->as_str();
         if (!name_valid(id, true) || id == "supported_locales"_str || id == "local_detail"_str || !message)
             return Err(report_error(base, id, "expected a resource ID and a message string"_Str));
-        auto result = placeholders(base, id, *message);
+        auto parsed = parse_message(*message);
+        if (!parsed)
+            return Err(report_error(base, id, parsed.unwrap_err()));
+        auto result = placeholders(base, id, *parsed);
         if (!result)
             return Err(report_error(base, id, result.unwrap_err()));
         auto fields = result.unwrap();
+        auto base_code = compile_message(*parsed, fields.as_slice(), base.locale.as_str());
+        if (!base_code)
+            return Err(report_error(base, id, base_code.unwrap_err()));
+
         output.push_str(rstd::format("export inline auto {}(", id).as_str());
         for (usize i {}; i < fields.len(); ++i)
-            output.push_str(rstd::format("{}{} value{}", i == usize() ? ""_str : ", "_str, fields[i].kind == l10n::ArgumentKind::Integer ? "i64"_str : "ref<str>"_str, i)
+            output.push_str(rstd::format("{}{} value{}", i == usize() ? ""_str : ", "_str,
+                                         fields[i].kind == ArgumentKind::Integer ? "i64"_str : "ref<str>"_str, i)
                                 .as_str());
         output.push_str(") -> String {\n"_str);
-        if (fields.is_empty()) {
+        const auto literal = fields.is_empty();
+        if (literal)
             output.push_str("  static constexpr ref<str> messages[]{\n"_str);
-        } else {
-            output.push_str(
-                "  struct Message { ref<str> locale, pattern; };\n  static constexpr Message messages[]{\n"_str);
-        }
-        for (const auto &bundle : bundles) {
+        else
+            output.push_str("  String output;\n  switch (local_detail::selected_locale().to_primitive()) {\n"_str);
+        const auto emit = [&](usize index, ref<str> code) {
+            if (literal) {
+                output.push_str(rstd::format("    {},\n", cxx_literal(code)).as_str());
+            } else {
+                if (index == usize())
+                    output.push_str("    default:\n"_str);
+                else
+                    output.push_str(rstd::format("    case {}:\n", index).as_str());
+                output.push_str(code);
+                output.push_str("      break;\n"_str);
+            }
+        };
+        emit(usize(), base_code->as_str());
+        for (usize i { 1 }; i < bundles.len(); ++i) {
+            const auto &bundle = bundles[i];
             auto translated = translated_pattern(bundle, id, fields.as_slice());
             if (!translated)
                 return Err(report_error(bundle, id, translated.unwrap_err()));
-            const auto pattern = translated.unwrap();
-            if (!pattern)
+            if (!*translated) {
                 rstd::io::eprintln("{}: {}: missing translation; using {}", bundle.source, id, base.locale);
-            const auto tag = pattern ? bundle.locale.as_str() : base.locale.as_str();
-            const auto source_message = pattern ? *pattern : *message;
-            Vec<l10n::MessageArgument> sample;
-            for (const auto &field : fields)
-                sample.push({ field.name.as_str(),
-                              field.kind == l10n::ArgumentKind::Integer ? Some(i64(2)) : None<i64>(),
-                              "other"_str });
-            auto checked = l10n::format_message(tag, source_message, sample.as_slice());
-            if (!checked)
-                return Err(report_error(bundle, id, checked.unwrap_err()));
-            if (fields.is_empty())
-                output.push_str(rstd::format("    {},\n", cxx_literal(checked->as_str())).as_str());
-            else
-                output.push_str(
-                    rstd::format("    {{{}, {}}},\n", cxx_literal(tag), cxx_literal(source_message)).as_str());
+                if (literal)
+                    emit(i, base_code->as_str());
+                continue;
+            }
+            auto code = compile_message(**translated, fields.as_slice(), bundle.locale.as_str());
+            if (!code)
+                return Err(report_error(bundle, id, code.unwrap_err()));
+            emit(i, code->as_str());
         }
-        output.push_str("  };\n"_str);
-        if (fields.is_empty()) {
-            output.push_str(
-                "  return String::make(messages[local_detail::selected_locale().to_primitive()]);\n}\n"_str);
-            continue;
-        }
-        output.push_str("  const vui::l10n::MessageArgument args[]{\n"_str);
-        for (usize i {}; i < fields.len(); ++i) {
-            auto name = cxx_literal(fields[i].name.as_str());
-            if (fields[i].kind == l10n::ArgumentKind::Integer)
-                output.push_str(rstd::format("    {{{}, Some(value{}), \"\"_str}},\n", name, i).as_str());
-            else
-                output.push_str(rstd::format("    {{{}, None(), value{}}},\n", name, i).as_str());
-        }
-        output.push_str(
-            "  };\n"
-            "  const auto index = local_detail::selected_locale().to_primitive();\n"
-            "  const auto show = [&](const Message &message) {\n"
-            "    return vui::l10n::format_message(message.locale, message.pattern, slice<vui::l10n::MessageArgument>::from_array(args),\n"
-            "                                     vui::memory_allocator(vui::MemoryKind::Localization));\n"
-            "  };\n"
-            "  auto result = show(messages[index]);\n"
-            "  if (!result && index != 0) result = show(messages[0]);\n"
-            "  return rstd::move(result).unwrap_or(String{});\n}\n"_str);
+        if (literal)
+            output.push_str("  };\n  return String::make(messages[local_detail::selected_locale().to_primitive()]);\n}\n"_str);
+        else
+            output.push_str("  }\n  return output;\n}\n"_str);
     }
     output.push_str("}\n"_str);
     return Ok(rstd::move(output));

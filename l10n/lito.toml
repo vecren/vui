@@ -7,18 +7,10 @@ license.workspace = true
 module = "vui.l10n"
 path = "src/lib.cppm"
 source-root = "src"
+source-groups = ["locale"]
 
-[[bin]]
-name = "vui-arb"
-module = "vui.arb"
-path = "tools/main.cppm"
-source-root = "tools"
-host-tool = true
+[source-groups.locale]
+sources = ["src/locale.cpp"]
 
 [dependencies]
 rstd-std = { workspace = true, pub = true }
-rstd-json = { version = "0.1.9" }
-
-[external-dependencies.pkg-config]
-icu-i18n = { module = "icu-i18n" }
-icu-uc = { module = "icu-uc" }

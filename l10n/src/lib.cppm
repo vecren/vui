@@ -14,20 +14,9 @@ auto resolve_locale(slice<ref<str>> supported, slice<String> preferred) -> Local
 auto message_locale_index(slice<ref<str>> supported, ref<str> requested) -> usize;
 auto canonical_locale(ref<str> tag) -> Result<String, String>;
 
-enum class ArgumentKind { Any,
-                          Integer,
-                          Text };
-struct MessageParameter {
-    String name;
-    ArgumentKind kind;
-};
-struct MessageArgument {
-    ref<str> name;
-    Option<i64> integer;
-    ref<str> text;
-};
+enum class PluralCategory { Zero, One, Two, Few, Many, Other };
 
-auto inspect_message(ref<str> pattern) -> Result<Vec<MessageParameter>, String>;
-auto format_message(ref<str> locale, ref<str> pattern, slice<MessageArgument> arguments = {},
-                    const rstd::alloc::SharedAllocator &scratch = {}) -> Result<String, String>;
+auto has_integer_format(ref<str> locale) -> bool;
+auto cardinal_plural(ref<str> locale, i64 value) -> PluralCategory;
+void append_integer(String &output, ref<str> locale, i64 value);
 }

@@ -1,6 +1,6 @@
 [workspace]
 name = "vui"
-members = ["core", "host", "render", "cpu", "image", "plugin", "l10n"]
+members = ["core", "host", "render", "cpu", "image", "plugin", "l10n", "l10n/tools"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,7 @@ vui-render = { path = "render" }
 vui-cpu = { path = "cpu" }
 vui-host = { path = "host" }
 vui-image = { path = "image" }
+vui-l10n = { path = "l10n" }
 rstd-std = { version = "0.1.5" }
 rstd-bench = { version = "0.1.12" }
 licolor = { version = "0.1.0" }
