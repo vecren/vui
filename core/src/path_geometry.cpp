@@ -220,8 +220,9 @@ struct Stroker {
 
     auto wedge(Point center, Point from, Point to, Scalar angle) -> bool {
         const auto slices = f64(angle / arc_step).ceil().to_primitive();
-        if (!finite(slices) || slices > max_path_edges)
-            return edges.fail("path_stroke_arc_slices"_str, slices, max_path_edges);
+        constexpr auto max_slices = ~0u;
+        if (!(slices >= 0 && slices <= max_slices))
+            return edges.fail("path_stroke_arc_slices"_str, slices, max_slices);
         const auto count = static_cast<unsigned>(slices);
         const auto pivot = to_pixels.map(center);
         auto previous = to_pixels.map(add(center, scale(from, radius)));
