@@ -236,7 +236,17 @@ auto UiSession::resume_subcomposition(UiError error) -> Result<bool, SessionErro
     return Ok(dispatched.unwrap() != usize() || updates_.pending());
 }
 
-auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError> {
+auto UiSession::settle_hover(const InputEvent *next) -> Result<bool, SessionError> {
+    if (!input_.hover_pending(next))
+        return Ok(false);
+    auto flushed = input_.flush_hover(next);
+    if (flushed.is_err())
+        return Err(SessionError { SessionStage::Input, {}, Some(flushed.unwrap_err()) });
+    return Ok(true);
+}
+
+auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &stats, const InputEvent *next_event)
+    -> Result<empty, SessionError> {
     auto work = UiWorkProbes::span(document_.active_work_probes_, UiWork::SettleInput);
     auto sample_time = timing.sample_time_ns();
     SubcompositionProgress progress;
@@ -307,18 +317,30 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
         if (geometry_callbacks.is_err())
             return Err(SessionError { SessionStage::Update, Some(geometry_callbacks.unwrap_err()) });
         auto revision = snapshot.revision();
-        auto synced = input_.synchronize(rstd::move(snapshot));
+        auto synced = input_.synchronize_snapshot(rstd::move(snapshot), true);
         if (synced.is_err())
             return Err(SessionError { SessionStage::Input, {}, Some(synced.unwrap_err()) });
-        if (revision == document_.revision() && document_.pending_mutations() == usize() &&
-            !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
-            !document_.pending_geometry_callbacks() && !input_.pending_sync() && !state_bindings_.pending() &&
-            !motion_.pending(timing, false) && !updates_.pending()) {
+        auto current = [&] {
+            return revision == document_.revision() && document_.pending_mutations() == usize() &&
+                   !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
+                   !document_.pending_geometry_callbacks() && !input_.maintenance_pending() &&
+                   !state_bindings_.pending() && !motion_.pending(timing, false) && !updates_.pending();
+        };
+        if (current()) {
             auto revealed = settle_focus(input_.snapshot().unwrap(), iteration);
             if (revealed.is_err())
                 return Err(revealed.unwrap_err());
             if (revealed.unwrap())
                 continue;
+            if (next_event) {
+                auto hovered = settle_hover(next_event);
+                if (hovered.is_err())
+                    return Err(hovered.unwrap_err());
+                if (hovered.unwrap() &&
+                    (!current() || revealed_focus_ != input_.focus_revision() ||
+                     (iteration < 12 && input_.focus_search_pending()) || input_.hover_pending(next_event)))
+                    continue;
+            }
             return Ok(empty {});
         }
     }
@@ -400,18 +422,28 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats,
         auto geometry_callbacks = document_.dispatch_geometry_callbacks(*update_);
         if (geometry_callbacks.is_err())
             return Err(SessionError { SessionStage::Update, Some(geometry_callbacks.unwrap_err()) });
-        auto synced = input_.synchronize(*update_);
+        auto synced = input_.synchronize_snapshot(*update_, true);
         if (synced.is_err())
             return Err(SessionError { SessionStage::Input, {}, Some(synced.unwrap_err()) });
-        if (document_.frame_current(update_->revision()) && document_.pending_mutations() == usize() &&
-            !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
-            !document_.pending_geometry_callbacks() && !input_.pending_sync() &&
-            (!state_bindings_.pending() || state_result.groups >= usize(16)) && !motion_.pending(timing, frame) &&
-            !updates_.pending()) {
+        auto current = [&] {
+            return document_.frame_current(update_->revision()) && document_.pending_mutations() == usize() &&
+                   !document_.pending_animation_callbacks() && !document_.pending_viewport_callbacks() &&
+                   !document_.pending_geometry_callbacks() && !input_.maintenance_pending() &&
+                   (!state_bindings_.pending() || state_result.groups >= usize(16)) && !motion_.pending(timing, frame) &&
+                   !updates_.pending();
+        };
+        if (current()) {
             auto revealed = settle_focus(*update_, iteration);
             if (revealed.is_err())
                 return Err(revealed.unwrap_err());
             if (revealed.unwrap())
+                continue;
+            auto hovered = settle_hover();
+            if (hovered.is_err())
+                return Err(hovered.unwrap_err());
+            if (hovered.unwrap() &&
+                (!current() || revealed_focus_ != input_.focus_revision() ||
+                 (iteration < 12 && input_.focus_search_pending()) || input_.hover_pending()))
                 continue;
             return Ok(empty {});
         }
@@ -519,7 +551,7 @@ auto UiSession::input_settle_pending(Size size, const FrameTiming &timing) const
     return !input_.update_ || document_.input_snapshot_pending(*input_.update_, size) ||
            document_.pending_mutations() != usize() || document_.pending_animation_callbacks() ||
            document_.pending_viewport_callbacks() || document_.pending_geometry_callbacks() ||
-           document_.animations_active() || motion_.pending(timing, false) || input_.pending_sync() ||
+           document_.animations_active() || motion_.pending(timing, false) || input_.maintenance_pending() ||
            input_.focus_search_.is_some() || revealed_focus_ != input_.focus_revision() ||
            state_bindings_.pending() || updates_.pending();
 }
@@ -597,7 +629,7 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
         input_.begin_input_batch();
     auto settled = paint_only          ? Result<empty, SessionError>(Ok(empty {}))
                    : events.is_empty() ? settle(surface.logical_size, timing, stats, scheduling.frame_opportunity)
-                                       : settle_input(surface.logical_size, timing, stats);
+                                       : settle_input(surface.logical_size, timing, stats, &events[usize()]);
     if (settled.is_err())
         return failure(settled.unwrap_err());
     for (usize event_index {}; event_index < events.len();) {
@@ -659,8 +691,11 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
         const bool deferred_wheel = input_.deferred_wheel_.is_some();
         if (!deferred_wheel)
             record_dispatch(true);
-        while (input_.deferred_wheel_ || input_settle_pending(surface.logical_size, timing)) {
-            settled = settle_input(surface.logical_size, timing, stats);
+        const auto *next = event_index < events.len() ? &events[event_index] : nullptr;
+        // Wheel continuation needs fresh geometry, but does not resolve ordinary or passive hover.
+        while (input_.deferred_wheel_ || input_settle_pending(surface.logical_size, timing) ||
+               (next && input_.hover_pending(next))) {
+            settled = settle_input(surface.logical_size, timing, stats, input_.deferred_wheel_ ? nullptr : next);
             if (settled.is_err()) {
                 if (deferred_wheel)
                     record_dispatch(false);
@@ -767,7 +802,8 @@ auto UiSession::plan_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) 
     if (timing.sample_ns.is_none())
         return Err(FrameError::InvalidContent);
     auto refresh = [&]() -> Result<const UiUpdate *, FrameError> {
-        if (!document_.frame_current(update_->revision()) || document_.pending_mutations() != usize()) {
+        if (!document_.frame_current(update_->revision()) || document_.pending_mutations() != usize() ||
+            input_.hover_pending()) {
             UpdateStats stats;
             auto settled = settle(surface_->logical_size, timing, stats);
             if (settled.is_err())

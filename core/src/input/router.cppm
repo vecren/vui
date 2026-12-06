@@ -462,6 +462,11 @@ class EventRouter {
     void passive_hover(Pointer &pointer, Option<PassiveHoverTarget> target);
     void clear_hover(Pointer &pointer);
     void update_hover(Pointer &pointer);
+    auto needs_hover(const Pointer &, const InputEvent *next = nullptr) const -> bool;
+    auto hover_pending(const InputEvent *next = nullptr) const -> bool;
+    auto flush_hover(const InputEvent *next = nullptr) -> Result<empty, InputError>;
+    auto maintenance_pending() const -> bool;
+    auto synchronize_snapshot(InputSnapshot update, bool defer_hover) -> Result<empty, InputError>;
     void refresh_pointer_cursor();
     void capture_native(Pointer &pointer, bool enabled);
     void release(Pointer &pointer, bool shared = true);

@@ -179,7 +179,9 @@ class UiSession {
         }
         return Ok(input_.release_focus_search());
     }
-    auto settle_input(Size size, const FrameTiming &timing, UpdateStats &stats) -> Result<empty, SessionError>;
+    auto settle_input(Size size, const FrameTiming &timing, UpdateStats &stats, const InputEvent *next)
+        -> Result<empty, SessionError>;
+    auto settle_hover(const InputEvent *next = nullptr) -> Result<bool, SessionError>;
     auto input_settle_pending(Size size, const FrameTiming &timing) const -> bool;
     auto settle(Size size, const FrameTiming &timing, UpdateStats &stats, bool frame = false)
         -> Result<empty, SessionError>;

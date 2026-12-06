@@ -592,7 +592,7 @@ void EventRouter::clear_hover(Pointer &pointer) {
 }
 
 void EventRouter::update_hover(Pointer &pointer) {
-    if (pointer.kind == PointerKind::Touch || !pointer.inside_window || !pointer.hit_pending)
+    if (!needs_hover(pointer))
         return;
     pointer.hit_pending = false;
     auto probes = document_.active_work_probes_;
@@ -633,6 +633,34 @@ void EventRouter::update_hover(Pointer &pointer) {
     }
     hover(pointer, target);
     passive_hover(pointer, observed);
+}
+
+auto EventRouter::needs_hover(const Pointer &pointer, const InputEvent *next) const -> bool {
+    if (!window_focused_ || pointer.kind == PointerKind::Touch || !pointer.inside_window ||
+        !(pointer.hit_pending || pointer.hover_dirty))
+        return false;
+    // Dispatch refreshes all hover targets for this pointer before delivering its move.
+    return !next || (next->type != EventType::PointerMove && next->type != EventType::WindowPointerEnter) ||
+           next->pointer != pointer.id || next->device != pointer.device;
+}
+
+auto EventRouter::hover_pending(const InputEvent *next) const -> bool {
+    for (const auto &pointer : pointers_)
+        if (needs_hover(pointer, next))
+            return true;
+    return false;
+}
+
+auto EventRouter::flush_hover(const InputEvent *next) -> Result<empty, InputError> {
+    if (closed_ || !update_)
+        return Err(InputError::Unavailable);
+    if (busy_ || !document_.can_route())
+        return Err(InputError::Reentrant);
+    begin();
+    for (auto &pointer : pointers_)
+        if (needs_hover(pointer, next))
+            update_hover(pointer);
+    return end();
 }
 
 auto EventRouter::passively_hovered(UiId target, NodeStateKey role) const -> bool {
@@ -2365,19 +2393,21 @@ auto EventRouter::captured(Index id, DeviceId device) const -> Option<UiId> {
     return None();
 }
 
+auto EventRouter::maintenance_pending() const -> bool {
+    return prune_requested_ || destruction_revision_ != document_.destruction_revision_ ||
+           route_disconnect_revision_ != document_.bindings().disconnect_revision() || !commands_.is_empty() ||
+           scopes_.pending() || expired_receivers();
+}
+
 auto EventRouter::pending_sync() const -> bool {
-    if (prune_requested_ || destruction_revision_ != document_.destruction_revision_ ||
-        route_disconnect_revision_ != document_.bindings().disconnect_revision() ||
-        !commands_.is_empty() || scopes_.pending() || expired_receivers())
-        return true;
-    for (const auto &state : pointers_)
-        if (window_focused_ && state.kind != PointerKind::Touch && state.inside_window &&
-            (state.hit_pending || state.hover_dirty))
-            return true;
-    return false;
+    return maintenance_pending() || hover_pending();
 }
 
 auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError> {
+    return synchronize_snapshot(rstd::move(update), false);
+}
+
+auto EventRouter::synchronize_snapshot(InputSnapshot update, bool defer_hover) -> Result<empty, InputError> {
     auto probes = document_.active_work_probes_;
     auto work = UiWorkProbes::span(probes, UiWork::Synchronize);
     if (closed_)
@@ -2482,7 +2512,8 @@ auto EventRouter::synchronize(InputSnapshot update) -> Result<empty, InputError>
         for (auto &state : pointers_) {
             state.hover_dirty |= topology_changed;
             state.hit_pending |= hit_changed || scope_changed || state.hover_dirty || hover_observers_changed;
-            update_hover(state);
+            if (!defer_hover)
+                update_hover(state);
         }
     return end();
 }
