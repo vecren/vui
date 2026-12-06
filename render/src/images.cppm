@@ -3,10 +3,15 @@ import :renderer;
 import :sampled;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
-using ImageUploadSources = rstd::collections::HashMap<Serial, const ImageData *>;
+template <class K, class V>
+using ImageMap = rstd::collections::HashMap<K, V, rstd::hash::RandomState,
+                                            ::alloc::collections::DefaultHashEqual<K>, rstd::alloc::SharedAllocator>;
+template <class T>
+using ImageVector = Vec<T, rstd::alloc::SharedAllocator>;
+using ImageUploadSources = ImageMap<Serial, const ImageData *>;
 struct PreparedImage {
     rstd::sync::Arc<SampledImage> gpu;
-    Vec<vrento::texture::TextureUpload> uploads;
+    ImageVector<vrento::texture::TextureUpload> uploads { image_allocator(ImageMemoryKind::Control) };
 };
 struct ImageRegistry {
     ImageCacheStats stats;
@@ -18,7 +23,8 @@ struct ImageRegistry {
     void clear();
 
   private:
-    rstd::collections::HashMap<Serial, rstd::sync::Weak<SampledImage>> images_;
+    ImageMap<Serial, rstd::sync::Weak<SampledImage>> images_ =
+        ImageMap<Serial, rstd::sync::Weak<SampledImage>>::make_in(image_allocator(ImageMemoryKind::Control));
 };
 struct ImageRetention {
     auto eligible(Serial bytes) const -> bool { return limit_ && bytes <= limit_; }
@@ -29,11 +35,12 @@ struct ImageRetention {
     void diagnose(ImageCacheStats &stats);
 
   private:
-    rstd::collections::LruMap<Serial, rstd::sync::Arc<SampledImage>> images_;
+    rstd::collections::LruMap<Serial, rstd::sync::Arc<SampledImage>, rstd::hash::RandomState,
+                              ::alloc::collections::DefaultHashEqual<Serial>, rstd::alloc::SharedAllocator>
+        images_ { {}, {}, image_allocator(ImageMemoryKind::Control) };
     Serial limit_ {}, evictions_ {};
 };
 
 auto image_upload_sources(const FramePlan &plan) -> ImageUploadSources;
-auto premultiply_srgb(slice<unsigned char> pixels) -> Vec<unsigned char>;
 
 } // namespace vui::gpu::detail

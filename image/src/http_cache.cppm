@@ -12,7 +12,7 @@ export namespace vui {
 // Uses a dedicated cache directory owned by the caller.
 class ImageHttpDiskCache {
     struct State;
-    Box<State> state_;
+    Box<State, rstd::alloc::SharedAllocator> state_;
 
     void write_entry(ref<str> public_url, const Bytes &bytes, u64 expiry,
                      u64 received_at, Option<u64> generation) const;

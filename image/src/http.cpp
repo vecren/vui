@@ -2,6 +2,7 @@ module vui.image;
 
 #if LITO_FEAT_HTTP
 import :http;
+import vui;
 import lihttpto;
 import lifetchto;
 import licrypto;
@@ -164,7 +165,7 @@ auto fetch_image_http(Arc<ncrequest::Session> session, String url,
     if (may_cache && transfer.execution().snapshot().redirects == usize())
         freshness =
             public_freshness(transfer.header(), requested, received.seconds, arrived - started, options.private_response_header.as_str());
-    auto bytes = co_await transfer.bytes(encoded_limit);
+    auto bytes = co_await transfer.bytes(encoded_limit, image_allocator(ImageMemoryKind::Encoded));
     if (bytes.is_err() || control->is_canceled())
         co_return None();
     Option<ImageHttpVersion> version;

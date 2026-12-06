@@ -1,6 +1,8 @@
 export module vui:image.types;
 import :types;
 import :metadata;
+import :image.memory;
+import rstd;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -92,21 +94,23 @@ struct ImageResidentResult {
     auto operator==(const ImageResidentResult &) const -> bool = default;
 };
 class ImageData {
+    using Levels = ::alloc::vec::Vec<rstd::bytes::Bytes, rstd::alloc::SharedAllocator>;
     struct Data {
         Serial id { new_session() };
         Index width, height;
         Scalar density;
         ImageTextureOptions options;
-        Vec<Vec<unsigned char>> levels;
+        Levels levels;
         Serial bytes;
-        Data(Index w, Index h, Scalar d, ImageTextureOptions o, Vec<Vec<unsigned char>> p, Serial b)
+        Data(Index w, Index h, Scalar d, ImageTextureOptions o, Levels p, Serial b)
             : width(w), height(h), density(d), options(o), levels(rstd::move(p)), bytes(b) {}
     };
     rstd::sync::Arc<Data> data_;
     Option<detail::FrameMetadata> metadata_;
     bool retain_on_gpu_ {};
-    ImageData(Index w, Index h, Scalar d, ImageTextureOptions o, Vec<Vec<unsigned char>> p, Serial b)
-        : data_(rstd::sync::Arc<Data>::make(w, h, d, o, rstd::move(p), b)) {}
+    explicit ImageData(rstd::sync::Arc<Data> data) : data_(rstd::move(data)) {}
+    static auto make(Index width, Index height, Scalar density, ImageTextureOptions options, Levels levels, Serial bytes)
+        -> Result<ImageData, ImageError>;
 
   public:
     ImageData(const ImageData &other) : data_(other.data_.clone()), retain_on_gpu_(other.retain_on_gpu_) {
@@ -132,32 +136,9 @@ class ImageData {
         return Ok(empty {});
     }
     static auto rgba8_srgb_mipmaps(slice<ImageMipLevel> levels, ImageTextureOptions options = {}, Scalar density = 1)
-        -> Result<ImageData, ImageError> {
-        if (levels.is_empty() || !options.valid())
-            return Err(ImageError::InvalidValue);
-        auto valid = validate_dimensions(levels[usize()].width, levels[usize()].height, density);
-        if (valid.is_err())
-            return Err(valid.unwrap_err());
-        Index width = levels[usize()].width, height = levels[usize()].height;
-        Serial bytes {};
-        for (usize i {}; i < levels.len(); ++i) {
-            const auto &level = levels[i];
-            if (level.width != width || level.height != height ||
-                level.pixels.len().to_primitive() != Serial(width) * height * 4)
-                return Err(ImageError::InvalidValue);
-            if (level.pixels.len().to_primitive() > ~Serial {} - bytes)
-                return Err(ImageError::Limit);
-            bytes += level.pixels.len().to_primitive();
-            if (width == 1 && height == 1 && i + usize(1) < levels.len())
-                return Err(ImageError::InvalidValue);
-            width = width > 1 ? width / 2 : 1;
-            height = height > 1 ? height / 2 : 1;
-        }
-        Vec<Vec<unsigned char>> owned;
-        for (const auto &level : levels)
-            owned.push(Vec<unsigned char>::from(level.pixels));
-        return Ok(ImageData(levels[usize()].width, levels[usize()].height, density, options, rstd::move(owned), bytes));
-    }
+        -> Result<ImageData, ImageError>;
+    static auto rgba8_srgb_owned(Index width, Index height, rstd::bytes::Bytes pixels, Scalar density = 1)
+        -> Result<ImageData, ImageError>;
     static auto rgba8_srgb(Index width, Index height, slice<unsigned char> pixels, Scalar density = 1)
         -> Result<ImageData, ImageError> {
         const ImageMipLevel level { width, height, pixels };
@@ -176,7 +157,8 @@ class ImageData {
     template <class T>
     auto with_metadata(T value, bool concurrent_read = false) const -> ImageData {
         auto result = ImageData(*this);
-        result.metadata_ = Some(detail::FrameMetadata::make(rstd::move(value), concurrent_read));
+        result.metadata_ = Some(detail::FrameMetadata::make_in(image_allocator(ImageMemoryKind::Control),
+                                                              rstd::move(value), concurrent_read));
         return result;
     }
     template <class T>
@@ -187,7 +169,7 @@ class ImageData {
     auto height() const -> Index { return data_->height; }
     auto density() const -> Scalar { return data_->density; }
     auto natural_size() const -> Size { return { width() / density(), height() / density() }; }
-    auto pixels() const -> slice<unsigned char> { return data_->levels[usize()].as_slice(); }
+    auto pixels() const -> slice<unsigned char> { return mip_level(0).unwrap().pixels; }
     auto byte_size() const -> Serial { return data_->bytes; }
     auto mip_count() const -> Index { return Index(data_->levels.len().to_primitive()); }
     auto texture_options() const -> ImageTextureOptions { return data_->options; }
@@ -207,7 +189,9 @@ class ImageData {
         if (index >= mip_count())
             return Err(ImageError::InvalidValue);
         Index w = width() >> index, h = height() >> index;
-        return Ok(ImageMipLevel { w ? w : 1, h ? h : 1, data_->levels[usize(index)].as_slice() });
+        const auto bytes = data_->levels[usize(index)].as_slice();
+        return Ok(ImageMipLevel { w ? w : 1, h ? h : 1,
+            slice<unsigned char>::from_raw_parts(reinterpret_cast<const unsigned char *>(bytes.as_raw_ptr()), bytes.len()) });
     }
 };
 enum class ImageEdges : unsigned { None = 0,

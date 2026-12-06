@@ -4,7 +4,7 @@ using namespace rstd::prelude;
 
 export namespace vui::detail {
 class FrameMetadata {
-    using Value = Box<rstd::dyn<rstd::any::Any>>;
+    using Value = ::alloc::boxed::Box<rstd::dyn<rstd::any::Any>, rstd::alloc::SharedAllocator>;
     struct Data {
         Value value;
         bool shared {};
@@ -18,7 +18,12 @@ class FrameMetadata {
     auto operator==(const FrameMetadata &other) const -> bool { return &*data_ == &*other.data_; }
     template <class T>
     static auto make(T value, bool concurrent_read) -> FrameMetadata {
-        return FrameMetadata(rstd::sync::Arc<Data>::make(Value::make(rstd::move(value)), concurrent_read));
+        return make_in({}, rstd::move(value), concurrent_read);
+    }
+    template <class T>
+    static auto make_in(rstd::alloc::SharedAllocator allocator, T value, bool concurrent_read) -> FrameMetadata {
+        auto boxed = Value::make_in(allocator.clone(), rstd::move(value));
+        return FrameMetadata(rstd::sync::Arc<Data>::make_in(rstd::move(allocator), rstd::move(boxed), concurrent_read));
     }
     template <class T>
     auto get() const -> const T * {

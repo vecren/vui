@@ -11,22 +11,27 @@ struct ImageConfiguration {
 };
 
 class ImageKey {
+    using Variants = ::alloc::vec::Vec<Serial, rstd::alloc::SharedAllocator>;
     rstd::any::TypeId provider_;
-    String source_;
-    Vec<Serial> variants_;
+    rstd::bytes::Bytes source_;
+    Variants variants_;
 
-    ImageKey(rstd::any::TypeId provider, String source, Vec<Serial> variants);
+    ImageKey(rstd::any::TypeId provider, rstd::bytes::Bytes source, Variants variants);
 
   public:
     template <class Provider>
     static auto make(String source, initializer_list<Serial> variants = {}) -> ImageKey {
-        Vec<Serial> values;
+        auto control = image_allocator(ImageMemoryKind::Control);
+        Variants values(control.clone());
         for (auto value : variants)
             values.push(Serial(value));
-        return { rstd::any::TypeId::of<Provider>(), rstd::move(source), rstd::move(values) };
+        return { rstd::any::TypeId::of<Provider>(), rstd::bytes::Bytes::copy_from_slice_in(source.as_str().as_bytes(), rstd::move(control)),
+                 rstd::move(values) };
     }
 
-    auto source() const [[clang::lifetimebound]] -> ref<str> { return source_.as_str(); }
+    auto source() const [[clang::lifetimebound]] -> ref<str> {
+        [[unsafe]] { return rstd::str_::from_utf8_unchecked(source_.as_slice()); }
+    }
     auto variants() const [[clang::lifetimebound]] -> slice<Serial> { return variants_.as_slice(); }
     auto clone() const -> ImageKey;
     auto operator==(const ImageKey &other) const -> bool;
@@ -64,7 +69,8 @@ using ImageLoadResult = Result<ImageData, Arc<ImageReadError>>;
 
 class ImageLoader {
     struct State;
-    Box<State> state_;
+    using Storage = ::alloc::boxed::Box<State, rstd::alloc::SharedAllocator>;
+    Storage state_;
 
   public:
     explicit ImageLoader(ImageLoaderLimits limits = {});
@@ -112,7 +118,8 @@ class ImageCache {
     };
 
     ImageLoaderLimits limits_;
-    rstd::collections::LruMap<ImageKey, Entry> completed_;
+    rstd::collections::LruMap<ImageKey, Entry, rstd::hash::RandomState,
+                              ::alloc::collections::DefaultHashEqual<ImageKey>, rstd::alloc::SharedAllocator> completed_;
     Serial bytes_ {}, evictions_ {};
 
     void drop(Entry entry, Vec<Value> *retired) {
@@ -128,7 +135,8 @@ class ImageCache {
     }
 
   public:
-    explicit ImageCache(ImageLoaderLimits limits = {}) : limits_(limits) {}
+    explicit ImageCache(ImageLoaderLimits limits = {})
+        : limits_(limits), completed_({}, {}, image_allocator(ImageMemoryKind::Control)) {}
 
     auto stats() const -> ImageLoaderStats { return { limits_, completed_.len(), bytes_, evictions_ }; }
 

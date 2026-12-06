@@ -53,9 +53,11 @@ class ImageReader {
     explicit ImageReader(ImageReadOptions options = {}) : options_(options) {}
     auto read(slice<unsigned char> bytes) const -> Result<ImageData, ImageReadError>;
     auto read(ref<rstd::path::Path> path) const -> Result<ImageData, ImageReadError>;
-    static auto decode_frame(rstd::bytes::Bytes bytes, const ImageDecodeSpec &spec)
+    static auto decode_frame(rstd::bytes::Bytes bytes, const ImageDecodeSpec &spec,
+                             rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode))
         -> Result<DecodedImage, ImageReadError>;
-    static auto decode_frame(rstd::io::ReadRange input, const ImageDecodeSpec &spec)
+    static auto decode_frame(rstd::io::ReadRange input, const ImageDecodeSpec &spec,
+                             rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode))
         -> Result<DecodedImage, ImageReadError>;
 };
 } // namespace vui

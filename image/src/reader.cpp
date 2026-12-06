@@ -52,11 +52,16 @@ auto read_limits(Serial input_size, const ImageReadOptions &options)
 
 auto animation_memory(usize limit, SharedAllocator upstream) -> Result<SharedAllocator, ImageReadError> {
     using Budget = rstd::alloc::BudgetAllocator<SharedAllocator>;
-    auto budget = rstd_try(Budget::try_make(limit, rstd::move(upstream)),
+    auto control = image_allocator(ImageMemoryKind::Control);
+    auto budget = rstd_try(Budget::try_make_in(control.clone(), limit, rstd::move(upstream)),
                            Err(ImageReadError { ImageReadStage::Limit }));
-    return SharedAllocator::try_make(rstd::move(budget)).map_err([](auto) {
+    return SharedAllocator::try_make_in(rstd::move(control), rstd::move(budget)).map_err([](auto) {
         return ImageReadError { ImageReadStage::Limit };
     });
+}
+
+auto decode_allocators(SharedAllocator working) -> liimage::DecodeAllocators {
+    return { rstd::move(working), image_allocator(ImageMemoryKind::Pixels) };
 }
 
 auto decode_pixels(liimage::Image source, const ImageReadOptions &options, usize working)
@@ -67,14 +72,12 @@ auto decode_pixels(liimage::Image source, const ImageReadOptions &options, usize
     rstd_try(ImageData::validate_dimensions(width, height, options.density),
              Err(ImageReadError { ImageReadStage::Pixels, {}, Some(rstd::move(_e)) }));
     const auto output_size = Serial(width) * height * 4;
-    if (output_size > options.max_decoded_bytes || output_size > working.to_primitive() / 2)
+    if (output_size > options.max_decoded_bytes || output_size > working.to_primitive())
         return Err(ImageReadError { ImageReadStage::Limit });
 
     auto decoded = rstd_try(rstd::move(source).materialize_rgba8(), Err(read_error(_e)));
-    const auto pixels = decoded.bytes();
-    auto rgba = slice<unsigned char>::from_raw_parts(reinterpret_cast<const unsigned char *>(pixels.as_raw_ptr()), pixels.len());
     // Use the decoded samples as sRGB until color-profile conversion is available.
-    return ImageData::rgba8_srgb(width, height, rgba, options.density)
+    return ImageData::rgba8_srgb_owned(width, height, Bytes::from_vec(rstd::move(decoded).into_bytes()), options.density)
         .map_err([](auto error) {
             return ImageReadError { ImageReadStage::Pixels, {}, Some(error) };
         });
@@ -96,11 +99,12 @@ auto prepare_thumbnail(liimage::Image image, const ImageDecodeSpec &spec, usize 
 }
 
 template <class Source>
-auto decode_thumbnail(Source &&source, Serial input_size, const ImageDecodeSpec &spec)
+auto decode_thumbnail(Source &&source, Serial input_size, const ImageDecodeSpec &spec, SharedAllocator working)
     -> Result<DecodedImage, ImageReadError> {
     auto limits = rstd_try(read_limits(input_size, spec.options));
     limits.allow_gif_first_frame = false;
-    auto image = rstd_try(liimage::Image::open(rstd::forward<Source>(source), limits), Err(read_error(_e)));
+    auto image = rstd_try(liimage::Image::open(rstd::forward<Source>(source), limits, decode_allocators(rstd::move(working))),
+                          Err(read_error(_e)));
     return prepare_thumbnail(rstd::move(image), spec, limits.max_working_bytes);
 }
 } // namespace
@@ -117,8 +121,8 @@ struct ImageAnimation::State {
     u32 plays_completed {};
 
     auto start() -> Result<empty, ImageReadError> {
-        auto opened = range ? liimage::Animation::open(range->reader(), limits, memory.clone())
-                            : liimage::Animation::open(bytes.as_slice(), limits, memory.clone());
+        auto opened = range ? liimage::Animation::open(range->reader(), limits, decode_allocators(memory.clone()))
+                            : liimage::Animation::open(bytes.as_slice(), limits, decode_allocators(memory.clone()));
         if (opened.is_err())
             return Err(read_error(opened.unwrap_err()));
         animation = Some(rstd::move(opened).unwrap());
@@ -150,7 +154,7 @@ struct ImageAnimation::State {
     }
 };
 
-ImageAnimation::ImageAnimation(Box<State> state) : state_(Some(rstd::move(state))) {}
+ImageAnimation::ImageAnimation(Storage state) : state_(Some(rstd::move(state))) {}
 ImageAnimation::ImageAnimation(ImageAnimation &&other) noexcept
     : state_(other.state_.take()), failed_(other.failed_) {}
 
@@ -168,7 +172,8 @@ auto ImageAnimation::open(Bytes source, const ImageDecodeSpec &spec, SharedAlloc
     -> Result<ImageAnimation, ImageReadError> {
     auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(animation_memory(limits.max_working_bytes, rstd::move(memory)));
-    auto state = rstd_try(Box<State>::try_make(State { rstd::move(source), {}, spec, rstd::move(budget), limits, loop }),
+    auto state = rstd_try(Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
+                          State { rstd::move(source), {}, spec, rstd::move(budget), limits, loop }),
                           Err(ImageReadError { ImageReadStage::Limit }));
     rstd_try(state->start());
     return Ok(ImageAnimation(rstd::move(state)));
@@ -178,7 +183,8 @@ auto ImageAnimation::open(ReadRange source, const ImageDecodeSpec &spec, SharedA
     -> Result<ImageAnimation, ImageReadError> {
     auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(animation_memory(limits.max_working_bytes, rstd::move(memory)));
-    auto state = rstd_try(Box<State>::try_make(State { {}, Some(rstd::move(source)), spec, rstd::move(budget), limits, loop }),
+    auto state = rstd_try(Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
+                          State { {}, Some(rstd::move(source)), spec, rstd::move(budget), limits, loop }),
                           Err(ImageReadError { ImageReadStage::Limit }));
     rstd_try(state->start());
     return Ok(ImageAnimation(rstd::move(state)));
@@ -200,35 +206,34 @@ auto ImageAnimation::next() -> Result<Option<DecodedAnimationFrame>, ImageReadEr
 auto ImageReader::read(slice<unsigned char> bytes) const -> Result<ImageData, ImageReadError> {
     const auto limits = rstd_try(read_limits(bytes.len().to_primitive(), options_));
     auto input = slice<u8>::from_raw_parts(reinterpret_cast<const rstd::byte *>(bytes.as_raw_ptr()), bytes.len());
-    auto source = rstd_try(liimage::Image::open(input, limits), Err(read_error(_e)));
+    auto source = rstd_try(liimage::Image::open(input, limits, decode_allocators(image_allocator(ImageMemoryKind::Decode))),
+                           Err(read_error(_e)));
     return decode_pixels(rstd::move(source), options_, limits.max_working_bytes);
 }
 
-auto ImageReader::decode_frame(rstd::bytes::Bytes bytes, const ImageDecodeSpec &spec)
+auto ImageReader::decode_frame(Bytes bytes, const ImageDecodeSpec &spec, SharedAllocator working)
     -> Result<DecodedImage, ImageReadError> {
-    return decode_thumbnail(bytes.as_slice(), bytes.len().to_primitive(), spec);
+    return decode_thumbnail(bytes.as_slice(), bytes.len().to_primitive(), spec, rstd::move(working));
 }
 
-auto ImageReader::decode_frame(rstd::io::ReadRange input, const ImageDecodeSpec &spec)
+auto ImageReader::decode_frame(ReadRange input, const ImageDecodeSpec &spec, SharedAllocator working)
     -> Result<DecodedImage, ImageReadError> {
-    return decode_thumbnail(rstd::move(input), input.len().to_primitive(), spec);
+    const auto size = input.len().to_primitive();
+    return decode_thumbnail(rstd::move(input), size, spec, rstd::move(working));
 }
 
 auto ImageReader::read(ref<rstd::path::Path> path) const -> Result<ImageData, ImageReadError> {
     auto file = rstd_try(rstd::fs::File::open(path), Err(ImageReadError { ImageReadStage::Io, Some(rstd::move(_e)) }));
-    Vec<unsigned char> bytes;
-    rstd::byte chunk[4096] {};
-    while (true) {
-        auto count =
-            rstd_try(file.read(rstd::as_u8_slice_mut(mut_ref<rstd::byte[]>::from_raw_parts(chunk, usize(4096)))),
-                     Err(ImageReadError { ImageReadStage::Io, Some(rstd::move(_e)) }));
-        if (count == usize())
-            break;
-        if (bytes.len().to_primitive() > options_.max_encoded_bytes ||
-            count.to_primitive() > options_.max_encoded_bytes - bytes.len().to_primitive())
-            return Err(ImageReadError { ImageReadStage::Limit });
-        bytes.extend_from_slice(reinterpret_cast<const unsigned char *>(chunk), count);
-    }
-    return this->read(bytes.as_slice());
+    const auto metadata = rstd_try(file.metadata(), Err(ImageReadError { ImageReadStage::Io, Some(rstd::move(_e)) }));
+    if (!metadata.is_file())
+        return Err(ImageReadError { ImageReadStage::InvalidInput });
+    const auto limits = rstd_try(read_limits(metadata.len().to_primitive(), options_));
+    auto owner = rstd_try(rstd::io::SharedReadAt::try_make_in(image_allocator(ImageMemoryKind::Control), rstd::move(file)),
+                         Err(ImageReadError { ImageReadStage::Limit }));
+    auto range = rstd_try(ReadRange::make(rstd::move(owner), u64(), metadata.len()),
+                         Err(ImageReadError { ImageReadStage::Io, Some(rstd::move(_e)) }));
+    auto source = rstd_try(liimage::Image::open(rstd::move(range), limits, decode_allocators(image_allocator(ImageMemoryKind::Decode))),
+                           Err(read_error(_e)));
+    return decode_pixels(rstd::move(source), options_, limits.max_working_bytes);
 }
 } // namespace vui

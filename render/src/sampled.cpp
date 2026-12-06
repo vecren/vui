@@ -21,27 +21,37 @@ auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::Textu
     info.memory_purpose = purpose;
     auto image = rstd_try(textures.CreateTexture(info), Err(Error { Stage::Allocation, VkResult(_e.native) }));
     auto view = rstd_try(textures.CreateView(image, {}), Err(Error { Stage::Allocation, VkResult(_e.native) }));
-    auto binding = rstd::sync::Arc<dyn<vk::GraphBinding>>::make(vk::GraphTextureBinding(view));
-    return Ok(rstd::sync::Arc<SampledImage>::make(
-        SampledImage { rstd::move(image), rstd::move(view), rstd::move(binding), extent }));
+    auto allocator = purpose == vrento::texture::TextureMemoryPurpose::Image
+                         ? image_allocator(ImageMemoryKind::Control) : rstd::alloc::SharedAllocator {};
+    auto binding = rstd_try(rstd::sync::Arc<dyn<vk::GraphBinding>>::try_make_in(
+                               allocator.clone(), vk::GraphTextureBinding(view)),
+                           Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
+    auto sampled = rstd_try(rstd::sync::Arc<SampledImage>::try_make_in(
+                               rstd::move(allocator),
+                               SampledImage { rstd::move(image), rstd::move(view), rstd::move(binding), extent }),
+                           Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
+    return Ok(rstd::move(sampled));
 }
 
-auto make_upload(rstd::sync::Arc<SampledImage> image, slice<unsigned char> pixels, Index mip)
-    -> Result<vrento::texture::TextureUpload, Error> {
+auto make_upload(const SampledImage &image, rstd::bytes::Bytes bytes, Index mip)
+    -> vrento::texture::TextureUpload {
     vrento::texture::TextureUpload upload;
-    upload.target = image->view;
+    upload.target = image.view;
     upload.mip = mip;
-    upload.width = image->extent.width >> mip;
+    upload.width = image.extent.width >> mip;
     if (!upload.width)
         upload.width = 1;
-    upload.height = image->extent.height >> mip;
+    upload.height = image.extent.height >> mip;
     if (!upload.height)
         upload.height = 1;
-    Vec<u8> bytes;
-    bytes.resize(pixels.len(), u8(0));
-    rstd::mem::memcpy(bytes.as_mut_slice().as_raw_ptr(), pixels.as_raw_ptr(), pixels.len());
     upload.bytes = rstd::move(bytes);
-    return Ok(rstd::move(upload));
+    return upload;
+}
+
+auto make_upload(const SampledImage &image, slice<unsigned char> pixels, Index mip)
+    -> vrento::texture::TextureUpload {
+    auto data = slice<u8>::from_raw_parts(reinterpret_cast<const byte *>(pixels.as_raw_ptr()), pixels.len());
+    return make_upload(image, rstd::bytes::Bytes::copy_from_slice(data), mip);
 }
 
 auto make_image_sampler(vk::TextureContext &textures, const ImageData &image, bool linear)

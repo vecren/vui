@@ -19,9 +19,10 @@ struct DecodedAnimationFrame {
 
 class ImageAnimation {
     struct State;
-    Option<Box<State>> state_;
+    using Storage = ::alloc::boxed::Box<State, SharedAllocator>;
+    Option<Storage> state_;
     bool failed_ {};
-    explicit ImageAnimation(Box<State> state);
+    explicit ImageAnimation(Storage state);
 
   public:
     ImageAnimation(ImageAnimation &&other) noexcept;
@@ -29,9 +30,9 @@ class ImageAnimation {
     ~ImageAnimation();
 
     // Keeps the encoded source alive, including when restarting a loop.
-    static auto open(Bytes source, const ImageDecodeSpec &spec, SharedAllocator memory = {},
+    static auto open(Bytes source, const ImageDecodeSpec &spec, SharedAllocator memory = image_allocator(ImageMemoryKind::Decode),
                      ImageAnimationLoop loop = ImageAnimationLoop::Source) -> Result<ImageAnimation, ImageReadError>;
-    static auto open(ReadRange source, const ImageDecodeSpec &spec, SharedAllocator memory = {},
+    static auto open(ReadRange source, const ImageDecodeSpec &spec, SharedAllocator memory = image_allocator(ImageMemoryKind::Decode),
                      ImageAnimationLoop loop = ImageAnimationLoop::Source) -> Result<ImageAnimation, ImageReadError>;
     auto next() -> Result<Option<DecodedAnimationFrame>, ImageReadError>;
 };

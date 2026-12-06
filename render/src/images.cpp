@@ -21,8 +21,28 @@ struct SrgbPremultiplication {
     }
 };
 
+static auto premultiply_srgb(slice<unsigned char> pixels) -> Result<rstd::bytes::Bytes, Error> {
+    static const SrgbPremultiplication conversion;
+    auto output = rstd_try(rstd::bytes::BytesMut::try_with_capacity_in(
+                               pixels.len(), image_allocator(ImageMemoryKind::Upload)),
+                           Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
+    // The validated RGBA8 source guarantees that this fills the entire destination.
+    [[unsafe]] {
+        auto *destination = output.data();
+        const auto *source = pixels.as_raw_ptr();
+        for (rstd::size_t i {}; i < pixels.len().to_primitive(); i += 4) {
+            const auto alpha = source[i + 3];
+            for (unsigned channel {}; channel < 3; ++channel)
+                destination[i + channel] = static_cast<byte>(conversion.values[alpha * 256 + source[i + channel]]);
+            destination[i + 3] = static_cast<byte>(alpha);
+        }
+        output.advance_mut_unchecked(pixels.len());
+    }
+    return Ok(output.freeze());
+}
+
 auto image_upload_sources(const FramePlan &plan) -> ImageUploadSources {
-    ImageUploadSources sources;
+    auto sources = ImageUploadSources::make_in(image_allocator(ImageMemoryKind::Control));
     for (Index pass {}; pass < plan.pass_count().to_primitive(); ++pass)
         plan.for_each_draw(pass, [&](const FrameDraw &draw, const FrameDrawPlacement &) -> Result<empty, Error> {
             if (draw.is_Image())
@@ -61,10 +81,10 @@ auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source
         image->linear = Some(rstd_try(sampler(true)));
         ++stats.sampler_preparations;
     }
-    PreparedImage prepared { rstd::move(image), {} };
+    PreparedImage prepared { rstd::move(image) };
     for (Index mip {}; mip < source.mip_count(); ++mip) {
-        auto pixels = premultiply_srgb(source.mip_level(mip).unwrap().pixels);
-        prepared.uploads.push(rstd_try(make_upload(prepared.gpu.clone(), pixels.as_slice(), mip)));
+        auto bytes = rstd_try(premultiply_srgb(source.mip_level(mip).unwrap().pixels));
+        prepared.uploads.push(make_upload(*prepared.gpu, rstd::move(bytes), mip));
     }
     return Ok(rstd::move(prepared));
 }
@@ -152,17 +172,4 @@ void ImageRetention::clear() {
     images_.clear();
 }
 
-auto premultiply_srgb(slice<unsigned char> pixels) -> Vec<unsigned char> {
-    static const SrgbPremultiplication conversion;
-    Vec<unsigned char> result;
-    result.reserve(pixels.len());
-    for (usize i {}; i < pixels.len(); i += usize(4)) {
-        auto alpha = unsigned(pixels[i + usize(3)]);
-        for (usize c {}; c < usize(3); ++c) {
-            result.push(static_cast<unsigned char>(conversion.values[alpha * 256 + pixels[i + c]]));
-        }
-        result.push(static_cast<unsigned char>(pixels[i + usize(3)]));
-    }
-    return result;
-}
 } // namespace vui::gpu::detail

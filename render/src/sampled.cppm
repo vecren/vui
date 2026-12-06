@@ -19,8 +19,10 @@ struct SampledImage {
 auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format,
                   vrento::texture::TextureMemoryPurpose purpose, Index mip_levels = 1)
     -> Result<rstd::sync::Arc<SampledImage>, Error>;
-auto make_upload(rstd::sync::Arc<SampledImage> image, slice<unsigned char> pixels, Index mip = 0)
-    -> Result<vrento::texture::TextureUpload, Error>;
+auto make_upload(const SampledImage &image, rstd::bytes::Bytes bytes, Index mip = 0)
+    -> vrento::texture::TextureUpload;
+auto make_upload(const SampledImage &image, slice<unsigned char> pixels, Index mip = 0)
+    -> vrento::texture::TextureUpload;
 auto make_image_sampler(vk::TextureContext &textures, const ImageData &image, bool linear)
     -> Result<vrento::texture::SamplerRef, Error>;
 

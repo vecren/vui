@@ -68,6 +68,8 @@ class ThreadedFrames {
         detail::DiagnosticsOverlay overlay;
         Vec<Scalar> intervals_ms;
         Option<DiagnosticCompletion> completion;
+        ImageMemoryStats image_memory;
+        Option<Serial> last_image_memory_sample_ns;
     };
     Option<Box<Diagnostics>> diagnostics_;
     SurfaceInfo diagnostic_surface_;

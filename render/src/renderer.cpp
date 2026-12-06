@@ -228,7 +228,7 @@ struct SampleBinding {
     DrawKind kind;
     Index cache_index;
     rstd::sync::Arc<SampledImage> gpu;
-    Vec<tex::TextureUpload> uploads;
+    ImageVector<tex::TextureUpload> uploads;
     rg::ResourceId texture;
     Index ordinal {};
     Serial image_id {};
@@ -317,7 +317,7 @@ struct FrameGpu {
     bool recyclable { true };
     Vec<Target> targets;
     Vec<Option<MeshSpan>> clip_meshes;
-    Vec<tex::SamplerRef> image_samplers;
+    ImageVector<tex::SamplerRef> image_samplers { image_allocator(ImageMemoryKind::Control) };
     FrameBuffer clips, instances, path_data, gradient_data, effect_uniforms, readback;
     Vec<EffectPacket> effects;
     FrameSamples samples;
@@ -580,7 +580,7 @@ struct OwnedFrame {
     Vec<FrameGradient> gradients;
     Vec<FrameLayer> layers;
     Vec<FrameDraw> custom_effects;
-    Vec<ResidentImageRequest> resident_requests;
+    ImageVector<ResidentImageRequest> resident_requests { image_allocator(ImageMemoryKind::Control) };
     Vec<ImageResidentResult> resident_results;
     Vec<unsigned char> effect_uniforms;
     Vec<rg::ResourceId> textures;
@@ -2896,7 +2896,7 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
             }
             SampleBinding binding { kind, index, page.gpu->clone(), {}, {} };
             if (!page.resident)
-                binding.uploads.push(rstd_try(make_upload(page.gpu->clone(), page.pixels.as_slice())));
+                binding.uploads.push(make_upload(**page.gpu, page.pixels.as_slice()));
             frame.samples.push(rstd::move(binding));
             return Ok(empty {});
         });
@@ -2909,8 +2909,9 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
 auto prepare_images(OwnedFrame &frame, ImageRegistry &images, vk::TextureContext &textures) -> Result<empty, Error> {
     if (!frame.has_images && frame.gpu->effects.is_empty())
         return Ok(empty {});
-    rstd::collections::HashMap<Serial, Index> bound;
-    rstd::collections::HashMap<Serial, Index> tickets;
+    auto allocator = image_allocator(ImageMemoryKind::Control);
+    auto bound = ImageMap<Serial, Index>::make_in(allocator.clone());
+    auto tickets = ImageMap<Serial, Index>::make_in(rstd::move(allocator));
     Option<ImageUploadSources> sources;
     auto matches = [](const SampledImage &image, const ImageResidentRef *resident) {
         return !resident || (image.image.ready().valid() && image.bytes == resident->byte_size() &&
@@ -2933,7 +2934,7 @@ auto prepare_images(OwnedFrame &frame, ImageRegistry &images, vk::TextureContext
             sources = Some(image_upload_sources(frame.plan));
         auto make = [&]() -> Result<PreparedImage, Error> {
             if (ready)
-                return Ok(PreparedImage { ready.take().unwrap(), {} });
+                return Ok(PreparedImage { ready.take().unwrap() });
             if (auto found = sources->get(id))
                 return images.upload(textures, ***found);
             return Err(Error { Stage::State });
@@ -3478,7 +3479,7 @@ struct Renderer::Impl {
     mutable GlyphCache color_glyph_cache { AtlasFormat::Color };
     mutable ImageRegistry images;
     mutable ImageRetention image_retention;
-    Vec<rstd::sync::Arc<SampledImage>> presented_images;
+    ImageVector<rstd::sync::Arc<SampledImage>> presented_images { image_allocator(ImageMemoryKind::Control) };
     struct RecordedImageFrame {
         struct Sample {
             Serial id;
@@ -3487,9 +3488,9 @@ struct Renderer::Impl {
             bool retain;
         };
         tex::SubmissionReceipt receipt;
-        Vec<Sample> samples;
+        ImageVector<Sample> samples { image_allocator(ImageMemoryKind::Control) };
     };
-    mutable Vec<RecordedImageFrame> recorded_image_frames;
+    mutable ImageVector<RecordedImageFrame> recorded_image_frames { image_allocator(ImageMemoryKind::Control) };
     PathMeshCache path_cache;
     DrawBlockCache draw_blocks;
     Option<rstd::time::Instant> last_draw_trace;
@@ -3507,7 +3508,7 @@ struct Renderer::Impl {
         return true;
     }
     void track_recorded_images(OwnedFrame &frame) {
-        RecordedImageFrame recorded { *frame.gpu->receipt, {} };
+        RecordedImageFrame recorded { *frame.gpu->receipt };
         for (const auto &sample : frame.samples)
             if (sample.kind == DrawKind::Image) {
                 Option<rstd::sync::Arc<SampledImage>> candidate;
@@ -3526,7 +3527,7 @@ struct Renderer::Impl {
             usize index;
             Serial submission;
         };
-        Vec<Accepted> accepted;
+        ImageVector<Accepted> accepted { image_allocator(ImageMemoryKind::Control) };
         Option<tex::Identity> timeline;
         bool comparable { true };
         for (usize i {}; i < recorded_image_frames.len(); ++i) {

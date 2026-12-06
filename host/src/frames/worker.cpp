@@ -1,6 +1,5 @@
 module vui.host;
 import :frames.worker;
-import vui.image;
 using namespace rstd::prelude;
 
 namespace vui::host {
@@ -98,7 +97,12 @@ auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
         sample.batches = completion->batches;
     }
     sample.gpu_memory = snapshot_.gpu_memory;
-    sample.image_loader = default_image_loader().stats();
+    const auto now = clock().now_ns;
+    if (!diagnostics.last_image_memory_sample_ns || now - *diagnostics.last_image_memory_sample_ns >= 500'000'000) {
+        diagnostics.image_memory = image_memory_stats();
+        diagnostics.last_image_memory_sample_ns = Some(Serial(now));
+    }
+    sample.image_memory = diagnostics.image_memory;
     sample.image_cache = snapshot_.images;
     return diagnostics.overlay.draw(diagnostic_surface_, {}, sample);
 }

@@ -4,12 +4,13 @@ import :reader;
 
 using namespace rstd::prelude;
 using rstd::collections::HashMap;
+using rstd::alloc::SharedAllocator;
 using rstd::sync::Arc;
 using rstd::sync::Condvar;
 using rstd::sync::Mutex;
 
 namespace vui {
-ImageKey::ImageKey(rstd::any::TypeId provider, String source, Vec<Serial> variants)
+ImageKey::ImageKey(rstd::any::TypeId provider, rstd::bytes::Bytes source, Variants variants)
     : provider_(provider), source_(rstd::move(source)), variants_(rstd::move(variants)) {}
 
 auto ImageKey::clone() const -> ImageKey { return { provider_, source_.clone(), variants_.clone() }; }
@@ -26,7 +27,7 @@ auto share(const ImageLoadResult &result) -> ImageLoadResult {
 }
 
 auto load_failed(ImageReadError error) -> ImageLoadResult {
-    return Err(Arc<ImageReadError>::make(rstd::move(error)));
+    return Err(Arc<ImageReadError>::make_in(image_allocator(ImageMemoryKind::Control), rstd::move(error)));
 }
 
 auto load_image(ref<rstd::dyn<ImageProvider>> provider, const ImageKey &key) -> ImageLoadResult {
@@ -49,10 +50,13 @@ struct ImageLoader::State {
     };
 
     struct Cache {
+        using PendingLoads = HashMap<ImageKey, Arc<Pending>, rstd::hash::RandomState,
+                                     ::alloc::collections::DefaultHashEqual<ImageKey>, SharedAllocator>;
         ImageCache<ImageData> completed;
-        HashMap<ImageKey, Arc<Pending>> pending;
+        PendingLoads pending;
 
-        explicit Cache(ImageLoaderLimits options) : completed(options) {}
+        explicit Cache(ImageLoaderLimits options)
+            : completed(options), pending(PendingLoads::make_in(image_allocator(ImageMemoryKind::Control))) {}
     };
 
     Mutex<Cache> cache;
@@ -73,7 +77,8 @@ struct ImageLoader::State {
     }
 };
 
-ImageLoader::ImageLoader(ImageLoaderLimits limits) : state_(Box<State>::make(limits)) {}
+ImageLoader::ImageLoader(ImageLoaderLimits limits)
+    : state_(Storage::make_in(image_allocator(ImageMemoryKind::Control), limits)) {}
 ImageLoader::~ImageLoader() = default;
 
 auto default_image_loader() -> const ImageLoader & {
@@ -102,7 +107,7 @@ auto ImageLoader::resolve(ref<rstd::dyn<ImageProvider>> provider, const ImageCon
         if (auto pending = state->pending.get(key)) {
             load = Some((*pending)->clone());
         } else {
-            load = Some(Arc<State::Pending>::make());
+            load = Some(Arc<State::Pending>::make_in(image_allocator(ImageMemoryKind::Control)));
             state->pending.insert(key.clone(), load->clone());
             leader = true;
         }

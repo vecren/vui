@@ -10,10 +10,12 @@ import :http_cache;
 import :http;
 import licrypto;
 import rstd;
+import vui;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::bytes::Bytes;
+using rstd::bytes::BytesMut;
 using rstd::fs::Dir;
 using rstd::fs::File;
 using rstd::fs::FileLock;
@@ -129,7 +131,7 @@ struct Entry {
 };
 
 struct Inventory {
-    Vec<Entry> entries;
+    Vec<Entry, rstd::alloc::SharedAllocator> entries { image_allocator(ImageMemoryKind::Control) };
     u64 used {};
     usize count {};
 };
@@ -210,7 +212,8 @@ struct ImageHttpDiskCache::State {
 };
 
 ImageHttpDiskCache::ImageHttpDiskCache(Dir directory, u64 maximum_bytes)
-    : state_(Box<State>::make(rstd::move(directory), maximum_bytes)) {}
+    : state_(Box<State, rstd::alloc::SharedAllocator>::make_in(
+          image_allocator(ImageMemoryKind::Control), rstd::move(directory), maximum_bytes)) {}
 
 ImageHttpDiskCache::ImageHttpDiskCache(ImageHttpDiskCache &&) noexcept = default;
 auto ImageHttpDiskCache::operator=(ImageHttpDiskCache &&) noexcept -> ImageHttpDiskCache & = default;
@@ -243,14 +246,18 @@ auto ImageHttpDiskCache::read_versioned(ref<str> public_url) const -> Option<Ima
     const auto received_at = *tag == version_magic ? read_u64(*file, u64(24)) : None<u64>();
     if (*tag == version_magic && (!received_at || *received_at > *now))
         return None();
-    Vec<u8> bytes;
-    bytes.resize(usize(size.to_primitive()), u8(0));
-    if (!file->read_exact_at(bytes.deref_mut(), header_size))
+    const auto capacity = usize(size.to_primitive());
+    auto storage = BytesMut::try_with_capacity_in(capacity, image_allocator(ImageMemoryKind::Encoded));
+    if (storage.is_err())
+        return None();
+    auto bytes = rstd::move(storage).unwrap();
+    bytes.resize(capacity, u8(0));
+    if (!file->read_exact_at(bytes.as_mut_slice(), header_size))
         return None();
     now = unix_now();
     if (!now || *now >= *expiry || (received_at && *now < *received_at))
         return None();
-    auto body = Bytes::from_vec(rstd::move(bytes));
+    auto body = bytes.freeze();
     auto version = received_at
                        ? ImageHttpVersion::from_body(body, *received_at, *expiry)
                        : None<ImageHttpVersion>();
