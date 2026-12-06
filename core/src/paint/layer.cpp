@@ -9,7 +9,7 @@ auto valid_blend(LayerBlend value) -> bool { return unsigned(value) <= unsigned(
 }
 
 auto LayerFilter::create(slice<FilterStep> steps) -> Result<LayerFilter, UiError> {
-    if (steps.len() > usize(max_steps))
+    if (steps.len() > usize(~Index {} - 2))
         return Err(UiError::Limit);
     if (steps.is_empty())
         return Err(UiError::InvalidValue);

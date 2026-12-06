@@ -125,13 +125,13 @@ class ImageData {
         if (!width || !height || !finite(density) || density <= 0 || !finite(width / density) ||
             !finite(height / density))
             return Err(ImageError::InvalidValue);
-        if (width > image_max_extent || height > image_max_extent || Serial(width) * height > image_max_pixels)
+        if (Serial(width) * height > usize::MAX.to_primitive() / 4)
             return Err(ImageError::Limit);
         return Ok(empty {});
     }
     static auto rgba8_srgb_mipmaps(slice<ImageMipLevel> levels, ImageTextureOptions options = {}, Scalar density = 1)
         -> Result<ImageData, ImageError> {
-        if (levels.is_empty() || levels.len() > usize(15) || !options.valid())
+        if (levels.is_empty() || !options.valid())
             return Err(ImageError::InvalidValue);
         auto valid = validate_dimensions(levels[usize()].width, levels[usize()].height, density);
         if (valid.is_err())
@@ -143,9 +143,9 @@ class ImageData {
             if (level.width != width || level.height != height ||
                 level.pixels.len().to_primitive() != Serial(width) * height * 4)
                 return Err(ImageError::InvalidValue);
-            bytes += level.pixels.len().to_primitive();
-            if (bytes > 96ull * 1024 * 1024)
+            if (level.pixels.len().to_primitive() > ~Serial {} - bytes)
                 return Err(ImageError::Limit);
+            bytes += level.pixels.len().to_primitive();
             if (width == 1 && height == 1 && i + usize(1) < levels.len())
                 return Err(ImageError::InvalidValue);
             width = width > 1 ? width / 2 : 1;

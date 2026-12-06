@@ -237,9 +237,6 @@ auto FramePlan::image(RenderId node, Serial image_id) const -> Result<Option<Fra
 }
 
 namespace {
-constexpr usize retained_entries { 512 };
-constexpr usize retained_budget { 32768 };
-constexpr usize chunk_budget { 4096 };
 constexpr Serial cache_age = 24;
 
 auto replay_translation(Transform transform) -> bool {
@@ -329,10 +326,7 @@ void FramePlanner::begin_replay(const RenderScene &scene) {
         return;
     retained_.retain([&](const Index &slot, const Retained &entry) {
         const auto current = scene.replay_subtree(RenderId { scene.session(), slot, entry.generation });
-        if (epoch_ - entry.used <= cache_age && current && current->revision == entry.revision)
-            return true;
-        retained_cost_ -= entry.cost;
-        return false;
+        return epoch_ - entry.used <= cache_age && current && current->revision == entry.revision;
     });
 }
 
@@ -341,8 +335,7 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
     if (!replay_translation(parent))
         return false;
     const auto metadata = read.replay();
-    if (!metadata.local || usize(metadata.cost) > chunk_budget ||
-        (depth_limit_ && metadata.depth > *depth_limit_ - depth))
+    if (!metadata.local || (depth_limit_ && metadata.depth > *depth_limit_ - depth))
         return false;
     const auto &root = read.node();
     if (!root.properties.visible || root.properties.opacity == 0)
@@ -365,11 +358,6 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
     auto entry = retained_.get_mut(id.slot);
     const bool hit = entry && (**entry).generation == id.generation && (**entry).revision == metadata.revision;
     if (!hit) {
-        if (entry)
-            retained_cost_ -= retained_.remove(id.slot)->cost;
-        const auto cost = usize(metadata.cost);
-        if (retained_.len() >= retained_entries || cost > retained_budget - retained_cost_)
-            return false;
         FramePlanner local(depth_limit_ ? Some(Index(*depth_limit_ - depth)) : None<Index>());
         local.output_.passes.push(FramePlan::Pass {});
         if (output_.content_snapshot)
@@ -391,8 +379,7 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
         }
         if (value)
             ++output_.planning.retained_builds;
-        retained_.insert(id.slot, Retained { id.generation, metadata.revision, epoch_, cost, rstd::move(value) });
-        retained_cost_ += cost;
+        retained_.insert(id.slot, Retained { id.generation, metadata.revision, epoch_, rstd::move(value) });
         entry = retained_.get_mut(id.slot);
     }
     auto &stored = **entry;
@@ -467,18 +454,13 @@ void FramePlanner::finish_clips() {
         for (; direct < output_.clips.len(); ++direct)
             clips.push(rstd::move(output_.clips[direct]));
         output_.planning.retained_clip_maps = retained_clip_count_.to_primitive();
-        if (count <= retained_budget) {
-            Vec<ClipRunKey> keys;
-            keys.reserve(clip_runs_.len());
-            for (const auto &run : clip_runs_)
-                keys.push(ClipRunKey(run.key));
-            auto shared = rstd::sync::Arc<Vec<ClipInstance>>::make(rstd::move(clips));
-            cached_clips_ = Some(CachedClips { output_.surface, rstd::move(keys), shared.clone() });
-            output_.shared_clips = Some(rstd::move(shared));
-        } else {
-            cached_clips_ = None();
-            output_.clips = rstd::move(clips);
-        }
+        Vec<ClipRunKey> keys;
+        keys.reserve(clip_runs_.len());
+        for (const auto &run : clip_runs_)
+            keys.push(ClipRunKey(run.key));
+        auto shared = rstd::sync::Arc<Vec<ClipInstance>>::make(rstd::move(clips));
+        cached_clips_ = Some(CachedClips { output_.surface, rstd::move(keys), shared.clone() });
+        output_.shared_clips = Some(rstd::move(shared));
     }
     if (output_.shared_clips)
         output_.clips = Vec<ClipInstance> {};

@@ -12,7 +12,6 @@ struct BackdropBlur {
     VkExtent2D capture {}, filtered {};
     Index x {}, y {};
     Kernel horizontal, vertical;
-    Serial samples {};
 
     static auto plan(const DrawData &, Scalar sigma, Size logical, VkExtent2D target, slice<GpuClip> clips,
                      slice<visibility::ClipCoverage> coverage, Index clip) -> Option<BackdropBlur>;
@@ -21,5 +20,4 @@ struct BackdropBlur {
 };
 
 auto backdrop_snapshot(VkExtent2D extent, Index x = 0, Index y = 0) -> DrawData;
-inline constexpr Serial backdrop_sample_budget = 64 * 1024 * 1024;
 } // namespace vui::gpu::detail

@@ -11,15 +11,13 @@ namespace vui::gpu::detail {
 namespace {
 using Grid = rstd::int64_t;
 constexpr Scalar grid_scale = 256;
-constexpr Serial max_edges = 65536, max_vertices = 6 * 8192;
-constexpr Serial max_work = 128 * 1024 * 1024;
 constexpr Index absent = no_clip;
 
 struct Node {
     PathClipKind kind;
     PathFillRule rule {};
     Index parent { absent }, left { absent }, right { absent };
-    int winding {};
+    Grid winding {};
     bool inside {};
 };
 
@@ -83,22 +81,15 @@ class ClipSweep {
     Vec<Scalar> cuts_;
     Vec<Span> open_, next_;
     PathMesh mesh_;
-    Serial flattened_ {}, work_ {};
+    usize max_vertices_;
     Index roots_ {}, inside_roots_ {};
-
-    auto spend(Serial amount) -> Result<empty, Error> {
-        work_ += amount;
-        if (work_ > max_work)
-            return Err(Error::limit_exceeded("path_clip_work"_str, work_, max_work));
-        return Ok(empty {});
-    }
 
     auto add(const PathClip &clip, Transform world, float scale_x, float scale_y, Index parent)
         -> Result<Index, Error> {
+        if (nodes_.len() >= usize(absent))
+            return Err(Error::limit_exceeded("path_clip_nodes"_str, nodes_.len(), absent));
         const auto index = Index(nodes_.len().to_primitive());
         const auto kind = clip.kind();
-        if (index >= max_edges)
-            return Err(Error::limit_exceeded("path_clip_nodes"_str, Serial(index) + 1, max_edges));
         nodes_.push({ .kind = kind, .parent = parent });
         if (kind == PathClipKind::Empty)
             return Ok(index);
@@ -115,9 +106,10 @@ class ClipSweep {
         const Transform pixels { Scalar(float(world.a)) * scale_x, Scalar(float(world.b)) * scale_y, Scalar(float(world.c)) * scale_x, Scalar(float(world.d)) * scale_y, Scalar(float(world.tx)) * scale_x, Scalar(float(world.ty)) * scale_y };
         const auto geometry = rstd_try(path_geometry::flatten(clip.geometry(), pixels, None()),
                                        Err(Error::limit_exceeded(_e.limit, _e.actual, _e.maximum)));
-        flattened_ += geometry.edges.len().to_primitive();
-        if (flattened_ > max_edges)
-            return Err(Error::limit_exceeded("path_clip_flattened_edges"_str, flattened_, max_edges));
+        const auto max_edges = rstd::cmp::min(usize(absent), usize::MAX / usize(2));
+        if (geometry.edges.len() > max_edges - edges_.len())
+            return Err(Error::limit_exceeded("path_clip_flattened_edges"_str,
+                                             Serial(edges_.len().to_primitive()) + geometry.edges.len().to_primitive(), max_edges));
         for (const auto &edge : geometry.edges)
             if (auto snapped = edge_on_grid(edge, index))
                 edges_.push(snapped.unwrap());
@@ -153,8 +145,8 @@ class ClipSweep {
         if (area == 0)
             return Ok(empty {});
         const auto count = mesh_.vertices.len().to_primitive() + 3;
-        if (count > max_vertices)
-            return Err(Error::limit_exceeded("path_clip_mesh_vertices"_str, count, max_vertices));
+        if (count > max_vertices_.to_primitive())
+            return Err(Error::limit_exceeded("path_clip_mesh_vertices"_str, count, max_vertices_));
         if (mesh_.vertices.is_empty())
             mesh_.bounds = { a.x, a.y, a.x, a.y };
         const PathVertex vertices[] { a, b, c };
@@ -225,8 +217,6 @@ class ClipSweep {
             order_.clear();
             return publish_band(low, high);
         }
-        const auto size = active_.len().to_primitive();
-        rstd_try(spend(size * 32));
         projected_.clear();
         for (auto index : active_) {
             const auto &line = edges_[usize(index)].line;
@@ -254,17 +244,13 @@ class ClipSweep {
             top_order_.push(CrossingEdge(entry));
             auto pos = top_order_.len() - usize(1);
             while (pos != usize() && high_less(entry, top_order_[pos - usize(1)])) {
-                rstd_try(spend(1));
                 const auto &previous = top_order_[pos - usize(1)];
                 const auto bottom_gap = entry.low_x - previous.low_x;
                 const auto top_gap = previous.high_x - entry.high_x;
                 if (bottom_gap > 0 && top_gap > 0) {
                     const auto y = low + (high - low) * (bottom_gap / (bottom_gap + top_gap));
-                    if (y > low && y < high) {
-                        if (cuts_.len() == usize(max_vertices))
-                            return Err(Error::limit_exceeded("path_clip_intersections"_str, max_vertices + 1, max_vertices));
+                    if (y > low && y < high)
                         cuts_.push(Scalar(y));
-                    }
                 }
                 top_order_[pos--] = previous;
             }
@@ -277,7 +263,6 @@ class ClipSweep {
         const auto visit = [&](Scalar start, Scalar finish) -> Result<empty, Error> {
             if (float(start / grid_scale) == float(finish / grid_scale))
                 return Ok(empty {});
-            rstd_try(spend(size * (PathClip::max_depth + 32)));
             if (!cuts_.is_empty()) {
                 const auto middle = start + (finish - start) / 2;
                 rstd::slice_::sort_unstable_by(order_.as_mut_slice().as_mut_ref(), [&](Index a, Index b) {
@@ -299,6 +284,8 @@ class ClipSweep {
     }
 
   public:
+    explicit ClipSweep(usize max_vertices) : max_vertices_(max_vertices) {}
+
     auto add_root(const ClipInstance &clip, float scale_x, float scale_y) -> Result<empty, Error> {
         (void)rstd_try(add(*clip.path, clip.transform, scale_x, scale_y, absent));
         ++roots_;
@@ -336,9 +323,9 @@ class ClipSweep {
 };
 } // namespace
 
-auto make_path_clip_mesh(slice<ClipInstance> clips, Index index, float scale_x, float scale_y)
+auto make_path_clip_mesh(slice<ClipInstance> clips, Index index, float scale_x, float scale_y, usize max_vertices)
     -> Result<Option<PathMesh>, Error> {
-    ClipSweep sweep;
+    ClipSweep sweep(max_vertices);
     auto remaining = clips.len();
     for (; index != no_clip; --remaining) {
         if (remaining == usize() || usize(index) >= clips.len())

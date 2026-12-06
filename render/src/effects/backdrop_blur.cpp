@@ -77,21 +77,20 @@ auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExte
         if (sigma_y >= 8)
             result.filtered.height = (result.capture.height + 1) / 2;
     }
-    auto kernel = [](double sigma, Index filtered, Index captured) -> Kernel {
+    auto kernel = [](double sigma, Index filtered, Index captured) -> Option<Kernel> {
         auto deviation = sigma * (double(filtered) / captured);
-        constexpr Index max_radius = 96;
         auto radius = f64(3 * deviation).ceil().to_primitive();
-        if (radius > max_radius)
-            return { 0, max_radius + 1 };
+        if (!finite(radius) || radius > 0x1p24)
+            return None();
         auto value = static_cast<float>(deviation);
-        return { value, value > 0 ? static_cast<Index>(radius) : 0 };
+        return Some(Kernel { value, value > 0 ? static_cast<Index>(radius) : 0 });
     };
-    result.horizontal = kernel(sigma_x, result.filtered.width, result.capture.width);
-    result.vertical = kernel(sigma_y, result.filtered.height, result.capture.height);
-    result.samples = pixels(result.capture) + pixels(result.filtered) * (2 + 2 * Serial(result.horizontal.radius) +
-                                                                         2 * Serial(result.vertical.radius));
-    if ((!result.horizontal.sigma && result.horizontal.radius) || (!result.vertical.sigma && result.vertical.radius))
-        result.samples = backdrop_sample_budget + 1;
+    const auto horizontal = kernel(sigma_x, result.filtered.width, result.capture.width);
+    const auto vertical = kernel(sigma_y, result.filtered.height, result.capture.height);
+    if (!horizontal || !vertical)
+        return None();
+    result.horizontal = *horizontal;
+    result.vertical = *vertical;
     return Some(result);
 }
 

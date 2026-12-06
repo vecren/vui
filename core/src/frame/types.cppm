@@ -381,12 +381,10 @@ class FramePlanner {
     FrameClipCulling culling_;
     struct Retained {
         Serial generation, revision, used;
-        usize cost;
         Option<rstd::sync::Arc<FramePlan::LocalReplay>> replay;
     };
     rstd::collections::HashMap<Index, Retained> retained_;
     Serial retained_scene_ {}, retained_session_ {}, epoch_ {};
-    usize retained_cost_ {};
     struct ClipRunKey {
         Serial replay;
         Point translation;
@@ -768,7 +766,6 @@ class FramePlanner {
     void enable_timings() { measure_ = true; }
     void clear_retained() {
         retained_.clear();
-        retained_cost_ = {};
         cached_clips_ = None();
         incremental_ = None();
         patch_sites_.clear();

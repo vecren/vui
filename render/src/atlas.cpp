@@ -56,16 +56,18 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
         if (entries.len() >= usize(limits.max_entries))
             return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_entries"_str, entries.len() + usize(1), limits.max_entries));
         if (base.width && base.height) {
-            if (!finite(outline) || outline > 64)
-                return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_outline"_str, outline, 64));
-            auto radius = Index(std::ceil(outline));
-            const auto extent = Serial(rstd::cmp::max(base.width, base.height)) + 2 * radius + 2;
-            if (extent > max_extent)
+            const auto rounded = std::ceil(outline);
+            const auto extent = Scalar(rstd::cmp::max(base.width, base.height)) + 2 * rounded + 2;
+            if (!finite(extent) || extent > max_extent)
                 return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_extent"_str, extent, max_extent));
+            const auto radius = Index(rounded);
             bitmap.width = base.width + radius * 2;
             bitmap.height = base.height + radius * 2;
             bitmap.origin = { base.bearing.x - radius, base.bearing.y - radius };
-            bitmap.coverage.resize(usize(bitmap.width) * usize(bitmap.height), 0);
+            const auto size = usize(bitmap.width).checked_mul(usize(bitmap.height));
+            if (!size)
+                return Err(Error { Stage::TextCacheLimit });
+            bitmap.coverage.resize(*size, 0);
             struct Neighbor {
                 int x, y;
                 Scalar weight;
@@ -82,11 +84,11 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
             auto *target = bitmap.coverage.data();
             for (Index y {}; y < base.height; ++y)
                 for (Index x {}; x < base.width; ++x) {
-                    auto coverage = source[(base.y + y) * page.width + base.x + x];
+                    auto coverage = source[Serial(base.y + y) * page.width + base.x + x];
                     if (!coverage)
                         continue;
                     for (const auto &n : neighbors) {
-                        auto offset = (y + radius + n.y) * bitmap.width + x + radius + n.x;
+                        auto offset = Serial(y + radius + n.y) * bitmap.width + x + radius + n.x;
                         auto value = static_cast<unsigned char>(std::round(coverage * n.weight));
                         if (value > target[offset])
                             target[offset] = value;
@@ -162,7 +164,7 @@ auto GlyphCache::insert(GlyphEntry entry, slice<unsigned char> pixels, Index max
             if (Serial(page.width) * page.height > ~Serial {} / page.bytes_per_pixel())
                 return Err(Error { Stage::TextCacheLimit });
             const auto bytes = page.byte_size();
-            if (bytes > limits.max_bytes || stats.cpu_bytes > limits.max_bytes - bytes)
+            if (bytes > usize::MAX.to_primitive() || bytes > limits.max_bytes || stats.cpu_bytes > limits.max_bytes - bytes)
                 return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_bytes"_str, stats.cpu_bytes + bytes, limits.max_bytes));
             page.pixels.resize(usize(bytes), 0);
             pages.push(rstd::move(page));

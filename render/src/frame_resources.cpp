@@ -15,6 +15,7 @@ auto FrameBuffer::graph_binding(const vk::DeviceSession &session) -> rstd::sync:
 
 auto FrameResources::can_cache(Serial bytes) const -> bool {
     return stats.cached_entries < limits.max_cached_entries &&
+           fits(stats.cached_buffer_bytes, stats.cached_target_bytes, limits.max_cached_bytes) &&
            fits(bytes, stats.cached_target_bytes + stats.cached_buffer_bytes, limits.max_cached_bytes);
 }
 
@@ -130,6 +131,8 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
 
 auto FrameResources::buffer(const vk::Device &device, Serial bytes, FrameBufferKind kind)
     -> Result<FrameBuffer, Error> {
+    if (kind == FrameBufferKind::Storage && bytes > device.limits().maxStorageBufferRange)
+        return Err(Error::limit_exceeded("storage_buffer_bytes"_str, bytes, device.limits().maxStorageBufferRange));
     auto best = buffers.len();
     for (usize i {}; i < buffers.len(); ++i)
         if (buffers[i].kind == kind && buffers[i].capacity >= bytes &&
@@ -143,9 +146,9 @@ auto FrameResources::buffer(const vk::Device &device, Serial bytes, FrameBufferK
         return Ok(rstd::move(result));
     }
     Serial capacity = 256;
-    while (capacity < bytes)
+    while (capacity < bytes && capacity <= (~Serial {} / 2))
         capacity *= 2;
-    if (kind == FrameBufferKind::Storage && capacity > device.limits().maxStorageBufferRange)
+    if (capacity < bytes || (kind == FrameBufferKind::Storage && capacity > device.limits().maxStorageBufferRange))
         capacity = bytes;
     if (!fits(capacity, stats.buffer_bytes, limits.max_buffer_bytes))
         clear_buffers();

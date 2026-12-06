@@ -147,8 +147,8 @@ struct PresentationSample {
 };
 struct TextCacheLimits {
     // Coverage and color atlases each have their own budget.
-    Index page_extent { 1024 }, max_pages { 16 }, max_entries { 65536 };
-    Serial max_bytes { 64 * 1024 * 1024 };
+    Index page_extent { 1024 }, max_pages { ~Index {} }, max_entries { ~Index {} };
+    Serial max_bytes { ~Serial {} };
 };
 struct TextCacheStats {
     Serial hits {}, misses {}, rasterizations {}, uploaded_bytes {}, uploads {}, clears {};
@@ -234,9 +234,9 @@ struct FrameTimings {
     VkResult query_result { VK_SUCCESS };
 };
 struct FrameResourceLimits {
-    Serial max_target_bytes { 512 * 1024 * 1024 }, max_buffer_bytes { 256 * 1024 * 1024 };
-    Serial max_cached_bytes { 64 * 1024 * 1024 };
-    Index max_cached_entries { 128 };
+    Serial max_target_bytes { ~Serial {} }, max_buffer_bytes { ~Serial {} };
+    Serial max_cached_bytes { ~Serial {} };
+    Index max_cached_entries { ~Index {} };
 };
 struct FrameResourceStats {
     Serial target_allocations {}, target_hits {}, buffer_allocations {}, buffer_hits {};

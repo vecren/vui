@@ -9,7 +9,6 @@ constexpr double max_coordinate = 0x1p22;
 constexpr double flatness = 0.125;
 constexpr double pi = 3.141592653589793;
 constexpr unsigned max_subdivision = 16;
-constexpr unsigned max_path_edges = 4096;
 constexpr Scalar max_scalar = f64::MAX.to_primitive();
 
 auto edge_bounds(slice<Edge> edges) -> FrameClipBounds {
@@ -85,8 +84,6 @@ struct EdgeList {
                           static_cast<float>(b.y) };
         if (edge.start_x == edge.end_x && edge.start_y == edge.end_y)
             return true;
-        if (edges.len() == usize(max_path_edges))
-            return fail("path_edges_per_path"_str, max_path_edges + 1, max_path_edges);
         edges.push(Edge(edge));
         return true;
     }
@@ -104,13 +101,7 @@ template <class Sink>
 struct Curves {
     Sink &sink;
     EdgeList &edges;
-    static constexpr unsigned max_visits = 16384;
-    unsigned budget { max_visits };
-
     auto quad(Point a, Point b, Point c, CurveEnds ends = {}, unsigned depth = 0) -> bool {
-        if (!budget)
-            return edges.fail("path_curve_visits"_str, max_visits + 1, max_visits);
-        --budget;
         if (sink.flat_quad(a, b, c, ends))
             return sink.line(a, c);
         if (depth == max_subdivision) {
@@ -125,9 +116,6 @@ struct Curves {
     }
 
     auto cubic(Point a, Point b, Point c, Point d, CurveEnds ends = {}, unsigned depth = 0) -> bool {
-        if (!budget)
-            return edges.fail("path_curve_visits"_str, max_visits + 1, max_visits);
-        --budget;
         if (sink.flat_cubic(a, b, c, d, ends))
             return sink.line(a, d);
         if (depth == max_subdivision) {
@@ -352,18 +340,11 @@ struct StrokeCurve {
 struct ArcMeasure {
     EdgeList &edges;
     Scalar tolerance;
-    static constexpr unsigned max_visits = 262144;
-    unsigned budget { max_visits };
 
     auto measure(const StrokeCurve &curve, Scalar error, unsigned depth = 0) -> Scalar {
         const auto chord = distance(curve.start, curve.end);
         if (curve.straight)
             return chord;
-        if (budget == 0) {
-            edges.fail("path_arc_measure_visits"_str, max_visits + 1, max_visits);
-            return f64::NAN_.to_primitive();
-        }
-        --budget;
         const auto polygon = distance(curve.start, curve.control1) + distance(curve.control1, curve.control2) +
                              distance(curve.control2, curve.end);
         if (!finite(polygon) || polygon - chord <= error || depth == max_subdivision)
@@ -483,8 +464,6 @@ struct DashCycle {
     Vec<DashDistance> intervals;
     DashDistance phase;
     bool solid {};
-    static constexpr unsigned max_intervals = 8192;
-    unsigned budget { max_intervals };
 
     auto load(const StrokeDash &dash, Option<Scalar> path_length, Scalar measured) -> bool {
         const bool zero_author = path_length && *path_length == 0;
@@ -545,14 +524,16 @@ struct DashCycle {
         if (index == count)
             index = usize();
         Scalar position {};
+        usize stalled {};
         do {
-            if (!budget)
-                return edges.fail("path_dash_intervals"_str, max_intervals + 1, max_intervals);
-            --budget;
             const auto remaining = intervals[index] - offset;
             const auto next = remaining.infinite > 0
                                   ? length
                                   : rstd::cmp::min(length, position + rstd::cmp::max(Scalar(0), remaining.finite_part));
+            if (next > position)
+                stalled = {};
+            else if (++stalled > count)
+                return edges.fail("path_dash_no_progress"_str, stalled.to_primitive(), count.to_primitive());
             if (index.to_primitive() % 2 == 0)
                 output.push({ position, next });
             position = next;

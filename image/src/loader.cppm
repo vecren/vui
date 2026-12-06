@@ -50,8 +50,8 @@ struct ImageProvider {
 };
 
 struct ImageLoaderLimits {
-    usize max_entries { 256 };
-    Serial max_bytes { 64 * bytes_per(ByteUnit::MiB) };
+    usize max_entries { usize::MAX };
+    Serial max_bytes { ~Serial {} };
 };
 
 struct ImageLoaderStats {

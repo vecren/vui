@@ -10,7 +10,7 @@ struct TextEffects {
     Point shadow_offset;
     Color shadow_color { 0, 0, 0, 0 };
     auto valid() const -> bool {
-        return finite(outline_width) && outline_width >= 0 && outline_width <= 16 && outline_color.valid() &&
+        return finite(outline_width) && outline_width >= 0 && outline_color.valid() &&
                shadow_color.valid() && finite(shadow_offset.x) && finite(shadow_offset.y);
     }
     auto operator==(const TextEffects &) const -> bool = default;

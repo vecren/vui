@@ -35,7 +35,7 @@ auto read_limits(Serial input_size, const ImageReadOptions &options)
     -> Result<liimage::Limits, ImageReadError> {
     if (!finite(options.density) || options.density <= 0 || input_size == 0)
         return Err(ImageReadError { ImageReadStage::InvalidInput });
-    if (input_size > options.max_encoded_bytes || input_size > 0x7fffffff || !options.max_working_bytes)
+    if (input_size > options.max_encoded_bytes || !options.max_working_bytes)
         return Err(ImageReadError { ImageReadStage::Limit });
 
     const auto platform_limit = Serial(usize::MAX.to_primitive());
@@ -47,16 +47,7 @@ auto read_limits(Serial input_size, const ImageReadOptions &options)
                                 .max_working_bytes = working,
                                 .max_jpeg_coefficient_bytes = working,
                                 .require_jpeg_eof = true,
-                                .png_jpeg_only = true,
                                 .account_fixed_working_bytes = true });
-}
-
-auto read_animation_limits(Serial input_size, const ImageReadOptions &options)
-    -> Result<liimage::Limits, ImageReadError> {
-    auto limits = rstd_try(read_limits(input_size, options));
-    limits.png_jpeg_only = false;
-    limits.max_raster_bytes = rstd::cmp::min(limits.max_raster_bytes, usize(4 * image_max_pixels));
-    return Ok(limits);
 }
 
 auto animation_memory(usize limit, SharedAllocator upstream) -> Result<SharedAllocator, ImageReadError> {
@@ -66,17 +57,6 @@ auto animation_memory(usize limit, SharedAllocator upstream) -> Result<SharedAll
     return SharedAllocator::try_make(rstd::move(budget)).map_err([](auto) {
         return ImageReadError { ImageReadStage::Limit };
     });
-}
-
-auto validate_color(const liimage::ImageInfo &info, const ImageReadOptions &options)
-    -> Result<empty, ImageReadError> {
-    const auto &metadata = info.metadata;
-    if (info.pixel_format == licolor::PixelFormat::Cmyk8 || metadata.animated || metadata.has_icc_profile ||
-        (metadata.has_gamma_or_chromaticities && !metadata.srgb))
-        return Err(ImageReadError { ImageReadStage::Unsupported });
-    if (!metadata.srgb && options.unmarked_color != UnmarkedImageColor::AssumeSrgb)
-        return Err(ImageReadError { ImageReadStage::Color });
-    return Ok(empty {});
 }
 
 auto decode_pixels(liimage::Image source, const ImageReadOptions &options, usize working)
@@ -93,6 +73,7 @@ auto decode_pixels(liimage::Image source, const ImageReadOptions &options, usize
     auto decoded = rstd_try(rstd::move(source).materialize_rgba8(), Err(read_error(_e)));
     const auto pixels = decoded.bytes();
     auto rgba = slice<unsigned char>::from_raw_parts(reinterpret_cast<const unsigned char *>(pixels.as_raw_ptr()), pixels.len());
+    // Use the decoded samples as sRGB until color-profile conversion is available.
     return ImageData::rgba8_srgb(width, height, rgba, options.density)
         .map_err([](auto error) {
             return ImageReadError { ImageReadStage::Pixels, {}, Some(error) };
@@ -106,9 +87,6 @@ auto prepare_thumbnail(liimage::Image image, const ImageDecodeSpec &spec, usize 
     const auto height = info.height.to_primitive();
     if (!width || !height)
         return Err(ImageReadError { ImageReadStage::InvalidInput });
-    if (Serial(width) * height > image_max_pixels)
-        return Err(ImageReadError { ImageReadStage::Limit });
-
     if (spec.max_width || spec.max_height)
         image = rstd_try(rstd::move(image).thumbnail(u32(spec.max_width ? spec.max_width : width),
                                                      u32(spec.max_height ? spec.max_height : height)),
@@ -121,10 +99,8 @@ template <class Source>
 auto decode_thumbnail(Source &&source, Serial input_size, const ImageDecodeSpec &spec)
     -> Result<DecodedImage, ImageReadError> {
     auto limits = rstd_try(read_limits(input_size, spec.options));
-    limits.png_jpeg_only = false;
     limits.allow_gif_first_frame = false;
     auto image = rstd_try(liimage::Image::open(rstd::forward<Source>(source), limits), Err(read_error(_e)));
-    rstd_try(validate_color(image.info(), spec.options));
     return prepare_thumbnail(rstd::move(image), spec, limits.max_working_bytes);
 }
 } // namespace
@@ -145,11 +121,6 @@ struct ImageAnimation::State {
                             : liimage::Animation::open(bytes.as_slice(), limits, memory.clone());
         if (opened.is_err())
             return Err(read_error(opened.unwrap_err()));
-        const auto info = opened->info();
-        if (u64(info.width.to_primitive()) * u64(info.height.to_primitive()) > u64(image_max_pixels))
-            return Err(ImageReadError { ImageReadStage::Limit });
-        if (!info.metadata.srgb && spec.options.unmarked_color != UnmarkedImageColor::AssumeSrgb)
-            return Err(ImageReadError { ImageReadStage::Color });
         animation = Some(rstd::move(opened).unwrap());
         frames_this_play = 0;
         return Ok(empty {});
@@ -195,7 +166,7 @@ ImageAnimation::~ImageAnimation() = default;
 
 auto ImageAnimation::open(Bytes source, const ImageDecodeSpec &spec, SharedAllocator memory, ImageAnimationLoop loop)
     -> Result<ImageAnimation, ImageReadError> {
-    auto limits = rstd_try(read_animation_limits(source.len().to_primitive(), spec.options));
+    auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(animation_memory(limits.max_working_bytes, rstd::move(memory)));
     auto state = rstd_try(Box<State>::try_make(State { rstd::move(source), {}, spec, rstd::move(budget), limits, loop }),
                           Err(ImageReadError { ImageReadStage::Limit }));
@@ -205,7 +176,7 @@ auto ImageAnimation::open(Bytes source, const ImageDecodeSpec &spec, SharedAlloc
 
 auto ImageAnimation::open(ReadRange source, const ImageDecodeSpec &spec, SharedAllocator memory, ImageAnimationLoop loop)
     -> Result<ImageAnimation, ImageReadError> {
-    auto limits = rstd_try(read_animation_limits(source.len().to_primitive(), spec.options));
+    auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(animation_memory(limits.max_working_bytes, rstd::move(memory)));
     auto state = rstd_try(Box<State>::try_make(State { {}, Some(rstd::move(source)), spec, rstd::move(budget), limits, loop }),
                           Err(ImageReadError { ImageReadStage::Limit }));
@@ -230,7 +201,6 @@ auto ImageReader::read(slice<unsigned char> bytes) const -> Result<ImageData, Im
     const auto limits = rstd_try(read_limits(bytes.len().to_primitive(), options_));
     auto input = slice<u8>::from_raw_parts(reinterpret_cast<const rstd::byte *>(bytes.as_raw_ptr()), bytes.len());
     auto source = rstd_try(liimage::Image::open(input, limits), Err(read_error(_e)));
-    rstd_try(validate_color(source.info(), options_));
     return decode_pixels(rstd::move(source), options_, limits.max_working_bytes);
 }
 
