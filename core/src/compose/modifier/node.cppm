@@ -119,6 +119,7 @@ struct AttachedModifierNode {
     virtual auto attach(BehaviorContext &) -> ComposeResult<EffectLease> = 0;
     virtual auto input() const -> bool = 0;
     virtual auto layout() const -> bool = 0;
+    virtual auto measure(ModifierMeasureContext &, LayoutConstraints) -> Result<Size, UiError> = 0;
     virtual auto modifier(bool delegated) const -> bool = 0;
     virtual void enable_delegate_input() = 0;
     virtual auto should_auto_invalidate() const -> bool = 0;
@@ -164,6 +165,12 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
     }
     auto input() const -> bool override { return rstd::Impled<Node, vui::Behavior>; }
     auto layout() const -> bool override { return rstd::Impled<Node, vui::LayoutModifier>; }
+    auto measure(ModifierMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> override {
+        if constexpr (rstd::Impled<Node, vui::LayoutModifier>)
+            return rstd::as<vui::LayoutModifier>(*receiver.get()).measure(context, limits);
+        else
+            return context.measure_content(limits);
+    }
     auto modifier(bool delegated) const -> bool override {
         return observes_layout || positioned_input || (delegated && input()) || layout() || rstd::Impled<Node, vui::DrawModifier>;
     }

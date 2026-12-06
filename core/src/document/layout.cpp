@@ -393,6 +393,56 @@ struct UiDocument::MeasureDraft {
         auto base = base_style(id, node);
         return node ? effective_style(*node, base) : base;
     }
+    auto modifier_count(UiId id, const Node *node) const -> usize {
+        const auto *staged = preview_entry(id);
+        return staged && staged->modifiers ? staged->modifiers->len() : node ? node->modifiers.len() : usize();
+    }
+    struct ModifierContext final : ModifierMeasureContext {
+        MeasureDraft &draft;
+        UiId id;
+        usize next;
+        NodeStateKey key;
+        bool called {};
+        Option<UiError> error;
+        ModifierContext(MeasureDraft &owner, UiId node, usize index, NodeStateKey role)
+            : draft(owner), id(node), next(index), key(role) {}
+        auto node_id() const -> UiId override { return id; }
+        auto role() const -> NodeStateKey override { return key; }
+        auto measure_content(LayoutConstraints limits) -> Result<Size, UiError> override {
+            if (called || !limits.valid()) {
+                error = Some(UiError::InvalidValue);
+                return Err(*error);
+            }
+            called = true;
+            auto result = draft.measure_modifier(id, next, limits);
+            if (result.is_err())
+                error = Some(result.unwrap_err());
+            return result;
+        }
+    };
+    auto measure_modifier(UiId id, usize index, LayoutConstraints limits) -> Result<Size, UiError> {
+        auto *node = document.resolve(id);
+        auto *staged = preview_entry(id);
+        if (index == modifier_count(id, node))
+            return document.measure_content_impl<true>(id, limits, false, this);
+        if (++work > 1'000'000 || index >= usize(256))
+            return Err(UiError::Limit);
+        if (staged && staged->modifiers) {
+            const auto &modifier = (*staged->modifiers)[index];
+            ModifierContext context(*this, id, index + usize(1), modifier.role);
+            return measure_modifier_step(context, limits, [&](auto &next, auto constraints) {
+                return (*modifier.measure)(next, constraints);
+            });
+        }
+        auto &modifier = node->modifiers[index];
+        if (!modifier.binding.alive())
+            return Err(UiError::Cancelled);
+        ModifierContext context(*this, id, index + usize(1), modifier.role);
+        return measure_modifier_step(context, limits, [&](auto &next, auto constraints) {
+            return modifier.receiver->layout() ? modifier.receiver->measure(next, constraints)
+                                               : next.measure_content(constraints);
+        });
+    }
     auto measure(UiId id, LayoutConstraints constraints) -> Result<Size, UiError> {
         if (depth == 256 || ++work > 1'000'000)
             return Err(UiError::Limit);
@@ -720,7 +770,8 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
                              bounded(desired.height, inner.min_height, inner.max_height) };
     if (!intrinsic && !Draft)
         node->modifier_content_desired = constrained;
-    return Ok(Draft || node->modifiers.is_empty() ? desired : constrained);
+    const auto count = Draft ? draft->modifier_count(id, node) : node->modifiers.len();
+    return Ok(count == usize() ? desired : constrained);
 }
 
 auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> Result<Size, UiError> {
@@ -884,7 +935,7 @@ auto UiDocument::measure_node_impl(UiId id, LayoutConstraints available, bool in
         if (viewport.axes.vertical)
             inner.max_height = None();
     }
-    auto content = Draft ? measure_content_impl<true>(id, inner, intrinsic, draft)
+    auto content = Draft ? draft->measure_modifier(id, usize(), inner)
                          : measure_modifier(id, usize(), inner, intrinsic);
     if (content.is_err()) {
         if (!intrinsic && !Draft && content.unwrap_err() != UiError::LayoutPending && !node->modifiers.is_empty() &&

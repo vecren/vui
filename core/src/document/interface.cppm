@@ -319,6 +319,7 @@ class UiDocument {
             Option<detail::DocumentBox<ImageContent>> image;
             const TextContent *fresh_text {};
             const ImageContent *fresh_image {};
+            const Vec<UiLayoutModifier> *modifiers {};
             bool mount_unchanged {};
         };
         UiEditBatch::EntryIndex indices;

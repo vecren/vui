@@ -31,6 +31,7 @@ class ModifierDrawContext {
     virtual auto draw_content() -> Result<empty, UiError> = 0;
 };
 struct LayoutModifier {
+    // Measurement may run before attachment; mount-time services belong to arrangement or drawing.
     template <class Self, class Delegate = void>
     struct Api {
         using Trait = LayoutModifier;
@@ -60,6 +61,22 @@ struct ModifierGeometry {
 }
 
 namespace vui {
+template <class Context, class Measure>
+auto measure_modifier_step(Context &context, LayoutConstraints constraints, Measure &&measure)
+    -> Result<Size, UiError> {
+    auto result = measure(context, constraints);
+    if (context.error)
+        return Err(*context.error);
+    if (result.is_err())
+        return result;
+    auto size = result.unwrap();
+    if (!context.called || !size.valid() || size.width < constraints.min_width || size.height < constraints.min_height ||
+        (constraints.max_width && size.width > *constraints.max_width) ||
+        (constraints.max_height && size.height > *constraints.max_height))
+        return Err(UiError::InvalidValue);
+    return Ok(size);
+}
+
 class ModifierReceiver {
   public:
     virtual ~ModifierReceiver() = default;

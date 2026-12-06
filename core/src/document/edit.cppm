@@ -12,6 +12,7 @@ import :text.links;
 import :image.types;
 import :layout.protocol;
 import :layout.parent_data;
+import :modifier.protocol;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -20,6 +21,10 @@ struct UiNodeRef {
     Serial batch {};
     usize index {};
     friend auto operator==(UiNodeRef, UiNodeRef) -> bool = default;
+};
+struct UiLayoutModifier {
+    NodeStateKey role;
+    mutable Box<rstd::dyn<rstd::FnMut<Result<Size, UiError>(ModifierMeasureContext &, LayoutConstraints)>>> measure;
 };
 enum class UiEditOperation { Handle,
                              Style,
@@ -167,6 +172,7 @@ class UiEditBatch {
         Option<UiTextValue> before_text;
         Option<UiImageValue> before_image;
         Option<detail::DocumentBox<rstd::dyn<Layout>>> layout;
+        Option<Vec<UiLayoutModifier>> layout_modifiers;
         bool preserve_mount {};
     };
     class EntryIndex {
@@ -246,6 +252,10 @@ class UiEditBatch {
             target->style = Some(rstd::move(value));
     }
     void style(UiNodeRef id, NodeStyle value) { style(id, NodeStylePatch::all(rstd::move(value))); }
+    void layout_modifiers(UiNodeRef id, Vec<UiLayoutModifier> modifiers) {
+        if (auto target = entry(id))
+            target->layout_modifiers = Some(rstd::move(modifiers));
+    }
     void claim_children(UiNodeRef id, const UiTreeOwner &owner) {
         if (auto target = entry(id))
             target->children_owner = Some(owner.permit());

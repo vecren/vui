@@ -241,12 +241,14 @@ auto UiDocument::stage_measure_view(const UiEditBatch &edit, UiNodeRef root, Edi
         const auto kind = node ? node->kind : entry->kind;
         if (kind == LayoutKind::Viewport || kind == LayoutKind::Custom || kind == LayoutKind::Scene ||
             unsigned(kind) > unsigned(LayoutKind::Item) || (entry && entry->layout) ||
-            (node && (node->layout_strategy || !node->modifiers.is_empty())))
+            (node && node->layout_strategy))
             return Err(UiError::InvalidValue);
         const auto slot = view.entries.len();
         view.indices.insert(id, slot);
         view.entries.push(EditMeasureView::Entry { kind, {} });
         EditMeasureView::Entry staged { kind, node ? node->style : NodeStyle {} };
+        if (entry && entry->layout_modifiers)
+            staged.modifiers = &*entry->layout_modifiers;
         staged.mount_unchanged = node && (!parent || (parent_mount_unchanged && node->parent == parent));
         Option<Node> fresh;
         if (entry && !node)

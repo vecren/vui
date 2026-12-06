@@ -1492,20 +1492,7 @@ auto CompositionRuntime::measure_slot(UiSession &session, Rc<ComposeInstance> ho
     if (composed.is_err())
         return failed(composed.unwrap_err());
 
-    const auto measure_supported = [](const auto &self, const ComposeDraft &value) -> bool {
-        if (!value.reused && value.element.data().kind == ElementKind::Custom)
-            return false;
-        for (const auto &modifier : value.attached)
-            if (modifier.slot->node->layout())
-                return false;
-        for (const auto &nested : value.children)
-            if (!self(self, *nested))
-                return false;
-        return true;
-    };
-    bool preview = overlays.is_empty();
-    for (const auto &content : draft.children)
-        preview = preview && measure_supported(measure_supported, *content);
+    const bool preview = overlays.is_empty();
     auto routed = build.route_children(draft, rstd::move(roots), rstd::move(overlays));
     if (routed.is_err())
         return failed(routed.unwrap_err());
@@ -2945,6 +2932,28 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             if (!draft.node)
                 draft.node = Some(edit.existing(*draft.instance->id));
             edit.parent_data(*draft.node, rstd::move(parent_data));
+            if (layout_drafting) {
+                Vec<UiLayoutModifier> modifiers;
+                for (const auto &attached : draft.attached) {
+                    if (!attached.slot->node->layout())
+                        continue;
+                    auto receiver = attached.slot->node.clone();
+                    const auto &applied = attached.slot->applied;
+                    if (applied && applied.get() != attached.element.get() && !applied->equivalent(*attached.element)) {
+                        auto updated = attached.element->create();
+                        if (updated.is_err())
+                            return Err(updated.unwrap_err());
+                        receiver = updated.unwrap();
+                    }
+                    modifiers.push(UiLayoutModifier {
+                        attached.slot->role,
+                        decltype(UiLayoutModifier::measure)::make(
+                            [receiver = rstd::move(receiver)](ModifierMeasureContext &context, LayoutConstraints limits) mutable {
+                                return receiver.get()->measure(context, limits);
+                            }) });
+                }
+                edit.layout_modifiers(*draft.node, rstd::move(modifiers));
+            }
         }
         if (!input_order.is_empty()) {
             if (draft.node.is_none())

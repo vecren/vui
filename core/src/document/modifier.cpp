@@ -42,19 +42,12 @@ auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constr
     if (!entry.binding.alive())
         return Err(UiError::Cancelled);
     ModifierMeasure context(*this, id, index, intrinsic);
-    auto result =
-        entry.receiver->layout() ? entry.receiver->measure(context, constraints) : context.measure_content(constraints);
-    if (context.error.is_some())
-        return Err(*context.error);
+    auto result = measure_modifier_step(context, constraints, [&](auto &next, auto limits) {
+        return entry.receiver->layout() ? entry.receiver->measure(next, limits) : next.measure_content(limits);
+    });
     if (result.is_err())
         return result;
-    if (!context.called || !result->valid())
-        return Err(UiError::InvalidValue);
     auto size = result.unwrap();
-    if (size.width < constraints.min_width || size.height < constraints.min_height ||
-        (constraints.max_width.is_some() && size.width > *constraints.max_width) ||
-        (constraints.max_height.is_some() && size.height > *constraints.max_height))
-        return Err(UiError::InvalidValue);
     if (!intrinsic)
         entry.desired = size;
     return result;
