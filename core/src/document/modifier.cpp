@@ -215,18 +215,26 @@ auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard bind
     for (const auto &entry : node->modifiers)
         if (entry.binding.alive() && entry.role == role)
             return Err(UiError::InvalidValue);
+    // Custom layout sees padding in its style only when there is no modifier chain.
+    const bool padding_exposed = node->modifiers.is_empty() && node->layout_strategy &&
+                                 effective_style(*node).layout.padding != 0;
+    bool remeasure = receiver->layout() || padding_exposed;
     for (usize i {}; i < node->modifiers.len();) {
         auto &entry = node->modifiers[i];
-        if (!entry.binding.alive())
+        if (!entry.binding.alive()) {
+            remeasure |= entry.receiver->layout();
             node->modifiers.remove(i);
-        else
+        } else
             ++i;
     }
     track_binding(id, binding);
-    node->modifiers.push(DocumentModifier { .role = role, .binding = rstd::move(binding), .receiver = rstd::move(receiver),
-                                             .input_position = input_position, .observe_layout = observe_layout });
+    node->modifiers.push(DocumentModifier { .role = role, .binding = rstd::move(binding), .receiver = rstd::move(receiver), .desired = node->modifier_content_desired, .content_desired = node->modifier_content_desired, .input_position = input_position, .observe_layout = observe_layout });
     node->paint_dirty = true;
-    changed(true, Some(id));
+    if (!remeasure) {
+        dirty_arrange(id);
+        mark_layout_dirty(Some(id), "register_modifier.placement");
+    }
+    changed(remeasure, Some(id), "register_modifier");
     return Ok(empty {});
 }
 

@@ -577,13 +577,11 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, bool intrinsi
     }
     if (!desired.valid())
         return fail(LayoutIssue::Strategy, UiError::InvalidValue);
-    if (!node.modifiers.is_empty()) {
-        desired.width = bounded(desired.width, inner.min_width, inner.max_width);
-        desired.height = bounded(desired.height, inner.min_height, inner.max_height);
-    }
+    const Size constrained { bounded(desired.width, inner.min_width, inner.max_width),
+                             bounded(desired.height, inner.min_height, inner.max_height) };
     if (!intrinsic)
-        node.modifier_content_desired = desired;
-    return Ok(desired);
+        node.modifier_content_desired = constrained;
+    return Ok(node.modifiers.is_empty() ? desired : constrained);
 }
 
 auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> Result<Size, UiError> {
