@@ -28,7 +28,12 @@ struct ImageReadOptions {
 };
 struct ImageDecodeSpec {
     ImageReadOptions options;
+    // Zero leaves the corresponding axis unbounded. Decoding never enlarges the input.
     Index max_width {}, max_height {};
+};
+struct DecodedImage {
+    ImageData image;
+    Index intrinsic_width, intrinsic_height;
 };
 struct ImageDecoder {
     template <class Self, class Delegate = void>
@@ -48,5 +53,9 @@ class ImageReader {
     explicit ImageReader(ImageReadOptions options = {}) : options_(options) {}
     auto read(slice<unsigned char> bytes) const -> Result<ImageData, ImageReadError>;
     auto read(ref<rstd::path::Path> path) const -> Result<ImageData, ImageReadError>;
+    static auto decode_frame(rstd::bytes::Bytes bytes, const ImageDecodeSpec &spec)
+        -> Result<DecodedImage, ImageReadError>;
+    static auto decode_frame(rstd::io::ReadRange input, const ImageDecodeSpec &spec)
+        -> Result<DecodedImage, ImageReadError>;
 };
 } // namespace vui

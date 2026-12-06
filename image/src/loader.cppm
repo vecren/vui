@@ -101,3 +101,88 @@ struct Impl<hash::Hash, vui::ImageKey> : ImplBase<vui::ImageKey> {
     }
 };
 } // namespace rstd
+
+export namespace vui {
+// Completed results only; callers own synchronization and in-flight work.
+template <class Value>
+class ImageCache {
+    struct Entry {
+        Value value;
+        Serial cost;
+    };
+
+    ImageLoaderLimits limits_;
+    rstd::collections::LruMap<ImageKey, Entry> completed_;
+    Serial bytes_ {}, evictions_ {};
+
+    void drop(Entry entry, Vec<Value> *retired) {
+        bytes_ -= entry.cost;
+        if (retired)
+            retired->push(rstd::move(entry.value));
+    }
+
+    void evict(Vec<Value> *retired) {
+        auto oldest = completed_.pop_lru().unwrap();
+        drop(rstd::move(oldest).template get<1>(), retired);
+        ++evictions_;
+    }
+
+  public:
+    explicit ImageCache(ImageLoaderLimits limits = {}) : limits_(limits) {}
+
+    auto stats() const -> ImageLoaderStats { return { limits_, completed_.len(), bytes_, evictions_ }; }
+
+    auto can_store(Serial cost) const -> bool {
+        return limits_.max_entries != usize(0) && limits_.max_bytes != 0 && cost <= limits_.max_bytes;
+    }
+
+    auto get(const ImageKey &key) [[clang::lifetimebound]] -> Option<ref<Value>> {
+        if (auto stored = completed_.get(key))
+            return Some(ref<Value>::from_ref((**stored).value));
+        return None();
+    }
+
+    auto peek(const ImageKey &key) const [[clang::lifetimebound]] -> Option<ref<Value>> {
+        if (auto stored = completed_.peek(key))
+            return Some(ref<Value>::from_ref((**stored).value));
+        return None();
+    }
+
+    auto take(const ImageKey &key) -> Option<Value> {
+        auto stored = completed_.remove(key);
+        if (!stored)
+            return None();
+        bytes_ -= stored->cost;
+        return Some(rstd::move(stored).unwrap().value);
+    }
+
+    // Replacement invalidates the old result even if the new one cannot be cached.
+    // Pass retired to defer payload destruction until after releasing the caller's lock.
+    auto insert(ImageKey key, Value value, Serial cost, Vec<Value> *retired = nullptr) -> bool {
+        if (auto previous = completed_.remove(key))
+            drop(rstd::move(previous).unwrap(), retired);
+        if (!can_store(cost)) {
+            if (retired)
+                retired->push(rstd::move(value));
+            return false;
+        }
+        while (completed_.len() >= limits_.max_entries || bytes_ > limits_.max_bytes - cost)
+            evict(retired);
+        completed_.insert(rstd::move(key), Entry { rstd::move(value), cost });
+        bytes_ += cost;
+        return true;
+    }
+
+    void clear() {
+        completed_.clear();
+        bytes_ = 0;
+    }
+
+    void set_limits(ImageLoaderLimits limits, Vec<Value> *retired = nullptr) {
+        limits_ = limits;
+        while (!completed_.is_empty() &&
+               (!can_store(bytes_) || completed_.len() > limits_.max_entries))
+            evict(retired);
+    }
+};
+} // namespace vui

@@ -8,6 +8,13 @@ name = "vui-image"
 module = "vui.image"
 archive = "vui-image"
 
+[features.http]
+default = false
+
 [dependencies]
 vui = { workspace = true, pub = true }
 liimage = { version = "0.1.0" }
+licrypto = { version = "0.2.2", condition = "feature.http" }
+lihttpto = { version = "0.1.2", condition = "feature.http" }
+lifetchto = { version = "0.1.2", features = ["http"], condition = "feature.http" }
+ncrequest = { version = "0.2.4", pub = true, condition = "feature.http" }

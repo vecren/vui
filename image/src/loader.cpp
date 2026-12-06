@@ -4,7 +4,6 @@ import :reader;
 
 using namespace rstd::prelude;
 using rstd::collections::HashMap;
-using rstd::collections::LruMap;
 using rstd::sync::Arc;
 using rstd::sync::Condvar;
 using rstd::sync::Mutex;
@@ -50,26 +49,10 @@ struct ImageLoader::State {
     };
 
     struct Cache {
-        ImageLoaderLimits limits;
-        LruMap<ImageKey, ImageData> completed;
+        ImageCache<ImageData> completed;
         HashMap<ImageKey, Arc<Pending>> pending;
-        Serial bytes {}, evictions {};
 
-        explicit Cache(ImageLoaderLimits options) : limits(options) {}
-
-        void retain(const ImageKey &key, const ImageData &image, Vec<ImageData> &evicted) {
-            const auto size = image.byte_size();
-            if (limits.max_entries == usize(0) || size > limits.max_bytes)
-                return;
-            while (completed.len() >= limits.max_entries || bytes > limits.max_bytes - size) {
-                auto oldest = completed.pop_lru().unwrap();
-                bytes -= oldest.get<1>().byte_size();
-                ++evictions;
-                evicted.push(rstd::move(oldest).get<1>());
-            }
-            completed.insert(key.clone(), ImageData(image));
-            bytes += size;
-        }
+        explicit Cache(ImageLoaderLimits options) : completed(options) {}
     };
 
     Mutex<Cache> cache;
@@ -80,8 +63,8 @@ struct ImageLoader::State {
         Vec<ImageData> evicted;
         {
             auto stored = cache.lock().unwrap();
-            if (result.is_ok())
-                stored->retain(key, *result, evicted);
+            if (result.is_ok() && stored->completed.can_store(result->byte_size()))
+                stored->completed.insert(key.clone(), ImageData(*result), result->byte_size(), &evicted);
             auto outcome = load.result.lock().unwrap();
             outcome->insert(share(result));
             stored->pending.remove(key);
@@ -100,7 +83,7 @@ auto default_image_loader() -> const ImageLoader & {
 
 auto ImageLoader::stats() const -> ImageLoaderStats {
     auto cache = state_->cache.lock().unwrap();
-    return { cache->limits, cache->completed.len(), cache->bytes, cache->evictions };
+    return cache->completed.stats();
 }
 
 auto ImageLoader::resolve(ref<rstd::dyn<ImageProvider>> provider, const ImageConfiguration &configuration) const
