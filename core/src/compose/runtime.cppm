@@ -245,6 +245,11 @@ struct DetachedChildStore {
     CompositionEnvironment environment;
     Vec<Rc<ComposeInstance>> slots;
 };
+using SubcomposeIndex = rstd::collections::HashMap<Serial, usize>;
+struct SubcomposeSlot {
+    Serial id;
+    Option<Element> declaration; // Absent when the caller keeps the committed declaration.
+};
 struct ComposeInstance {
     Serial anchor { new_session() }, parent {};
     usize position {};
@@ -256,6 +261,7 @@ struct ComposeInstance {
     Rc<SavedItemValues> saved_preview;
     Vec<Rc<NativePayload>> native;
     Vec<Rc<ComposeInstance>> children;
+    Option<Box<SubcomposeIndex>> subcompose_index;
     Option<Box<DetachedChildStore>> detached_children;
     Serial detached_parent {};
     Vec<Rc<EffectSlot>> mounts;
@@ -264,7 +270,7 @@ struct ComposeInstance {
     Vec<UiId> overlays;
     Vec<LocalRead> inherited_reads;
     Vec<usize> movable_children;
-    bool owns_children {}, subcompose_slots {};
+    bool owns_children {};
     bool detached {}, native_active {}, saveable_read_only {};
     Rc<NodeLink> link { rstd::rc::make_rc<NodeLink>() };
     auto has_movable() const -> bool {
@@ -279,7 +285,7 @@ class SlotTable {
     friend class ComposeBuild;
     friend class CompositionRuntime;
     struct SubcomposeRequest {
-        Vec<Element> children;
+        Vec<SubcomposeSlot> slots;
         CommitAction committed;
     };
     rstd::collections::HashMap<Serial, ComposeInstance *> groups_;
@@ -329,6 +335,7 @@ struct ComposeDraft {
     Vec<Rc<NativePayload>> native;
     Vec<Rc<ComposeDraft>> children;
     Vec<Rc<ComposeInstance>> committed_children;
+    Option<Box<SubcomposeIndex>> subcompose_index;
     Vec<ComposeRoot> roots;
     Vec<UiId> resolved_roots;
     Vec<ComposeRoot> overlays;
@@ -351,9 +358,11 @@ class SubcomposeSlots {
     rstd::rc::Weak<CompositionRuntime> runtime_;
     rstd::rc::Weak<ComposeInstance> parent_;
     friend class PrepareContext;
+    friend class ComposeBuild;
+    static auto identity(const Element &) -> Option<Serial>;
 
   public:
-    auto submit(Vec<Element> children, CommitAction committed) const -> ComposeResult<empty>;
+    auto submit(Vec<SubcomposeSlot>, CommitAction committed) const -> ComposeResult<empty>;
 };
 
 class DetachedChildren {
@@ -390,8 +399,14 @@ class ComposeBuild {
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
     auto reconcile_children(ComposeDraft &, const Vec<usize> &, CompositionEnvironment, SavedScopeCursor)
         -> ComposeResult<empty>;
-    auto replace_children(ComposeDraft &, const Vec<Element> &, bool force, bool subcomposed,
+    auto replace_children(ComposeDraft &, const Vec<Element> &, bool force,
                           const CompositionEnvironment &, SavedScopeCursor, Vec<ComposeRoot> &, Vec<ComposeRoot> &)
+        -> ComposeResult<empty>;
+    auto replace_slots(ComposeDraft &, const SlotTable::SubcomposeRequest *, const Vec<Element> *seeds, bool force,
+                       const CompositionEnvironment &, SavedScopeCursor, Vec<ComposeRoot> &, Vec<ComposeRoot> &)
+        -> ComposeResult<empty>;
+    auto stage_child(ComposeDraft &, const Element &, Rc<ComposeInstance>, usize, bool force, bool subcomposed,
+                     const CompositionEnvironment &, SavedScopeCursor, Vec<ComposeRoot> &, Vec<ComposeRoot> &)
         -> ComposeResult<empty>;
     void on_subcompose_commit(Serial anchor, const Rc<SlotTable::SubcomposeRequest> &);
     auto route_children(ComposeDraft &, Vec<ComposeRoot> roots, Vec<ComposeRoot> overlays) -> ComposeResult<empty>;
@@ -879,7 +894,7 @@ class CompositionRuntime {
                 bool speculative = false, const rstd::source_location *component = nullptr)
         -> bool;
     void park(const Rc<ComposeInstance> &instance, const ComposeBuild &retained);
-    auto submit_slots(const ComposeInstance &, Vec<Element>, CommitAction) -> ComposeResult<empty>;
+    auto submit_slots(const ComposeInstance &, Vec<SubcomposeSlot>, CommitAction) -> ComposeResult<empty>;
     auto publish_detached(ComposeBuild &, ComposeDraft &, Serial parent, usize position, UiCommitReport &) -> bool;
     auto prepare_detached(UiSession &, ComposeInstance &, Element) -> bool;
     void cancel_detached(UiSession &, ComposeInstance &, const Key &);

@@ -6,6 +6,7 @@ using rstd::rc::Rc;
 
 export namespace vui::compose {
 class Key {
+    friend class SubcomposeSlots;
     String name_;
     Serial number_ {};
     bool named_ {};

@@ -233,6 +233,7 @@ struct LazyWindowDraft {
     Vec<LazySlot> slots;
     LazyWrapperCache wrappers;
     Vec<Element> children;
+    Vec<SubcomposeSlot> requested;
 };
 
 class LazyRuntime;
@@ -1753,21 +1754,36 @@ class LazyRuntime {
     auto window_revision() const -> Serial { return revision_; }
 
     auto build_window(const Rc<LazyRuntime> &owner, const LazyContent &content, const LazyOptions &options,
-                      bool nested, bool cache_wrappers, bool reuse_wrappers, rstd::source_location source)
+                      bool nested, bool cache_wrappers, bool reuse_wrappers, rstd::source_location source,
+                      bool submit_slots = false)
         -> ComposeResult<LazyWindowDraft> {
         LazyWindowDraft window;
         window.slots = rstd_try(compose_slots(content, options, nested));
-        window.children.reserve(window.slots.len() + usize(1));
+        if (submit_slots)
+            window.requested.reserve(window.slots.len() + usize(1));
+        else
+            window.children.reserve(window.slots.len() + usize(1));
         for (usize i {}; i < window.slots.len(); ++i) {
             const auto &slot = window.slots[i];
             const bool cacheable = cache_wrappers && slot.cacheable_wrapper();
             const auto *cached = cacheable && reuse_wrappers ? committed_wrapper(slot) : nullptr;
+            if (cached && submit_slots) {
+                window.wrappers.insert(slot.id, CachedLazyWrapper { i, *cached });
+                window.requested.push({ slot.id, None() });
+                continue;
+            }
             auto wrapper = cached ? Element(*cached) : make_lazy_wrapper(owner, content, slot, source);
             if (cacheable)
                 window.wrappers.insert(slot.id, CachedLazyWrapper { i, wrapper });
-            window.children.push(rstd::move(wrapper));
+            if (submit_slots)
+                window.requested.push({ slot.id, Some(rstd::move(wrapper)) });
+            else
+                window.children.push(rstd::move(wrapper));
         }
-        window.children.push(item_animator_.layer(source));
+        if (submit_slots)
+            window.requested.push({ LazyItemAnimator::layer_slot, None() });
+        else
+            window.children.push(item_animator_.layer(source));
         return Ok(rstd::move(window));
     }
 
@@ -2154,7 +2170,7 @@ class LazyRuntime {
         const auto next = revision_ + 1;
         const auto source = wrapper_source_;
         const bool cache = can_cache_wrappers();
-        auto window = rstd_try(build_window(*owner, content_, options_, parent_pin_target_.is_some(), cache, cache && wrapper_slots_current_, source));
+        auto window = rstd_try(build_window(*owner, content_, options_, parent_pin_target_.is_some(), cache, cache && wrapper_slots_current_, source, true));
         auto committed = CommitAction::make([weak = owner_, next, source, slots = rstd::move(window.slots), wrappers = rstd::move(window.wrappers)](CommittedContext &) mutable
                                                 -> ComposeResult<empty> {
             auto live = weak.upgrade();
@@ -2165,7 +2181,7 @@ class LazyRuntime {
             runtime.commit_wrappers(rstd::move(wrappers), source);
             return Ok(empty {});
         });
-        rstd_try(subcompose_.submit(rstd::move(window.children), rstd::move(committed)));
+        rstd_try(subcompose_.submit(rstd::move(window.requested), rstd::move(committed)));
         revision_ = next;
         item_window_revision_ = Some(Serial(next));
         state_.get()->layout_current = false;

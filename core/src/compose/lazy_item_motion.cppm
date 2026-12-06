@@ -62,6 +62,7 @@ class LazyItemAnimator {
         -> Result<empty, UiError>;
 
   public:
+    static constexpr Serial layer_slot {};
     auto layer(rstd::source_location source) const -> Element;
     auto moved_items(const LazyContent &content) const -> Vec<Index>;
     auto capture_changes(UiDocument &document, const LazyContent &content, const Vec<Index> &retained) const

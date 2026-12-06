@@ -108,7 +108,7 @@ struct LazyItemAnimator::LayerElement {
 
 auto LazyItemAnimator::layer(rstd::source_location source) const -> Element {
     NodeStyle style { .hit_test_visible = false, .enabled = false, .hit_self = false };
-    return element(LayerElement { layer_.clone() }, {}, source).key(Key("$lazy-exiting-items"_str)).style(style);
+    return element(LayerElement { layer_.clone() }, {}, source).key(Key(layer_slot)).style(style);
 }
 
 auto LazyItemAnimator::moved_items(const LazyContent &content) const -> Vec<Index> {
