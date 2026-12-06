@@ -228,12 +228,39 @@ auto UiSession::observe_content(ContentScanStats &stats) -> bool {
 }
 
 auto UiSession::resume_subcomposition(UiError error) -> Result<bool, SessionError> {
+    auto staged = finish_layout_transactions(error == UiError::LayoutPending);
+    if (staged.is_err())
+        return staged;
     if (error != UiError::LayoutPending || document_.pending_subcompositions() == usize())
-        return Ok(false);
+        return staged;
     auto dispatched = document_.dispatch_subcompositions();
     if (dispatched.is_err())
         return Err(SessionError { SessionStage::Update, Some(dispatched.unwrap_err()) });
-    return Ok(dispatched.unwrap() != usize() || updates_.pending());
+    return Ok(staged.unwrap() || dispatched.unwrap() != usize() || updates_.pending());
+}
+
+auto UiSession::finish_layout_transactions(bool commit) -> Result<bool, SessionError> {
+    auto transaction = rstd::exchange(layout_transaction_, None());
+    if (!transaction)
+        return Ok(false);
+    auto finished = (**transaction)(commit);
+    if (finished.is_err())
+        return Err(SessionError { SessionStage::Update, Some(finished.unwrap_err()) });
+    return Ok(commit);
+}
+
+auto UiSession::measure_input(Size size) -> Result<InputSnapshot, UiError> {
+    layout_transaction_open_ = true;
+    auto measured = document_.input_snapshot(size, { active_timings_ != nullptr });
+    layout_transaction_open_ = false;
+    return measured;
+}
+
+auto UiSession::measure_update(Size size) -> Result<UiUpdate, UiError> {
+    layout_transaction_open_ = true;
+    auto measured = document_.update(size, { active_timings_ != nullptr });
+    layout_transaction_open_ = false;
+    return measured;
 }
 
 auto UiSession::settle_hover(const InputEvent *next) -> Result<bool, SessionError> {
@@ -281,7 +308,7 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
         auto composed = updates_.drain(*this);
         if (composed.is_err())
             return Err(SessionError { SessionStage::Update, Some(composed.unwrap_err()) });
-        auto next = document_.input_snapshot(size, { active_timings_ != nullptr });
+        auto next = measure_input(size);
         geometry.pause();
         stats.add(document_.input_stats());
         if (active_timings_)
@@ -296,6 +323,7 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
                                 ? progress.observe(document_.subcomposition_requests())
                                 : Result<bool, UiError>(Ok(false));
             if (observed.is_err()) {
+                (void)finish_layout_transactions(false);
                 document_.report_subcomposition_limit();
                 return Err(SessionError { SessionStage::Limit, Some(observed.unwrap_err()) });
             }
@@ -387,7 +415,7 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats,
         auto composed = updates_.drain(*this);
         if (composed.is_err())
             return Err(SessionError { SessionStage::Update, Some(composed.unwrap_err()) });
-        auto next = document_.update(size, { active_timings_ != nullptr });
+        auto next = measure_update(size);
         stats.add(document_.update_stats());
         if (active_timings_) {
             const auto sample = document_.last_update_timings().unwrap();
@@ -402,6 +430,7 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats,
                                 ? progress.observe(document_.subcomposition_requests())
                                 : Result<bool, UiError>(Ok(false));
             if (observed.is_err()) {
+                (void)finish_layout_transactions(false);
                 document_.report_subcomposition_limit();
                 return Err(SessionError { SessionStage::Limit, Some(observed.unwrap_err()) });
             }

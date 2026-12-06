@@ -1,5 +1,7 @@
 export module vui:document.edit;
 import :document.memory;
+import :document.text;
+import :document.content;
 import :node.types;
 import :node.ownership;
 import :node.state;
@@ -196,6 +198,12 @@ class UiEditBatch {
     };
     detail::DocumentVector<Recycle> recycled_ { detail::document_allocator() };
     UiTreeAccess access_;
+    struct FreshContent {
+        Option<detail::DocumentBox<DocumentTextContent>> text;
+        Option<detail::DocumentBox<DocumentImageContent>> image;
+    };
+    using FreshContentMap = detail::DocumentMap<usize, FreshContent>;
+    mutable Option<detail::DocumentBox<FreshContentMap>> measured_content_;
     Serial owner_ { new_session() };
     Option<UiError> error_;
     auto entry(UiNodeRef ref) -> Entry * {
@@ -256,12 +264,18 @@ class UiEditBatch {
         image(id, rstd::move(value));
     }
     void text(UiNodeRef id, UiTextValue value) {
-        if (auto target = entry(id))
+        if (auto target = entry(id)) {
+            if (measured_content_)
+                (*measured_content_)->remove(id.index);
             target->text = Some(rstd::move(value));
+        }
     }
     void image(UiNodeRef id, UiImageValue value) {
-        if (auto target = entry(id))
+        if (auto target = entry(id)) {
+            if (measured_content_)
+                (*measured_content_)->remove(id.index);
             target->image = Some(rstd::move(value));
+        }
     }
     void children(UiNodeRef id, Vec<UiNodeRef> values) {
         if (auto target = entry(id)) {

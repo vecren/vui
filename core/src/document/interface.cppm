@@ -302,6 +302,32 @@ class UiDocument {
     auto layout_failure(UiId id, LayoutIssue issue, UiError error = UiError::LayoutFailed) -> Option<UiError>;
     struct MeasureContext;
     struct MeasureDraft;
+    struct StagedText {
+        Option<TextContent> value;
+        bool links_only {};
+    };
+    auto stage_text(Node &, const UiEditBatch::Entry &) -> Result<StagedText, UiError>;
+    auto stage_image(Node &, const UiEditBatch::Entry &) -> Result<Option<ImageContent>, UiError>;
+    static auto inspect_child_patch(const UiChildListPatch &, slice<UiId>, detail::DocumentVector<u8> &)
+        -> Result<usize, UiError>;
+    struct EditMeasureView {
+        struct Entry {
+            LayoutKind kind;
+            NodeStyle style;
+            detail::DocumentVector<UiId> children { detail::document_allocator() };
+            Option<detail::DocumentBox<TextContent>> text;
+            Option<detail::DocumentBox<ImageContent>> image;
+            const TextContent *fresh_text {};
+            const ImageContent *fresh_image {};
+            bool mount_unchanged {};
+        };
+        UiEditBatch::EntryIndex indices;
+        detail::DocumentVector<Entry> entries { detail::document_allocator() };
+        UiId root;
+    };
+    bool measuring_edit_ {};
+    auto stage_measure_view(const UiEditBatch &, UiNodeRef, EditMeasureView &) -> Result<empty, UiError>;
+    auto measure_edit_impl(const UiEditBatch &, UiNodeRef, LayoutConstraints, bool content_only) -> Result<Size, UiError>;
     struct ArrangeContext;
     struct ModifierMeasure;
     struct ModifierArrange;
@@ -317,7 +343,10 @@ class UiDocument {
     auto register_modifier(UiId, NodeStateKey, BindingGuard, Box<ModifierReceiver>, bool input_position, bool observe_layout)
         -> Result<empty, UiError>;
     auto install_subcomposition(UiId, Rc<DocumentSubcomposition>) -> Result<empty, UiError>;
-    auto require_subcomposition(UiId, LayoutConstraints) -> Option<UiError>;
+    Vec<UiId> layout_subcomposition_staged_;
+    Serial layout_subcomposition_attempt_ {};
+    bool layout_measuring_root_ {};
+    auto require_subcomposition(UiId, LayoutConstraints) -> Result<Option<Size>, UiError>;
     auto require_measurement_subcomposition(UiId, LayoutMeasurements) -> Result<empty, UiError>;
     auto bind_subcomposition_receiver(UiId, Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>,
                                       bool measurement_driven) -> Result<SubcompositionLease, UiError>;
@@ -372,6 +401,8 @@ class UiDocument {
         }
     };
     auto acquire_read() -> Result<ReadScope, UiError>;
+    auto acquire_layout_read() -> Result<ReadScope, UiError>;
+    auto observe_layout_composition(state::GraphView) -> Result<state::ObservationBatch, state::StateError>;
     class PreparedEdit {
         struct Entry {
             UiId id;
@@ -484,6 +515,10 @@ class UiDocument {
     auto prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError>;
     // Measures staged built-in layout without publishing the edit or recording layout observations.
     auto measure_prepared(const PreparedEdit &, UiNodeRef root, LayoutConstraints) -> Result<Size, UiError>;
+    // Measures a built-in subtree of the batch without consuming it or allocating live node identities.
+    auto measure_edit(const UiEditBatch &, UiNodeRef root, LayoutConstraints) -> Result<Size, UiError>;
+    // Used when the live host already applied its own size and padding to the constraints.
+    auto measure_edit_content(const UiEditBatch &, UiNodeRef root, LayoutConstraints) -> Result<Size, UiError>;
     auto publish(PreparedEdit edit) -> Result<UiCommitReport, UiError>;
     void notify_edit_targets() {
         if (!editing_ && !evaluating_)
@@ -923,6 +958,9 @@ class UiDocument {
                                             true);
     }
     auto complete_subcomposition(const SubcompositionLease &, SubcompositionRequest) -> Result<bool, UiError>;
+    auto bind_layout_subcomposition(
+        UiId, Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>>,
+        LayoutSubcompositionMeasure) -> Result<SubcompositionLease, UiError>;
     auto dispatch_subcompositions() -> Result<usize, UiError>;
     auto pending_subcompositions() -> usize;
     auto subcomposition_requests() -> Vec<SubcompositionRequest>;

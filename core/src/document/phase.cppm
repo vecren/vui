@@ -57,6 +57,7 @@ class DocumentPhaseTransaction {
     bool published {};
     explicit DocumentPhaseTransaction(detail::DocumentVector<UiPhaseDiagnostic> &diagnostics) : diagnostics_(diagnostics) {}
     auto protect(state::GraphView graph) -> Option<state::StateError>;
+    auto observe_composition(state::GraphView) -> Result<state::ObservationBatch, state::StateError>;
     void report(UiId node, UiPhase phase, state::StateError error);
     void stage(Rc<DocumentPhaseObservation> observation, bool completed);
     auto ready() const -> Option<state::StateError>;

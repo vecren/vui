@@ -49,22 +49,46 @@ auto UiDocument::install_subcomposition(UiId id, Rc<DocumentSubcomposition> stat
     return Ok(empty {});
 }
 
-auto UiDocument::require_subcomposition(UiId id, LayoutConstraints constraints) -> Option<UiError> {
+auto UiDocument::bind_layout_subcomposition(
+    UiId id, Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> fallback,
+    LayoutSubcompositionMeasure measure) -> Result<SubcompositionLease, UiError> {
+    auto lease = bind_subcomposition_receiver(id, rstd::move(fallback), false);
+    if (lease.is_ok())
+        lease->state_.get()->measure = Some(rstd::move(measure));
+    return lease;
+}
+
+auto UiDocument::require_subcomposition(UiId id, LayoutConstraints constraints) -> Result<Option<Size>, UiError> {
     auto &node = *resolve(id);
     auto receiver = node.subcomposition.upgrade();
     if (receiver.is_none() || !receiver->get()->guard.alive())
-        return None();
+        return Ok(None<Size>());
     auto &state = *receiver->get();
     state.remount(node.mount_generation);
     if (state.measurement_driven)
-        return None();
+        return Ok(None<Size>());
     if (state.completed == Some(constraints) && state.request.is_none())
-        return None();
+        return Ok(None<Size>());
+    if (state.staged_in == layout_subcomposition_attempt_ && state.request && state.request->constraints != constraints)
+        return Err(UiError::LayoutPending);
     if (state.request.is_none() || state.request->constraints != constraints) {
         state.request = Some(SubcompositionRequest { id, new_session(), constraints });
         state.dispatched = false;
     }
-    return Some(UiError::LayoutPending);
+    if (layout_measuring_root_ && state.measure && !state.dispatched) {
+        auto measured = (**state.measure)(*state.request);
+        if (measured.is_err())
+            return Err(measured.unwrap_err());
+        if (auto draft = measured.unwrap()) {
+            if (state.staged_in != layout_subcomposition_attempt_) {
+                state.staged_in = layout_subcomposition_attempt_;
+                layout_subcomposition_staged_.push(UiId(id));
+            }
+            if (draft->desired)
+                return Ok(Option<Size>(draft->desired));
+        }
+    }
+    return Err(UiError::LayoutPending);
 }
 
 auto UiDocument::require_measurement_subcomposition(UiId id, LayoutMeasurements measurements)

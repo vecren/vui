@@ -21,6 +21,21 @@ auto DocumentPhaseTransaction::protect(state::GraphView graph) -> Option<state::
     return None();
 }
 
+auto DocumentPhaseTransaction::observe_composition(state::GraphView graph)
+    -> Result<state::ObservationBatch, state::StateError> {
+    for (const auto &entry : protections_)
+        if (entry.graph.id() == graph.id())
+            return state::ObservationBatch::begin_protected(graph, entry.guard);
+    return state::ObservationBatch::begin(graph);
+}
+
+auto UiDocument::observe_layout_composition(state::GraphView graph)
+    -> Result<state::ObservationBatch, state::StateError> {
+    if (!layout_measuring_root_ || !phase_transaction_)
+        return Err(state::StateError::Reentrant);
+    return phase_transaction_->observe_composition(graph);
+}
+
 void DocumentPhaseTransaction::report(UiId node, UiPhase phase, state::StateError error) {
     if (diagnostics_.len() < usize(256))
         diagnostics_.push({ node, phase, error });

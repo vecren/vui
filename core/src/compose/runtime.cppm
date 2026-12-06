@@ -270,6 +270,7 @@ struct ComposeInstance {
     MemoryVector<Rc<NativePayload>> native { composition_allocator() };
     MemoryVector<Rc<ComposeInstance>> children { composition_allocator() };
     Option<CompositionBox<SubcomposeIndex>> subcompose_index;
+    Option<CompositionEnvironment> layout_subcompose_environment;
     Option<CompositionBox<DetachedChildStore>> detached_children;
     Serial detached_parent {};
     MemoryVector<Rc<EffectSlot>> mounts { composition_allocator() };
@@ -360,6 +361,7 @@ struct ComposeDraft {
     Serial invalidation {};
     CompositionEnvironment precompose_environment;
     Option<CompositionEnvironment> detached_environment;
+    Option<CompositionEnvironment> layout_subcompose_environment;
     CompositionEnvironment modifier_environment;
     bool fresh {}, reused {}, sparse {}, replaces_children {}, roots_unchanged {}, overlays_unchanged {}, owns_children {},
         subcompose_slots {}, promoted {}, precompose_failed {}, precompose_reserved {}, saveable_read_only {};
@@ -371,6 +373,7 @@ class SubcomposeSlots {
     rstd::rc::Weak<ComposeInstance> parent_;
     friend class PrepareContext;
     friend class ComposeBuild;
+    friend class CompositionRuntime;
     static auto identity(const Element &) -> Option<Serial>;
 
   public:
@@ -378,6 +381,8 @@ class SubcomposeSlots {
     auto statistics_enabled() const -> bool;
     auto submit(Vec<SubcomposeSlot>, CommitAction committed, LazyWindowCause cause = LazyWindowCause::Normal) const
         -> ComposeResult<empty>;
+    auto measure(UiSession &, SubcompositionRequest, Element, CommitAction) const
+        -> Result<Option<LayoutSubcompositionDraft>, UiError>;
 };
 
 class DetachedChildren {
@@ -406,6 +411,12 @@ class ComposeBuild {
     };
     Vec<ItemSave> saved_items_;
     rstd::collections::HashMap<Serial, InvalidationRoute> routes_;
+    struct LayoutDraft {
+        Rc<ComposeDraft> tree;
+        SubcompositionRequest request;
+        Option<Size> desired;
+    };
+    rstd::collections::HashMap<Serial, LayoutDraft> layout_drafts_;
     rstd::collections::HashMap<Serial, empty> retired_anchors_;
     RecomposeTrace trace_;
     usize trace_capacity_ {}, lazy_trace_capacity_ {};
@@ -465,6 +476,11 @@ class ComposeBuild {
         : session(ui), runtime(composition), tree_owner(owner), local(graph), signal(rstd::move(source)), slots(table.clone()),
           edit(owner.access()), precompose_budget(budget) {}
     auto tracing() const -> bool { return trace_generation_ != 0; }
+    bool layout_drafting {};
+    auto acquire_read() -> Result<UiDocument::ReadScope, UiError> {
+        auto &document = session.document();
+        return layout_drafting ? document.acquire_layout_read() : document.acquire_read();
+    }
     void trace_scope(const ScopeState &, rstd::source_location, RecomposeActivity, RecomposeReason = {}, bool = false,
                      const ElementData *element = nullptr);
     void trace_retained(const ComposeInstance &, RecomposeActivity);
@@ -815,6 +831,10 @@ class PrepareContext {
         children.parent_ = draft_.instance.downgrade();
         return children;
     }
+    auto layout_subcompose_slots() -> SubcomposeSlots {
+        draft_.layout_subcompose_environment = Some(CompositionEnvironment {});
+        return subcompose_slots({});
+    }
     void owns_children() { draft_.owns_children = true; }
     template <class T, class F>
     auto runtime(F make) -> ComposeResult<Rc<T>> {
@@ -879,6 +899,15 @@ class CompositionRuntime {
     rstd::source_location content_source_;
     Serial attempt_ {};
     Option<CommitReport> last_;
+    struct LayoutRound {
+        Serial base;
+        usize precompose_budget { 16 };
+        ComposeBuild build;
+        LayoutRound(UiSession &session, CompositionRuntime &owner)
+            : base(session.document().revision()), build(session, owner.graph_.view(), owner.signal, owner.slots_,
+                                                          owner.children_claim_, precompose_budget, owner.weak_) {}
+    };
+    Option<Box<LayoutRound>> layout_round_;
     RecomposeTrace trace_;
     usize trace_capacity_ {};
     Serial trace_generation_ {};
@@ -923,6 +952,9 @@ class CompositionRuntime {
         -> bool;
     void park(const Rc<ComposeInstance> &instance, const ComposeBuild &retained);
     auto submit_slots(const ComposeInstance &, Vec<SubcomposeSlot>, CommitAction, LazyWindowCause) -> ComposeResult<empty>;
+    auto measure_slot(UiSession &, Rc<ComposeInstance>, SubcompositionRequest, Element, CommitAction)
+        -> Result<Option<LayoutSubcompositionDraft>, UiError>;
+    auto finish_layout_round(UiSession &, bool commit) -> Result<empty, UiError>;
     auto publish_detached(ComposeBuild &, ComposeDraft &, Serial parent, usize position, UiCommitReport &) -> bool;
     auto prepare_detached(UiSession &, ComposeInstance &, Element) -> bool;
     void cancel_detached(UiSession &, ComposeInstance &, const Key &);
@@ -930,7 +962,8 @@ class CompositionRuntime {
     auto publish_modifier_environment(const ComposeDraft &) -> ComposeResult<empty>;
     void activate(ComposeDraft &draft, CommittedContext &context);
     static auto locate(ComposeDraft &draft, UiNodeRef ref, ComposeError &error) -> bool;
-    auto perform(UiSession &session) -> ComposeResult<CommitReport>;
+    auto perform(UiSession &session, ComposeBuild &) -> ComposeResult<CommitReport>;
+    auto update_build(UiSession &, ComposeBuild &) -> Result<empty, UiError>;
 
   public:
     Rc<ComposeSignal> signal;

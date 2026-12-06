@@ -29,6 +29,131 @@ auto can_reuse_native_storage(const DocumentNode &node) -> bool {
 }
 }
 
+auto UiDocument::stage_text(Node &node, const UiEditBatch::Entry &entry) -> Result<StagedText, UiError> {
+    const auto &value = *entry.text;
+    auto format = value.format();
+    if (node.kind != LayoutKind::Text || !format.valid() || !format.line_breaks.matches(value.text()) ||
+        !value.color.valid())
+        return Err(UiError::InvalidValue);
+    static const TextContent blank;
+    const auto &old = node.text ? **node.text : blank;
+    auto content = value.text();
+    auto color = value.color;
+    const UiTextSpans cleared;
+    const UiTextSpans *spans = value.spans();
+    if (entry.before_text.is_some()) {
+        const auto &before = *entry.before_text;
+        format = merge_format(text_format(old), before.format(), format);
+        if (before.text() == value.text())
+            content = old.value.as_str();
+        if (before.color == value.color)
+            color = old.color;
+        if (!spans && before.spans())
+            spans = &cleared;
+    }
+    if (!format.line_breaks.matches(content))
+        format.line_breaks = {};
+    if (spans && !spans->matches(content))
+        return Err(UiError::InvalidValue);
+    auto changed_value = old.value.as_str() != content;
+    const bool changed_spans =
+        spans && (old.font_spans != spans->fonts || old.colors != spans->colors ||
+                  old.decorations != spans->decorations || old.inline_images != spans->inline_images);
+    const bool changed_links = spans && old.links != spans->links;
+    const bool full_write = entry.existing.is_none() || changed_value || changed_spans ||
+                            format_changed(old, format) || old.color != color;
+    if ((changed_value && value_occupied(node, UiValueProperty::Text)) ||
+        (old.character_spacing != format.character_spacing &&
+         property_occupied(node, PresentationProperty::CharacterSpacing)) ||
+        (old.color != color && property_occupied(node, PresentationProperty::TextColor)))
+        return Err(UiError::PropertyOwned);
+    StagedText result;
+    if (full_write || changed_links) {
+        result.value = Some(TextContent {});
+        auto *text = &*result.value;
+        text->value = String::make(content);
+        assign_format(*text, format);
+        text->color = color;
+        text->effects = old.effects;
+        if (spans) {
+            text->font_spans = spans->fonts;
+            text->colors = spans->colors;
+            text->decorations = spans->decorations;
+            text->inline_images = spans->inline_images;
+            text->links = spans->links;
+        } else if (!changed_value) {
+            text->colors = TextColors(old.colors);
+            text->decorations = TextDecorations(old.decorations);
+            text->inline_images = TextInlineImages(old.inline_images);
+            text->font_spans = TextFontSpans(old.font_spans);
+            text->links = old.links;
+        }
+        text->links_revision = old.links_revision;
+        if (old.links != text->links)
+            text->advance_links_revision();
+        if (!changed_value)
+            text->boundaries = TextBoundaries(old.boundaries);
+        if (!full_write) {
+            text->width = old.width;
+            text->height = old.height;
+            if (old.layout)
+                text->layout = Some(TextLayout(*old.layout));
+            text->error = old.error;
+            text->dirty = old.dirty;
+            if (!text->dirty && text->layout) {
+                auto projection = text->links.project(*text->layout);
+                if (projection.is_err())
+                    return Err(UiError::TextLayoutFailed);
+                text->link_projection = rstd::move(projection).unwrap();
+            }
+            result.links_only = true;
+        }
+    }
+    return Ok(rstd::move(result));
+}
+
+auto UiDocument::stage_image(Node &node, const UiEditBatch::Entry &entry) -> Result<Option<ImageContent>, UiError> {
+    const auto &source = *entry.image;
+    UiImageValue value { source.data ? Some(ImageData(*source.data)) : None<ImageData>(),
+                         source.fit, source.sampling, source.tint, source.radial, source.resident };
+    if (node.kind != LayoutKind::Image || !value.tint.valid() || !value.radial.valid() ||
+        unsigned(value.fit) > unsigned(ImageFit::Cover) ||
+        unsigned(value.sampling) > unsigned(ImageSampling::Linear) ||
+        (value.resident && (value.data || !value.resident->valid())))
+        return Err(UiError::InvalidValue);
+    static const ImageContent blank;
+    const auto &old = node.image ? **node.image : blank;
+    if (entry.before_image.is_some()) {
+        const auto &before = *entry.before_image;
+        if (before.data == value.data && before.resident == value.resident) {
+            value.data = old.data.is_some() ? Some(ImageData(*old.data)) : None<ImageData>();
+            value.resident = old.resident;
+        }
+        if (before.fit == value.fit)
+            value.fit = old.fit;
+        if (before.sampling == value.sampling)
+            value.sampling = old.sampling;
+        if (before.tint == value.tint)
+            value.tint = old.tint;
+        if (before.radial == value.radial)
+            value.radial = old.radial;
+    }
+    const bool same_image = old.data == value.data && old.resident == value.resident;
+    if (!same_image && value_occupied(node, UiValueProperty::Image))
+        return Err(UiError::PropertyOwned);
+    if (entry.existing && same_image && old.fit == value.fit && old.sampling == value.sampling &&
+        old.tint == value.tint && old.radial == value.radial)
+        return Ok(None<ImageContent>());
+    ImageContent image;
+    image.data = rstd::move(value.data);
+    image.resident = value.resident;
+    image.fit = value.fit;
+    image.sampling = value.sampling;
+    image.tint = value.tint;
+    image.radial = value.radial;
+    return Ok(Some(rstd::move(image)));
+}
+
 auto UiDocument::node_kind(const UiEditBatch &edit, UiNodeRef ref) -> Result<LayoutKind, UiError> {
     if (ref.batch != edit.owner_ || ref.index >= edit.entries_.len())
         return Err(UiError::InvalidId);
@@ -37,6 +162,197 @@ auto UiDocument::node_kind(const UiEditBatch &edit, UiNodeRef ref) -> Result<Lay
         return Ok(entry.kind);
     auto node = resolve(*entry.existing);
     return node ? Result<LayoutKind, UiError>(Ok(node->kind)) : Result<LayoutKind, UiError>(Err(UiError::InvalidId));
+}
+
+auto UiDocument::inspect_child_patch(const UiChildListPatch &patch, slice<UiId> old,
+                                   detail::DocumentVector<u8> &kept) -> Result<usize, UiError> {
+    kept.resize(old.len(), u8 {});
+    usize size {};
+    for (const auto &part : patch.parts_) {
+        const auto count = part.inserted ? usize(1) : part.count;
+        if (count > usize::MAX - size)
+            return Err(UiError::Limit);
+        size += count;
+        if (part.inserted)
+            continue;
+        if (part.first > old.len() || count > old.len() - part.first)
+            return Err(UiError::InvalidValue);
+        for (auto index = part.first; index < part.first + count; ++index) {
+            if (kept[index] != u8())
+                return Err(UiError::InvalidValue);
+            kept[index] = u8(1);
+        }
+    }
+    return Ok(size);
+}
+
+auto UiDocument::stage_measure_view(const UiEditBatch &edit, UiNodeRef root, EditMeasureView &view)
+    -> Result<empty, UiError> {
+    if (edit.error_)
+        return Err(*edit.error_);
+    if (!edit.access_.valid(session_))
+        return Err(UiError::PropertyOwned);
+    const auto identify = [&](UiNodeRef ref) -> Result<UiId, UiError> {
+        if (ref.batch != edit.owner_ || ref.index >= edit.entries_.len())
+            return Err(UiError::InvalidId);
+        const auto &entry = edit.entries_[ref.index];
+        if (entry.existing) {
+            if (!resolve(*entry.existing))
+                return Err(UiError::InvalidId);
+            return Ok(UiId(*entry.existing));
+        }
+        if (ref.index >= usize(1'000'000))
+            return Err(UiError::Limit);
+        return Ok(UiId { edit.owner_, Index(ref.index.to_primitive()), 1 });
+    };
+    const auto removed = [&](UiId id) {
+        for (auto retired : edit.removed_)
+            if (id == retired)
+                return true;
+        return false;
+    };
+    const auto excluded = [&](UiId id) {
+        for (auto recycled : edit.recycled_) {
+            auto contained = is_descendant(recycled.root, id);
+            if (contained.is_ok() && contained.unwrap())
+                return true;
+        }
+        if (!edit.removed_.is_empty())
+            for (auto ancestor = resolve(id); ancestor && ancestor->parent; ancestor = resolve(*ancestor->parent))
+                if (removed(*ancestor->parent))
+                    return true;
+        return removed(id);
+    };
+    auto root_id = identify(root);
+    if (root_id.is_err())
+        return Err(root_id.unwrap_err());
+    view.root = root_id.unwrap();
+    const auto stage = [&](const auto &self, UiId id, Option<UiId> parent, bool parent_mount_unchanged, Index depth)
+        -> Result<empty, UiError> {
+        if (depth == 256 || view.entries.len() >= usize(1'000'000))
+            return Err(UiError::Limit);
+        if (view.indices.get(id))
+            return Err(UiError::InvalidValue);
+        const auto index = id.session == edit.owner_ ? Some(usize(id.slot)) : edit.indices_.get(id);
+        const auto *entry = index ? &edit.entries_[*index] : nullptr;
+        auto *node = resolve(id);
+        if ((!node && (!entry || entry->existing)) || (node && excluded(id)))
+            return Err(UiError::InvalidId);
+        const auto kind = node ? node->kind : entry->kind;
+        if (kind == LayoutKind::Viewport || kind == LayoutKind::Custom || kind == LayoutKind::Scene ||
+            unsigned(kind) > unsigned(LayoutKind::Item) || (entry && entry->layout) ||
+            (node && (node->layout_strategy || !node->modifiers.is_empty())))
+            return Err(UiError::InvalidValue);
+        const auto slot = view.entries.len();
+        view.indices.insert(id, slot);
+        view.entries.push(EditMeasureView::Entry { kind, {} });
+        EditMeasureView::Entry staged { kind, node ? node->style : NodeStyle {} };
+        staged.mount_unchanged = node && (!parent || (parent_mount_unchanged && node->parent == parent));
+        Option<Node> fresh;
+        if (entry && !node)
+            fresh = Some(Node(kind, {}));
+        auto *base = node ? node : entry ? &*fresh : nullptr;
+        if (entry && entry->style) {
+            auto checked = validate_style(*base, *entry->style);
+            if (checked.is_err())
+                return Err(checked.unwrap_err());
+            staged.style = checked.unwrap();
+        }
+        const auto cached = !node && edit.measured_content_ ? (*edit.measured_content_)->get(*index)
+                                                           : None<ref<UiEditBatch::FreshContent>>();
+        if (cached) {
+            const auto &content = **cached;
+            staged.fresh_text = content.text ? &**content.text : nullptr;
+            staged.fresh_image = content.image ? &**content.image : nullptr;
+        } else if (entry && entry->text) {
+            auto text = stage_text(*base, *entry);
+            if (text.is_err())
+                return Err(text.unwrap_err());
+            auto content = text.unwrap();
+            if (!content.links_only && content.value)
+                staged.text = Some(detail::document_box<TextContent>(rstd::move(*content.value)));
+        }
+        if (!cached && entry && entry->image) {
+            auto image = stage_image(*base, *entry);
+            if (image.is_err())
+                return Err(image.unwrap_err());
+            if (auto content = image.unwrap())
+                staged.image = Some(detail::document_box<ImageContent>(rstd::move(*content)));
+        }
+        if (!node && (staged.text || staged.image)) {
+            // New content has no live property owner or merge base to revalidate.
+            if (!edit.measured_content_)
+                edit.measured_content_ = Some(detail::document_box<UiEditBatch::FreshContentMap>(
+                    UiEditBatch::FreshContentMap::make_in(detail::document_allocator())));
+            staged.fresh_text = staged.text ? &**staged.text : nullptr;
+            staged.fresh_image = staged.image ? &**staged.image : nullptr;
+            (*edit.measured_content_)->insert(*index,
+                UiEditBatch::FreshContent { staged.text.take(), staged.image.take() });
+        }
+        if (!node && kind == LayoutKind::Text && !staged.text && !staged.fresh_text)
+            staged.text = Some(detail::document_box<TextContent>());
+        if (!node && kind == LayoutKind::Image && !staged.image && !staged.fresh_image)
+            staged.image = Some(detail::document_box<ImageContent>());
+
+        const auto old = node ? node->children.as_slice() : slice<UiId> {};
+        const auto append = [&](UiNodeRef ref) -> Option<UiError> {
+            auto identified = identify(ref);
+            if (identified.is_err())
+                return Some(identified.unwrap_err());
+            const auto child = identified.unwrap();
+            if (auto *live = resolve(child); live && live->parent != Some(id)) {
+                if (root_ == Some(child))
+                    return Some(UiError::Root);
+                auto allowed = relation_access(child, edit.access_);
+                if (allowed.is_err())
+                    return Some(allowed.unwrap_err());
+            }
+            staged.children.push(UiId(child));
+            return None();
+        };
+        if (entry && (entry->children || entry->child_patch) && node) {
+            auto allowed = children_access(id, edit.access_);
+            if (allowed.is_err())
+                return Err(allowed.unwrap_err());
+        }
+        if (entry && entry->children) {
+            for (auto ref : *entry->children)
+                if (auto error = append(ref))
+                    return Err(*error);
+        } else if (entry && entry->child_patch) {
+            const auto &patch = (**entry->child_patch).request;
+            detail::DocumentVector<u8> kept { detail::document_allocator() };
+            auto inspected = inspect_child_patch(patch, old, kept);
+            if (inspected.is_err())
+                return Err(inspected.unwrap_err());
+            staged.children.reserve(inspected.unwrap());
+            for (const auto &part : patch.parts_) {
+                if (part.inserted) {
+                    if (auto error = append(*part.inserted))
+                        return Err(*error);
+                } else
+                    staged.children.extend_from_slice(old.subslice(part.first, part.count));
+            }
+        } else {
+            for (auto child : old)
+                if (!removed(child))
+                    staged.children.push(UiId(child));
+        }
+        if (!staged.children.is_empty()) {
+            if (!accepts_children(kind))
+                return Err(UiError::MissingChild);
+            if (kind == LayoutKind::Item)
+                return Err(UiError::InvalidValue);
+        }
+        for (auto child : staged.children) {
+            auto child_staged = self(self, child, Some(UiId(id)), staged.mount_unchanged, depth + 1);
+            if (child_staged.is_err())
+                return Err(child_staged.unwrap_err());
+        }
+        view.entries[slot] = rstd::move(staged);
+        return Ok(empty {});
+    };
+    return stage(stage, view.root, None(), true, 0);
 }
 
 auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> {
@@ -123,25 +439,10 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             auto &plan = **patch;
             const auto old = node ? node->children.as_slice() : slice<UiId> {};
             detail::DocumentVector<u8> kept { detail::document_allocator() };
-            kept.resize(old.len(), u8 {});
-            for (const auto &part : plan.request.parts_) {
-                if (part.inserted) {
-                    if (plan.size == usize::MAX)
-                        return fail(UiError::Limit);
-                    ++plan.size;
-                    continue;
-                }
-                if (part.first > old.len() || part.count > old.len() - part.first)
-                    return fail(UiError::InvalidValue);
-                if (part.count > usize::MAX - plan.size)
-                    return fail(UiError::Limit);
-                for (usize index = part.first; index < part.first + part.count; ++index) {
-                    if (kept[index] != u8())
-                        return fail(UiError::InvalidValue);
-                    kept[index] = u8(1);
-                }
-                plan.size += part.count;
-            }
+            auto inspected = inspect_child_patch(plan.request, old, kept);
+            if (inspected.is_err())
+                return fail(inspected.unwrap_err());
+            plan.size = inspected.unwrap();
             for (usize index {}; index < old.len(); ++index) {
                 const auto child = old[index];
                 bool retired {};
@@ -279,142 +580,47 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             if (node->children_owner.is_none() || !permit.same_owner(*node->children_owner))
                 prepared.children_owner = Some(rstd::move(permit));
         }
-        if (entry.text.is_some()) {
+        auto cached = edit.measured_content_ && !entry.existing
+                          ? (*edit.measured_content_)->remove(active_ref->index) : None<UiEditBatch::FreshContent>();
+        if (cached && cached->text) {
+            if (prepared.reuse_storage) {
+                prepared.rebound_content = Some(result.rebound_text_.len());
+                result.rebound_text_.push(rstd::move(**cached->text));
+            } else
+                prepared.text = rstd::move(cached->text);
+        } else if (entry.text) {
             operation = UiEditOperation::Text;
-            auto &value = *entry.text;
-            auto format = value.format();
-            if (node->kind != LayoutKind::Text || !format.valid() || !format.line_breaks.matches(value.text()) ||
-                !value.color.valid())
-                return fail(UiError::InvalidValue);
-            static const TextContent blank;
-            const auto &old = prepared.reuse_storage ? blank : **node->text;
-            auto content = value.text();
-            auto color = value.color;
-            const UiTextSpans cleared;
-            const UiTextSpans *spans = value.spans();
-            if (entry.before_text.is_some()) {
-                auto &before = *entry.before_text;
-                format = merge_format(text_format(old), before.format(), format);
-                if (before.text() == value.text())
-                    content = old.value.as_str();
-                if (before.color == value.color)
-                    color = old.color;
-                if (!spans && before.spans())
-                    spans = &cleared;
-            }
-            if (!format.line_breaks.matches(content))
-                format.line_breaks = {};
-            if (spans && !spans->matches(content))
-                return fail(UiError::InvalidValue);
-            auto changed_value = old.value.as_str() != content;
-            const bool changed_spans =
-                spans && (old.font_spans != spans->fonts || old.colors != spans->colors ||
-                          old.decorations != spans->decorations || old.inline_images != spans->inline_images);
-            const bool changed_links = spans && old.links != spans->links;
-            const bool full_write = entry.existing.is_none() || changed_value || changed_spans ||
-                                    format_changed(old, format) || old.color != color;
-            if ((changed_value && value_occupied(*node, UiValueProperty::Text)) ||
-                (old.character_spacing != format.character_spacing &&
-                 property_occupied(*node, PresentationProperty::CharacterSpacing)) ||
-                (old.color != color && property_occupied(*node, PresentationProperty::TextColor)))
-                return fail(UiError::PropertyOwned);
-            if (full_write || changed_links) {
-                TextContent *text;
+            auto staged = stage_text(*node, entry);
+            if (staged.is_err())
+                return fail(staged.unwrap_err());
+            auto text = staged.unwrap();
+            prepared.text_links_only = text.links_only;
+            if (text.value) {
                 if (prepared.reuse_storage) {
-                    const auto index = result.rebound_text_.len();
-                    result.rebound_text_.push(TextContent {});
-                    prepared.rebound_content = Some(usize(index));
-                    text = &result.rebound_text_[index];
-                } else {
-                    prepared.text = Some(detail::document_box<TextContent>());
-                    text = &**prepared.text;
-                }
-                text->value = String::make(content);
-                assign_format(*text, format);
-                text->color = color;
-                text->effects = old.effects;
-                if (spans) {
-                    text->font_spans = spans->fonts;
-                    text->colors = spans->colors;
-                    text->decorations = spans->decorations;
-                    text->inline_images = spans->inline_images;
-                    text->links = spans->links;
-                } else if (!changed_value) {
-                    text->colors = TextColors(old.colors);
-                    text->decorations = TextDecorations(old.decorations);
-                    text->inline_images = TextInlineImages(old.inline_images);
-                    text->font_spans = TextFontSpans(old.font_spans);
-                    text->links = old.links;
-                }
-                text->links_revision = old.links_revision;
-                if (old.links != text->links)
-                    text->advance_links_revision();
-                if (!changed_value)
-                    text->boundaries = TextBoundaries(old.boundaries);
-                if (!full_write) {
-                    text->width = old.width;
-                    text->height = old.height;
-                    if (old.layout)
-                        text->layout = Some(TextLayout(*old.layout));
-                    text->error = old.error;
-                    text->dirty = old.dirty;
-                    if (!text->dirty && text->layout) {
-                        auto projection = text->links.project(*text->layout);
-                        if (projection.is_err())
-                            return fail(UiError::TextLayoutFailed);
-                        text->link_projection = rstd::move(projection).unwrap();
-                    }
-                    prepared.text_links_only = true;
-                }
+                    prepared.rebound_content = Some(result.rebound_text_.len());
+                    result.rebound_text_.push(rstd::move(*text.value));
+                } else
+                    prepared.text = Some(detail::document_box<TextContent>(rstd::move(*text.value)));
             }
         }
-
-        if (entry.image.is_some()) {
+        if (cached && cached->image) {
+            if (prepared.reuse_storage) {
+                prepared.rebound_content = Some(result.rebound_image_.len());
+                result.rebound_image_.push(rstd::move(**cached->image));
+            } else
+                prepared.image = rstd::move(cached->image);
+        } else if (entry.image) {
             operation = UiEditOperation::Image;
-            auto &value = *entry.image;
-            if (node->kind != LayoutKind::Image || !value.tint.valid() || !value.radial.valid() ||
-                unsigned(value.fit) > unsigned(ImageFit::Cover) ||
-                unsigned(value.sampling) > unsigned(ImageSampling::Linear) ||
-                (value.resident && (value.data || !value.resident->valid())))
-                return fail(UiError::InvalidValue);
-            static const ImageContent blank;
-            const auto &old = prepared.reuse_storage ? blank : **node->image;
-            if (entry.before_image.is_some()) {
-                auto &before = *entry.before_image;
-                if (before.data == value.data && before.resident == value.resident) {
-                    value.data = old.data.is_some() ? Some(ImageData(*old.data)) : None<ImageData>();
-                    value.resident = old.resident;
-                }
-                if (before.fit == value.fit)
-                    value.fit = old.fit;
-                if (before.sampling == value.sampling)
-                    value.sampling = old.sampling;
-                if (before.tint == value.tint)
-                    value.tint = old.tint;
-                if (before.radial == value.radial)
-                    value.radial = old.radial;
-            }
-            bool same_image = old.data == value.data && old.resident == value.resident;
-            if (!same_image && value_occupied(*node, UiValueProperty::Image))
-                return fail(UiError::PropertyOwned);
-            if (entry.existing.is_none() || !same_image || old.fit != value.fit || old.sampling != value.sampling ||
-                old.tint != value.tint || old.radial != value.radial) {
-                ImageContent *image;
+            auto staged = stage_image(*node, entry);
+            if (staged.is_err())
+                return fail(staged.unwrap_err());
+            auto image = staged.unwrap();
+            if (image) {
                 if (prepared.reuse_storage) {
-                    const auto index = result.rebound_image_.len();
-                    result.rebound_image_.push(ImageContent {});
-                    prepared.rebound_content = Some(usize(index));
-                    image = &result.rebound_image_[index];
-                } else {
-                    prepared.image = Some(detail::document_box<ImageContent>());
-                    image = &**prepared.image;
-                }
-                image->data = value.data.is_some() ? Some(ImageData(*value.data)) : None<ImageData>();
-                image->resident = value.resident;
-                image->fit = value.fit;
-                image->sampling = value.sampling;
-                image->tint = value.tint;
-                image->radial = value.radial;
+                    prepared.rebound_content = Some(result.rebound_image_.len());
+                    result.rebound_image_.push(rstd::move(*image));
+                } else
+                    prepared.image = Some(detail::document_box<ImageContent>(rstd::move(*image)));
             }
         }
         if (prepared.reuse_storage && !prepared.rebound_content) {

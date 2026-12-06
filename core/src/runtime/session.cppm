@@ -191,6 +191,12 @@ class UiSession {
         return frame_content_.active() || (update_ && document_.frame_repaint_pending(update_->revision()));
     }
     auto resume_subcomposition(UiError) -> Result<bool, SessionError>;
+    using LayoutTransaction = Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(bool)>>>;
+    Option<LayoutTransaction> layout_transaction_;
+    bool layout_transaction_open_ {};
+    auto finish_layout_transactions(bool commit) -> Result<bool, SessionError>;
+    auto measure_input(Size) -> Result<InputSnapshot, UiError>;
+    auto measure_update(Size) -> Result<UiUpdate, UiError>;
 
   public:
     UiSession() = default;
@@ -210,6 +216,15 @@ class UiSession {
     auto frame_content() -> FrameContentRuntime & { return frame_content_; }
     auto state_bindings() -> UiStateBindings & { return state_bindings_; }
     auto updates() -> UiUpdates & { return updates_; }
+    auto accepting_layout_transaction() const -> bool { return layout_transaction_open_ && document_.layout_measuring_root_; }
+    auto layout_transaction_pending() const -> bool { return layout_transaction_.is_some(); }
+    template <class F>
+    auto stage_layout_transaction(F finish) -> Result<empty, UiError> {
+        if (!accepting_layout_transaction() || layout_transaction_)
+            return Err(UiError::Routing);
+        layout_transaction_ = Some(LayoutTransaction::make(rstd::move(finish)));
+        return Ok(empty {});
+    }
     template <class F>
     auto defer_idle(F callback) -> Result<empty, UiError> {
         if (closed_ || closing_)

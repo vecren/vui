@@ -107,6 +107,13 @@ auto UiDocument::acquire_read() -> Result<ReadScope, UiError> {
     return Ok(ReadScope(*this));
 }
 
+auto UiDocument::acquire_layout_read() -> Result<ReadScope, UiError> {
+    if (!layout_measuring_root_ || routing_ || draining_ || animation_dispatching_ || painting_ || evaluating_ || editing_)
+        return Err(UiError::Routing);
+    evaluating_ = true;
+    return Ok(ReadScope(*this));
+}
+
 UiDocument::~UiDocument() {
     bindings_.close();
     clear_phase_observations();

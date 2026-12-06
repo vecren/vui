@@ -370,16 +370,27 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
 
 struct UiDocument::MeasureDraft {
     UiDocument &document;
-    const PreparedEdit &edit;
+    const PreparedEdit *edit {};
+    const EditMeasureView *preview {};
+    bool content_only {};
     Index depth {}, work {};
 
     auto entry(UiId id) const -> const PreparedEdit::Entry * {
-        auto index = edit.indices_.get(id);
-        return index ? &edit.entries_[*index] : nullptr;
+        auto index = edit ? edit->indices_.get(id) : None<usize>();
+        return index ? &edit->entries_[*index] : nullptr;
+    }
+    auto preview_entry(UiId id) const -> const EditMeasureView::Entry * {
+        auto index = preview ? preview->indices.get(id) : None<usize>();
+        return index ? &preview->entries[*index] : nullptr;
+    }
+    auto base_style(UiId id, const Node *node) const -> NodeStyle {
+        if (const auto *staged = preview_entry(id))
+            return staged->style;
+        const auto *staged = entry(id);
+        return staged && staged->style ? *staged->style : node ? node->style : NodeStyle {};
     }
     auto style(UiId id, const Node *node) const -> NodeStyle {
-        const auto *staged = entry(id);
-        auto base = staged && staged->style ? *staged->style : node ? node->style : NodeStyle {};
+        auto base = base_style(id, node);
         return node ? effective_style(*node, base) : base;
     }
     auto measure(UiId id, LayoutConstraints constraints) -> Result<Size, UiError> {
@@ -407,7 +418,41 @@ auto UiDocument::measure_prepared(const PreparedEdit &edit, UiNodeRef root, Layo
         return Err(UiError::InvalidValue);
     evaluating_ = true;
     ReadScope reading(*this);
-    return MeasureDraft { *this, edit }.measure(id, constraints);
+    return MeasureDraft { *this, &edit }.measure(id, constraints);
+}
+
+auto UiDocument::measure_edit(const UiEditBatch &edit, UiNodeRef root, LayoutConstraints constraints)
+    -> Result<Size, UiError> {
+    return measure_edit_impl(edit, root, constraints, false);
+}
+
+auto UiDocument::measure_edit_content(const UiEditBatch &edit, UiNodeRef root, LayoutConstraints constraints)
+    -> Result<Size, UiError> {
+    return measure_edit_impl(edit, root, constraints, true);
+}
+
+auto UiDocument::measure_edit_impl(const UiEditBatch &edit, UiNodeRef root, LayoutConstraints constraints, bool content_only)
+    -> Result<Size, UiError> {
+    if (routing_ || editing_ || painting_ || measuring_edit_ || (evaluating_ && !layout_active_))
+        return Err(UiError::Routing);
+    if (!constraints.valid())
+        return Err(UiError::InvalidValue);
+    struct ReadGuard {
+        UiDocument &document;
+        bool was_evaluating;
+        ~ReadGuard() {
+            document.evaluating_ = was_evaluating;
+            document.measuring_edit_ = false;
+        }
+    } guard { *this, evaluating_ };
+    evaluating_ = measuring_edit_ = true;
+    EditMeasureView preview;
+    auto staged = stage_measure_view(edit, root, preview);
+    if (staged.is_err())
+        return Err(staged.unwrap_err());
+    MeasureDraft draft { *this, nullptr, &preview, content_only };
+    return content_only ? measure_content_impl<true>(preview.root, constraints, false, &draft)
+                        : draft.measure(preview.root, constraints);
 }
 
 auto UiDocument::measure_content(UiId id, LayoutConstraints inner, bool intrinsic) -> Result<Size, UiError> {
@@ -419,12 +464,32 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
     -> Result<Size, UiError> {
     auto *node = resolve(id);
     const auto *entry = Draft ? draft->entry(id) : nullptr;
-    if (!intrinsic && !Draft)
-        if (auto pending = require_subcomposition(id, inner))
-            return Err(*pending);
+    const auto *preview = Draft ? draft->preview_entry(id) : nullptr;
+    if (!intrinsic && !Draft) {
+        auto subcomposed = require_subcomposition(id, inner);
+        if (subcomposed.is_err())
+            return Err(subcomposed.unwrap_err());
+        if (*subcomposed)
+            return Ok(Size(**subcomposed));
+    }
+    if constexpr (Draft) {
+        if (preview && node && !(draft->content_only && id == draft->preview->root)) {
+            auto receiver = node->subcomposition.upgrade();
+            if (receiver && receiver->get()->guard.alive()) {
+                const auto &state = *receiver->get();
+                if (!preview->mount_unchanged || state.mount != node->mount_generation || state.measurement_driven ||
+                    state.request || state.completed != Some(inner) || preview->children.len() != node->children.len())
+                    return Err(UiError::InvalidValue);
+                for (usize i {}; i < preview->children.len(); ++i)
+                    if (preview->children[i] != node->children[i])
+                        return Err(UiError::InvalidValue);
+            }
+        }
+    }
     const auto style = (Draft ? draft->style(id, node) : effective_style(*node)).layout;
-    const auto children = entry ? entry->children.as_slice() : node->children.as_slice();
-    const auto kind = entry ? entry->kind : node->kind;
+    const auto children = preview ? preview->children.as_slice() : entry ? entry->children.as_slice()
+                                                                         : node->children.as_slice();
+    const auto kind = preview ? preview->kind : entry ? entry->kind : node->kind;
     auto fail = [&](LayoutIssue issue, UiError error = UiError::LayoutFailed) -> Result<Size, UiError> {
         if (!intrinsic && !Draft)
             layout_failure(id, issue, error);
@@ -437,13 +502,19 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
         if (entry->text && !entry->text_links_only)
             text_value = &**entry->text;
         else if (entry->created && kind == LayoutKind::Text)
-            text_value = entry->reuse_storage ? &draft->edit.rebound_text_[*entry->rebound_content]
+            text_value = entry->reuse_storage ? &draft->edit->rebound_text_[*entry->rebound_content]
                                               : &**entry->fresh->text;
         if (entry->image)
             image_value = &**entry->image;
         else if (entry->created && kind == LayoutKind::Image)
-            image_value = entry->reuse_storage ? &draft->edit.rebound_image_[*entry->rebound_content]
+            image_value = entry->reuse_storage ? &draft->edit->rebound_image_[*entry->rebound_content]
                                                : &**entry->fresh->image;
+    }
+    if (preview) {
+        if (preview->fresh_text || preview->text)
+            text_value = preview->fresh_text ? preview->fresh_text : &**preview->text;
+        if (preview->fresh_image || preview->image)
+            image_value = preview->fresh_image ? preview->fresh_image : &**preview->image;
     }
     if (text_value) {
         if (text_service_.is_none())
@@ -602,10 +673,7 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
         const LayoutConstraints child_limits { inner.max_width, inner.max_height };
         for (auto child : children) {
             const auto *item = resolve(child);
-            const auto *staged = Draft ? draft->entry(child) : nullptr;
-            const auto weight = staged && staged->style ? staged->style->layout.weight
-                                : item                  ? item->style.layout.weight
-                                                        : 0;
+            const auto weight = Draft ? draft->base_style(child, item).layout.weight : item->style.layout.weight;
             if (main_limit && weight > 0) {
                 weighted.push({ child, weight });
                 largest_weight = maximum(largest_weight, weight);
@@ -756,17 +824,18 @@ template <bool Draft>
 auto UiDocument::measure_node_impl(UiId id, LayoutConstraints available, bool intrinsic, MeasureDraft *draft)
     -> Result<Size, UiError> {
     auto *node = resolve(id);
-    if constexpr (Draft) {
-        const auto *entry = draft->entry(id);
-        if (!node && !entry)
-            return Err(UiError::InvalidId);
-        const auto kind = entry ? entry->kind : node->kind;
-        if (kind == LayoutKind::Viewport || kind == LayoutKind::Custom || kind == LayoutKind::Scene ||
-            (entry && (entry->layout_changed || (kind == LayoutKind::Item && !entry->children.is_empty()))) ||
-            (!entry && kind == LayoutKind::Item && !node->children.is_empty()) ||
-            (node && (!node->modifiers.is_empty() || node->layout_strategy || !node->subcomposition.expired())))
-            return Err(UiError::InvalidValue);
-    }
+    if constexpr (Draft)
+        if (!draft->preview) {
+            const auto *entry = draft->entry(id);
+            if (!node && !entry)
+                return Err(UiError::InvalidId);
+            const auto kind = entry ? entry->kind : node->kind;
+            if (kind == LayoutKind::Viewport || kind == LayoutKind::Custom || kind == LayoutKind::Scene ||
+                (entry && (entry->layout_changed || (kind == LayoutKind::Item && !entry->children.is_empty()))) ||
+                (!entry && kind == LayoutKind::Item && !node->children.is_empty()) ||
+                (node && (!node->modifiers.is_empty() || node->layout_strategy || !node->subcomposition.expired())))
+                return Err(UiError::InvalidValue);
+        }
     const auto style = (Draft ? draft->style(id, node) : effective_style(*node)).layout;
     auto max_width = intersection(style.max_width, available.max_width);
     auto max_height = intersection(style.max_height, available.max_height);

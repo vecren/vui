@@ -326,11 +326,25 @@ auto UiDocument::update_impl(Size viewport, bool recording, detail::DocumentVect
         } scope { layout_active_ };
         layout_diagnostics_.clear_failures();
         layout_work_ = 0;
+        layout_subcomposition_staged_.clear();
+        if (++layout_subcomposition_attempt_ == 0)
+            rstd::panic("vui layout subcomposition attempts exhausted");
         for (Index pass {}; pass < 16; ++pass) {
             ++stats_.layout_passes;
             layout_again_ = false;
             layout_requester_ = None();
-            auto error = measure(*root_, { Some(viewport.width), Some(viewport.height) });
+            auto error = [&] {
+                layout_measuring_root_ = true;
+                LayoutScope measuring { layout_measuring_root_ };
+                return measure(*root_, { Some(viewport.width), Some(viewport.height) });
+            }();
+            // Arrangement and collection can only see committed nodes.
+            if (!layout_subcomposition_staged_.is_empty()) {
+                for (auto host : layout_subcomposition_staged_)
+                    dirty_measure(host);
+                if (error.is_none())
+                    error = Some(UiError::LayoutPending);
+            }
             if (error.is_none())
                 error = arrange(*root_, { 0, 0, viewport.width, viewport.height });
             apply_layout_requests();

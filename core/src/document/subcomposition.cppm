@@ -11,6 +11,11 @@ struct SubcompositionRequest {
     LayoutConstraints constraints;
     friend auto operator==(const SubcompositionRequest &, const SubcompositionRequest &) -> bool = default;
 };
+struct LayoutSubcompositionDraft {
+    Option<Size> desired; // A draft without a size still needs publication before it can be measured.
+};
+using LayoutSubcompositionMeasure = Box<rstd::dyn<rstd::FnMut<Result<Option<LayoutSubcompositionDraft>, UiError>(
+    SubcompositionRequest)>>>;
 }
 
 namespace vui {
@@ -18,11 +23,13 @@ struct DocumentSubcomposition {
     UiId target;
     BindingGuard guard;
     Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(SubcompositionRequest)>>> callback;
+    Option<LayoutSubcompositionMeasure> measure;
     Option<LayoutConstraints> completed;
     Option<LayoutMeasurements> measured;
     Option<LayoutMeasurements> published_measurements;
     Option<SubcompositionRequest> request;
     Serial mount {};
+    Serial staged_in {};
     bool dispatched {};
     bool measurement_driven {};
     DocumentSubcomposition(UiId node, BindingGuard binding,
@@ -38,6 +45,7 @@ struct DocumentSubcomposition {
         measured = None();
         published_measurements = None();
         request = None();
+        staged_in = 0;
         dispatched = false;
     }
 };

@@ -396,6 +396,7 @@ class GraphView {
     auto watch(NodeId value, F callback) const -> Result<Subscription, StateError>;
 };
 class StateWriteGuard {
+    friend class ObservationBatch;
     Rc<GraphData> data_;
     friend auto protect_writes(GraphView) -> Result<StateWriteGuard, StateError>;
     explicit StateWriteGuard(Rc<GraphData> data) : data_(rstd::move(data)) { ++data_.get()->write_blocks; }
@@ -925,18 +926,25 @@ class ObservationBatch {
         ++data_.get()->observations;
     }
 
-  public:
-    static auto begin(GraphView graph) -> Result<ObservationBatch, StateError> {
+    static auto begin_impl(GraphView graph, const StateWriteGuard *protection) -> Result<ObservationBatch, StateError> {
         auto opened = graph.open();
         if (opened.is_err())
             return Err(opened.unwrap_err());
         auto data = opened.unwrap();
-        if (data.get()->busy() || data.get()->transaction || data.get()->write_blocks)
+        const auto protected_here = protection && protection->data_.get() == data.get();
+        if (data.get()->busy() || data.get()->transaction || data.get()->write_blocks != unsigned(protected_here))
             return Err(StateError::Reentrant);
         data.get()->prune_observers();
         if (auto error = data.get()->check(); error.is_some())
             return Err(*error);
         return Ok(ObservationBatch(rstd::move(data)));
+    }
+
+  public:
+    static auto begin(GraphView graph) -> Result<ObservationBatch, StateError> { return begin_impl(graph, nullptr); }
+    static auto begin_protected(GraphView graph, const StateWriteGuard &protection)
+        -> Result<ObservationBatch, StateError> {
+        return begin_impl(graph, &protection);
     }
     ObservationBatch(const ObservationBatch &) = delete;
     ObservationBatch(ObservationBatch &&other)
