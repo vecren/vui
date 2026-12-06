@@ -301,11 +301,14 @@ class UiDocument {
     }
     auto layout_failure(UiId id, LayoutIssue issue, UiError error = UiError::LayoutFailed) -> Option<UiError>;
     struct MeasureContext;
+    struct MeasureDraft;
     struct ArrangeContext;
     struct ModifierMeasure;
     struct ModifierArrange;
     struct ModifierDraw;
     auto measure_content(UiId, LayoutConstraints, bool intrinsic) -> Result<Size, UiError>;
+    template <bool Draft>
+    auto measure_content_impl(UiId, LayoutConstraints, bool intrinsic, MeasureDraft *) -> Result<Size, UiError>;
     auto measure_modifier(UiId, usize, LayoutConstraints, bool intrinsic) -> Result<Size, UiError>;
     auto arrange_content(UiId, Size, Scalar, Transform = {}) -> Option<UiError>;
     auto arrange_modifier(UiId, usize, Size, Transform) -> Option<UiError>;
@@ -323,6 +326,8 @@ class UiDocument {
     auto measure(UiId id, LayoutConstraints available) -> Option<UiError>;
     auto measure_intrinsic(UiId, LayoutConstraints) -> Result<Size, UiError>;
     auto measure_node(UiId, LayoutConstraints, bool intrinsic) -> Result<Size, UiError>;
+    template <bool Draft>
+    auto measure_node_impl(UiId, LayoutConstraints, bool intrinsic, MeasureDraft *) -> Result<Size, UiError>;
     static auto aligned_offset(Scalar remaining, Alignment align) -> Scalar {
         return align == Alignment::Center ? remaining / 2 : align == Alignment::End ? remaining
                                                                                     : 0;
@@ -477,6 +482,8 @@ class UiDocument {
     };
     auto node_kind(const UiEditBatch &edit, UiNodeRef ref) -> Result<LayoutKind, UiError>;
     auto prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError>;
+    // Measures staged built-in layout without publishing the edit or recording layout observations.
+    auto measure_prepared(const PreparedEdit &, UiNodeRef root, LayoutConstraints) -> Result<Size, UiError>;
     auto publish(PreparedEdit edit) -> Result<UiCommitReport, UiError>;
     void notify_edit_targets() {
         if (!editing_ && !evaluating_)
