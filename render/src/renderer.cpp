@@ -1,6 +1,7 @@
 module;
 #include <rstd/macro.hpp>
 module vui.render;
+import licolor;
 import vrento;
 import :atlas;
 import :images;
@@ -496,6 +497,7 @@ class DrawBlockCache {
         SurfaceInfo surface;
         PixelSize raster;
         Serial glyphs, color_glyphs;
+        GlyphCoverageMode glyph_coverage;
         auto operator==(const Context &) const -> bool = default;
     };
     RenderMap<Serial, RetainedDrawBlock> blocks_ =
@@ -511,8 +513,9 @@ class DrawBlockCache {
     }
 
     void begin(const SurfaceInfo &surface, VkExtent2D extent, Serial glyphs, Serial color_glyphs,
-               bool enabled) {
-        const Context key { surface, { extent.width, extent.height }, glyphs, color_glyphs };
+               DrawOptions options) {
+        const Context key { surface, { extent.width, extent.height }, glyphs, color_glyphs, options.glyph_coverage };
+        const bool enabled = options.retain_draw_blocks;
         if (!enabled || context_ != Some(Context(key)) || epoch_ == ~Serial {}) {
             clear();
             if (!enabled)
@@ -1459,6 +1462,19 @@ struct DrawTrace {
     }
 };
 
+void set_luminance_coverage(DrawData &data, Color ink) {
+    const auto rgb = licolor::to_encoded(licolor::LinearSrgb {
+        f64(ink.r) / f64(ink.a), f64(ink.g) / f64(ink.a), f64(ink.b) / f64(ink.a)
+    });
+    const auto luma = rgb.r * f64(0.2126) + rgb.g * f64(0.7152) + rgb.b * f64(0.0722);
+    const auto backdrop = licolor::to_linear(licolor::Srgb { f64(1) - luma }).r;
+    const auto foreground = licolor::to_linear(licolor::Srgb { luma }).r;
+    // Glyph draws use the radial slots for coverage; params.z carries the clip index.
+    data.radial[0] = static_cast<float>(luma.to_primitive());
+    data.radial[1] = static_cast<float>(backdrop.to_primitive());
+    data.radial[2] = static_cast<float>((foreground - backdrop).to_primitive());
+}
+
 auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cache, GlyphCache &color_cache,
                    Index max_extent,
                    const vk::DeviceSession &session, float raster_x, float raster_y, Index first_pass, DrawTrace *trace)
@@ -1470,6 +1486,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
     if (!finite(raster_scale) || raster_scale <= 0)
         return Err(Error { Stage::State });
     auto coverage_scale = rstd::cmp::min(scale_x, scale_y);
+    const bool luminance_adaptive = frame.options.glyph_coverage == GlyphCoverageMode::LuminanceAdaptive;
     for (auto pass = usize(first_pass); pass < frame.plan.pass_count(); ++pass) {
         auto items = frame_vector<PaintItem>();
         auto runs = frame_vector<DrawBlockUse>();
@@ -1749,7 +1766,8 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                         auto fill = pass == 2 ? value.colors.color(glyph.byte_start, paint.color) : paint.color;
                         if (!fill.a)
                             continue;
-                        color(fill.modulate(value.tint));
+                        const auto ink = fill.modulate(value.tint);
+                        color(ink);
                         const auto &font = value.layout.fonts()[usize(glyph.font)];
                         const auto native = font.supports_raster_options();
                         Point origin;
@@ -1785,6 +1803,9 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                                                                           paint.outline * bitmap_scale, raster_options));
                         if (!entry.width || !entry.height)
                             continue;
+                        item.data.radial[0] = -1.0f;
+                        if (luminance_adaptive && !colored && ink.a > 0)
+                            set_luminance_coverage(item.data, ink);
                         item.data.params[3] = native ? native_glyph_quad : 2;
                         item.sampling = native ? ImageSampling::Nearest : ImageSampling::Linear;
                         item.resource_index = entry.page;
@@ -2969,7 +2990,7 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
             }
             SampleBinding binding { kind, index, page.gpu->clone(), frame_vector<tex::TextureUpload>(), {} };
             if (!page.resident)
-                binding.uploads.push(rstd_try(page.prepare_upload()));
+                binding.uploads.push(rstd_try(page.prepare_upload(frame.options.glyph_coverage)));
             frame.samples.push(rstd::move(binding));
             return Ok(empty {});
         });
@@ -4204,8 +4225,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     CpuSample resolve(frame.metric(&FrameTimings::resolve));
     const auto raster_x = frame.extent.width / static_cast<float>(surface.logical_size.width);
     const auto raster_y = frame.extent.height / static_cast<float>(surface.logical_size.height);
+    self.glyph_cache.set_coverage_mode(options.glyph_coverage);
     self.draw_blocks.begin(surface, frame.extent, self.glyph_cache.index_epoch(),
-                           self.color_glyph_cache.index_epoch(), options.retain_draw_blocks);
+                           self.color_glyph_cache.index_epoch(), options);
     Option<DrawTrace> trace;
     if (self.sample_draw_trace())
         trace = Some(DrawTrace {});

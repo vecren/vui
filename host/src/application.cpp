@@ -2,6 +2,7 @@ module vui.host;
 import :application;
 import :frames.worker;
 using namespace rstd::prelude;
+using namespace rstd::literals;
 
 namespace vui::host {
 auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::Error> {
@@ -101,6 +102,14 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
         (void)renderer_.shutdown(5'000'000'000);
         window_.close();
         return connected;
+    }
+    const auto glyph_coverage = rstd::env::var("VUI_GLYPH_COVERAGE"_str);
+    if (glyph_coverage) {
+        const auto value = glyph_coverage->as_str();
+        if (value == "adaptive"_str)
+            options.draw.glyph_coverage = gpu::GlyphCoverageMode::LuminanceAdaptive;
+        else if (value == "uniform"_str)
+            options.draw.glyph_coverage = gpu::GlyphCoverageMode::UniformContrast;
     }
     execution_ = Some(Box<Execution>::make(session_, window_.make_waker(detail::WindowWake::Renderer), options.draw, options.diagnostics));
     (*execution_)->frames.set_frame_interval(frame_interval_ns_);

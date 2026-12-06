@@ -6,25 +6,41 @@ module;
 module vui.render;
 import :atlas;
 import :memory;
+import licolor;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::gpu::detail {
 namespace {
-constexpr auto glyph_coverage_lut = [] {
-    // Skia's default A8 contrast for linear blending, quantized to 8 bits.
+constexpr auto boosted_coverage(unsigned value) -> float {
+    // Quantize the default contrast to the precision of the A8 scaler.
     constexpr float contrast = 128.0f / 255.0f;
-    std::array<unsigned char, 256> table {};
-    for (unsigned i {}; i < table.size(); ++i) {
-        const float coverage = float(i) / 255.0f;
-        const float adjusted = coverage + (1.0f - coverage) * contrast * coverage;
-        table[i] = static_cast<unsigned char>(adjusted * 255.0f + 0.5f);
-    }
-    return table;
-}();
+    const float coverage = float(value) / 255.0f;
+    return coverage + (1.0f - coverage) * contrast * coverage;
 }
 
-auto AtlasPage::prepare_upload() const -> Result<vrento::texture::TextureUpload, Error> {
+constexpr auto uniform_coverage_lut = [] {
+    std::array<unsigned char, 256> table {};
+    for (unsigned i {}; i < table.size(); ++i)
+        table[i] = static_cast<unsigned char>(boosted_coverage(i) * 255.0f + 0.5f);
+    return table;
+}();
+
+auto encoded_coverage_lut() -> const std::array<unsigned char, 256> & {
+    // Coverage for black on white when blending encoded colors.
+    static const auto table = [] {
+        std::array<unsigned char, 256> result {};
+        for (unsigned i {}; i < result.size(); ++i) {
+            const auto background = licolor::to_encoded(licolor::LinearSrgb { f64(1.0f - boosted_coverage(i)) });
+            result[i] = static_cast<unsigned char>((1.0 - background.r.to_primitive()) * 255.0 + 0.5);
+        }
+        return result;
+    }();
+    return table;
+}
+}
+
+auto AtlasPage::prepare_upload(GlyphCoverageMode mode) const -> Result<vrento::texture::TextureUpload, Error> {
     if (format == AtlasFormat::Color)
         return Ok(make_upload(**gpu, pixels.as_slice()));
 
@@ -32,11 +48,13 @@ auto AtlasPage::prepare_upload() const -> Result<vrento::texture::TextureUpload,
     auto output = rstd_try(rstd::bytes::BytesMut::try_with_capacity_in(
                                pixels.len(), memory_allocator(MemoryKind::RenderFrame)),
                            Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
+    const auto &coverage_lut =
+        mode == GlyphCoverageMode::LuminanceAdaptive ? encoded_coverage_lut() : uniform_coverage_lut;
     [[unsafe]] {
         auto *dst = output.data();
         const auto *src = pixels.data();
         for (rstd::size_t i {}; i < pixels.len().to_primitive(); ++i)
-            dst[i] = static_cast<byte>(glyph_coverage_lut[src[i]]);
+            dst[i] = static_cast<byte>(coverage_lut[src[i]]);
         output.advance_mut_unchecked(pixels.len());
     }
     return Ok(make_upload(**gpu, output.freeze()));
@@ -68,6 +86,17 @@ void GlyphCache::clear() {
     stats.pages = stats.entries = 0;
     ++stats.clears;
     index_epoch_ = new_session();
+}
+
+void GlyphCache::set_coverage_mode(GlyphCoverageMode mode) {
+    if (coverage_mode_ == mode)
+        return;
+    coverage_mode_ = mode;
+    for (auto &page : pages) {
+        page.gpu = None();
+        page.resident = false;
+    }
+    stats.gpu_bytes = 0;
 }
 
 auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index max_extent, Scalar outline,

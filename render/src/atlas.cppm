@@ -16,7 +16,7 @@ struct AtlasPage {
     auto texture_format() const -> vrento::TextureFormat {
         return format == AtlasFormat::Color ? vrento::TextureFormat::RGBA8 : vrento::TextureFormat::R8;
     }
-    auto prepare_upload() const -> Result<vrento::texture::TextureUpload, Error>;
+    auto prepare_upload(GlyphCoverageMode mode) const -> Result<vrento::texture::TextureUpload, Error>;
 };
 struct GlyphKey {
     Serial font;
@@ -40,6 +40,7 @@ struct GlyphCache {
     // Tracks atlas coordinates, not the sampled texture backing a page.
     auto index_epoch() const -> Serial { return index_epoch_; }
     void clear();
+    void set_coverage_mode(GlyphCoverageMode mode);
     auto resolve(const FontFace &font, Index glyph, Scalar scale, Index max_extent, Scalar outline = 0,
                  vectext::GlyphRasterOptions options = {}) -> Result<GlyphEntry, Error>;
     auto resolve_color(const FontFace &font, Index glyph, Scalar scale, Index max_extent,
@@ -53,6 +54,7 @@ struct GlyphCache {
     MemoryVector<Neighbor> outline_neighbors_ = cache_vector<Neighbor>();
     MemoryVector<unsigned char> outline_pixels_ = cache_vector<unsigned char>();
     AtlasFormat format_;
+    GlyphCoverageMode coverage_mode_ { GlyphCoverageMode::UniformContrast };
     Serial index_epoch_ { new_session() };
     auto insert(GlyphEntry entry, slice<unsigned char> pixels, Index max_extent) -> Result<GlyphEntry, Error>;
 };
