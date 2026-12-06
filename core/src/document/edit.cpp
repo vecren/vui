@@ -399,28 +399,77 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         }
     }
     result.slots_ = next_slot > slots_.len() ? next_slot : slots_.len();
-    entry_index = usize();
-    for (auto &entry : result.entries_) {
-        active_ref = Some(UiNodeRef { edit.owner_, entry_index++ });
-        operation = UiEditOperation::Relation;
-        auto cursor = entry.parent;
-        entry.remount_required = entry.relation_changed && !entry.created && !entry.preserve_mount;
-        auto check_remount = entry.remount_required;
-        // A chain longer than the slot count must revisit a node.
-        for (usize remaining = result.slots_; cursor; --remaining) {
-            if (*cursor == entry.id || remaining == usize())
-                return fail(UiError::Cycle);
-            auto ancestor = result.lookup(*cursor);
-            if (check_remount && ancestor) {
-                if (ancestor->preserve_mount) {
-                    check_remount = false;
-                } else if (ancestor->relation_changed && !ancestor->created) {
-                    // Remounting the ancestor also visits this node in the published tree.
-                    entry.remount_required = false;
-                    check_remount = false;
-                }
+
+    enum class Visit : unsigned char {
+        Unseen,
+        Visiting,
+        Verified,
+    };
+    enum class MountBoundary : unsigned char {
+        None,
+        Preserved,
+        Remount,
+    };
+    struct RelationPath {
+        Visit visit {};
+        MountBoundary boundary {};
+        bool connected {};
+    };
+    Vec<RelationPath> paths;
+    Vec<usize> pending;
+    auto check_path = [&](usize origin) -> Option<UiError> {
+        if (paths.is_empty()) {
+            paths.reserve(result.entries_.len());
+            for (usize i {}; i < result.entries_.len(); ++i)
+                paths.push(RelationPath {});
+        }
+        RelationPath resolved;
+        auto cursor = origin;
+        for (;;) {
+            auto &path = paths[cursor];
+            if (path.visit == Visit::Verified) {
+                resolved = path;
+                break;
             }
-            cursor = ancestor ? ancestor->parent : resolve(*cursor)->parent;
+            if (path.visit == Visit::Visiting)
+                return Some(UiError::Cycle);
+            path.visit = Visit::Visiting;
+            pending.push(usize(cursor));
+            const auto &entry = result.entries_[cursor];
+            if (!entry.parent) {
+                resolved.connected = root_ == Some(entry.id);
+                break;
+            }
+            // Staging includes committed ancestors and excludes retired subtrees.
+            auto parent = result.indices_.get(*entry.parent);
+            if (!parent)
+                return Some(UiError::InvalidId);
+            cursor = *parent;
+        }
+        resolved.visit = Visit::Verified;
+        while (auto index = pending.pop()) {
+            auto &entry = result.entries_[*index];
+            const bool changed_mount = entry.relation_changed && !entry.created && !entry.preserve_mount;
+            entry.remount_required = changed_mount && resolved.boundary != MountBoundary::Remount;
+            if (entry.preserve_mount)
+                resolved.boundary = MountBoundary::Preserved;
+            else if (changed_mount)
+                resolved.boundary = MountBoundary::Remount;
+            paths[*index] = resolved;
+        }
+        return None();
+    };
+    operation = UiEditOperation::Relation;
+    for (usize i {}; i < result.entries_.len(); ++i) {
+        auto &entry = result.entries_[i];
+        // A cycle must contain a new parent edge. Walk unchanged edges only when reached from one.
+        if (entry.relation_changed) {
+            if (!entry.parent)
+                entry.remount_required = !entry.created && !entry.preserve_mount;
+            else if (auto error = check_path(i)) {
+                active_ref = Some(UiNodeRef { edit.owner_, i });
+                return fail(*error);
+            }
         }
         auto node = entry.fresh.is_some() ? &*entry.fresh : resolve(entry.id);
         node->states.reserve(entry.states.len());
@@ -436,22 +485,9 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         auto allowed = relation_access(entry.id, edit.access_);
         if (allowed.is_err())
             return fail(allowed.unwrap_err());
-        auto cursor = Some(entry.id);
-        bool connected {};
-        while (cursor) {
-            for (auto retired : result.retired_)
-                if (*cursor == retired)
-                    return fail(UiError::InvalidValue);
-            if (cursor == root_) {
-                connected = true;
-                break;
-            }
-            auto candidate = result.lookup(*cursor);
-            auto live = resolve(*cursor);
-            cursor = candidate ? candidate->parent : live ? live->parent
-                                                          : None<UiId>();
-        }
-        if (!connected)
+        if (auto error = check_path(i))
+            return fail(*error);
+        if (!paths[i].connected)
             return fail(UiError::InvalidValue);
         result.preserved_.push(UiId(entry.id));
     }
