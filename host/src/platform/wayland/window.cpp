@@ -3,6 +3,7 @@ import :platform.wayland.window;
 import :platform.wayland.connection;
 import :platform.wayland.resize_border;
 import :platform.wayland.shadow;
+import :platform.wayland.toplevel_icon;
 import :platform.linux.poll;
 import :platform.linux.chrome;
 import :platform.wayland.ffi;
@@ -274,7 +275,7 @@ void WaylandWindow::capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array 
 
 auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display,
                          WindowDecoration decoration, ClientShadow shadow, Scalar client_corner_radius,
-                         const char *app_id)
+                         const char *app_id, WindowIcon icon)
     -> Result<empty, WaylandWindowError> {
     if (surface_)
         return Err(WaylandWindowError::State);
@@ -348,6 +349,7 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
                 return static_cast<WaylandWindow *>(data)->resize_edges(surface, position);
             });
     }
+    set_toplevel_icon(connection_, toplevel_, icon);
     ffi::wl_surface_commit(surface_);
     return Ok(empty {});
 }

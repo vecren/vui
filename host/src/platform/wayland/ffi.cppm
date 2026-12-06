@@ -53,6 +53,8 @@ static auto vui_wayland_api() -> const WaylandFunctions &;
 #define xdg_popup_interface vui_xdg_popup_interface
 #define xdg_activation_v1_interface vui_xdg_activation_v1_interface
 #define xdg_activation_token_v1_interface vui_xdg_activation_token_v1_interface
+#define xdg_toplevel_icon_manager_v1_interface vui_xdg_toplevel_icon_manager_v1_interface
+#define xdg_toplevel_icon_v1_interface vui_xdg_toplevel_icon_v1_interface
 #define zwp_text_input_v3_interface vui_zwp_text_input_v3_interface
 #define zwp_text_input_manager_v3_interface vui_zwp_text_input_manager_v3_interface
 #define wp_fractional_scale_manager_v1_interface vui_wp_fractional_scale_manager_v1_interface
@@ -95,6 +97,11 @@ extern "C" {
 #include <xdg-activation-v1-client-protocol.h>
 #define types vui_xdg_activation_v1_types
 #include <xdg-activation-v1-protocol.inc>
+#undef types
+
+#include <xdg-toplevel-icon-v1-client-protocol.h>
+#define types vui_xdg_toplevel_icon_v1_types
+#include <xdg-toplevel-icon-v1-protocol.inc>
 #undef types
 
 #include <xdg-decoration-unstable-v1-client-protocol.h>
@@ -178,6 +185,8 @@ inline constexpr auto alias_WL_TOUCH_RELEASE_SINCE_VERSION = WL_TOUCH_RELEASE_SI
 #undef xdg_popup_interface
 #undef xdg_activation_v1_interface
 #undef xdg_activation_token_v1_interface
+#undef xdg_toplevel_icon_manager_v1_interface
+#undef xdg_toplevel_icon_v1_interface
 #undef zwp_text_input_v3_interface
 #undef zwp_text_input_manager_v3_interface
 #undef wp_fractional_scale_manager_v1_interface
@@ -588,6 +597,23 @@ auto xdg_toplevel_get_version(::xdg_toplevel *t) -> decltype(::xdg_toplevel_get_
     return ::xdg_toplevel_get_version(t);
 }
 void xdg_toplevel_set_app_id(::xdg_toplevel *t, const char *id) { ::xdg_toplevel_set_app_id(t, id); }
+
+using ::xdg_toplevel_icon_manager_v1;
+using ::xdg_toplevel_icon_v1;
+inline const auto &xdg_toplevel_icon_manager_v1_interface = ::vui_xdg_toplevel_icon_manager_v1_interface;
+
+auto create_icon(xdg_toplevel_icon_manager_v1 *manager) -> xdg_toplevel_icon_v1 * {
+    return ::xdg_toplevel_icon_manager_v1_create_icon(manager);
+}
+void set_icon(xdg_toplevel_icon_manager_v1 *manager, xdg_toplevel *toplevel, xdg_toplevel_icon_v1 *icon) {
+    ::xdg_toplevel_icon_manager_v1_set_icon(manager, toplevel, icon);
+}
+void destroy_manager(xdg_toplevel_icon_manager_v1 *manager) { ::xdg_toplevel_icon_manager_v1_destroy(manager); }
+void set_name(xdg_toplevel_icon_v1 *icon, const char *name) { ::xdg_toplevel_icon_v1_set_name(icon, name); }
+void add_buffer(xdg_toplevel_icon_v1 *icon, wl_buffer *buffer, int32_t scale) {
+    ::xdg_toplevel_icon_v1_add_buffer(icon, buffer, scale);
+}
+void destroy(xdg_toplevel_icon_v1 *icon) { ::xdg_toplevel_icon_v1_destroy(icon); }
 
 using ::xdg_activation_v1;
 inline const auto &xdg_activation_v1_interface = ::vui_xdg_activation_v1_interface;

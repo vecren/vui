@@ -34,6 +34,8 @@ void WaylandConnection::global(void *data, ffi::wl_registry *registry, rstd::uin
         if (self.activation_)
             self.activation_name_ = name;
     }
+    if (*text == "xdg_toplevel_icon_manager_v1"_str && version >= 1 && !self.toplevel_icon_name_)
+        self.toplevel_icon_name_ = Some(name);
     if (*text == "wl_shm"_str && !self.shm_) {
         auto guard = self.subsurface_globals_.lock().unwrap();
         self.shm_ = static_cast<ffi::wl_shm *>(ffi::wl_registry_bind(registry, name, &ffi::wl_shm_interface, 1));
@@ -97,6 +99,8 @@ void WaylandConnection::removed(void *data, ffi::wl_registry *, rstd::uint32_t n
     self.input_.remove(name);
     if (self.activation_ && self.activation_name_ == name)
         self.clear_activation();
+    if (self.toplevel_icon_name_ == Some(name))
+        self.toplevel_icon_name_ = None();
     {
         auto guard = self.subsurface_globals_.lock().unwrap();
         if (self.shm_ && self.shm_name_ == name)
@@ -119,6 +123,13 @@ void WaylandConnection::removed(void *data, ffi::wl_registry *, rstd::uint32_t n
         self.fractional_ = nullptr;
         self.fractional_name_ = 0;
     }
+}
+
+auto WaylandConnection::bind_toplevel_icon_manager() const -> ffi::xdg_toplevel_icon_manager_v1 * {
+    if (!toplevel_icon_name_)
+        return nullptr;
+    return static_cast<ffi::xdg_toplevel_icon_manager_v1 *>(
+        ffi::wl_registry_bind(registry_, *toplevel_icon_name_, &ffi::xdg_toplevel_icon_manager_v1_interface, 1));
 }
 
 auto WaylandConnection::request_activation(ffi::wl_surface *surface, ref<str> token) -> Result<empty, WindowActionError> {
@@ -226,6 +237,7 @@ void WaylandConnection::close() {
     if (display_)
         ffi::wl_display_disconnect(display_);
     shell_ = nullptr;
+    toplevel_icon_name_ = None();
     decoration_ = nullptr;
     decoration_name_ = 0;
     fractional_ = nullptr;

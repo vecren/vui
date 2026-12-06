@@ -33,6 +33,15 @@ enum class WindowPositionResult { Requested,
                                   Failed };
 enum class WindowMode { Windowed,
                         Fullscreen };
+struct WindowIconBitmap {
+    Index size {}, scale { 1 };
+    // Row-major premultiplied native-endian 0xAARRGGBB pixels for a square image.
+    slice<rstd::uint32_t> pixels;
+};
+struct WindowIcon {
+    const char *name {};
+    slice<WindowIconBitmap> bitmaps;
+};
 enum class WindowModeError { Unavailable,
                              Unsupported,
                              InvalidValue,
@@ -79,10 +88,12 @@ class Window final : public gpu::SurfaceHost {
     auto operator=(const Window &) -> Window & = delete;
     // The host-drawn corner radius is in logical pixels, in [0, 128].
     // app_id supplies the desktop entry ID (without ".desktop") on Linux.
+    // icon is borrowed only during open and used when the Wayland compositor supports it.
     auto open(const char *title, Index width, Index height, WindowBackend backend = WindowBackend::Automatic,
               WindowDecoration decoration = WindowDecoration::System, ClientShadow shadow = ClientShadow::Default,
               Scalar client_corner_radius = default_client_corner_radius,
-              WindowTransparency transparency = WindowTransparency::Default, const char *app_id = nullptr)
+              WindowTransparency transparency = WindowTransparency::Default, const char *app_id = nullptr,
+              WindowIcon icon = {})
         -> Result<empty, gpu::Error>;
     void close();
     auto backend() const -> WindowBackend;

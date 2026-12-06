@@ -26,6 +26,7 @@ class WaylandConnection {
     ffi::wl_subcompositor *subcompositor_ {};
     rstd::uint32_t shm_name_ {}, subcompositor_name_ {};
     ffi::xdg_wm_base *shell_ {};
+    Option<rstd::uint32_t> toplevel_icon_name_;
     ffi::xdg_activation_v1 *activation_ {};
     rstd::uint32_t activation_name_ {};
     ffi::xdg_activation_token_v1 *activation_token_ {};
@@ -74,6 +75,12 @@ class WaylandConnection {
             use(compositor_, subcompositor_, viewporter_, shm_);
     }
     auto shell() const -> ffi::xdg_wm_base * { return shell_; }
+    auto bind_toplevel_icon_manager() const -> ffi::xdg_toplevel_icon_manager_v1 *;
+    void with_shm(auto use) {
+        auto guard = subsurface_globals_.lock().unwrap();
+        if (shm_)
+            use(shm_);
+    }
     auto decoration() const -> ffi::zxdg_decoration_manager_v1 * { return decoration_; }
     auto input() -> WaylandInput & { return input_; }
     auto outputs() -> WaylandOutputs & { return outputs_; }

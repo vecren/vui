@@ -87,7 +87,8 @@ Window::Window() : impl_(Box<Impl>::make()) {}
 Window::~Window() { close(); }
 
 auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
-                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *app_id)
+                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *app_id,
+                  WindowIcon icon)
     -> Result<empty, gpu::Error> {
     if (impl_->wayland.is_some() || impl_->x11.is_some() || !title || !width || !height || width > 32768 ||
         height > 32768 || unsigned(backend) > unsigned(WindowBackend::X11) ||
@@ -112,7 +113,8 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     if (backend == WindowBackend::Automatic || backend == WindowBackend::Wayland) {
         auto window = rstd::sync::Arc<detail::WaylandWindow>::make();
         window.get_mut().unwrap()->input().set_input_tracing(impl_->trace_input);
-        auto opened = window.get_mut().unwrap()->open(title, width, height, nullptr, decoration, shadow, client_corner_radius, app_id);
+        auto opened = window.get_mut().unwrap()->open(title, width, height, nullptr, decoration, shadow,
+                                                      client_corner_radius, app_id, icon);
         if (opened.is_ok()) {
             window.get_mut().unwrap()->input().clipboard().set_waker(
                 FrameWaker::make([state = wake.clone()] {

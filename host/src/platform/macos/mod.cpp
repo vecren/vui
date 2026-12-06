@@ -71,7 +71,8 @@ Window::Window() : impl_(Box<Impl>::make()) {}
 Window::~Window() { close(); }
 
 auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
-                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *)
+                  ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *,
+                  WindowIcon)
     -> Result<empty, gpu::Error> {
     if (!detail::MacosWindow::on_main_thread() || impl_->native.is_some() || !title || !width || !height ||
         width > 32768 || height > 32768 || (backend != WindowBackend::Automatic && backend != WindowBackend::Cocoa) ||

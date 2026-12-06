@@ -17,6 +17,7 @@ struct ApplicationOptions {
     WindowTransparency transparency { WindowTransparency::Default };
     const char *app_id {};
     bool diagnostics {};
+    WindowIcon icon;
 };
 struct WindowDriver {
     Window &window;
