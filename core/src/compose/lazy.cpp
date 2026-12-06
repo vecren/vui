@@ -853,8 +853,10 @@ class LazyRuntime {
 
     auto prepare_prefetch(Index index, Index line) -> bool {
         auto slot = describe_slot(content_, index, LazySlot::Kind::Prefetched, premeasure_constraints(index));
-        for (const auto &active : slots_in_use_)
-            if (active.kind != LazySlot::Kind::Spare && active.key == slot.key)
+        // The materialized window can reclaim a compatible spare without building a second row.
+        for (const auto &existing : slots_in_use_)
+            if (existing.key == slot.key &&
+                (existing.kind != LazySlot::Kind::Spare || existing.content_type == slot.content_type))
                 return false;
         for (const auto &item : prefetched_)
             if (item.slot.key == slot.key)
