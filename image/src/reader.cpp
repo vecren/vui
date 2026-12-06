@@ -102,7 +102,7 @@ template <class Source>
 auto decode_thumbnail(Source &&source, Serial input_size, const ImageDecodeSpec &spec, SharedAllocator working)
     -> Result<DecodedImage, ImageReadError> {
     auto limits = rstd_try(read_limits(input_size, spec.options));
-    limits.allow_gif_first_frame = false;
+    limits.allow_gif_first_frame = spec.allow_gif_first_frame;
     auto image = rstd_try(liimage::Image::open(rstd::forward<Source>(source), limits, decode_allocators(rstd::move(working))),
                           Err(read_error(_e)));
     return prepare_thumbnail(rstd::move(image), spec, limits.max_working_bytes);

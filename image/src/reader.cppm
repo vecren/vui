@@ -30,6 +30,7 @@ struct ImageDecodeSpec {
     ImageReadOptions options;
     // Zero leaves the corresponding axis unbounded. Decoding never enlarges the input.
     Index max_width {}, max_height {};
+    bool allow_gif_first_frame {};
 };
 struct DecodedImage {
     ImageData image;
