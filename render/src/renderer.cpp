@@ -1336,9 +1336,96 @@ void replay_resolved_block(OwnedFrame &frame, Vec<PaintItem> &items, const Retai
     }
 }
 
+struct DrawTrace {
+    struct Block {
+        usize pass {};
+        Serial id {}, draws {}, items {}, texts {}, glyphs {};
+    };
+    struct Replay {
+        Serial visits {}, items {};
+    };
+    struct Text {
+        usize pass {};
+        Serial id {}, draw {}, glyphs {};
+    };
+
+    Serial blocks {}, retained_blocks {}, draws {}, texts {}, glyphs {}, repeated_visits {}, repeated_items {};
+    Block largest[3] {};
+    Text largest_text;
+    Serial replay_id {};
+    Replay most_replayed;
+    rstd::collections::HashMap<Serial, Replay> replays;
+
+    void record(usize pass, Serial id, slice<FrameDraw> source, Serial expanded) {
+        Block block { pass, id, source.len().to_primitive(), expanded };
+        ++blocks;
+        draws += block.draws;
+        if (id) {
+            ++retained_blocks;
+            if (auto found = replays.get_mut(id)) {
+                auto &replay = **found;
+                ++replay.visits;
+                replay.items += expanded;
+                ++repeated_visits;
+                repeated_items += expanded;
+                if (replay.visits > most_replayed.visits ||
+                    (replay.visits == most_replayed.visits && replay.items > most_replayed.items)) {
+                    most_replayed = replay;
+                    replay_id = id;
+                }
+            } else {
+                replays.insert(id, { 1, expanded });
+            }
+        }
+        Serial draw_index {};
+        for (const auto &draw : source) {
+            if (draw.is_Text()) {
+                const auto count = draw.as_Text().layout.glyphs().len().to_primitive();
+                ++block.texts;
+                block.glyphs += count;
+                if (count > largest_text.glyphs)
+                    largest_text = { pass, id, draw_index, count };
+            }
+            ++draw_index;
+        }
+        texts += block.texts;
+        glyphs += block.glyphs;
+        for (auto &rank : largest)
+            if (block.items > rank.items)
+                rstd::swap(rank, block);
+    }
+
+    void log(const OwnedFrame &frame) const {
+        const auto &stats = *frame.stats;
+        const auto id = stats.frame.id;
+        const auto kept = stats.resolved_items - stats.surface_culled - stats.clip_culled;
+        rstd::io::eprintln("Vui draw trace frame={} ui_revision={} extent={}x{} passes={} blocks={} retained_blocks={} "
+                           "draws={} text_draws={} layout_glyphs={} items_before_cull={} items_after_cull={} "
+                           "surface_culled={} clip_culled={} resolve_cache_hits={} cull_cache_hits={} "
+                           "repeated_visits={} repeated_items={}",
+                           id, stats.frame.ui_revision, frame.extent.width, frame.extent.height, frame.items.len(),
+                           blocks, retained_blocks, draws, texts, glyphs, stats.resolved_items, kept, stats.surface_culled,
+                           stats.clip_culled, stats.retained_resolve_hits, stats.retained_cull_hits, repeated_visits,
+                           repeated_items);
+        if (largest_text.glyphs)
+            rstd::io::eprintln("Vui draw trace frame={} largest_text pass={} block_id={} draw_index={} layout_glyphs={}",
+                               id, largest_text.pass, largest_text.id, largest_text.draw, largest_text.glyphs);
+        for (const auto &block : largest) {
+            if (!block.items)
+                break;
+            rstd::io::eprintln("Vui draw trace frame={} top_block pass={} block_id={} draws={} text_draws={} "
+                               "layout_glyphs={} items_before_cull={}",
+                               id, block.pass, block.id, block.draws, block.texts, block.glyphs, block.items);
+        }
+        if (replay_id)
+            rstd::io::eprintln("Vui draw trace frame={} most_replayed block_id={} visits={} items_before_cull={}",
+                               id, replay_id, most_replayed.visits, most_replayed.items);
+    }
+};
+
 auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cache, GlyphCache &color_cache,
                    ImageCache &images, Index max_extent,
-                   const vk::DeviceSession &session, float raster_x, float raster_y, Index first_pass)
+                   const vk::DeviceSession &session, float raster_x, float raster_y, Index first_pass, DrawTrace *trace)
     -> Result<empty, Error> {
     auto surface = frame.plan.surface();
     const auto scale_x = frame.extent.width / surface.logical_size.width;
@@ -1347,8 +1434,6 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
     if (!finite(raster_scale) || raster_scale <= 0)
         return Err(Error { Stage::State });
     auto coverage_scale = rstd::cmp::min(scale_x, scale_y);
-    constexpr Serial max_items = 65536;
-    Serial total {};
     for (auto pass = usize(first_pass); pass < frame.plan.pass_count(); ++pass) {
         Vec<PaintItem> items;
         Vec<DrawBlockUse> runs;
@@ -1657,16 +1742,12 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                         item.data.uv[1] = float(entry.y - 1) / page.height;
                         item.data.uv[2] = float(entry.width + 2) / page.width;
                         item.data.uv[3] = float(entry.height + 2) / page.height;
-                        if (++total > max_items)
-                            return Err(Error::limit_exceeded("frame_draw_items"_str, total, max_items));
                         items.push(PaintItem(item));
                     }
                 }
                 return Ok(empty {});
             } else
                 return Err(Error { Stage::Unsupported });
-            if (++total > max_items)
-                return Err(Error::limit_exceeded("frame_draw_items"_str, total, max_items));
             items.push(rstd::move(item));
             return Ok(empty {});
         };
@@ -1692,9 +1773,6 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
             }
             if (block && block->ready) {
                 const auto count = block->items.len().to_primitive();
-                total += count;
-                if (total > max_items)
-                    return Err(Error::limit_exceeded("frame_draw_items"_str, total, max_items));
                 const bool cull_hit =
                     frame.options.culling && block->cull &&
                     block->cull->matches(frame.plan.clips(), placement.inherited_clip, frame.options.clip_elision);
@@ -1758,7 +1836,18 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 runs.push({ begin, items.len(), id, placement.inherited_clip, false });
             return Ok(empty {});
         };
-        rstd_try(frame.plan.for_each_draw_block(static_cast<Index>(pass.to_primitive()), resolve_block));
+        rstd_try(frame.plan.for_each_draw_block(static_cast<Index>(pass.to_primitive()),
+            [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement, Serial id, slice<ClipInstance> local_clips)
+                -> Result<empty, Error> {
+                if (!trace)
+                    return resolve_block(draws, placement, id, local_clips);
+                const auto begin = items.len();
+                const auto culled = frame.stats->surface_culled + frame.stats->clip_culled;
+                rstd_try(resolve_block(draws, placement, id, local_clips));
+                const auto skipped = frame.stats->surface_culled + frame.stats->clip_culled - culled;
+                trace->record(pass, id, draws, (items.len() - begin).to_primitive() + skipped);
+                return Ok(empty {});
+            }));
         frame.items.push(rstd::move(items));
         frame.retained_draws.push(rstd::move(runs));
     }
@@ -3470,6 +3559,20 @@ struct Renderer::Impl {
     mutable Vec<RecordedImageFrame> recorded_image_frames;
     PathMeshCache path_cache;
     DrawBlockCache draw_blocks;
+    Option<rstd::time::Instant> last_draw_trace;
+    bool sample_draw_trace() {
+        static const bool enabled = [] {
+            const auto flag = rstd::env::var("VUI_DRAW_TRACE"_str);
+            return flag.is_ok() && flag->as_str() == "1"_str;
+        }();
+        if (!enabled)
+            return false;
+        auto now = rstd::time::Instant::now();
+        if (last_draw_trace && now.duration_since(*last_draw_trace) < rstd::time::Duration::from_secs(u64(1)))
+            return false;
+        last_draw_trace = Some(now);
+        return true;
+    }
     void track_recorded_images(OwnedFrame &frame) {
         RecordedImageFrame recorded { *frame.gpu->receipt, {} };
         for (const auto &sample : frame.samples)
@@ -4074,8 +4177,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     rstd_try(self.image_cache.reserve_frame(frame.plan, self.device().limits().maxImageDimension2D));
     self.draw_blocks.begin(surface, frame.extent, self.image_cache.index_epoch(), self.glyph_cache.index_epoch(),
                            self.color_glyph_cache.index_epoch(), options.retain_draw_blocks);
+    Option<DrawTrace> trace;
+    if (self.sample_draw_trace())
+        trace = Some(DrawTrace {});
     rstd_try(resolve_items(frame, self.draw_blocks, self.glyph_cache, self.color_glyph_cache, self.image_cache,
-                           self.device().limits().maxImageDimension2D, *self.session, raster_x, raster_y, first_pass));
+                           self.device().limits().maxImageDimension2D, *self.session, raster_x, raster_y, first_pass,
+                           trace ? &*trace : nullptr));
     Vec<PathVertex> path_vertices;
     const auto max_storage_bytes = self.device().limits().maxStorageBufferRange;
     const auto max_path_vertices = rstd::cmp::min(usize(max_storage_bytes / sizeof(PathVertex)), usize(3 * 65536));
@@ -4089,6 +4196,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     auto culled = cull_items(frame, self.draw_blocks, clip_data.as_slice(), coverage.as_slice(), raster_x, raster_y);
     visibility.pause();
     rstd_try(culled);
+    if (trace)
+        trace->log(frame);
     resolve_resident_images(frame, self.image_cache);
     resolve.resume();
     CpuSample path_prepare(frame.metric(&FrameTimings::path_prepare));
