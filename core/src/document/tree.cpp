@@ -218,6 +218,13 @@ auto UiDocument::parent_relation(UiId child) -> Result<Option<UiRelation>, UiErr
                                      : None<UiRelation>());
 }
 
+auto UiDocument::child_ids(UiId parent) const -> Result<slice<UiId>, UiError> {
+    const auto *node = resolve(parent);
+    if (!node)
+        return Err(UiError::InvalidId);
+    return Ok(node->children.as_slice());
+}
+
 auto UiDocument::is_descendant(UiId root, UiId child) -> Result<bool, UiError> {
     if (!resolve(root) || !resolve(child))
         return Err(UiError::InvalidId);

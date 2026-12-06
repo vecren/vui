@@ -127,7 +127,28 @@ inline auto node_state(Vec<UiNodeStateSlot> &slots, NodeStateKey key) -> UiNodeS
     return nullptr;
 }
 class UiDocument;
+// Rebuild the order from old child ranges and inserted transaction references.
+class UiChildListPatch {
+    struct Part {
+        usize first {}, count {};
+        Option<UiNodeRef> inserted;
+    };
+    Vec<Part> parts_;
+    friend class UiDocument;
+
+  public:
+    void retain(usize first, usize count) {
+        if (count != usize())
+            parts_.push({ first, count });
+    }
+    void insert(UiNodeRef child) { parts_.push({ {}, {}, Some(child) }); }
+};
 class UiEditBatch {
+    struct ChildPatch {
+        UiChildListPatch request;
+        Vec<UiId> detached;
+        usize size {};
+    };
     struct Entry {
         Option<UiId> existing;
         LayoutKind kind { LayoutKind::Item };
@@ -135,6 +156,7 @@ class UiEditBatch {
         Option<UiTextValue> text;
         Option<UiImageValue> image;
         Option<Vec<UiNodeRef>> children;
+        Option<Box<ChildPatch>> child_patch;
         Option<ParentData> parent_data;
         Vec<UiNodeStateSlot> states;
         Vec<UiNodeStateUpdate> patches;
@@ -182,6 +204,9 @@ class UiEditBatch {
 
   public:
     explicit UiEditBatch(UiTreeAccess access = {}) : access_(rstd::move(access)) {}
+    auto existing_id(UiNodeRef ref) const -> Option<UiId> {
+        return ref.batch == owner_ && ref.index < entries_.len() ? entries_[ref.index].existing : None<UiId>();
+    }
     auto existing(UiId id) -> UiNodeRef {
         if (auto index = indices_.get(id))
             return { owner_, *index };
@@ -234,8 +259,22 @@ class UiEditBatch {
             target->image = Some(rstd::move(value));
     }
     void children(UiNodeRef id, Vec<UiNodeRef> values) {
-        if (auto target = entry(id))
+        if (auto target = entry(id)) {
+            if (target->child_patch) {
+                error_ = Some(UiError::InvalidValue);
+                return;
+            }
             target->children = Some(rstd::move(values));
+        }
+    }
+    void patch_children(UiNodeRef id, UiChildListPatch patch) {
+        if (auto target = entry(id)) {
+            if (target->children || target->child_patch) {
+                error_ = Some(UiError::InvalidValue);
+                return;
+            }
+            target->child_patch = Some(Box<ChildPatch>::make(ChildPatch { rstd::move(patch) }));
+        }
     }
     void parent_data(UiNodeRef id, ParentData value) {
         if (auto target = entry(id))

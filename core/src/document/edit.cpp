@@ -73,18 +73,58 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
     }
     for (usize i {}; i < edit.entries_.len(); ++i) {
         auto existing = edit.entries_[i].existing;
-        if (existing.is_none())
-            continue;
-        if (!valid(*existing))
+        const auto *node = existing ? resolve(*existing) : nullptr;
+        if (existing && !node)
             return fail(UiError::InvalidId);
-        for (auto recycled : result.recycled_)
-            if (is_descendant(recycled, *existing).unwrap())
-                return fail(UiError::InvalidValue);
-        for (auto removed : result.retired_)
-            if (is_descendant(removed, *existing).unwrap())
-                return fail(UiError::InvalidValue);
-        auto node = resolve(*existing);
-        if (edit.entries_[i].children.is_some())
+        if (existing) {
+            for (auto recycled : result.recycled_)
+                if (is_descendant(recycled, *existing).unwrap())
+                    return fail(UiError::InvalidValue);
+            for (auto removed : result.retired_)
+                if (is_descendant(removed, *existing).unwrap())
+                    return fail(UiError::InvalidValue);
+        }
+        if (auto &patch = edit.entries_[i].child_patch; patch) {
+            active_ref = Some(UiNodeRef { edit.owner_, i });
+            operation = UiEditOperation::Children;
+            auto &plan = **patch;
+            const auto old = node ? node->children.as_slice() : slice<UiId> {};
+            Vec<u8> kept;
+            kept.resize(old.len(), u8 {});
+            for (const auto &part : plan.request.parts_) {
+                if (part.inserted) {
+                    if (plan.size == usize::MAX)
+                        return fail(UiError::Limit);
+                    ++plan.size;
+                    continue;
+                }
+                if (part.first > old.len() || part.count > old.len() - part.first)
+                    return fail(UiError::InvalidValue);
+                if (part.count > usize::MAX - plan.size)
+                    return fail(UiError::Limit);
+                for (usize index = part.first; index < part.first + part.count; ++index) {
+                    if (kept[index] != u8())
+                        return fail(UiError::InvalidValue);
+                    kept[index] = u8(1);
+                }
+                plan.size += part.count;
+            }
+            for (usize index {}; index < old.len(); ++index) {
+                const auto child = old[index];
+                bool retired {};
+                for (auto removed : result.retired_)
+                    retired |= removed == child;
+                if (kept[index] != u8()) {
+                    if (retired)
+                        return fail(UiError::InvalidValue);
+                } else if (!retired) {
+                    plan.detached.push(UiId(child));
+                    edit.existing(child);
+                }
+            }
+            active_ref = None();
+            operation = UiEditOperation::Handle;
+        } else if (node && edit.entries_[i].children)
             for (auto child : node->children) {
                 bool retired {};
                 for (auto removed : result.retired_)
@@ -92,7 +132,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                 if (!retired)
                     edit.existing(child);
             }
-        if (node->parent.is_some())
+        if (node && node->parent.is_some())
             edit.existing(*node->parent);
     }
     result.indices_ = rstd::move(edit.indices_);
@@ -107,8 +147,9 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             auto node = resolve(prepared.id);
             entry.kind = node->kind;
             prepared.parent = node->parent;
-            for (auto child : node->children)
-                prepared.children.push(UiId(child));
+            if (!entry.child_patch)
+                for (auto child : node->children)
+                    prepared.children.push(UiId(child));
         } else {
             for (usize i {}; i < recyclable.len(); ++i) {
                 const auto id = recyclable[i];
@@ -325,7 +366,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         operation = UiEditOperation::Children;
         auto &source = edit.entries_[i];
         auto &entry = result.entries_[i];
-        if (source.children.is_none())
+        if (!source.children && !source.child_patch)
             continue;
         if (source.existing.is_some()) {
             auto allowed = children_access(entry.id, edit.access_);
@@ -334,45 +375,66 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         }
         if (source.children_owner.is_some() && !edit.access_.allows(*source.children_owner))
             return fail(UiError::PropertyOwned);
+        const auto size = source.child_patch ? (**source.child_patch).size : source.children->len();
         if ((source.kind == LayoutKind::Leaf || source.kind == LayoutKind::Text || source.kind == LayoutKind::Image ||
              source.kind == LayoutKind::Scene) &&
-            !source.children->is_empty())
+            size != usize())
             return fail(UiError::MissingChild);
-        if (source.kind == LayoutKind::Viewport && source.children->len() > usize(1))
+        if (source.kind == LayoutKind::Viewport && size > usize(1))
             return fail(UiError::InvalidValue);
-        for (auto child : entry.children)
+        const auto detached = source.child_patch ? (**source.child_patch).detached.as_slice()
+                                                 : entry.children.as_slice();
+        for (auto child : detached)
             if (auto previous = result.lookup(child))
                 previous->parent = None();
         entry.children.clear();
+        if (source.child_patch)
+            entry.children.reserve(size);
     }
     for (usize i {}; i < edit.entries_.len(); ++i) {
         active_ref = Some(UiNodeRef { edit.owner_, i });
         operation = UiEditOperation::Children;
         auto &source = edit.entries_[i];
         auto &entry = result.entries_[i];
-        if (source.children.is_none())
+        if (!source.children && !source.child_patch)
             continue;
-        for (auto ref : *source.children) {
+        const auto attach = [&](UiNodeRef ref) -> Option<UiError> {
             if (ref.batch != edit.owner_ || ref.index >= result.entries_.len())
-                return fail(UiError::InvalidId);
+                return Some(UiError::InvalidId);
             auto &child = result.entries_[ref.index];
             if (!child.created && child.parent != Some(entry.id)) {
                 auto allowed = relation_access(child.id, edit.access_);
                 if (allowed.is_err())
-                    return fail(allowed.unwrap_err());
+                    return Some(allowed.unwrap_err());
             }
             if (root_ == Some(child.id))
-                return fail(UiError::Root);
+                return Some(UiError::Root);
             if (child.parent.is_some()) {
-                // Old links from replaced lists are cleared; a link to this parent now means a duplicate.
                 if (*child.parent == entry.id)
-                    return fail(UiError::InvalidValue);
+                    return Some(UiError::InvalidValue);
                 auto parent_index = result.indices_.get(*child.parent);
-                if (!parent_index || edit.entries_[*parent_index].children.is_some())
-                    return fail(UiError::InvalidValue);
+                if (!parent_index || edit.entries_[*parent_index].children || edit.entries_[*parent_index].child_patch)
+                    return Some(UiError::InvalidValue);
             }
             child.parent = Some(entry.id);
             entry.children.push(UiId(child.id));
+            return None();
+        };
+        if (source.child_patch) {
+            const auto *node = source.existing ? resolve(*source.existing) : nullptr;
+            const auto old = node ? node->children.as_slice() : slice<UiId> {};
+            for (const auto &part : (**source.child_patch).request.parts_) {
+                if (part.inserted) {
+                    if (auto error = attach(*part.inserted))
+                        return fail(*error);
+                } else {
+                    entry.children.extend_from_slice(old.subslice(part.first, part.count));
+                }
+            }
+        } else {
+            for (auto ref : *source.children)
+                if (auto error = attach(ref))
+                    return fail(*error);
         }
     }
     for (auto removed : result.retired_) {
@@ -382,17 +444,18 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                 return id != removed;
             });
     }
-    for (auto &entry : result.entries_) {
-        entry.children.retain([&](UiId id) {
-            auto child = result.lookup(id);
-            return !child || child->parent == Some(entry.id);
-        });
+    for (usize i {}; i < result.entries_.len(); ++i) {
+        auto &entry = result.entries_[i];
+        if (!edit.entries_[i].child_patch)
+            entry.children.retain([&](UiId id) {
+                auto child = result.lookup(id);
+                return !child || child->parent == Some(entry.id);
+            });
         if (auto old = resolve(entry.id)) {
             entry.relation_changed = old->parent != entry.parent;
             entry.children_changed = old->children.len() != entry.children.len();
-            if (!entry.children_changed)
-                for (usize i {}; i < entry.children.len(); ++i)
-                    entry.children_changed |= old->children[i] != entry.children[i];
+            for (usize child {}; !entry.children_changed && child < entry.children.len(); ++child)
+                entry.children_changed = old->children[child] != entry.children[child];
         } else {
             entry.relation_changed = entry.parent.is_some();
             entry.children_changed = !entry.children.is_empty();

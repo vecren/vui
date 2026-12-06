@@ -593,9 +593,64 @@ auto ComposeBuild::same_roots(const Vec<ComposeRoot> &before, const Vec<ComposeR
 }
 
 void ComposeBuild::children(UiNodeRef node, const Vec<ComposeRoot> &roots) {
+    auto child_ref = [&](const ComposeRoot &root) {
+        return root.prepared ? *root.prepared : edit.existing(*root.existing);
+    };
+    const auto existing = edit.existing_id(node);
+    if (existing && !roots.is_empty()) {
+        auto committed = session.document().child_ids(*existing);
+        if (committed.is_ok() && !committed->is_empty()) {
+            const auto before = committed.unwrap();
+            using ChildIndices = rstd::collections::HashMap<Index, usize>;
+            Option<ChildIndices> indices;
+            auto retained_index = [&](const ComposeRoot &root, usize expected) -> Option<usize> {
+                const auto id = root.prepared ? edit.existing_id(*root.prepared) : root.existing;
+                if (!id)
+                    return None();
+                if (expected < before.len() && before[expected] == *id)
+                    return Some(expected);
+                if (expected + usize(1) < before.len() && before[expected + usize(1)] == *id)
+                    return Some(expected + usize(1));
+                if (!indices) {
+                    indices = Some(ChildIndices::with_capacity(before.len()));
+                    for (usize i {}; i < before.len(); ++i)
+                        indices->insert(before[i].slot, i);
+                }
+                auto found = indices->get(id->slot);
+                return found && before[**found] == *id ? Some(usize(**found)) : None<usize>();
+            };
+            UiChildListPatch patch;
+            usize first {}, count {}, next_root {};
+            for (usize i {}; i < roots.len(); ++i) {
+                auto retained = retained_index(roots[i], first + count);
+                if (!retained)
+                    continue;
+                if (i != next_root || *retained != first + count) {
+                    if (count != usize())
+                        patch.retain(first, count);
+                    while (next_root < i)
+                        patch.insert(child_ref(roots[next_root++]));
+                    first = *retained;
+                    count = usize();
+                }
+                ++count;
+                ++next_root;
+            }
+            if (count != usize()) {
+                if (count == before.len() && count == roots.len())
+                    return;
+                patch.retain(first, count);
+                while (next_root < roots.len())
+                    patch.insert(child_ref(roots[next_root++]));
+                edit.patch_children(node, rstd::move(patch));
+                return;
+            }
+        }
+    }
     Vec<UiNodeRef> refs;
-    for (auto root : roots)
-        refs.push(root.prepared.is_some() ? *root.prepared : edit.existing(*root.existing));
+    refs.reserve(roots.len());
+    for (const auto &root : roots)
+        refs.push(child_ref(root));
     edit.children(node, rstd::move(refs));
 }
 

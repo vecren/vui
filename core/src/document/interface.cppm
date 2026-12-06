@@ -634,6 +634,8 @@ class UiDocument {
         return Ok(id);
     }
     auto parent_relation(UiId child) -> Result<Option<UiRelation>, UiError>;
+    // The returned list is borrowed until the document is edited.
+    auto child_ids(UiId parent) const [[clang::lifetimebound]] -> Result<slice<UiId>, UiError>;
     auto is_descendant(UiId root, UiId child) -> Result<bool, UiError>;
     auto child_relation(UiId parent, UiId child) -> Result<UiRelation, UiError>;
     auto attach(UiId parent, UiId child, const UiTreeAccess &access = {}) -> Result<empty, UiError>;
