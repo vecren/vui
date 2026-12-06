@@ -1,145 +1,32 @@
 module;
-#include <cstddef>
-#include <cstdlib>
 #include <rstd/macro.hpp>
-
-namespace {
-struct Budget {
-    std::size_t used {}, limit {};
-    bool exceeded {};
-};
-thread_local Budget decode_budget;
-struct alignas(std::max_align_t) Allocation {
-    std::size_t size;
-};
-auto budget_allocate(std::size_t size) -> void * {
-    if (size > decode_budget.limit || sizeof(Allocation) > decode_budget.limit - size ||
-        decode_budget.used > decode_budget.limit - size - sizeof(Allocation)) {
-        decode_budget.exceeded = true;
-        return nullptr;
-    }
-    auto block = static_cast<Allocation *>(std::malloc(size + sizeof(Allocation)));
-    if (!block)
-        return nullptr;
-    block->size = size;
-    decode_budget.used += size + sizeof(Allocation);
-    return block + 1;
-}
-void budget_free(void *value) {
-    if (!value)
-        return;
-    auto block = static_cast<Allocation *>(value) - 1;
-    decode_budget.used -= block->size + sizeof(Allocation);
-    std::free(block);
-}
-auto budget_resize(void *value, std::size_t size) -> void * {
-    if (!value)
-        return budget_allocate(size);
-    auto previous = static_cast<Allocation *>(value) - 1;
-    auto used = decode_budget.used - previous->size - sizeof(Allocation);
-    if (size > decode_budget.limit || sizeof(Allocation) > decode_budget.limit - size ||
-        used > decode_budget.limit - size - sizeof(Allocation)) {
-        decode_budget.exceeded = true;
-        return nullptr;
-    }
-    auto block = static_cast<Allocation *>(std::realloc(previous, size + sizeof(Allocation)));
-    if (!block)
-        return nullptr;
-    block->size = size;
-    decode_budget.used = used + size + sizeof(Allocation);
-    return block + 1;
-}
-} // namespace
-#define STB_IMAGE_IMPLEMENTATION
-#define STB_IMAGE_STATIC
-#define STBI_NO_STDIO
-#define STBI_ONLY_PNG
-#define STBI_ONLY_JPEG
-#define STBI_MALLOC(size) budget_allocate(size)
-#define STBI_REALLOC_SIZED(value, old_size, size) budget_resize(value, size)
-#define STBI_FREE(value) budget_free(value)
-#include "../third_party/stb_image.h"
 
 module vui.image;
 import :reader;
+import liimage;
+
 using namespace rstd::prelude;
 
 namespace vui {
 namespace {
-auto tag(slice<unsigned char> bytes, usize offset, const char *value, unsigned count) -> bool {
-    if (offset.to_primitive() > bytes.len().to_primitive() ||
-        count > bytes.len().to_primitive() - offset.to_primitive())
-        return false;
-    for (unsigned i {}; i < count; ++i)
-        if (bytes[offset + usize(i)] != static_cast<unsigned char>(value[i]))
-            return false;
-    return true;
-}
-auto metadata(slice<unsigned char> bytes, ImageReadOptions options) -> Result<bool, ImageReadError> {
-    bool srgb {}, other_color {};
-    if (tag(bytes, usize(), "\x89PNG\r\n\x1a\n", 8)) {
-        usize cursor(8);
-        bool ended {};
-        while (cursor < bytes.len()) {
-            if (bytes.len() - cursor < usize(12))
-                return Err(ImageReadError { ImageReadStage::InvalidInput });
-            Serial length {};
-            for (unsigned i {}; i < 4; ++i)
-                length = (length << 8) | bytes[cursor + usize(i)];
-            if (length > bytes.len().to_primitive() - cursor.to_primitive() - 12)
-                return Err(ImageReadError { ImageReadStage::InvalidInput });
-            auto kind = cursor + usize(4);
-            if (tag(bytes, kind, "iCCP", 4) || tag(bytes, kind, "acTL", 4))
-                return Err(ImageReadError { ImageReadStage::Unsupported });
-            if (tag(bytes, kind, "gAMA", 4) || tag(bytes, kind, "cHRM", 4))
-                other_color = true;
-            if (tag(bytes, kind, "sRGB", 4)) {
-                if (length != 1 || bytes[cursor + usize(8)] > 3)
-                    return Err(ImageReadError { ImageReadStage::InvalidInput });
-                srgb = true;
-            }
-            if (tag(bytes, kind, "IEND", 4)) {
-                ended = length == 0 && cursor.to_primitive() + 12 == bytes.len().to_primitive();
-                break;
-            }
-            cursor += usize(length + 12);
-        }
-        if (!ended)
-            return Err(ImageReadError { ImageReadStage::InvalidInput });
-        if (other_color && !srgb)
-            return Err(ImageReadError { ImageReadStage::Unsupported });
-    } else if (bytes.len() >= usize(2) && bytes[usize()] == 255 && bytes[usize(1)] == 216) {
-        if (bytes.len() < usize(4) || bytes[bytes.len() - usize(2)] != 255 || bytes[bytes.len() - usize(1)] != 217)
-            return Err(ImageReadError { ImageReadStage::InvalidInput });
-        usize cursor(2);
-        while (cursor < bytes.len()) {
-            if (bytes[cursor++] != 255)
-                return Err(ImageReadError { ImageReadStage::InvalidInput });
-            while (cursor < bytes.len() && bytes[cursor] == 255)
-                ++cursor;
-            if (cursor >= bytes.len())
-                return Err(ImageReadError { ImageReadStage::InvalidInput });
-            auto marker = bytes[cursor++];
-            if (marker == 218 || marker == 217)
-                break;
-            if (marker >= 208 && marker <= 215)
-                continue;
-            if (bytes.len() - cursor < usize(2))
-                return Err(ImageReadError { ImageReadStage::InvalidInput });
-            unsigned length = (unsigned(bytes[cursor]) << 8) | bytes[cursor + usize(1)];
-            if (length < 2 || length > (bytes.len() - cursor).to_primitive())
-                return Err(ImageReadError { ImageReadStage::InvalidInput });
-            if (marker == 226 && tag(bytes, cursor + usize(2), "ICC_PROFILE", 11))
-                return Err(ImageReadError { ImageReadStage::Unsupported });
-            cursor += usize(length);
-        }
-    } else
-        return Err(ImageReadError { ImageReadStage::Unsupported });
-    if (!srgb && options.unmarked_color != UnmarkedImageColor::AssumeSrgb)
-        return Err(ImageReadError { ImageReadStage::Color });
-    return Ok(srgb);
+auto read_error(const liimage::Error &error) -> ImageReadError {
+    switch (error.kind()) {
+    case liimage::ErrorKind::InvalidInput:
+        return { ImageReadStage::InvalidInput };
+    case liimage::ErrorKind::Unsupported:
+        return { ImageReadStage::Unsupported };
+    case liimage::ErrorKind::Limit:
+        return { ImageReadStage::Limit };
+    case liimage::ErrorKind::Io:
+        return { ImageReadStage::Io };
+    case liimage::ErrorKind::Allocation:
+    case liimage::ErrorKind::Decode:
+        return { ImageReadStage::Decode };
+    }
+    return { ImageReadStage::Decode };
 }
 } // namespace
+
 auto ImageReader::read(slice<unsigned char> bytes) const -> Result<ImageData, ImageReadError> {
     const auto &options = options_;
     if (!finite(options.density) || options.density <= 0 || bytes.is_empty())
@@ -147,35 +34,43 @@ auto ImageReader::read(slice<unsigned char> bytes) const -> Result<ImageData, Im
     if (bytes.len().to_primitive() > options.max_encoded_bytes || bytes.len().to_primitive() > 0x7fffffff ||
         !options.max_working_bytes)
         return Err(ImageReadError { ImageReadStage::Limit });
-    (void)rstd_try(metadata(bytes, options));
-    struct BudgetGuard {
-        Budget previous;
-        explicit BudgetGuard(Serial limit) : previous(decode_budget) { decode_budget = { 0, limit, false }; }
-        ~BudgetGuard() { decode_budget = previous; }
-    } budget(options.max_working_bytes);
-    int width {}, height {}, channels {};
-    auto length = static_cast<int>(bytes.len().to_primitive());
-    if (!stbi_info_from_memory(bytes.as_ptr(), length, &width, &height, &channels))
-        return Err(ImageReadError { decode_budget.exceeded ? ImageReadStage::Limit : ImageReadStage::Decode });
-    if (bytes[usize()] == 255 && channels != 1 && channels != 3)
+
+    const auto platform_limit = Serial(usize::MAX.to_primitive());
+    const auto encoded = usize(rstd::min(options.max_encoded_bytes, platform_limit));
+    const auto working = usize(rstd::min(options.max_working_bytes, platform_limit));
+    const liimage::Limits limits { .max_input_bytes = encoded,
+                                   .max_raster_bytes = working,
+                                   .max_png_image_bytes = working,
+                                   .max_working_bytes = working,
+                                   .max_jpeg_coefficient_bytes = working,
+                                   .require_jpeg_eof = true,
+                                   .png_jpeg_only = true,
+                                   .account_fixed_working_bytes = true };
+    auto input = slice<u8>::from_raw_parts(reinterpret_cast<const rstd::byte *>(bytes.as_raw_ptr()), bytes.len());
+    auto source = rstd_try(liimage::Image::open(input, limits), Err(read_error(_e)));
+    const auto info = source.info();
+    const auto &metadata = info.metadata;
+    if (info.pixel_format == licolor::PixelFormat::Cmyk8 || metadata.animated || metadata.has_icc_profile ||
+        (metadata.has_gamma_or_chromaticities && !metadata.srgb))
         return Err(ImageReadError { ImageReadStage::Unsupported });
+    if (!metadata.srgb && options.unmarked_color != UnmarkedImageColor::AssumeSrgb)
+        return Err(ImageReadError { ImageReadStage::Color });
+
+    const auto width = info.width.to_primitive();
+    const auto height = info.height.to_primitive();
     rstd_try(ImageData::validate_dimensions(width, height, options.density),
              Err(ImageReadError { ImageReadStage::Pixels, {}, Some(rstd::move(_e)) }));
-    Serial output_size = Serial(width) * height * 4;
-    if (output_size > options.max_decoded_bytes)
+    const auto output_size = Serial(width) * height * 4;
+    if (output_size > options.max_decoded_bytes || output_size > working.to_primitive() / 2)
         return Err(ImageReadError { ImageReadStage::Limit });
-    auto pixels = stbi_load_from_memory(bytes.as_ptr(), length, &width, &height, &channels, 4);
-    if (!pixels)
-        return Err(ImageReadError { decode_budget.exceeded ? ImageReadStage::Limit : ImageReadStage::Decode });
-    struct Pixels {
-        unsigned char *value;
-        ~Pixels() { stbi_image_free(value); }
-    } owned { pixels };
-    if (output_size > options.max_working_bytes - decode_budget.used)
-        return Err(ImageReadError { ImageReadStage::Limit });
-    return Ok(
-        rstd_try(ImageData::rgba8_srgb(width, height, slice<unsigned char>::from_raw_parts(pixels, usize(output_size)), options.density),
-                 Err(ImageReadError { ImageReadStage::Pixels, {}, Some(rstd::move(_e)) })));
+
+    auto decoded = rstd_try(rstd::move(source).materialize_rgba8(), Err(read_error(_e)));
+    const auto pixels = decoded.bytes();
+    auto rgba = slice<unsigned char>::from_raw_parts(reinterpret_cast<const unsigned char *>(pixels.as_raw_ptr()), pixels.len());
+    return ImageData::rgba8_srgb(width, height, rgba, options.density)
+        .map_err([](auto error) {
+            return ImageReadError { ImageReadStage::Pixels, {}, Some(error) };
+        });
 }
 
 auto ImageReader::read(ref<rstd::path::Path> path) const -> Result<ImageData, ImageReadError> {

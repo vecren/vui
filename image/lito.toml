@@ -10,3 +10,4 @@ archive = "vui-image"
 
 [dependencies]
 vui = { workspace = true, pub = true }
+liimage = { version = "0.1.0" }
