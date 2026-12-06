@@ -31,6 +31,7 @@ enum class NodeStyleField {
     TextInputAction,
     LinearLayout,
     Weight,
+    RetainDrawChildren,
     Count
 };
 class NodeStylePatch {
@@ -121,6 +122,8 @@ class NodeStylePatch {
             patch.fields_ |= bit(NodeStyleField::ZIndex);
         if (before.text_input_action != value.text_input_action)
             patch.fields_ |= bit(NodeStyleField::TextInputAction);
+        if (before.retain_draw_children != value.retain_draw_children)
+            patch.fields_ |= bit(NodeStyleField::RetainDrawChildren);
         patch.value_ = rstd::move(value);
         return patch;
     }
@@ -184,6 +187,8 @@ class NodeStylePatch {
             current.z_index = value_.z_index;
         if (contains(NodeStyleField::TextInputAction))
             current.text_input_action = value_.text_input_action;
+        if (contains(NodeStyleField::RetainDrawChildren))
+            current.retain_draw_children = value_.retain_draw_children;
         return current;
     }
 };

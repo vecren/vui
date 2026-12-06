@@ -2674,6 +2674,8 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                 style.horizontal(Alignment::Stretch);
             else
                 style.vertical(Alignment::Stretch);
+            auto body_style = style.build();
+            body_style.retain_draw_children = true;
             auto actions = semantics_action_mask(SemanticsAction::Focus);
             if (options.user_scroll_enabled)
                 actions |= semantics_action_mask(SemanticsAction::ScrollForward) |
@@ -2685,7 +2687,7 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
                 collection.columns = Some(horizontal ? content.count() : Index(1));
             }
             return with_semantics(
-                scroll_view(rstd::move(body).style(style.build()), scroll, source),
+                scroll_view(rstd::move(body).style(body_style), scroll, source),
                 { .role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection) });
         },
         source);

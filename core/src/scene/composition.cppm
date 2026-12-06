@@ -75,6 +75,7 @@ struct RenderProperties {
     Transform layout_clip_transform;
     Transform clip_transform;
     Transform child_transform;
+    // Keep independent child recordings even inside another retained subtree.
     bool retain_children {};
     GraphicsLayers graphics_layers;
     Clip layer_viewport_clip, layer_layout_clip;
@@ -200,7 +201,9 @@ class RenderScene {
         auto replay() const -> SubtreeReplay {
             const auto cost = static_cast<Index>(
                 rstd::cmp::min(Serial(self_replay_cost) + child_replay_cost, Serial(replay_cost_cap)));
-            return { replay_revision, content_local && node->properties.opacity == 1 && !nonlocal_children && cost < replay_cost_cap, replay_depth, cost };
+            const bool local = content_local && !node->properties.retain_children && node->properties.opacity == 1 &&
+                               !nonlocal_children && cost < replay_cost_cap;
+            return { replay_revision, local, replay_depth, cost };
         }
 
         void prepare_content() {

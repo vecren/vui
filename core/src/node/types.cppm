@@ -78,6 +78,7 @@ struct NodeStyle {
     Color paint_color { 1, 1, 1, 1 };
     Scalar z_index {};
     TextInputAction text_input_action {};
+    bool retain_draw_children {};
     friend auto operator==(const NodeStyle &, const NodeStyle &) -> bool = default;
     auto valid() const -> bool {
         return layout.valid() && background.valid() && content_tint.valid() && paint_color.valid() && finite(radius) &&

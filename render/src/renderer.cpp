@@ -402,6 +402,7 @@ struct RetainedCull {
     Vec<RetainedClipKey> ancestors;
     Vec<Index> visible;
     Vec<Batch> batches;
+    Point translation;
     Serial surface_culled {}, clip_culled {};
     bool all_visible {}, clip_elision {};
 
@@ -429,9 +430,10 @@ struct RetainedCull {
         }
     }
 
-    auto matches(slice<ClipInstance> clips, Index inherited, bool elision) const -> bool {
-        if (elision != clip_elision)
+    auto matches(slice<ClipInstance> clips, const FrameDrawPlacement &placement, bool elision) const -> bool {
+        if (translation != placement.translation || elision != clip_elision)
             return false;
+        auto inherited = placement.inherited_clip;
         for (const auto &key : ancestors) {
             if (inherited == no_clip || !key.matches(clips[usize(inherited)]))
                 return false;
@@ -440,9 +442,12 @@ struct RetainedCull {
         return inherited == no_clip;
     }
 
-    static auto capture(slice<ClipInstance> clips, Index inherited, bool elision) -> Option<RetainedCull> {
+    static auto capture(slice<ClipInstance> clips, const FrameDrawPlacement &placement, bool elision)
+        -> Option<RetainedCull> {
         RetainedCull result;
+        result.translation = placement.translation;
         result.clip_elision = elision;
+        auto inherited = placement.inherited_clip;
         while (inherited != no_clip) {
             if (usize(inherited) >= clips.len())
                 return None();
@@ -456,18 +461,32 @@ struct RetainedCull {
     }
 };
 struct RetainedDrawBlock {
-    Point translation;
+    struct PlacementRun {
+        usize end;
+        Point origin;
+    };
+    struct SnappedImage {
+        usize index;
+        Rect destination;
+        Transform transform;
+    };
+    struct LocalGradient {
+        Gradient gradient;
+        Transform draw, paint;
+    };
     Vec<PaintItem> items;
+    Vec<PlacementRun> placements;
+    Vec<SnappedImage> snapped_images;
     Vec<FramePath> paths;
-    Vec<FrameGradient> gradients;
+    Vec<LocalGradient> gradients;
     Option<RetainedCull> cull;
     Serial used {};
-    bool ready {}, shape_clips {};
+    bool shape_clips {};
 };
 struct DrawBlockUse {
     usize begin, end;
     Serial retained_id;
-    Index inherited_clip;
+    FrameDrawPlacement placement;
     bool culled;
 };
 class DrawBlockCache {
@@ -1278,15 +1297,41 @@ auto copy_frame_path(const FramePath &path) -> FramePath {
 }
 
 void replay_resolved_block(OwnedFrame &frame, Vec<PaintItem> &items, const RetainedDrawBlock &block,
-                           const FrameDrawPlacement &placement, bool culled) {
+                           const FrameDrawPlacement &placement, Scalar scale_x, Scalar scale_y, bool culled) {
     const auto first = items.len();
     auto path_base = Index(frame.paths.len().to_primitive());
     auto gradient_base = float(frame.gradients.len().to_primitive());
     for (const auto &path : block.paths)
         frame.paths.push(copy_frame_path(path));
     for (const auto &gradient : block.gradients)
-        frame.gradients.push({ Gradient(gradient.gradient), gradient.to_world });
-    auto place = [&](PaintItem &item) {
+        frame.gradients.push({ Gradient(gradient.gradient), placement.map_transform(gradient.draw) * gradient.paint });
+    const bool translated = placement.translation != Point {};
+    usize run {}, placed_until {}, snap {};
+    float tx {}, ty {};
+    auto place = [&](PaintItem &item, usize index) {
+        if (translated) {
+            if (index >= placed_until) {
+                while (index >= block.placements[run].end)
+                    ++run;
+                const auto origin = block.placements[run].origin;
+                const auto transform = placement.map_transform({ .tx = origin.x, .ty = origin.y });
+                placed_until = block.placements[run].end;
+                tx = float(transform.tx);
+                ty = float(transform.ty);
+            }
+            item.data.row0[2] = tx;
+            item.data.row1[2] = ty;
+        }
+        while (snap < block.snapped_images.len()) {
+            const auto &image = block.snapped_images[snap];
+            if (image.index > index)
+                break;
+            ++snap;
+            if (image.index == index) {
+                rectangle_values(item.data.rect, image_raster_destination(image.destination, placement.map_transform(image.transform), scale_x, scale_y));
+                break;
+            }
+        }
         item.clip = placement.map_clip(item.clip);
         if (item.kind == DrawKind::Path)
             item.resource_index += path_base;
@@ -1298,13 +1343,14 @@ void replay_resolved_block(OwnedFrame &frame, Vec<PaintItem> &items, const Retai
         items.reserve(block.cull->visible.len());
         for (auto i : block.cull->visible) {
             auto item = block.items[usize(i)];
-            place(item);
+            place(item, usize(i));
             items.push(rstd::move(item));
         }
     } else {
         items.extend_from_slice(block.items.as_slice());
+        usize index {};
         for (auto &item : items.deref_mut().subslice(first, block.items.len()))
-            place(item);
+            place(item, index++);
     }
     if (culled && frame.options.batching) {
         for (const auto &batch : block.cull->batches) {
@@ -1416,7 +1462,12 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
     for (auto pass = usize(first_pass); pass < frame.plan.pass_count(); ++pass) {
         Vec<PaintItem> items;
         Vec<DrawBlockUse> runs;
-        auto resolve_draw = [&](const FrameDraw &draw, const FrameDrawPlacement &placement) -> Result<empty, Error> {
+        struct LocalDraw {
+            RetainedDrawBlock &block;
+            Transform transform;
+        };
+        auto resolve_draw = [&](const FrameDraw &draw, const FrameDrawPlacement &placement, LocalDraw *local = nullptr) -> Result<empty, Error> {
+            auto &output = local ? local->block.items : items;
             PaintItem item;
             item.data.surface[0] = static_cast<float>(surface.logical_size.width);
             item.data.surface[1] = static_cast<float>(surface.logical_size.height);
@@ -1431,13 +1482,25 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
             };
             auto gradient = [&](const GradientPaint &paint, Transform to_world) {
                 item.gradient = true;
-                item.data.uv[3] = float(frame.gradients.len().to_primitive() + 1);
-                frame.gradients.push({ Gradient(paint.gradient), to_world * paint.transform });
+                if (local) {
+                    auto &gradients = local->block.gradients;
+                    item.data.uv[3] = float(gradients.len().to_primitive() + 1);
+                    gradients.push({ Gradient(paint.gradient), to_world, paint.transform });
+                } else {
+                    item.data.uv[3] = float(frame.gradients.len().to_primitive() + 1);
+                    frame.gradients.push({ Gradient(paint.gradient), to_world * paint.transform });
+                }
                 color(paint.modulation);
+            };
+            auto map_transform = [&](Transform transform) {
+                if (!local)
+                    return placement.map_transform(transform);
+                local->transform = transform;
+                return transform;
             };
             auto image_geometry = [&](const auto &value, Index width, Index height, Transform transform) {
                 item.kind = DrawKind::Image;
-                frame.has_images = true;
+                frame.has_images |= !local;
                 item.blend = value.blend;
                 item.sampling = value.sampling;
                 item.data.image_edges = static_cast<unsigned>(value.edges);
@@ -1445,7 +1508,9 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 color(value.tint);
                 item.clip = placement.map_clip(value.clip);
                 transform_values(item.data, transform);
-                const auto destination = value.snap_to_pixel
+                if (local && value.snap_to_pixel)
+                    local->block.snapped_images.push({ output.len(), value.destination, transform });
+                const auto destination = value.snap_to_pixel && !local
                                              ? image_raster_destination(value.destination, transform, scale_x, scale_y)
                                              : value.destination;
                 rectangle_values(item.data.rect, destination);
@@ -1461,7 +1526,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
             };
             if (draw.is_Shape()) {
                 const auto &value = draw.as_Shape();
-                const auto transform = placement.map_transform(value.transform);
+                const auto transform = map_transform(value.transform);
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.shape);
                 color(value.color);
                 transform_values(item.data, transform);
@@ -1480,7 +1545,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 const auto &value = draw.as_LinearWave();
                 const auto &wave = value.stroke;
                 rectangle_values(item.data.rect, wave.bounds());
-                transform_values(item.data, placement.map_transform(value.transform));
+                transform_values(item.data, map_transform(value.transform));
                 color(value.color);
                 item.clip = placement.map_clip(value.clip);
                 item.data.params[0] = linear_wave_shape;
@@ -1494,14 +1559,15 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 item.data.radial[3] = static_cast<float>(wave.wavelength);
             } else if (draw.is_Path()) {
                 const auto &value = draw.as_Path();
-                const auto transform = placement.map_transform(value.transform);
+                const auto transform = map_transform(value.transform);
                 const auto bounds =
                     value.stroke ? value.stroke->bounds(value.path.bounds(), transform) : value.path.bounds();
                 if (!bounds.valid() || bounds.width == 0 || bounds.height == 0 || transform.inverse().is_none())
                     return Ok(empty {});
                 item.kind = DrawKind::Path;
-                item.resource_index = static_cast<Index>(frame.paths.len().to_primitive());
-                frame.paths.push(
+                auto &paths = local ? local->block.paths : frame.paths;
+                item.resource_index = static_cast<Index>(paths.len().to_primitive());
+                paths.push(
                     FramePath { Path(value.path), value.stroke ? Some(value.stroke->clone()) : Option<PathStroke> {} });
                 rectangle_values(item.data.rect, bounds);
                 transform_values(item.data, transform);
@@ -1518,7 +1584,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 item.data.params[1] = -2 - static_cast<float>(value.sigma);
                 item.data.image_edges = value.outer ? 1 : 0;
                 color(value.color);
-                transform_values(item.data, placement.map_transform(value.transform));
+                transform_values(item.data, map_transform(value.transform));
                 item.clip = placement.map_clip(value.clip);
             } else if (draw.is_BackdropBlur()) {
                 const auto &value = draw.as_BackdropBlur();
@@ -1578,7 +1644,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 item.clip = value.clip;
             } else if (draw.is_Image()) {
                 const auto &value = draw.as_Image();
-                const auto transform = placement.map_transform(value.transform);
+                const auto transform = map_transform(value.transform);
                 if (!value.destination.width || !value.destination.height || transform.inverse().is_none())
                     return Ok(empty {});
                 item.image_id = value.data.id();
@@ -1644,7 +1710,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 }
             } else if (draw.is_Text()) {
                 const auto &value = draw.as_Text();
-                const auto transform = placement.map_transform(value.transform);
+                const auto transform = map_transform(value.transform);
                 if (!value.effects.valid())
                     return Err(Error { Stage::Unsupported });
                 if (transform.inverse().is_none())
@@ -1679,6 +1745,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                         auto bitmap_scale = surface.scale;
                         vectext::GlyphRasterOptions raster_options;
                         if (native) {
+                            // Raster phase is local; the vertex shader snaps the placed quad.
                             raster_options = font.native_raster_options(value.layout.hinting(), bitmap_scale);
                             const auto local_x = (value.origin.x + glyph.position.x) * bitmap_scale;
                             const auto quarter_x = local_x * 4;
@@ -1720,13 +1787,13 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                         item.data.uv[1] = float(entry.y - 1) / page.height;
                         item.data.uv[2] = float(entry.width + 2) / page.width;
                         item.data.uv[3] = float(entry.height + 2) / page.height;
-                        items.push(PaintItem(item));
+                        output.push(PaintItem(item));
                     }
                 }
                 return Ok(empty {});
             } else
                 return Err(Error { Stage::Unsupported });
-            items.push(rstd::move(item));
+            output.push(rstd::move(item));
             return Ok(empty {});
         };
         auto resolve_block = [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement, Serial id, slice<ClipInstance> local_clips) -> Result<empty, Error> {
@@ -1735,24 +1802,20 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                     rstd_try(resolve_draw(draw, world));
                 return Ok(empty {});
             };
-            if (!id || !frame.options.retain_draw_blocks)
+            const auto bounded = [](Scalar value) {
+                return value >= -0x1p60 && value <= 0x1p60;
+            };
+            if (!id || !frame.options.retain_draw_blocks ||
+                !bounded(placement.translation.x) || !bounded(placement.translation.y))
                 return resolve(placement);
             const auto begin = items.len();
             auto *block = retained.get(id);
-            if (block && retained.touched(*block))
-                return resolve(placement);
-            if (block && block->translation != placement.translation) {
-                // Wait for a repeated placement before retaining the expanded items of a moving block.
-                RetainedDrawBlock moving;
-                moving.translation = placement.translation;
-                retained.insert(id, rstd::move(moving));
-                return resolve(placement);
-            }
-            if (block && block->ready) {
+            if (block) {
+                const bool first_use = !retained.touched(*block);
                 const auto count = block->items.len().to_primitive();
                 const bool cull_hit =
                     frame.options.culling && block->cull &&
-                    block->cull->matches(frame.plan.clips(), placement.inherited_clip, frame.options.clip_elision);
+                    block->cull->matches(frame.plan.clips(), placement, frame.options.clip_elision);
                 ++frame.stats->retained_resolve_hits;
                 frame.stats->retained_resolve_items += count;
                 if (cull_hit) {
@@ -1762,9 +1825,11 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                     frame.stats->surface_culled += block->cull->surface_culled;
                     frame.stats->clip_culled += block->cull->clip_culled;
                 }
-                replay_resolved_block(frame, items, *block, placement, cull_hit);
+                replay_resolved_block(frame, items, *block, placement, scale_x, scale_y, cull_hit);
                 retained.touch(*block);
-                runs.push({ begin, items.len(), id, placement.inherited_clip, cull_hit });
+                // A second placement can replay the items but cannot replace the first cull snapshot.
+                if (first_use || cull_hit)
+                    runs.push({ begin, items.len(), id, placement, cull_hit });
                 return Ok(empty {});
             }
             // Effects, external textures, and resident binding requests are resolved per frame.
@@ -1772,38 +1837,34 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 if (draw.is_Composite() || draw.is_BackdropBlur() || draw.is_BackdropEffect() || draw.is_Effect() ||
                     draw.is_External() || draw.is_ResidentImage())
                     return resolve(placement);
-            const auto path_base = frame.paths.len();
-            const auto gradient_base = frame.gradients.len();
-            rstd_try(resolve({ placement.translation }));
-            const auto count = items.len() - begin;
-            const auto paths = frame.paths.as_slice().subslice(path_base, frame.paths.len() - path_base);
-            const auto gradients =
-                frame.gradients.as_slice().subslice(gradient_base, frame.gradients.len() - gradient_base);
             RetainedDrawBlock prepared;
-            prepared.translation = placement.translation;
-            prepared.ready = true;
             prepared.shape_clips = true;
             for (const auto &clip : local_clips)
                 prepared.shape_clips &= !clip.path;
-            prepared.items.reserve(count);
-            prepared.paths.reserve(paths.len());
-            prepared.gradients.reserve(gradients.len());
-            for (const auto &path : paths)
-                prepared.paths.push(copy_frame_path(path));
-            for (const auto &gradient : gradients)
-                prepared.gradients.push({ Gradient(gradient.gradient), gradient.to_world });
-            for (auto i = begin; i < items.len(); ++i) {
-                auto &item = items[i];
-                auto portable = item;
-                if (portable.kind == DrawKind::Path)
-                    portable.resource_index -= Index(path_base.to_primitive());
-                if (portable.gradient)
-                    portable.data.uv[3] -= float(gradient_base.to_primitive());
-                prepared.items.push(rstd::move(portable));
-                item.clip = placement.map_clip(item.clip);
+            for (const auto &draw : draws) {
+                const auto start = prepared.items.len();
+                LocalDraw local { prepared, {} };
+                auto result = resolve_draw(draw, {}, &local);
+                const auto &t = local.transform;
+                const auto det = t.a * t.d - t.b * t.c;
+                // An extreme transform can make inversion depend on translation overflow.
+                if (!bounded(t.a) || !bounded(t.b) || !bounded(t.c) || !bounded(t.d) ||
+                    !bounded(t.tx) || !bounded(t.ty) || (det != 0 && __builtin_fabs(det) < 0x1p-60))
+                    return resolve(placement);
+                rstd_try(rstd::move(result));
+                const auto end = prepared.items.len();
+                if (start == end)
+                    continue;
+                const Point origin { t.tx, t.ty };
+                if (!prepared.placements.is_empty() &&
+                    prepared.placements[prepared.placements.len() - usize(1)].origin == origin)
+                    prepared.placements[prepared.placements.len() - usize(1)].end = end;
+                else
+                    prepared.placements.push({ end, origin });
             }
+            replay_resolved_block(frame, items, prepared, placement, scale_x, scale_y, false);
             retained.insert(id, rstd::move(prepared));
-            runs.push({ begin, items.len(), id, placement.inherited_clip, false });
+            runs.push({ begin, items.len(), id, placement, false });
             return Ok(empty {});
         };
         rstd_try(frame.plan.for_each_draw_block(static_cast<Index>(pass.to_primitive()),
@@ -1894,7 +1955,7 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
                 rstd_try(scan(run.begin, run.end, nullptr));
                 continue;
             }
-            auto result = RetainedCull::capture(frame.plan.clips(), run.inherited_clip, frame.options.clip_elision);
+            auto result = RetainedCull::capture(frame.plan.clips(), run.placement, frame.options.clip_elision);
             const auto surface_culled = frame.stats->surface_culled;
             const auto clip_culled = frame.stats->clip_culled;
             rstd_try(scan(run.begin, run.end, result ? &*result : nullptr));
