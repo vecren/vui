@@ -2,6 +2,7 @@ export module vui:state.graph;
 import rstd;
 import ligraph;
 import :state.tracking;
+import :memory;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 
@@ -47,21 +48,11 @@ struct StateDiagnostic {
     Vec<NodeId> path;
     String name;
 };
-struct Payload {
-    virtual ~Payload() = default;
-    virtual auto type() const -> rstd::any::TypeId = 0;
-    virtual auto address() const -> const void * = 0;
-};
-using SharedValue = Rc<Payload>;
+using SharedValue = Rc<rstd::dyn<rstd::any::Any>>;
 template <class T>
-struct StoredValue final : Payload {
-    T value;
-    explicit StoredValue(T data) : value(rstd::move(data)) {}
-    auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
-    auto address() const -> const void * override { return &value; }
-};
-template <class T>
-auto store(T value) -> SharedValue { return SharedValue(new StoredValue<T>(rstd::move(value))); }
+auto store(T value) -> SharedValue {
+    return rstd::rc::make_rc_in<rstd::dyn<rstd::any::Any>>(memory_allocator(MemoryKind::Composition), rstd::move(value));
+}
 template <class T>
 class ValueSnapshot {
     SharedValue value_;
@@ -76,8 +67,8 @@ class ValueSnapshot {
         : value_(rstd::move(value)), version_(version), epoch_(epoch) {}
 
   public:
-    auto value() const -> const T & { return *static_cast<const T *>(value_->address()); }
-    auto operator->() const & -> const T * { return static_cast<const T *>(value_->address()); }
+    auto value() const -> const T & { return *rstd::any::downcast_ref<T>(value_.deref()).unwrap(); }
+    auto operator->() const & -> const T * { return &value(); }
     auto operator->() const && -> const T * = delete;
     auto version() const -> Version { return version_; }
     auto epoch() const -> Version { return epoch_; }
@@ -116,10 +107,11 @@ struct Observer {
     NodeId value;
     bool active { true }, pending {};
     InvalidationReason reason { InvalidationReason::Changed };
-    Box<rstd::dyn<rstd::FnMut<void(Invalidation)>>> schedule;
+    Box<rstd::dyn<rstd::FnMut<void(Invalidation)>>, rstd::alloc::SharedAllocator> schedule;
     template <class F>
     Observer(NodeId id, F callback)
-        : value(id), schedule(Box<rstd::dyn<rstd::FnMut<void(Invalidation)>>>::make(rstd::move(callback))) {}
+        : value(id), schedule(decltype(schedule)::make_in(memory_allocator(MemoryKind::Composition),
+                                                        rstd::move(callback))) {}
 };
 class Subscription {
     Rc<Observer> observer_;
@@ -172,10 +164,10 @@ struct GraphData {
     Version id {}, epoch { 1 }, propagation {};
     GraphLimits limits;
     GraphStats stats;
-    Vec<Slot> slots;
-    Vec<Rc<Observer>> observers;
+    MemoryVector<Slot> slots { memory_allocator(MemoryKind::Composition) };
+    MemoryVector<Rc<Observer>> observers { memory_allocator(MemoryKind::Composition) };
     Vec<StateDiagnostic> diagnostics;
-    Vec<NodeId> evaluating;
+    MemoryVector<NodeId> evaluating { memory_allocator(MemoryKind::Composition) };
     unsigned reads {};
     unsigned observations {};
     unsigned write_blocks {};
@@ -259,7 +251,7 @@ struct GraphData {
         if (busy())
             return;
         notifying = true;
-        auto batch = Vec<Rc<Observer>> {};
+        MemoryVector<Rc<Observer>> batch { memory_allocator(MemoryKind::Composition) };
         for (auto &observer : observers)
             if (observer.get()->active && observer.get()->pending)
                 batch.push(observer.clone());
@@ -470,7 +462,7 @@ class EvalContext {
 };
 auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
     struct StackGuard {
-        Vec<NodeId> &stack;
+        MemoryVector<NodeId> &stack;
         usize size;
         ~StackGuard() {
             while (stack.len() > size)
@@ -650,7 +642,7 @@ auto GraphView::watch(NodeId value, F callback) const -> Result<Subscription, St
         return Err(*error);
     if (data.get()->observers.len() >= data.get()->limits.observers)
         return Err(StateError::Capacity);
-    auto observer = rstd::rc::make_rc<Observer>(value, rstd::move(callback));
+    auto observer = rstd::rc::make_rc_in<Observer>(memory_allocator(MemoryKind::Composition), value, rstd::move(callback));
     data.get()->observers.push(observer.clone());
     data.get()->stats.observers = data.get()->observers.len();
     return Ok(Subscription(rstd::move(observer), data.downgrade()));
@@ -911,9 +903,11 @@ auto allocate_node(Rc<GraphData> &data, Equal comparison, NodeOptions options, b
         data.get()->slots.push({});
     NodeId id { data.get()->id, data.get()->slots[slot].generation, slot };
     auto equal = [comparison = rstd::move(comparison)](const SharedValue &a, const SharedValue &b) {
-        return comparison(*static_cast<const T *>(a->address()), *static_cast<const T *>(b->address()));
+        return comparison(*rstd::any::downcast_ref<T>(a.deref()).unwrap(),
+                          *rstd::any::downcast_ref<T>(b.deref()).unwrap());
     };
-    auto node = rstd::rc::make_rc<Node>(id, rstd::any::TypeId::of<T>(), rstd::move(equal), rstd::move(options));
+    auto node = rstd::rc::make_rc_in<Node>(memory_allocator(MemoryKind::Composition), id, rstd::any::TypeId::of<T>(),
+                                           rstd::move(equal), rstd::move(options));
     data.get()->slots[slot].node = node;
     ++data.get()->stats.nodes;
     return Ok(rstd::move(node));
@@ -1035,7 +1029,8 @@ class ObservationBatch {
             return Err(*error);
         if (data_.get()->observers.len() + observers_.len() >= data_.get()->limits.observers)
             return Err(StateError::Capacity);
-        auto observer = rstd::rc::make_rc<Observer>(value.id(), rstd::move(callback));
+        auto observer = rstd::rc::make_rc_in<Observer>(memory_allocator(MemoryKind::Composition), value.id(),
+                                                       rstd::move(callback));
         observers_.push(observer.clone());
         data_.get()->observers.reserve(observers_.len());
         return Ok(Subscription(rstd::move(observer), data_.downgrade()));
@@ -1045,7 +1040,8 @@ class Graph {
     Rc<GraphData> data_;
 
   public:
-    explicit Graph(GraphLimits limits = {}) : data_(rstd::rc::make_rc<GraphData>(limits)) {}
+    explicit Graph(GraphLimits limits = {})
+        : data_(rstd::rc::make_rc_in<GraphData>(memory_allocator(MemoryKind::Composition), limits)) {}
     Graph(const Graph &) = delete;
     ~Graph() {
         if (!data_.get()->closed) {

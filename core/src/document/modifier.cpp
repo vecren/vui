@@ -1,5 +1,6 @@
 module vui;
 import :document.interface;
+import :document.memory;
 using namespace rstd::prelude;
 
 namespace vui {
@@ -266,7 +267,7 @@ auto UiDocument::set_modifier_order(UiId id, Vec<NodeStateKey> order) -> Result<
             reordered |= node->modifiers[i].role != order[i];
     if (!reordered)
         return Ok(empty {});
-    Vec<DocumentModifier> entries;
+    detail::DocumentVector<DocumentModifier> entries { detail::document_allocator() };
     for (auto role : order)
         for (usize i {}; i < node->modifiers.len(); ++i)
             if (node->modifiers[i].role == role) {

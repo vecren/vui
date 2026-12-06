@@ -1,4 +1,5 @@
 export module vui:document.phase;
+import :document.memory;
 import :state.graph;
 import :state.tracking;
 import :node.types;
@@ -27,8 +28,8 @@ struct DocumentPhaseObservation {
     UiPhase phase;
     Serial mount {};
     bool active {}, pending {};
-    Vec<DocumentPhaseDependency> dependencies;
-    Vec<state::Subscription> subscriptions;
+    detail::DocumentVector<DocumentPhaseDependency> dependencies { detail::document_allocator() };
+    detail::DocumentVector<state::Subscription> subscriptions { detail::document_allocator() };
     DocumentPhaseObservation(UiId node, UiPhase stage, Serial generation)
         : target(node), phase(stage), mount(generation) {}
     void close() {
@@ -48,13 +49,13 @@ class DocumentPhaseTransaction {
         state::StateWriteGuard guard;
         state::Version epoch;
     };
-    Vec<Protection> protections_;
-    Vec<UiPhaseDiagnostic> &diagnostics_;
+    detail::DocumentVector<Protection> protections_ { detail::document_allocator() };
+    detail::DocumentVector<UiPhaseDiagnostic> &diagnostics_;
 
   public:
-    Vec<DocumentPhaseCandidate> candidates;
+    detail::DocumentVector<DocumentPhaseCandidate> candidates { detail::document_allocator() };
     bool published {};
-    explicit DocumentPhaseTransaction(Vec<UiPhaseDiagnostic> &diagnostics) : diagnostics_(diagnostics) {}
+    explicit DocumentPhaseTransaction(detail::DocumentVector<UiPhaseDiagnostic> &diagnostics) : diagnostics_(diagnostics) {}
     auto protect(state::GraphView graph) -> Option<state::StateError>;
     void report(UiId node, UiPhase phase, state::StateError error);
     void stage(Rc<DocumentPhaseObservation> observation, bool completed);
@@ -69,7 +70,7 @@ class DocumentPhaseReadScope final : public state::ReadObserver {
 
   public:
     DocumentPhaseReadScope(DocumentPhaseTransaction &transaction, UiId node, UiPhase phase, Serial mount, bool previous)
-        : transaction_(transaction), observation_(rstd::rc::make_rc<DocumentPhaseObservation>(node, phase, mount)),
+        : transaction_(transaction), observation_(rstd::rc::make_rc_in<DocumentPhaseObservation>(detail::document_allocator(), node, phase, mount)),
           previous_(previous) {}
     DocumentPhaseReadScope(const DocumentPhaseReadScope &) = delete;
     DocumentPhaseReadScope(DocumentPhaseReadScope &&) = delete;

@@ -1,5 +1,6 @@
 module vui;
 import :document.interface;
+import :document.memory;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 
@@ -94,7 +95,7 @@ void UiDocument::schedule_phase(Rc<DocumentPhaseObservation> observation) {
 }
 
 void UiDocument::apply_phase_invalidations() {
-    auto pending = rstd::exchange(phase_invalidations_, Vec<rstd::rc::Weak<DocumentPhaseObservation>> {});
+    auto pending = rstd::exchange(phase_invalidations_, decltype(phase_invalidations_)(detail::document_allocator()));
     for (const auto &weak : pending) {
         auto observation = weak.upgrade();
         if (observation.is_none())

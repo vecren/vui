@@ -2,6 +2,7 @@ module;
 #include <rstd/macro.hpp>
 module vui.render;
 import :path_clip_mesh;
+import :memory;
 import vui.path_geometry;
 
 using namespace rstd::prelude;
@@ -69,17 +70,19 @@ struct Span {
 };
 
 class ClipSweep {
-    Vec<Node> nodes_;
-    Vec<Edge> edges_;
-    Vec<Index> active_;
+    MemoryVector<Node> nodes_ = frame_vector<Node>();
+    MemoryVector<Edge> edges_ = frame_vector<Edge>();
+    MemoryVector<Index> active_ = frame_vector<Index>();
     struct CrossingEdge {
         Index index;
         Scalar low_x, high_x;
     };
-    Vec<CrossingEdge> projected_, top_order_;
-    Vec<Index> order_;
-    Vec<Scalar> cuts_;
-    Vec<Span> open_, next_;
+    MemoryVector<CrossingEdge> projected_ = frame_vector<CrossingEdge>();
+    MemoryVector<CrossingEdge> top_order_ = frame_vector<CrossingEdge>();
+    MemoryVector<Index> order_ = frame_vector<Index>();
+    MemoryVector<Scalar> cuts_ = frame_vector<Scalar>();
+    MemoryVector<Span> open_ = frame_vector<Span>();
+    MemoryVector<Span> next_ = frame_vector<Span>();
     PathMesh mesh_;
     usize max_vertices_;
     Index roots_ {}, inside_roots_ {};
@@ -298,7 +301,8 @@ class ClipSweep {
         rstd::slice_::sort_unstable_by_key(edges_.as_mut_slice().as_mut_ref(), [](const Edge &edge) {
             return edge.low;
         });
-        auto endpoints = Vec<Grid>::with_capacity(edges_.len() * usize(2));
+        auto endpoints = MemoryVector<Grid>::with_capacity_in(edges_.len() * usize(2),
+                                                               memory_allocator(MemoryKind::RenderFrame));
         for (const auto &edge : edges_) {
             endpoints.push(Grid(edge.low));
             endpoints.push(Grid(edge.high));

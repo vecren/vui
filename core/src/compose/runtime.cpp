@@ -1,7 +1,11 @@
 module vui.compose;
 import :modifier.chain;
+import :types;
 import :runtime;
 using namespace rstd::prelude;
+using vui::compose::detail::make_composition_rc;
+using vui::compose::detail::composition_allocator;
+using vui::compose::detail::CompositionBox;
 using namespace rstd::literals;
 using rstd::rc::Rc;
 
@@ -428,7 +432,7 @@ auto ComposeBuild::capture_item_state(const ComposeInstance &instance) -> Compos
                 if (payload.is_err())
                     return Err(payload.unwrap_err());
                 if (!values)
-                    values = rstd::rc::make_rc<SavedItemValues>();
+                    values = make_composition_rc<SavedItemValues>();
                 values.get()->values.push({ SavedAddress(slot.address), payload.unwrap() });
             }
         }
@@ -496,7 +500,7 @@ auto ComposeBuild::stage_saved_items(ComposeDraft &draft) -> ComposeResult<empty
                 return Err(rstd::move(error));
             }
             writers.push(&source);
-            current.new_saved_activation = rstd::rc::make_rc<SavedItemActivation>(SavedItemActivation { Key(source.key) });
+            current.new_saved_activation = make_composition_rc<SavedItemActivation>(SavedItemActivation { Key(source.key) });
         }
         for (auto &child : current.children) {
             auto result = self(self, *child.get());
@@ -694,12 +698,12 @@ auto CompositionContext::group(Key key, Serial site, rstd::source_location sourc
 
 auto CompositionContext::node(Key key) -> ComposeResult<NodeRef> {
     auto slot = draft_.memory<Rc<NodeLink>>(MemoryKind::Node, rstd::move(key), []() -> ComposeResult<Rc<NodeLink>> {
-        return Ok(rstd::rc::make_rc<NodeLink>());
+        return Ok(make_composition_rc<NodeLink>());
     });
     if (slot.is_err())
         return Err(slot.unwrap_err());
     auto owned = slot.unwrap();
-    return Ok(NodeRef(static_cast<MemoryValue<Rc<NodeLink>> &>(*owned.get()->payload.get()).value.clone()));
+    return Ok(NodeRef(owned.get()->payload.get()->get<Rc<NodeLink>>().clone()));
 }
 
 auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, source_location source,
@@ -714,10 +718,10 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
             break;
         }
     if (!scope)
-        scope = rstd::rc::make_rc<ScopeState>();
+        scope = make_composition_rc<ScopeState>();
     draft_.calls.push({ CallIdentity(identity), type, scope.downgrade() });
 
-    auto data = rstd::rc::make_rc<ElementData>();
+    auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Component;
     data.get()->identity = Some(rstd::move(identity));
     data.get()->component_type = type;
@@ -750,7 +754,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
             }
         }
     }
-    auto staged = Box<ScopeDraft>::make(scope);
+    auto staged = CompositionBox<ScopeDraft>::make_in(composition_allocator(), scope);
     const SavedPathFrame frame { saved_.path, data.get(), usize() };
     auto saved = saved_;
     if (saved.item)
@@ -899,7 +903,7 @@ auto CompositionRuntime::resolve(ComposeDraft &draft, const UiDocument::Prepared
 static auto refresh_subtree(ComposeInstance &group) -> bool {
     const auto &data = group.element.data();
     Vec<usize> movable_children;
-    Vec<LocalRead> reads;
+    MemoryVector<LocalRead> reads { composition_allocator() };
     const auto append = [&](const LocalRead &read) {
         for (const auto &prior : reads)
             if (prior.fallback.identity() == read.fallback.identity() && prior.value.same_value(read.value))
@@ -954,7 +958,7 @@ void SlotTable::refresh_parents(Serial anchor) {
     }
 }
 
-auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial parent, usize position,
+auto CompositionRuntime::commit(ComposeDraft &draft, MemoryVector<OldScope> &old, Serial parent, usize position,
                                 UiCollectTrace *trace, bool speculative, const rstd::source_location *component) -> bool {
     auto &instance = *draft.instance.get();
     auto &slots = *slots_.get();
@@ -996,7 +1000,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, Vec<OldScope> &old, Serial 
     }
     if (draft.detached_environment) {
         if (!instance.detached_children)
-            instance.detached_children = Some(Box<DetachedChildStore>::make());
+            instance.detached_children = Some(CompositionBox<DetachedChildStore>::make_in(composition_allocator()));
         instance.detached_children->get()->environment = draft.detached_environment.unwrap();
     }
     if (instance.subcompose_index &&
@@ -1238,7 +1242,7 @@ auto CompositionRuntime::publish_detached(ComposeBuild &build, ComposeDraft &tre
     auto published = document.publish(prepared.unwrap());
     if (published.is_err())
         return false;
-    Vec<OldScope> old;
+    MemoryVector<OldScope> old { composition_allocator() };
     resolution.release(*slots_.get());
     commit(tree, old, parent, position, document.collect_trace(), true);
     for (auto &observation : build.observations)
@@ -1314,7 +1318,7 @@ auto CompositionRuntime::submit_slots(const ComposeInstance &parent, Vec<Subcomp
         return Err(ComposeError(ComposeStage::Closed));
     slots_.get()->subcompositions_.insert(
         parent.anchor,
-        rstd::rc::make_rc<SlotTable::SubcomposeRequest>(
+        make_composition_rc<SlotTable::SubcomposeRequest>(
             SlotTable::SubcomposeRequest { rstd::move(slots), rstd::move(committed) }));
     signal.get()->invalidate();
     return Ok(empty {});
@@ -1587,7 +1591,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
     auto content = [&]() -> Element {
         if (!force)
             return root->element;
-        auto data = rstd::rc::make_rc<ElementData>();
+        auto data = make_composition_rc<ElementData>();
         data.get()->kind = ElementKind::Component;
         data.get()->component_type = rstd::any::TypeId::of<RootTag>();
         data.get()->view = content_;
@@ -1663,7 +1667,7 @@ auto CompositionRuntime::perform(UiSession &session) -> ComposeResult<CommitRepo
             return Err(state_error(ready.unwrap_err()));
         observation.batch.finish_reads();
     }
-    Vec<OldScope> old;
+    MemoryVector<OldScope> old { composition_allocator() };
     old.reserve(resolution.scopes);
     auto published = session.document().publish(rstd::move(prepared));
     if (published.is_err())
@@ -1854,7 +1858,7 @@ auto Composition::create(UiSession &session, UiId mount) -> ComposeResult<Compos
     auto claim = document.claim_children(mount);
     if (claim.is_err())
         return Err(ComposeError(ComposeStage::Prepare, Some(claim.unwrap_err())));
-    auto runtime = rstd::rc::make_rc<CompositionRuntime>(document, mount, claim.unwrap());
+    auto runtime = make_composition_rc<CompositionRuntime>(document, mount, claim.unwrap());
     runtime.get()->weak_ = runtime.downgrade();
     auto registered = session.updates().bind(runtime);
     if (registered.is_err())
@@ -1998,7 +2002,8 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
     const auto &committed = instance.subcompose_index;
     const auto count = request ? request->slots.len() : seeds ? seeds->len()
                                                               : instance.children.len();
-    auto next = Box<SubcomposeIndex>::make(SubcomposeIndex::with_capacity(count));
+    auto next = CompositionBox<SubcomposeIndex>::make_in(composition_allocator(),
+        SubcomposeIndex::with_capacity_in(count, composition_allocator()));
     draft.committed_children.reserve(count);
     const auto recycle_parked = [&](const auto &self, const ComposeInstance &item) -> void {
         if (item.element.data().retain_native) {
@@ -2261,7 +2266,7 @@ auto ComposeBuild::reconcile_modifiers(ComposeDraft &draft, const Vec<Rc<Attache
                 auto made = declaration.element->create();
                 if (made.is_err())
                     return at_modifier(made.unwrap_err());
-                slot = rstd::rc::make_rc<AttachedBehaviorSlot>(declaration.element->type(), made.unwrap());
+                slot = make_composition_rc<AttachedBehaviorSlot>(declaration.element->type(), made.unwrap());
             }
             if (owner && slot->node->layout())
                 return at_modifier(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
@@ -2359,12 +2364,12 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             retire(previous);
         previous = rstd::move(indexed);
     }
-    auto plan = rstd::rc::make_rc<ComposeDraft>();
+    auto plan = make_composition_rc<ComposeDraft>();
     auto &draft = *plan.get();
     draft.element = value;
     draft.saveable_read_only = read_only;
     draft.fresh = !previous;
-    draft.instance = previous ? previous.clone() : rstd::rc::make_rc<ComposeInstance>();
+    draft.instance = previous ? previous.clone() : make_composition_rc<ComposeInstance>();
     draft.invalidation = slots->stamp(draft.instance->anchor);
     if (data.saved_item) {
         draft.saved_preview = rstd::move(saved_preview);
@@ -2438,8 +2443,8 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         return Ok(rstd::move(plan));
     }
     if (data.retain_native) {
-        auto scope = draft.instance->scope ? draft.instance->scope.clone() : rstd::rc::make_rc<ScopeState>();
-        draft.scope = Some(Box<ScopeDraft>::make(rstd::move(scope)));
+        auto scope = draft.instance->scope ? draft.instance->scope.clone() : make_composition_rc<ScopeState>();
+        draft.scope = Some(CompositionBox<ScopeDraft>::make_in(composition_allocator(), rstd::move(scope)));
         (**draft.scope).precompose = true;
         draft.output = Some(Element {});
         for (const auto &child : draft.instance->children) {
@@ -2455,7 +2460,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
     Vec<Element> children;
     if (data.kind == ElementKind::Component || data.kind == ElementKind::Movable) {
         auto refresh_modifiers = force;
-        auto scope = draft.instance->scope ? draft.instance->scope.clone() : rstd::rc::make_rc<ScopeState>();
+        auto scope = draft.instance->scope ? draft.instance->scope.clone() : make_composition_rc<ScopeState>();
         const bool locals_changed = !scope->dirty && environment.changed(scope->local_reads.as_slice());
         const bool scope_dirty = scope->dirty || locals_changed;
         const auto activation = !data.precompose && !speculative && (draft.fresh || draft.promoted)
@@ -2506,7 +2511,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 draft.precompose_reserved = true;
             }
             ++evaluations;
-            draft.scope = Some(Box<ScopeDraft>::make(scope));
+            draft.scope = Some(CompositionBox<ScopeDraft>::make_in(composition_allocator(), scope));
             (**draft.scope).precompose = data.precompose || speculative;
             CompositionContext context(*this, **draft.scope, environment, saved);
             const auto trace_len = trace_.entries.len();

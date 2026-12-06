@@ -28,5 +28,6 @@ struct MessageArgument {
 };
 
 auto inspect_message(ref<str> pattern) -> Result<Vec<MessageParameter>, String>;
-auto format_message(ref<str> locale, ref<str> pattern, slice<MessageArgument> arguments = {}) -> Result<String, String>;
+auto format_message(ref<str> locale, ref<str> pattern, slice<MessageArgument> arguments = {},
+                    const rstd::alloc::SharedAllocator &scratch = {}) -> Result<String, String>;
 }

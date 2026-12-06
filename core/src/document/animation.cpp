@@ -1,5 +1,6 @@
 module vui;
 import :document.interface;
+import :document.memory;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -235,7 +236,7 @@ auto UiDocument::dispatch_animation_callbacks() -> Result<empty, AnimationError>
     if (routing_ || draining_ || animation_dispatching_ || (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(AnimationError::Reentrant);
     animation_dispatching_ = true;
-    auto pending = rstd::exchange(animation_completions_, Vec<AnimationCompletion> {});
+    auto pending = rstd::exchange(animation_completions_, detail::DocumentVector<AnimationCompletion>(detail::document_allocator()));
     dispatching_animation_count_ = pending.len();
     for (auto &completion : pending) {
         --dispatching_animation_count_;

@@ -1,4 +1,5 @@
 export module vui:scene.visual;
+import :memory;
 import :document.interface;
 import :scene.endpoint;
 import :frame.types;
@@ -21,7 +22,7 @@ struct BuildTimings {
     Option<PublishError> error;
 };
 class UiFrame {
-    using Generations = detail::PersistentIndex<Serial>;
+    using Generations = detail::PersistentIndex<Serial, MemoryKind::Scene>;
     struct Data {
         UiUpdate update;
         Generations generations;
@@ -29,7 +30,8 @@ class UiFrame {
     };
     rstd::sync::Arc<Data> data_;
     UiFrame(UiUpdate update, Generations generations, FramePlan plan)
-        : data_(rstd::sync::Arc<Data>::make(Data { rstd::move(update), rstd::move(generations), rstd::move(plan) })) {}
+        : data_(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::Scene),
+                                              Data { rstd::move(update), rstd::move(generations), rstd::move(plan) })) {}
     auto id(UiId node) const -> RenderId {
         return { identity().scene_session, node.slot, *data_->generations.get(node.slot) };
     }
@@ -69,10 +71,11 @@ class VisualBuilder {
         return { session_, ui.slot, *state.generations.get(ui.slot) };
     }
     auto children(const UiVisual &visual, const Published &state) const -> Children {
-        Vec<RenderId> result;
-        for (auto child : visual.stacking_order())
+        const auto children = visual.stacking_order();
+        auto result = MemoryVector<RenderId>::with_capacity_in(children.len(), memory_allocator(MemoryKind::Scene));
+        for (auto child : children)
             result.push(id(state, child));
-        return Children(rstd::move(result));
+        return Children::from_owned(rstd::move(result));
     }
     static auto same_order(const UiVisual &a, const UiVisual &b) -> bool {
         if (a.stacking_children().same_storage(b.stacking_children()))

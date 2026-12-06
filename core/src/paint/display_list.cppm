@@ -1,6 +1,7 @@
 module;
 #include <rstd/enum.hpp>
 export module vui:paint.display_list;
+import :memory;
 import :paint.effect;
 import :paint.gradient;
 import :paint.layer;
@@ -87,20 +88,21 @@ enum class RecordingError {
 class DisplayListRecorder;
 class DisplayList {
     struct Data {
-        Vec<DrawOp> operations;
+        MemoryVector<DrawOp> operations;
         bool children {}, frame_queries {}, local_replay { true };
         Option<Rect> bounds;
-        Data(Vec<DrawOp> ops, bool has_children, bool has_frame_queries, bool replay_local, Option<Rect> extent)
+        Data(MemoryVector<DrawOp> ops, bool has_children, bool has_frame_queries, bool replay_local, Option<Rect> extent)
             : operations(rstd::move(ops)), children(has_children), frame_queries(has_frame_queries),
               local_replay(replay_local), bounds(extent) {}
     };
     rstd::sync::Arc<Data> data_;
-    DisplayList(Vec<DrawOp> ops, bool children, bool frame_queries, bool local_replay, Option<Rect> bounds = None())
-        : data_(rstd::sync::Arc<Data>::make(rstd::move(ops), children, frame_queries, local_replay, bounds)) {}
+    DisplayList(MemoryVector<DrawOp> ops, bool children, bool frame_queries, bool local_replay, Option<Rect> bounds = None())
+        : data_(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::DisplayList), rstd::move(ops), children,
+                                              frame_queries, local_replay, bounds)) {}
     friend class DisplayListRecorder;
 
   public:
-    DisplayList() : DisplayList(Vec<DrawOp> {}, false, false, true) {}
+    DisplayList() : DisplayList(MemoryVector<DrawOp>(memory_allocator(MemoryKind::DisplayList)), false, false, true) {}
     DisplayList(const DisplayList &other) : data_(other.data_.clone()) {}
     auto operator=(const DisplayList &other) -> DisplayList & {
         if (this != &other)
@@ -138,7 +140,7 @@ class Canvas {
     auto operator=(Canvas &&) -> Canvas & = default;
     ~Canvas() = default;
 
-    Vec<DrawOp> operations_;
+    MemoryVector<DrawOp> operations_ { memory_allocator(MemoryKind::DisplayList) };
     usize depth_ {};
     bool children_ {}, frame_queries_ {}, local_replay_ { true }, base_modified_ {}, closed_ {};
     Option<RecordingError> error_;
@@ -148,7 +150,7 @@ class Canvas {
         MaskMode mask { MaskMode::None };
         bool mask_started {};
     };
-    Vec<Saved> coordinates_stack_;
+    MemoryVector<Saved> coordinates_stack_ { memory_allocator(MemoryKind::DisplayList) };
     Option<Rect> bounds_;
     void include(Rect rect, Transform coordinates) {
         Point points[] = { coordinates.map({ rect.x, rect.y }), coordinates.map({ rect.x + rect.width, rect.y }), coordinates.map({ rect.x, rect.y + rect.height }), coordinates.map({ rect.x + rect.width, rect.y + rect.height }) };

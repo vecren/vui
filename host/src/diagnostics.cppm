@@ -10,24 +10,25 @@ inline constexpr usize diagnostic_history_capacity { 64 };
 struct DiagnosticSample {
     slice<Scalar> frame_intervals_ms {};
     Option<Scalar> ui_ms {}, gpu_ms {};
-    Option<Serial> ui_revision {}, render_revision {}, items {}, batches {};
+    Option<Serial> items {}, batches {};
     Option<vrento::vulkan::GpuMemoryUsage> gpu_memory;
     MemoryStats memory;
-    gpu::ImageCacheStats image_cache;
+    Option<Serial> anonymous_rss_bytes;
 };
 
 class DiagnosticsOverlay {
-    static constexpr unsigned max_rows_ = 7;
+    static constexpr unsigned row_count_ = 4;
     static constexpr unsigned memory_categories_ = 6;
     static constexpr unsigned ram_categories_ = unsigned(MemoryKind::Count);
+    static constexpr unsigned ram_entries_ = ram_categories_ + 1;
 
     Option<Box<vectext::SystemTextService>> text_;
     Option<TextLayout> fps_, fps_unit_, frame_time_;
     struct Row {
         Option<TextLayout> label, value;
-    } rows_[max_rows_];
+    } rows_[row_count_];
     Row memory_rows_[memory_categories_];
-    Row ram_rows_[ram_categories_], ram_mapped_, ram_idle_;
+    Row ram_rows_[ram_entries_];
     struct MemoryEntry {
         ref<str> label;
         Serial bytes;

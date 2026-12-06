@@ -4,6 +4,7 @@ module;
 #include <rstd/macro.hpp>
 module vui.render;
 import :atlas;
+import :memory;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -28,6 +29,8 @@ auto GlyphKey::hash() const noexcept -> u64 {
 void GlyphCache::clear() {
     pages.clear();
     entries.clear();
+    outline_neighbors_ = cache_vector<Neighbor>();
+    outline_pixels_ = cache_vector<unsigned char>();
     stats.cpu_bytes = stats.gpu_bytes = 0;
     stats.pages = stats.entries = 0;
     ++stats.clears;
@@ -50,7 +53,6 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
     ++stats.misses;
     if (entries.len() >= usize(limits.max_entries))
         return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_entries"_str, entries.len() + usize(1), limits.max_entries));
-    GlyphBitmap bitmap;
     if (outline > 0) {
         auto base = rstd_try(resolve(font, glyph, scale, max_extent, 0, options));
         if (entries.len() >= usize(limits.max_entries))
@@ -61,45 +63,43 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
             if (!finite(extent) || extent > max_extent)
                 return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_extent"_str, extent, max_extent));
             const auto radius = Index(rounded);
-            bitmap.width = base.width + radius * 2;
-            bitmap.height = base.height + radius * 2;
-            bitmap.origin = { base.bearing.x - radius, base.bearing.y - radius };
-            const auto size = usize(bitmap.width).checked_mul(usize(bitmap.height));
+            const auto width = base.width + radius * 2;
+            const auto height = base.height + radius * 2;
+            const auto size = usize(width).checked_mul(usize(height));
             if (!size)
                 return Err(Error { Stage::TextCacheLimit });
-            bitmap.coverage.resize(*size, 0);
-            struct Neighbor {
-                int x, y;
-                Scalar weight;
-            };
-            Vec<Neighbor> neighbors;
+            outline_pixels_.clear();
+            outline_pixels_.resize(*size, 0);
+            outline_neighbors_.clear();
             for (int y = -int(radius); y <= int(radius); ++y)
                 for (int x = -int(radius); x <= int(radius); ++x) {
                     auto weight = outline + 1 - std::hypot(Scalar(x), Scalar(y));
                     if (weight > 0)
-                        neighbors.push({ x, y, weight > 1 ? 1 : weight });
+                        outline_neighbors_.push({ x, y, weight > 1 ? 1 : weight });
                 }
             const auto &page = pages[usize(base.page)];
             const auto *source = page.pixels.data();
-            auto *target = bitmap.coverage.data();
+            auto *target = outline_pixels_.data();
             for (Index y {}; y < base.height; ++y)
                 for (Index x {}; x < base.width; ++x) {
                     auto coverage = source[Serial(base.y + y) * page.width + base.x + x];
                     if (!coverage)
                         continue;
-                    for (const auto &n : neighbors) {
-                        auto offset = Serial(y + radius + n.y) * bitmap.width + x + radius + n.x;
+                    for (const auto &n : outline_neighbors_) {
+                        auto offset = Serial(y + radius + n.y) * width + x + radius + n.x;
                         auto value = static_cast<unsigned char>(std::round(coverage * n.weight));
                         if (value > target[offset])
                             target[offset] = value;
                     }
                 }
+            return insert({ key, ~Index {}, 0, 0, width, height, { base.bearing.x - radius, base.bearing.y - radius } },
+                          outline_pixels_.as_slice(), max_extent);
         }
-    } else {
-        ++stats.rasterizations;
-        bitmap = rstd_try(font.rasterize(glyph, scale, options),
-                          Err(Error { Stage::TextRaster, VK_SUCCESS, Some(rstd::move(_e)) }));
+        return insert({ key }, {}, max_extent);
     }
+    ++stats.rasterizations;
+    auto bitmap = rstd_try(font.rasterize(glyph, scale, options),
+                           Err(Error { Stage::TextRaster, VK_SUCCESS, Some(rstd::move(_e)) }));
     return insert({ key, ~Index {}, 0, 0, bitmap.width, bitmap.height, { bitmap.origin.x, bitmap.origin.y } },
                   bitmap.coverage.as_slice(), max_extent);
 }

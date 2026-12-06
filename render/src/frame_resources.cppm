@@ -1,5 +1,6 @@
 module vui.render:frame_resources;
 import :renderer;
+import :memory;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
 namespace vk = ::vrento::vulkan;
@@ -36,12 +37,12 @@ struct FrameBuffer {
 struct FrameResources {
     FrameResourceLimits limits;
     FrameResourceStats stats;
-    Vec<Target> targets;
-    Vec<FrameBuffer> buffers;
+    MemoryVector<Target> targets = cache_vector<Target>();
+    MemoryVector<FrameBuffer> buffers = cache_vector<FrameBuffer>();
     VkExtent2D window_extent {};
 
     template <class T>
-    static auto take(Vec<T> &values, usize index) -> T {
+    static auto take(MemoryVector<T> &values, usize index) -> T {
         auto result = rstd::move(values[index]);
         auto last = values.pop().unwrap();
         if (index < values.len())

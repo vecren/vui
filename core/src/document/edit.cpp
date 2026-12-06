@@ -1,5 +1,6 @@
 module vui;
 import :document.interface;
+import :document.memory;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -60,7 +61,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         UiId id;
         bool reuse_storage;
     };
-    Vec<Recyclable> recyclable;
+    detail::DocumentVector<Recyclable> recyclable { detail::document_allocator() };
     for (const auto &request : edit.recycled_) {
         const auto root = request.root;
         auto node = resolve(root);
@@ -121,7 +122,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             operation = UiEditOperation::Children;
             auto &plan = **patch;
             const auto old = node ? node->children.as_slice() : slice<UiId> {};
-            Vec<u8> kept;
+            detail::DocumentVector<u8> kept { detail::document_allocator() };
             kept.resize(old.len(), u8 {});
             for (const auto &part : plan.request.parts_) {
                 if (part.inserted) {
@@ -214,13 +215,13 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             } else {
                 prepared.fresh = Some(Node(entry.kind, NodeStyle {}));
                 if (entry.kind == LayoutKind::Viewport)
-                    prepared.fresh->viewport = Some(Box<ViewportLayout>::make());
+                    prepared.fresh->viewport = Some(detail::document_box<ViewportLayout>());
                 if (entry.kind == LayoutKind::Text)
-                    prepared.fresh->text = Some(Box<TextContent>::make());
+                    prepared.fresh->text = Some(detail::document_box<TextContent>());
                 if (entry.kind == LayoutKind::Image)
-                    prepared.fresh->image = Some(Box<ImageContent>::make());
+                    prepared.fresh->image = Some(detail::document_box<ImageContent>());
                 if (entry.kind == LayoutKind::Scene)
-                    prepared.fresh->scene = Some(Box<SceneContent>::make());
+                    prepared.fresh->scene = Some(detail::document_box<SceneContent>());
             }
         }
         auto node = entry.existing ? resolve(prepared.id) : prepared.reuse_storage ? &*vacant
@@ -325,7 +326,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                     prepared.rebound_content = Some(usize(index));
                     text = &result.rebound_text_[index];
                 } else {
-                    prepared.text = Some(Box<TextContent>::make());
+                    prepared.text = Some(detail::document_box<TextContent>());
                     text = &**prepared.text;
                 }
                 text->value = String::make(content);
@@ -405,7 +406,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                     prepared.rebound_content = Some(usize(index));
                     image = &result.rebound_image_[index];
                 } else {
-                    prepared.image = Some(Box<ImageContent>::make());
+                    prepared.image = Some(detail::document_box<ImageContent>());
                     image = &**prepared.image;
                 }
                 image->data = value.data.is_some() ? Some(ImageData(*value.data)) : None<ImageData>();
@@ -549,8 +550,8 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         MountBoundary boundary {};
         bool connected {};
     };
-    Vec<RelationPath> paths;
-    Vec<usize> pending;
+    detail::DocumentVector<RelationPath> paths { detail::document_allocator() };
+    detail::DocumentVector<usize> pending { detail::document_allocator() };
     auto check_path = [&](usize origin) -> Option<UiError> {
         if (paths.is_empty()) {
             paths.reserve(result.entries_.len());

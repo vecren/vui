@@ -165,7 +165,8 @@ auto inspect_message(ref<str> pattern) -> Result<Vec<MessageParameter>, String> 
     return Ok(rstd::move(parameters));
 }
 
-auto format_message(ref<str> tag, ref<str> pattern, slice<MessageArgument> arguments) -> Result<String, String> {
+auto format_message(ref<str> tag, ref<str> pattern, slice<MessageArgument> arguments,
+                    const rstd::alloc::SharedAllocator &scratch) -> Result<String, String> {
     if (pattern->len() > usize(INT_MAX) || arguments.len() > usize(INT_MAX))
         return Err("message exceeds ICU size limit"_Str);
     auto locale = parse_locale(tag);
@@ -176,8 +177,8 @@ auto format_message(ref<str> tag, ref<str> pattern, slice<MessageArgument> argum
     if (U_FAILURE(status))
         return Err(rstd::format("invalid message: {}", u_errorName(status)));
 
-    auto names = Vec<icu::UnicodeString>::with_capacity(arguments.len());
-    auto values = Vec<icu::Formattable>::with_capacity(arguments.len());
+    auto names = Vec<icu::UnicodeString, rstd::alloc::SharedAllocator>::with_capacity_in(arguments.len(), scratch.clone());
+    auto values = Vec<icu::Formattable, rstd::alloc::SharedAllocator>::with_capacity_in(arguments.len(), scratch.clone());
     for (const auto &arg : arguments) {
         if (arg.name->len() > usize(INT_MAX) || arg.text->len() > usize(INT_MAX))
             return Err("message argument exceeds ICU size limit"_Str);

@@ -1,5 +1,6 @@
 module vui;
 import :paint.path;
+import :memory;
 
 using namespace rstd::prelude;
 using rstd::cmp::max;
@@ -15,7 +16,7 @@ auto StrokeDash::operator=(const StrokeDash &other) -> StrokeDash & {
 auto StrokeDash::create(slice<Scalar> intervals, Scalar offset) -> Result<StrokeDash, PathError> {
     if (intervals.len() > usize(max_intervals))
         return Err(PathError::Limit);
-    Vec<StrokeDashValue> values;
+    MemoryVector<StrokeDashValue> values { memory_allocator(MemoryKind::DisplayList) };
     values.reserve(intervals.len());
     for (const auto length : intervals)
         values.push({ length });
@@ -35,7 +36,10 @@ auto StrokeDash::create(slice<StrokeDashValue> intervals, StrokeDashValue offset
     }
     if (!finite(2 * sum))
         return Err(PathError::InvalidValue);
-    return Ok(StrokeDash(rstd::sync::Arc<Data>::make(Data { Vec<StrokeDashValue>::from(intervals), offset })));
+    auto allocator = memory_allocator(MemoryKind::DisplayList);
+    auto values = MemoryVector<StrokeDashValue>::with_capacity_in(intervals.len(), allocator.clone());
+    values.extend_from_slice(intervals);
+    return Ok(StrokeDash(rstd::sync::Arc<Data>::make_in(rstd::move(allocator), Data { rstd::move(values), offset })));
 }
 
 auto PathStroke::clone() const -> PathStroke {
@@ -102,6 +106,9 @@ auto Path::create(slice<PathCommand> commands) -> Result<Path, PathError> {
     const Rect bounds { minimum.x, minimum.y, maximum.x - minimum.x, maximum.y - minimum.y };
     if (!bounds.valid())
         return Err(PathError::InvalidValue);
-    return Ok(Path(rstd::sync::Arc<Data>::make(Data { Vec<PathCommand>::from(commands), bounds })));
+    auto allocator = memory_allocator(MemoryKind::DisplayList);
+    auto values = MemoryVector<PathCommand>::with_capacity_in(commands.len(), allocator.clone());
+    values.extend_from_slice(commands);
+    return Ok(Path(rstd::sync::Arc<Data>::make_in(rstd::move(allocator), Data { rstd::move(values), bounds })));
 }
 } // namespace vui

@@ -1,5 +1,6 @@
 module vui;
 import :paint.gradient;
+import :memory;
 
 using namespace rstd::prelude;
 
@@ -19,8 +20,11 @@ auto Gradient::create(GradientKind kind, Point start, Scalar start_radius, Point
             return Err(UiError::InvalidValue);
         previous = stop.offset;
     }
-    return Ok(Gradient(rstd::sync::Arc<Data>::make(
-        Data { kind, start, end, start_radius, end_radius, Vec<GradientStop>::from(stops), spread, interpolation })));
+    auto allocator = memory_allocator(MemoryKind::DisplayList);
+    auto values = MemoryVector<GradientStop>::with_capacity_in(stops.len(), allocator.clone());
+    values.extend_from_slice(stops);
+    return Ok(Gradient(rstd::sync::Arc<Data>::make_in(rstd::move(allocator),
+        Data { kind, start, end, start_radius, end_radius, rstd::move(values), spread, interpolation })));
 }
 
 auto Gradient::linear(Point start, Point end, slice<GradientStop> stops, GradientSpread spread,

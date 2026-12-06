@@ -40,10 +40,10 @@ class Picture {
 
     struct Data {
         vecsvg::Document document;
-        Vec<Shape> shapes;
-        Vec<Vec<Stop>> stops;
-        Vec<PathClip> clips;
-        Vec<LayerPaint> layers;
+        MemoryVector<Shape> shapes;
+        MemoryVector<MemoryVector<Stop>> stops;
+        MemoryVector<PathClip> clips;
+        MemoryVector<LayerPaint> layers;
 
         auto brush(const Paint &, vecsvg::Rect, vecsvg::Size, Color current) const
             -> Result<Option<GradientPaint>, UiError>;

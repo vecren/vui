@@ -1,7 +1,9 @@
 module vui.compose;
 import :lazy_content;
+import :types;
 
 using namespace rstd::prelude;
+using vui::compose::detail::make_composition_rc;
 
 namespace vui::compose {
 auto nearby_lazy_index(const LazyContent &content, Index index, const Option<Key> &key) -> Option<Index> {
@@ -26,7 +28,7 @@ auto nearby_lazy_index(const LazyContent &content, Index index, const Option<Key
 auto LazyContent::writable_data() -> Data & {
     if (!data_.is_unique()) {
         const auto &old = *data_;
-        data_ = rstd::rc::make_rc<Data>(
+        data_ = make_composition_rc<Data>(
             Data { Vec<Interval>::from(old.intervals.as_slice()), Vec<Index>::from(old.headers.as_slice()), Vec<LazyRangeSpec>::from(old.ranges.as_slice()), old.count, old.has_spans });
     }
     return *data_.get();
@@ -50,7 +52,7 @@ auto LazyContent::append(Index count, Builder build, Option<Box<Metadata>> descr
     if (sticky)
         data.headers.push(Index(data.count));
     data.has_spans |= span.is_some();
-    auto provider = rstd::rc::make_rc<Provider>(Provider { rstd::move(build), rstd::move(describe), rstd::move(span) });
+    auto provider = make_composition_rc<Provider>(Provider { rstd::move(build), rstd::move(describe), rstd::move(span) });
     data.intervals.push({ data.count, count, rstd::move(provider) });
     data.count += count;
     return Ok(empty {});

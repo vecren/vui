@@ -234,7 +234,8 @@ struct SurfaceResizeStats {
 };
 class Renderer {
     struct Impl;
-    Box<Impl> impl_;
+    using RenderStorage = Box<Impl, rstd::alloc::SharedAllocator>;
+    RenderStorage impl_;
     auto initialize_impl(SurfaceHost *, bool validation, bool readback) -> Result<empty, Error>;
     auto clear_frame_resource_cache_impl() -> Result<empty, Error>;
     auto set_frame_resource_limits_impl(FrameResourceLimits limits) -> Result<empty, Error>;

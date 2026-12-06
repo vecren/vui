@@ -1,5 +1,6 @@
 module vui;
 import :paint.layer;
+import :memory;
 
 using namespace rstd::prelude;
 
@@ -30,7 +31,10 @@ auto LayerFilter::create(slice<FilterStep> steps) -> Result<LayerFilter, UiError
                 return Err(UiError::InvalidValue);
         ++first_unavailable;
     }
-    return Ok(LayerFilter(rstd::sync::Arc<Vec<FilterStep>>::make(Vec<FilterStep>::from(steps))));
+    auto allocator = memory_allocator(MemoryKind::DisplayList);
+    auto values = Steps::with_capacity_in(steps.len(), allocator.clone());
+    values.extend_from_slice(steps);
+    return Ok(LayerFilter(rstd::sync::Arc<Steps>::make_in(rstd::move(allocator), rstd::move(values))));
 }
 
 auto LayerPaint::valid() const -> bool {

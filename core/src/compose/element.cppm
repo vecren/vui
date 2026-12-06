@@ -5,15 +5,18 @@ import :modifier.value;
 import :environment;
 import :saveable;
 using namespace rstd::prelude;
+using vui::compose::detail::make_composition_rc;
+using vui::compose::detail::composition_allocator;
+using vui::compose::detail::CompositionBox;
 using namespace rstd::literals;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
 struct ViewFunction {
-    Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &)>>> invoke;
+    CompositionBox<rstd::dyn<rstd::FnMut<Element(CompositionContext &)>>> invoke;
     template <class F>
     explicit ViewFunction(F callback)
-        : invoke(Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &)>>>::make(rstd::move(callback))) {}
+        : invoke(decltype(invoke)::make_in(composition_allocator(), rstd::move(callback))) {}
 };
 struct MovableIdentity {
     Serial identity { new_session() };
@@ -43,10 +46,10 @@ struct ElementAdapter {
 };
 struct AdapterFunction {
     rstd::any::TypeId type;
-    Box<rstd::dyn<ElementAdapter>> value;
+    CompositionBox<rstd::dyn<ElementAdapter>> value;
     template <class T>
     explicit AdapterFunction(T config)
-        : type(rstd::any::TypeId::of<T>()), value(Box<rstd::dyn<ElementAdapter>>::make(rstd::move(config))) {}
+        : type(rstd::any::TypeId::of<T>()), value(decltype(value)::make_in(composition_allocator(), rstd::move(config))) {}
 };
 enum class ElementKind { Native,
                          Fragment,
@@ -234,7 +237,7 @@ struct ElementData {
     ElementData(const ElementData &other);
 };
 auto set_overlay_role(Element, OverlayRole) -> Element;
-inline Element::Element() : data_(rstd::rc::make_rc<ElementData>()) {}
+inline Element::Element() : data_(make_composition_rc<ElementData>()) {}
 inline Element::Element(Rc<ElementData> data) : data_(rstd::move(data)) {}
 inline Element::Element(const Element &other) : data_(other.data_.clone()) {}
 inline Element::Element(Element &&) noexcept = default;
@@ -245,7 +248,7 @@ inline auto Element::operator=(const Element &other) -> Element & {
 inline auto Element::operator=(Element &&) noexcept -> Element & = default;
 inline Element::~Element() noexcept = default;
 inline auto Element::data() const -> const ElementData & { return *data_.get(); }
-inline auto Element::copy() const -> Element { return Element(rstd::rc::make_rc<ElementData>(*data_.get())); }
+inline auto Element::copy() const -> Element { return Element(make_composition_rc<ElementData>(*data_.get())); }
 inline auto Element::owned() && -> Element { return data_.is_unique() ? rstd::move(*this) : copy(); }
 inline auto Element::style(NodeStyle value) const & -> Element { return copy().style(value); }
 inline auto Element::layout(LayoutStyle value) const & -> Element { return copy().layout(value); }
@@ -388,7 +391,7 @@ struct Stack final : Element {
 };
 inline auto fragment(Vec<Element> children = {}, rstd::source_location source = rstd::source_location::current())
     -> Element {
-    auto data = rstd::rc::make_rc<ElementData>();
+    auto data = make_composition_rc<ElementData>();
     data.get()->source = source;
     data.get()->children = rstd::move(children);
     return Element(rstd::move(data));
@@ -417,12 +420,12 @@ namespace detail {
 template <class Tag, class F>
 auto component_data(Key key, F &&evaluate, rstd::source_location source, Rc<ComponentParameters> parameters,
                     bool precompose) -> Rc<ElementData> {
-    auto data = rstd::rc::make_rc<ElementData>();
+    auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Component;
     data.get()->key = Some(rstd::move(key));
     data.get()->component_type = rstd::any::TypeId::of<Tag>();
     data.get()->source = source;
-    data.get()->view = rstd::rc::make_rc<ViewFunction>(rstd::forward<F>(evaluate));
+    data.get()->view = make_composition_rc<ViewFunction>(rstd::forward<F>(evaluate));
     data.get()->parameters = rstd::move(parameters);
     data.get()->precompose = precompose;
     return data;
@@ -443,10 +446,10 @@ template <class T>
     requires rstd::Impled<T, ElementAdapter>
 auto element(T config, Vec<Element> children = {}, rstd::source_location source = rstd::source_location::current())
     -> Element {
-    auto data = rstd::rc::make_rc<ElementData>();
+    auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Custom;
     data.get()->source = source;
-    data.get()->adapter = rstd::rc::make_rc<AdapterFunction>(rstd::move(config));
+    data.get()->adapter = make_composition_rc<AdapterFunction>(rstd::move(config));
     data.get()->children = rstd::move(children);
     return Element(rstd::move(data));
 }

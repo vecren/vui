@@ -1,5 +1,6 @@
 module vui;
 import :scene.visual;
+import :memory;
 using namespace rstd::prelude;
 
 namespace vui {
@@ -22,8 +23,11 @@ auto VisualBuilder::build_impl(UiUpdate update) -> Result<RenderTransaction, Pub
     document_ = update.document();
     Published next { rstd::move(update), applied_ ? applied_->generations : UiFrame::Generations {}, applied_revision_ + 1 };
     TransactionBuilder transaction({ session_, applied_revision_, next.revision, next.update.revision() });
-    Vec<const UiVisual *> creates;
-    rstd::collections::HashMap<Index, const UiVisual *> parents;
+    MemoryVector<const UiVisual *> creates { memory_allocator(MemoryKind::Scene) };
+    using Parents = rstd::collections::HashMap<Index, const UiVisual *, rstd::hash::RandomState,
+                                               ::alloc::collections::DefaultHashEqual<Index>,
+                                               rstd::alloc::SharedAllocator>;
+    auto parents = Parents::make_in(memory_allocator(MemoryKind::Scene));
     auto destroy = [&](const UiVisual &old) {
         transaction.destroy(id(*applied_, old.id));
         ++last_work_.operations;

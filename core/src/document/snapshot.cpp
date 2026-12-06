@@ -1,5 +1,6 @@
 module vui;
 import :document.interface;
+import :document.memory;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -61,7 +62,7 @@ static auto same_visual(const UiVisual &a, const UiVisual &b) -> bool {
 }
 
 auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool include_geometry,
-                             const UiVisual *previous, Vec<UiId> *inverse_changes) -> Result<UiVisual, UiError> {
+                             const UiVisual *previous, detail::DocumentVector<UiId> *inverse_changes) -> Result<UiVisual, UiError> {
     Transform placement;
     placement.tx = node.position.x;
     placement.ty = node.position.y;
@@ -91,7 +92,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
     Rect layout_bounds { 0, 0, node.measured.width, node.measured.height };
     const auto recorded_bounds = painted_bounds(layout_bounds, node.content);
     auto content_bounds = recorded_bounds;
-    Vec<GraphicsLayerSlot> layers;
+    detail::DocumentVector<GraphicsLayerSlot> layers { detail::document_allocator() };
     ModifierHitGeometry geometry;
     Transform layer_content_transform;
     bool layer_content_visible = true;
@@ -128,7 +129,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
                                                          : placement * node.layout_mapping * style.transform;
     RenderProperties properties { transform, content_bounds, clip, style.opacity, style.visible, node.layout_clip, style.content_tint, style.paint_color, node.layout_clip_transform, clip_transform, child_transform };
     if (!layers.is_empty()) {
-        properties.graphics_layers = GraphicsLayers(rstd::move(layers));
+        properties.graphics_layers = GraphicsLayers::from_owned(rstd::move(layers));
         if (viewport_clipped) {
             properties.layer_viewport_clip = properties.clip;
             properties.clip = node.style.clip;
@@ -202,7 +203,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         }
     }
     const bool reuse_children = previous && !changed_children_.contains(id.slot);
-    visual.children = reuse_children ? previous->children : UiChildren(Vec<UiId>::from(node.children.as_slice()));
+    visual.children = reuse_children ? previous->children : UiChildren::from_owned(node.children.clone());
     if (reuse_children && !stacking_changes_.contains(id.slot)) {
         visual.stacked_children = previous->stacked_children;
         return Ok(rstd::move(visual));
@@ -215,18 +216,17 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         for (usize i(1); i < node.children.len(); ++i) {
             const auto z = z_at(i);
             if (previous > z) {
-                auto order = Vec<usize>::with_capacity(node.children.len());
+                auto order = detail::DocumentVector<usize>::with_capacity_in(node.children.len(), detail::document_allocator());
                 for (usize logical {}; logical < node.children.len(); ++logical)
                     order.push(usize(logical));
                 rstd::slice_::sort_unstable_by(order.as_mut_slice().as_mut_ref(), [&](usize a, usize b) {
                     const auto left = z_at(a), right = z_at(b);
                     return left < right || (left == right && a < b);
                 });
-                Vec<UiId> stacked;
-                stacked.reserve(node.children.len());
+                auto stacked = detail::DocumentVector<UiId>::with_capacity_in(order.len(), detail::document_allocator());
                 for (auto logical : order)
                     stacked.push(UiId(node.children[logical]));
-                visual.stacked_children = UiChildren(rstd::move(stacked));
+                visual.stacked_children = UiChildren::from_owned(rstd::move(stacked));
                 break;
             }
             previous = z;
@@ -235,7 +235,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
     return Ok(rstd::move(visual));
 }
 
-void UiDocument::publish_input_transforms(const Vec<UiId> &inverse_changes) {
+void UiDocument::publish_input_transforms(slice<UiId> inverse_changes) {
     for (auto id : inverse_changes) {
         auto &node = *resolve(id);
         node.published_input_invertible = !node.published_input_invertible;
@@ -243,8 +243,8 @@ void UiDocument::publish_input_transforms(const Vec<UiId> &inverse_changes) {
     }
 }
 
-auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Data &output, Vec<UiId> &inverse_changes,
-                         Vec<UiId> *deferred_paint) -> Option<UiError> {
+auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Data &output, detail::DocumentVector<UiId> &inverse_changes,
+                         detail::DocumentVector<UiId> *deferred_paint) -> Option<UiError> {
     ++stats_.collected_nodes;
     auto &node = *resolve(id);
     if (node.constraint_conflict)
@@ -269,7 +269,7 @@ auto UiDocument::collect(UiId id, const Node *parent, UiUpdate::Data &output, Ve
     return None();
 }
 
-auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_changes,
+auto UiDocument::update_impl(Size viewport, bool recording, detail::DocumentVector<UiId> &inverse_changes,
                              Option<FullCollectReason> &full_reason) -> Result<UiUpdate::Data, UiError> {
     if (routing_ || animation_dispatching_ || subcomposition_dispatching_ ||
         (layout_active_ || painting_ || evaluating_ || editing_))
@@ -294,7 +294,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
         visual_full_dirty_ = true;
         changed(true, root_);
     }
-    paint_diagnostics_ = {};
+    paint_diagnostics_.clear();
     sweep_bindings();
     const auto *base = input_base_ ? &*input_base_->data_ : nullptr;
     if (base && !layout_dirty_ && base->layout_revision == layout_revision_ && base->revision == revision_ &&
@@ -356,7 +356,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
         layout_diagnostics_.clear();
     }
     const bool full = !base || viewport_changed || visual_full_dirty_ || base->root != root_;
-    auto tree = !full ? base->tree.clone() : rstd::sync::Arc<UiUpdate::Tree>::make();
+    auto tree = !full ? base->tree.clone() : rstd::sync::Arc<UiUpdate::Tree>::make_in(detail::document_allocator());
     UiUpdate::Data output { session_, revision, root_, rstd::move(tree), {}, layout_revision_, {}, animation_time_, recording };
     if (base) {
         output.full_epoch = base->full_epoch;
@@ -364,7 +364,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
         output.topology_revision = base->topology_revision;
     }
     bool topology = full, hit = full;
-    Vec<UiId> deferred;
+    detail::DocumentVector<UiId> deferred { detail::document_allocator() };
     CpuTimer collect_time(active_timings_ ? &active_timings_->collect : nullptr);
     if (full) {
         ++output.full_epoch;
@@ -446,7 +446,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, Vec<UiId> &inverse_c
             ++stats_.collected_nodes;
         }
         if (topology)
-            output.tree = rstd::sync::Arc<UiUpdate::Tree>::make();
+            output.tree = rstd::sync::Arc<UiUpdate::Tree>::make_in(detail::document_allocator());
     }
     if (auto error = publish_phase_reads(phase_transaction); error.is_some())
         return Err(*error);
@@ -485,7 +485,7 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
     UpdateTimings sample;
     active_timings_ = options.timings ? &sample : nullptr;
     CpuTimer timer(active_timings_ ? &sample.update : nullptr);
-    Vec<UiId> inverse_changes;
+    detail::DocumentVector<UiId> inverse_changes { detail::document_allocator() };
     Option<FullCollectReason> full_reason;
     auto result = update_impl(viewport, recording, inverse_changes, full_reason);
     timer.pause();
@@ -518,7 +518,7 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
                       stats_.recordings,
                       {} });
     }
-    publish_input_transforms(inverse_changes);
+    publish_input_transforms(inverse_changes.as_slice());
     output.input_eligibility_revision = input_eligibility_revision_;
     output.timings = last_timings_;
     auto snapshot = UiUpdate(rstd::move(output));
@@ -581,7 +581,7 @@ auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<Pa
 auto UiDocument::append_painted_subtree(UiId parent, PaintedSubtree snapshot) -> Result<UiId, UiError> {
     if (snapshot.entries_.is_empty())
         return Err(UiError::InvalidValue);
-    Vec<UiId> nodes;
+    detail::DocumentVector<UiId> nodes { detail::document_allocator() };
     auto fail = [&](UiError error) -> Result<UiId, UiError> {
         if (!nodes.is_empty())
             (void)destroy(nodes[usize()]);
@@ -596,7 +596,7 @@ auto UiDocument::append_painted_subtree(UiId parent, PaintedSubtree snapshot) ->
         auto id = made.unwrap();
         auto *node = resolve(id);
         node->content = rstd::move(entry.content);
-        node->frozen_paint = Some(Box<RenderProperties>::make(entry.properties));
+        node->frozen_paint = Some(detail::document_box<RenderProperties>(entry.properties));
         if (entry.parent) {
             auto attached = attach(nodes[usize(*entry.parent)], id);
             if (attached.is_err()) {

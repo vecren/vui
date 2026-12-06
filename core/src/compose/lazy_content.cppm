@@ -1,11 +1,13 @@
 export module vui.compose:lazy_content;
 import :element;
+import :types;
 import :callables;
 import :lifecycle;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
 using namespace rstd::prelude;
+using vui::compose::detail::make_composition_rc;
 
 struct LazyItemAnimationOptions {
     Option<AnimationOptions> fade_in { Some(AnimationOptions { 180'000'000, AnimationEasing::EaseInOut }) };
@@ -94,7 +96,7 @@ class LazyContent {
         Index count {};
         bool has_spans {};
     };
-    Rc<Data> data_ { rstd::rc::make_rc<Data>() };
+    Rc<Data> data_ { make_composition_rc<Data>() };
 
     auto writable_data() -> Data &;
     auto append(Index count, Builder, Option<Box<Metadata>>, Option<Box<Span>> = {}, bool sticky = false)

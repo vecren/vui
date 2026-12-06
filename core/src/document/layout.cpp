@@ -1,5 +1,6 @@
 module vui;
 import :document.interface;
+import :document.memory;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -103,7 +104,7 @@ void UiDocument::request_layout(UiId id) {
 }
 
 void UiDocument::apply_layout_requests() {
-    auto requests = rstd::exchange(pending_layout_, Vec<UiId> {});
+    auto requests = rstd::exchange(pending_layout_, detail::DocumentVector<UiId>(detail::document_allocator()));
     for (auto id : requests) {
         auto node = resolve(id);
         if (node) {
@@ -124,7 +125,7 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
     Node &node;
     UiId id;
     bool intrinsic;
-    Vec<bool> visited;
+    detail::DocumentVector<bool> visited { detail::document_allocator() };
     Option<UiError> error;
     MeasureContext(UiDocument &d, Node &n, UiId i, bool probe)
         : document(d), node(n), id(i), intrinsic(probe) {
@@ -221,7 +222,7 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
     Node &node;
     UiId id;
     Scalar padding;
-    Vec<bool> visited;
+    detail::DocumentVector<bool> visited { detail::document_allocator() };
     Option<UiError> error;
     Option<DocumentLayoutTextLinks> text_links;
     ArrangeContext(UiDocument &d, Node &n, UiId i, Scalar p)
@@ -529,7 +530,7 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints inner, bool intrinsi
             UiId id;
             Scalar weight;
         };
-        Vec<WeightedChild> weighted;
+        detail::DocumentVector<WeightedChild> weighted { detail::document_allocator() };
         Scalar largest_weight {};
         const LayoutConstraints child_limits { inner.max_width, inner.max_height };
         for (auto child : node.children) {
@@ -592,7 +593,7 @@ auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> 
         return Err(UiError::InvalidId);
     if (root->parent || root_ == Some(id) || !constraints.valid())
         return Err(UiError::InvalidValue);
-    Vec<UiId> nodes;
+    detail::DocumentVector<UiId> nodes { detail::document_allocator() };
     nodes.push(UiId(id));
     for (usize i {}; i < nodes.len(); ++i) {
         const auto &node = *resolve(nodes[i]);
@@ -606,7 +607,7 @@ auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> 
     const auto diagnostics = layout_diagnostics_.failure_count();
     const auto old_stats = stats_;
     const auto work = layout_work_;
-    Vec<UiPhaseDiagnostic> phase_diagnostics;
+    detail::DocumentVector<UiPhaseDiagnostic> phase_diagnostics { detail::document_allocator() };
     DocumentPhaseTransaction phase_transaction(phase_diagnostics);
     phase_transaction_ = &phase_transaction;
     layout_work_ = 0;
@@ -673,7 +674,7 @@ auto UiDocument::measure_intrinsic(UiId id, LayoutConstraints available) -> Resu
     if (node.intrinsic_size)
         **node.intrinsic_size = { available, *measured };
     else
-        node.intrinsic_size = Some(Box<DocumentIntrinsicSize>::make(DocumentIntrinsicSize { available, *measured }));
+        node.intrinsic_size = Some(detail::document_box<DocumentIntrinsicSize>(DocumentIntrinsicSize { available, *measured }));
     return measured;
 }
 
@@ -780,7 +781,7 @@ auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform 
         else if (node.layout_text_links)
             **node.layout_text_links = rstd::move(context.text_links).unwrap();
         else
-            node.layout_text_links = Some(Box<DocumentLayoutTextLinks>::make(rstd::move(context.text_links).unwrap()));
+            node.layout_text_links = Some(detail::document_box<DocumentLayoutTextLinks>(rstd::move(context.text_links).unwrap()));
     } else {
         const bool row = node.kind == LayoutKind::Row;
         const bool column = node.kind == LayoutKind::Column;

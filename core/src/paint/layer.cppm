@@ -1,5 +1,6 @@
 export module vui:paint.layer;
 import :types;
+import :memory;
 
 using namespace rstd::prelude;
 
@@ -68,8 +69,9 @@ struct FilterStep {
 };
 
 class LayerFilter {
-    rstd::sync::Arc<Vec<FilterStep>> steps_;
-    explicit LayerFilter(rstd::sync::Arc<Vec<FilterStep>> steps) : steps_(rstd::move(steps)) {}
+    using Steps = MemoryVector<FilterStep>;
+    rstd::sync::Arc<Steps> steps_;
+    explicit LayerFilter(rstd::sync::Arc<Steps> steps) : steps_(rstd::move(steps)) {}
 
   public:
     static constexpr Index max_steps = 32;

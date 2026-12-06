@@ -1,5 +1,6 @@
 module vui;
 import :text.edit;
+import :memory;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::cmp::min;
@@ -107,7 +108,7 @@ auto normalized(ref<str> text, TextEditOptions options) -> Result<String, TextEd
 auto analyze(ref<str> text, TextEditOptions options, bool limit = true) -> Result<TextBoundaries, TextEditError> {
     if (text->len() > usize(options.max_bytes))
         return Err(edit_error(TextError::Limit));
-    auto result = TextBoundaries::create(text);
+    auto result = TextBoundaries::create(text, memory_allocator(MemoryKind::Text));
     if (result.is_err())
         return Err(edit_error(result.unwrap_err()));
     if (limit && options.max_graphemes && result->graphemes().len() - usize(1) > usize(options.max_graphemes))
@@ -137,7 +138,7 @@ struct TextEdit::Impl {
     TextEditOptions options;
     state::Graph graph;
     Option<state::Cell<TextEditState>> cell;
-    Vec<Saved> undo, redo;
+    MemoryVector<Saved> undo { memory_allocator(MemoryKind::Text) }, redo { memory_allocator(MemoryKind::Text) };
     explicit Impl(TextEditOptions options) : options(options) {}
     auto allows(ref<str> proposed) const -> bool { return !options.input_filter || options.input_filter(proposed); }
     auto current() const -> Result<TextEditState, TextEditError> {
@@ -168,7 +169,7 @@ struct TextEdit::Impl {
         auto result = cell->set(rstd::move(next));
         if (result.is_err())
             return Err(edit_error(result.unwrap_err()));
-        auto remember = [&](Vec<Saved> &list) {
+        auto remember = [&](MemoryVector<Saved> &list) {
             if (!options.history_limit)
                 return;
             if (list.len() == usize(options.history_limit))
@@ -222,7 +223,7 @@ struct TextEdit::Impl {
         return publish(rstd::move(next), changed ? History::Insert : History::None);
     }
 };
-TextEdit::TextEdit(Rc<Box<Impl>> data) : data_(rstd::move(data)) {}
+TextEdit::TextEdit(Rc<Storage> data) : data_(rstd::move(data)) {}
 TextEdit::~TextEdit() = default;
 TextEdit::TextEdit(TextEdit &&) = default;
 auto TextEdit::operator=(TextEdit &&) -> TextEdit & = default;
@@ -239,12 +240,13 @@ auto TextEdit::create(ref<str> text, TextEditOptions options) -> Result<TextEdit
         return Err(result.unwrap_err());
     auto prepared = rstd::move(result).unwrap();
     auto end = Index(prepared.text()->len().to_primitive());
-    auto data = Box<Impl>::make(options);
+    auto allocator = memory_allocator(MemoryKind::Text);
+    auto data = Storage::make_in(allocator.clone(), options);
     auto cell = data->graph.cell(TextEditState { prepared, prepared, { end, end }, {}, {}, end });
     if (cell.is_err())
         return Err(edit_error(cell.unwrap_err()));
     data->cell = Some(rstd::move(cell).unwrap());
-    return Ok(TextEdit(rstd::rc::make_rc<Box<Impl>>(rstd::move(data))));
+    return Ok(TextEdit(rstd::rc::make_rc_in<Storage>(rstd::move(allocator), rstd::move(data))));
 }
 auto TextEdit::impl() -> Impl & { return *data_.get()->get(); }
 auto TextEdit::impl() const -> const Impl & { return *data_.get()->as_ptr().as_raw_ptr(); }
@@ -312,7 +314,7 @@ auto TextEdit::display_projection(const TextBoundaries &source) const -> Result<
     auto clean = normalized(result.as_str(), impl().options);
     if (clean.is_err() || clean->as_str() != result.as_str())
         return Err(TextError::InvalidValue);
-    auto boundaries = TextBoundaries::create(result.as_str());
+    auto boundaries = TextBoundaries::create(result.as_str(), memory_allocator(MemoryKind::Text));
     if (boundaries.is_err())
         return Err(boundaries.unwrap_err());
     for (const auto &insertion : projection.insertions_)

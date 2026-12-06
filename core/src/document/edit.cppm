@@ -1,4 +1,5 @@
 export module vui:document.edit;
+import :document.memory;
 import :node.types;
 import :node.ownership;
 import :node.state;
@@ -120,7 +121,7 @@ struct UiNodeStateUpdate {
     NodeStateKey key;
     Box<UiStatePatch> value;
 };
-inline auto node_state(Vec<UiNodeStateSlot> &slots, NodeStateKey key) -> UiNodeState * {
+inline auto node_state(detail::DocumentVector<UiNodeStateSlot> &slots, NodeStateKey key) -> UiNodeState * {
     for (auto &slot : slots)
         if (slot.key == key)
             return &*slot.value;
@@ -133,7 +134,7 @@ class UiChildListPatch {
         usize first {}, count {};
         Option<UiNodeRef> inserted;
     };
-    Vec<Part> parts_;
+    detail::DocumentVector<Part> parts_ { detail::document_allocator() };
     friend class UiDocument;
 
   public:
@@ -146,7 +147,7 @@ class UiChildListPatch {
 class UiEditBatch {
     struct ChildPatch {
         UiChildListPatch request;
-        Vec<UiId> detached;
+        detail::DocumentVector<UiId> detached { detail::document_allocator() };
         usize size {};
     };
     struct Entry {
@@ -156,14 +157,14 @@ class UiEditBatch {
         Option<UiTextValue> text;
         Option<UiImageValue> image;
         Option<Vec<UiNodeRef>> children;
-        Option<Box<ChildPatch>> child_patch;
+        Option<detail::DocumentBox<ChildPatch>> child_patch;
         Option<ParentData> parent_data;
-        Vec<UiNodeStateSlot> states;
-        Vec<UiNodeStateUpdate> patches;
+        detail::DocumentVector<UiNodeStateSlot> states { detail::document_allocator() };
+        detail::DocumentVector<UiNodeStateUpdate> patches { detail::document_allocator() };
         Option<UiTreePermit> children_owner;
         Option<UiTextValue> before_text;
         Option<UiImageValue> before_image;
-        Option<Box<rstd::dyn<Layout>>> layout;
+        Option<detail::DocumentBox<rstd::dyn<Layout>>> layout;
         bool preserve_mount {};
     };
     class EntryIndex {
@@ -186,14 +187,14 @@ class UiEditBatch {
         }
         void insert(UiId id, usize index) { entries_.insert({ id }, index); }
     };
-    Vec<Entry> entries_;
+    detail::DocumentVector<Entry> entries_ { detail::document_allocator() };
     EntryIndex indices_;
-    Vec<UiId> removed_;
+    detail::DocumentVector<UiId> removed_ { detail::document_allocator() };
     struct Recycle {
         UiId root;
         bool reuse_storage;
     };
-    Vec<Recycle> recycled_;
+    detail::DocumentVector<Recycle> recycled_ { detail::document_allocator() };
     UiTreeAccess access_;
     Serial owner_ { new_session() };
     Option<UiError> error_;
@@ -230,7 +231,7 @@ class UiEditBatch {
         requires rstd::Impled<T, Layout>
     void layout(UiNodeRef ref, T value) {
         if (auto target = entry(ref))
-            target->layout = Some(Box<rstd::dyn<Layout>>::make(rstd::move(value)));
+            target->layout = Some(detail::document_box<rstd::dyn<Layout>>(rstd::move(value)));
     }
     void style(UiNodeRef id, NodeStylePatch value) {
         if (auto target = entry(id))
@@ -277,7 +278,7 @@ class UiEditBatch {
                 error_ = Some(UiError::InvalidValue);
                 return;
             }
-            target->child_patch = Some(Box<ChildPatch>::make(ChildPatch { rstd::move(patch) }));
+            target->child_patch = Some(detail::document_box<ChildPatch>(ChildPatch { rstd::move(patch) }));
         }
     }
     void parent_data(UiNodeRef id, ParentData value) {

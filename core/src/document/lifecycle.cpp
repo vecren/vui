@@ -1,5 +1,6 @@
 module vui;
 import :document.interface;
+import :document.memory;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -24,7 +25,7 @@ void UiDocument::sweep_bindings() {
         return;
     auto work = UiWorkProbes::span(active_work_probes_, UiWork::SweepBindings);
     auto counts = active_work_probes_ ? &active_work_probes_->counts(UiWork::SweepBindings) : nullptr;
-    auto pending = rstd::exchange(disconnected_nodes_, decltype(disconnected_nodes_) {});
+    auto pending = rstd::exchange(disconnected_nodes_, decltype(disconnected_nodes_)::make_in(detail::document_allocator()));
     auto sweep = [&](UiId id) {
         if (counts)
             ++counts->checked;
@@ -121,7 +122,7 @@ auto UiDocument::acquire_route() -> Result<RouteScope, UiError> {
 auto UiDocument::cancel_mutations() -> Result<Vec<MutationResult>, UiError> {
     if (routing_ || draining_ || animation_dispatching_ || (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);
-    auto pending = rstd::exchange(mutations_, Vec<Box<Mutation>> {});
+    auto pending = rstd::exchange(mutations_, detail::DocumentVector<Box<Mutation>>(detail::document_allocator()));
     apply_phase_invalidations();
     Vec<MutationResult> results;
     for (const auto &mutation : pending)
@@ -134,7 +135,7 @@ auto UiDocument::flush_mutations() -> Result<Vec<MutationResult>, UiError> {
         return Err(UiError::Routing);
     apply_phase_invalidations();
     draining_ = true;
-    auto pending = rstd::exchange(mutations_, Vec<Box<Mutation>> {});
+    auto pending = rstd::exchange(mutations_, detail::DocumentVector<Box<Mutation>>(detail::document_allocator()));
     Vec<MutationResult> results;
     for (auto &mutation : pending) {
         auto result = mutation->apply(*this);

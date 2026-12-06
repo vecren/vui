@@ -1,4 +1,5 @@
 export module vui:document.layout;
+import :document.memory;
 import :node.types;
 import :layout.types;
 import :document.snapshot;
@@ -17,8 +18,8 @@ struct DocumentCrossAlignment {
 
 class DocumentLayoutDiagnostics {
     rstd::collections::BTreeMap<Index, UiId> conflicts_;
-    Vec<LayoutDiagnostic> failures_;
-    mutable Option<Vec<LayoutDiagnostic>> combined_;
+    detail::DocumentVector<LayoutDiagnostic> failures_ { detail::document_allocator() };
+    mutable Option<detail::DocumentVector<LayoutDiagnostic>> combined_;
 
   public:
     void conflict(UiId id, bool present) {
@@ -55,7 +56,8 @@ class DocumentLayoutDiagnostics {
         if (conflicts_.is_empty())
             return failures_.as_slice();
         if (!combined_) {
-            auto result = Vec<LayoutDiagnostic>::with_capacity(conflicts_.len() + failures_.len());
+            auto result = detail::DocumentVector<LayoutDiagnostic>::with_capacity_in(
+                conflicts_.len() + failures_.len(), detail::document_allocator());
             auto conflicts = conflicts_.values();
             while (auto id = conflicts.next())
                 result.push({ **id, LayoutIssue::ConstraintConflict });
@@ -80,7 +82,7 @@ struct DocumentGeometryObserver {
     Signal<void(const DocumentGeometryValue &)> changed;
     BindingGuard subscriber;
     DocumentGeometryValue published;
-    Vec<UiId> dependencies;
+    detail::DocumentVector<UiId> dependencies { detail::document_allocator() };
     bool initialized {};
     DocumentGeometryObserver(UiId from, UiId to, Option<NodeStateKey> position, bool read_coordinates)
         : source(from), reference(to), role(position), coordinates(read_coordinates) {}
@@ -88,7 +90,7 @@ struct DocumentGeometryObserver {
 
 struct DocumentViewportObserver {
     Signal<void(ViewportMetrics)> changed;
-    Vec<BindingGuard> subscribers;
+    detail::DocumentVector<BindingGuard> subscribers { detail::document_allocator() };
     Option<ViewportMetrics> published;
     Serial mount {};
 };

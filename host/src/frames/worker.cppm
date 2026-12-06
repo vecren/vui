@@ -2,6 +2,7 @@ module vui.host:frames.worker;
 import :diagnostics;
 import :frames;
 import rstd;
+import vui;
 using namespace rstd::prelude;
 
 namespace vui::host {
@@ -34,8 +35,8 @@ class ThreadedFrames {
         Option<FramePacket> packet;
         Serial request {};
         Option<Serial> working;
-        Vec<FrameEvent> events;
-        Vec<Serial> released;
+        MemoryVector<FrameEvent> events { memory_allocator(MemoryKind::Host) };
+        MemoryVector<Serial> released { memory_allocator(MemoryKind::Host) };
         FrameLoopStatus status;
         RenderSnapshot snapshot;
         Option<DiagnosticCompletion> completion;
@@ -60,18 +61,20 @@ class ThreadedFrames {
         FramePlan plan;
         Option<UiFrame> view;
     };
-    Vec<Lease> leases_;
+    MemoryVector<Lease> leases_ { memory_allocator(MemoryKind::Host) };
     Vec<FrameEvent> events_;
     FrameLoopStatus status_;
     RenderSnapshot snapshot_;
     struct Diagnostics {
         detail::DiagnosticsOverlay overlay;
-        Vec<Scalar> intervals_ms;
+        MemoryVector<Scalar> intervals_ms { memory_allocator(MemoryKind::Host) };
         Option<DiagnosticCompletion> completion;
         MemoryStats memory;
+        Option<Serial> anonymous_rss_bytes;
         Option<Serial> last_memory_sample_ns;
     };
-    Option<Box<Diagnostics>> diagnostics_;
+    using DiagnosticStorage = Box<Diagnostics, rstd::alloc::SharedAllocator>;
+    Option<DiagnosticStorage> diagnostics_;
     SurfaceInfo diagnostic_surface_;
     bool closing_ {}, windowed_;
     gpu::DrawOptions draw_;
@@ -401,7 +404,7 @@ class ThreadedFrames {
     // Renderer is exclusively borrowed until join; it must outlive this object.
     ThreadedFrames(UiSession &session, bool windowed, Option<FrameWaker> waker = {},
                    gpu::DrawOptions draw = { .timings = true }, bool diagnostics = false)
-        : session_(session), channel_(rstd::sync::Arc<Channel>::make(rstd::move(waker))), windowed_(windowed),
+        : session_(session), channel_(rstd::sync::Arc<Channel>::make_in(memory_allocator(MemoryKind::Host), rstd::move(waker))), windowed_(windowed),
           draw_(draw) {
         set_diagnostics_enabled(diagnostics);
     }

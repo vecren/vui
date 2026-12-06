@@ -1,5 +1,6 @@
 module vui.render:path_mesh;
 import :renderer;
+import :memory;
 
 using namespace rstd::prelude;
 
@@ -10,7 +11,7 @@ struct PathVertex {
 static_assert(sizeof(PathVertex) == 2 * sizeof(float));
 
 struct PathMesh {
-    Vec<PathVertex> vertices;
+    MemoryVector<PathVertex> vertices = frame_vector<PathVertex>();
     FrameClipBounds bounds;
     bool convex {};
 };

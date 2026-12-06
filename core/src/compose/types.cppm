@@ -4,6 +4,25 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::rc::Rc;
 
+export namespace vui::compose::detail {
+inline auto composition_allocator() -> rstd::alloc::SharedAllocator {
+    return memory_allocator(vui::MemoryKind::Composition);
+}
+
+template <class T, class... Args>
+auto make_composition_rc(Args &&...args) -> Rc<T> {
+    return rstd::rc::make_rc_in<T>(composition_allocator(), rstd::forward<Args>(args)...);
+}
+
+template <class T>
+using CompositionBox = Box<T, rstd::alloc::SharedAllocator>;
+
+template <class K, class V>
+using CompositionMap = rstd::collections::HashMap<K, V, rstd::hash::RandomState,
+                                                  ::alloc::collections::DefaultHashEqual<K>,
+                                                  rstd::alloc::SharedAllocator>;
+}
+
 export namespace vui::compose {
 class Key {
     friend class SubcomposeSlots;
@@ -180,7 +199,7 @@ class NodeRef {
     Rc<NodeLink> link_;
 
   public:
-    NodeRef() : link_(rstd::rc::make_rc<NodeLink>()) {}
+    NodeRef() : link_(detail::make_composition_rc<NodeLink>()) {}
     explicit NodeRef(Rc<NodeLink> link) : link_(rstd::move(link)) {}
     auto id() const -> ComposeResult<UiId> {
         if (!link_->alive || !link_->active)

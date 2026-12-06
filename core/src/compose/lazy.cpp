@@ -3,6 +3,7 @@ module;
 
 module vui.compose;
 import :lazy;
+import :types;
 import :lazy_item_motion;
 import :lazy_masonry_geometry;
 import :saveable;
@@ -10,6 +11,7 @@ import :controls;
 import :runtime;
 
 using namespace rstd::prelude;
+using vui::compose::detail::make_composition_rc;
 
 namespace vui::compose {
 struct LazyRangePaint {
@@ -269,7 +271,7 @@ class LazyRuntime {
     Rc<LazyStateData> state_;
     Rc<LazyStateData> default_state_;
     // The holder stays the same for all saved item declarations in this runtime.
-    Rc<SaveableStateHolder> saved_state_ { rstd::rc::make_rc<SaveableStateHolder>() };
+    Rc<SaveableStateHolder> saved_state_ { make_composition_rc<SaveableStateHolder>() };
     SubcomposeSlots subcompose_;
     Serial revision_ {};
 
@@ -545,7 +547,7 @@ class LazyRuntime {
             if (auto live = weak.upgrade(); live)
                 live->get()->pin_released();
         });
-        auto lease = rstd::rc::make_rc<LazyPinLease>(rstd::move(wake));
+        auto lease = make_composition_rc<LazyPinLease>(rstd::move(wake));
         pins_.push({ index, content_.describe(index).key, lease.downgrade() });
         if (!refresh_slots())
             return Err(UiError::Cancelled);
@@ -1129,7 +1131,7 @@ class LazyRuntime {
             if (range.start == range.end || !range.decoration || range.decoration->color.a <= 0)
                 continue;
             if (!range_painter_) {
-                auto paint = rstd::rc::make_rc<LazyRangePaint>();
+                auto paint = make_composition_rc<LazyRangePaint>();
                 range_painter_ = Some(rstd_try(document_->bind_paint(node_, paint.downgrade())));
                 range_paints_ = rstd::move(paint);
             }
@@ -1167,11 +1169,11 @@ class LazyRuntime {
                           bool restored) -> Result<empty, UiError> {
         if (item_window_revision_)
             return Ok(empty {});
-        auto visible = rstd::rc::make_rc<Vec<LazyVisibleItemInfo>>();
+        auto visible = make_composition_rc<Vec<LazyVisibleItemInfo>>();
         const auto ranges = content_.ranges();
         Rc<Vec<LazyRangeObservation>> observed_ranges;
         if (!ranges.is_empty()) {
-            observed_ranges = rstd::rc::make_rc<Vec<LazyRangeObservation>>();
+            observed_ranges = make_composition_rc<Vec<LazyRangeObservation>>();
             observed_ranges.get()->reserve(ranges.len());
             for (const auto &range : ranges)
                 observed_ranges.get()->push({ Key(range.key), { .item_count = range.end - range.start } });
@@ -1363,7 +1365,7 @@ class LazyRuntime {
         if (!can_defer || scroll_delta_)
             return Ok(None<ScrollDeltaResolution>());
         cancel_center_scroll();
-        auto progress = rstd::rc::make_rc<ScrollDeltaProgress>();
+        auto progress = make_composition_rc<ScrollDeltaProgress>();
         auto completion = Box<ScrollDeltaCompletion>::make([progress] {
             return *progress;
         });
@@ -1725,7 +1727,7 @@ class LazyRuntime {
         if (supplied)
             return supplied.clone();
         if (!default_state_)
-            default_state_ = rstd::rc::make_rc<LazyStateData>();
+            default_state_ = make_composition_rc<LazyStateData>();
         return default_state_.clone();
     }
 
@@ -2299,7 +2301,7 @@ class LazyRuntime {
                     return (*live)->snap_to_line(request);
                 return None();
             }))));
-        move_completion_ = rstd::rc::make_rc<Box<LazyMoveCompletion>>(Box<LazyMoveCompletion>::make([weak](UiId item) {
+        move_completion_ = make_composition_rc<Box<LazyMoveCompletion>>(Box<LazyMoveCompletion>::make([weak](UiId item) {
             if (auto live = weak.upgrade(); live)
                 live->get()->finish_move(item);
         }));
@@ -2593,7 +2595,7 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
     }
     auto wrapper = stack(rstd::move(contents), source).key(Key(slot.id));
     if (slot.kind != LazySlot::Kind::Spare) {
-        auto data = rstd::rc::make_rc<ElementData>(wrapper.data());
+        auto data = make_composition_rc<ElementData>(wrapper.data());
         data.get()->locals.push(lazy_parent_pin.provides(runtime->pin_context(runtime, slot.key)));
         data.get()->reuse_when_shared = slot.cacheable_wrapper();
         wrapper = Element(rstd::move(data));
@@ -2636,7 +2638,7 @@ auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal,
             auto remembered = require(context.remember<Rc<LazyRuntime>>(
                 Key { 1 },
                 []() -> ComposeResult<Rc<LazyRuntime>> {
-                    return Ok(rstd::rc::make_rc<LazyRuntime>());
+                    return Ok(make_composition_rc<LazyRuntime>());
                 }));
             auto runtime = require(remembered.get())->clone();
             auto enclosing_pin = require(context.read(lazy_parent_pin));

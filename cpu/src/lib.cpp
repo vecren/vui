@@ -2,6 +2,7 @@ module;
 #include <rstd/macro.hpp>
 module vui.cpu;
 import vui.path_geometry;
+import vui;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -60,7 +61,7 @@ struct EdgeRows {
 
 struct Raster {
     TileGrid grid;
-    Vec<EdgeRows> edges;
+    MemoryVector<EdgeRows> edges { memory_allocator(MemoryKind::CpuRaster) };
     bool even_odd {};
 };
 
@@ -79,7 +80,7 @@ auto prepare(const Path &path, PixelSize size, const PathOptions &options) -> Re
     auto geometry = rstd::move(flat).unwrap();
     if (geometry.edges.is_empty())
         return Ok(Raster {});
-    Raster raster { TileGrid::clipped(geometry.bounds, size), {}, options.rule == PathFillRule::EvenOdd };
+    Raster raster { .grid = TileGrid::clipped(geometry.bounds, size), .even_odd = options.rule == PathFillRule::EvenOdd };
     const auto first_row = raster.grid.top * samples_per_axis, last_row = raster.grid.bottom * samples_per_axis;
     if (first_row == last_row)
         return Ok(rstd::move(raster));
@@ -110,7 +111,7 @@ struct Crossing {
 };
 
 struct Subrow {
-    Vec<Crossing> crossings;
+    MemoryVector<Crossing> crossings { memory_allocator(MemoryKind::CpuRaster) };
     usize next {};
     int winding {};
 
@@ -202,7 +203,7 @@ void paint_tiles(const Raster &raster, auto &&emit) {
     if (raster.edges.is_empty())
         return;
     const auto &grid = raster.grid;
-    Vec<usize> active;
+    MemoryVector<usize> active { memory_allocator(MemoryKind::CpuRaster) };
     usize next {};
     Subrow rows[tile_samples];
     for (Index top = grid.top; top < grid.bottom; top += tile_size) {
@@ -236,7 +237,7 @@ void paint_tiles(const Raster &raster, auto &&emit) {
 auto rasterize(const Path &path, PixelSize size, const PathOptions &options) -> Result<Coverage, Error> {
     const auto count = rstd_try(pixel_count(size));
     const auto raster = rstd_try(prepare(path, size, options));
-    Vec<rstd::uint8_t> samples;
+    MemoryVector<rstd::uint8_t> samples { memory_allocator(MemoryKind::CpuRaster) };
     samples.resize(count, 0);
     paint_tiles(raster, [&](Index x, Index y, rstd::uint8_t coverage) {
         samples[usize(y * size.width + x)] = coverage;
@@ -257,7 +258,7 @@ auto Surface::operator=(Surface &&other) noexcept -> Surface & {
 
 auto Surface::create(PixelSize size) -> Result<Surface, Error> {
     const auto count = rstd_try(pixel_count(size));
-    Vec<Color> pixels;
+    MemoryVector<Color> pixels { memory_allocator(MemoryKind::CpuRaster) };
     pixels.resize(count, transparent);
     return Ok(Surface(size, rstd::move(pixels)));
 }

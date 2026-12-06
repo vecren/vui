@@ -1,16 +1,18 @@
 module vui.host;
 import :frames.worker;
+import vui;
+import vui.process_memory;
 using namespace rstd::prelude;
 
 namespace vui::host {
 void ThreadedFrames::collect() {
-    Vec<FrameEvent> events;
-    Vec<Serial> released;
+    MemoryVector<FrameEvent> events { memory_allocator(MemoryKind::Host) };
+    MemoryVector<Serial> released { memory_allocator(MemoryKind::Host) };
     Option<DiagnosticCompletion> completion;
     {
         auto lock = channel_->mutex.lock().unwrap();
-        events = rstd::exchange(channel_->events, Vec<FrameEvent> {});
-        released = rstd::exchange(channel_->released, Vec<Serial> {});
+        events = rstd::exchange(channel_->events, rstd::move(events));
+        released = rstd::exchange(channel_->released, rstd::move(released));
         status_ = channel_->status.clone();
         snapshot_ = channel_->snapshot;
         if (diagnostics_)
@@ -43,7 +45,7 @@ void ThreadedFrames::collect() {
 auto ThreadedFrames::set_diagnostics_enabled(bool enabled) -> bool {
     if (closing_ || enabled == diagnostics_.is_some())
         return false;
-    diagnostics_ = enabled ? Some(Box<Diagnostics>::make()) : None();
+    diagnostics_ = enabled ? Some(DiagnosticStorage::make_in(memory_allocator(MemoryKind::Host))) : None();
     auto lock = channel_->mutex.lock().unwrap();
     auto &control = channel_->control;
     // Completions from before this toggle do not belong to the new sample history.
@@ -86,24 +88,22 @@ auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
         return {};
     auto &diagnostics = **diagnostics_;
     detail::DiagnosticSample sample { diagnostics.intervals_ms.as_slice() };
-    if (auto advance = session_.last_advance_timings(); advance && !advance->error && advance->advance.calls) {
+    if (auto advance = session_.last_advance_timings(); advance && !advance->error && advance->advance.calls)
         sample.ui_ms = Some(Scalar(advance->advance.nanoseconds / 1'000'000.));
-        sample.ui_revision = Some(advance->ui_revision);
-    }
     if (auto &completion = diagnostics.completion; completion) {
         sample.gpu_ms = completion->gpu_ms;
-        sample.render_revision = Some(completion->frame.scene_revision);
         sample.items = completion->items;
         sample.batches = completion->batches;
     }
     sample.gpu_memory = snapshot_.gpu_memory;
     const auto now = clock().now_ns;
     if (!diagnostics.last_memory_sample_ns || now - *diagnostics.last_memory_sample_ns >= 500'000'000) {
+        diagnostics.anonymous_rss_bytes = process_anonymous_rss_bytes();
         diagnostics.memory = memory_stats();
         diagnostics.last_memory_sample_ns = Some(Serial(now));
     }
     sample.memory = diagnostics.memory;
-    sample.image_cache = snapshot_.images;
+    sample.anonymous_rss_bytes = diagnostics.anonymous_rss_bytes;
     return diagnostics.overlay.draw(diagnostic_surface_, {}, sample);
 }
 

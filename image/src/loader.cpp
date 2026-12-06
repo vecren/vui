@@ -64,7 +64,7 @@ struct ImageLoader::State {
     explicit State(ImageLoaderLimits options) : cache(options) {}
 
     void publish(const ImageKey &key, const Pending &load, const ImageLoadResult &result) const {
-        Vec<ImageData> evicted;
+        Vec<ImageData, SharedAllocator> evicted { image_allocator(ImageMemoryKind::Control) };
         {
             auto stored = cache.lock().unwrap();
             if (result.is_ok() && stored->completed.can_store(result->byte_size()))

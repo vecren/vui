@@ -8,7 +8,7 @@ using namespace rstd::literals;
 namespace vui::gpu::detail {
 auto FrameBuffer::graph_binding(const vk::DeviceSession &session) -> rstd::sync::Arc<dyn<vk::GraphBinding>> {
     if (!binding)
-        binding = Some(rstd::sync::Arc<dyn<vk::GraphBinding>>::make(
+        binding = Some(rstd::sync::Arc<dyn<vk::GraphBinding>>::make_in(memory_allocator(MemoryKind::RenderCache),
             vk::GraphHostBufferBinding { session, buffer.clone(), capacity }));
     return binding->clone();
 }
@@ -121,7 +121,8 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
     view.range.aspect = aspect;
     result.image = rstd_try(textures.CreateTexture(image), Err(allocation_failure(VkResult(_e.native))));
     result.view = rstd_try(textures.CreateView(result.image, view), Err(allocation_failure(VkResult(_e.native))));
-    result.binding = Some(rstd::sync::Arc<dyn<vk::GraphBinding>>::make(vk::GraphTextureBinding(result.view)));
+    result.binding = Some(rstd::sync::Arc<dyn<vk::GraphBinding>>::make_in(memory_allocator(MemoryKind::RenderCache),
+                                                                        vk::GraphTextureBinding(result.view)));
     ++stats.target_allocations;
     stats.target_bytes += bytes;
     if (stats.target_bytes > stats.peak_target_bytes)

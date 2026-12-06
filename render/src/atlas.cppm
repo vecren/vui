@@ -1,13 +1,14 @@
 module vui.render:atlas;
 import :renderer;
 import :sampled;
+import :memory;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
 enum class AtlasFormat { Coverage, Color };
 struct AtlasPage {
     AtlasFormat format { AtlasFormat::Coverage };
     Index width {}, height {}, x { 1 }, y { 1 }, row_height {};
-    Vec<unsigned char> pixels;
+    MemoryVector<unsigned char> pixels = cache_vector<unsigned char>();
     Option<rstd::sync::Arc<SampledImage>> gpu;
     bool resident {};
     auto bytes_per_pixel() const -> Index { return format == AtlasFormat::Color ? 4 : 1; }
@@ -33,8 +34,8 @@ struct GlyphCache {
     explicit GlyphCache(AtlasFormat format = AtlasFormat::Coverage) : format_(format) {}
     TextCacheLimits limits;
     TextCacheStats stats;
-    Vec<AtlasPage> pages;
-    rstd::collections::HashTable<GlyphEntry> entries;
+    MemoryVector<AtlasPage> pages = cache_vector<AtlasPage>();
+    RenderTable<GlyphEntry> entries { memory_allocator(MemoryKind::RenderCache) };
     // Tracks atlas coordinates, not the sampled texture backing a page.
     auto index_epoch() const -> Serial { return index_epoch_; }
     void clear();
@@ -44,6 +45,12 @@ struct GlyphCache {
                        vectext::GlyphRasterOptions options = {}) -> Result<Option<GlyphEntry>, Error>;
 
   private:
+    struct Neighbor {
+        int x, y;
+        Scalar weight;
+    };
+    MemoryVector<Neighbor> outline_neighbors_ = cache_vector<Neighbor>();
+    MemoryVector<unsigned char> outline_pixels_ = cache_vector<unsigned char>();
     AtlasFormat format_;
     Serial index_epoch_ { new_session() };
     auto insert(GlyphEntry entry, slice<unsigned char> pixels, Index max_extent) -> Result<GlyphEntry, Error>;

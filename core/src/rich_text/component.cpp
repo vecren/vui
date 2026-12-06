@@ -3,6 +3,7 @@ module;
 
 module vui.rich_text;
 import :component;
+import vui;
 import veccss.html;
 import rstd;
 
@@ -49,7 +50,8 @@ auto RichTextDocument::from_html(ref<str> source) -> Result<RichTextDocument, Ri
     const auto revision = next_document_revision.fetch_add(Serial(1), Ordering::Relaxed);
     if (revision == ~Serial {})
         rstd::panic("rich text document revision exhausted");
-    return Ok(RichTextDocument(Arc<Data>::make(Data { rstd::move(parsed), styles.unwrap(), revision })));
+    return Ok(RichTextDocument(Arc<Data>::make_in(memory_allocator(MemoryKind::Text),
+                                                  Data { rstd::move(parsed), styles.unwrap(), revision })));
 }
 }
 
@@ -102,9 +104,10 @@ struct TextAdapter {
     UiDocument &document;
 
     auto layout(const veccss::TextRequest &request) const -> Result<veccss::ParagraphLayout, veccss::Error> {
-        Vec<vectext::TextFontSpan> fonts;
-        Vec<TextColorSpan> colors;
-        Vec<TextDecorationSpan> decorations;
+        auto allocator = memory_allocator(MemoryKind::Text);
+        MemoryVector<vectext::TextFontSpan> fonts { allocator.clone() };
+        MemoryVector<TextColorSpan> colors { allocator.clone() };
+        MemoryVector<TextDecorationSpan> decorations { allocator.clone() };
         for (const auto &span : request.spans) {
             const TextRange range { span.range.begin, span.range.end };
             const auto &style = span.style;
@@ -121,7 +124,7 @@ struct TextAdapter {
                 decorations.push({ .range = range, .underline = style.underline ? color : clear, .strikethrough = style.strike ? color : clear });
             }
         }
-        Vec<vectext::TextInlineObject> objects;
+        MemoryVector<vectext::TextInlineObject> objects { allocator.clone() };
         for (const auto &image : request.images) {
             const auto descent = image.vertical_align == veccss::VerticalAlign::Middle ? image.size.height * .4 : 0;
             const auto ascent = image.size.height - descent;
@@ -153,7 +156,7 @@ struct TextAdapter {
             return Err(veccss::Error::Backend);
         auto layout = laid_out.unwrap();
         auto layout_objects = layout.inline_objects();
-        Vec<Option<TextInlineImage>> image_frames;
+        MemoryVector<Option<TextInlineImage>> image_frames { allocator.clone() };
         for (usize i {}; i < layout_objects.objects().len(); ++i)
             image_frames.push(Option<TextInlineImage> {});
         auto pending_images = TextInlineImages::create_pending(rstd::move(layout_objects), image_frames.as_slice());
@@ -171,7 +174,7 @@ struct TextAdapter {
             for (const auto &box : *boxes)
                 result.links.push({ i, css_rect(box.bounds) });
         }
-        result.data = Some(Arc<dyn<rstd::any::Any>>::make(Paragraph {
+        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph {
             rstd::move(layout),
             canvas_color(request.style.color),
             text_colors.unwrap(),

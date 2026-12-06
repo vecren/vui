@@ -253,8 +253,8 @@ class FramePlan {
         usize begin, end, preceding_instances;
         Draws draws;
     };
-    using PassEdits = detail::PersistentIndex<Replacement>;
-    using Edits = detail::PersistentIndex<PassEdits>;
+    using PassEdits = detail::PersistentIndex<Replacement, MemoryKind::FramePlan>;
+    using Edits = detail::PersistentIndex<PassEdits, MemoryKind::FramePlan>;
     struct Data {
         FrameIdentity identity;
         SurfaceInfo surface;

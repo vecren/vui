@@ -165,7 +165,7 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         }
     }
 
-    auto output = rstd::format("export module {};\nimport vui.compose;\nimport vui.l10n;\n"
+    auto output = rstd::format("export module {};\nimport vui;\nimport vui.compose;\nimport vui.l10n;\n"
                                "using namespace rstd::prelude;\nusing namespace rstd::literals;\n"
                                "namespace {} {{\n",
                                module,
@@ -245,7 +245,8 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
             "  };\n"
             "  const auto index = local_detail::selected_locale().to_primitive();\n"
             "  const auto show = [&](const Message &message) {\n"
-            "    return vui::l10n::format_message(message.locale, message.pattern, slice<vui::l10n::MessageArgument>::from_array(args));\n"
+            "    return vui::l10n::format_message(message.locale, message.pattern, slice<vui::l10n::MessageArgument>::from_array(args),\n"
+            "                                     vui::memory_allocator(vui::MemoryKind::Localization));\n"
             "  };\n"
             "  auto result = show(messages[index]);\n"
             "  if (!result && index != 0) result = show(messages[0]);\n"

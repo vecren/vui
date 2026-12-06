@@ -1,23 +1,34 @@
 export module vui:scene.composition;
+import :memory;
 import :paint.display_list;
 import :paint.layer;
 using namespace rstd::prelude;
 
 export namespace vui {
 class Children {
-    rstd::sync::Arc<Vec<RenderId>> ids_;
+    using Storage = rstd::sync::Arc<Vec<RenderId, ref<rstd::dyn<rstd::alloc::Allocator>>>>;
+    Option<Storage> ids_;
 
   public:
-    explicit Children(Vec<RenderId> ids = {}) : ids_(rstd::sync::Arc<Vec<RenderId>>::make(rstd::move(ids))) {}
-    Children(const Children &other) : ids_(other.ids_.clone()) {}
+    explicit Children(Vec<RenderId> ids = {}) {
+        if (!ids.is_empty())
+            ids_ = Some(rstd::move(ids).into_arc());
+    }
+    static auto from_owned(MemoryVector<RenderId> ids) -> Children {
+        Children result;
+        if (!ids.is_empty())
+            result.ids_ = Some(rstd::move(ids).into_arc());
+        return result;
+    }
+    Children(const Children &other) : ids_(other.ids_ ? Some(other.ids_->clone()) : None<Storage>()) {}
     auto operator=(const Children &other) -> Children & {
         if (this != &other)
-            ids_ = other.ids_.clone();
+            ids_ = other.ids_ ? Some(other.ids_->clone()) : None<Storage>();
         return *this;
     }
     Children(Children &&) = default;
     auto operator=(Children &&) -> Children & = default;
-    auto values() const -> slice<RenderId> { return ids_->as_slice(); }
+    auto values() const -> slice<RenderId> { return ids_ ? (*ids_)->as_slice() : slice<RenderId> {}; }
 };
 
 struct GraphicsLayerSlot {
@@ -27,14 +38,20 @@ struct GraphicsLayerSlot {
 };
 
 class GraphicsLayers {
-    using Storage = rstd::sync::Arc<Vec<GraphicsLayerSlot>>;
+    using Storage = rstd::sync::Arc<Vec<GraphicsLayerSlot, ref<rstd::dyn<rstd::alloc::Allocator>>>>;
     Option<Storage> slots_;
 
   public:
     GraphicsLayers() = default;
     explicit GraphicsLayers(Vec<GraphicsLayerSlot> slots) {
         if (!slots.is_empty())
-            slots_ = Some(Storage::make(rstd::move(slots)));
+            slots_ = Some(rstd::move(slots).into_arc());
+    }
+    static auto from_owned(MemoryVector<GraphicsLayerSlot> slots) -> GraphicsLayers {
+        GraphicsLayers result;
+        if (!slots.is_empty())
+            result.slots_ = Some(rstd::move(slots).into_arc());
+        return result;
     }
     GraphicsLayers(const GraphicsLayers &other) : slots_(other.slots_ ? Some(other.slots_->clone()) : None<Storage>()) {}
     GraphicsLayers(GraphicsLayers &&) = default;
@@ -140,16 +157,17 @@ class RenderScene;
 class RenderTransaction {
     struct Data {
         TransactionHeader header;
-        Vec<RenderNode> creates;
-        Vec<PropertyUpdate> properties;
-        Vec<ContentUpdate> contents;
-        Vec<ChildrenUpdate> children;
-        Vec<RenderId> deletes;
+        MemoryVector<RenderNode> creates { memory_allocator(MemoryKind::Scene) };
+        MemoryVector<PropertyUpdate> properties { memory_allocator(MemoryKind::Scene) };
+        MemoryVector<ContentUpdate> contents { memory_allocator(MemoryKind::Scene) };
+        MemoryVector<ChildrenUpdate> children { memory_allocator(MemoryKind::Scene) };
+        MemoryVector<RenderId> deletes { memory_allocator(MemoryKind::Scene) };
         bool root_changed {};
         Option<RenderId> root;
     };
     rstd::sync::Arc<Data> data_;
-    explicit RenderTransaction(Data data) : data_(rstd::sync::Arc<Data>::make(rstd::move(data))) {}
+    explicit RenderTransaction(Data data)
+        : data_(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::Scene), rstd::move(data))) {}
     friend class TransactionBuilder;
     friend class RenderScene;
 
@@ -247,16 +265,22 @@ class RenderScene {
         Index slot;
         ApplyError error;
     };
+    struct ApplyScratch {
+        MemoryVector<Slot> slots { memory_allocator(MemoryKind::Scene) };
+        MemoryVector<unsigned char> touched { memory_allocator(MemoryKind::Scene) };
+        MemoryVector<Index> queue { memory_allocator(MemoryKind::Scene) };
+    };
     Serial session_, revision_ {}, ui_revision_ {};
     const Serial replay_identity_ { new_session() };
     Serial replay_revision_ {};
     Index limit_;
-    Vec<Slot> slots_;
+    MemoryVector<Slot> slots_ { memory_allocator(MemoryKind::Scene) };
+    Option<ApplyScratch> scratch_;
     Option<RenderId> root_;
-    Vec<RenderId> content_changes_;
+    MemoryVector<RenderId> content_changes_ { memory_allocator(MemoryKind::Scene) };
     Option<Serial> content_changes_base_;
 
-    static auto resolve(Vec<Slot> &slots, RenderId id, Serial session) -> RenderNode * {
+    static auto resolve(MemoryVector<Slot> &slots, RenderId id, Serial session) -> RenderNode * {
         auto index = usize(id.slot);
         if (!id.valid() || id.session != session || index >= slots.len())
             return nullptr;
@@ -386,7 +410,7 @@ class RenderScene {
             return Err(invalid->error);
 
         // Keep replaced resources alive until the scene and its revision are committed.
-        Vec<DisplayList> retired;
+        MemoryVector<DisplayList> retired { memory_allocator(MemoryKind::Scene) };
         if (retired.try_reserve_exact(changed_contents).is_err())
             return Err(ApplyError::Allocation);
         if (content_only) {
@@ -447,9 +471,26 @@ class RenderScene {
             if (required > size)
                 size = required;
         }
-        Vec<Slot> candidate;
-        Vec<unsigned char> touched;
-        Vec<Index> queue;
+        auto work = scratch_ ? scratch_.take().unwrap() : ApplyScratch {};
+        struct ReuseScratch {
+            Option<ApplyScratch> &available;
+            ApplyScratch &work;
+            bool retain {};
+            ~ReuseScratch() {
+                if (!retain)
+                    return;
+                // Releasing replaced content may reenter. Publish scratch only after its contents are gone.
+                work.slots.clear();
+                if (!available) {
+                    work.touched.clear();
+                    work.queue.clear();
+                    available = Some(rstd::move(work));
+                }
+            }
+        } reuse { scratch_, work };
+        auto &candidate = work.slots;
+        auto &touched = work.touched;
+        auto &queue = work.queue;
         if (candidate.try_reserve_exact(size).is_err() || touched.try_reserve_exact(size).is_err() ||
             queue.try_reserve_exact(size).is_err())
             return Err(ApplyError::Allocation);
@@ -601,8 +642,9 @@ class RenderScene {
             if (child.has_frame_queries())
                 ++parent.query_sources;
         }
-        auto retired = rstd::exchange(slots_, rstd::move(candidate));
+        candidate = rstd::exchange(slots_, rstd::move(candidate));
         root_ = root;
+        reuse.retain = !reset;
         return publish(header);
     }
 

@@ -1,6 +1,7 @@
 export module vui:text.types;
 export import vectext;
 import :types;
+import :memory;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -101,12 +102,12 @@ struct TextColorSpan {
 class TextColors {
     struct Data {
         String text;
-        Vec<TextColorSpan> spans;
-        Data(ref<str> text, Vec<TextColorSpan> spans) : text(String::make(text)), spans(rstd::move(spans)) {}
+        MemoryVector<TextColorSpan> spans;
+        Data(ref<str> text, MemoryVector<TextColorSpan> spans) : text(String::make(text)), spans(rstd::move(spans)) {}
     };
     Option<rstd::sync::Arc<Data>> data_;
-    TextColors(ref<str> text, Vec<TextColorSpan> spans)
-        : data_(Some(rstd::sync::Arc<Data>::make(text, rstd::move(spans)))) {}
+    TextColors(ref<str> text, MemoryVector<TextColorSpan> spans)
+        : data_(Some(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::Text), text, rstd::move(spans)))) {}
 
   public:
     TextColors() = default;
@@ -122,7 +123,7 @@ class TextColors {
     static auto create(ref<str> text, slice<TextColorSpan> spans) -> Result<TextColors, TextError> {
         if (text->len() > usize(~Index {}))
             return Err(TextError::InvalidValue);
-        Vec<TextColorSpan> checked;
+        MemoryVector<TextColorSpan> checked(memory_allocator(MemoryKind::Text));
         Index end {};
         for (auto span : spans) {
             if (span.range.start < end || span.range.start >= span.range.end || usize(span.range.end) > text->len() ||
@@ -189,12 +190,12 @@ struct TextDecorationRect {
 class TextDecorations {
     struct Data {
         String text;
-        Vec<TextDecorationSpan> spans;
-        Data(ref<str> text, Vec<TextDecorationSpan> spans) : text(String::make(text)), spans(rstd::move(spans)) {}
+        MemoryVector<TextDecorationSpan> spans;
+        Data(ref<str> text, MemoryVector<TextDecorationSpan> spans) : text(String::make(text)), spans(rstd::move(spans)) {}
     };
     Option<rstd::sync::Arc<Data>> data_;
-    TextDecorations(ref<str> text, Vec<TextDecorationSpan> spans)
-        : data_(Some(rstd::sync::Arc<Data>::make(text, rstd::move(spans)))) {}
+    TextDecorations(ref<str> text, MemoryVector<TextDecorationSpan> spans)
+        : data_(Some(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::Text), text, rstd::move(spans)))) {}
 
   public:
     TextDecorations() = default;
@@ -210,7 +211,7 @@ class TextDecorations {
     static auto create(ref<str> text, slice<TextDecorationSpan> spans) -> Result<TextDecorations, TextError> {
         if (text->len() > usize(~Index {}))
             return Err(TextError::InvalidValue);
-        Vec<TextDecorationSpan> checked;
+        MemoryVector<TextDecorationSpan> checked(memory_allocator(MemoryKind::Text));
         Index end {};
         for (auto span : spans) {
             if (span.range.start < end || span.range.start >= span.range.end || usize(span.range.end) > text->len() ||

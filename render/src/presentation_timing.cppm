@@ -1,6 +1,7 @@
 module vui.render:presentation_timing;
 import vrento;
 import :renderer;
+import :memory;
 
 using namespace rstd::prelude;
 
@@ -24,7 +25,7 @@ class PresentationTiming {
         Serial id;
     };
     static constexpr Index capacity = 32;
-    Vec<Pending> pending_;
+    MemoryVector<Pending> pending_ = cache_vector<Pending>();
     Serial next_id_ {};
     Option<ClockDomain> clock_;
     Serial clock_counter_ {};

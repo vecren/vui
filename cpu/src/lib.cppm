@@ -31,8 +31,8 @@ constexpr Serial max_edge_samples = 16 * 1024 * 1024;
 
 class Coverage {
     PixelSize size_;
-    rstd::prelude::Vec<rstd::uint8_t> samples_;
-    Coverage(PixelSize size, rstd::prelude::Vec<rstd::uint8_t> samples) : size_(size), samples_(rstd::move(samples)) {}
+    MemoryVector<rstd::uint8_t> samples_;
+    Coverage(PixelSize size, MemoryVector<rstd::uint8_t> samples) : size_(size), samples_(rstd::move(samples)) {}
 
     friend auto rasterize(const Path &, PixelSize, const PathOptions &) -> rstd::Result<Coverage, Error>;
 
@@ -48,8 +48,8 @@ auto rasterize(const Path &path, PixelSize size, const PathOptions &options = {}
 
 class Surface {
     PixelSize size_;
-    rstd::prelude::Vec<Color> pixels_;
-    Surface(PixelSize size, rstd::prelude::Vec<Color> pixels) : size_(size), pixels_(rstd::move(pixels)) {}
+    MemoryVector<Color> pixels_;
+    Surface(PixelSize size, MemoryVector<Color> pixels) : size_(size), pixels_(rstd::move(pixels)) {}
 
   public:
     Surface(Surface &&other) noexcept;

@@ -351,9 +351,8 @@ void prepare_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, fl
     }
 }
 
-auto prepare_clips(slice<GpuClip> clips, slice<ClipInstance> instances, RasterBounds surface, float scale_x,
-                   float scale_y, bool build_inner) -> Vec<ClipCoverage> {
-    Vec<ClipCoverage> prepared;
+void prepare_clips(MemoryVector<ClipCoverage> &prepared, slice<GpuClip> clips, slice<ClipInstance> instances,
+                   RasterBounds surface, float scale_x, float scale_y, bool build_inner) {
     prepared.reserve(clips.len());
     ClipCoverage root { surface, Some(RasterBounds(surface)) };
     if (build_inner)
@@ -373,6 +372,5 @@ auto prepare_clips(slice<GpuClip> clips, slice<ClipInstance> instances, RasterBo
         prepare_clip(coverage, clip, scale_x, scale_y, available.is_none());
         prepared.push(rstd::move(coverage));
     }
-    return prepared;
 }
 } // namespace vui::gpu::detail::visibility

@@ -1,5 +1,6 @@
 module vui;
 import :paint.path_clip;
+import :memory;
 
 using namespace rstd::prelude;
 using rstd::cmp::max;
@@ -60,7 +61,7 @@ auto PathClip::path(Path value, PathFillRule rule, Transform transform) -> Resul
     if (bounds.width == 0 || bounds.height == 0)
         return Ok(empty());
 
-    return Ok(PathClip(rstd::sync::Arc<Data>::make(Data { .kind = PathClipKind::Path,
+    return Ok(PathClip(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::DisplayList), Data { .kind = PathClipKind::Path,
                                                           .bounds = bounds,
                                                           .geometry = Some(rstd::move(value)),
                                                           .transform = transform,
@@ -94,7 +95,7 @@ auto PathClip::combine(PathClipKind kind, PathClip left, PathClip right) -> Resu
     const auto depth = max((*left.data_)->depth, (*right.data_)->depth) + 1;
     if (nodes > max_nodes || depth > max_depth)
         return Err(UiError::Limit);
-    return Ok(PathClip(rstd::sync::Arc<Data>::make(Data { .kind = kind,
+    return Ok(PathClip(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::DisplayList), Data { .kind = kind,
                                                           .bounds = bounds,
                                                           .left = Some(rstd::move(left)),
                                                           .right = Some(rstd::move(right)),

@@ -1,9 +1,10 @@
 export module vui:persistent_index;
 import :types;
+import :memory;
 using namespace rstd::prelude;
 
 export namespace vui::detail {
-template <class T>
+template <class T, MemoryKind Kind>
 class PersistentIndex {
     using Value = rstd::sync::Arc<T>;
     static constexpr Index mask = 15;
@@ -34,7 +35,7 @@ class PersistentIndex {
                         next.values[i] = Some(previous.values[i]->clone());
             }
         }
-        node = Some(Link::make(rstd::move(next)));
+        node = Some(Link::make_in(memory_allocator(Kind), rstd::move(next)));
         return **node->get_mut();
     }
 
@@ -144,11 +145,11 @@ class PersistentIndex {
             if (root_) {
                 Node next;
                 next.children[0] = rstd::move(root_);
-                root_ = Some(Link::make(rstd::move(next)));
+                root_ = Some(Link::make_in(memory_allocator(Kind), rstd::move(next)));
             }
             shift_ += step;
         }
-        assign(root_, index, shift_, Value::make(rstd::move(value)));
+        assign(root_, index, shift_, Value::make_in(memory_allocator(Kind), rstd::move(value)));
     }
 
     auto erase(Index index) -> bool {

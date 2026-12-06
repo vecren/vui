@@ -1,6 +1,7 @@
 export module vui:text.images;
 import :text.types;
 import :image.types;
+import :memory;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -28,14 +29,15 @@ struct TextInlineImagePlacement {
 class TextInlineImages {
     struct Data {
         TextInlineObjects objects;
-        Vec<TextInlineImage> images;
-        Vec<Option<Index>> slots;
-        Data(TextInlineObjects objects, Vec<TextInlineImage> images, Vec<Option<Index>> slots)
+        MemoryVector<TextInlineImage> images;
+        MemoryVector<Option<Index>> slots;
+        Data(TextInlineObjects objects, MemoryVector<TextInlineImage> images, MemoryVector<Option<Index>> slots)
             : objects(rstd::move(objects)), images(rstd::move(images)), slots(rstd::move(slots)) {}
     };
     Option<rstd::sync::Arc<Data>> data_;
-    TextInlineImages(TextInlineObjects objects, Vec<TextInlineImage> images, Vec<Option<Index>> slots = {})
-        : data_(Some(rstd::sync::Arc<Data>::make(rstd::move(objects), rstd::move(images), rstd::move(slots)))) {}
+    TextInlineImages(TextInlineObjects objects, MemoryVector<TextInlineImage> images, MemoryVector<Option<Index>> slots = {})
+        : data_(Some(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::Text), rstd::move(objects),
+                                                   rstd::move(images), rstd::move(slots)))) {}
 
   public:
     TextInlineImages() = default;
@@ -52,7 +54,7 @@ class TextInlineImages {
         -> Result<TextInlineImages, TextError> {
         if (objects.objects().len() != images.len())
             return Err(TextError::InvalidValue);
-        Vec<TextInlineImage> checked;
+        auto checked = MemoryVector<TextInlineImage>::with_capacity_in(images.len(), memory_allocator(MemoryKind::Text));
         for (const auto &image : images) {
             if (!image.valid())
                 return Err(TextError::InvalidValue);
@@ -67,8 +69,8 @@ class TextInlineImages {
         -> Result<TextInlineImages, TextError> {
         if (objects.objects().len() != frames.len())
             return Err(TextError::InvalidValue);
-        Vec<TextInlineImage> images;
-        Vec<Option<Index>> slots;
+        MemoryVector<TextInlineImage> images(memory_allocator(MemoryKind::Text));
+        auto slots = MemoryVector<Option<Index>>::with_capacity_in(frames.len(), memory_allocator(MemoryKind::Text));
         bool pending {};
         for (const auto &frame : frames) {
             if (!frame) {

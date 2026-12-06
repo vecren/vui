@@ -1,5 +1,6 @@
 module vui.render;
 import :path_mesh;
+import :memory;
 import vui.path_geometry;
 
 using namespace rstd::prelude;
@@ -63,7 +64,7 @@ auto make_path_mesh(const Path &path, Transform linear_to_pixels, const Option<P
     }
     const auto geometry = flattened.unwrap();
     const auto edges = geometry.edges.as_slice();
-    PathMesh mesh { .bounds = geometry.bounds, .convex = !stroke && is_convex(edges) };
+    PathMesh mesh { .vertices = cache_vector<PathVertex>(), .bounds = geometry.bounds, .convex = !stroke && is_convex(edges) };
     Point origin;
     bool need_origin = true;
     for (const auto &edge : edges) {

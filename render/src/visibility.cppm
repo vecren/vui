@@ -44,8 +44,8 @@ struct ClipCoverage {
     Option<RasterBounds> inner;
 };
 void prepare_clip(ClipCoverage &coverage, const GpuClip &clip, float scale_x, float scale_y, bool restrict_outer);
-auto prepare_clips(slice<GpuClip> clips, slice<ClipInstance> instances, RasterBounds surface, float scale_x,
-                   float scale_y, bool build_inner) -> Vec<ClipCoverage>;
+void prepare_clips(MemoryVector<ClipCoverage> &prepared, slice<GpuClip> clips, slice<ClipInstance> instances,
+                   RasterBounds surface, float scale_x, float scale_y, bool build_inner);
 auto clip_tolerance(const GpuClip &clip, float scale_x, float scale_y) -> ClipTolerance;
 auto clipped(RasterBounds pixels, const GpuClip &clip, ClipTolerance tolerance, float scale_x, float scale_y) -> bool;
 } // namespace visibility

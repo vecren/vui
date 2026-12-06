@@ -22,7 +22,7 @@ auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::Textu
     auto image = rstd_try(textures.CreateTexture(info), Err(Error { Stage::Allocation, VkResult(_e.native) }));
     auto view = rstd_try(textures.CreateView(image, {}), Err(Error { Stage::Allocation, VkResult(_e.native) }));
     auto allocator = purpose == vrento::texture::TextureMemoryPurpose::Image
-                         ? image_allocator(ImageMemoryKind::Control) : rstd::alloc::SharedAllocator {};
+                         ? image_allocator(ImageMemoryKind::Control) : memory_allocator(MemoryKind::RenderCache);
     auto binding = rstd_try(rstd::sync::Arc<dyn<vk::GraphBinding>>::try_make_in(
                                allocator.clone(), vk::GraphTextureBinding(view)),
                            Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
@@ -51,7 +51,7 @@ auto make_upload(const SampledImage &image, rstd::bytes::Bytes bytes, Index mip)
 auto make_upload(const SampledImage &image, slice<unsigned char> pixels, Index mip)
     -> vrento::texture::TextureUpload {
     auto data = slice<u8>::from_raw_parts(reinterpret_cast<const byte *>(pixels.as_raw_ptr()), pixels.len());
-    return make_upload(image, rstd::bytes::Bytes::copy_from_slice(data), mip);
+    return make_upload(image, rstd::bytes::Bytes::copy_from_slice_in(data, memory_allocator(MemoryKind::RenderFrame)), mip);
 }
 
 auto make_image_sampler(vk::TextureContext &textures, const ImageData &image, bool linear)

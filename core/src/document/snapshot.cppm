@@ -1,4 +1,6 @@
 export module vui:document.snapshot;
+import :memory;
+import :document.memory;
 import :scene.composition;
 import :node.types;
 import :diagnostics;
@@ -15,7 +17,7 @@ class PaintedSubtree {
         DisplayList content;
         Option<Index> parent;
     };
-    Vec<Entry> entries_;
+    detail::DocumentVector<Entry> entries_ { detail::document_allocator() };
     friend class UiDocument;
 };
 
@@ -24,14 +26,20 @@ struct MutationResult {
     Option<UiError> error;
 };
 class UiChildren {
-    using Storage = rstd::sync::Arc<Vec<UiId>>;
+    using Storage = rstd::sync::Arc<Vec<UiId, ref<rstd::dyn<rstd::alloc::Allocator>>>>;
     Option<Storage> ids_;
 
   public:
     UiChildren() = default;
     explicit UiChildren(Vec<UiId> ids) {
         if (!ids.is_empty())
-            ids_ = Some(Storage::make(rstd::move(ids)));
+            ids_ = Some(rstd::move(ids).into_arc());
+    }
+    static auto from_owned(MemoryVector<UiId> ids) -> UiChildren {
+        UiChildren result;
+        if (!ids.is_empty())
+            result.ids_ = Some(rstd::move(ids).into_arc());
+        return result;
     }
     UiChildren(const UiChildren &other) : ids_(other.ids_ ? Some(other.ids_->clone()) : None<Storage>()) {}
     auto operator=(const UiChildren &other) -> UiChildren & {
@@ -67,8 +75,8 @@ struct ModifierHitClip {
     auto operator==(const ModifierHitClip &) const -> bool = default;
 };
 struct ModifierHitGeometry {
-    Vec<ModifierHitRegion> regions;
-    Vec<ModifierHitClip> clips;
+    detail::DocumentVector<ModifierHitRegion> regions { detail::document_allocator() };
+    detail::DocumentVector<ModifierHitClip> clips { detail::document_allocator() };
 
     auto find(NodeStateKey role) const -> const ModifierHitRegion * {
         for (const auto &region : regions)
@@ -96,7 +104,8 @@ class ModifierHitData {
 
   public:
     ModifierHitData() = default;
-    explicit ModifierHitData(ModifierHitGeometry geometry) : value_(Some(Storage::make(rstd::move(geometry)))) {}
+    explicit ModifierHitData(ModifierHitGeometry geometry)
+        : value_(Some(Storage::make_in(detail::document_allocator(), rstd::move(geometry)))) {}
     ModifierHitData(const ModifierHitData &other) : value_(other ? Some(other.value_->clone()) : None<Storage>()) {}
     auto operator=(ModifierHitData other) -> ModifierHitData & {
         value_ = rstd::move(other.value_);
@@ -393,8 +402,8 @@ auto modifier_coordinates(const Snapshot &snapshot, UiId source, NodeStateKey ro
 class UiDocument;
 class UiUpdate {
     struct Order {
-        Vec<Index> slots;
-        rstd::collections::HashMap<Index, usize> indices;
+        detail::DocumentVector<Index> slots { detail::document_allocator() };
+        detail::DocumentMap<Index, usize> indices = detail::DocumentMap<Index, usize>::make_in(detail::document_allocator());
     };
     struct Tree {
         rstd::sync::OnceLock<Order> order;
@@ -408,7 +417,7 @@ class UiUpdate {
         Option<UpdateTimings> timings;
         Option<Serial> animation_time;
         bool recorded {};
-        detail::PersistentIndex<UiVisual> nodes;
+        detail::PersistentIndex<UiVisual, MemoryKind::Document> nodes;
         Serial input_eligibility_revision {};
         usize count {};
         Serial full_epoch {};
@@ -442,7 +451,8 @@ class UiUpdate {
         }
     };
     rstd::sync::Arc<Data> data_;
-    explicit UiUpdate(Data data) : data_(rstd::sync::Arc<Data>::make(rstd::move(data))) {}
+    explicit UiUpdate(Data data)
+        : data_(rstd::sync::Arc<Data>::make_in(detail::document_allocator(), rstd::move(data))) {}
     friend class UiDocument;
 
   public:

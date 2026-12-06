@@ -1,5 +1,6 @@
 export module vui:paint.path;
 import :types;
+import :memory;
 
 using namespace rstd::prelude;
 
@@ -34,7 +35,7 @@ struct StrokeDashValue {
 
 class StrokeDash {
     struct Data {
-        Vec<StrokeDashValue> intervals;
+        MemoryVector<StrokeDashValue> intervals;
         StrokeDashValue offset;
     };
     rstd::sync::Arc<Data> data_;
@@ -75,7 +76,7 @@ struct PathStroke {
 
 class Path {
     struct Data {
-        Vec<PathCommand> commands;
+        MemoryVector<PathCommand> commands;
         Rect bounds;
     };
     rstd::sync::Arc<Data> data_;

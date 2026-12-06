@@ -1,5 +1,6 @@
 module vui.svg;
 import :picture;
+import vui;
 
 using namespace rstd::prelude;
 
@@ -169,10 +170,11 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
         const auto opacity = source.kind == vecsvg::PaintKind::Color ? source.opacity * color.a : source.opacity;
         return Ok(Picture::Paint { value.unwrap(), float(opacity), source.kind, source.gradient, source.pattern });
     };
-    Vec<Vec<Picture::Stop>> stops;
+    auto allocator = memory_allocator(MemoryKind::DisplayList);
+    MemoryVector<MemoryVector<Picture::Stop>> stops { allocator.clone() };
     stops.reserve(document.gradients().len());
     for (const auto &gradient : document.gradients()) {
-        Vec<Picture::Stop> prepared;
+        MemoryVector<Picture::Stop> prepared { allocator.clone() };
         prepared.reserve(gradient.stops.len());
         for (const auto &stop : gradient.stops) {
             auto color = paint(stop.paint);
@@ -183,7 +185,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
         }
         stops.push(rstd::move(prepared));
     }
-    Vec<PathCommand> commands;
+    MemoryVector<PathCommand> commands { allocator.clone() };
     auto make_path = [&](slice<vecsvg::PathCommand> source) -> Result<Path, UiError> {
         commands.clear();
         commands.reserve(source.len());
@@ -194,7 +196,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
             return Err(path.unwrap_err() == PathError::Limit ? UiError::Limit : UiError::InvalidValue);
         return Ok(path.unwrap());
     };
-    Vec<PathClip> clips;
+    MemoryVector<PathClip> clips { allocator.clone() };
     clips.reserve(document.clips().len());
     auto prepare_clip = [&](const vecsvg::ClipNode &clip) -> Result<PathClip, UiError> {
         switch (clip.kind) {
@@ -218,7 +220,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
             return Err(clip.unwrap_err());
         clips.push(clip.unwrap());
     }
-    Vec<Option<LayerFilter>> filters;
+    MemoryVector<Option<LayerFilter>> filters { allocator.clone() };
     filters.reserve(document.filters().len());
     for (const auto &source : document.filters()) {
         if (source.steps.is_empty()) {
@@ -230,7 +232,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
             return Err(filter.unwrap_err());
         filters.push(Some(filter.unwrap()));
     }
-    Vec<LayerPaint> layers;
+    MemoryVector<LayerPaint> layers { allocator.clone() };
     layers.reserve(document.layers().len());
     for (const auto &source : document.layers()) {
         auto mask = source.mask == vecsvg::MaskMode::Luminance ? MaskMode::Luminance
@@ -247,7 +249,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
                       .mask_space = layer_space(source.mask_space) });
     }
     auto source = document.shapes();
-    Vec<Picture::Shape> shapes;
+    MemoryVector<Picture::Shape> shapes { allocator.clone() };
     shapes.reserve(source.len());
     for (const auto &shape : source) {
         auto path = make_path(shape.path.as_slice());
@@ -275,7 +277,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
         }
         shapes.push({ path.unwrap(), transform(shape.transform), shape.bounds, shape.user_viewport, fill.unwrap(), rule(shape.fill_rule), stroke.unwrap(), rstd::move(style), pending_dash, shape.stroke.dash_offset });
     }
-    return Ok(Picture(rstd::sync::Arc<Picture::Data>::make(
+    return Ok(Picture(rstd::sync::Arc<Picture::Data>::make_in(rstd::move(allocator),
         Picture::Data { document, rstd::move(shapes), rstd::move(stops), rstd::move(clips), rstd::move(layers) })));
 }
 

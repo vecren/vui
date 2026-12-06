@@ -5,16 +5,22 @@ import :types;
 export namespace vui {
 enum class MemoryKind {
     ImageEncoded, ImageDecode, ImagePixels, ImageUpload, ImageControl,
-    FramePlan, FramePlanner, Count
+    FramePlan, FramePlanner,
+    Document, Scene, DisplayList, Composition, RenderFrame, RenderCache, Text, Host, CpuRaster, Localization,
+    Count
 };
+
+template <class T>
+using MemoryVector = ::alloc::vec::Vec<T, rstd::alloc::SharedAllocator>;
 
 struct MemoryAreaStats {
     Serial live_bytes {}, peak_bytes {}, reserved_bytes {}, idle_bytes {};
+    Serial allocations {}, reuses {};
 };
 
 struct MemoryStats {
     MemoryAreaStats areas[unsigned(MemoryKind::Count)] {};
-    Serial mapped_bytes {}, peak_mapped_bytes {}, mappings {};
+    Serial mapped_bytes {}, peak_mapped_bytes {}, mappings {}, mapping_allocations {};
 };
 
 auto memory_allocator(MemoryKind kind) -> rstd::alloc::SharedAllocator;

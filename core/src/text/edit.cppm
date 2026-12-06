@@ -2,6 +2,7 @@ export module vui:text.edit;
 import :text.types;
 import :state.graph;
 import :input.protocol;
+import :memory;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 
@@ -24,7 +25,7 @@ class TextDisplayProjection {
         Index source {}, begin {}, end {};
     };
     TextBoundaries text_;
-    Vec<Insertion> insertions_;
+    MemoryVector<Insertion> insertions_ { memory_allocator(MemoryKind::Text) };
     friend class TextEdit;
 
   public:
@@ -83,8 +84,9 @@ struct TextEditState {
 };
 class TextEdit {
     struct Impl;
-    Rc<Box<Impl>> data_;
-    explicit TextEdit(Rc<Box<Impl>>);
+    using Storage = Box<Impl, rstd::alloc::SharedAllocator>;
+    Rc<Storage> data_;
+    explicit TextEdit(Rc<Storage>);
     auto impl() -> Impl &;
     auto impl() const -> const Impl &;
 

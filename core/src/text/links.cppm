@@ -1,6 +1,7 @@
 export module vui:text.links;
 import :text.types;
 import :types;
+import :memory;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -25,7 +26,8 @@ struct VisibleTextLink {
 class TextLinkProjection {
     using Data = rstd::sync::Arc<Vec<VisibleTextLink>>;
     Option<Data> data_;
-    explicit TextLinkProjection(Vec<VisibleTextLink> links) : data_(Some(Data::make(rstd::move(links)))) {}
+    explicit TextLinkProjection(Vec<VisibleTextLink> links)
+        : data_(Some(Data::make_in(memory_allocator(MemoryKind::Text), rstd::move(links)))) {}
     friend class TextLinks;
 
   public:
@@ -75,12 +77,13 @@ class TextLinkProjection {
 class TextLinks {
     struct Data {
         String text;
-        Vec<TextLinkSpan> spans;
-        Data(ref<str> text, Vec<TextLinkSpan> spans) : text(String::make(text)), spans(rstd::move(spans)) {}
+        MemoryVector<TextLinkSpan> spans;
+        Data(ref<str> text, MemoryVector<TextLinkSpan> spans) : text(String::make(text)), spans(rstd::move(spans)) {}
     };
     using Storage = rstd::sync::Arc<Data>;
     Option<Storage> data_;
-    TextLinks(ref<str> text, Vec<TextLinkSpan> spans) : data_(Some(Storage::make(text, rstd::move(spans)))) {}
+    TextLinks(ref<str> text, MemoryVector<TextLinkSpan> spans)
+        : data_(Some(Storage::make_in(memory_allocator(MemoryKind::Text), text, rstd::move(spans)))) {}
 
   public:
     TextLinks() = default;
@@ -104,7 +107,9 @@ class TextLinks {
         }
         if (spans.is_empty())
             return Ok(TextLinks {});
-        return Ok(TextLinks(text, Vec<TextLinkSpan>::from(spans)));
+        auto owned = MemoryVector<TextLinkSpan>::with_capacity_in(spans.len(), memory_allocator(MemoryKind::Text));
+        owned.extend_from_slice(spans);
+        return Ok(TextLinks(text, rstd::move(owned)));
     }
     auto spans() const -> slice<TextLinkSpan> { return data_ ? (*data_)->spans.as_slice() : slice<TextLinkSpan> {}; }
     auto matches(ref<str> text) const -> bool { return !data_ || (*data_)->text.as_str() == text; }

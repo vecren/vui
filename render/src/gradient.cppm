@@ -9,6 +9,6 @@ struct GradientWord {
 };
 static_assert(sizeof(GradientWord) == 16);
 
-auto append_gradient(Vec<GradientWord> &words, const Gradient &gradient, Transform to_world, usize max_words)
+auto append_gradient(MemoryVector<GradientWord> &words, const Gradient &gradient, Transform to_world, usize max_words)
     -> Result<float, Error>;
 }

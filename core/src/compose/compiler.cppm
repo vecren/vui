@@ -4,6 +4,7 @@ import :element;
 import :types;
 export import :inputs;
 using namespace rstd::prelude;
+using vui::compose::detail::make_composition_rc;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
@@ -123,7 +124,7 @@ struct Invocation {
     }
     static auto restart(void *address, Rc<ComponentParameters> parameters) -> Rc<ViewFunction> {
         auto &call = *static_cast<Invocation *>(address);
-        return rstd::rc::make_rc<ViewFunction>(
+        return make_composition_rc<ViewFunction>(
             [function = rstd::move(call.function),
              parameters = rstd::move(parameters)](CompositionContext &) mutable -> Element {
                 const auto &values = static_cast<const Storage &>(*parameters.get()).values;
@@ -135,7 +136,7 @@ struct Invocation {
         auto *context = current();
         if (context && context->synchronous())
             return context->invoke(context->identity(site.id), rstd::any::TypeId::of<Tag>(), site.source, { this, evaluate, retain, restart, Signature::comparable });
-        auto data = rstd::rc::make_rc<ElementData>();
+        auto data = make_composition_rc<ElementData>();
         data.get()->kind = ElementKind::Component;
         data.get()->identity = Some(identity(site));
         data.get()->component_type = rstd::any::TypeId::of<Tag>();

@@ -1,4 +1,5 @@
 export module vui:document.interface;
+import :document.memory;
 import :scene.composition;
 import :node.types;
 import :node.ownership;
@@ -64,15 +65,15 @@ class UiDocument {
     Serial session_ { new_session() }, revision_ { 1 };
     UiWorkProbes *active_work_probes_ {};
     Option<Box<UiCollectTrace>> collect_trace_;
-    Vec<Slot> slots_;
+    detail::DocumentVector<Slot> slots_ { detail::document_allocator() };
     Option<UiUpdate> input_base_;
-    Vec<UiId> deferred_paint_;
-    Vec<UiId> repaint_after_publish_;
+    detail::DocumentVector<UiId> deferred_paint_ { detail::document_allocator() };
+    detail::DocumentVector<UiId> repaint_after_publish_ { detail::document_allocator() };
     Serial repaint_from_ {}, repaint_through_ {};
     void publish_repaints();
-    Vec<UiId> input_changes_;
-    rstd::collections::HashMap<Index, usize> input_change_index_;
-    rstd::collections::HashSet<Index> changed_children_;
+    detail::DocumentVector<UiId> input_changes_ { detail::document_allocator() };
+    detail::DocumentMap<Index, usize> input_change_index_ = detail::DocumentMap<Index, usize>::make_in(detail::document_allocator());
+    detail::DocumentSet<Index> changed_children_ = detail::DocumentSet<Index>::make_in(detail::document_allocator());
     void invalidate_children(UiId);
     auto input_snapshot_pending(const InputSnapshot &snapshot, Size viewport) const -> bool {
         return viewport != viewport_ || layout_dirty_ || !frame_current(snapshot.revision()) ||
@@ -81,18 +82,18 @@ class UiDocument {
     static constexpr Serial input_eligibility_capacity = 256;
     Serial input_eligibility_revision_ {};
     Serial destruction_revision_ {};
-    Vec<UiId> input_eligibility_history_;
-    rstd::collections::HashSet<Index> stacking_changes_;
+    detail::DocumentVector<UiId> input_eligibility_history_ { detail::document_allocator() };
+    detail::DocumentSet<Index> stacking_changes_ = detail::DocumentSet<Index>::make_in(detail::document_allocator());
     bool visual_full_dirty_ { true };
-    Vec<UiId> weak_binding_nodes_;
-    rstd::collections::HashMap<Index, UiId> disconnected_nodes_;
+    detail::DocumentVector<UiId> weak_binding_nodes_ { detail::document_allocator() };
+    detail::DocumentMap<Index, UiId> disconnected_nodes_ = detail::DocumentMap<Index, UiId>::make_in(detail::document_allocator());
     bool bindings_closed_swept_ {};
-    Vec<UiId> subcomposition_nodes_;
+    detail::DocumentVector<UiId> subcomposition_nodes_ { detail::document_allocator() };
     bool subcomposition_dispatching_ {};
     Option<UiId> root_;
     bool layout_dirty_ { true }, layout_active_ {}, layout_again_ {};
     Serial layout_revision_ {};
-    Vec<UiId> pending_layout_;
+    detail::DocumentVector<UiId> pending_layout_ { detail::document_allocator() };
     Option<UiId> layout_requester_;
     Serial layout_work_ {};
     DocumentLayoutDiagnostics layout_diagnostics_;
@@ -101,8 +102,8 @@ class UiDocument {
     Option<Size> default_text_line_size_;
     bool observes_default_text_line_size_ {};
     void measure_default_text_line_size();
-    Vec<RunningAnimation> animations_;
-    Vec<AnimationCompletion> animation_completions_;
+    detail::DocumentVector<RunningAnimation> animations_ { detail::document_allocator() };
+    detail::DocumentVector<AnimationCompletion> animation_completions_ { detail::document_allocator() };
     Vec<AnimationEvent> animation_events_;
     Option<Serial> animation_time_;
     Serial next_animation_ { 1 };
@@ -113,8 +114,8 @@ class UiDocument {
     bool updating_ {}, painting_ {};
     BindingRegistry bindings_;
     Binding lease_owner_ { bindings_.make() };
-    Vec<rstd::rc::Weak<UiTargetState>> value_targets_;
-    Vec<UiId> observed_viewports_;
+    detail::DocumentVector<rstd::rc::Weak<UiTargetState>> value_targets_ { detail::document_allocator() };
+    detail::DocumentVector<UiId> observed_viewports_ { detail::document_allocator() };
     bool pending_viewports_ {};
     struct TextLayoutObserver {
         UiId target;
@@ -125,7 +126,7 @@ class UiDocument {
         bool initialized {};
         explicit TextLayoutObserver(UiId id) : target(id) {}
     };
-    Vec<Rc<TextLayoutObserver>> text_layout_observers_;
+    detail::DocumentVector<Rc<TextLayoutObserver>> text_layout_observers_ { detail::document_allocator() };
     Serial observed_text_revision_ {}, observed_text_layout_revision_ {};
     bool pending_text_layouts_ {};
     auto dispatch_text_layout_callbacks(const UiUpdate &snapshot) -> Result<empty, UiError>;
@@ -154,16 +155,16 @@ class UiDocument {
         void invalidate(const UiUpdate &snapshot);
     } geometry_;
     Serial next_lease_ { 1 };
-    Vec<PaintDiagnostic> paint_diagnostics_;
+    detail::DocumentVector<PaintDiagnostic> paint_diagnostics_ { detail::document_allocator() };
     UpdateTimings *active_timings_ {};
     Option<UpdateTimings> last_timings_;
     bool routing_ {}, draining_ {}, evaluating_ {}, editing_ {};
     Serial rejected_cleanups_ {};
     DocumentPhaseTransaction *phase_transaction_ {};
-    Vec<UiPhaseDiagnostic> phase_diagnostics_;
-    Vec<rstd::rc::Weak<DocumentPhaseObservation>> phase_invalidations_;
+    detail::DocumentVector<UiPhaseDiagnostic> phase_diagnostics_ { detail::document_allocator() };
+    detail::DocumentVector<rstd::rc::Weak<DocumentPhaseObservation>> phase_invalidations_ { detail::document_allocator() };
     Serial next_mutation_ { 1 };
-    Vec<Box<Mutation>> mutations_;
+    detail::DocumentVector<Box<Mutation>> mutations_ { detail::document_allocator() };
 
     void notify_targets();
     auto value_occupied(Node &node, UiValueProperty property) -> bool;
@@ -191,7 +192,7 @@ class UiDocument {
         }
         if (value_targets_.len() >= usize(4096))
             return Err(UiError::Limit);
-        auto target = rstd::rc::make_rc<UiTargetState>(UiTargetState {
+        auto target = rstd::rc::make_rc_in<UiTargetState>(detail::document_allocator(), UiTargetState {
             session_,
             id,
             property,
@@ -344,11 +345,11 @@ class UiDocument {
     auto paint(UiId id, Node &node) -> Option<UiError>;
     static auto resolved_content_geometry(const Node &) -> ModifierGeometry;
     auto make_visual(UiId id, const Node &node, const Node *parent, bool include_geometry = true,
-                     const UiVisual *previous = nullptr, Vec<UiId> *inverse_changes = nullptr)
+                     const UiVisual *previous = nullptr, detail::DocumentVector<UiId> *inverse_changes = nullptr)
         -> Result<UiVisual, UiError>;
-    void publish_input_transforms(const Vec<UiId> &inverse_changes);
-    auto collect(UiId id, const Node *parent, UiUpdate::Data &output, Vec<UiId> &inverse_changes,
-                 Vec<UiId> *deferred_paint) -> Option<UiError>;
+    void publish_input_transforms(slice<UiId> inverse_changes);
+    auto collect(UiId id, const Node *parent, UiUpdate::Data &output, detail::DocumentVector<UiId> &inverse_changes,
+                 detail::DocumentVector<UiId> *deferred_paint) -> Option<UiError>;
     void erase(UiId id, PreparedEdit *rebind = nullptr);
 
   public:
@@ -372,45 +373,45 @@ class UiDocument {
             LayoutKind kind { LayoutKind::Item };
             Option<Node> fresh;
             Option<NodeStyle> style;
-            Option<Box<TextContent>> text;
+            Option<detail::DocumentBox<TextContent>> text;
             bool text_links_only {};
-            Option<Box<ImageContent>> image;
-            Vec<UiId> children;
+            Option<detail::DocumentBox<ImageContent>> image;
+            detail::DocumentVector<UiId> children { detail::document_allocator() };
             Option<UiId> parent;
             Option<ParentData> parent_data;
             bool relation_changed {}, children_changed {}, created {}, updated {};
             bool preserve_mount {}, remount_required {}, premeasured {};
             bool reuse_storage {};
             Option<usize> rebound_content;
-            Vec<UiNodeStateSlot> states;
-            Vec<UiNodeStateUpdate> patches;
+            detail::DocumentVector<UiNodeStateSlot> states { detail::document_allocator() };
+            detail::DocumentVector<UiNodeStateUpdate> patches { detail::document_allocator() };
             struct StateType {
                 NodeStateKey key;
                 rstd::any::TypeId type;
             };
-            Vec<StateType> state_types;
+            detail::DocumentVector<StateType> state_types { detail::document_allocator() };
             Option<UiTreePermit> children_owner;
             Option<NodeStyle> previous_style;
             Option<ScrollAxes> axes;
             Option<ViewportLayoutOptions> viewport_layout;
-            Option<Box<rstd::dyn<Layout>>> layout;
+            Option<detail::DocumentBox<rstd::dyn<Layout>>> layout;
             Option<BindingGuard> previous_layout_binding;
             bool layout_changed {};
         };
         struct Retirement final : UiEditRetirement {
-            Vec<Entry> entries;
+            detail::DocumentVector<Entry> entries { detail::document_allocator() };
         };
         Serial session_ {}, base_ {}, batch_ {};
         BindingGuard lifetime_;
         UiTreeAccess access_;
         UiDocument *document_ {};
-        Vec<Entry> entries_;
+        detail::DocumentVector<Entry> entries_ { detail::document_allocator() };
         UiEditBatch::EntryIndex indices_;
         Vec<UiId> retired_;
-        Vec<UiId> recycled_;
-        Vec<TextContent> rebound_text_;
-        Vec<ImageContent> rebound_image_;
-        Vec<UiId> preserved_;
+        detail::DocumentVector<UiId> recycled_ { detail::document_allocator() };
+        detail::DocumentVector<TextContent> rebound_text_ { detail::document_allocator() };
+        detail::DocumentVector<ImageContent> rebound_image_ { detail::document_allocator() };
+        detail::DocumentVector<UiId> preserved_ { detail::document_allocator() };
         usize slots_ {}, reuse_count_ {};
         Option<Box<Retirement>> retirement_;
         friend class UiDocument;
@@ -632,13 +633,13 @@ class UiDocument {
             slots_.push(Slot {});
         slots_[index].node = Some(Node(T::layout, style));
         if constexpr (T::layout == LayoutKind::Viewport)
-            slots_[index].node->viewport = Some(Box<ViewportLayout>::make());
+            slots_[index].node->viewport = Some(detail::document_box<ViewportLayout>());
         if constexpr (T::layout == LayoutKind::Text)
-            slots_[index].node->text = Some(Box<TextContent>::make());
+            slots_[index].node->text = Some(detail::document_box<TextContent>());
         if constexpr (T::layout == LayoutKind::Image)
-            slots_[index].node->image = Some(Box<ImageContent>::make());
+            slots_[index].node->image = Some(detail::document_box<ImageContent>());
         if constexpr (T::layout == LayoutKind::Scene)
-            slots_[index].node->scene = Some(Box<SceneContent>::make());
+            slots_[index].node->scene = Some(detail::document_box<SceneContent>());
         UiId id { session_, static_cast<Index>(index.to_primitive()), slots_[index].generation };
         changed(false, Some(id));
         return Ok(id);
@@ -687,7 +688,7 @@ class UiDocument {
             return Err(UiError::PropertyOwned);
         if (value_occupied(*node, target.state_->property))
             return Err(UiError::PropertyOwned);
-        auto writer = rstd::rc::make_rc<UiValueWriterState>(target.state_);
+        auto writer = rstd::rc::make_rc_in<UiValueWriterState>(detail::document_allocator(), target.state_);
         node->value_writer[unsigned(target.state_->property)] = writer.downgrade();
         return Ok(UiValueWriter<T>(rstd::move(writer)));
     }
@@ -702,7 +703,7 @@ class UiDocument {
         if (state.observers.len() >= usize(4096))
             return Err(UiError::Limit);
         auto lifetime = bindings_.make();
-        state.observers.push(rstd::rc::make_rc<UiTargetObserver>(UiTargetObserver {
+        state.observers.push(rstd::rc::make_rc_in<UiTargetObserver>(detail::document_allocator(), UiTargetObserver {
             lifetime.guard(),
             Box<rstd::dyn<rstd::FnMut<void(UiTargetStatus)>>>::make(rstd::move(callback)) }));
         return Ok(rstd::move(lifetime));
@@ -926,7 +927,7 @@ class UiDocument {
         auto node = resolve(id);
         if (!node)
             return Err(UiError::InvalidId);
-        node->layout_strategy = Some(Box<rstd::dyn<Layout>>::make(rstd::move(strategy)));
+        node->layout_strategy = Some(detail::document_box<rstd::dyn<Layout>>(rstd::move(strategy)));
         node->layout_binding = None();
         changed(true, Some(id));
         return Ok(empty {});
@@ -1005,7 +1006,7 @@ class UiDocument {
         auto node = resolve(id);
         if (!node)
             return Err(UiError::InvalidId);
-        node->painter = Some(Box<rstd::dyn<Paint>>::make(rstd::move(painter)));
+        node->painter = Some(detail::document_box<rstd::dyn<Paint>>(rstd::move(painter)));
         node->paint_binding = None();
         return invalidate_paint(id);
     }
@@ -1110,7 +1111,7 @@ class UiDocument {
             return Err(UiError::InvalidId);
         if (geometry_.observers.len() >= usize(4096) || geometry_.next == ~Serial {})
             return Err(UiError::Limit);
-        auto observer = rstd::rc::make_rc<GeometryObserver>(source, reference, role, coordinates);
+        auto observer = rstd::rc::make_rc_in<GeometryObserver>(detail::document_allocator(), source, reference, role, coordinates);
         auto connected = observer.get()->changed.connect(bindings_, rstd::move(callback));
         if (connected.is_err())
             return Err(UiError::Limit);
@@ -1141,7 +1142,7 @@ class UiDocument {
             return Err(UiError::InvalidValue);
         if (text_layout_observers_.len() >= usize(4096))
             return Err(UiError::Limit);
-        auto observer = rstd::rc::make_rc<TextLayoutObserver>(id);
+        auto observer = rstd::rc::make_rc_in<TextLayoutObserver>(detail::document_allocator(), id);
         auto connected = observer.get()->changed.connect(bindings_, rstd::move(callback));
         if (connected.is_err())
             return Err(UiError::Limit);
@@ -1167,7 +1168,7 @@ class UiDocument {
             return Err(UiError::InvalidValue);
         auto &view = **node->viewport;
         if (view.observer.is_none()) {
-            view.observer = Some(rstd::rc::make_rc<ViewportObserver>());
+            view.observer = Some(rstd::rc::make_rc_in<ViewportObserver>(detail::document_allocator()));
             observed_viewports_.push(UiId(id));
         }
         auto observer = *view.observer;
@@ -1370,7 +1371,7 @@ class UiDocument {
     }
 
   private:
-    auto update_impl(Size viewport, bool recording, Vec<UiId> &inverse_changes, Option<FullCollectReason> &full_reason)
+    auto update_impl(Size viewport, bool recording, detail::DocumentVector<UiId> &inverse_changes, Option<FullCollectReason> &full_reason)
         -> Result<UiUpdate::Data, UiError>;
 
   public:

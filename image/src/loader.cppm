@@ -122,13 +122,15 @@ class ImageCache {
                               ::alloc::collections::DefaultHashEqual<ImageKey>, rstd::alloc::SharedAllocator> completed_;
     Serial bytes_ {}, evictions_ {};
 
-    void drop(Entry entry, Vec<Value> *retired) {
+    template <class A>
+    void drop(Entry entry, Vec<Value, A> *retired) {
         bytes_ -= entry.cost;
         if (retired)
             retired->push(rstd::move(entry.value));
     }
 
-    void evict(Vec<Value> *retired) {
+    template <class A>
+    void evict(Vec<Value, A> *retired) {
         auto oldest = completed_.pop_lru().unwrap();
         drop(rstd::move(oldest).template get<1>(), retired);
         ++evictions_;
@@ -166,7 +168,8 @@ class ImageCache {
 
     // Replacement invalidates the old result even if the new one cannot be cached.
     // Pass retired to defer payload destruction until after releasing the caller's lock.
-    auto insert(ImageKey key, Value value, Serial cost, Vec<Value> *retired = nullptr) -> bool {
+    template <class A = ::alloc::Global>
+    auto insert(ImageKey key, Value value, Serial cost, Vec<Value, A> *retired = nullptr) -> bool {
         if (auto previous = completed_.remove(key))
             drop(rstd::move(previous).unwrap(), retired);
         if (!can_store(cost)) {
@@ -186,7 +189,8 @@ class ImageCache {
         bytes_ = 0;
     }
 
-    void set_limits(ImageLoaderLimits limits, Vec<Value> *retired = nullptr) {
+    template <class A = ::alloc::Global>
+    void set_limits(ImageLoaderLimits limits, Vec<Value, A> *retired = nullptr) {
         limits_ = limits;
         while (!completed_.is_empty() &&
                (!can_store(bytes_) || completed_.len() > limits_.max_entries))

@@ -5,6 +5,7 @@ import :element;
 import :environment;
 import :types;
 using namespace rstd::prelude;
+using vui::compose::detail::make_composition_rc;
 using namespace rstd::literals;
 using rstd::rc::Rc;
 
@@ -110,7 +111,7 @@ class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
     template <class F>
         requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, ContentFor>)
     explicit ContentFor([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body)
-        : function_(rstd::rc::make_rc<compiler::ContentFunction<A...>>(rstd::move(body))) {}
+        : function_(make_composition_rc<compiler::ContentFunction<A...>>(rstd::move(body))) {}
     ContentFor(const ContentFor &) = default;
     ContentFor(ContentFor &&) = default;
     auto operator=(const ContentFor &) -> ContentFor & = default;
@@ -167,7 +168,7 @@ class [[clang::annotate("vui.compose.action.v2")]] Action<R(A...)> {
                  (!rstd::mtp::same_as<R, ComposeResult<empty>> || EventCallback<F, A...>))
     explicit(!rstd::mtp::same_as<R, ComposeResult<empty>>)
         Action([[clang::annotate("vui.compose.deferred.v2")]] F callback)
-        : function_(rstd::rc::make_rc<compiler::ActionFunction<R(A...)>>(rstd::move(callback))) {}
+        : function_(make_composition_rc<compiler::ActionFunction<R(A...)>>(rstd::move(callback))) {}
     Action(const Action &) = default;
     Action(Action &&) = default;
     auto operator=(const Action &) -> Action & = default;

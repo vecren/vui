@@ -2,6 +2,7 @@ export module vui.compose:saveable;
 import :types;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
+using vui::compose::detail::composition_allocator;
 
 export namespace vui::compose {
 enum class SaveableAccess { ReadWrite,
@@ -12,16 +13,18 @@ concept SaveableStateValue =
     rstd::mtp::is_arithmetic<T> || rstd::mtp::same_as<T, bool> || rstd::mtp::same_as<T, String> ||
     rstd::mtp::same_as<T, Point>;
 
-struct MemoryPayload {
-    virtual ~MemoryPayload() = default;
-    virtual auto type() const -> rstd::any::TypeId = 0;
-};
+class MemoryPayload final {
+    using Value = detail::CompositionBox<rstd::dyn<rstd::any::Any>>;
+    Value value_;
 
-template <class T>
-struct MemoryValue final : MemoryPayload {
-    T value;
-    explicit MemoryValue(T source) : value(rstd::move(source)) {}
-    auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
+  public:
+    template <class T>
+    explicit MemoryPayload(T source) : value_(Value::make_in(composition_allocator(), rstd::move(source))) {}
+    auto type() const -> rstd::any::TypeId { return value_.deref()->type_id(); }
+    template <class T>
+    auto get() -> T & { return *rstd::any::downcast_mut<T>(value_.deref_mut()).unwrap(); }
+    template <class T>
+    auto get() const -> const T & { return *rstd::any::downcast_ref<T>(value_.deref()).unwrap(); }
 };
 
 struct SavedPathSegment {
@@ -57,7 +60,7 @@ struct SavedValue {
 };
 
 struct SavedItemValues {
-    Vec<SavedValue> values;
+    MemoryVector<SavedValue> values { composition_allocator() };
 
     auto find(const SavedAddress &address) const -> const MemoryPayload *;
 };
@@ -72,8 +75,8 @@ class SaveableStateHolder {
         Key key;
         Rc<SavedItemValues> values;
     };
-    Vec<Entry> inactive_;
-    Vec<rstd::rc::Weak<SavedItemActivation>> active_;
+    MemoryVector<Entry> inactive_ { composition_allocator() };
+    MemoryVector<rstd::rc::Weak<SavedItemActivation>> active_ { composition_allocator() };
     Index capacity_ { 128 };
 
     void trim();

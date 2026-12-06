@@ -1,5 +1,6 @@
 export module vui:paint.gradient;
 import :types;
+import :memory;
 
 using namespace rstd::prelude;
 
@@ -24,7 +25,7 @@ class Gradient {
         GradientKind kind;
         Point start, end;
         Scalar start_radius, end_radius;
-        Vec<GradientStop> stops;
+        MemoryVector<GradientStop> stops;
         GradientSpread spread;
         GradientInterpolation interpolation;
     };
