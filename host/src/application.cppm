@@ -1,4 +1,5 @@
 export module vui.host:application;
+export import :diagnostics;
 import :frames;
 import :runner;
 import :window;
@@ -53,6 +54,8 @@ class Application {
     // Queues the budget for opted-in idle textures, including during run(). Zero disables retention.
     auto set_image_retention_bytes(Serial bytes) -> Result<empty, gpu::Error>;
     void set_diagnostics_enabled(bool enabled);
+    // Takes ownership of the sampler for an open application and invokes it on the UI thread.
+    auto set_diagnostic_ram_source(Option<DiagnosticRamSource> source) -> Result<empty, gpu::Error>;
     auto frame_waker() const -> Option<FrameWaker> { return window_.frame_waker(); }
     auto backend() const -> WindowBackend { return window_.backend(); }
     auto resize(Index width, Index height) -> Result<empty, gpu::Error> { return window_.resize(width, height); }

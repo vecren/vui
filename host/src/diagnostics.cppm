@@ -1,8 +1,35 @@
-module vui.host:diagnostics;
+export module vui.host:diagnostics;
 import vui;
 import vui.render;
 import rstd;
 using namespace rstd::prelude;
+
+export namespace vui::host {
+class DiagnosticRamArea {
+    String label_;
+    Serial live_bytes_, mapped_bytes_;
+    Option<MemoryKind> vui_kind_;
+
+    DiagnosticRamArea(String label, Serial live_bytes, Serial mapped_bytes, Option<MemoryKind> vui_kind)
+        : label_(rstd::move(label)), live_bytes_(live_bytes), mapped_bytes_(mapped_bytes), vui_kind_(vui_kind) {}
+
+  public:
+    // Both byte counts are outside Vui's memory_stats().
+    static auto independent(String label, Serial live_bytes, Serial mapped_bytes) -> DiagnosticRamArea {
+        return DiagnosticRamArea(rstd::move(label), live_bytes, mapped_bytes, None());
+    }
+    // Attributes a portion of memory_allocator(kind)'s existing live bytes.
+    static auto from_vui(String label, MemoryKind kind, Serial live_bytes) -> DiagnosticRamArea {
+        return DiagnosticRamArea(rstd::move(label), live_bytes, 0, Some(kind));
+    }
+
+    auto label() const -> ref<str> { return label_.as_str(); }
+    auto live_bytes() const -> Serial { return live_bytes_; }
+    auto mapped_bytes() const -> Serial { return mapped_bytes_; }
+    auto vui_kind() const -> Option<MemoryKind> { return vui_kind_; }
+};
+using DiagnosticRamSource = Box<dyn<rstd::Fn<Vec<DiagnosticRamArea>()>>>;
+}
 
 namespace vui::host::detail {
 inline constexpr usize diagnostic_history_capacity { 64 };
@@ -14,6 +41,7 @@ struct DiagnosticSample {
     Option<vrento::vulkan::GpuMemoryUsage> gpu_memory;
     MemoryStats memory;
     Option<Serial> anonymous_rss_bytes;
+    slice<DiagnosticRamArea> application_ram {};
 };
 
 class DiagnosticsOverlay {
@@ -21,7 +49,6 @@ class DiagnosticsOverlay {
     static constexpr unsigned memory_categories_ = 6;
     static constexpr unsigned gpu_entries_ = memory_categories_ + 1;
     static constexpr unsigned ram_categories_ = unsigned(MemoryKind::Count);
-    static constexpr unsigned ram_entries_ = ram_categories_ + 1;
 
     Option<Box<vectext::SystemTextService>> text_;
     Option<TextLayout> fps_, fps_unit_, frame_time_;
@@ -29,13 +56,14 @@ class DiagnosticsOverlay {
         Option<TextLayout> label, value;
     } rows_[row_count_];
     Row memory_rows_[gpu_entries_];
-    Row ram_rows_[ram_entries_];
+    Vec<Row> ram_rows_;
     struct MemoryEntry {
         ref<str> label;
         Serial bytes;
         Color color;
         bool estimated {};
     };
+    Vec<MemoryEntry> ram_entries_;
 
     void draw_text(Vec<FrameDraw> &, Option<TextLayout> &, ref<str>, Rect, Color, TextAlignment, Scalar size,
                    bool bold = false);

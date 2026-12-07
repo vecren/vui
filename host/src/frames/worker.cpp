@@ -57,6 +57,15 @@ auto ThreadedFrames::set_diagnostics_enabled(bool enabled) -> bool {
     return true;
 }
 
+auto ThreadedFrames::set_diagnostic_ram_source(Option<DiagnosticRamSource> source) -> bool {
+    diagnostic_ram_source_ = rstd::move(source);
+    if (!diagnostics_)
+        return false;
+    (**diagnostics_).last_memory_sample_ns = None();
+    (**diagnostics_).application_ram.clear();
+    return true;
+}
+
 void ThreadedFrames::set_diagnostic_surface(const SurfaceInfo &surface) {
     if (diagnostics_ && diagnostic_surface_ != surface) {
         auto &diagnostics = **diagnostics_;
@@ -100,10 +109,13 @@ auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
     if (!diagnostics.last_memory_sample_ns || now - *diagnostics.last_memory_sample_ns >= 500'000'000) {
         diagnostics.anonymous_rss_bytes = process_anonymous_rss_bytes();
         diagnostics.memory = memory_stats();
+        if (diagnostic_ram_source_)
+            diagnostics.application_ram = (**diagnostic_ram_source_)();
         diagnostics.last_memory_sample_ns = Some(Serial(now));
     }
     sample.memory = diagnostics.memory;
     sample.anonymous_rss_bytes = diagnostics.anonymous_rss_bytes;
+    sample.application_ram = diagnostics.application_ram.as_slice();
     return diagnostics.overlay.draw(diagnostic_surface_, {}, sample);
 }
 

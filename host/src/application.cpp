@@ -140,6 +140,14 @@ void Application::set_diagnostics_enabled(bool enabled) {
     request_redraw();
 }
 
+auto Application::set_diagnostic_ram_source(Option<DiagnosticRamSource> source) -> Result<empty, gpu::Error> {
+    if (!opened_)
+        return Err(gpu::Error { gpu::Stage::State });
+    if ((*execution_)->frames.set_diagnostic_ram_source(rstd::move(source)))
+        request_redraw();
+    return Ok(empty {});
+}
+
 auto Application::set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
     if (finished_ || unsigned(mode) > unsigned(gpu::PresentMode::FifoRelaxed))
         return Err(gpu::Error { gpu::Stage::State });

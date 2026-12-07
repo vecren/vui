@@ -70,11 +70,13 @@ class ThreadedFrames {
         MemoryVector<Scalar> intervals_ms { memory_allocator(MemoryKind::Host) };
         Option<DiagnosticCompletion> completion;
         MemoryStats memory;
+        Vec<DiagnosticRamArea> application_ram;
         Option<Serial> anonymous_rss_bytes;
         Option<Serial> last_memory_sample_ns;
     };
     using DiagnosticStorage = Box<Diagnostics, rstd::alloc::SharedAllocator>;
     Option<DiagnosticStorage> diagnostics_;
+    Option<DiagnosticRamSource> diagnostic_ram_source_;
     SurfaceInfo diagnostic_surface_;
     bool closing_ {}, windowed_;
     gpu::DrawOptions draw_;
@@ -427,6 +429,7 @@ class ThreadedFrames {
     auto request() -> Result<Serial, FrameRequestError>;
     void set_surface(VkExtent2D extent, Serial generation);
     auto set_diagnostics_enabled(bool enabled) -> bool;
+    auto set_diagnostic_ram_source(Option<DiagnosticRamSource> source) -> bool;
     void set_diagnostic_surface(const SurfaceInfo &surface);
     void set_suspended(bool value);
     void set_frame_opportunity(Option<Serial> sequence, FrameTiming timing);

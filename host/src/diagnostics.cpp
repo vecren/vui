@@ -189,20 +189,46 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
     const auto swapchain_bytes = sample.gpu_memory ? sample.gpu_memory->swapchain_pixel_bytes : 0;
     const auto gpu_bytes = (gpu_breakdown ? gpu_breakdown->block_bytes : 0) + swapchain_bytes;
     unsigned gpu_categories = swapchain_bytes != 0;
-    unsigned ram_categories_shown {};
     Serial live_bytes {};
+    auto mapped_bytes = sample.memory.mapped_bytes;
     if (gpu_breakdown && gpu_breakdown->block_bytes)
         for (const auto &category : memory_categories)
             gpu_categories += gpu_breakdown->*category.bytes != 0;
+    usize ram_category_indices[ram_categories_] {};
     for (const auto &category : ram_categories) {
-        const auto &area = sample.memory.areas[unsigned(category.kind)];
-        live_bytes += area.live_bytes;
-        ram_categories_shown += area.live_bytes != 0;
+        const auto kind = unsigned(category.kind);
+        const auto bytes = sample.memory.areas[kind].live_bytes;
+        live_bytes += bytes;
+        ram_category_indices[kind] = ram_entries_.len();
+        ram_entries_.push({ category.label, bytes, Color::from_srgba8(category.red, category.green, category.blue).unwrap() });
+    }
+    static const Color application_colors[] {
+        Color::from_srgba8(0xef, 0xa4, 0x70).unwrap(),
+        Color::from_srgba8(0x80, 0xd3, 0xbf).unwrap(),
+        Color::from_srgba8(0xc2, 0xa5, 0xe9).unwrap(),
+    };
+    for (usize index {}; index < sample.application_ram.len(); ++index) {
+        const auto &area = sample.application_ram[index];
+        auto bytes = area.live_bytes();
+        if (const auto kind = area.vui_kind()) {
+            if (unsigned(*kind) >= ram_categories_)
+                continue;
+            auto &source = ram_entries_[ram_category_indices[unsigned(*kind)]];
+            bytes = min(bytes, source.bytes);
+            source.bytes -= bytes;
+        } else {
+            live_bytes += bytes;
+            mapped_bytes += area.mapped_bytes();
+        }
+        ram_entries_.push({ area.label(), bytes, application_colors[index.to_primitive() % 3] });
     }
     const auto rss = sample.anonymous_rss_bytes ? *sample.anonymous_rss_bytes : Serial {};
     // Mapped pages need not be resident, so this can underestimate untracked RAM.
-    const auto other_bytes = rss - min(rss, sample.memory.mapped_bytes);
-    ram_categories_shown += other_bytes != 0;
+    const auto other_bytes = rss - min(rss, mapped_bytes);
+    ram_entries_.push({ "Other"_str, other_bytes, Color::from_srgba8(0x87, 0x90, 0x9d).unwrap() });
+    unsigned ram_categories_shown {};
+    for (const auto &entry : ram_entries_.as_slice())
+        ram_categories_shown += entry.bytes != 0;
     const auto legend_columns = available_width >= panel_width ? 2u : 1u;
     auto breakdown_height = [legend_columns](unsigned categories) {
         const auto rows = (categories + legend_columns - 1) / legend_columns;
@@ -263,7 +289,7 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         rstd::format("{} / {} ms", time_value(sample.ui_ms).as_str(), time_value(sample.gpu_ms).as_str()),
         rstd::format("{} / {}", integer_value(sample.items).as_str(), integer_value(sample.batches).as_str()),
         memory_overview(sample.gpu_memory),
-        ram_overview(live_bytes, sample.memory.mapped_bytes, sample.anonymous_rss_bytes),
+        ram_overview(live_bytes, mapped_bytes, sample.anonymous_rss_bytes),
     };
     for (unsigned i = 0; i < row_count_; ++i) {
         const auto row_label_width = i == ram_row ? Scalar(28) : label_width;
@@ -287,18 +313,12 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
             y += gpu_height;
         }
         if (i == ram_row && show_ram_breakdown) {
-            MemoryEntry entries[ram_entries_] {};
-            for (unsigned index {}; index < ram_categories_; ++index) {
-                const auto &category = ram_categories[index];
-                entries[index] = { category.label, sample.memory.areas[unsigned(category.kind)].live_bytes,
-                                   Color::from_srgba8(category.red, category.green, category.blue).unwrap() };
-            }
-            entries[ram_categories_] = { "Other"_str, other_bytes, Color::from_srgba8(0x87, 0x90, 0x9d).unwrap() };
-            draw_memory_breakdown(draws, { x, y, width, ram_height }, slice<MemoryEntry>::from_raw_parts(entries, usize(ram_entries_)),
-                                  live_bytes + other_bytes, legend_columns, ram_rows_);
-            y += ram_height;
+            ram_rows_.resize_with(ram_entries_.len(), [] { return Row {}; });
+            draw_memory_breakdown(draws, { x, y, width, ram_height }, ram_entries_.as_slice(), live_bytes + other_bytes,
+                                  legend_columns, ram_rows_.as_mut_slice().as_raw_ptr());
         }
     }
+    ram_entries_.clear();
     return draws;
 }
 } // namespace vui::host::detail
