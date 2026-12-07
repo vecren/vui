@@ -17,6 +17,7 @@ struct Target {
     bool managed { true };
     TargetUse use { TargetUse::Independent };
     Option<rstd::sync::Arc<dyn<vk::GraphBinding>>> binding {};
+    vrento::texture::TextureMemoryPurpose memory_purpose { vrento::texture::TextureMemoryPurpose::RenderTarget };
     auto bytes() const -> Serial {
         const auto &desc = image.description();
         return target_bytes(extent, desc.format, desc.samples);
@@ -74,7 +75,9 @@ struct FrameResources {
     }
     auto target(vk::TextureContext &textures, VkExtent2D extent,
                 vrento::TextureFormat format = vrento::TextureFormat::RGBA8_SRGB,
-                TargetUse use = TargetUse::Independent, Index samples = 1) -> Result<Target, Error>;
+                TargetUse use = TargetUse::Independent, Index samples = 1,
+                vrento::texture::TextureMemoryPurpose purpose = vrento::texture::TextureMemoryPurpose::RenderTarget)
+        -> Result<Target, Error>;
     auto buffer(const vk::Device &device, Serial bytes, FrameBufferKind kind) -> Result<FrameBuffer, Error>;
 };
 

@@ -4207,7 +4207,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         frame.output.presentation_pipeline = Some(
             rstd_try((**self.assets).prepare_presentation(presentation_signature(self.device().swapchain().format()))));
     // The window output applies the surface mask after the scene has been blended.
-    const Index first_pass = frame.output.presentation_pipeline && presentation_clip != no_clip ? 1 : 0;
+    const Index scene_pass = presentation_clip != no_clip ? 1 : 0;
+    const Index first_pass = frame.output.presentation_pipeline ? scene_pass : 0;
     const auto &device = self.device().handle();
     const auto &d = device.Dispatch();
     auto fail = [&](Stage stage, VkResult result) -> Result<empty, Error> {
@@ -4276,14 +4277,20 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             return Err(Error { Stage::Unsupported });
     }
     const auto logical_passes = frame.items.len();
+    const auto scene_target = usize(scene_pass - first_pass);
+    const auto target_use = self.windowed ? TargetUse::WindowSized : TargetUse::Independent;
+    const auto target_purpose = [scene_target](usize target) {
+        return target == usize() || target == scene_target ? tex::TextureMemoryPurpose::MainRenderTarget
+                                                          : tex::TextureMemoryPurpose::RenderTarget;
+    };
     for (usize i {}; i < logical_passes; ++i) {
         if (i == usize() && target_override) {
             frame.gpu->targets.push(Target { target_override->texture(), *target_override, frame.extent, false });
             frame.textures.push(rg::ResourceId {});
             continue;
         }
-        auto target =
-            rstd_try(self.frame_resources->target(*self.textures, frame.extent, vrento::TextureFormat::RGBA8_SRGB, self.windowed ? TargetUse::WindowSized : TargetUse::Independent));
+        auto target = rstd_try(self.frame_resources->target(*self.textures, frame.extent,
+            vrento::TextureFormat::RGBA8_SRGB, target_use, 1, target_purpose(i)));
         frame.gpu->targets.push(rstd::move(target));
         frame.textures.push(rg::ResourceId {});
     }
@@ -4299,13 +4306,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             const auto coverage = rstd_try((*self.assets)->coverage_target(*self.textures, color, frame.extent,
                                                                            i == usize() && target_override &&
                                                                            load == rg::AttachmentLoad::Load));
-            const auto use = self.windowed ? TargetUse::WindowSized : TargetUse::Independent;
             auto &attachments = frame.path_attachments[i];
             attachments.stencil = add_effect_target(frame, rstd_try(self.frame_resources->target(
-                *self.textures, frame.extent, coverage.stencil, use, coverage.samples)));
+                *self.textures, frame.extent, coverage.stencil, target_use, coverage.samples, target_purpose(i))));
             if (coverage.samples != 1) {
                 attachments.multisample = add_effect_target(frame, rstd_try(self.frame_resources->target(
-                    *self.textures, frame.extent, color, use, coverage.samples)));
+                    *self.textures, frame.extent, color, target_use, coverage.samples, target_purpose(i))));
             }
         }
     }

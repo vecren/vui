@@ -87,7 +87,8 @@ void FrameResources::release(FrameBuffer buffer, bool reusable) {
 }
 
 auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format,
-                            TargetUse use, Index samples) -> Result<Target, Error> {
+                            TargetUse use, Index samples, vrento::texture::TextureMemoryPurpose purpose)
+    -> Result<Target, Error> {
     namespace tex = vrento::texture;
     const auto aspect = tex::format_aspect(format);
     for (usize i {}; i < targets.len(); ++i) {
@@ -95,6 +96,11 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
             targets[i].use != use || targets[i].image.description().format != format ||
             targets[i].image.description().samples != samples)
             continue;
+        if (targets[i].memory_purpose != purpose) {
+            rstd_try(textures.SetMemoryPurpose(targets[i].image, purpose),
+                     Err(Error::texture(Stage::Allocation, rstd::move(_e))));
+            targets[i].memory_purpose = purpose;
+        }
         auto result = take(targets, i);
         stats.cached_target_bytes -= result.bytes();
         --stats.cached_entries;
@@ -109,11 +115,12 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
     Target result;
     result.extent = extent;
     result.use = use;
+    result.memory_purpose = purpose;
     vrento::texture::TextureDesc image;
     image.extent = { extent.width, extent.height, 1 };
     image.format = format;
     image.samples = samples;
-    image.memory_purpose = tex::TextureMemoryPurpose::RenderTarget;
+    image.memory_purpose = purpose;
     image.usage = tex::is_depth_stencil(aspect) ? tex::Usage::DepthAttachment : tex::Usage::ColorAttachment;
     if (aspect == tex::Aspect::Color && samples == 1)
         image.usage = image.usage | tex::Usage::Sampled | tex::Usage::TransferSource;

@@ -46,7 +46,7 @@ struct DiagnosticSample {
 
 class DiagnosticsOverlay {
     static constexpr unsigned row_count_ = 4;
-    static constexpr unsigned memory_categories_ = 6;
+    static constexpr unsigned memory_categories_ = 7;
     static constexpr unsigned gpu_entries_ = memory_categories_ + 1;
     static constexpr unsigned ram_categories_ = unsigned(MemoryKind::Count);
 

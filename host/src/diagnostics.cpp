@@ -30,6 +30,7 @@ struct MemoryCategory {
 constexpr MemoryCategory memory_categories[] {
     { "Images"_str, &GpuMemoryBreakdown::images_bytes, 0x72, 0xb7, 0xf0 },
     { "Glyphs"_str, &GpuMemoryBreakdown::glyph_atlas_bytes, 0xad, 0x98, 0xf0 },
+    { "Main target"_str, &GpuMemoryBreakdown::main_render_targets_bytes, 0x4c, 0xc8, 0xd7 },
     { "Targets"_str, &GpuMemoryBreakdown::render_targets_bytes, 0x70, 0xcf, 0xb3 },
     { "Buffers"_str, &GpuMemoryBreakdown::buffers_bytes, 0xe9, 0xad, 0x72 },
     { "Other"_str, &GpuMemoryBreakdown::unclassified_bytes, 0xb4, 0xbf, 0xcb },
