@@ -83,6 +83,17 @@ auto decode_pixels(liimage::Image source, const ImageReadOptions &options, usize
         });
 }
 
+auto cover_bounds(Index width, Index height, ImageCoverTarget target) -> ImageCoverTarget {
+    if (target.width >= width || target.height >= height)
+        return { width, height };
+
+    const auto height_at_target_width = u64(height) * u64(target.width);
+    const auto width_at_target_height = u64(width) * u64(target.height);
+    if (height_at_target_width >= width_at_target_height)
+        return { target.width, height_at_target_width.div_ceil(u64(width)).as_cast<Index>() };
+    return { width_at_target_height.div_ceil(u64(height)).as_cast<Index>(), target.height };
+}
+
 auto prepare_thumbnail(liimage::Image image, const ImageDecodeSpec &spec, usize working)
     -> Result<DecodedImage, ImageReadError> {
     const auto info = image.info();
@@ -90,10 +101,15 @@ auto prepare_thumbnail(liimage::Image image, const ImageDecodeSpec &spec, usize 
     const auto height = info.height.to_primitive();
     if (!width || !height)
         return Err(ImageReadError { ImageReadStage::InvalidInput });
-    if (spec.max_width || spec.max_height)
-        image = rstd_try(rstd::move(image).thumbnail(u32(spec.max_width ? spec.max_width : width),
-                                                     u32(spec.max_height ? spec.max_height : height)),
-                         Err(read_error(_e)));
+    ImageCoverTarget bounds { spec.max_width ? spec.max_width : width,
+                              spec.max_height ? spec.max_height : height };
+    if (spec.cover) {
+        if (!spec.cover->width || !spec.cover->height || spec.max_width || spec.max_height)
+            return Err(ImageReadError { ImageReadStage::InvalidInput });
+        bounds = cover_bounds(width, height, *spec.cover);
+    }
+    if (bounds.width != width || bounds.height != height)
+        image = rstd_try(rstd::move(image).thumbnail(u32(bounds.width), u32(bounds.height)), Err(read_error(_e)));
     auto pixels = rstd_try(decode_pixels(rstd::move(image), spec.options, working));
     return Ok(DecodedImage { rstd::move(pixels), width, height });
 }

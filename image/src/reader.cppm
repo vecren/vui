@@ -26,11 +26,17 @@ struct ImageReadOptions {
     Serial max_decoded_bytes { 64 * 1024 * 1024 };
     Serial max_working_bytes { 128 * 1024 * 1024 };
 };
+struct ImageCoverTarget {
+    Index width {}, height {};
+};
 struct ImageDecodeSpec {
     ImageReadOptions options;
     // Zero leaves the corresponding axis unbounded. Decoding never enlarges the input.
     Index max_width {}, max_height {};
     bool allow_gif_first_frame {};
+    // Specify two positive dimensions in physical pixels, in place of max_width and max_height.
+    // Covers the target without cropping, retaining the original size if the source is smaller.
+    Option<ImageCoverTarget> cover;
 };
 struct DecodedImage {
     ImageData image;
