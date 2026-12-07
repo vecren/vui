@@ -102,6 +102,21 @@ auto FramePlan::draw_is_concurrent(const FrameDraw &draw) -> bool {
     return true;
 }
 
+auto FramePlanner::can_modulate_opacity(slice<DrawOp> operations) -> bool {
+    bool seen_draw = false;
+    for (const auto &op : operations) {
+        if (op.is_Save() || op.is_Restore() || op.is_Transform() || op.is_Clip() || op.is_ClipLayerContent() ||
+            op.is_Children())
+            continue;
+        const bool source_over = op.is_Shape() || (op.is_Image() && op.as_Image().blend == ImageBlend::SourceOver) ||
+                                 (op.is_ResidentImage() && op.as_ResidentImage().blend == ImageBlend::SourceOver);
+        if (!source_over || seen_draw)
+            return false;
+        seen_draw = true;
+    }
+    return seen_draw;
+}
+
 auto FramePlanner::valid_overlay(slice<FrameDraw> draws) -> bool {
     for (const auto &draw : draws) {
         if (draw.is_Shape()) {

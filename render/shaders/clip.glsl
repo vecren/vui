@@ -6,7 +6,7 @@ float clip_coverage() {
     int index = int(pc.params.z);
     if (index < 0) return 1;
     float result = 1;
-    vec3 screen = vec3(gl_FragCoord.xy / vec2(pc.row0.w, pc.row1.w), 1);
+    vec3 screen = vec3(surface_pixel() / vec2(pc.row0.w, pc.row1.w), 1);
     while (index >= 0) {
         ClipData c = clips[index];
         if (c.params.z == 0) return 0;

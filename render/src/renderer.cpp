@@ -248,6 +248,10 @@ struct ClipScissors {
     VkRect2D full;
     MemoryVector<VkRect2D> rects = frame_vector<VkRect2D>();
 };
+struct RasterViewport {
+    float x {}, y {}, width {}, height {};
+};
+constexpr auto raster_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 struct PrepareContext {
     const UiFrameData &frame;
     const vk::Device &device;
@@ -266,6 +270,7 @@ struct RecordContext {
     VkPipeline layer_mask {}, layer_blend {}, layer_filter {};
     Option<VkRect2D> scissor_area;
     VkRect2D render_area {};
+    RasterViewport viewport {};
     VkPipeline color_glyph {};
     VkPipeline stencil_clip {}, stencil_nonzero {}, stencil_evenodd {}, stencil_cover {};
 };
@@ -349,6 +354,7 @@ struct UiFrameData {
     DrawOptions options;
     rstd::sync::Arc<DrawStats> stats;
     Option<rstd::sync::Arc<ClipScissors>> scissors;
+    RasterViewport viewport {};
 };
 struct FrameFence {
     vk::DeviceSession session;
@@ -567,6 +573,7 @@ struct OwnedFrame {
         Index stencil { no_clip }, multisample { no_clip };
     };
     MemoryVector<PathAttachments> path_attachments = frame_vector<PathAttachments>();
+    MemoryVector<Option<BackdropBlur>> backdrops = frame_vector<Option<BackdropBlur>>();
     MemoryVector<Index> item_offsets = frame_vector<Index>();
     DrawOptions options;
     rstd::sync::Arc<DrawStats> stats { rstd::sync::Arc<DrawStats>::make_in(memory_allocator(MemoryKind::RenderFrame)) };
@@ -718,6 +725,20 @@ auto same_rect(VkRect2D a, VkRect2D b) -> bool {
     return a.offset.x == b.offset.x && a.offset.y == b.offset.y && a.extent.width == b.extent.width &&
            a.extent.height == b.extent.height;
 }
+auto local_scissor(VkRect2D scissor, const RasterViewport &viewport) -> VkRect2D {
+    if (!viewport.width)
+        return scissor;
+    const auto x = static_cast<int>(viewport.x), y = static_cast<int>(viewport.y);
+    const auto width = static_cast<int>(viewport.width), height = static_cast<int>(viewport.height);
+    const auto clamp = [](int value, int first, int last) {
+        return rstd::cmp::min(rstd::cmp::max(value, first), last);
+    };
+    const auto left = clamp(scissor.offset.x - x, 0, width);
+    const auto top = clamp(scissor.offset.y - y, 0, height);
+    const auto right = clamp(scissor.offset.x + int(scissor.extent.width) - x, left, width);
+    const auto bottom = clamp(scissor.offset.y + int(scissor.extent.height) - y, top, height);
+    return { { left, top }, { unsigned(right - left), unsigned(bottom - top) } };
+}
 auto enclosing_rect(VkRect2D a, VkRect2D b) -> VkRect2D {
     const auto x = rstd::min(a.offset.x, b.offset.x);
     const auto y = rstd::min(a.offset.y, b.offset.y);
@@ -840,7 +861,9 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
         index += usize(paint.batch_count);
         merged_items += paint.batch_count - 1;
         if (context.scissors)
-            item.scissor = paint.clip == no_clip ? context.scissors->full : context.scissors->rects[usize(paint.clip)];
+            item.scissor = local_scissor(
+                paint.clip == no_clip ? context.scissors->full : context.scissors->rects[usize(paint.clip)],
+                frame.viewport);
         const auto &sources = frame.sources.draws[paint_index++];
         if (paint.kind == DrawKind::Effect) {
             CpuSample descriptor(frame.options.timings ? &frame.gpu->descriptor_prepare : nullptr);
@@ -950,9 +973,10 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
     }
     frame.stats->merged_items += merged_items;
     if (context.scissors) {
-        auto current = context.scissors->full;
+        const auto full = local_scissor(context.scissors->full, frame.viewport);
+        auto current = full;
         for (const auto &draw : draws) {
-            frame.stats->scissored_batches += !same_rect(draw.scissor, context.scissors->full);
+            frame.stats->scissored_batches += !same_rect(draw.scissor, full);
             frame.stats->scissor_updates += !same_rect(draw.scissor, current);
             current = draw.scissor;
         }
@@ -962,6 +986,7 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
 auto UiExecutor::record(VkCommandBuffer command, const RecordContext &context, const FrameGpu &gpu,
                         DrawStats &stats) const -> Result<empty, vk::GraphExecutionError> {
     const auto &d = context.dispatch;
+    d.vkCmdPushConstants(command, context.layout, raster_stages, 0, sizeof(context.viewport), &context.viewport);
     // Vrento sets the initial scissor before each pass. Do not inherit any other bindings.
     const bool set_scissor = context.scissor_area.is_some();
     auto scissor = context.render_area;
@@ -1057,6 +1082,8 @@ auto UiExecutor::record(VkCommandBuffer command, const RecordContext &context, c
         if (user_shader)
             d.vkCmdPushConstants(command, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(effect->roi), &effect->roi);
         d.vkCmdDraw(command, 6, draw.count, 0, user_shader ? 0 : draw.first);
+        if (user_shader)
+            d.vkCmdPushConstants(command, context.layout, raster_stages, 0, sizeof(context.viewport), &context.viewport);
     }
     const auto batches = draws.len().to_primitive();
     stats.pipeline_bind_attempts += pipeline_requests;
@@ -2206,6 +2233,11 @@ struct PassSample {
     Index version { 1 };
 };
 
+auto add_effect_target(OwnedFrame &, Target) -> Index;
+auto effect_roi(RasterBounds, VkExtent2D) -> Rect;
+auto raster_bounds(VkRect2D) -> RasterBounds;
+auto raster_area(Rect) -> VkRect2D;
+
 void append_effect(OwnedFrame &frame, DrawKind kind, DrawData data, Index target, PassSample source,
                    PassSample second = {}) {
     PaintItem paint;
@@ -2218,16 +2250,6 @@ void append_effect(OwnedFrame &frame, DrawKind kind, DrawData data, Index target
     auto items = frame_vector<PaintItem>();
     items.push(rstd::move(paint));
     append_segment(frame, { target, 1, rg::AttachmentLoad::Clear }, rstd::move(items));
-}
-
-auto scratch_target(OwnedFrame &frame, vk::TextureContext &textures, vrento::TextureFormat format)
-    -> Result<Index, Error> {
-    const auto index = static_cast<Index>(frame.gpu->targets.len().to_primitive());
-    auto target =
-        rstd_try(frame.gpu->resources->target(textures, frame.extent, format, frame.gpu->targets[usize()].use));
-    frame.gpu->targets.push(rstd::move(target));
-    frame.textures.push(rg::ResourceId {});
-    return Ok(Index(index));
 }
 
 auto effect_quad(const OwnedFrame &frame, const Option<Rect> &region = {}, Transform transform = {}) -> DrawData {
@@ -2250,8 +2272,43 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
     auto inputs = frame_vector<PassSample>();
     inputs.push(PassSample(source));
     inputs.push(PassSample {});
-    auto prepare = [&](DrawData data, PassSample a, PassSample b = {}) -> Result<PassSample, Error> {
-        auto destination = rstd_try(scratch_target(frame, textures, vrento::TextureFormat::RGBA8_SRGB));
+    auto prepare = [&](DrawData data, PassSample a, PassSample b = {}, bool generates_pixels = false)
+        -> Result<PassSample, Error> {
+        const auto &first = frame.gpu->targets[usize(a.target)];
+        data.uv[2] = float(first.origin.x);
+        data.uv[3] = float(first.origin.y);
+        auto bounds = raster_bounds({ first.origin, first.extent });
+        if (b.target != no_clip) {
+            const auto &second = frame.gpu->targets[usize(b.target)];
+            data.radial[0] = float(second.origin.x);
+            data.radial[1] = float(second.origin.y);
+            bounds = raster_bounds(enclosing_rect({ first.origin, first.extent }, { second.origin, second.extent }));
+        }
+        const auto surface = raster_bounds({ {}, frame.extent });
+        const auto region = visibility::QuadMapping(data).quad(data, frame.extent).unwrap_or(surface);
+        switch (unsigned(data.params[0])) {
+        case unsigned(FilterKind::Blur): {
+            const auto x = f32(data.color[0]).abs().to_primitive() * double(data.color[3]) + 1;
+            const auto y = f32(data.color[1]).abs().to_primitive() * double(data.color[3]) + 1;
+            bounds = { bounds.left - x, bounds.top - y, bounds.right + x, bounds.bottom + y };
+            break;
+        }
+        case unsigned(FilterKind::Offset):
+            bounds = { bounds.left + data.uv[0] - 1, bounds.top + data.uv[1] - 1,
+                       bounds.right + data.uv[0] + 1, bounds.bottom + data.uv[1] + 1 };
+            break;
+        default:
+            break;
+        }
+        auto area = raster_area(effect_roi(generates_pixels ? region : visibility::intersect(bounds, region), frame.extent));
+        if (!area.extent.width || !area.extent.height)
+            area = { {}, { 1, 1 } };
+        const bool local = !same_rect(area, { {}, frame.extent });
+        auto target = rstd_try(frame.gpu->resources->target(textures, area.extent, vrento::TextureFormat::RGBA8_SRGB,
+                                                           TargetUse::Layer));
+        target.origin = area.offset;
+        target.surface_coordinates = local;
+        const auto destination = add_effect_target(frame, rstd::move(target));
         append_effect(frame, DrawKind::LayerFilter, data, destination, a, b);
         return Ok(PassSample { destination, 1 });
     };
@@ -2336,7 +2393,7 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
             for (unsigned i = 0; i < 20; i += 5)
                 constants.push({ { step.matrix[i], step.matrix[i + 1], step.matrix[i + 2], step.matrix[i + 3] } });
             constants.push({ { step.matrix[4], step.matrix[9], step.matrix[14], step.matrix[19] } });
-            output = rstd_try(prepare(data, first));
+            output = rstd_try(prepare(data, first, {}, step.matrix[19] > 0));
             break;
         }
         case FilterKind::Flood:
@@ -2344,7 +2401,7 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
             data.color[1] = step.color.g;
             data.color[2] = step.color.b;
             data.color[3] = step.color.a;
-            output = rstd_try(prepare(data, first));
+            output = rstd_try(prepare(data, first, {}, step.color.a > 0));
             break;
         case FilterKind::Composite:
         case FilterKind::Merge:
@@ -2355,7 +2412,9 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
                                                               : static_cast<float>(step.composite);
             for (unsigned i = 0; i < 4; ++i)
                 data.color[i] = step.arithmetic[i];
-            output = rstd_try(prepare(data, first, second));
+            output = rstd_try(prepare(data, first, second,
+                step.kind == FilterKind::Composite && step.composite == FilterComposite::Arithmetic
+                    && step.arithmetic[3] > 0));
             break;
         }
         }
@@ -2427,6 +2486,88 @@ auto effect_roi(RasterBounds b, VkExtent2D extent) -> Rect {
         return {};
     const auto x = f64(b.left).floor().to_primitive(), y = f64(b.top).floor().to_primitive();
     return { x, y, f64(b.right).ceil().to_primitive() - x, f64(b.bottom).ceil().to_primitive() - y };
+}
+
+auto raster_bounds(VkRect2D area) -> RasterBounds {
+    return { double(area.offset.x), double(area.offset.y),
+             double(area.offset.x) + area.extent.width, double(area.offset.y) + area.extent.height };
+}
+
+auto raster_area(Rect rect) -> VkRect2D {
+    return { { int(rect.x), int(rect.y) }, { unsigned(rect.width), unsigned(rect.height) } };
+}
+
+auto layer_areas(OwnedFrame &frame, usize scene_target, slice<GpuClip> clips,
+                 slice<visibility::ClipCoverage> coverage) -> MemoryVector<VkRect2D> {
+    const VkRect2D full { {}, frame.extent };
+    const auto surface = raster_bounds(full);
+    auto result = frame_vector<VkRect2D>();
+    result.resize(frame.items.len(), full);
+    for (auto &items : frame.items)
+        for (auto &paint : items)
+            if (paint.kind == DrawKind::BackdropComposite) {
+                paint.resource_index = Index(frame.backdrops.len().to_primitive());
+                frame.backdrops.push(BackdropBlur::plan(paint.data, paint.sigma, frame.plan.surface().logical_size,
+                                                        frame.extent, clips, coverage, paint.clip));
+            }
+    for (auto i = frame.items.len(); i > usize(1); --i) {
+        const auto index = i - usize(1);
+        if (index == scene_target)
+            continue;
+        VkRect2D area {};
+        for (const auto &paint : frame.items[index]) {
+            if (paint.kind == DrawKind::Effect) {
+                area = full;
+                break;
+            }
+            auto bounds = visibility::QuadMapping(paint.data).quad(paint.data, frame.extent).unwrap_or(surface);
+            if (paint.kind == DrawKind::Composite || layer_composite(paint.kind)) {
+                bounds = paint.resource_index ? surface : raster_bounds(result[usize(paint.source_target)]);
+                if (paint.mask_target != no_clip)
+                    bounds = visibility::intersect(bounds, raster_bounds(result[usize(paint.mask_target)]));
+            }
+            if (paint.clip != no_clip && !coverage.is_empty()) {
+                const auto &clip = coverage[usize(paint.clip)];
+                if (clip.empty)
+                    continue;
+                bounds = visibility::intersect(bounds, clip.outer);
+            }
+            if (paint.kind == DrawKind::BackdropComposite) {
+                const auto &capture = frame.backdrops[usize(paint.resource_index)];
+                if (!capture)
+                    continue;
+                bounds = raster_bounds({ { int(capture->x), int(capture->y) }, capture->capture });
+            }
+            const auto rect = raster_area(effect_roi(bounds, frame.extent));
+            if (!rect.extent.width || !rect.extent.height)
+                continue;
+            area = area.extent.width ? enclosing_rect(area, rect) : rect;
+        }
+        result[index] = area.extent.width ? area : VkRect2D { {}, { 1, 1 } };
+    }
+    return result;
+}
+
+void composite_area(OwnedFrame &frame, PaintItem &paint) {
+    const auto &source = frame.gpu->targets[usize(paint.source_target)];
+    auto bounds = raster_bounds({ source.origin, source.extent });
+    if (paint.mask_target != no_clip) {
+        const auto &mask = frame.gpu->targets[usize(paint.mask_target)];
+        bounds = visibility::intersect(bounds, raster_bounds({ mask.origin, mask.extent }));
+        paint.data.radial[2] = float(mask.origin.x);
+        paint.data.radial[3] = float(mask.origin.y);
+    }
+    const auto &data = paint.data;
+    rectangle_values(paint.data.rect, { bounds.left / data.row0[3], bounds.top / data.row1[3],
+                                       rstd::cmp::max(0.0, bounds.right - bounds.left) / data.row0[3],
+                                       rstd::cmp::max(0.0, bounds.bottom - bounds.top) / data.row1[3] });
+    if (paint.kind == DrawKind::Composite) {
+        paint.data.color[0] = float(source.origin.x);
+        paint.data.color[1] = float(source.origin.y);
+    } else {
+        paint.data.radial[0] = float(source.origin.x);
+        paint.data.radial[1] = float(source.origin.y);
+    }
 }
 
 auto effect_output(const OwnedFrame &frame, const PaintItem &paint, slice<visibility::ClipCoverage> clips) -> Rect {
@@ -2829,6 +2970,8 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
         const auto &attachment = frame.gpu->targets[index];
         const auto desc = attachment.image.description();
         const auto view = attachment.view.description();
+        const auto origin = attachment.origin;
+        const auto extent = attachment.extent;
         const bool sampled = tex::has(desc.usage, tex::Usage::Sampled) && view.dimension == tex::Dimension::D2 &&
                              view.range.mip_count == 1 && view.range.layer_count == 1;
         DrawSegment segment { target, 1, target ? rg::AttachmentLoad::Clear : root_load };
@@ -2841,6 +2984,8 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
                 paint.source_version = final_versions[usize(paint.source_target)];
                 if (paint.mask_target != no_clip)
                     paint.mask_version = final_versions[usize(paint.mask_target)];
+                if (!paint.resource_index)
+                    composite_area(frame, paint);
             }
             if ((composite && paint.resource_index) || paint.kind == DrawKind::LayerBlend ||
                 paint.kind == DrawKind::BackdropComposite || paint.kind == DrawKind::Effect)
@@ -2872,28 +3017,29 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
                     rstd_try(layer_filter(frame, textures, layer, { paint.source_target, paint.source_version }, constants, max_words));
                 paint.source_target = source.target;
                 paint.source_version = source.version;
+                composite_area(frame, paint);
             }
             if (paint.kind == DrawKind::LayerBlend) {
                 if (!sampled)
                     return Err(Error { Stage::Unsupported });
-                const RasterBounds surface { 0, 0, Scalar(frame.extent.width), Scalar(frame.extent.height) };
-                const auto visible =
-                    paint.clip == no_clip ? surface : visibility::intersect(surface, coverage[usize(paint.clip)].outer);
-                if (visible.left >= visible.right || visible.top >= visible.bottom)
+                const auto output = effect_output(frame, paint, coverage);
+                const auto destination = raster_bounds({ origin, extent });
+                const auto visible = raster_area(effect_roi(visibility::intersect(
+                    raster_bounds(raster_area(output)), destination), frame.extent));
+                if (!visible.extent.width || !visible.extent.height)
                     continue;
-                const auto left = f64(visible.left).floor().to_primitive();
-                const auto top = f64(visible.top).floor().to_primitive();
-                const auto width = f64(visible.right).ceil().to_primitive() - left;
-                const auto height = f64(visible.bottom).ceil().to_primitive() - top;
-                const auto backdrop = rstd_try(scratch_target(frame, textures, desc.format));
+                const auto backdrop = add_effect_target(
+                    frame, rstd_try(frame.gpu->resources->target(textures, visible.extent, desc.format, TargetUse::Layer)));
                 append_segment(frame, segment, rstd::move(items));
                 items = frame_vector<PaintItem>();
-                auto snapshot = backdrop_snapshot(frame.extent);
-                rectangle_values(snapshot.rect, { left, top, width, height });
+                const auto snapshot = backdrop_snapshot(visible.extent, Index(visible.offset.x - origin.x),
+                                                         Index(visible.offset.y - origin.y));
                 emit_filter(snapshot, backdrop, target, segment.version);
                 ++segment.version;
                 segment.load = rg::AttachmentLoad::Load;
                 paint.original_target = backdrop;
+                paint.data.color[0] = float(visible.offset.x);
+                paint.data.color[1] = float(visible.offset.y);
             }
             if (paint.kind != DrawKind::BackdropComposite) {
                 items.push(rstd::move(paint));
@@ -2903,7 +3049,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
                 ++frame.stats->backdrop_unavailable;
                 continue;
             }
-            auto blur = BackdropBlur::plan(paint.data, paint.sigma, frame.plan.surface().logical_size, frame.extent, clips, coverage, paint.clip);
+            const auto &blur = frame.backdrops[usize(paint.resource_index)];
             if (!blur)
                 continue;
             auto allocated = frame_vector<Target>();
@@ -2931,7 +3077,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
             }
             append_segment(frame, segment, rstd::move(items));
             items = frame_vector<PaintItem>();
-            auto snapshot = backdrop_snapshot(blur->capture, blur->x, blur->y);
+            auto snapshot = backdrop_snapshot(blur->capture, blur->x - Index(origin.x), blur->y - Index(origin.y));
             DrawData horizontal {}, vertical {};
             blur->filter(horizontal, false);
             blur->filter(vertical, true);
@@ -2957,6 +3103,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
         append_segment(frame, segment, rstd::move(items));
     }
     frame.layers.clear();
+    frame.backdrops.clear();
     frame.custom_effects.clear();
     return Ok(empty {});
 }
@@ -3134,12 +3281,13 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
     if (!inputs.scope)
         return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Schema });
     const auto area = (*inputs.scope)->Info().area;
-    const auto *scissors = frame->scissors && same_rect(area, (*frame->scissors)->full) ? &**frame->scissors : nullptr;
+    const auto *scissors = frame->scissors ? &**frame->scissors : nullptr;
     PrepareContext context { *frame, inputs.session.device(), *frame->gpu->descriptor_batch, assets->descriptor(), *assets->sampler, *assets->glyph_sampler, scissors, assets->effect_descriptor_layout };
     UiExecutor executor;
     rstd_try(executor.prepare(id, sampled.as_slice(), inputs.bindings, context));
     auto record = native;
     record.render_area = area;
+    record.viewport = frame->viewport;
     if (scissors)
         record.scissor_area = Some(VkRect2D(area));
     if (assets->effect_layout)
@@ -3176,6 +3324,7 @@ auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Err
     set.bindings.push({ 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr });
     set.bindings.push({ 6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr });
     request.descriptor_sets.push(rstd::move(set));
+    request.push_constants.push({ raster_stages, 0, sizeof(RasterViewport) });
     layout = Some(rstd_try(layouts.Ensure(session.device(), request, descriptors),
                            Err(Error::resource(Stage::Pipeline, rstd::move(_e)))));
     descriptor_layout = vk::transient_descriptor_layout(**descriptors.Resolve(layout->physical->descriptor_layouts[usize()]));
@@ -3755,7 +3904,10 @@ struct Renderer::Impl {
         d.vkCmdSetViewport(command, 0, 1, &viewport);
         d.vkCmdSetScissor(command, 0, 1, &begin.renderArea);
         d.vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, *frame.output.presentation_pipeline->pipeline->pipeline.handle);
-        d.vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, *(**assets).layout->physical->layout, 0, 1, &frame.output.presentation_descriptor, 0, nullptr);
+        const auto layout = *(**assets).layout->physical->layout;
+        const RasterViewport viewport_mapping {};
+        d.vkCmdPushConstants(command, layout, raster_stages, 0, sizeof(viewport_mapping), &viewport_mapping);
+        d.vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &frame.output.presentation_descriptor, 0, nullptr);
         d.vkCmdDraw(command, 6, 1, 0, frame.output.presentation_instance);
         d.vkCmdEndRenderPass(command);
     }
@@ -4182,6 +4334,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         return Err(Error { Stage::Pending, VK_NOT_READY });
     self.trim_retained_images();
     self.acknowledge_uploads();
+    self.frame_resources->begin_layer_frame();
     self.scopes.collect();
     if (self.assets)
         (*self.assets)->pipelines.PruneExpired();
@@ -4278,6 +4431,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     const auto logical_passes = frame.items.len();
     const auto scene_target = usize(scene_pass - first_pass);
+    const auto areas = layer_areas(frame, scene_target, clip_data.as_slice(), coverage.as_slice());
     const auto target_use = self.windowed ? TargetUse::WindowSized : TargetUse::Independent;
     const auto target_purpose = [scene_target](usize target) {
         return target == usize() || target == scene_target ? tex::TextureMemoryPurpose::MainRenderTarget
@@ -4289,8 +4443,13 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             frame.textures.push(rg::ResourceId {});
             continue;
         }
-        auto target = rstd_try(self.frame_resources->target(*self.textures, frame.extent,
-            vrento::TextureFormat::RGBA8_SRGB, target_use, 1, target_purpose(i)));
+        const auto area = areas[i];
+        const bool local = !same_rect(area, { {}, frame.extent });
+        const auto use = i == usize() || i == scene_target ? target_use : TargetUse::Layer;
+        auto target = rstd_try(self.frame_resources->target(*self.textures, area.extent,
+            vrento::TextureFormat::RGBA8_SRGB, use, 1, target_purpose(i)));
+        target.origin = area.offset;
+        target.surface_coordinates = local;
         frame.gpu->targets.push(rstd::move(target));
         frame.textures.push(rg::ResourceId {});
     }
@@ -4302,16 +4461,19 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 needed |= item.kind == DrawKind::Path || item.path_clip != no_clip;
             if (!needed)
                 continue;
-            const auto color = frame.gpu->targets[i].image.description().format;
-            const auto coverage = rstd_try((*self.assets)->coverage_target(*self.textures, color, frame.extent,
+            const auto &target = frame.gpu->targets[i];
+            const auto color = target.image.description().format;
+            const auto extent = target.extent;
+            const auto use = target.use;
+            const auto coverage = rstd_try((*self.assets)->coverage_target(*self.textures, color, extent,
                                                                            i == usize() && target_override &&
                                                                            load == rg::AttachmentLoad::Load));
             auto &attachments = frame.path_attachments[i];
             attachments.stencil = add_effect_target(frame, rstd_try(self.frame_resources->target(
-                *self.textures, frame.extent, coverage.stencil, target_use, coverage.samples, target_purpose(i))));
+                *self.textures, extent, coverage.stencil, use, coverage.samples, target_purpose(i))));
             if (coverage.samples != 1) {
                 attachments.multisample = add_effect_target(frame, rstd_try(self.frame_resources->target(
-                    *self.textures, frame.extent, color, target_use, coverage.samples, target_purpose(i))));
+                    *self.textures, extent, color, use, coverage.samples, target_purpose(i))));
             }
         }
     }
@@ -4816,6 +4978,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                            frame.stats.clone() };
         if (usize(frame.segments[index].target) < logical_passes)
             data.scissors = scissors.clone();
+        const auto &target = frame.gpu->targets[usize(frame.segments[index].target)];
+        if (target.surface_coordinates)
+            data.viewport = { float(target.origin.x), float(target.origin.y),
+                              float(target.extent.width), float(target.extent.height) };
         inputs.push(rstd_try(compiled.frame<UiDrawPass>({ index.to_primitive() + 2 }, 1, rstd::move(data)),
                              Err(Error::graph(rstd::move(_e)))));
     }

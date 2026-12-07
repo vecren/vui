@@ -68,7 +68,7 @@ vec4 gradient_color() {
     vec4 options = gradient_data[base + 3];
     base += 4;
     uint stop_count = uint(options.x);
-    vec3 screen = vec3(gl_FragCoord.xy / vec2(pc.row0.w, pc.row1.w), 1);
+    vec3 screen = vec3(surface_pixel() / vec2(pc.row0.w, pc.row1.w), 1);
     vec2 p = vec2(dot(x.xyz, screen), dot(y.xyz, screen));
 
     float t;

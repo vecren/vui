@@ -10,5 +10,5 @@ void main() {
     const vec2 scale = vec2(pc.row0.w, pc.row1.w);
     const vec2 origin = vec2(pc.row0.z, pc.row1.z);
     const vec2 position = vertices[gl_VertexIndex] / scale + origin;
-    gl_Position = vec4(position / pc.surface.xy * 2 - 1, 0, 1);
+    gl_Position = raster_position(position);
 }

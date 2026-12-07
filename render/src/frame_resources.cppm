@@ -5,7 +5,8 @@ using namespace rstd::prelude;
 namespace vui::gpu::detail {
 namespace vk = ::vrento::vulkan;
 enum class TargetUse { Independent,
-                       WindowSized };
+                       WindowSized,
+                       Layer };
 inline auto target_bytes(VkExtent2D extent, vrento::TextureFormat format, Index samples) -> Serial {
     const auto pixel_bytes = format == vrento::TextureFormat::D32FS8 ? 8u : vrento::texture::format_layout(format).block_bytes;
     return Serial(extent.width) * extent.height * samples * pixel_bytes;
@@ -18,6 +19,9 @@ struct Target {
     TargetUse use { TargetUse::Independent };
     Option<rstd::sync::Arc<dyn<vk::GraphBinding>>> binding {};
     vrento::texture::TextureMemoryPurpose memory_purpose { vrento::texture::TextureMemoryPurpose::RenderTarget };
+    VkOffset2D origin {};
+    bool surface_coordinates {};
+    Serial layer_frame {};
     auto bytes() const -> Serial {
         const auto &desc = image.description();
         return target_bytes(extent, desc.format, desc.samples);
@@ -41,6 +45,7 @@ struct FrameResources {
     MemoryVector<Target> targets = cache_vector<Target>();
     MemoryVector<FrameBuffer> buffers = cache_vector<FrameBuffer>();
     VkExtent2D window_extent {};
+    Serial layer_frame {};
 
     template <class T>
     static auto take(MemoryVector<T> &values, usize index) -> T {
@@ -59,6 +64,7 @@ struct FrameResources {
     void clear_targets();
     void clear_buffers();
     void set_window_extent(VkExtent2D);
+    void begin_layer_frame();
     void clear() {
         clear_targets();
         clear_buffers();

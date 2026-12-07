@@ -13,11 +13,11 @@ layout(location=0) out vec4 result;
 void main() {
     float coverage = clip_coverage();
     if (coverage == 0) discard;
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
-    vec4 layer = texelFetch(layer_image, pixel, 0);
+    vec2 pixel = surface_pixel();
+    vec4 layer = texelFetch(layer_image, ivec2(pixel - pc.radial.xy), 0);
     uint mask_mode = uint(pc.uv.x);
     if (mask_mode != 0) {
-        vec4 mask = texelFetch(mask_image, pixel, 0);
+        vec4 mask = texelFetch(mask_image, ivec2(pixel - pc.radial.zw), 0);
         float alpha = mask.a;
         if (mask_mode == 2 && alpha > 0) {
             vec3 rgb = straight_rgb(mask);
@@ -33,7 +33,7 @@ void main() {
         result = layer;
         return;
     }
-    vec4 backdrop = texelFetch(backdrop_image, pixel, 0);
+    vec4 backdrop = texelFetch(backdrop_image, ivec2(pixel - pc.color.xy), 0);
     if (pc.uv.z != 0) {
         backdrop.rgb = linear_to_srgb(straight_rgb(backdrop)) * backdrop.a;
         layer.rgb = linear_to_srgb(straight_rgb(layer)) * layer.a;

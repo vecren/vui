@@ -11,7 +11,7 @@ void main() {
     float mask = shape_coverage(local, pc.rect, pc.params.x, pc.radial) * clip_coverage();
     if (mask <= 0)
         discard;
-    vec2 pixel = gl_FragCoord.xy - pc.uv.xy;
+    vec2 pixel = surface_pixel() - pc.uv.xy;
     vec4 original = texelFetch(original_image, ivec2(pixel), 0);
     vec4 filtered = texture(filtered_image, pixel / vec2(textureSize(original_image, 0)));
     result = mix(original, filtered, mask);

@@ -448,6 +448,7 @@ class FramePlanner {
 
     void begin_replay(const RenderScene &scene);
     static auto valid_overlay(slice<FrameDraw>) -> bool;
+    static auto can_modulate_opacity(slice<DrawOp>) -> bool;
     auto try_retain(const RenderScene &scene, RenderScene::NodeView read, Transform parent, Index inherited_clip,
                     FrameClipCoverage scope, Index destination, Index depth) -> bool;
     auto try_incremental(const RenderScene &, FrameIdentity, const SurfaceInfo &, FrameClipPolicy, FrameClipCulling)
@@ -524,7 +525,10 @@ class FramePlanner {
             return None();
         }
         auto target = destination;
-        bool isolated = node->properties.opacity < 1;
+        const auto opacity = node->properties.opacity;
+        const bool modulate_opacity = opacity < 1 && inherited_clip == no_clip &&
+                                      node->children.values().is_empty() && can_modulate_opacity(read.operations());
+        const bool isolated = opacity < 1 && !modulate_opacity;
         if (isolated)
             target = push_pass();
         // An isolated group applies its inherited mask once at composition.
@@ -544,6 +548,11 @@ class FramePlanner {
         };
         if (output_.content_snapshot)
             (*output_.content_snapshot)->direct.push(DisplayList(node->content));
+        auto content_tint = node->properties.content_tint;
+        if (modulate_opacity) {
+            const auto alpha = static_cast<float>(opacity);
+            content_tint = content_tint.modulate({ alpha, alpha, alpha, alpha });
+        }
         usize hidden_layer_depth {};
         for (const auto &op : read.operations()) {
             ++output_.planning.replayed_ops;
@@ -554,7 +563,7 @@ class FramePlanner {
                     --hidden_layer_depth;
                 continue;
             }
-            const auto tint = state.masking ? Color { 1, 1, 1, 1 } : node->properties.content_tint;
+            const auto tint = state.masking ? Color { 1, 1, 1, 1 } : content_tint;
             if (op.is_Save()) {
                 stack.push({ state, scope, target });
             } else if (op.is_SaveGraphicsLayer()) {
@@ -767,7 +776,7 @@ class FramePlanner {
         }
         if (isolated)
             output_.passes[usize(destination)].draws.push(
-                FrameDraw::Composite(target, node->properties.opacity, node_clip, id));
+                FrameDraw::Composite(target, opacity, node_clip, id));
         if (patchable) {
             const auto &pass = output_.passes[usize(target)];
             if (draw_begin < pass.draws.len() && draw_begin < usize(~Index {}))

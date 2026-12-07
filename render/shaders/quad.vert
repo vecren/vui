@@ -18,5 +18,5 @@ void main() {
         vec2 pixel_scale = vec2(pc.row0.w, pc.row1.w);
         position = floor(position * pixel_scale + 0.5) / pixel_scale;
     }
-    gl_Position = vec4(position / pc.surface.xy * 2 - 1, 0, 1);
+    gl_Position = raster_position(position);
 }

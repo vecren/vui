@@ -45,7 +45,8 @@ vec4 filter_composite(vec4 first, vec4 second, uint operation) {
 }
 
 void main() {
-    vec2 point = gl_FragCoord.xy;
+    vec2 point = surface_pixel();
+    vec2 first_point = point - pc.uv.zw;
     uint kind = uint(pc.params.x);
     if (kind == 3) {
         result = pc.color;
@@ -56,20 +57,19 @@ void main() {
         float decay = ratio * ratio;
         float weight = 1;
         float sum = 1;
-        result = sample_image(input_image, point);
+        result = sample_image(input_image, first_point);
         for (int tap = 1; tap <= int(pc.color.w); ++tap) {
             weight *= ratio;
             ratio *= decay;
             vec2 delta = float(tap) * pc.color.xy;
-            result += weight * (sample_image(input_image, point + delta) + sample_image(input_image, point - delta));
+            result += weight * (sample_image(input_image, first_point + delta) + sample_image(input_image, first_point - delta));
             sum += 2 * weight;
         }
         result /= sum;
     } else if (kind == 1) {
-        result = sample_image(input_image, point - pc.uv.xy);
+        result = sample_image(input_image, first_point - pc.uv.xy);
     } else {
-        ivec2 pixel = ivec2(point);
-        vec4 first = read_texel(input_image, pixel);
+        vec4 first = read_texel(input_image, ivec2(floor(first_point)));
         if (kind == 2) {
             uint base = uint(pc.uv.x);
             vec4 straight = vec4(straight_rgb(first), first.a);
@@ -79,7 +79,7 @@ void main() {
         } else if (kind == 7) {
             result = vec4(0, 0, 0, first.a);
         } else {
-            vec4 second = read_texel(second_image, pixel);
+            vec4 second = read_texel(second_image, ivec2(floor(point - pc.radial.xy)));
             result = kind == 5 ? blend_over(second, first, uint(pc.params.y))
                                : filter_composite(first, second, uint(pc.params.y));
         }
