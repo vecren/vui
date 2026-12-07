@@ -7,7 +7,6 @@ using namespace rstd::alloc;
 namespace vui {
 namespace {
 using Root = rstd::sync::Arc<VirtualMemoryAllocator>;
-using Pool = SharedPoolAllocator<Root>;
 
 auto pool_options(MemoryKind kind, usize page_size) -> PoolOptions {
     PoolOptions options {
@@ -35,11 +34,13 @@ auto pool_options(MemoryKind kind, usize page_size) -> PoolOptions {
 }
 
 struct Area {
-    Pool pool;
+    SharedPoolAllocator pool;
     SharedAllocator allocator;
 
     explicit Area(const Root &root, MemoryKind kind)
-        : pool(Pool::try_make_in(root.clone(), pool_options(kind, root->page_size()), root.clone()).unwrap()),
+        : pool(SharedPoolAllocator::try_make_in(
+                   root.clone(), pool_options(kind, root->page_size()), root.clone())
+                   .unwrap()),
           allocator(SharedAllocator::try_make_in(root.clone(), pool.clone()).unwrap()) {}
 };
 
