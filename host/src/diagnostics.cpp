@@ -58,6 +58,7 @@ constexpr RamCategory ram_categories[] {
     { MemoryKind::Host, "Host"_str, 0xb3, 0xb7, 0x90 },
     { MemoryKind::CpuRaster, "CPU raster"_str, 0xd0, 0xb5, 0xa7 },
     { MemoryKind::Localization, "Locale"_str, 0xa9, 0xcd, 0x80 },
+    { MemoryKind::VulkanHost, "Vulkan"_str, 0xff, 0xb4, 0x8c },
 };
 
 auto time_value(Option<Scalar> time) -> String {

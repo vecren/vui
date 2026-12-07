@@ -4017,7 +4017,7 @@ auto Renderer::initialize_impl(SurfaceHost *host, bool validation, bool readback
     Option<mut_ref<dyn<vk::SessionSurfaceFactory>>> surface;
     if (adapter.is_some())
         surface = Some(dyn<vk::SessionSurfaceFactory>::from_ref(*adapter).as_mut_ref());
-    auto created = vk::DeviceSession::create(options, surface);
+    auto created = vk::DeviceSession::create(options, surface, Some(memory_allocator(MemoryKind::VulkanHost)));
     if (created.is_err()) {
         if (adapter.is_some() && adapter->error.is_some())
             return Err(*adapter->error);
