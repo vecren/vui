@@ -178,7 +178,7 @@ auto level_content(cx::Borrowed<LevelRows> rows, state::ValueSnapshot<Vec<Level>
 
         auto title = rstd::format("Levels {:04}-{:04}", section + 1, end);
         auto key = cx::Key{title.as_str()};
-        cx::require(content.lazy.sticky_header(cx::Content{[title = rstd::move(title)] {
+        cx::require(content.lazy.sticky_header([title = rstd::move(title)] {
                                                    return cx::Stack{label(title.as_str(), 13, foreground, true)}.style(
                                                        NodeStyleBuilder{}
                                                            .horizontal(Alignment::Stretch)
@@ -187,7 +187,7 @@ auto level_content(cx::Borrowed<LevelRows> rows, state::ValueSnapshot<Vec<Level>
                                                            .background(field_surface)
                                                            .radius(6)
                                                            .build());
-                                               }},
+                                               },
                                                Some(rstd::move(key))));
         auto level_at = [levels, visible = content.matches, first_match](Index index) {
             return levels.value()[usize((*visible)[first_match + usize(index)].model)];

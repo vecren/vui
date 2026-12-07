@@ -9,6 +9,7 @@ module;
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Sema/Lookup.h>
 #include <clang/Sema/Sema.h>
+#include <llvm/ADT/SmallPtrSet.h>
 
 export module vui.compose.plugin;
 import std;
@@ -17,6 +18,9 @@ namespace vui_compose {
 constexpr llvm::StringLiteral compose_marker = "vui.compose.v2";
 constexpr llvm::StringLiteral content_marker = "vui.compose.content.v2";
 constexpr llvm::StringLiteral deferred_marker = "vui.compose.deferred.v2";
+constexpr llvm::StringLiteral remount_marker = "vui.compose.remount.v1";
+constexpr llvm::StringLiteral remount_data_marker = "vui.compose.remount.data.v1";
+constexpr llvm::StringLiteral remount_type = "vui.compose.remount.type.v1";
 constexpr llvm::StringLiteral synchronous_marker = "vui.compose.synchronous.v1";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
 constexpr llvm::StringLiteral read_local_marker = "vui.compose.read-local.v2";
@@ -56,6 +60,8 @@ auto content_parameter(const clang::FunctionDecl &function, unsigned index) -> b
     return parameter_annotation(function, index, content_marker);
 }
 auto type_marker(clang::QualType type, llvm::StringRef marker) -> bool {
+    if (type.isNull())
+        return false;
     auto *record = type.getCanonicalType()->getAsCXXRecordDecl();
     if (record)
         for (auto *declaration : record->redecls())
@@ -73,6 +79,88 @@ auto explicit_compose_context(const clang::FunctionDecl &function) -> bool {
            type_marker(type.getNonReferenceType(), "vui.compose.context.v2");
 }
 auto element_result(clang::QualType type) -> bool { return type_marker(type, "vui.compose.element.v1"); }
+
+auto wrapper_payloads(const clang::ClassTemplateDecl &declaration) -> unsigned {
+    auto name = declaration.getQualifiedNameAsString();
+    if (name == "rstd::result::Result" || name == "std::pair" || name == "std::tuple" ||
+        name == "std::variant")
+        return 2;
+    return name == "rstd::option::Option" || name == "rstd::array_::Array" || name == "vui::state::ValueSnapshot" ||
+           name == "alloc::rc::Rc" || name == "alloc::rc::Weak" ||
+           name == "alloc::sync::Arc" || name == "alloc::sync::Weak" ||
+           name == "alloc::boxed::Box" || name == "alloc::vec::Vec" ||
+           name == "std::optional" || name == "std::array" || name == "std::vector" ||
+           name == "std::unique_ptr" || name == "std::shared_ptr" || name == "std::weak_ptr";
+}
+
+auto mount_bound_type(clang::ASTContext &context, clang::QualType type,
+                      llvm::SmallPtrSetImpl<const clang::Type *> &seen) -> bool {
+    if (type.isNull() || type->isDependentType())
+        return false;
+    type = type.getCanonicalType().getNonReferenceType().getUnqualifiedType();
+    if (!seen.insert(type.getTypePtr()).second)
+        return false;
+    if (type->isPointerType())
+        return mount_bound_type(context, type->getPointeeType(), seen);
+    if (auto *array = context.getAsArrayType(type))
+        return mount_bound_type(context, array->getElementType(), seen);
+    auto *record = type->getAsCXXRecordDecl();
+    if (!record || type_marker(type, remount_type))
+        return false;
+    if (element_result(type) || type_marker(type, "vui.compose.mount-bound.v1") ||
+        type_marker(type, "vui.compose.content.type.v2"))
+        return true;
+    if (auto *specialization = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record)) {
+        auto args = specialization->getTemplateArgs().asArray();
+        auto inspect = [&](auto &&self, const clang::TemplateArgument &argument) -> bool {
+            if (argument.getKind() == clang::TemplateArgument::Type)
+                return mount_bound_type(context, argument.getAsType(), seen);
+            if (argument.getKind() == clang::TemplateArgument::Pack)
+                for (const auto &item : argument.pack_elements())
+                    if (self(self, item))
+                        return true;
+            return false;
+        };
+        if (auto payloads = wrapper_payloads(*specialization->getSpecializedTemplate()))
+            for (const auto &arg : args.take_front(std::min<size_t>(payloads, args.size())))
+                if (inspect(inspect, arg))
+                    return true;
+    }
+    if (auto *definition = record->getDefinition()) {
+        for (const auto &base : definition->bases())
+            if (mount_bound_type(context, base.getType(), seen))
+                return true;
+        if (definition->isAggregate() || definition->isLambda())
+            for (const auto *field : definition->fields())
+                if (mount_bound_type(context, field->getType(), seen))
+                    return true;
+    }
+    return false;
+}
+
+auto forwarded_value(const clang::Expr *expr) -> const clang::Expr * {
+    if (!expr)
+        return nullptr;
+    expr = expr->IgnoreParenImpCasts();
+    if (const auto *temporary = llvm::dyn_cast<clang::MaterializeTemporaryExpr>(expr))
+        return temporary->getSubExpr();
+    if (const auto *temporary = llvm::dyn_cast<clang::CXXBindTemporaryExpr>(expr))
+        return temporary->getSubExpr();
+    if (const auto *cleanups = llvm::dyn_cast<clang::ExprWithCleanups>(expr))
+        return cleanups->getSubExpr();
+    if (const auto *copy = llvm::dyn_cast<clang::CXXConstructExpr>(expr);
+        copy && copy->getNumArgs() == 1 && copy->getConstructor()->isCopyOrMoveConstructor())
+        return copy->getArg(0);
+    if (const auto *call = llvm::dyn_cast<clang::CallExpr>(expr); call && call->getNumArgs() == 1)
+        if (const auto *callee = call->getDirectCallee(); callee && callee->getIdentifier() &&
+            (callee->getName() == "move" || callee->getName() == "forward")) {
+            auto name = callee->getQualifiedNameAsString();
+            if (name == "rstd::move" || name == "rstd::forward" || name == "std::move" || name == "std::forward")
+                return call->getArg(0);
+        }
+    return expr;
+}
+
 void diagnose(clang::CompilerInstance &compiler, clang::SourceLocation location, llvm::StringRef message) {
     auto id = compiler.getDiagnostics().getCustomDiagID(clang::DiagnosticsEngine::Error, "%0");
     compiler.getDiagnostics().Report(location, id) << message;
@@ -87,6 +175,7 @@ class Consumer final : public clang::ASTConsumer {
     clang::CompilerInstance &compiler_;
     std::set<const clang::FunctionDecl *> processed_;
     std::set<std::pair<clang::SourceLocation, clang::SourceLocation>> warned_captures_;
+    std::set<clang::SourceLocation> remount_diagnostics_;
     clang::FunctionTemplateDecl *call_ {};
     clang::FunctionTemplateDecl *invoke_ {};
     clang::FunctionTemplateDecl *memo_action_input_ {};
@@ -265,31 +354,24 @@ class Consumer final : public clang::ASTConsumer {
             return lambda(value->getArg(0));
         return nullptr;
     }
-    auto retained_lambda(clang::Expr *argument, unsigned depth = 0) -> clang::LambdaExpr * {
+    auto retained_lambda(const clang::Expr *argument, bool remount = false, unsigned depth = 0)
+        -> const clang::LambdaExpr * {
         if (!argument || depth >= 8)
             return nullptr;
         auto *type = argument->getType()->getAsCXXRecordDecl();
         if (!type || !type->isLambda())
             return nullptr;
-        if (auto *expression = lambda(argument))
-            if (clang::ASTContext::hasSameUnqualifiedType(argument->getType(), expression->getType()))
-                return expression;
-        auto *value = argument->IgnoreParenImpCasts();
-        if (auto *cleanups = llvm::dyn_cast<clang::ExprWithCleanups>(value))
-            return retained_lambda(cleanups->getSubExpr(), depth + 1);
-        if (auto *temporary = llvm::dyn_cast<clang::MaterializeTemporaryExpr>(value))
-            return retained_lambda(temporary->getSubExpr(), depth + 1);
-        if (auto *temporary = llvm::dyn_cast<clang::CXXBindTemporaryExpr>(value))
-            return retained_lambda(temporary->getSubExpr(), depth + 1);
-        if (auto *copy = llvm::dyn_cast<clang::CXXConstructExpr>(value);
-            copy && copy->getNumArgs() == 1 && copy->getConstructor()->isCopyOrMoveConstructor())
-            return retained_lambda(copy->getArg(0), depth + 1);
+        if (auto *expression = llvm::dyn_cast<clang::LambdaExpr>(argument))
+            return expression;
+        auto *value = forwarded_value(argument);
+        if (value != argument)
+            return retained_lambda(value, remount, depth + 1);
         auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(value);
         auto *variable = reference ? llvm::dyn_cast<clang::VarDecl>(reference->getDecl()) : nullptr;
-        if (!variable || !variable->getType().isConstQualified() || variable->getType()->isReferenceType() ||
+        if (!variable || (!remount && !variable->getType().isConstQualified()) || variable->getType()->isReferenceType() ||
             !variable->hasLocalStorage() || variable->getDeclContext() != compiler_.getSema().CurContext)
             return nullptr;
-        return retained_lambda(variable->getInit(), depth + 1);
+        return retained_lambda(variable->getInit(), remount, depth + 1);
     }
     auto referenced_variable(const clang::Expr *value) -> const clang::VarDecl * {
         auto *reference = value ? llvm::dyn_cast<clang::DeclRefExpr>(value->IgnoreParenImpCasts()) : nullptr;
@@ -336,6 +418,65 @@ class Consumer final : public clang::ASTConsumer {
             if (start.isValid() && location.isValid() && warned_captures_.emplace(start, location).second)
                 diagnostics.Report(location, id) << local;
         }
+    }
+    auto mount_bound(clang::QualType type) const -> bool {
+        llvm::SmallPtrSet<const clang::Type *, 16> seen;
+        return mount_bound_type(compiler_.getASTContext(), type, seen);
+    }
+    void check_remount_returns(const clang::Stmt *statement) {
+        if (!statement || llvm::isa<clang::LambdaExpr>(statement))
+            return;
+        if (auto *returned = llvm::dyn_cast<clang::ReturnStmt>(statement)) {
+            auto *value = returned->getRetValue();
+            while (value) {
+                const auto *source = forwarded_value(value);
+                if (source == value)
+                    break;
+                value = source;
+            }
+            if (!value || !mount_bound(value->getType()))
+                return;
+            for (auto *member = llvm::dyn_cast<clang::MemberExpr>(value); member;
+                 member = llvm::dyn_cast<clang::MemberExpr>(value))
+                value = member->getBase()->IgnoreParenImpCasts();
+            auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(value);
+            auto *variable = reference ? llvm::dyn_cast<clang::VarDecl>(reference->getDecl()) : nullptr;
+            if (((variable && variable->hasGlobalStorage()) || llvm::isa<clang::CXXThisExpr>(value)) &&
+                remount_diagnostics_.insert(returned->getReturnLoc()).second)
+                diagnose(compiler_, returned->getReturnLoc(),
+                         "remount content reuses an external UI value; build it inside the remount factory");
+            return;
+        }
+        for (auto *child : statement->children())
+            check_remount_returns(child);
+    }
+    void check_remount(clang::Expr &argument) {
+        if (argument.isTypeDependent() || argument.isValueDependent() ||
+            type_marker(argument.getType().getNonReferenceType(), remount_type))
+            return;
+        auto *expression = retained_lambda(&argument, true);
+        if (!expression) {
+            if (remount_diagnostics_.insert(argument.getExprLoc()).second)
+                diagnose(compiler_, argument.getExprLoc(),
+                         "remount content requires a visible lambda or a checked RemountContentFor factory");
+            return;
+        }
+        for (const auto &capture : expression->captures()) {
+            if (!capture.capturesVariable())
+                continue;
+            const auto *variable = capture.getCapturedVar();
+            if (!mount_bound(variable->getType()) || !remount_diagnostics_.insert(capture.getLocation()).second)
+                continue;
+            auto &diagnostics = compiler_.getDiagnostics();
+            auto error = diagnostics.getCustomDiagID(clang::DiagnosticsEngine::Error,
+                "remount content captures %0 with an existing UI value of type %1; build it inside the remount factory");
+            diagnostics.Report(capture.getLocation(), error) << variable << variable->getType();
+            if (!variable->isInitCapture()) {
+                auto note = diagnostics.getCustomDiagID(clang::DiagnosticsEngine::Note, "captured value declared here");
+                diagnostics.Report(variable->getLocation(), note);
+            }
+        }
+        check_remount_returns(expression->getBody());
     }
     void memoize_action(clang::CallExpr &call, Region &region) {
         if (!region.context || call.getNumArgs() != 2 || !llvm::isa<clang::CXXDefaultArgExpr>(call.getArg(1)))
@@ -511,6 +652,8 @@ class Consumer final : public clang::ASTConsumer {
         if (auto *construction = llvm::dyn_cast<clang::CXXConstructExpr>(statement)) {
             auto &constructor = *construction->getConstructor();
             for (unsigned index = 0; index < construction->getNumArgs(); ++index) {
+                if (parameter_annotation(constructor, index, remount_marker))
+                    check_remount(*construction->getArg(index));
                 if (parameter_redecl_annotation(constructor, index, deferred_marker))
                     warn_retained_capture(*construction->getArg(index));
                 parameter_lambda(construction->getArg(index), constructor, index, region);
@@ -542,6 +685,15 @@ class Consumer final : public clang::ASTConsumer {
             unsigned deferred_first = method && method->isExplicitObjectMemberFunction() ? 0 : first;
             for (unsigned index = deferred_first; index < call->getNumArgs(); ++index) {
                 // The pattern's parameter positions can differ after expanding parameter packs.
+                if (callee) {
+                    auto &argument = *call->getArg(index);
+                    if (parameter_annotation(*callee, index - deferred_first, remount_marker))
+                        check_remount(argument);
+                    if (parameter_annotation(*callee, index - deferred_first, remount_data_marker) &&
+                        mount_bound(argument.getType()) && remount_diagnostics_.insert(argument.getExprLoc()).second)
+                        diagnose(compiler_, argument.getExprLoc(),
+                                 "remount item data contains an existing UI value; store the input data instead");
+                }
                 if (callee && parameter_redecl_annotation(*callee, index - deferred_first, deferred_marker))
                     warn_retained_capture(*call->getArg(index));
                 if (index >= first && callee)

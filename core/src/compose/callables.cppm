@@ -17,12 +17,20 @@ concept EventCallback = requires(F &callback, A &&...args) {
 };
 
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
-template <class F>
-concept ContentBody = requires(F &body) {
-    { body() } -> rstd::mtp::convertible_to<Element>;
-} || requires(F &body, CompositionContext &context) {
-    { body(context) } -> rstd::mtp::convertible_to<Element>;
+template <class F, class... A>
+concept ContentBody = requires(F &body, A &&...args) {
+    { body(rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>;
+} || requires(F &body, CompositionContext &context, A &&...args) {
+    { body(context, rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>;
 };
+
+template <class F, class... A>
+auto evaluate_content(F &body, CompositionContext &context, A &&...args) -> Element {
+    if constexpr (requires { body(context, rstd::forward<A>(args)...); })
+        return body(context, rstd::forward<A>(args)...);
+    else
+        return body(rstd::forward<A>(args)...);
+}
 
 template <class... A>
 struct ContentTag {};
@@ -33,10 +41,7 @@ struct ContentFunction {
     explicit ContentFunction(F body)
         : invoke(Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &, A...)>>>::make(
               [body = rstd::move(body)](CompositionContext &context, A... args) mutable -> Element {
-                  if constexpr (requires { body(context, rstd::forward<A>(args)...); })
-                      return body(context, rstd::forward<A>(args)...);
-                  else
-                      return body(rstd::forward<A>(args)...);
+                  return evaluate_content(body, context, rstd::forward<A>(args)...);
               })) {}
 };
 template <class... A>
@@ -91,12 +96,6 @@ template <class... A>
 class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
     using Parameters = compiler::ContentParameters<A...>;
     Rc<compiler::ContentFunction<A...>> function_;
-    friend class LazyContent;
-
-    auto evaluate(CompositionContext &context, A... args) const -> Element {
-        auto function = function_;
-        return (*function.get()->invoke)(context, rstd::forward<A>(args)...);
-    }
 
     template <class Identity>
     auto describe(Identity identity, source_location source, A... args) const -> Element {
@@ -129,6 +128,45 @@ class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
     auto same_instance(const ContentFor &other) const -> bool { return function_.get() == other.function_.get(); }
 };
 using Content = ContentFor<>;
+
+namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
+template <class T>
+inline constexpr bool ordinary_content = false;
+template <class... A>
+inline constexpr bool ordinary_content<ContentFor<A...>> = true;
+
+template <class F, class... A>
+concept RemountBody = !ordinary_content<rstd::mtp::decay<F>> && ContentBody<F, A...>;
+}
+
+template <class... A>
+class [[clang::annotate("vui.compose.content.type.v2"), clang::annotate("vui.compose.remount.type.v1")]] RemountContentFor {
+    Rc<compiler::ContentFunction<A...>> function_;
+    friend class LazyContent;
+
+    explicit RemountContentFor(Rc<compiler::ContentFunction<A...>> function) : function_(rstd::move(function)) {}
+
+    template <class F>
+    static auto from_checked(F body) -> RemountContentFor {
+        return RemountContentFor(make_composition_rc<compiler::ContentFunction<A...>>(rstd::move(body)));
+    }
+
+    auto evaluate(CompositionContext &context, A... args) const -> Element {
+        auto function = function_;
+        return (*function.get()->invoke)(context, rstd::forward<A>(args)...);
+    }
+
+  public:
+    // A lazy slot may evaluate the factory again after its previous subtree retires.
+    template <class F>
+        requires compiler::RemountBody<F, A...>
+    explicit RemountContentFor(
+        [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+          clang::annotate("vui.compose.remount.v1")]] F body)
+        : function_(make_composition_rc<compiler::ContentFunction<A...>>(rstd::move(body))) {}
+};
+using RemountContent = RemountContentFor<>;
+
 inline auto provide(Vec<LocalBinding> values, Content content,
                     source_location source = source_location::current()) -> Element {
     return provide(rstd::move(values), content.compose(Key { "provided-content"_str }, source), source);

@@ -200,7 +200,7 @@ struct NodeLink {
     UiId id;
     bool active {}, alive { true };
 };
-class NodeRef {
+class [[clang::annotate("vui.compose.mount-bound.v1")]] NodeRef {
     Rc<NodeLink> link_;
 
   public:

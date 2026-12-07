@@ -142,19 +142,13 @@ auto LazyContent::append_item(Builder build, Option<Key> key, Option<Key> conten
     return append(1, rstd::move(build), Some(rstd::move(describe)), rstd::move(grid_span), sticky);
 }
 
-auto LazyContent::item(Content content, Option<Key> key, Option<Key> content_type, Index span,
+auto LazyContent::item(RemountContent content, Option<Key> key, Option<Key> content_type, Index span,
                        Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
-    auto build = Builder { [content = rstd::move(content)](CompositionContext &context, Index) {
-        return content.evaluate(context);
-    } };
-    return append_item(rstd::move(build), rstd::move(key), rstd::move(content_type), span, false, animation);
+    return append_item(single_builder(rstd::move(content), count()), rstd::move(key), rstd::move(content_type), span, false, animation);
 }
 
-auto LazyContent::sticky_header(Content content, Option<Key> key, Option<Key> content_type,
+auto LazyContent::sticky_header(RemountContent content, Option<Key> key, Option<Key> content_type,
                                 Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
-    auto build = Builder { [content = rstd::move(content)](CompositionContext &context, Index) {
-        return content.evaluate(context);
-    } };
-    return append_item(rstd::move(build), rstd::move(key), rstd::move(content_type), 0, true, animation);
+    return append_item(single_builder(rstd::move(content), count()), rstd::move(key), rstd::move(content_type), 0, true, animation);
 }
 } // namespace vui::compose
