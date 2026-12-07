@@ -294,6 +294,8 @@ auto FramePlanner::try_incremental(const RenderScene &scene, FrameIdentity ident
         if (!found || (**found).node != id)
             return None();
         const auto &site = **found;
+        if (cached.recording->passes[usize(site.pass)].retained_layer)
+            return None();
         auto read = scene.read_node(id);
         if (!read || !read.replay().local)
             return None();

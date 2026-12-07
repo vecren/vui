@@ -189,6 +189,7 @@ struct DrawStats {
     Serial retained_resolve_hits {}, retained_cull_hits {};
     Serial retained_resolve_items {}, retained_cull_items {};
     Serial retained_batches {}, retained_batch_items {};
+    Serial retained_layer_hits {}, retained_layer_updates {}, retained_layer_partial_updates {}, retained_layer_dirty_pixels {};
     Serial sampled_views_resolved {};
     // UI pass commands, excluding scope setup and presentation. Populated during recording.
     Serial pipeline_bind_attempts {}, pipeline_binds_issued {}, pipeline_binds_redundant {};

@@ -203,6 +203,13 @@ struct FrameImage {
 enum class FrameContentCapture { None,
                                  Original };
 
+struct RetainedLayerSource {
+    RenderId node;
+    Serial scene {}, revision {};
+    Transform world;
+    friend auto operator==(const RetainedLayerSource &, const RetainedLayerSource &) -> bool = default;
+};
+
 class FramePlanner;
 class FramePlan {
     using Draws = detail::FrameVector<FrameDraw>;
@@ -224,6 +231,7 @@ class FramePlan {
     struct Pass {
         Draws draws = detail::frame_vector<FrameDraw>();
         detail::FrameVector<Instance> instances = detail::frame_vector<Instance>();
+        Option<RetainedLayerSource> retained_layer;
     };
     struct ContentInstance {
         usize before;
@@ -292,6 +300,10 @@ class FramePlan {
     auto surface_clip() const -> Index { return data_->recording->surface_clip; }
     auto clips() const -> slice<ClipInstance> { return data_->recording->all_clips(); }
     auto pass_count() const -> usize { return data_->recording->passes.len(); }
+    auto retained_layer(Index pass) const -> Option<RetainedLayerSource> {
+        const auto &passes = data_->recording->passes;
+        return usize(pass) < passes.len() ? passes[usize(pass)].retained_layer : None<RetainedLayerSource>();
+    }
     // Visits borrowed non-empty draw blocks in paint order. Direct blocks have ID zero and no local clips.
     // Retained IDs identify immutable replays whose draws and clips are local to the supplied placement.
     template <class F>
@@ -774,9 +786,13 @@ class FramePlanner {
                 }
             }
         }
-        if (isolated)
+        if (isolated) {
             output_.passes[usize(destination)].draws.push(
                 FrameDraw::Composite(target, opacity, node_clip, id));
+            if (!read.has_frame_queries() && usize(target) + usize(1) == output_.passes.len())
+                output_.passes[usize(target)].retained_layer =
+                    Some(RetainedLayerSource { id, scene.replay_identity(), read.layer_revision(), world });
+        }
         if (patchable) {
             const auto &pass = output_.passes[usize(target)];
             if (draw_begin < pass.draws.len() && draw_begin < usize(~Index {}))
