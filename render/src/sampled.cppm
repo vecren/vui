@@ -14,7 +14,11 @@ struct SampledImage {
     VkExtent2D extent;
     Serial bytes {};
     Option<ImageSampler> nearest {}, linear {};
-    bool upload_counted {};
+    rstd::sync::atomic::Atomic<bool> upload_counted {};
+
+    SampledImage(vrento::texture::TextureRef image, vrento::texture::TextureViewRef view,
+                 rstd::sync::Arc<dyn<vk::GraphBinding>> binding, VkExtent2D extent)
+        : image(rstd::move(image)), view(rstd::move(view)), binding(rstd::move(binding)), extent(extent) {}
 };
 auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format,
                   vrento::texture::TextureMemoryPurpose purpose, Index mip_levels = 1)

@@ -5,19 +5,22 @@ module vui.host;
 #if RSTD_OS_MACOS
 import vvk;
 import :platform.macos;
+import :platform.window_owner;
 using namespace rstd::prelude;
 
 namespace vui::host {
 namespace {
 struct WakeState {
-    rstd::sync::Mutex<WakeStats> stats;
-    detail::WindowWake pending_wake {};
-    auto request(detail::WindowWake reason = detail::WindowWake::Redraw) -> FrameWakeResult {
+    struct State : WakeStats {
+        detail::WindowWake reason {};
+    };
+    rstd::sync::Mutex<State> stats;
+    auto request(detail::WindowWake reason = detail::WindowWake::Redraw) const -> FrameWakeResult {
         auto guard = stats.lock().unwrap();
         if (guard->closed)
             return FrameWakeResult::Closed;
-        if (reason > pending_wake)
-            pending_wake = reason;
+        if (reason > guard->reason)
+            guard->reason = reason;
         if (guard->pending) {
             ++guard->coalesced;
             return FrameWakeResult::Coalesced;
@@ -30,29 +33,25 @@ struct WakeState {
         ++guard->queued;
         return FrameWakeResult::Queued;
     }
-    auto take(detail::WindowWake &reason) -> bool {
+    auto take(detail::WindowWake &reason) const -> bool {
         auto guard = stats.lock().unwrap();
         if (!guard->pending)
             return false;
         guard->pending = false;
-        const auto pending = rstd::exchange(pending_wake, detail::WindowWake::None);
+        const auto pending = rstd::exchange(guard->reason, detail::WindowWake::None);
         if (pending > reason)
             reason = pending;
         return true;
     }
-    void close() {
+    void close() const {
         auto guard = stats.lock().unwrap();
         guard->closed = true;
         guard->pending = false;
     }
-    auto snapshot() -> WakeStats {
+    auto snapshot() const -> WakeStats {
         auto guard = stats.lock().unwrap();
         return *guard;
     }
-};
-struct NativeLease {
-    rstd::sync::Arc<detail::MacosWindow> native;
-    explicit NativeLease(rstd::sync::Arc<detail::MacosWindow> value) : native(rstd::move(value)) {}
 };
 auto extension(const char *name) -> vrento::vulkan::Extension {
     return { true, rstd::ffi::CStr::from_ptr(name).to_str().unwrap() };
@@ -60,7 +59,7 @@ auto extension(const char *name) -> vrento::vulkan::Extension {
 } // namespace
 
 struct Window::Impl {
-    Option<rstd::sync::Arc<detail::MacosWindow>> native;
+    Option<detail::WindowOwner<detail::MacosWindow>> native;
     Option<rstd::sync::Arc<WakeState>> wake;
     Serial observed_revision {};
     WindowDecoration decoration { WindowDecoration::System };
@@ -81,10 +80,9 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
         unsigned(shadow) > unsigned(ClientShadow::None) || !detail::valid_client_corner_radius(client_corner_radius))
         return Err(gpu::Error { gpu::Stage::State });
     detail::MacosWindow::drain_retired();
-    auto native = rstd::sync::Arc<detail::MacosWindow>::make();
-    auto state = native.get_mut().unwrap();
-    state->tracing(impl_->trace_input);
-    if (!state->open(title, width, height, decoration))
+    auto native = detail::WindowOwner<detail::MacosWindow>();
+    native->tracing(impl_->trace_input);
+    if (!native->open(title, width, height, decoration))
         return Err(gpu::Error { gpu::Stage::Surface });
     impl_->native = Some(rstd::move(native));
     impl_->wake = Some(rstd::sync::Arc<WakeState>::make());
@@ -293,7 +291,7 @@ auto Window::create_surface(const vvk::Instance &instance) -> Result<gpu::Native
     auto result = create(*instance, &info, nullptr, &surface);
     if (result != VK_SUCCESS)
         return Err(gpu::Error { gpu::Stage::Surface, result });
-    return Ok(gpu::NativeSurface { surface, Box<dyn<gpu::SurfaceLifetime>>::make(NativeLease(impl_->native->clone())) });
+    return Ok(gpu::NativeSurface { surface, impl_->native->lease() });
 }
 auto Window::pixel_extent() const -> VkExtent2D {
     if (impl_->native.is_none())

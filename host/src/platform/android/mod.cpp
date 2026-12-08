@@ -31,8 +31,7 @@ struct ViewState {
     jobject view {};
     jmethodID schedule {}, schedule_renderer {}, update_text {}, revision {}, read {}, write {}, finish {}, system_bar_icons {};
     jmethodID long_press_timeout {}, long_press_feedback {};
-    mutable rstd::sync::Mutex<empty> mutex;
-    mutable bool alive { true };
+    rstd::sync::Mutex<bool> alive { true };
     ViewState(JNIEnv *env, jobject value) {
         env->GetJavaVM(&vm);
         view = env->NewGlobalRef(value);
@@ -55,8 +54,8 @@ struct ViewState {
             current.env->DeleteGlobalRef(view);
     }
     auto wake(bool renderer) const -> FrameWakeResult {
-        auto lock = mutex.lock().unwrap();
-        if (!alive)
+        auto lock = alive.lock().unwrap();
+        if (!*lock)
             return FrameWakeResult::Closed;
         thread_local Environment current(vm);
         if (!current.env)
@@ -267,8 +266,7 @@ AndroidHost::AndroidHost(JNIEnv *env, jobject view)
 }
 AndroidHost::~AndroidHost() {
     complete_redraws();
-    auto lock = data_->view->mutex.lock().unwrap();
-    data_->view->alive = false;
+    *data_->view->alive.lock().unwrap() = false;
 }
 auto AndroidHost::valid() const -> bool {
     return data_->view->view && data_->view->schedule && data_->view->update_text && data_->view->revision &&

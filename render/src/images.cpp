@@ -70,15 +70,16 @@ auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source
     auto image = rstd_try(make_sampled(textures, { source.width(), source.height() },
                                        vrento::TextureFormat::RGBA8_SRGB, vrento::texture::TextureMemoryPurpose::Image,
                                        source.mip_count()));
-    image->bytes = source.byte_size();
+    auto data = image.get_mut().unwrap();
+    data->bytes = source.byte_size();
     if (source.texture_options() != ImageTextureOptions {}) {
         auto sampler = [&](bool linear) -> Result<ImageSampler, Error> {
             auto lease = rstd_try(make_image_sampler(textures, source, linear));
             auto handle = rstd_try(vk::native_sampler(lease), Err(Error::texture(Stage::Allocation, rstd::move(_e))));
             return Ok(ImageSampler { rstd::move(lease), handle });
         };
-        image->nearest = Some(rstd_try(sampler(false)));
-        image->linear = Some(rstd_try(sampler(true)));
+        data->nearest = Some(rstd_try(sampler(false)));
+        data->linear = Some(rstd_try(sampler(true)));
         ++stats.sampler_preparations;
     }
     PreparedImage prepared { rstd::move(image) };
@@ -90,9 +91,8 @@ auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source
 }
 
 void ImageRegistry::submitted(Serial id, const rstd::sync::Arc<SampledImage> &image) {
-    if (image->upload_counted)
+    if (image->upload_counted.exchange(true, rstd::sync::atomic::Ordering::Relaxed))
         return;
-    image->upload_counted = true;
     ++stats.uploads;
     stats.uploaded_bytes += image->bytes;
     images_.insert(id, image.downgrade());

@@ -1,6 +1,7 @@
 module vui.host;
 import :window;
 import :platform.linux;
+import :platform.window_owner;
 import vvk;
 import :platform.linux.ffi;
 import :platform.linux.portal_client;
@@ -11,17 +12,19 @@ namespace vui::host {
 namespace {
 struct WakeState {
     int fd;
-    rstd::sync::Mutex<WakeStats> stats;
-    detail::WindowWake pending_wake {};
+    struct State : WakeStats {
+        detail::WindowWake reason {};
+    };
+    rstd::sync::Mutex<State> stats;
     explicit WakeState(int value) : fd(value) {}
     ~WakeState() { ffi::close(fd); }
-    auto request(detail::WindowWake reason = detail::WindowWake::Redraw) -> FrameWakeResult {
+    auto request(detail::WindowWake reason = detail::WindowWake::Redraw) const -> FrameWakeResult {
         auto guard = stats.lock().unwrap();
         auto &state = *guard;
         if (state.closed)
             return FrameWakeResult::Closed;
-        if (reason > pending_wake)
-            pending_wake = reason;
+        if (reason > state.reason)
+            state.reason = reason;
         if (state.pending) {
             ++state.coalesced;
             return FrameWakeResult::Coalesced;
@@ -39,7 +42,7 @@ struct WakeState {
         ++state.queued;
         return FrameWakeResult::Queued;
     }
-    auto take(detail::WindowWake &reason) -> bool {
+    auto take(detail::WindowWake &reason) const -> bool {
         auto guard = stats.lock().unwrap();
         auto &state = *guard;
         if (!state.pending)
@@ -52,17 +55,17 @@ struct WakeState {
         if (count != sizeof(value))
             return false;
         state.pending = false;
-        const auto pending = rstd::exchange(pending_wake, detail::WindowWake::None);
+        const auto pending = rstd::exchange(state.reason, detail::WindowWake::None);
         if (pending > reason)
             reason = pending;
         return true;
     }
-    void close() {
+    void close() const {
         auto guard = stats.lock().unwrap();
         guard->closed = true;
         guard->pending = false;
     }
-    auto snapshot() -> WakeStats {
+    auto snapshot() const -> WakeStats {
         auto guard = stats.lock().unwrap();
         return *guard;
     }
@@ -88,8 +91,8 @@ struct PortalRequest {
 
 struct Window::Impl {
     WindowBackend selected { WindowBackend::Automatic };
-    Option<rstd::sync::Arc<detail::WaylandWindow>> wayland;
-    Option<rstd::sync::Arc<detail::X11Window>> x11;
+    Option<detail::WindowOwner<detail::WaylandWindow>> wayland;
+    Option<detail::WindowOwner<detail::X11Window>> x11;
     Option<rstd::sync::Arc<WakeState>> wake;
     Option<Box<detail::LinuxPortal>> portal;
     // Wayland exports the parent asynchronously on the window event queue.
@@ -110,7 +113,7 @@ struct Window::Impl {
     }
     auto portal_parent() -> Result<Option<String>, DesktopPortalError> {
         if (wayland)
-            return wayland->as_ptr().as_raw_ptr()->portal_parent();
+            return (*wayland)->portal_parent();
         if (x11)
             return Ok(Some(rstd::format("x11:{:x}", (*x11)->window())));
         return Err(DesktopPortalError::Unavailable);
@@ -187,12 +190,12 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     auto wake = rstd::sync::Arc<WakeState>::make(wake_fd);
     impl_->transparency = transparency;
     if (backend == WindowBackend::Automatic || backend == WindowBackend::Wayland) {
-        auto window = rstd::sync::Arc<detail::WaylandWindow>::make();
-        window.get_mut().unwrap()->input().set_input_tracing(impl_->trace_input);
-        auto opened = window.get_mut().unwrap()->open(title, width, height, nullptr, decoration, shadow,
+        auto window = detail::WindowOwner<detail::WaylandWindow>();
+        window->input().set_input_tracing(impl_->trace_input);
+        auto opened = window->open(title, width, height, nullptr, decoration, shadow,
                                                       client_corner_radius, app_id, icon);
         if (opened.is_ok()) {
-            window.get_mut().unwrap()->input().clipboard().set_waker(
+            window->input().clipboard().set_waker(
                 FrameWaker::make([state = wake.clone()] {
                     return state->request();
                 }));
@@ -206,9 +209,9 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
         if (backend == WindowBackend::Wayland)
             return Err(gpu::Error { gpu::Stage::Surface });
     }
-    auto window = rstd::sync::Arc<detail::X11Window>::make();
-    window.get_mut().unwrap()->set_input_tracing(impl_->trace_input);
-    auto opened = window.get_mut().unwrap()->open(title, width, height, nullptr, decoration, app_id);
+    auto window = detail::WindowOwner<detail::X11Window>();
+    window->set_input_tracing(impl_->trace_input);
+    auto opened = window->open(title, width, height, nullptr, decoration, app_id);
     if (opened.is_err())
         return Err(gpu::Error { gpu::Stage::Surface });
     impl_->x11 = Some(rstd::move(window));
@@ -258,11 +261,11 @@ auto Window::actual_transparency() const -> Option<WindowTransparency> {
 }
 auto Window::synchronize() -> Result<empty, gpu::Error> {
     if (impl_->wayland.is_some()) {
-        auto native = impl_->wayland->as_ptr().as_raw_ptr();
+        auto &native = *impl_->wayland;
         if (native->roundtrip().is_ok())
             return Ok(empty {});
     } else if (impl_->x11.is_some()) {
-        auto native = impl_->x11->as_ptr().as_raw_ptr();
+        auto &native = *impl_->x11;
         if (native->synchronize().is_ok())
             return Ok(empty {});
     }
@@ -525,7 +528,7 @@ auto Window::set_mode(WindowMode mode) -> Result<empty, WindowModeError> {
 auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     if (impl_->wake.is_none())
         return Err(gpu::Error { gpu::Stage::State });
-    auto wake = impl_->wake->as_ptr().as_raw_ptr();
+    auto &wake = *impl_->wake;
     impl_->pump_portal();
     detail::WindowWake reason {};
     auto timeout = wake->take(reason) || !impl_->desktop_events.is_empty() ? 0 : milliseconds;
@@ -550,7 +553,7 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     Vec<InputEvent> input;
     bool close_requested {};
     if (impl_->wayland.is_some()) {
-        auto native = impl_->wayland->as_ptr().as_raw_ptr();
+        auto &native = *impl_->wayland;
         if (native->failed())
             return Err(gpu::Error { gpu::Stage::Surface });
         revision = native->revision();
@@ -558,7 +561,7 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
         input = native->take_input();
         dropped = native->take_dropped_input();
     } else {
-        auto native = impl_->x11->as_ptr().as_raw_ptr();
+        auto &native = *impl_->x11;
         revision = native->revision();
         close_requested = native->close_requested();
         input = native->take_input();
@@ -624,16 +627,10 @@ auto Window::prepare_presentation(VkCompositeAlphaFlagBitsKHR alpha) -> gpu::Sur
         return {};
     auto &native = *impl_->wayland;
     if (transparent && native->uses_client_appearance())
-        native.as_ptr().as_raw_ptr()->enable_appearance();
+        native->enable_appearance();
     return {
-        .before_present = Some(Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>::make(
-            [window = native.clone()](SurfaceInfo info) {
-                window.as_ptr().as_raw_ptr()->prepare_frame(info);
-            })),
-        .present_rejected = Some(Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>::make(
-            [window = native.clone()](SurfaceInfo info) {
-                window.as_ptr().as_raw_ptr()->reject_frame(info);
-            })),
+        .before_present = Some(native.bind_presentation(&detail::WaylandWindow::prepare_frame)),
+        .present_rejected = Some(native.bind_presentation(&detail::WaylandWindow::reject_frame)),
     };
 }
 } // namespace vui::host

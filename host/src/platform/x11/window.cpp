@@ -4,6 +4,7 @@ import :platform.input;
 import :platform.linux.poll;
 import :platform.linux.chrome;
 import :platform.x11.window;
+import :platform.window_owner;
 import :platform.x11.connection;
 import :platform.x11.input;
 import :platform.x11.clipboard;
@@ -841,7 +842,7 @@ auto X11Window::wait_for_events(Index milliseconds, int wake_fd, Serial observed
 
 auto X11Window::surface_extension() -> const char * { return VK_KHR_XLIB_SURFACE_EXTENSION_NAME; }
 
-auto X11Window::create_surface(const vvk::Instance &instance, const rstd::sync::Arc<X11Window> &native)
+auto X11Window::create_surface(const vvk::Instance &instance, const WindowOwner<X11Window> &native)
     -> Result<gpu::NativeSurface, gpu::Error> {
     if (!instance)
         return Err(gpu::Error { gpu::Stage::State });
@@ -856,7 +857,7 @@ auto X11Window::create_surface(const vvk::Instance &instance, const rstd::sync::
     auto result = create(*instance, &info, nullptr, &surface);
     if (result != VK_SUCCESS)
         return Err(gpu::Error { gpu::Stage::Surface, result });
-    return Ok(gpu::NativeSurface { surface, Box<dyn<gpu::SurfaceLifetime>>::make(native.clone()) });
+    return Ok(gpu::NativeSurface { surface, native.lease() });
 }
 
 void X11Window::deactivate() {

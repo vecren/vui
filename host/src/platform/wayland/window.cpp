@@ -1,5 +1,6 @@
 module vui.host;
 import :platform.wayland.window;
+import :platform.window_owner;
 import :platform.wayland.connection;
 import :platform.wayland.resize_border;
 import :platform.wayland.shadow;
@@ -643,7 +644,7 @@ auto WaylandWindow::take_input() -> Vec<InputEvent> {
 
 auto WaylandWindow::surface_extension() -> const char * { return VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME; }
 
-auto WaylandWindow::create_surface(const vvk::Instance &instance, const rstd::sync::Arc<WaylandWindow> &native)
+auto WaylandWindow::create_surface(const vvk::Instance &instance, const WindowOwner<WaylandWindow> &native)
     -> Result<gpu::NativeSurface, gpu::Error> {
     if (!instance)
         return Err(gpu::Error { gpu::Stage::State });
@@ -658,7 +659,7 @@ auto WaylandWindow::create_surface(const vvk::Instance &instance, const rstd::sy
     auto result = create(*instance, &info, nullptr, &surface);
     if (result != VK_SUCCESS)
         return Err(gpu::Error { gpu::Stage::Surface, result });
-    return Ok(gpu::NativeSurface { surface, Box<dyn<gpu::SurfaceLifetime>>::make(native.clone()) });
+    return Ok(gpu::NativeSurface { surface, native.lease() });
 }
 
 auto WaylandWindow::request_frame_signal() -> Result<Serial, WaylandWindowError> {

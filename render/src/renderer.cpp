@@ -19,6 +19,8 @@ import :shaders;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using namespace vui::gpu::detail;
+using rstd::sync::Arc;
+using rstd::sync::Mutex;
 
 namespace vui::gpu {
 namespace rg = ::vrento::vulkan;
@@ -245,6 +247,7 @@ struct ExternalBinding {
 };
 struct OwnedFrame;
 struct UiFrameData;
+struct FrameGpuPreparation;
 struct ClipScissors {
     VkRect2D full;
     MemoryVector<VkRect2D> rects = frame_vector<VkRect2D>();
@@ -256,7 +259,8 @@ constexpr auto raster_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAG
 struct PrepareContext {
     const UiFrameData &frame;
     const vk::Device &device;
-    vk::TransientDescriptorBatch &descriptors;
+    FrameGpuPreparation &preparation;
+    DrawStats &stats;
     vvk::DescriptorSetKey layout;
     VkSampler sampler, glyph_sampler;
     const ClipScissors *scissors {};
@@ -319,33 +323,41 @@ struct CachedDrawDescriptor {
     u64 hash;
     VkDescriptorSet set;
 };
-struct FrameGpu {
-    vk::DeviceSession session;
-    rstd::sync::Arc<FrameResources> resources;
-    Option<tex::SubmissionReceipt> receipt;
-    bool recyclable { true };
-    MemoryVector<Target> targets = frame_vector<Target>();
-    MemoryVector<Option<MeshSpan>> clip_meshes = frame_vector<Option<MeshSpan>>();
-    ImageVector<tex::SamplerRef> image_samplers { image_allocator(ImageMemoryKind::Control) };
-    FrameBuffer clips, instances, path_data, gradient_data, effect_uniforms, readback;
-    MemoryVector<EffectPacket> effects = frame_vector<EffectPacket>();
+struct FrameGpuPreparation {
     FrameSamples samples;
     Option<vk::TransientDescriptorBatch> descriptor_batch;
     vvk::DescriptorAllocationCounts descriptor_allocations {};
     RenderTable<CachedDrawDescriptor> descriptors { memory_allocator(MemoryKind::RenderFrame) };
     CpuTiming draw_prepare, descriptor_prepare;
-    FrameGpu(vk::DeviceSession owner, rstd::sync::Arc<FrameResources> cache)
+    Option<tex::SubmissionReceipt> receipt;
+};
+struct FrameGpu {
+    vk::DeviceSession session;
+    Arc<Mutex<FrameResources>> resources;
+    rstd::sync::atomic::Atomic<bool> recyclable { true };
+    MemoryVector<Target> targets = frame_vector<Target>();
+    MemoryVector<Option<MeshSpan>> clip_meshes = frame_vector<Option<MeshSpan>>();
+    ImageVector<tex::SamplerRef> image_samplers { image_allocator(ImageMemoryKind::Control) };
+    FrameBuffer clips, instances, path_data, gradient_data, effect_uniforms, readback;
+    MemoryVector<EffectPacket> effects = frame_vector<EffectPacket>();
+    Mutex<FrameGpuPreparation> preparation;
+    FrameGpu(vk::DeviceSession owner, Arc<Mutex<FrameResources>> cache)
         : session(rstd::move(owner)), resources(rstd::move(cache)) {}
     ~FrameGpu() {
-        recyclable &= !session.lost() && (!receipt || receipt->status() != tex::SubmissionStatus::Uncertain);
+        auto reuse = recyclable.load(rstd::sync::atomic::Ordering::Relaxed) && !session.lost();
+        {
+            auto state = preparation.lock().unwrap();
+            reuse &= !state->receipt || !state->receipt->uncertain();
+        }
+        auto pool = resources->lock().unwrap();
         for (auto &target : targets)
-            resources->release(rstd::move(target), recyclable);
-        resources->release(rstd::move(clips), recyclable);
-        resources->release(rstd::move(instances), recyclable);
-        resources->release(rstd::move(path_data), recyclable);
-        resources->release(rstd::move(gradient_data), recyclable);
-        resources->release(rstd::move(effect_uniforms), recyclable);
-        resources->release(rstd::move(readback), recyclable);
+            pool->release(rstd::move(target), reuse);
+        pool->release(rstd::move(clips), reuse);
+        pool->release(rstd::move(instances), reuse);
+        pool->release(rstd::move(path_data), reuse);
+        pool->release(rstd::move(gradient_data), reuse);
+        pool->release(rstd::move(effect_uniforms), reuse);
+        pool->release(rstd::move(readback), reuse);
     }
 };
 struct UiFrameData {
@@ -354,7 +366,7 @@ struct UiFrameData {
     PassDrawSources sources;
     Index first {};
     DrawOptions options;
-    rstd::sync::Arc<DrawStats> stats;
+    Arc<Mutex<DrawStats>> stats;
     Option<rstd::sync::Arc<ClipScissors>> scissors;
     RasterViewport viewport {};
     Option<VkRect2D> damage;
@@ -561,12 +573,12 @@ struct ResidentImageRequest {
     Serial ticket;
 };
 struct RetainedLayerTarget {
-    rstd::sync::Arc<FrameResources> resources;
+    Arc<Mutex<FrameResources>> resources;
     Target target;
 
-    RetainedLayerTarget(rstd::sync::Arc<FrameResources> resources, Target target)
+    RetainedLayerTarget(Arc<Mutex<FrameResources>> resources, Target target)
         : resources(rstd::move(resources)), target(rstd::move(target)) {}
-    ~RetainedLayerTarget() { resources->release(rstd::move(target), false); }
+    ~RetainedLayerTarget() { resources->lock().unwrap()->release(rstd::move(target), false); }
 
     auto borrow() const -> Target {
         Target result { target.image, target.view, target.extent, false };
@@ -621,7 +633,8 @@ struct OwnedFrame {
     MemoryVector<Option<BackdropBlur>> backdrops = frame_vector<Option<BackdropBlur>>();
     MemoryVector<Index> item_offsets = frame_vector<Index>();
     DrawOptions options;
-    rstd::sync::Arc<DrawStats> stats { rstd::sync::Arc<DrawStats>::make_in(memory_allocator(MemoryKind::RenderFrame)) };
+    DrawStats stats;
+    Option<Arc<Mutex<DrawStats>>> pass_stats;
     FrameTimings timings;
     vvk::QueryPool queries;
     Option<rstd::time::Instant> submitted_at;
@@ -664,7 +677,7 @@ struct OwnedFrame {
     bool has_images {};
     FrameOutput output;
     VkExtent2D extent {};
-    explicit OwnedFrame(vk::DeviceSession session, rstd::sync::Arc<FrameResources> resources, FramePlan plan)
+    explicit OwnedFrame(vk::DeviceSession session, Arc<Mutex<FrameResources>> resources, FramePlan plan)
         : plan(rstd::move(plan)),
           gpu(rstd::sync::Arc<FrameGpu>::make_in(memory_allocator(MemoryKind::RenderFrame), session, rstd::move(resources))),
           output(rstd::move(session)) {}
@@ -672,7 +685,9 @@ struct OwnedFrame {
         for (auto &page : samples)
             page.uploads.clear();
     }
-    ~OwnedFrame() { gpu->recyclable = recyclable; }
+    auto gpu_mut() -> FrameGpu & { return *gpu.get_mut().unwrap(); }
+    auto statistics() const -> DrawStats { return pass_stats ? *(*pass_stats)->lock().unwrap() : stats; }
+    ~OwnedFrame() { gpu->recyclable.store(recyclable, rstd::sync::atomic::Ordering::Relaxed); }
 };
 void rectangle_values(float *output, Rect rect) {
     output[0] = static_cast<float>(rect.x);
@@ -832,17 +847,18 @@ auto write_draw_set(const vk::Device &owner, vk::TransientDescriptorBatch &batch
     return VK_SUCCESS;
 }
 
-auto draw_descriptor(const vk::Device &owner, vk::TransientDescriptorBatch &batch, FrameGpu &gpu, DrawStats &stats,
+auto draw_descriptor(const vk::Device &owner, const FrameGpu &gpu, FrameGpuPreparation &preparation,
+                     DrawStats &stats,
                      bool timed, vvk::DescriptorSetKey layout, DrawDescriptorKey key, VkDescriptorSet &descriptor)
     -> VkResult {
-    CpuSample timer(timed ? &gpu.descriptor_prepare : nullptr);
+    CpuSample timer(timed ? &preparation.descriptor_prepare : nullptr);
     key.layout = layout.layout;
     if (!key.source && !key.mask)
         key.sampler = {};
     if (!key.original)
         key.original_sampler = {};
     const auto hash = key.hash();
-    auto entry = gpu.descriptors.entry(hash, [&](const auto &stored) {
+    auto entry = preparation.descriptors.entry(hash, [&](const auto &stored) {
         return stored.key == key;
     },
                                        [](const auto &stored) {
@@ -888,7 +904,7 @@ auto draw_descriptor(const vk::Device &owner, vk::TransientDescriptorBatch &batc
         write(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &gradients, nullptr);
     if (key.mask)
         write(6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nullptr, &images[2]);
-    const auto result = write_draw_set(owner, batch, layout, descriptor, gpu.descriptor_allocations, writes, count);
+    const auto result = write_draw_set(owner, *preparation.descriptor_batch, layout, descriptor, preparation.descriptor_allocations, writes, count);
     if (result != VK_SUCCESS)
         return result;
     ++stats.descriptor_update_calls;
@@ -900,7 +916,9 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
                          PrepareContext &context)
     -> Result<empty, vk::GraphExecutionError> {
     const auto &frame = context.frame;
-    CpuSample prepare(frame.options.timings ? &frame.gpu->draw_prepare : nullptr);
+    auto &preparation = context.preparation;
+    auto &stats = context.stats;
+    CpuSample prepare(frame.options.timings ? &preparation.draw_prepare : nullptr);
     draws.clear();
     VkImageView previous_view {};
     VkImageView previous_original {};
@@ -911,8 +929,8 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
     Serial merged_items {};
     if (sampled_slots.len() != usize(frame.sources.sampled_count))
         return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass });
-    rstd_try(frame.gpu->samples.resolve(pass, bindings, *frame.stats));
-    const auto views = frame.gpu->samples.views->as_slice();
+    rstd_try(preparation.samples.resolve(pass, bindings, stats));
+    const auto views = preparation.samples.views->as_slice();
     const auto view = [&](Index index) -> VkImageView {
         return index == DrawSources::none ? VK_NULL_HANDLE : views[usize(sampled_slots[usize(index)])];
     };
@@ -931,7 +949,7 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
                 frame.viewport);
         const auto &sources = frame.sources.draws[paint_index++];
         if (paint.kind == DrawKind::Effect) {
-            CpuSample descriptor(frame.options.timings ? &frame.gpu->descriptor_prepare : nullptr);
+            CpuSample descriptor(frame.options.timings ? &preparation.descriptor_prepare : nullptr);
             const auto &effect = frame.gpu->effects[usize(paint.resource_index)];
             VkDescriptorBufferInfo buffers[] {
                 { frame.gpu->effect_uniforms.handle(), effect.geometry_offset, effect.geometry_size },
@@ -951,15 +969,15 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
                     return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass });
                 writes[count++] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, {}, i + 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[i] };
             }
-            const auto result = write_draw_set(context.device, context.descriptors, context.effect_layout, item.descriptor,
-                                               frame.gpu->descriptor_allocations, writes, count);
+            const auto result = write_draw_set(context.device, *preparation.descriptor_batch, context.effect_layout, item.descriptor,
+                                               preparation.descriptor_allocations, writes, count);
             if (result != VK_SUCCESS)
                 return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass, {},
                                                      vk::GraphExecutionCause::Native(result) });
-            ++frame.stats->descriptor_update_calls;
-            frame.stats->descriptor_writes += count;
-            ++frame.stats->batches;
-            ++frame.stats->pass_starts;
+            ++stats.descriptor_update_calls;
+            stats.descriptor_writes += count;
+            ++stats.batches;
+            ++stats.pass_starts;
             item.effect = paint.resource_index;
             draws.push(rstd::move(item));
             continue;
@@ -985,18 +1003,18 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
         if (paint.sampler)
             sampler = paint.sampler;
         if (draws.is_empty())
-            ++frame.stats->pass_starts;
+            ++stats.pass_starts;
         else {
             auto &previous = draws[draws.len() - usize(1)];
             if (!frame.options.batching)
-                ++frame.stats->disabled_breaks;
+                ++stats.disabled_breaks;
             else if (pipeline_kind(previous.kind) != pipeline_kind(item.kind) || previous.blend != item.blend ||
                      item.kind == DrawKind::Path || previous.path_clip != item.path_clip)
-                ++frame.stats->pipeline_breaks;
+                ++stats.pipeline_breaks;
             else if (previous_view != source_view || previous_original != original_view || previous_mask != mask_view)
-                ++frame.stats->texture_breaks;
+                ++stats.texture_breaks;
             else if (previous_sampler != sampler)
-                ++frame.stats->sampler_breaks;
+                ++stats.sampler_breaks;
             else {
                 if (context.scissors)
                     previous.scissor = enclosing_rect(previous.scissor, item.scissor);
@@ -1009,12 +1027,12 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
         previous_original = original_view;
         previous_mask = mask_view;
         previous_sampler = sampler;
-        ++frame.stats->batches;
+        ++stats.batches;
         auto allocation_result = draw_descriptor(
             context.device,
-            context.descriptors,
             *frame.gpu,
-            *frame.stats,
+            preparation,
+            stats,
             frame.options.timings,
             context.layout,
             { .source = source_view,
@@ -1031,13 +1049,13 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
                                                  vrento::vulkan::GraphExecutionCause::Native(allocation_result) });
         draws.push(rstd::move(item));
     }
-    frame.stats->merged_items += merged_items;
+    stats.merged_items += merged_items;
     if (context.scissors) {
         const auto full = local_scissor(context.scissors->full, frame.viewport);
         auto current = full;
         for (const auto &draw : draws) {
-            frame.stats->scissored_batches += !same_rect(draw.scissor, full);
-            frame.stats->scissor_updates += !same_rect(draw.scissor, current);
+            stats.scissored_batches += !same_rect(draw.scissor, full);
+            stats.scissor_updates += !same_rect(draw.scissor, current);
             current = draw.scissor;
         }
     }
@@ -1266,9 +1284,9 @@ struct UiAssets {
 using PassPipelines = MemoryVector<vrento::resource_registry::PipelineResourceResult>;
 struct UiPrepared {
     rstd::sync::Arc<FrameGpu> gpu;
-    rstd::sync::Arc<UiAssets> assets;
+    Arc<Mutex<UiAssets>> assets;
     rstd::sync::Arc<PassPipelines> pipelines;
-    rstd::sync::Arc<DrawStats> stats;
+    Arc<Mutex<DrawStats>> stats;
     UiExecutor executor;
     RecordContext native;
     auto Record(vk::GraphRecordContext &context) const -> Result<empty, vk::GraphExecutionError> {
@@ -1278,7 +1296,8 @@ struct UiPrepared {
                                                  {},
                                                  {},
                                                  vrento::vulkan::GraphExecutionCause::Texture(command.unwrap_err()) });
-        return executor.record(command.unwrap(), native, *gpu, *stats);
+        auto values = stats->lock().unwrap();
+        return executor.record(command.unwrap(), native, *gpu, *values);
     }
 };
 struct UiDrawPassDesc {
@@ -1289,7 +1308,7 @@ struct UiDrawPassDesc {
 };
 struct UiDrawPass {
     using FrameData = UiFrameData;
-    rstd::sync::Arc<UiAssets> assets;
+    Arc<Mutex<UiAssets>> assets;
     rg::PassId id;
     MemoryVector<Index> sampled;
     rstd::sync::Arc<PassPipelines> pipelines;
@@ -1299,16 +1318,17 @@ struct UiDrawPass {
 };
 struct UiPassFactory {
     using Pass = UiDrawPass;
-    rstd::sync::Arc<UiAssets> assets;
+    Arc<Mutex<UiAssets>> assets;
     auto Compile(const UiDrawPassDesc &desc, const vk::PassExecutionInfo &description, const vk::PassCompileContext &)
         -> Result<vrento::Preparation<rstd::sync::Arc<dyn<vk::VulkanPass>>>, vk::GraphExecutionError> {
+        auto state = assets->lock().unwrap();
         auto pipelines = cache_vector<vrento::resource_registry::PipelineResourceResult>();
         const auto &signature = desc.signature;
         const auto kind = description.kind & ~ui_color_glyph;
         const auto count = kind == ui_layer_kind    ? ui_layer_pipeline_count
                            : kind == ui_effect_kind ? ui_backdrop_pipeline_count
                                                     : ui_pipeline_count;
-        const auto layout = *assets->layout->physical->layout;
+        const auto layout = *state->layout->physical->layout;
         const auto samples = signature.samples == VK_SAMPLE_COUNT_4_BIT ? 2u : signature.samples == VK_SAMPLE_COUNT_2_BIT ? 1u : 0u;
         const auto color_index = count + usize(signature.has_depth_attachment ? 4 : 0);
         const bool colored = (description.kind & ui_color_glyph) != 0;
@@ -1316,12 +1336,12 @@ struct UiPassFactory {
         bool pending = false;
         for (usize i {}; i < total; ++i) {
             const auto recipe = i == color_index
-                ? rstd_try(assets->color_glyph_recipe(signature),
+                ? rstd_try(state->color_glyph_recipe(signature),
                            Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, description.id }))
-                : !signature.has_depth_attachment ? assets->recipes[i]
-                                 : i < count ? assets->stencil_recipes[samples][i]
-                                             : assets->mask_recipes[samples][i - count];
-            auto prepared = rstd_try(assets->preparation->prepare(recipe, signature),
+                : !signature.has_depth_attachment ? state->recipes[i]
+                                 : i < count ? state->stencil_recipes[samples][i]
+                                             : state->mask_recipes[samples][i - count];
+            auto prepared = rstd_try(state->preparation->prepare(recipe, signature),
                                      Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare,
                                                                    description.id,
                                                                    {},
@@ -1360,7 +1380,7 @@ struct UiPassFactory {
             return *pipelines[index].pipeline->pipeline.handle;
         };
         RecordContext native {
-            assets->session.device().handle().Dispatch(),
+            state->session.device().handle().Dispatch(),
             layout,
             pipeline(usize()),
             pipeline(usize(1)),
@@ -1467,8 +1487,8 @@ void replay_resolved_block(OwnedFrame &frame, MemoryVector<PaintItem> &items, co
     if (culled && frame.options.batching) {
         for (const auto &batch : block.cull->batches) {
             items[first + usize(batch.first)].batch_count = batch.count;
-            ++frame.stats->retained_batches;
-            frame.stats->retained_batch_items += batch.count;
+            ++frame.stats.retained_batches;
+            frame.stats.retained_batch_items += batch.count;
         }
     }
 }
@@ -1533,7 +1553,7 @@ struct DrawTrace {
     }
 
     void log(const OwnedFrame &frame) const {
-        const auto &stats = *frame.stats;
+        const auto &stats = frame.stats;
         const auto id = stats.frame.id;
         const auto kept = stats.resolved_items - stats.surface_culled - stats.clip_culled;
         rstd::io::eprintln("Vui draw trace frame={} ui_revision={} extent={}x{} passes={} blocks={} retained_blocks={} "
@@ -1951,14 +1971,14 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 const bool cull_hit =
                     frame.options.culling && block->cull &&
                     block->cull->matches(frame.plan.clips(), placement, frame.options.clip_elision);
-                ++frame.stats->retained_resolve_hits;
-                frame.stats->retained_resolve_items += count;
+                ++frame.stats.retained_resolve_hits;
+                frame.stats.retained_resolve_items += count;
                 if (cull_hit) {
-                    ++frame.stats->retained_cull_hits;
-                    frame.stats->retained_cull_items += count;
-                    frame.stats->resolved_items += count;
-                    frame.stats->surface_culled += block->cull->surface_culled;
-                    frame.stats->clip_culled += block->cull->clip_culled;
+                    ++frame.stats.retained_cull_hits;
+                    frame.stats.retained_cull_items += count;
+                    frame.stats.resolved_items += count;
+                    frame.stats.surface_culled += block->cull->surface_culled;
+                    frame.stats.clip_culled += block->cull->clip_culled;
                 }
                 replay_resolved_block(frame, items, *block, placement, scale_x, scale_y, cull_hit);
                 retained.touch(*block);
@@ -2008,9 +2028,9 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 if (!trace)
                     return resolve_block(draws, placement, id, local_clips);
                 const auto begin = items.len();
-                const auto culled = frame.stats->surface_culled + frame.stats->clip_culled;
+                const auto culled = frame.stats.surface_culled + frame.stats.clip_culled;
                 rstd_try(resolve_block(draws, placement, id, local_clips));
-                const auto skipped = frame.stats->surface_culled + frame.stats->clip_culled - culled;
+                const auto skipped = frame.stats.surface_culled + frame.stats.clip_culled - culled;
                 trace->record(pass, id, draws, (items.len() - begin).to_primitive() + skipped);
                 return Ok(empty {});
             }));
@@ -2033,7 +2053,7 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
             for (auto value : values)
                 if (!finite(value))
                     return Err(Error { Stage::Unsupported });
-            ++frame.stats->resolved_items;
+            ++frame.stats.resolved_items;
             if (frame.options.culling) {
                 const auto *clip = item.clip == no_clip ? nullptr : &coverage[usize(item.clip)];
                 const auto keep = clip ? clip->keep && visibility::center_in(item.data, *clip->keep)
@@ -2044,17 +2064,17 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
                     mapping = Some(visibility::QuadMapping(item.data));
                 auto bounds = mapping->quad(item.data, frame.extent);
                 if (bounds.is_some() && visibility::outside(*bounds, surface)) {
-                    ++frame.stats->surface_culled;
+                    ++frame.stats.surface_culled;
                     return Ok(false);
                 }
                 const auto pixels = bounds ? visibility::intersect(surface, *bounds) : surface;
                 if (clip && (clip->empty || visibility::outside(pixels, clip->outer))) {
-                    ++frame.stats->clip_culled;
+                    ++frame.stats.clip_culled;
                     return Ok(false);
                 }
                 for (auto index = item.clip; index != no_clip; index = coverage[usize(index)].parent) {
                     if (visibility::clipped(pixels, clips[usize(index)], coverage[usize(index)].tolerance, raster_x, raster_y)) {
-                        ++frame.stats->clip_culled;
+                        ++frame.stats.clip_culled;
                         return Ok(false);
                     }
                 }
@@ -2091,12 +2111,12 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
                 continue;
             }
             auto result = RetainedCull::capture(frame.plan.clips(), run.placement, frame.options.clip_elision);
-            const auto surface_culled = frame.stats->surface_culled;
-            const auto clip_culled = frame.stats->clip_culled;
+            const auto surface_culled = frame.stats.surface_culled;
+            const auto clip_culled = frame.stats.clip_culled;
             rstd_try(scan(run.begin, run.end, result ? &*result : nullptr));
             if (result) {
-                result->surface_culled = frame.stats->surface_culled - surface_culled;
-                result->clip_culled = frame.stats->clip_culled - clip_culled;
+                result->surface_culled = frame.stats.surface_culled - surface_culled;
+                result->clip_culled = frame.stats.clip_culled - clip_culled;
                 result->capture_batches(block->items.as_slice());
                 result->all_visible = result->visible.len() == run.end - run.begin;
                 if (result->all_visible)
@@ -2133,7 +2153,7 @@ auto prepare_path_clips(OwnedFrame &frame, MemoryVector<GpuClip> &clips, MemoryV
     }
     if (!has_paths)
         return Ok(empty {});
-    auto &meshes = frame.gpu->clip_meshes;
+    auto &meshes = frame.gpu_mut().clip_meshes;
     meshes.resize_with(sources.len(), [] { return None<MeshSpan>(); });
     auto used = frame_vector<bool>();
     used.resize(sources.len(), false);
@@ -2233,9 +2253,9 @@ auto prepare_paths(OwnedFrame &frame, PathMeshCache &cache, MemoryVector<PathVer
                 cache.bytes -= cache.entries.remove(key)->mesh.vertices.len() * usize(sizeof(PathVertex));
             }
             if (existing) {
-                ++frame.stats->path_mesh_hits;
+                ++frame.stats.path_mesh_hits;
             } else {
-                ++frame.stats->path_mesh_builds;
+                ++frame.stats.path_mesh_builds;
                 auto mesh = rstd_try(make_path_mesh(path.path, linear, path.stroke, scale_x, scale_y));
                 const auto bytes = mesh.vertices.len() * usize(sizeof(PathVertex));
                 if (!cache.entries.get(key) && cache.entries.len() < usize(128) &&
@@ -2380,7 +2400,7 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
         if (!area.extent.width || !area.extent.height)
             area = { {}, { 1, 1 } };
         const bool local = !same_rect(area, { {}, frame.extent });
-        auto target = rstd_try(frame.gpu->resources->target(textures, area.extent, vrento::TextureFormat::RGBA8_SRGB,
+        auto target = rstd_try(frame.gpu->resources->lock().unwrap()->target(textures, area.extent, vrento::TextureFormat::RGBA8_SRGB,
                                                            TargetUse::Layer));
         target.origin = area.offset;
         target.surface_coordinates = local;
@@ -2603,7 +2623,7 @@ void select_layer_hits(OwnedFrame &frame, slice<RetainedLayer> cache, Index firs
         if (entry->shapes)
             use.entry->shapes = Some(entry->shapes->clone());
         use.hit = true;
-        ++frame.stats->retained_layer_hits;
+        ++frame.stats.retained_layer_hits;
     }
 }
 
@@ -2680,7 +2700,7 @@ auto prepare_retained_layer(OwnedFrame &frame, usize index, Index first_pass, Vk
         }
     }
     if (!backing) {
-        auto target = rstd_try(frame.gpu->resources->target(textures, area.extent,
+        auto target = rstd_try(frame.gpu->resources->lock().unwrap()->target(textures, area.extent,
             vrento::TextureFormat::RGBA8_SRGB, TargetUse::Layer));
         target.origin = area.offset;
         target.surface_coordinates = local;
@@ -2689,11 +2709,11 @@ auto prepare_retained_layer(OwnedFrame &frame, usize index, Index first_pass, Vk
     }
     budget -= bytes;
     use.entry = Some(RetainedLayer { *source, raster, backing.take().unwrap(), rstd::move(shapes) });
-    ++frame.stats->retained_layer_updates;
+    ++frame.stats.retained_layer_updates;
     if (use.damage)
-        ++frame.stats->retained_layer_partial_updates;
+        ++frame.stats.retained_layer_partial_updates;
     const auto dirty = use.damage ? use.damage->extent : area.extent;
-    frame.stats->retained_layer_dirty_pixels += Serial(dirty.width) * dirty.height;
+    frame.stats.retained_layer_dirty_pixels += Serial(dirty.width) * dirty.height;
     return Ok(empty {});
 }
 
@@ -2799,7 +2819,7 @@ auto effect_mapping(EffectMapping &out, Transform value) -> bool {
 
 auto add_effect_target(OwnedFrame &frame, Target target) -> Index {
     const auto index = Index(frame.gpu->targets.len().to_primitive());
-    frame.gpu->targets.push(rstd::move(target));
+    frame.gpu_mut().targets.push(rstd::move(target));
     frame.textures.push({});
     return index;
 }
@@ -2839,7 +2859,7 @@ auto append_custom_pass(OwnedFrame &frame, UiAssets &assets, Index target, Effec
     PaintItem filter;
     filter.kind = DrawKind::Effect;
     const auto index = filter.resource_index = Index(frame.gpu->effects.len().to_primitive());
-    frame.gpu->effects.push(rstd::move(packet));
+    frame.gpu_mut().effects.push(rstd::move(packet));
     auto commands = frame_vector<PaintItem>();
     commands.push(rstd::move(filter));
     append_segment(frame, { target, 1, rg::AttachmentLoad::Clear }, rstd::move(commands));
@@ -2853,7 +2873,7 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAss
     const bool backdrop = bool(effect.backdrop);
     const auto &data = paint.data;
     if (backdrop && !effect_sampleable(frame.gpu->targets[usize(segment.target)])) {
-        ++frame.stats->effect_unavailable;
+        ++frame.stats.effect_unavailable;
         return Ok(empty {});
     }
     const auto output = effect_output(frame, paint, clips);
@@ -2888,9 +2908,9 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAss
         if (assets.session.lost())
             return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
         if (error.stage == Stage::Pending)
-            ++frame.stats->effect_pending;
+            ++frame.stats.effect_pending;
         else
-            ++frame.stats->effect_unavailable;
+            ++frame.stats.effect_unavailable;
         return Ok(empty {});
     }
     const auto signature = target_signature(frame, segment.target);
@@ -2900,9 +2920,9 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAss
         if (assets.session.lost())
             return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
         if (error.stage == Stage::Pending)
-            ++frame.stats->effect_pending;
+            ++frame.stats.effect_pending;
         else
-            ++frame.stats->effect_unavailable;
+            ++frame.stats.effect_unavailable;
         return Ok(empty {});
     }
     EffectGeometry geometry {};
@@ -2929,14 +2949,14 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAss
         if (resolved.is_err()) {
             if (assets.session.lost())
                 return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
-            ++frame.stats->effect_unavailable;
+            ++frame.stats.effect_unavailable;
             return Ok(empty {});
         }
         packet.inputs[slot++] = resolved.unwrap();
     }
     Option<Target> snapshot;
     if (backdrop) {
-        auto target = frame.gpu->resources->target(
+        auto target = frame.gpu->resources->lock().unwrap()->target(
             textures,
             extent(capture),
             frame.gpu->targets[usize(segment.target)].image.description().format);
@@ -2944,19 +2964,19 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAss
             auto error = target.unwrap_err();
             if (error.stage != Stage::FrameResourceLimit)
                 return Err(error);
-            ++frame.stats->effect_budget_skips;
+            ++frame.stats.effect_budget_skips;
             return Ok(empty {});
         }
         snapshot = Some(target.unwrap());
     }
-    auto result = frame.gpu->resources->target(textures, filtered);
+    auto result = frame.gpu->resources->lock().unwrap()->target(textures, filtered);
     if (result.is_err()) {
         if (snapshot)
-            frame.gpu->resources->release(snapshot.take().unwrap(), true);
+            frame.gpu->resources->lock().unwrap()->release(snapshot.take().unwrap(), true);
         auto error = result.unwrap_err();
         if (error.stage != Stage::FrameResourceLimit)
             return Err(error);
-        ++frame.stats->effect_budget_skips;
+        ++frame.stats.effect_budget_skips;
         return Ok(empty {});
     }
     const auto filtered_target = add_effect_target(frame, result.unwrap());
@@ -2982,9 +3002,9 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAss
     paint.source_version = 1;
     paint.original_target = original;
     items.push(rstd::move(paint));
-    frame.stats->effect_capture_pixels += capture_pixels;
-    frame.stats->effect_filter_pixels += filter_pixels;
-    ++frame.stats->effect_passes;
+    frame.stats.effect_capture_pixels += capture_pixels;
+    frame.stats.effect_filter_pixels += filter_pixels;
+    ++frame.stats.effect_passes;
     return Ok(empty {});
 }
 
@@ -2993,7 +3013,7 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
     const auto &draw = frame.custom_effects[usize(paint.resource_index)].as_BackdropEffect();
     const auto &attachment = frame.gpu->targets[usize(segment.target)];
     if (!effect_sampleable(attachment)) {
-        ++frame.stats->effect_unavailable;
+        ++frame.stats.effect_unavailable;
         return Ok(empty {});
     }
     const auto output = effect_output(frame, paint, clips);
@@ -3039,7 +3059,7 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
         } else {
             const auto resolution = passes[i].resolution;
             if (resolution.width * dx > max_extent || resolution.height * dy > max_extent) {
-                ++frame.stats->effect_budget_skips;
+                ++frame.stats.effect_budget_skips;
                 return Ok(empty {});
             }
             size = { round_extent(resolution.width * dx), round_extent(resolution.height * dy) };
@@ -3050,9 +3070,9 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
         if (assets.session.lost())
             return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
         if (error.stage == Stage::Pending)
-            ++frame.stats->effect_pending;
+            ++frame.stats.effect_pending;
         else
-            ++frame.stats->effect_unavailable;
+            ++frame.stats.effect_unavailable;
         return Ok(empty {});
     };
     const auto format = attachment.image.description().format;
@@ -3088,15 +3108,15 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
     // Acquire the whole chain before modifying the attachment or emitting any passes.
     auto targets = MemoryVector<Target>::with_capacity_in(passes.len() + usize(2), memory_allocator(MemoryKind::RenderFrame));
     for (usize i {}; i < passes.len() + usize(2); ++i) {
-        auto target = i == usize() ? frame.gpu->resources->target(textures, visible, format)
-                                   : frame.gpu->resources->target(textures, extents[(i - usize(1)).to_primitive()]);
+        auto target = i == usize() ? frame.gpu->resources->lock().unwrap()->target(textures, visible, format)
+                                   : frame.gpu->resources->lock().unwrap()->target(textures, extents[(i - usize(1)).to_primitive()]);
         if (target.is_err()) {
             while (!targets.is_empty())
-                frame.gpu->resources->release(targets.pop().unwrap(), true);
+                frame.gpu->resources->lock().unwrap()->release(targets.pop().unwrap(), true);
             auto error = target.unwrap_err();
             if (error.stage != Stage::FrameResourceLimit)
                 return Err(error);
-            ++frame.stats->effect_budget_skips;
+            ++frame.stats.effect_budget_skips;
             return Ok(empty {});
         }
         targets.push(target.unwrap());
@@ -3154,9 +3174,9 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
     paint.source_version = 1;
     paint.original_target = original;
     items.push(rstd::move(paint));
-    frame.stats->effect_capture_pixels += capture_pixels;
-    frame.stats->effect_filter_pixels += filtered_pixels;
-    frame.stats->effect_passes += passes.len().to_primitive();
+    frame.stats.effect_capture_pixels += capture_pixels;
+    frame.stats.effect_filter_pixels += filtered_pixels;
+    frame.stats.effect_passes += passes.len().to_primitive();
     return Ok(empty {});
 }
 
@@ -3242,7 +3262,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
                 if (!visible.extent.width || !visible.extent.height)
                     continue;
                 const auto backdrop = add_effect_target(
-                    frame, rstd_try(frame.gpu->resources->target(textures, visible.extent, desc.format, TargetUse::Layer)));
+                    frame, rstd_try(frame.gpu->resources->lock().unwrap()->target(textures, visible.extent, desc.format, TargetUse::Layer)));
                 append_segment(frame, segment, rstd::move(items));
                 items = frame_vector<PaintItem>();
                 const auto snapshot = backdrop_snapshot(visible.extent, Index(visible.offset.x - origin.x),
@@ -3259,7 +3279,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
                 continue;
             }
             if (!sampled) {
-                ++frame.stats->backdrop_unavailable;
+                ++frame.stats.backdrop_unavailable;
                 continue;
             }
             const auto &blur = frame.backdrops[usize(paint.resource_index)];
@@ -3268,15 +3288,15 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
             auto allocated = frame_vector<Target>();
             VkExtent2D extents[] { blur->capture, blur->filtered, blur->filtered };
             for (auto extent : extents) {
-                auto scratch = frame.gpu->resources->target(textures, extent, desc.format);
+                auto scratch = frame.gpu->resources->lock().unwrap()->target(textures, extent, desc.format);
                 if (scratch.is_err()) {
                     auto error = scratch.unwrap_err();
                     for (auto &entry : allocated)
-                        frame.gpu->resources->release(rstd::move(entry), true);
+                        frame.gpu->resources->lock().unwrap()->release(rstd::move(entry), true);
                     allocated.clear();
                     if (error.stage != Stage::FrameResourceLimit)
                         return Err(error);
-                    ++frame.stats->backdrop_budget_skips;
+                    ++frame.stats.backdrop_budget_skips;
                     break;
                 }
                 allocated.push(scratch.unwrap());
@@ -3285,7 +3305,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
                 continue;
             auto original = static_cast<Index>(frame.gpu->targets.len().to_primitive());
             for (auto &entry : allocated) {
-                frame.gpu->targets.push(rstd::move(entry));
+                frame.gpu_mut().targets.push(rstd::move(entry));
                 frame.textures.push(rg::ResourceId {});
             }
             append_segment(frame, segment, rstd::move(items));
@@ -3304,12 +3324,12 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
             paint.source_target = original + 2;
             paint.source_version = 1;
             items.push(rstd::move(paint));
-            ++frame.stats->backdrop_captures;
-            frame.stats->backdrop_capture_pixels += Serial(blur->capture.width) * blur->capture.height;
-            frame.stats->backdrop_filter_pixels += Serial(blur->filtered.width) * blur->filtered.height * 2;
-            frame.stats->backdrop_filter_passes += 2;
+            ++frame.stats.backdrop_captures;
+            frame.stats.backdrop_capture_pixels += Serial(blur->capture.width) * blur->capture.height;
+            frame.stats.backdrop_filter_pixels += Serial(blur->filtered.width) * blur->filtered.height * 2;
+            frame.stats.backdrop_filter_passes += 2;
             if (blur->filtered.width != blur->capture.width || blur->filtered.height != blur->capture.height)
-                ++frame.stats->backdrop_downsampled;
+                ++frame.stats.backdrop_downsampled;
         }
         items.extend_from_slice(commands.as_slice().subslice(first, commands.len() - first));
         final_versions[index] = segment.version;
@@ -3345,7 +3365,7 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
             if (!page.gpu) {
                 page.gpu = Some(rstd_try(make_sampled(textures, { page.width, page.height }, page.texture_format(),
                                                        tex::TextureMemoryPurpose::GlyphAtlas)));
-                (*page.gpu)->bytes = page.byte_size();
+                page.gpu->get_mut().unwrap()->bytes = page.byte_size();
                 cache.stats.gpu_bytes += page.byte_size();
             }
             SampleBinding binding { kind, index, page.gpu->clone(), frame_vector<tex::TextureUpload>(), {} };
@@ -3395,16 +3415,16 @@ auto prepare_images(OwnedFrame &frame, ImageRegistry &images, vk::TextureContext
         };
         auto image = rstd_try(make());
         if (image.gpu->nearest)
-            frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->nearest->lease));
+            frame.gpu_mut().image_samplers.push(tex::SamplerRef(image.gpu->nearest->lease));
         if (image.gpu->linear)
-            frame.gpu->image_samplers.push(tex::SamplerRef(image.gpu->linear->lease));
+            frame.gpu_mut().image_samplers.push(tex::SamplerRef(image.gpu->linear->lease));
         const auto index = Index(frame.samples.len().to_primitive());
         frame.samples.push({ DrawKind::Image, index, rstd::move(image.gpu), rstd::move(image.uploads), {}, {}, id, retain });
         bound.insert(id, index);
-        ++frame.stats->image_bindings;
+        ++frame.stats.image_bindings;
         return Ok(Some(Index(index)));
     };
-    for (auto &effect : frame.gpu->effects)
+    for (auto &effect : frame.gpu_mut().effects)
         for (Index i {}; i < effect.count; ++i) {
             auto &input = effect.inputs[i];
             if (input.kind == DrawKind::Image)
@@ -3448,7 +3468,7 @@ auto prepare_images(OwnedFrame &frame, ImageRegistry &images, vk::TextureContext
         items.truncate(count);
     }
     frame.resident_requests.clear();
-    frame.stats->image_prepare_visits += visits;
+    frame.stats.image_prepare_visits += visits;
     return Ok(empty {});
 }
 } // namespace
@@ -3495,7 +3515,11 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
         return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Schema });
     const auto area = (*inputs.scope)->Info().area;
     const auto *scissors = frame->scissors ? &**frame->scissors : nullptr;
-    PrepareContext context { *frame, inputs.session.device(), *frame->gpu->descriptor_batch, assets->descriptor(), *assets->sampler, *assets->glyph_sampler, scissors, assets->effect_descriptor_layout };
+    auto state = assets->lock().unwrap();
+    auto preparation = frame->gpu->preparation.lock().unwrap();
+    auto stats = frame->stats->lock().unwrap();
+    PrepareContext context { *frame, inputs.session.device(), *preparation, *stats, state->descriptor(),
+                             *state->sampler, *state->glyph_sampler, scissors, state->effect_descriptor_layout };
     UiExecutor executor;
     rstd_try(executor.prepare(id, sampled.as_slice(), inputs.bindings, context));
     auto record = native;
@@ -3504,8 +3528,8 @@ auto UiDrawPass::Instantiate(const vk::GraphPrepareContext &inputs, rstd::sync::
     record.damage = frame->damage;
     if (scissors)
         record.scissor_area = Some(VkRect2D(area));
-    if (assets->effect_layout)
-        record.effect_layout = *assets->effect_layout->physical->layout;
+    if (state->effect_layout)
+        record.effect_layout = *state->effect_layout->physical->layout;
     return Ok(rstd::sync::Arc<dyn<vk::VulkanPass>>::make_in(memory_allocator(MemoryKind::RenderFrame), UiPrepared {
         frame->gpu.clone(),
         assets.clone(),
@@ -3931,7 +3955,7 @@ struct Renderer::Impl {
     vk::GraphPhysicalSlots physical_slots;
     vk::GraphicsScopeCache scopes;
     auto device() const -> const vk::Device & { return session->device(); }
-    Option<rstd::sync::Arc<UiAssets>> assets;
+    Option<Arc<Mutex<UiAssets>>> assets;
     mutable GlyphCache glyph_cache;
     mutable GlyphCache color_glyph_cache { AtlasFormat::Color };
     mutable ImageRegistry images;
@@ -3987,7 +4011,7 @@ struct Renderer::Impl {
         return true;
     }
     void track_recorded_images(OwnedFrame &frame) {
-        RecordedImageFrame recorded { *frame.gpu->receipt };
+        RecordedImageFrame recorded { *frame.gpu->preparation.lock().unwrap()->receipt };
         for (const auto &sample : frame.samples)
             if (sample.kind == DrawKind::Image) {
                 Option<rstd::sync::Arc<SampledImage>> candidate;
@@ -4047,10 +4071,11 @@ struct Renderer::Impl {
                     cache->stats.uploaded_bytes += page.byte_size();
                 }
     }
-    rstd::sync::Arc<FrameResources> frame_resources {
-        rstd::sync::Arc<FrameResources>::make_in(memory_allocator(MemoryKind::RenderCache))
+    Arc<Mutex<FrameResources>> frame_resources {
+        Arc<Mutex<FrameResources>>::make_in(memory_allocator(MemoryKind::RenderCache))
     };
-    Option<rstd::sync::Arc<OwnedFrame>> frame;
+    Option<Arc<Mutex<OwnedFrame>>> frame;
+    auto lock_frame() const -> rstd::sync::MutexGuard<OwnedFrame> { return (*frame)->lock().unwrap(); }
     Option<DrawStats> recorded_stats;
     struct PresentSync {
         vvk::Semaphore semaphore;
@@ -4133,7 +4158,7 @@ struct Renderer::Impl {
         d.vkCmdSetViewport(command, 0, 1, &viewport);
         d.vkCmdSetScissor(command, 0, 1, &begin.renderArea);
         d.vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, *frame.output.presentation_pipeline->pipeline->pipeline.handle);
-        const auto layout = *(**assets).layout->physical->layout;
+        const auto layout = *(*assets)->lock().unwrap()->layout->physical->layout;
         const RasterViewport viewport_mapping {};
         d.vkCmdPushConstants(command, layout, raster_stages, 0, sizeof(viewport_mapping), &viewport_mapping);
         d.vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &frame.output.presentation_descriptor, 0, nullptr);
@@ -4141,8 +4166,11 @@ struct Renderer::Impl {
         d.vkCmdEndRenderPass(command);
     }
     auto release_acquired(Serial timeout) -> Result<empty, Error> {
-        if (frame.is_some() && (**frame).output.acquired && !(**frame).output.presented) {
-            auto &active = **frame;
+        if (frame.is_some()) {
+            auto owned = lock_frame();
+            auto &active = *owned;
+            if (!active.output.acquired || active.output.presented)
+                return Ok(empty {});
             auto result = session->observe_result(active.output.acquire_fence.Wait(timeout));
             if (result != VK_SUCCESS)
                 return Err(Error { result == VK_TIMEOUT ? Stage::Timeout : Stage::Acquire, result });
@@ -4169,8 +4197,9 @@ struct Renderer::Impl {
             session->observe_result(VK_ERROR_DEVICE_LOST);
         state = State::Lost;
         if (frame.is_some()) {
-            (**frame).recyclable = false;
-            (**frame).fail_timestamps(VK_ERROR_DEVICE_LOST);
+            auto active = lock_frame();
+            active->recyclable = false;
+            active->fail_timestamps(VK_ERROR_DEVICE_LOST);
         }
     }
     auto is_lost() -> bool {
@@ -4199,10 +4228,13 @@ struct Renderer::Impl {
             auto result = session->wait_idle();
             if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
                 return Err(Error { Stage::Lost, result });
-            if (frame.is_some() && (**frame).output.acquired) {
-                result = session->observe_result((**frame).output.acquire_fence.Wait(timeout));
-                if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
-                    return Err(Error { result == VK_TIMEOUT ? Stage::Timeout : Stage::Acquire, result });
+            if (frame.is_some()) {
+                auto active = lock_frame();
+                if (active->output.acquired) {
+                    result = session->observe_result(active->output.acquire_fence.Wait(timeout));
+                    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
+                        return Err(Error { result == VK_TIMEOUT ? Stage::Timeout : Stage::Acquire, result });
+                }
             }
             for (auto &sync : presents) {
                 if (!sync.pending || !maintenance())
@@ -4214,36 +4246,41 @@ struct Renderer::Impl {
             }
             return Ok(empty {});
         }
-        if (frame.is_some() && (**frame).uncertain_submission != VK_SUCCESS) {
+        const auto uncertain = frame.is_some() ? lock_frame()->uncertain_submission : VK_SUCCESS;
+        if (uncertain != VK_SUCCESS) {
             if (!timeout)
-                return Err(Error { Stage::Submit, (**frame).uncertain_submission });
+                return Err(Error { Stage::Submit, uncertain });
             auto result = session->wait_idle();
             if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
                 return Err(Error { Stage::Submit, result });
             if (result == VK_ERROR_DEVICE_LOST)
                 return retire(timeout);
-            (**frame).uncertain_submission = VK_SUCCESS;
+            lock_frame()->uncertain_submission = VK_SUCCESS;
         }
         if (state == State::Submitted) {
-            auto result = session->observe_result((**frame).output.fence->value.Wait(timeout));
+            auto active = lock_frame();
+            auto result = session->observe_result(active->output.fence->value.Wait(timeout));
             if (result != VK_SUCCESS) {
                 if (result != VK_TIMEOUT)
-                    (**frame).fail_timestamps(result);
+                    active->fail_timestamps(result);
                 return Err(Error { result == VK_TIMEOUT ? Stage::Timeout : Stage::Lost, result });
             }
             auto retired = textures->Poll();
             if (retired.is_err())
                 return Err(Error { Stage::Submit, VkResult(retired.unwrap_err().native) });
-            (**frame).collect_timestamps();
-            if (session->observe_result((**frame).timings.query_result) == VK_ERROR_DEVICE_LOST)
+            active->collect_timestamps();
+            if (session->observe_result(active->timings.query_result) == VK_ERROR_DEVICE_LOST)
                 return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
-            (**frame).recyclable = true;
+            active->recyclable = true;
             state = State::Complete;
         }
-        if (frame.is_some() && (**frame).output.acquired && (**frame).output.presented) {
-            auto result = session->observe_result((**frame).output.acquire_fence.Wait(timeout));
-            if (result != VK_SUCCESS)
-                return Err(Error { Stage::Acquire, result });
+        if (frame.is_some()) {
+            auto active = lock_frame();
+            if (active->output.acquired && active->output.presented) {
+                auto result = session->observe_result(active->output.acquire_fence.Wait(timeout));
+                if (result != VK_SUCCESS)
+                    return Err(Error { Stage::Acquire, result });
+            }
         }
         auto released = release_acquired(timeout);
         if (released.is_err())
@@ -4310,7 +4347,7 @@ struct Renderer::Impl {
         recorded_stats = None();
         scopes = vk::GraphicsScopeCache {};
         retained_layers.clear();
-        frame_resources->clear();
+        frame_resources->lock().unwrap()->clear();
         presents.clear();
         presentation_timing.reset();
         presentation_pass = None();
@@ -4340,7 +4377,7 @@ auto Renderer::set_pipeline_preparation_mode(vk::PipelinePreparationMode mode) -
     return Ok(empty {});
 }
 auto Renderer::pipeline_cache_stats() const -> vrento::resource_registry::PipelineCacheStats {
-    return impl_->assets ? (*impl_->assets)->pipelines.stats() : vrento::resource_registry::PipelineCacheStats {};
+    return impl_->assets ? (*impl_->assets)->lock().unwrap()->pipelines.stats() : vrento::resource_registry::PipelineCacheStats {};
 }
 auto Renderer::initialize(bool validation) -> Result<empty, Error> {
     if (impl_->state == Impl::State::Closed)
@@ -4443,11 +4480,12 @@ auto Renderer::prepare_effect(const EffectProgram &program) -> Result<empty, Err
     (void)rstd_try(device_session());
     if (!program.valid() || !impl_->assets)
         return Err(Error { Stage::Shader });
-    (void)rstd_try((*impl_->assets)->custom_pipeline(program));
+    auto assets = (*impl_->assets)->lock().unwrap();
+    (void)rstd_try(assets->custom_pipeline(program));
     vk::RenderPassResourceDesc signature;
     signature.color_format = format;
-    (void)rstd_try((*impl_->assets)->custom_composite(signature, false));
-    (void)rstd_try((*impl_->assets)->custom_composite(signature, true));
+    (void)rstd_try(assets->custom_composite(signature, false));
+    (void)rstd_try(assets->custom_composite(signature, true));
     return Ok(empty {});
 }
 auto Renderer::finish_initialize() -> Result<empty, Error> {
@@ -4476,10 +4514,10 @@ auto Renderer::finish_initialize() -> Result<empty, Error> {
         if (!(features & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(destination & VK_FORMAT_FEATURE_BLIT_DST_BIT))
             return Err(Error { Stage::Unsupported });
         rstd_try(self.presentation_sync());
-        self.frame_resources->set_window_extent(self.device().swapchain().extent());
+        self.frame_resources->lock().unwrap()->set_window_extent(self.device().swapchain().extent());
     }
-    auto assets = rstd::sync::Arc<UiAssets>::make_in(memory_allocator(MemoryKind::RenderCache), *self.session);
-    rstd_try(assets->initialize(self.pipeline_mode));
+    auto assets = Arc<Mutex<UiAssets>>::make_in(memory_allocator(MemoryKind::RenderCache), *self.session);
+    rstd_try(assets->lock().unwrap()->initialize(self.pipeline_mode));
     self.assets = Some(rstd::move(assets));
     self.initialized = true;
     self.state = Impl::State::Ready;
@@ -4507,9 +4545,10 @@ auto Renderer::record(tex::Submission &work, FramePlan plan, tex::TextureViewRef
         self.trim_retained_images();
         return failed;
     }
-    auto frame = self.frame->clone();
-    frame->gpu->receipt = Some(work.receipt());
-    work.retain(frame.clone());
+    auto owner = self.frame->clone();
+    auto frame = owner->lock().unwrap();
+    frame->gpu->preparation.lock().unwrap()->receipt = Some(work.receipt());
+    work.retain(owner.clone());
     auto recorded = frame->execution.program->record(work);
     if (recorded.is_ok())
         self.track_recorded_images(*frame);
@@ -4523,7 +4562,7 @@ auto Renderer::record(tex::Submission &work, FramePlan plan, tex::TextureViewRef
         Result<empty, Error> failed = Err(result);
         return self.observe_result(rstd::move(failed));
     }
-    self.recorded_stats = Some(DrawStats(*frame->stats));
+    self.recorded_stats = Some(frame->statistics());
     return Ok(empty {});
 }
 auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::TextureViewRef> target_override,
@@ -4532,7 +4571,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (self.state != Impl::State::Ready && self.state != Impl::State::Complete)
         return Err(Error { Stage::State });
     if (self.frame)
-        (**self.frame).resident_results.clear();
+        self.lock_frame()->resident_results.clear();
     auto surface = plan.surface();
     auto [width, height] = surface_pixels(surface);
     if (self.windowed) {
@@ -4556,40 +4595,46 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     const auto max_clips = rstd::cmp::min(usize(max_storage_bytes / sizeof(GpuClip)), usize((1u << 24) + 1));
     if (plan.clips().len() > max_clips)
         return Err(Error::limit_exceeded("frame_clips"_str, plan.clips().len(), max_clips));
-    auto &assets = **self.assets;
-    auto ready = rstd_try(assets.warm({ .color_format = format }));
-    auto target_format = target_override ? vk::ToVkType(target_override->texture().description().format) : format;
-    if (target_format != format)
-        ready &= rstd_try(assets.warm({ .color_format = target_format }));
-    if (!ready)
-        return Err(Error { Stage::Pending, VK_NOT_READY });
+    {
+        auto assets = (*self.assets)->lock().unwrap();
+        auto ready = rstd_try(assets->warm({ .color_format = format }));
+        auto target_format = target_override ? vk::ToVkType(target_override->texture().description().format) : format;
+        if (target_format != format)
+            ready &= rstd_try(assets->warm({ .color_format = target_format }));
+        if (!ready)
+            return Err(Error { Stage::Pending, VK_NOT_READY });
+    }
     self.trim_retained_images();
     self.acknowledge_uploads();
-    self.frame_resources->begin_layer_frame();
+    self.frame_resources->lock().unwrap()->begin_layer_frame();
     self.scopes.collect();
     if (self.assets)
-        (*self.assets)->pipelines.PruneExpired();
-    if (self.frame.is_some() && (**self.frame).output.acquired && !(**self.frame).output.presented)
-        return Err(Error { Stage::State });
-    if (self.frame.is_some() && (**self.frame).output.acquired) {
-        auto result = (**self.frame).output.acquire_fence.Wait(0);
-        if (result != VK_SUCCESS)
-            return Err(Error { Stage::Timeout, result });
+        (*self.assets)->lock().unwrap()->pipelines.PruneExpired();
+    if (self.frame.is_some()) {
+        auto active = self.lock_frame();
+        if (active->output.acquired) {
+            if (!active->output.presented)
+                return Err(Error { Stage::State });
+            auto result = active->output.acquire_fence.Wait(0);
+            if (result != VK_SUCCESS)
+                return Err(Error { Stage::Timeout, result });
+        }
     }
     Option<rstd::time::Instant> prepare_start;
     if (options.timings)
         prepare_start = Some(rstd::time::Instant::now());
-    auto candidate = rstd::sync::Arc<OwnedFrame>::make_in(memory_allocator(MemoryKind::RenderFrame),
-                                                        *self.session, self.frame_resources.clone(), rstd::move(plan));
-    auto &frame = *candidate;
+    auto candidate = Arc<Mutex<OwnedFrame>>::make_in(memory_allocator(MemoryKind::RenderFrame),
+                                                     *self.session, self.frame_resources.clone(), rstd::move(plan));
+    auto owned = candidate->lock().unwrap();
+    auto &frame = *owned;
     frame.options = options;
-    frame.stats->frame = frame.plan.identity();
+    frame.stats.frame = frame.plan.identity();
     frame.timings.frame = frame.plan.identity();
     frame.extent = { static_cast<unsigned>(width), static_cast<unsigned>(height) };
     const auto presentation_clip = frame.plan.surface_clip();
     if (self.presentation_pass)
         frame.output.presentation_pipeline = Some(
-            rstd_try((**self.assets).prepare_presentation(presentation_signature(self.device().swapchain().format()))));
+            rstd_try((*self.assets)->lock().unwrap()->prepare_presentation(presentation_signature(self.device().swapchain().format()))));
     // The window output applies the surface mask after the scene has been blended.
     const Index scene_pass = presentation_clip != no_clip ? 1 : 0;
     const Index first_pass = frame.output.presentation_pipeline ? scene_pass : 0;
@@ -4642,8 +4687,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     CpuSample path_prepare(frame.metric(&FrameTimings::path_prepare));
     rstd_try(prepare_paths(frame, self.path_cache, path_vertices, raster_x, raster_y, max_path_vertices));
     path_prepare.pause();
-    frame.stats->path_mesh_vertices = path_vertices.len().to_primitive();
-    frame.stats->path_mesh_cache_bytes = self.path_cache.bytes.to_primitive();
+    frame.stats.path_mesh_vertices = path_vertices.len().to_primitive();
+    frame.stats.path_mesh_cache_bytes = self.path_cache.bytes.to_primitive();
     // Instance references are exact integers stored in a float slot.
     const auto max_words =
         rstd::cmp::min(usize(max_storage_bytes / sizeof(GradientWord)), usize(1 << 24));
@@ -4670,8 +4715,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         return target == usize() || target == scene_target ? tex::TextureMemoryPurpose::MainRenderTarget
                                                           : tex::TextureMemoryPurpose::RenderTarget;
     };
-    Serial layer_budget = rstd::cmp::min(Serial(32 * 1024 * 1024), self.frame_resources->limits.max_cached_bytes);
-    Index layer_slots = rstd::cmp::min(Index(64), self.frame_resources->limits.max_cached_entries);
+    const auto cache_limits = self.frame_resources->lock().unwrap()->limits;
+    Serial layer_budget = rstd::cmp::min(Serial(32 * 1024 * 1024), cache_limits.max_cached_bytes);
+    Index layer_slots = rstd::cmp::min(Index(64), cache_limits.max_cached_entries);
     for (const auto &use : frame.retained_layers)
         if (use.hit) {
             const auto bytes = use.entry->color->target.bytes();
@@ -4680,7 +4726,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         }
     for (usize i {}; i < logical_passes; ++i) {
         if (i == usize() && target_override) {
-            frame.gpu->targets.push(Target { target_override->texture(), *target_override, frame.extent, false });
+            frame.gpu_mut().targets.push(Target { target_override->texture(), *target_override, frame.extent, false });
             frame.textures.push(rg::ResourceId {});
             continue;
         }
@@ -4694,18 +4740,18 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                     --layer_slots;
             }
             if (retained.entry) {
-                frame.gpu->targets.push(retained.entry->color->borrow());
+                frame.gpu_mut().targets.push(retained.entry->color->borrow());
                 frame.textures.push(rg::ResourceId {});
                 continue;
             }
         }
         const bool local = !same_rect(area, { {}, frame.extent });
         const auto use = i == usize() || i == scene_target ? target_use : TargetUse::Layer;
-        auto target = rstd_try(self.frame_resources->target(*self.textures, area.extent,
+        auto target = rstd_try(self.frame_resources->lock().unwrap()->target(*self.textures, area.extent,
             vrento::TextureFormat::RGBA8_SRGB, use, 1, target_purpose(i)));
         target.origin = area.offset;
         target.surface_coordinates = local;
-        frame.gpu->targets.push(rstd::move(target));
+        frame.gpu_mut().targets.push(rstd::move(target));
         frame.textures.push(rg::ResourceId {});
     }
     if (!path_vertices.is_empty() || !frame.gpu->clip_meshes.is_empty()) {
@@ -4720,19 +4766,19 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             const auto color = target.image.description().format;
             const auto extent = target.extent;
             const auto use = target.use;
-            const auto coverage = rstd_try((*self.assets)->coverage_target(*self.textures, color, extent,
+            const auto coverage = rstd_try((*self.assets)->lock().unwrap()->coverage_target(*self.textures, color, extent,
                                                                            i == usize() && target_override &&
                                                                            load == rg::AttachmentLoad::Load));
             auto &attachments = frame.path_attachments[i];
-            attachments.stencil = add_effect_target(frame, rstd_try(self.frame_resources->target(
+            attachments.stencil = add_effect_target(frame, rstd_try(self.frame_resources->lock().unwrap()->target(
                 *self.textures, extent, coverage.stencil, use, coverage.samples, target_purpose(i))));
             if (coverage.samples != 1) {
-                attachments.multisample = add_effect_target(frame, rstd_try(self.frame_resources->target(
+                attachments.multisample = add_effect_target(frame, rstd_try(self.frame_resources->lock().unwrap()->target(
                     *self.textures, extent, color, use, coverage.samples, target_purpose(i))));
             }
         }
     }
-    rstd_try(segment_draws(frame, *self.textures, **self.assets, clip_data.as_slice(), coverage.as_slice(), target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
+    rstd_try(segment_draws(frame, *self.textures, *(*self.assets)->lock().unwrap(), clip_data.as_slice(), coverage.as_slice(), target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
     rstd_try(prepare_images(frame, self.images, *self.textures));
     bool backdrop {}, layers {};
     for (const auto &segment : frame.segments) {
@@ -4740,19 +4786,19 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         layers |= segment.layers;
     }
     if (layers)
-        rstd_try((*self.assets)->register_layers());
+        rstd_try((*self.assets)->lock().unwrap()->register_layers());
     else if (backdrop)
-        rstd_try((*self.assets)->register_backdrop());
+        rstd_try((*self.assets)->lock().unwrap()->register_backdrop());
     const auto pipeline_count = layers ? ui_layer_pipeline_count : backdrop ? ui_backdrop_pipeline_count : ui_pipeline_count;
     for (const auto &paths : frame.path_attachments)
         if (paths.stencil != no_clip) {
             const auto samples = frame.gpu->targets[usize(paths.stencil)].image.description().samples;
-            rstd_try((*self.assets)->register_stencil(VkSampleCountFlagBits(samples), pipeline_count));
+            rstd_try((*self.assets)->lock().unwrap()->register_stencil(VkSampleCountFlagBits(samples), pipeline_count));
         }
     if (clip_data.is_empty())
         clip_data.push(GpuClip {});
     auto buffer_bytes = clip_data.len().to_primitive() * sizeof(GpuClip);
-    frame.gpu->clips = rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
+    frame.gpu_mut().clips = rstd_try(self.frame_resources->lock().unwrap()->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
     {
         auto memory = frame.gpu->clips.allocation();
         auto mapping = rstd_try(memory.map(), Err(Error { Stage::Allocation, _e.api_result }));
@@ -4772,15 +4818,15 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 const auto &inner = coverage[usize(shader_clip)].inner;
                 if (inner && visibility::quad_inside(data, frame.extent, *inner)) {
                     shader_clip = no_clip;
-                    ++frame.stats->clip_elided_items;
+                    ++frame.stats.clip_elided_items;
                 }
             }
             data.params[2] = shader_clip == no_clip ? -1 : static_cast<float>(shader_clip);
             instance_data.push(rstd::move(data));
         }
     }
-    frame.stats->items = instance_data.len().to_primitive();
-    for (auto &mesh : frame.gpu->clip_meshes) {
+    frame.stats.items = instance_data.len().to_primitive();
+    for (auto &mesh : frame.gpu_mut().clip_meshes) {
         if (!mesh || !mesh->count)
             continue;
         DrawData data {};
@@ -4809,9 +4855,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     buffer_bytes = instance_data.len().to_primitive() * sizeof(DrawData);
     if (buffer_bytes > max_storage_bytes)
         return Err(Error::limit_exceeded("instance_storage_bytes"_str, buffer_bytes, max_storage_bytes));
-    frame.stats->instance_bytes = buffer_bytes;
-    frame.gpu->instances =
-        rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
+    frame.stats.instance_bytes = buffer_bytes;
+    frame.gpu_mut().instances =
+        rstd_try(self.frame_resources->lock().unwrap()->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
     {
         auto memory = frame.gpu->instances.allocation();
         auto mapping = rstd_try(memory.map(), Err(Error { Stage::Allocation, _e.api_result }));
@@ -4822,8 +4868,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (!path_vertices.is_empty()) {
         CpuSample path_upload(frame.metric(&FrameTimings::path_upload));
         buffer_bytes = path_vertices.len().to_primitive() * sizeof(PathVertex);
-        frame.gpu->path_data =
-            rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
+        frame.gpu_mut().path_data =
+            rstd_try(self.frame_resources->lock().unwrap()->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
         auto memory = frame.gpu->path_data.allocation();
         auto mapping = rstd_try(memory.map(), Err(Error { Stage::Allocation, _e.api_result }));
         rstd::mem::memcpy(mapping.data(), path_vertices.as_slice().as_raw_ptr(), usize(buffer_bytes));
@@ -4831,8 +4877,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     if (!gradients.is_empty()) {
         buffer_bytes = gradients.len().to_primitive() * sizeof(GradientWord);
-        frame.gpu->gradient_data =
-            rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
+        frame.gpu_mut().gradient_data =
+            rstd_try(self.frame_resources->lock().unwrap()->buffer(self.device(), buffer_bytes, FrameBufferKind::Storage));
         auto memory = frame.gpu->gradient_data.allocation();
         auto mapping = rstd_try(memory.map(), Err(Error { Stage::Allocation, _e.api_result }));
         rstd::mem::memcpy(mapping.data(), gradients.as_slice().as_raw_ptr(), usize(buffer_bytes));
@@ -4840,8 +4886,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     if (!frame.effect_uniforms.is_empty()) {
         buffer_bytes = frame.effect_uniforms.len().to_primitive();
-        frame.gpu->effect_uniforms =
-            rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Uniform));
+        frame.gpu_mut().effect_uniforms =
+            rstd_try(self.frame_resources->lock().unwrap()->buffer(self.device(), buffer_bytes, FrameBufferKind::Uniform));
         auto memory = frame.gpu->effect_uniforms.allocation();
         auto mapping = rstd_try(memory.map(), Err(Error { Stage::Allocation, _e.api_result }));
         rstd::mem::memcpy(mapping.data(), frame.effect_uniforms.as_slice().as_raw_ptr(), usize(buffer_bytes));
@@ -4849,8 +4895,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     if (self.readback_enabled) {
         buffer_bytes = VkDeviceSize(frame.extent.width) * frame.extent.height * 4;
-        frame.gpu->readback =
-            rstd_try(self.frame_resources->buffer(self.device(), buffer_bytes, FrameBufferKind::Readback));
+        frame.gpu_mut().readback =
+            rstd_try(self.frame_resources->lock().unwrap()->buffer(self.device(), buffer_bytes, FrameBufferKind::Readback));
     }
     unsigned count {};
     for (const auto &items : frame.items)
@@ -4864,18 +4910,21 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 3 + effects * (max_effect_inputs - 3) },
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, effects * 2 }
     };
-    frame.gpu->descriptor_batch = Some(vk::acquire_transient_descriptors(
+    frame.gpu->preparation.lock().unwrap()->descriptor_batch = Some(vk::acquire_transient_descriptors(
         *self.session,
         { count, slice<VkDescriptorPoolSize>::from_raw_parts(descriptor_sizes, usize(effects ? 3 : 2)) }));
     if (frame.output.presentation_pipeline) {
-        const auto &assets = **self.assets;
+        auto assets = (*self.assets)->lock().unwrap();
         auto source = rstd_try(vk::native_view(frame.gpu->targets[usize()].view),
                                Err(Error::texture(Stage::Allocation, rstd::move(_e))));
-        auto result = draw_descriptor(self.device(), *frame.gpu->descriptor_batch, *frame.gpu, *frame.stats, options.timings, assets.descriptor(), { .source = source, .sampler = *assets.sampler }, frame.output.presentation_descriptor);
+        auto preparation = frame.gpu->preparation.lock().unwrap();
+        auto result = draw_descriptor(self.device(), *frame.gpu, *preparation, frame.stats, options.timings,
+                                      assets->descriptor(), { .source = source, .sampler = *assets->sampler },
+                                      frame.output.presentation_descriptor);
         if (result != VK_SUCCESS)
             return fail(Stage::Allocation, result);
     }
-    auto result = device.CreateFence({ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }, frame.output.fence->value);
+    auto result = device.CreateFence({ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }, frame.output.fence.get_mut().unwrap()->value);
     if (result != VK_SUCCESS)
         return fail(Stage::Allocation, result);
     if (self.windowed) {
@@ -4931,13 +4980,13 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         frame.textures[i] = texture(target.view, retained || (i == usize() && target_override && load == rg::AttachmentLoad::Load),
                                     target.binding ? &*target.binding : nullptr);
     }
-    auto clips = host_buffer(frame.gpu->clips);
-    auto instances = host_buffer(frame.gpu->instances);
-    const auto path_data = frame.gpu->path_data.capacity ? host_buffer(frame.gpu->path_data) : rg::ResourceId {};
+    auto clips = host_buffer(frame.gpu_mut().clips);
+    auto instances = host_buffer(frame.gpu_mut().instances);
+    const auto path_data = frame.gpu->path_data.capacity ? host_buffer(frame.gpu_mut().path_data) : rg::ResourceId {};
     const auto gradient_data =
-        frame.gpu->gradient_data.capacity ? host_buffer(frame.gpu->gradient_data) : rg::ResourceId {};
+        frame.gpu->gradient_data.capacity ? host_buffer(frame.gpu_mut().gradient_data) : rg::ResourceId {};
     const auto effect_uniforms =
-        frame.gpu->effect_uniforms.capacity ? host_buffer(frame.gpu->effect_uniforms) : rg::ResourceId {};
+        frame.gpu->effect_uniforms.capacity ? host_buffer(frame.gpu_mut().effect_uniforms) : rg::ResourceId {};
     auto glyph_samples = frame_vector<Index>();
     auto color_glyph_samples = frame_vector<Index>();
     auto image_samples = frame_vector<Index>();
@@ -5066,7 +5115,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             auto &external = frame.externals[usize(slot)];
             if (!external.texture.valid()) {
                 external.texture = texture(external.view, true);
-                ++frame.stats->used_external_frames;
+                ++frame.stats.used_external_frames;
             }
             external.ordinal = rstd_try(sample(external.texture, 0));
             return Ok(empty {});
@@ -5207,7 +5256,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             FrameSamples::Layout::make_in(memory_allocator(MemoryKind::RenderCache), rstd::move(slots)));
         self.pending_sampled.clear();
     }
-    frame.gpu->samples.slots = Some(self.sampled_layout->clone());
+    frame.gpu->preparation.lock().unwrap()->samples.slots = Some(self.sampled_layout->clone());
     auto bindings = compiled.make_bindings();
     const auto versions = compiled.description().binding_layout().versions();
     for (usize index {}; index < versions.len(); ++index) {
@@ -5225,13 +5274,14 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (options.scissor && !coverage.is_empty())
         scissors = Some(rstd::sync::Arc<ClipScissors>::make_in(memory_allocator(MemoryKind::RenderFrame),
                                                               build_clip_scissors(coverage.as_slice(), frame.extent)));
+    frame.pass_stats = Some(Arc<Mutex<DrawStats>>::make_in(memory_allocator(MemoryKind::RenderFrame), frame.stats));
     for (usize index {}; index < frame.segments.len(); ++index) {
         UiFrameData data { frame.gpu.clone(),
                            rstd::move(frame.items[index]),
                            rstd::move(draw_sources[index]),
                            frame.item_offsets[index],
                            frame.options,
-                           frame.stats.clone() };
+                           frame.pass_stats->clone() };
         if (usize(frame.segments[index].target) < logical_passes)
             data.scissors = scissors.clone();
         const auto &target = frame.gpu->targets[usize(frame.segments[index].target)];
@@ -5263,7 +5313,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         frame.execution.owned_submission =
             Some(rstd_try(self.textures->Begin(), Err(Error::texture(Stage::Record, rstd::move(_e)))));
     auto &work = external_work ? *external_work : *frame.execution.owned_submission;
-    frame.gpu->receipt = Some(work.receipt());
+    frame.gpu->preparation.lock().unwrap()->receipt = Some(work.receipt());
     if (frame.queries) {
         auto native =
             rstd_try(vk::native_recording(work, *self.session), Err(Error::texture(Stage::Record, rstd::move(_e))));
@@ -5280,11 +5330,15 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     instantiate.pause();
     if (!program.ready())
         return fail(Stage::Pending, VK_NOT_READY);
-    vk::retain_transient_descriptors(work, frame.gpu->descriptor_batch.take().unwrap());
-    frame.stats->descriptor_pool_creates += frame.gpu->descriptor_allocations.pools;
-    frame.stats->descriptor_set_allocations += frame.gpu->descriptor_allocations.sets;
-    frame.timings.draw_prepare = frame.gpu->draw_prepare;
-    frame.timings.descriptor_prepare = frame.gpu->descriptor_prepare;
+    {
+        auto preparation = frame.gpu->preparation.lock().unwrap();
+        vk::retain_transient_descriptors(work, preparation->descriptor_batch.take().unwrap());
+        auto stats = (*frame.pass_stats)->lock().unwrap();
+        stats->descriptor_pool_creates += preparation->descriptor_allocations.pools;
+        stats->descriptor_set_allocations += preparation->descriptor_allocations.sets;
+        frame.timings.draw_prepare = preparation->draw_prepare;
+        frame.timings.descriptor_prepare = preparation->descriptor_prepare;
+    }
     frame.execution.program = Some(program.take_ready());
     self.frame = Some(rstd::move(candidate));
     self.recorded_stats = None();
@@ -5304,7 +5358,8 @@ auto Renderer::submit_impl() -> Result<Serial, Error> {
     auto &self = *impl_;
     if (self.state != Impl::State::Prepared || self.submission == ~Serial {})
         return Err(Error { Stage::State });
-    auto &frame = **self.frame;
+    auto owned = self.lock_frame();
+    auto &frame = *owned;
     if (frame.uncertain_submission != VK_SUCCESS)
         return Err(Error { Stage::Submit, frame.uncertain_submission });
     const auto &d = self.device().handle().Dispatch();
@@ -5477,7 +5532,8 @@ auto Renderer::poll_impl() -> Result<Option<Completion>, Error> {
     auto &self = *impl_;
     if (self.state == Impl::State::Submitted) {
         const auto &device = self.device().handle();
-        auto &frame = **self.frame;
+        auto owned = self.lock_frame();
+        auto &frame = *owned;
         VkResult result;
         {
             CpuSample poll(frame.metric(&FrameTimings::poll));
@@ -5497,11 +5553,11 @@ auto Renderer::poll_impl() -> Result<Option<Completion>, Error> {
         auto retired = self.textures->Poll();
         if (retired.is_err())
             return Err(Error { Stage::Submit, VkResult(retired.unwrap_err().native) });
-        (**self.frame).collect_timestamps();
-        if (self.session->observe_result((**self.frame).timings.query_result) == VK_ERROR_DEVICE_LOST)
+        frame.collect_timestamps();
+        if (self.session->observe_result(frame.timings.query_result) == VK_ERROR_DEVICE_LOST)
             return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
-        (**self.frame).release_uploads();
-        (**self.frame).recyclable = true;
+        frame.release_uploads();
+        frame.recyclable = true;
         self.state = Impl::State::Complete;
         self.trim_retained_images();
     }
@@ -5510,7 +5566,7 @@ auto Renderer::poll_impl() -> Result<Option<Completion>, Error> {
     if (self.state != Impl::State::Complete || self.reported)
         return Ok(None<Completion>());
     self.reported = true;
-    return Ok(Some(Completion { self.submission, (**self.frame).plan.identity() }));
+    return Ok(Some(Completion { self.submission, self.lock_frame()->plan.identity() }));
 }
 auto Renderer::wait(Serial timeout_nanoseconds) -> Result<Completion, Error> {
     if (impl_->is_lost())
@@ -5522,7 +5578,8 @@ auto Renderer::wait_impl(Serial timeout_nanoseconds) -> Result<Completion, Error
     if (self.state != Impl::State::Submitted && self.state != Impl::State::Complete)
         return Err(Error { Stage::State });
     if (self.state == Impl::State::Submitted) {
-        auto &frame = **self.frame;
+        auto owned = self.lock_frame();
+        auto &frame = *owned;
         VkResult result;
         {
             CpuSample wait(frame.metric(&FrameTimings::wait));
@@ -5542,23 +5599,25 @@ auto Renderer::wait_impl(Serial timeout_nanoseconds) -> Result<Completion, Error
         auto retired = self.textures->Poll();
         if (retired.is_err())
             return Err(Error { Stage::Submit, VkResult(retired.unwrap_err().native) });
-        (**self.frame).collect_timestamps();
-        if (self.session->observe_result((**self.frame).timings.query_result) == VK_ERROR_DEVICE_LOST)
+        frame.collect_timestamps();
+        if (self.session->observe_result(frame.timings.query_result) == VK_ERROR_DEVICE_LOST)
             return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
-        (**self.frame).release_uploads();
-        (**self.frame).recyclable = true;
+        frame.release_uploads();
+        frame.recyclable = true;
         self.state = Impl::State::Complete;
         self.trim_retained_images();
     }
     self.reported = true;
-    return Ok(Completion { self.submission, (**self.frame).plan.identity() });
+    return Ok(Completion { self.submission, self.lock_frame()->plan.identity() });
 }
 auto Renderer::take_resident_image_results() -> Vec<ImageResidentResult> {
     auto &self = *impl_;
-    if (self.is_lost() || self.state != Impl::State::Complete || !self.frame ||
-        (self.windowed && !(**self.frame).output.presentation_accepted))
+    if (self.is_lost() || self.state != Impl::State::Complete || !self.frame)
         return {};
-    return rstd::exchange((**self.frame).resident_results, Vec<ImageResidentResult> {});
+    auto frame = self.lock_frame();
+    if (self.windowed && !frame->output.presentation_accepted)
+        return {};
+    return rstd::exchange(frame->resident_results, Vec<ImageResidentResult> {});
 }
 auto Renderer::readback() -> Result<Pixels, Error> {
     if (impl_->is_lost())
@@ -5571,7 +5630,8 @@ auto Renderer::readback_impl() -> Result<Pixels, Error> {
         return Err(Error { Stage::Unsupported });
     if (self.state != Impl::State::Complete)
         return Err(Error { Stage::State });
-    auto &frame = **self.frame;
+    auto owned = self.lock_frame();
+    auto &frame = *owned;
     auto memory = frame.gpu->readback.allocation();
     auto mapped = memory.map();
     if (mapped.is_err())
@@ -5600,7 +5660,8 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
     auto &self = *impl_;
     if (!self.windowed || (self.state != Impl::State::Submitted && self.state != Impl::State::Complete))
         return Err(Error { Stage::State });
-    auto &frame = **self.frame;
+    auto owned = self.lock_frame();
+    auto &frame = *owned;
     if (!frame.output.acquired || frame.output.presented)
         return Err(Error { Stage::State });
     auto &sync = self.presents[usize(frame.output.image_index)];
@@ -5734,9 +5795,9 @@ auto Renderer::discard_prepared(Serial timeout_nanoseconds) -> Result<empty, Err
 }
 auto Renderer::discard_prepared_impl(Serial timeout_nanoseconds) -> Result<empty, Error> {
     auto &self = *impl_;
-    if (self.state != Impl::State::Prepared || !(**self.frame).recyclable)
+    if (self.state != Impl::State::Prepared || !self.lock_frame()->recyclable)
         return Err(Error { Stage::State });
-    if (self.windowed && !self.maintenance() && (**self.frame).output.acquired)
+    if (self.windowed && !self.maintenance() && self.lock_frame()->output.acquired)
         return resize_impl(self.device().swapchain().extent(), timeout_nanoseconds);
     auto released = self.release_acquired(timeout_nanoseconds);
     if (released.is_err())
@@ -5795,7 +5856,7 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
     if (!extent.width || !extent.height) {
         self.frame = None();
         self.presented_images.clear();
-        self.frame_resources->set_window_extent({});
+        self.frame_resources->lock().unwrap()->set_window_extent({});
         self.presentation_timing.reset();
         self.state = Impl::State::Unavailable;
         self.trim_retained_images();
@@ -5807,7 +5868,7 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
     self.surface_resize.last_wait_nanoseconds = elapsed_nanoseconds(wait_start);
     self.frame = None();
     self.presented_images.clear();
-    self.frame_resources->set_window_extent(effective);
+    self.frame_resources->lock().unwrap()->set_window_extent(effective);
     self.presents.clear();
     self.presentation_timing.reset();
     self.state = Impl::State::Unavailable;
@@ -5827,7 +5888,7 @@ auto Renderer::resize_impl(VkExtent2D extent, Serial timeout_nanoseconds, Option
     const auto alpha = self.device().swapchain().composite_alpha();
     if (alpha != previous_alpha && self.surface_preparation.alpha_changed)
         (**self.surface_preparation.alpha_changed)(alpha);
-    self.frame_resources->set_window_extent(self.device().swapchain().extent());
+    self.frame_resources->lock().unwrap()->set_window_extent(self.device().swapchain().extent());
     ++self.surface_resize.recreations;
     self.state = Impl::State::Ready;
     return Ok(empty {});
@@ -5849,7 +5910,7 @@ auto Renderer::detach_surface_impl(Serial timeout_nanoseconds) -> Result<empty, 
         return Err(Error { Stage::Device, idle });
     self.frame = None();
     self.presented_images.clear();
-    self.frame_resources->set_window_extent({});
+    self.frame_resources->lock().unwrap()->set_window_extent({});
     self.presents.clear();
     self.presentation_timing.reset();
     self.scopes = vk::GraphicsScopeCache {};
@@ -5908,7 +5969,7 @@ auto Renderer::attach_surface_impl(SurfaceHost &host, Serial timeout_nanoseconds
         self.session->detach_surface();
         return sync;
     }
-    self.frame_resources->set_window_extent(self.device().swapchain().extent());
+    self.frame_resources->lock().unwrap()->set_window_extent(self.device().swapchain().extent());
     self.surface_preparation = host.prepare_presentation(self.device().swapchain().composite_alpha());
     self.state = Impl::State::Ready;
     return Ok(empty {});
@@ -5966,7 +6027,7 @@ auto Renderer::presentation_capabilities() const -> Option<PresentationCapabilit
                                            maintenance ? PresentationRetirement::PresentFence
                                                        : PresentationRetirement::CompatibilityIdle });
 }
-auto Renderer::frame_resource_stats() const -> FrameResourceStats { return impl_->frame_resources->stats; }
+auto Renderer::frame_resource_stats() const -> FrameResourceStats { return impl_->frame_resources->lock().unwrap()->stats; }
 auto Renderer::surface_resize_stats() const -> SurfaceResizeStats {
     auto stats = impl_->surface_resize;
     if (const auto extent = pixel_extent(); extent.width && extent.height)
@@ -5982,7 +6043,7 @@ auto Renderer::clear_frame_resource_cache_impl() -> Result<empty, Error> {
     auto &self = *impl_;
     if (self.state != Impl::State::Ready && self.state != Impl::State::Complete)
         return Err(Error { Stage::State });
-    self.frame_resources->clear();
+    self.frame_resources->lock().unwrap()->clear();
     self.retained_layers.clear();
     self.scratch = {};
     vk::clear_transient_descriptors(*self.session);
@@ -5999,14 +6060,16 @@ auto Renderer::set_frame_resource_limits_impl(FrameResourceLimits limits) -> Res
         return Err(Error { Stage::State });
     if (!limits.max_target_bytes || !limits.max_buffer_bytes)
         return Err(Error { Stage::Unsupported });
-    auto &pool = *self.frame_resources;
-    if (auto current = pool.stats.target_bytes - pool.stats.cached_target_bytes; current > limits.max_target_bytes)
-        return Err(pool.budget_failure("frame_target_bytes"_str, current, limits.max_target_bytes));
-    if (auto current = pool.stats.buffer_bytes - pool.stats.cached_buffer_bytes; current > limits.max_buffer_bytes)
-        return Err(pool.budget_failure("frame_buffer_bytes"_str, current, limits.max_buffer_bytes));
-    pool.clear();
+    {
+        auto pool = self.frame_resources->lock().unwrap();
+        if (auto current = pool->stats.target_bytes - pool->stats.cached_target_bytes; current > limits.max_target_bytes)
+            return Err(pool->budget_failure("frame_target_bytes"_str, current, limits.max_target_bytes));
+        if (auto current = pool->stats.buffer_bytes - pool->stats.cached_buffer_bytes; current > limits.max_buffer_bytes)
+            return Err(pool->budget_failure("frame_buffer_bytes"_str, current, limits.max_buffer_bytes));
+        pool->clear();
+        pool->limits = limits;
+    }
     self.retained_layers.clear();
-    pool.limits = limits;
     return Ok(empty {});
 }
 auto Renderer::release_completed_frame() -> Result<empty, Error> {
@@ -6018,12 +6081,15 @@ auto Renderer::release_completed_frame_impl() -> Result<empty, Error> {
     auto &self = *impl_;
     if (self.state != Impl::State::Ready && self.state != Impl::State::Complete)
         return Err(Error { Stage::State });
-    if (self.frame.is_some() && (**self.frame).output.acquired) {
-        if (!(**self.frame).output.presented)
-            return Err(Error { Stage::State });
-        auto result = (**self.frame).output.acquire_fence.Wait(0);
-        if (result != VK_SUCCESS)
-            return Err(Error { Stage::Timeout, result });
+    if (self.frame.is_some()) {
+        auto active = self.lock_frame();
+        if (active->output.acquired) {
+            if (!active->output.presented)
+                return Err(Error { Stage::State });
+            auto result = active->output.acquire_fence.Wait(0);
+            if (result != VK_SUCCESS)
+                return Err(Error { Stage::Timeout, result });
+        }
     }
     self.frame = None();
     self.state = Impl::State::Ready;
@@ -6031,9 +6097,10 @@ auto Renderer::release_completed_frame_impl() -> Result<empty, Error> {
     return Ok(empty {});
 }
 auto Renderer::frame_timings() const -> Option<FrameTimings> {
-    if (impl_->frame.is_none() || !(**impl_->frame).options.timings)
+    if (impl_->frame.is_none())
         return None();
-    return Some(FrameTimings((**impl_->frame).timings));
+    auto active = impl_->lock_frame();
+    return active->options.timings ? Some(FrameTimings(active->timings)) : None();
 }
 auto Renderer::renderer_statistics() const -> vk::RendererStatistics {
     return impl_->compiler ? impl_->compiler->statistics() : vk::RendererStatistics {};
@@ -6041,14 +6108,15 @@ auto Renderer::renderer_statistics() const -> vk::RendererStatistics {
 auto Renderer::draw_stats() const -> Option<DrawStats> {
     if (impl_->frame.is_none())
         return impl_->recorded_stats;
-    return Some(DrawStats(*(**impl_->frame).stats));
+    return Some(impl_->lock_frame()->statistics());
 }
 auto Renderer::image_cache_stats() const -> ImageCacheStats {
     impl_->trim_retained_images();
     auto stats = impl_->images.diagnostics();
     impl_->image_retention.diagnose(stats);
     if (impl_->frame.is_some()) {
-        for (const auto &binding : (**impl_->frame).samples) {
+        auto active = impl_->lock_frame();
+        for (const auto &binding : active->samples) {
             if (binding.kind != DrawKind::Image)
                 continue;
             if (!binding.uploads.is_empty())
@@ -6106,7 +6174,8 @@ auto Renderer::text_cache_stats() const -> TextCacheStats {
     stats.gpu_bytes += color.gpu_bytes;
     stats.color_pages = color.pages;
     if (impl_->frame.is_some()) {
-        for (const auto &binding : (**impl_->frame).samples) {
+        auto active = impl_->lock_frame();
+        for (const auto &binding : active->samples) {
             if (!is_glyph(binding.kind))
                 continue;
             auto bytes = binding.gpu->bytes;

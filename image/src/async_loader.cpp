@@ -811,7 +811,7 @@ void AsyncImageLoader::set_surface_generation(Serial generation) {
 }
 
 namespace {
-void observe_resident(AsyncImageLoaderState &owner, Option<Serial> generation, slice<ImageResidentResult> results) {
+void observe_resident(const AsyncImageLoaderState &owner, Option<Serial> generation, slice<ImageResidentResult> results) {
     if (results.is_empty())
         return;
     auto notifications = image_vector<Arc<Changed>>();

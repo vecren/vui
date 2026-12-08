@@ -7,6 +7,7 @@ import :platform.linux.chrome;
 import :desktop;
 import :display;
 import :window;
+import :platform.window_owner;
 import vui.render;
 import vvk;
 import rstd;
@@ -182,7 +183,7 @@ class WaylandWindow {
     auto take_input() -> Vec<InputEvent>;
     auto take_dropped_input() -> Serial { return connection_.input().take_dropped_input(); }
     static auto surface_extension() -> const char *;
-    static auto create_surface(const vvk::Instance &instance, const rstd::sync::Arc<WaylandWindow> &native)
+    static auto create_surface(const vvk::Instance &instance, const WindowOwner<WaylandWindow> &native)
         -> Result<gpu::NativeSurface, gpu::Error>;
     auto request_frame_signal() -> Result<Serial, WaylandWindowError>;
     auto frame_signal(Serial token) const -> Option<bool> {

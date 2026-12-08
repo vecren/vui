@@ -863,7 +863,7 @@ auto Win32Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t h
     return state->ready && state->opened;
 }
 
-auto Win32Window::snapshot() -> Win32Snapshot {
+auto Win32Window::snapshot() const -> Win32Snapshot {
     auto state = state_.lock().unwrap();
     Win32Snapshot result { state->input.take(), state->revision, state->dropped, state->width, state->height, state->dpi, state->redraw, state->close_requested, state->minimized, state->maximized, corners(*state) };
     state->dropped = 0;
@@ -872,12 +872,12 @@ auto Win32Window::snapshot() -> Win32Snapshot {
     return result;
 }
 
-auto Win32Window::view() -> Win32Snapshot {
+auto Win32Window::view() const -> Win32Snapshot {
     auto state = state_.lock().unwrap();
     return { {}, state->revision, state->dropped, state->width, state->height, state->dpi, state->redraw, state->close_requested, state->minimized, state->maximized };
 }
 
-auto Win32Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation)
+auto Win32Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) const
     -> Result<empty, WindowActionError> {
     if (!generation || !valid_window_chrome_regions(regions))
         return Err(WindowActionError::Failed);
@@ -893,7 +893,7 @@ auto Win32Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial g
 }
 
 auto Win32Window::execute(Command::Kind kind, int x, int y, bool enabled, Option<TextInputState> *text,
-                          NativeTextInputResult *text_result) -> bool {
+                          NativeTextInputResult *text_result) const -> bool {
     if (!window_ || !alive())
         return false;
     auto done = ffi::CreateEventW(nullptr, true, false, nullptr);

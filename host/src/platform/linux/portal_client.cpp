@@ -89,7 +89,7 @@ struct PortalClientState {
 
     explicit PortalClientState(FrameWaker value) : wake(rstd::move(value)) {}
 
-    auto enqueue(Serial id, RequestKind kind, String token, dbusto::Message call, Option<ref<str>> version_interface)
+    auto enqueue(Serial id, RequestKind kind, String token, dbusto::Message call, Option<ref<str>> version_interface) const
         -> Result<empty, DesktopPortalError> {
         {
             auto locked = fields.lock().unwrap();
@@ -112,7 +112,7 @@ struct PortalClientState {
         return Ok(empty {});
     }
 
-    void disconnected(DesktopPortalError error) {
+    void disconnected(DesktopPortalError error) const {
         bool report {};
         {
             auto locked = fields.lock().unwrap();

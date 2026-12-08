@@ -12,6 +12,7 @@ import :platform.x11.ffi.xlib;
 import :platform.xkb;
 import :platform.x11.text;
 import :window;
+import :platform.window_owner;
 import vvk;
 import vui.render;
 import rstd.dlopn;
@@ -140,7 +141,7 @@ class X11Window {
     auto wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
         -> Result<empty, gpu::Error>;
     static auto surface_extension() -> const char *;
-    static auto create_surface(const vvk::Instance &instance, const rstd::sync::Arc<X11Window> &native)
+    static auto create_surface(const vvk::Instance &instance, const WindowOwner<X11Window> &native)
         -> Result<gpu::NativeSurface, gpu::Error>;
     void deactivate();
     void close();

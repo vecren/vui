@@ -9,19 +9,21 @@ namespace vui::host {
 namespace {
 struct WakeState {
     ffi::HANDLE event {};
-    rstd::sync::Mutex<WakeStats> stats;
-    detail::WindowWake pending_wake {};
+    struct State : WakeStats {
+        detail::WindowWake reason {};
+    };
+    rstd::sync::Mutex<State> stats;
     explicit WakeState(ffi::HANDLE value) : event(value) {}
     ~WakeState() {
         if (event)
             ffi::CloseHandle(event);
     }
-    auto request(detail::WindowWake reason = detail::WindowWake::Redraw) -> FrameWakeResult {
+    auto request(detail::WindowWake reason = detail::WindowWake::Redraw) const -> FrameWakeResult {
         auto guard = stats.lock().unwrap();
         if (guard->closed)
             return FrameWakeResult::Closed;
-        if (reason > pending_wake)
-            pending_wake = reason;
+        if (reason > guard->reason)
+            guard->reason = reason;
         if (guard->pending) {
             ++guard->coalesced;
             return FrameWakeResult::Coalesced;
@@ -34,24 +36,24 @@ struct WakeState {
         ++guard->queued;
         return FrameWakeResult::Queued;
     }
-    auto take(detail::WindowWake &reason) -> bool {
+    auto take(detail::WindowWake &reason) const -> bool {
         auto guard = stats.lock().unwrap();
         if (!guard->pending)
             return false;
         if (!ffi::ResetEvent(event))
             return false;
         guard->pending = false;
-        const auto pending = rstd::exchange(pending_wake, detail::WindowWake::None);
+        const auto pending = rstd::exchange(guard->reason, detail::WindowWake::None);
         if (pending > reason)
             reason = pending;
         return true;
     }
-    void close() {
+    void close() const {
         auto guard = stats.lock().unwrap();
         guard->closed = true;
         guard->pending = false;
     }
-    auto snapshot() -> WakeStats {
+    auto snapshot() const -> WakeStats {
         auto guard = stats.lock().unwrap();
         return *guard;
     }
@@ -324,7 +326,7 @@ auto Window::prepare_presentation(VkCompositeAlphaFlagBitsKHR alpha) -> gpu::Sur
         return {};
     auto native = impl_->native->clone();
     auto configure = [native = rstd::move(native)](VkCompositeAlphaFlagBitsKHR selected) {
-        native.as_ptr().as_raw_ptr()->set_presentation_alpha(selected == VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR);
+        native->set_presentation_alpha(selected == VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR);
     };
     configure(alpha);
     return { .alpha_changed =

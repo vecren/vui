@@ -11,12 +11,14 @@ enum class ContentSendError { Busy,
                               ThreadUnsafe };
 class ContentMailbox;
 class ContentSender {
-    struct State {
-        rstd::sync::Mutex<empty> mutex;
+    struct Queue {
         Option<TextureFrame> pending;
+        bool closed {};
+    };
+    struct State {
+        rstd::sync::Mutex<Queue> queue;
         Option<FrameWaker> waker;
         Serial source {}, producer {};
-        bool closed {};
         State(Serial source, Serial producer, Option<FrameWaker> waker)
             : waker(rstd::move(waker)), source(source), producer(producer) {}
     };
@@ -37,12 +39,12 @@ class ContentSender {
         if (!frame->concurrent_read())
             return Err(ContentSendError::ThreadUnsafe);
         {
-            auto lock = state_->mutex.lock().unwrap();
-            if (state_->closed)
+            auto queue = state_->queue.lock().unwrap();
+            if (queue->closed)
                 return Err(ContentSendError::Closed);
-            if (state_->pending.is_some())
+            if (queue->pending.is_some())
                 return Err(ContentSendError::Busy);
-            state_->pending = frame.take();
+            queue->pending = frame.take();
         }
         if (state_->waker.is_some())
             (void)state_->waker->request();
@@ -67,10 +69,10 @@ class ContentMailbox {
             return Err(ContentError::InvalidValue);
         Option<TextureFrame> frame;
         {
-            auto lock = state_->mutex.lock().unwrap();
-            if (state_->closed)
+            auto queue = state_->queue.lock().unwrap();
+            if (queue->closed)
                 return Err(ContentError::Closed);
-            frame = state_->pending.take();
+            frame = queue->pending.take();
         }
         if (frame.is_none())
             return Ok(false);
@@ -83,9 +85,9 @@ class ContentMailbox {
         // Closing the receiver drains the last payload on its owner before senders can outlive it.
         Option<TextureFrame> pending;
         {
-            auto lock = state_->mutex.lock().unwrap();
-            state_->closed = true;
-            pending = state_->pending.take();
+            auto queue = state_->queue.lock().unwrap();
+            queue->closed = true;
+            pending = queue->pending.take();
         }
     }
 };

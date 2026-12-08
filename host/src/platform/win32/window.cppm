@@ -113,44 +113,44 @@ class Win32Window {
               Scalar client_corner_radius, bool request_alpha) -> bool;
     auto decoration() const -> WindowDecoration { return decoration_; }
     auto alpha_available() const -> bool { return alpha_available_; }
-    auto actual_transparency() -> Option<WindowTransparency> { return state_.lock().unwrap()->transparency; }
-    auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
+    auto actual_transparency() const -> Option<WindowTransparency> { return state_.lock().unwrap()->transparency; }
+    auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) const -> Result<empty, WindowActionError>;
     auto handle() const -> ffi::HWND { return window_; }
     auto instance() const -> ffi::HINSTANCE { return instance_; }
     auto changed_handle() const -> ffi::HANDLE { return changed_; }
     auto thread_handle() const -> ffi::HANDLE { return thread_; }
     auto alive() const -> bool { return thread_ && ffi::WaitForSingleObject(thread_, 0) == ffi::WAIT_TIMEOUT; }
-    auto snapshot() -> Win32Snapshot;
-    auto view() -> Win32Snapshot;
-    void tracing(bool enabled) {
+    auto snapshot() const -> Win32Snapshot;
+    auto view() const -> Win32Snapshot;
+    void tracing(bool enabled) const {
         auto state = state_.lock().unwrap();
         state->tracing = enabled;
     }
     auto execute(Command::Kind kind, int x = 0, int y = 0, bool enabled = false, Option<TextInputState> *text = nullptr,
-                 NativeTextInputResult *text_result = nullptr) -> bool;
-    auto synchronize() -> bool { return execute(Command::Kind::Synchronize); }
-    auto deactivate() -> bool { return execute(Command::Kind::Deactivate); }
-    auto resize(int width, int height) -> bool { return execute(Command::Kind::Resize, width, height); }
-    auto set_minimum_size(int width, int height) -> bool { return execute(Command::Kind::MinimumSize, width, height); }
-    auto set_fullscreen(bool enabled) -> bool { return execute(Command::Kind::Fullscreen, 0, 0, enabled); }
-    auto set_text_input(Option<TextInputState> value) -> NativeTextInputResult {
+                 NativeTextInputResult *text_result = nullptr) const -> bool;
+    auto synchronize() const -> bool { return execute(Command::Kind::Synchronize); }
+    auto deactivate() const -> bool { return execute(Command::Kind::Deactivate); }
+    auto resize(int width, int height) const -> bool { return execute(Command::Kind::Resize, width, height); }
+    auto set_minimum_size(int width, int height) const -> bool { return execute(Command::Kind::MinimumSize, width, height); }
+    auto set_fullscreen(bool enabled) const -> bool { return execute(Command::Kind::Fullscreen, 0, 0, enabled); }
+    auto set_text_input(Option<TextInputState> value) const -> NativeTextInputResult {
         NativeTextInputResult result { NativeTextInputResult::Failed };
         return execute(Command::Kind::TextInput, 0, 0, false, &value, &result) ? result : NativeTextInputResult::Failed;
     }
-    auto fullscreen() -> bool {
+    auto fullscreen() const -> bool {
         auto state = state_.lock().unwrap();
         return state->fullscreen;
     }
-    auto minimum_size() -> Size {
+    auto minimum_size() const -> Size {
         auto state = state_.lock().unwrap();
         return { Scalar(state->minimum_width), Scalar(state->minimum_height) };
     }
-    auto capture(bool enabled) -> bool { return execute(Command::Kind::Capture, 0, 0, enabled); }
-    void set_presentation_alpha(bool enabled) {
+    auto capture(bool enabled) const -> bool { return execute(Command::Kind::Capture, 0, 0, enabled); }
+    void set_presentation_alpha(bool enabled) const {
         (void)ffi::SendMessageW(window_, ffi::msg_presentation_alpha, enabled, 0);
     }
-    auto minimize() -> bool { return execute(Command::Kind::Minimize); }
-    auto restore() -> bool { return execute(Command::Kind::Restore); }
-    auto set_maximized(bool enabled) -> bool { return execute(Command::Kind::Maximize, 0, 0, enabled); }
+    auto minimize() const -> bool { return execute(Command::Kind::Minimize); }
+    auto restore() const -> bool { return execute(Command::Kind::Restore); }
+    auto set_maximized(bool enabled) const -> bool { return execute(Command::Kind::Maximize, 0, 0, enabled); }
 };
 }

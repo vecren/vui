@@ -28,7 +28,7 @@ auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::Textu
                            Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
     auto sampled = rstd_try(rstd::sync::Arc<SampledImage>::try_make_in(
                                rstd::move(allocator),
-                               SampledImage { rstd::move(image), rstd::move(view), rstd::move(binding), extent }),
+                               rstd::move(image), rstd::move(view), rstd::move(binding), extent),
                            Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
     return Ok(rstd::move(sampled));
 }

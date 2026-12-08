@@ -138,22 +138,38 @@ class ContentSubscription {
     auto operator=(ContentSubscription &&) -> ContentSubscription & = default;
 };
 class ContentSource {
-    struct State {
-        Serial id { new_session() }, producer, revision { 1 }, last_version {};
+    using Listener = rstd::sync::Weak<FrameWaker>;
+    using PendingListeners = ::alloc::vec::SmallVec<Listener, 4>;
+    struct Published {
+        Serial revision { 1 }, last_version {}, wake_failures {};
         bool closed {};
         Option<TextureFrame> latest;
-        Vec<rstd::sync::Weak<FrameWaker>> listeners;
-        Serial wake_failures {};
+        Vec<Listener> listeners;
+
+        void prune_listeners() {
+            listeners.retain([](const auto &weak) { return !weak.expired(); });
+        }
+        auto pending_listeners() -> PendingListeners {
+            prune_listeners();
+            return PendingListeners::from_slice(listeners.as_slice());
+        }
+    };
+    struct State {
+        Serial id { new_session() }, producer;
+        rstd::sync::Mutex<Published> published;
         explicit State(Serial p) : producer(p) {}
-        void notify() {
-            listeners.retain([&](const auto &weak) {
+
+        void notify(slice<Listener> listeners) const {
+            Serial failed {};
+            for (const auto &weak : listeners) {
                 auto listener = weak.upgrade();
-                if (!listener)
-                    return false;
-                if (listener->request() == FrameWakeResult::Failed && wake_failures != ~Serial {})
-                    ++wake_failures;
-                return true;
-            });
+                if (listener && listener->request() == FrameWakeResult::Failed)
+                    ++failed;
+            }
+            if (failed) {
+                auto current = published.lock().unwrap();
+                current->wake_failures += rstd::cmp::min(failed, ~Serial {} - current->wake_failures);
+            }
         }
     };
     rstd::sync::Arc<State> state_;
@@ -176,68 +192,92 @@ class ContentSource {
     auto valid() const -> bool { return bool(state_); }
     auto id() const -> Serial { return state_->id; }
     auto producer_session() const -> Serial { return state_->producer; }
-    auto revision() const -> Serial { return state_->revision; }
-    auto closed() const -> bool { return state_->closed; }
-    auto wake_failures() const -> Serial { return state_->wake_failures; }
+    auto revision() const -> Serial { return state_->published.lock().unwrap()->revision; }
+    auto closed() const -> bool { return state_->published.lock().unwrap()->closed; }
+    auto wake_failures() const -> Serial { return state_->published.lock().unwrap()->wake_failures; }
     // Source access and subscription lifetime are serialized by the source owner.
     auto subscribe(FrameWaker waker) const -> Result<ContentSubscription, ContentError> {
         if (!valid() || !waker.valid())
             return Err(ContentError::InvalidValue);
-        if (closed())
+        auto current = state_->published.lock().unwrap();
+        if (current->closed)
             return Err(ContentError::Closed);
-        state_->listeners.retain([](const auto &weak) {
-            return !weak.expired();
-        });
+        current->prune_listeners();
         auto listener = rstd::sync::Arc<FrameWaker>::make(rstd::move(waker));
-        state_->listeners.push(listener.downgrade());
+        current->listeners.push(listener.downgrade());
         return Ok(ContentSubscription(rstd::move(listener)));
     }
     auto latest() const -> Option<TextureFrame> {
-        return state_->latest.is_some() ? Some(TextureFrame(*state_->latest)) : None();
+        auto current = state_->published.lock().unwrap();
+        return current->latest.is_some() ? Some(TextureFrame(*current->latest)) : None();
     }
     auto publish(TextureFrame frame) -> Result<empty, ContentError> {
         if (!valid() || !frame.valid())
             return Err(ContentError::InvalidValue);
-        if (state_->closed)
-            return Err(ContentError::Closed);
-        if (frame.info().producer_session != state_->producer)
-            return Err(ContentError::WrongProducer);
-        if (frame.info().frame_version <= state_->last_version)
-            return Err(ContentError::StaleFrame);
-        if (state_->revision == ~Serial {})
-            return Err(ContentError::Limit);
-        state_->last_version = frame.info().frame_version;
-        state_->latest = Some(rstd::move(frame));
-        ++state_->revision;
-        state_->notify();
+        auto state = state_.clone();
+        PendingListeners listeners;
+        Option<TextureFrame> retired;
+        {
+            auto current = state->published.lock().unwrap();
+            if (current->closed)
+                return Err(ContentError::Closed);
+            const auto info = frame.info();
+            if (info.producer_session != state->producer)
+                return Err(ContentError::WrongProducer);
+            if (info.frame_version <= current->last_version)
+                return Err(ContentError::StaleFrame);
+            if (current->revision == ~Serial {})
+                return Err(ContentError::Limit);
+            current->last_version = info.frame_version;
+            retired = rstd::exchange(current->latest, Some(rstd::move(frame)));
+            ++current->revision;
+            listeners = current->pending_listeners();
+        }
+        retired = None();
+        state->notify(listeners.as_slice());
         return Ok(empty {});
     }
     auto clear() -> Result<empty, ContentError> {
         if (!valid())
             return Err(ContentError::InvalidValue);
-        if (state_->closed)
-            return Err(ContentError::Closed);
-        if (state_->latest.is_none())
-            return Ok(empty {});
-        if (state_->revision == ~Serial {})
-            return Err(ContentError::Limit);
-        state_->latest = None();
-        ++state_->revision;
-        state_->notify();
+        auto state = state_.clone();
+        PendingListeners listeners;
+        Option<TextureFrame> retired;
+        {
+            auto current = state->published.lock().unwrap();
+            if (current->closed)
+                return Err(ContentError::Closed);
+            if (current->latest.is_none())
+                return Ok(empty {});
+            if (current->revision == ~Serial {})
+                return Err(ContentError::Limit);
+            retired = current->latest.take();
+            ++current->revision;
+            listeners = current->pending_listeners();
+        }
+        retired = None();
+        state->notify(listeners.as_slice());
         return Ok(empty {});
     }
     auto close() -> Result<empty, ContentError> {
         if (!valid())
             return Err(ContentError::InvalidValue);
-        if (state_->closed)
-            return Ok(empty {});
-        if (state_->revision == ~Serial {})
-            return Err(ContentError::Limit);
-        state_->latest = None();
-        state_->closed = true;
-        ++state_->revision;
-        state_->notify();
-        state_->listeners.clear();
+        auto state = state_.clone();
+        Vec<Listener> listeners;
+        Option<TextureFrame> retired;
+        {
+            auto current = state->published.lock().unwrap();
+            if (current->closed)
+                return Ok(empty {});
+            if (current->revision == ~Serial {})
+                return Err(ContentError::Limit);
+            retired = current->latest.take();
+            current->closed = true;
+            ++current->revision;
+            listeners = rstd::move(current->listeners);
+        }
+        retired = None();
+        state->notify(listeners.as_slice());
         return Ok(empty {});
     }
 };
