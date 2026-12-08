@@ -48,7 +48,6 @@ class DiagnosticsOverlay {
     static constexpr unsigned row_count_ = 5;
     static constexpr unsigned memory_categories_ = 7;
     static constexpr unsigned gpu_entries_ = memory_categories_ + 1;
-    static constexpr unsigned ram_categories_ = unsigned(MemoryKind::Count);
     static constexpr unsigned rss_entries_ = 4;
 
     Option<Box<vectext::SystemTextService>> text_;
@@ -58,6 +57,7 @@ class DiagnosticsOverlay {
     } rows_[row_count_];
     Row memory_rows_[gpu_entries_];
     Vec<Row> ram_rows_;
+    Row ram_total_;
     Row rss_rows_[rss_entries_];
     struct MemoryEntry {
         ref<str> label;

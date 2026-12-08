@@ -37,29 +37,25 @@ constexpr MemoryCategory memory_categories[] {
     { "Pool free"_str, &GpuMemoryBreakdown::pool_free_bytes, 0x62, 0x6e, 0x81 },
 };
 struct RamCategory {
-    MemoryKind kind;
+    rstd::initializer_list<MemoryKind> kinds;
     ref<str> label;
     Index red, green, blue;
 };
 constexpr RamCategory ram_categories[] {
-    { MemoryKind::ImageEncoded, "Encoded"_str, 0x72, 0xb7, 0xf0 },
-    { MemoryKind::ImageDecode, "Decode"_str, 0xad, 0x98, 0xf0 },
-    { MemoryKind::ImagePixels, "Pixels"_str, 0x70, 0xcf, 0xb3 },
-    { MemoryKind::ImageUpload, "Upload"_str, 0xe9, 0xad, 0x72 },
-    { MemoryKind::ImageControl, "Image cache"_str, 0xb4, 0xbf, 0xcb },
-    { MemoryKind::FramePlan, "Frame plan"_str, 0xe0, 0x87, 0xb5 },
-    { MemoryKind::FramePlanner, "Planner"_str, 0xd7, 0xcb, 0x7b },
-    { MemoryKind::Document, "Document"_str, 0x69, 0xc3, 0x94 },
-    { MemoryKind::Scene, "Scene"_str, 0x52, 0xb4, 0xa8 },
-    { MemoryKind::DisplayList, "Draw lists"_str, 0xed, 0x95, 0x83 },
-    { MemoryKind::Composition, "Compose"_str, 0x88, 0xa1, 0xff },
-    { MemoryKind::RenderFrame, "Render frame"_str, 0xde, 0x77, 0xa0 },
-    { MemoryKind::RenderCache, "Render cache"_str, 0xd6, 0x8f, 0xcf },
-    { MemoryKind::Text, "Text"_str, 0x9f, 0xb8, 0xf0 },
-    { MemoryKind::Host, "Host"_str, 0xb3, 0xb7, 0x90 },
-    { MemoryKind::CpuRaster, "CPU raster"_str, 0xd0, 0xb5, 0xa7 },
-    { MemoryKind::Localization, "Locale"_str, 0xa9, 0xcd, 0x80 },
-    { MemoryKind::VulkanHost, "Vulkan"_str, 0xff, 0xb4, 0x8c },
+    { { MemoryKind::ImageEncoded }, "Encoded"_str, 0x72, 0xb7, 0xf0 },
+    { { MemoryKind::ImageDecode }, "Decode"_str, 0xad, 0x98, 0xf0 },
+    { { MemoryKind::ImagePixels, MemoryKind::ImageControl }, "Images"_str, 0x70, 0xcf, 0xb3 },
+    { { MemoryKind::ImageUpload }, "Upload"_str, 0xe9, 0xad, 0x72 },
+    { { MemoryKind::FramePlanner, MemoryKind::FramePlan }, "Planner"_str, 0xd7, 0xcb, 0x7b },
+    { { MemoryKind::Document }, "Document"_str, 0x69, 0xc3, 0x94 },
+    { { MemoryKind::Scene }, "Scene"_str, 0x52, 0xb4, 0xa8 },
+    { { MemoryKind::DisplayList }, "Draw lists"_str, 0xed, 0x95, 0x83 },
+    { { MemoryKind::Composition }, "Compose"_str, 0x88, 0xa1, 0xff },
+    { { MemoryKind::RenderFrame, MemoryKind::RenderCache, MemoryKind::Host }, "Render"_str, 0xde, 0x77, 0xa0 },
+    { { MemoryKind::Text }, "Text"_str, 0x9f, 0xb8, 0xf0 },
+    { { MemoryKind::CpuRaster }, "CPU raster"_str, 0xd0, 0xb5, 0xa7 },
+    { { MemoryKind::Localization }, "Locale"_str, 0xa9, 0xcd, 0x80 },
+    { { MemoryKind::VulkanHost }, "Vulkan"_str, 0xff, 0xb4, 0x8c },
 };
 
 auto time_value(Option<Scalar> time) -> String {
@@ -70,8 +66,9 @@ auto integer_value(Option<Serial> value) -> String {
     return value ? rstd::format("{}", *value) : String::make("--"_str);
 }
 
-auto ram_overview(Serial live, Serial mapped) -> String {
-    return rstd::format("{:.2f} / {:.2f} {}", bytes_in(live, memory_unit), bytes_in(mapped, memory_unit), byte_unit_symbol(memory_unit));
+auto ram_overview(Serial live, Serial mapped, ref<str> anonymous_rss) -> String {
+    return rstd::format("{:.2f} / {:.2f} / {} {}", bytes_in(live, memory_unit), bytes_in(mapped, memory_unit),
+                        anonymous_rss, byte_unit_symbol(memory_unit));
 }
 
 auto rss_overview(const Option<rstd::process::ResidentMemory> &memory) -> String {
@@ -227,24 +224,20 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
     if (available_width < min_width || available_height < base_height)
         return draws;
     static_assert(sizeof(memory_categories) / sizeof(MemoryCategory) == memory_categories_);
-    static_assert(sizeof(ram_categories) / sizeof(RamCategory) == ram_categories_);
     const auto *gpu_breakdown = sample.gpu_memory && sample.gpu_memory->breakdown ? &*sample.gpu_memory->breakdown : nullptr;
     const auto swapchain_bytes = sample.gpu_memory ? sample.gpu_memory->swapchain_pixel_bytes : 0;
     const auto gpu_bytes = (gpu_breakdown ? gpu_breakdown->block_bytes : 0) + swapchain_bytes;
     unsigned gpu_categories = swapchain_bytes != 0;
-    Serial live_bytes {};
-    auto mapped_bytes = sample.memory.mapped_bytes;
     if (gpu_breakdown && gpu_breakdown->block_bytes)
         for (const auto &category : memory_categories)
             gpu_categories += gpu_breakdown->*category.bytes != 0;
-    usize ram_category_indices[ram_categories_] {};
-    for (const auto &category : ram_categories) {
-        const auto kind = unsigned(category.kind);
-        const auto bytes = sample.memory.areas[kind].live_bytes;
-        live_bytes += bytes;
-        ram_category_indices[kind] = ram_entries_.len();
-        ram_entries_.push({ category.label, bytes, Color::from_srgba8(category.red, category.green, category.blue).unwrap() });
-    }
+    Serial live_bytes {};
+    auto ram_areas = sample.memory;
+    for (const auto &area : ram_areas.areas)
+        live_bytes += area.live_bytes;
+    auto mapped_bytes = ram_areas.mapped_bytes;
+    constexpr usize built_in_ram_entries { sizeof(ram_categories) / sizeof(RamCategory) };
+    ram_entries_.resize_with(built_in_ram_entries, [] { return MemoryEntry {}; });
     static const Color application_colors[] {
         Color::from_srgba8(0xef, 0xa4, 0x70).unwrap(),
         Color::from_srgba8(0x80, 0xd3, 0xbf).unwrap(),
@@ -254,16 +247,35 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         const auto &area = sample.application_ram[index];
         auto bytes = area.live_bytes();
         if (const auto kind = area.vui_kind()) {
-            if (unsigned(*kind) >= ram_categories_)
+            if (unsigned(*kind) >= unsigned(MemoryKind::Count))
                 continue;
-            auto &source = ram_entries_[ram_category_indices[unsigned(*kind)]];
-            bytes = min(bytes, source.bytes);
-            source.bytes -= bytes;
+            auto &source = ram_areas.areas[unsigned(*kind)].live_bytes;
+            bytes = min(bytes, source);
+            source -= bytes;
         } else {
             live_bytes += bytes;
             mapped_bytes += area.mapped_bytes();
         }
         ram_entries_.push({ area.label(), bytes, application_colors[index.to_primitive() % 3] });
+    }
+    usize ram_index {};
+    for (const auto &category : ram_categories) {
+        Serial bytes {};
+        for (const auto kind : category.kinds)
+            bytes += ram_areas.areas[unsigned(kind)].live_bytes;
+        ram_entries_[ram_index++] = {
+            category.label, bytes, Color::from_srgba8(category.red, category.green, category.blue).unwrap()
+        };
+    }
+    Option<Serial> anonymous_rss;
+    if (sample.resident_memory && sample.resident_memory->breakdown && sample.resident_memory->breakdown->is_Linux())
+        anonymous_rss = Some(Serial(sample.resident_memory->breakdown->as_Linux().anonymous_bytes.to_primitive()));
+    auto ram_bar_bytes = live_bytes;
+    if (anonymous_rss) {
+        // Allocator mappings can include nonresident pages, so the untracked remainder is an estimate.
+        const auto other_bytes = *anonymous_rss - min(*anonymous_rss, mapped_bytes);
+        ram_entries_.push({ "Other"_str, other_bytes, Color::from_srgba8(0x87, 0x90, 0x9d).unwrap(), true });
+        ram_bar_bytes = max(*anonymous_rss, live_bytes + other_bytes);
     }
     unsigned ram_categories_shown {};
     for (const auto &entry : ram_entries_.as_slice())
@@ -280,7 +292,7 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         return 3 * memory_gap + memory_bar_height + rows * row_height;
     };
     auto height = base_height;
-    const auto ram_height = breakdown_height(ram_categories_shown, legend_columns);
+    const auto ram_height = breakdown_height(ram_categories_shown, legend_columns) + row_height;
     const bool show_ram_breakdown = ram_categories_shown && available_height >= height + ram_height;
     if (show_ram_breakdown)
         height += ram_height;
@@ -335,11 +347,12 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         "RAM"_str,
         "RSS"_str,
     };
+    const auto ram_total = anonymous_rss ? rstd::format("{:.2f}", bytes_in(*anonymous_rss, memory_unit)) : "--"_Str;
     const String values[row_count_] {
         rstd::format("{} / {} ms", time_value(sample.ui_ms).as_str(), time_value(sample.gpu_ms).as_str()),
         rstd::format("{} / {}", integer_value(sample.items).as_str(), integer_value(sample.batches).as_str()),
         memory_overview(sample.gpu_memory),
-        ram_overview(live_bytes, mapped_bytes),
+        ram_overview(live_bytes, mapped_bytes, ram_total.as_str()),
         rss_overview(sample.resident_memory),
     };
     for (unsigned i = 0; i < row_count_; ++i) {
@@ -365,7 +378,15 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         }
         if (i == ram_row && show_ram_breakdown) {
             ram_rows_.resize_with(ram_entries_.len(), [] { return Row {}; });
-            draw_memory_breakdown(draws, { x, y, width, ram_height }, ram_entries_.as_slice(), live_bytes, legend_columns, ram_rows_.as_mut_slice().as_raw_ptr());
+            draw_memory_breakdown(draws, { x, y, width, ram_height - row_height }, ram_entries_.as_slice(),
+                                  ram_bar_bytes, legend_columns, ram_rows_.as_mut_slice().as_raw_ptr());
+            const auto total_y = y + ram_height - row_height - memory_gap;
+            const auto total = anonymous_rss ? rstd::format("{} {}", ram_total.as_str(), byte_unit_symbol(memory_unit)) : "--"_Str;
+            draw_text(draws, ram_total_.label, "Total"_str, { x, total_y, label_width, row_height },
+                      label_color, TextAlignment::Left, row_font);
+            draw_text(draws, ram_total_.value, total.as_str(),
+                      { x + label_width + column_gap, total_y, width - label_width - column_gap, row_height },
+                      ram_color, TextAlignment::Right, row_font);
             y += ram_height;
         }
         if (i == rss_row && show_rss_breakdown) {
