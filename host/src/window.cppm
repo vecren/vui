@@ -2,6 +2,7 @@ export module vui.host:window;
 import vvk;
 import vui.render;
 import :display;
+import :desktop;
 using namespace rstd::prelude;
 
 export namespace vui::host {
@@ -61,6 +62,7 @@ struct WindowEvents {
     Option<bool> minimized, suspended;
     Option<Serial> frame_opportunity;
     bool renderer_wake {};
+    Vec<DesktopEvent> desktop;
 };
 
 namespace detail {
@@ -120,6 +122,12 @@ class Window final : public gpu::SurfaceHost {
     auto request_clipboard(Serial id) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(Serial id, Serial activation, ref<str> text) -> Result<empty, ClipboardError>;
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError>;
+#if defined(__linux__) && !defined(__ANDROID__)
+    auto watch_desktop_appearance() -> Result<empty, DesktopPortalError>;
+    auto request_file_chooser(Serial request, FileChooserOptions options) -> Result<empty, DesktopPortalError>;
+    auto request_open_uri(Serial request, OpenUriOptions options) -> Result<empty, DesktopPortalError>;
+    auto cancel_desktop_request(Serial request) -> bool;
+#endif
     auto resize(Index width, Index height) -> Result<empty, gpu::Error>;
     auto logical_size() const -> Option<Size>;
     auto set_minimum_size(Index width, Index height) -> Result<empty, gpu::Error>;

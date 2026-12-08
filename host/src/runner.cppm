@@ -1,4 +1,5 @@
 export module vui.host:runner;
+import :desktop;
 import :frames;
 using namespace rstd::prelude;
 
@@ -15,6 +16,7 @@ struct HostEvents {
     Option<Serial> frame_opportunity;
     // Renderer progress alone does not require a UI update.
     bool renderer_wake {};
+    Vec<DesktopEvent> desktop;
 };
 struct HostDriver {
     template <class Self, class Delegate = void>
@@ -207,7 +209,7 @@ class SessionRunner {
                 return events.frame_opportunity.is_none() ? Some(current) : None<FrameTiming>();
             };
             bool advance = !advanced_surface_ || *advanced_surface_ != events.surface || redraw ||
-                           !events.input.is_empty() || events.dropped_input || close_requested ||
+                           !events.input.is_empty() || !events.desktop.is_empty() || events.dropped_input || close_requested ||
                            minimized_ != events.minimized || suspended_ != events.suspended;
             if (advance || !events.renderer_wake) {
                 ++stats_.application_wakes;

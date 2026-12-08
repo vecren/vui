@@ -4,6 +4,7 @@ import :platform.wayland.ffi;
 import :platform.wayland.resize_border;
 import :platform.wayland.shadow;
 import :platform.linux.chrome;
+import :desktop;
 import :display;
 import :window;
 import vui.render;
@@ -36,6 +37,9 @@ class WaylandWindow {
     mutable rstd::sync::Mutex<FramePacing> frame_pacing_;
     ffi::xdg_surface *xdg_ {};
     ffi::xdg_toplevel *toplevel_ {};
+    ffi::zxdg_exported_v2 *portal_export_ {};
+    Option<String> portal_handle_;
+    bool portal_export_failed_ {};
     ffi::zxdg_toplevel_decoration_v1 *decoration_ {};
     rstd::uint32_t decoration_mode_ {};
     WindowDecoration decoration_policy_ { WindowDecoration::System };
@@ -150,6 +154,9 @@ class WaylandWindow {
 
     ffi::xdg_surface_listener surface_listener_ { configure };
     ffi::xdg_toplevel_listener toplevel_listener_ { resize, request_close, bounds, capabilities };
+    static void portal_handle(void *data, ffi::zxdg_exported_v2 *exported, const char *handle);
+    ffi::zxdg_exported_v2_listener portal_handle_listener_ { portal_handle };
+    void clear_portal_parent();
 
     auto fail(WaylandWindowError error) -> Result<empty, WaylandWindowError> {
         close();
@@ -168,6 +175,7 @@ class WaylandWindow {
               WindowIcon icon = {})
         -> Result<empty, WaylandWindowError>;
     auto request_activation(ref<str> token) -> Result<empty, WindowActionError>;
+    auto portal_parent() -> Result<Option<String>, DesktopPortalError>;
     auto roundtrip() -> Result<empty, WaylandWindowError>;
     auto wait_for_events(Index milliseconds, int wake_fd, Serial observed_display_revision, bool &redraw)
         -> Result<empty, gpu::Error>;

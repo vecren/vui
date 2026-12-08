@@ -3,6 +3,7 @@ import :platform.wayland.connection;
 import :platform.wayland.ffi;
 import :platform.wayland.input;
 import :platform.wayland.outputs;
+import :desktop;
 import :window;
 import rstd;
 
@@ -36,6 +37,8 @@ void WaylandConnection::global(void *data, ffi::wl_registry *registry, rstd::uin
     }
     if (*text == "xdg_toplevel_icon_manager_v1"_str && version >= 1 && !self.toplevel_icon_name_)
         self.toplevel_icon_name_ = Some(name);
+    if (*text == "zxdg_exporter_v2"_str && version >= 1 && !self.foreign_exporter_name_)
+        self.foreign_exporter_name_ = Some(name);
     if (*text == "wl_shm"_str && !self.shm_) {
         auto guard = self.subsurface_globals_.lock().unwrap();
         self.shm_ = static_cast<ffi::wl_shm *>(ffi::wl_registry_bind(registry, name, &ffi::wl_shm_interface, 1));
@@ -101,6 +104,8 @@ void WaylandConnection::removed(void *data, ffi::wl_registry *, rstd::uint32_t n
         self.clear_activation();
     if (self.toplevel_icon_name_ == Some(name))
         self.toplevel_icon_name_ = None();
+    if (self.foreign_exporter_name_ == Some(name))
+        self.foreign_exporter_name_ = None();
     {
         auto guard = self.subsurface_globals_.lock().unwrap();
         if (self.shm_ && self.shm_name_ == name)
@@ -130,6 +135,21 @@ auto WaylandConnection::bind_toplevel_icon_manager() const -> ffi::xdg_toplevel_
         return nullptr;
     return static_cast<ffi::xdg_toplevel_icon_manager_v1 *>(
         ffi::wl_registry_bind(registry_, *toplevel_icon_name_, &ffi::xdg_toplevel_icon_manager_v1_interface, 1));
+}
+
+auto WaylandConnection::export_toplevel(ffi::wl_surface *surface) const
+    -> Result<ffi::zxdg_exported_v2 *, DesktopPortalError> {
+    if (!foreign_exporter_name_)
+        return Ok(static_cast<ffi::zxdg_exported_v2 *>(nullptr));
+    auto exporter = static_cast<ffi::zxdg_exporter_v2 *>(
+        ffi::wl_registry_bind(registry_, *foreign_exporter_name_, &ffi::zxdg_exporter_v2_interface, 1));
+    if (!exporter)
+        return Err(DesktopPortalError::Failed);
+    auto exported = ffi::export_toplevel(exporter, surface);
+    ffi::destroy_manager(exporter);
+    if (!exported)
+        return Err(DesktopPortalError::Failed);
+    return Ok(rstd::move(exported));
 }
 
 auto WaylandConnection::request_activation(ffi::wl_surface *surface, ref<str> token) -> Result<empty, WindowActionError> {
@@ -238,6 +258,7 @@ void WaylandConnection::close() {
         ffi::wl_display_disconnect(display_);
     shell_ = nullptr;
     toplevel_icon_name_ = None();
+    foreign_exporter_name_ = None();
     decoration_ = nullptr;
     decoration_name_ = 0;
     fractional_ = nullptr;

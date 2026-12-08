@@ -8,6 +8,7 @@ import :platform.linux.poll;
 import :platform.linux.chrome;
 import :platform.wayland.ffi;
 import :platform.linux.ffi;
+import :desktop;
 import :display;
 import :window;
 import vui.render;
@@ -16,6 +17,7 @@ import rstd;
 
 namespace vui::host::detail {
 using namespace rstd::prelude;
+using namespace rstd::literals;
 
 static_assert(ChromeTop == unsigned(ffi::XDG_TOPLEVEL_RESIZE_EDGE_TOP) &&
               ChromeBottom == unsigned(ffi::XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) &&
@@ -358,6 +360,50 @@ auto WaylandWindow::request_activation(ref<str> token) -> Result<empty, WindowAc
     if (!surface_)
         return Err(WindowActionError::Unavailable);
     return connection_.request_activation(surface_, token);
+}
+
+void WaylandWindow::portal_handle(void *data, ffi::zxdg_exported_v2 *exported, const char *handle) {
+    auto &self = *static_cast<WaylandWindow *>(data);
+    if (exported != self.portal_export_)
+        return;
+    auto text = rstd::ffi::CStr::from_ptr(handle ? handle : "").to_str();
+    if (text.is_err() || (*text).is_empty()) {
+        self.clear_portal_parent();
+        self.portal_export_failed_ = true;
+        return;
+    }
+    auto parent = String::make("wayland:"_str);
+    parent.push_str(*text);
+    self.portal_handle_ = Some(rstd::move(parent));
+}
+
+auto WaylandWindow::portal_parent() -> Result<Option<String>, DesktopPortalError> {
+    if (!toplevel_ || close_requested_)
+        return Err(DesktopPortalError::Unavailable);
+    if (portal_export_failed_)
+        return Err(DesktopPortalError::Failed);
+    if (portal_handle_)
+        return Ok(Some(portal_handle_->clone()));
+    if (portal_export_)
+        return Ok(None<String>());
+    auto exported = connection_.export_toplevel(surface_);
+    if (exported.is_err())
+        return Err(exported.unwrap_err());
+    if (!*exported)
+        return Ok(Some(String::make()));
+    portal_export_ = *exported;
+    if (ffi::add_listener(portal_export_, &portal_handle_listener_, this) != 0) {
+        clear_portal_parent();
+        return Err(DesktopPortalError::Failed);
+    }
+    return Ok(None<String>());
+}
+
+void WaylandWindow::clear_portal_parent() {
+    if (portal_export_)
+        ffi::destroy(rstd::exchange(portal_export_, nullptr));
+    portal_handle_ = None();
+    portal_export_failed_ = false;
 }
 
 auto WaylandWindow::decoration() const -> Option<WindowDecoration> {
@@ -712,6 +758,7 @@ auto WaylandWindow::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height
 
 void WaylandWindow::deactivate() {
     connection_.cancel_activation();
+    clear_portal_parent();
     clear_frame_signal();
     clear_resize_frame();
     reset_frame_pacing();
@@ -723,6 +770,7 @@ void WaylandWindow::deactivate() {
 
 void WaylandWindow::close() {
     connection_.cancel_activation();
+    clear_portal_parent();
     connection_.input().close();
     clear_frame_signal();
     clear_resize_frame();

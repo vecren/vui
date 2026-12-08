@@ -2,6 +2,7 @@ module vui.host:platform.wayland.connection;
 import :platform.wayland.ffi;
 import :platform.wayland.input;
 import :platform.wayland.outputs;
+import :desktop;
 import :window;
 import rstd;
 
@@ -27,6 +28,7 @@ class WaylandConnection {
     rstd::uint32_t shm_name_ {}, subcompositor_name_ {};
     ffi::xdg_wm_base *shell_ {};
     Option<rstd::uint32_t> toplevel_icon_name_;
+    Option<rstd::uint32_t> foreign_exporter_name_;
     ffi::xdg_activation_v1 *activation_ {};
     rstd::uint32_t activation_name_ {};
     ffi::xdg_activation_token_v1 *activation_token_ {};
@@ -66,6 +68,7 @@ class WaylandConnection {
     auto open(const char *name = nullptr) -> Result<empty, WaylandConnectionError>;
     void close();
     auto request_activation(ffi::wl_surface *surface, ref<str> token) -> Result<empty, WindowActionError>;
+    auto export_toplevel(ffi::wl_surface *surface) const -> Result<ffi::zxdg_exported_v2 *, DesktopPortalError>;
     void cancel_activation();
     auto display() const -> ffi::wl_display * { return display_; }
     auto compositor() const -> ffi::wl_compositor * { return compositor_; }

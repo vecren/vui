@@ -3,6 +3,7 @@ import :window;
 import :platform.linux;
 import vvk;
 import :platform.linux.ffi;
+import :platform.linux.portal_client;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -69,6 +70,20 @@ struct WakeState {
 auto extension(const char *name) -> vrento::vulkan::Extension {
     return { true, rstd::ffi::CStr::from_ptr(name).to_str().unwrap() };
 }
+struct PortalRequest {
+    Serial id;
+    Option<FileChooserOptions> files;
+    OpenUriOptions uri;
+
+    auto start(detail::LinuxPortal &portal, String parent) -> Result<empty, DesktopPortalError> {
+        if (files)
+            return portal.choose_files(id, rstd::move(parent), rstd::move(*files));
+        return portal.open_uri(id, rstd::move(parent), rstd::move(uri));
+    }
+    auto failed(DesktopPortalError error) const -> DesktopEvent {
+        return files ? DesktopEvent::Files(id, Err(error)) : DesktopEvent::Uri(id, Err(error));
+    }
+};
 } // namespace
 
 struct Window::Impl {
@@ -76,11 +91,72 @@ struct Window::Impl {
     Option<rstd::sync::Arc<detail::WaylandWindow>> wayland;
     Option<rstd::sync::Arc<detail::X11Window>> x11;
     Option<rstd::sync::Arc<WakeState>> wake;
+    Option<Box<detail::LinuxPortal>> portal;
+    // Wayland exports the parent asynchronously on the window event queue.
+    Vec<PortalRequest> pending_portal;
+    Vec<DesktopEvent> desktop_events;
     Serial observed_revision {};
     Serial observed_display_revision {};
     WindowTransparency transparency { WindowTransparency::Default };
     Option<WindowTransparency> actual_transparency;
     bool trace_input {};
+
+    auto portal_client() -> detail::LinuxPortal & {
+        if (!portal)
+            portal = Some(Box<detail::LinuxPortal>::make(FrameWaker::make([state = wake->clone()] {
+                return state->request(detail::WindowWake::Application);
+            })));
+        return **portal;
+    }
+    auto portal_parent() -> Result<Option<String>, DesktopPortalError> {
+        if (wayland)
+            return wayland->as_ptr().as_raw_ptr()->portal_parent();
+        if (x11)
+            return Ok(Some(rstd::format("x11:{:x}", (*x11)->window())));
+        return Err(DesktopPortalError::Unavailable);
+    }
+    auto request_portal(PortalRequest request) -> Result<empty, DesktopPortalError> {
+        if (!request.id)
+            return Err(DesktopPortalError::InvalidArgument);
+        if (!wake)
+            return Err(DesktopPortalError::Unavailable);
+        for (const auto &waiting : pending_portal)
+            if (waiting.id == request.id)
+                return Err(DesktopPortalError::Busy);
+        auto parent = portal_parent();
+        if (parent.is_err())
+            return Err(parent.unwrap_err());
+        if (*parent)
+            return request.start(portal_client(), rstd::move(**parent));
+        if (pending_portal.len() == usize(32))
+            return Err(DesktopPortalError::Busy);
+        pending_portal.push(rstd::move(request));
+        return Ok(empty {});
+    }
+    void pump_portal() {
+        if (!pending_portal.is_empty()) {
+            auto parent = portal_parent();
+            if (parent.is_err() || *parent) {
+                for (auto &request : pending_portal) {
+                    if (parent.is_err()) {
+                        desktop_events.push(request.failed(parent.as_ref().unwrap_err()));
+                        continue;
+                    }
+                    auto sent = request.start(portal_client(), (**parent).clone());
+                    if (sent.is_err())
+                        desktop_events.push(request.failed(sent.unwrap_err()));
+                }
+                pending_portal.clear();
+            }
+        }
+    }
+    auto take_desktop_events() -> Vec<DesktopEvent> {
+        pump_portal();
+        if (portal)
+            for (auto &event : (*portal)->take_events())
+                desktop_events.push(rstd::move(event));
+        return rstd::exchange(desktop_events, Vec<DesktopEvent> {});
+    }
 };
 
 Window::Window() : impl_(Box<Impl>::make()) {}
@@ -143,6 +219,9 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     return Ok(empty {});
 }
 void Window::close() {
+    impl_->pending_portal.clear();
+    impl_->desktop_events.clear();
+    impl_->portal = None();
     if (impl_->wake.is_some())
         (*impl_->wake)->close();
     impl_->wake = None();
@@ -198,6 +277,28 @@ auto Window::make_waker(detail::WindowWake reason) const -> Option<FrameWaker> {
 }
 auto Window::wake_stats() const -> WakeStats {
     return impl_->wake.is_some() ? (*impl_->wake)->snapshot() : WakeStats { 0, 0, 0, false, true };
+}
+auto Window::watch_desktop_appearance() -> Result<empty, DesktopPortalError> {
+    if (!impl_->wake)
+        return Err(DesktopPortalError::Unavailable);
+    return impl_->portal_client().watch_appearance();
+}
+auto Window::request_file_chooser(Serial request, FileChooserOptions options)
+    -> Result<empty, DesktopPortalError> {
+    return impl_->request_portal({ request, Some(rstd::move(options)), {} });
+}
+auto Window::request_open_uri(Serial request, OpenUriOptions options) -> Result<empty, DesktopPortalError> {
+    return impl_->request_portal({ request, {}, rstd::move(options) });
+}
+auto Window::cancel_desktop_request(Serial request) -> bool {
+    for (usize i {}; i < impl_->pending_portal.len(); ++i)
+        if (impl_->pending_portal[i].id == request) {
+            auto pending = impl_->pending_portal.remove(i);
+            impl_->desktop_events.push(pending.failed(DesktopPortalError::Cancelled));
+            (void)(*impl_->wake)->request(detail::WindowWake::Application);
+            return true;
+        }
+    return impl_->portal && (*impl_->portal)->cancel(request);
 }
 auto Window::request_frame_signal() -> Result<Serial, FrameSignalError> {
     if (impl_->wayland.is_some()) {
@@ -425,8 +526,9 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     if (impl_->wake.is_none())
         return Err(gpu::Error { gpu::Stage::State });
     auto wake = impl_->wake->as_ptr().as_raw_ptr();
+    impl_->pump_portal();
     detail::WindowWake reason {};
-    auto timeout = wake->take(reason) ? 0 : milliseconds;
+    auto timeout = wake->take(reason) || !impl_->desktop_events.is_empty() ? 0 : milliseconds;
     bool redraw = reason == detail::WindowWake::Redraw;
     if (impl_->wayland.is_some()) {
         const bool manual_frame = (*impl_->wayland)->frame_signal_pending();
@@ -482,7 +584,8 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
         minimized(),
         suspended(),
         impl_->wayland.is_some() ? (*impl_->wayland)->frame_opportunity() : None<Serial>(),
-        reason == detail::WindowWake::Renderer });
+        reason == detail::WindowWake::Renderer,
+        impl_->take_desktop_events() });
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (impl_->selected == WindowBackend::Automatic)

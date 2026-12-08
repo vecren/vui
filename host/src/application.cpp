@@ -61,7 +61,9 @@ auto WindowDriver::wait(Index milliseconds) -> HostEvents {
                              ? VkExtent2D { events.surface.pixel_size->width, events.surface.pixel_size->height }
                              : window.pixel_extent())
                       : VkExtent2D {};
-    return { rstd::move(events.input), events.surface, extent, events.redraw, events.close_requested, events.dropped_input, {}, events.minimized, events.suspended, events.frame_opportunity, events.renderer_wake };
+    return { rstd::move(events.input), events.surface, extent, events.redraw, events.close_requested,
+             events.dropped_input, {}, events.minimized, events.suspended, events.frame_opportunity,
+             events.renderer_wake, rstd::move(events.desktop) };
 }
 
 struct Application::Execution {

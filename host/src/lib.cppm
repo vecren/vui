@@ -1,6 +1,7 @@
 export module vui.host;
 export import vui.render;
 export import :display;
+export import :desktop;
 export import :frames;
 export import :locale;
 export import :runner;

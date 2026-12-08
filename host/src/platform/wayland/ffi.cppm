@@ -53,6 +53,10 @@ static auto vui_wayland_api() -> const WaylandFunctions &;
 #define xdg_popup_interface vui_xdg_popup_interface
 #define xdg_activation_v1_interface vui_xdg_activation_v1_interface
 #define xdg_activation_token_v1_interface vui_xdg_activation_token_v1_interface
+#define zxdg_exporter_v2_interface vui_zxdg_exporter_v2_interface
+#define zxdg_importer_v2_interface vui_zxdg_importer_v2_interface
+#define zxdg_exported_v2_interface vui_zxdg_exported_v2_interface
+#define zxdg_imported_v2_interface vui_zxdg_imported_v2_interface
 #define xdg_toplevel_icon_manager_v1_interface vui_xdg_toplevel_icon_manager_v1_interface
 #define xdg_toplevel_icon_v1_interface vui_xdg_toplevel_icon_v1_interface
 #define zwp_text_input_v3_interface vui_zwp_text_input_v3_interface
@@ -97,6 +101,11 @@ extern "C" {
 #include <xdg-activation-v1-client-protocol.h>
 #define types vui_xdg_activation_v1_types
 #include <xdg-activation-v1-protocol.inc>
+#undef types
+
+#include <xdg-foreign-unstable-v2-client-protocol.h>
+#define types vui_xdg_foreign_unstable_v2_types
+#include <xdg-foreign-unstable-v2-protocol.inc>
 #undef types
 
 #include <xdg-toplevel-icon-v1-client-protocol.h>
@@ -185,6 +194,10 @@ inline constexpr auto alias_WL_TOUCH_RELEASE_SINCE_VERSION = WL_TOUCH_RELEASE_SI
 #undef xdg_popup_interface
 #undef xdg_activation_v1_interface
 #undef xdg_activation_token_v1_interface
+#undef zxdg_exporter_v2_interface
+#undef zxdg_importer_v2_interface
+#undef zxdg_exported_v2_interface
+#undef zxdg_imported_v2_interface
 #undef xdg_toplevel_icon_manager_v1_interface
 #undef xdg_toplevel_icon_v1_interface
 #undef zwp_text_input_v3_interface
@@ -636,6 +649,21 @@ void set_surface(xdg_activation_token_v1 *token, wl_surface *surface) {
 }
 void commit(xdg_activation_token_v1 *token) { ::xdg_activation_token_v1_commit(token); }
 void destroy(xdg_activation_token_v1 *token) { ::xdg_activation_token_v1_destroy(token); }
+
+using ::zxdg_exporter_v2;
+using ::zxdg_exported_v2;
+using ::zxdg_exported_v2_listener;
+inline const auto &zxdg_exporter_v2_interface = ::vui_zxdg_exporter_v2_interface;
+
+auto export_toplevel(zxdg_exporter_v2 *exporter, wl_surface *surface) -> zxdg_exported_v2 * {
+    return ::zxdg_exporter_v2_export_toplevel(exporter, surface);
+}
+void destroy_manager(zxdg_exporter_v2 *exporter) { ::zxdg_exporter_v2_destroy(exporter); }
+auto add_listener(zxdg_exported_v2 *exported, const zxdg_exported_v2_listener *listener, void *data)
+    -> decltype(::zxdg_exported_v2_add_listener(exported, listener, data)) {
+    return ::zxdg_exported_v2_add_listener(exported, listener, data);
+}
+void destroy(zxdg_exported_v2 *exported) { ::zxdg_exported_v2_destroy(exported); }
 
 using ::zxdg_decoration_manager_v1;
 inline const auto &zxdg_decoration_manager_v1_interface = ::vui_zxdg_decoration_manager_v1_interface;

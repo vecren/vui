@@ -6,6 +6,7 @@ local protocols = {
   { "wayland", "wayland" },
   { "xdg-shell", "xdg-shell" },
   { "xdg-activation-v1", "xdg-activation-v1" },
+  { "xdg-foreign-unstable-v2", "xdg-foreign-unstable-v2" },
   { "xdg-toplevel-icon-v1", "xdg-toplevel-icon-v1" },
   { "text-input-unstable-v3", "text-input-v3" },
   { "fractional-scale-v1", "fractional-scale-v1" },
