@@ -22,6 +22,8 @@ struct MemoryAreaStats {
 struct MemoryStats {
     MemoryAreaStats areas[unsigned(MemoryKind::Count)] {};
     Serial mapped_bytes {}, peak_mapped_bytes {}, mappings {}, mapping_allocations {};
+    // Reserved pool space outside live blocks.
+    Serial pool_free_bytes {};
 };
 
 auto memory_allocator(MemoryKind kind) -> rstd::alloc::SharedAllocator;

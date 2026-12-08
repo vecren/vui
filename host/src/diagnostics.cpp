@@ -267,15 +267,17 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
             category.label, bytes, Color::from_srgba8(category.red, category.green, category.blue).unwrap()
         };
     }
+    const auto pool_free_bytes = sample.memory.pool_free_bytes;
+    ram_entries_.push({ "Pool free"_str, pool_free_bytes, Color::from_srgba8(0x62, 0x6e, 0x81).unwrap() });
     Option<Serial> anonymous_rss;
     if (sample.resident_memory && sample.resident_memory->breakdown && sample.resident_memory->breakdown->is_Linux())
         anonymous_rss = Some(Serial(sample.resident_memory->breakdown->as_Linux().anonymous_bytes.to_primitive()));
-    auto ram_bar_bytes = live_bytes;
+    auto ram_bar_bytes = live_bytes + pool_free_bytes;
     if (anonymous_rss) {
         // Allocator mappings can include nonresident pages, so the untracked remainder is an estimate.
         const auto other_bytes = *anonymous_rss - min(*anonymous_rss, mapped_bytes);
         ram_entries_.push({ "Other"_str, other_bytes, Color::from_srgba8(0x87, 0x90, 0x9d).unwrap(), true });
-        ram_bar_bytes = max(*anonymous_rss, live_bytes + other_bytes);
+        ram_bar_bytes = max(*anonymous_rss, ram_bar_bytes + other_bytes);
     }
     unsigned ram_categories_shown {};
     for (const auto &entry : ram_entries_.as_slice())
@@ -292,7 +294,7 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         return 3 * memory_gap + memory_bar_height + rows * row_height;
     };
     auto height = base_height;
-    const auto ram_height = breakdown_height(ram_categories_shown, legend_columns) + row_height;
+    const auto ram_height = breakdown_height(ram_categories_shown, legend_columns);
     const bool show_ram_breakdown = ram_categories_shown && available_height >= height + ram_height;
     if (show_ram_breakdown)
         height += ram_height;
@@ -347,12 +349,12 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         "RAM"_str,
         "RSS"_str,
     };
-    const auto ram_total = anonymous_rss ? rstd::format("{:.2f}", bytes_in(*anonymous_rss, memory_unit)) : "--"_Str;
+    const auto anonymous_rss_value = anonymous_rss ? rstd::format("{:.2f}", bytes_in(*anonymous_rss, memory_unit)) : "--"_Str;
     const String values[row_count_] {
         rstd::format("{} / {} ms", time_value(sample.ui_ms).as_str(), time_value(sample.gpu_ms).as_str()),
         rstd::format("{} / {}", integer_value(sample.items).as_str(), integer_value(sample.batches).as_str()),
         memory_overview(sample.gpu_memory),
-        ram_overview(live_bytes, mapped_bytes, ram_total.as_str()),
+        ram_overview(live_bytes, mapped_bytes, anonymous_rss_value.as_str()),
         rss_overview(sample.resident_memory),
     };
     for (unsigned i = 0; i < row_count_; ++i) {
@@ -378,15 +380,8 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         }
         if (i == ram_row && show_ram_breakdown) {
             ram_rows_.resize_with(ram_entries_.len(), [] { return Row {}; });
-            draw_memory_breakdown(draws, { x, y, width, ram_height - row_height }, ram_entries_.as_slice(),
+            draw_memory_breakdown(draws, { x, y, width, ram_height }, ram_entries_.as_slice(),
                                   ram_bar_bytes, legend_columns, ram_rows_.as_mut_slice().as_raw_ptr());
-            const auto total_y = y + ram_height - row_height - memory_gap;
-            const auto total = anonymous_rss ? rstd::format("{} {}", ram_total.as_str(), byte_unit_symbol(memory_unit)) : "--"_Str;
-            draw_text(draws, ram_total_.label, "Total"_str, { x, total_y, label_width, row_height },
-                      label_color, TextAlignment::Left, row_font);
-            draw_text(draws, ram_total_.value, total.as_str(),
-                      { x + label_width + column_gap, total_y, width - label_width - column_gap, row_height },
-                      ram_color, TextAlignment::Right, row_font);
             y += ram_height;
         }
         if (i == rss_row && show_rss_breakdown) {

@@ -77,6 +77,7 @@ auto memory_stats() -> MemoryStats {
         result.areas[i] = { stats.live_bytes.to_primitive(), stats.peak_live_bytes.to_primitive(),
                             stats.reserved_bytes.to_primitive(), stats.retained_bytes.to_primitive(),
                             stats.allocations.to_primitive(), stats.reuses.to_primitive() };
+        result.pool_free_bytes += stats.reserved_bytes.saturating_sub(stats.live_block_bytes).to_primitive();
     }
     const auto stats = owner.root->statistics();
     result.mapped_bytes = stats.mapped_bytes.to_primitive();

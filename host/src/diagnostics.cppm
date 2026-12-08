@@ -57,7 +57,6 @@ class DiagnosticsOverlay {
     } rows_[row_count_];
     Row memory_rows_[gpu_entries_];
     Vec<Row> ram_rows_;
-    Row ram_total_;
     Row rss_rows_[rss_entries_];
     struct MemoryEntry {
         ref<str> label;
