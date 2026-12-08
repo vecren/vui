@@ -26,6 +26,7 @@ class AndroidApplication {
     auto request_capture() -> Result<Serial, FrameRequestError>;
     auto snapshot() -> RenderSnapshot;
     auto metrics() const -> AndroidMetrics;
+    void set_diagnostics_enabled(bool enabled);
     void set_system_bar_icons(AndroidSystemBarIcons status, AndroidSystemBarIcons navigation);
     void set_input_tracing(bool enabled);
     virtual auto configure(UiSession &) -> Result<empty, UiError> = 0;

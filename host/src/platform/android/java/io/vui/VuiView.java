@@ -86,6 +86,10 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
         schedulePump(APPLICATION_WAKE);
     }
 
+    void setDiagnosticsEnabled(boolean enabled) {
+        if (handle != 0) nativeDiagnostics(handle, enabled);
+    }
+
     public void scheduleRendererPump() {
         schedulePump(RENDERER_WAKE);
     }
@@ -637,6 +641,7 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
 
     private static native long nativeCreate(VuiView view);
     private static native void nativeDestroy(long handle);
+    private static native void nativeDiagnostics(long handle, boolean enabled);
     private static native boolean nativeSurface(long handle, Surface surface);
     private static native void nativeResize(long handle, int width, int height);
     private static native int nativePump(long handle, long now, long sample, long expected, long deadline, long vsyncId,

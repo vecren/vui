@@ -40,15 +40,16 @@ struct DiagnosticSample {
     Option<Serial> items {}, batches {};
     Option<vrento::vulkan::GpuMemoryUsage> gpu_memory;
     MemoryStats memory;
-    Option<Serial> anonymous_rss_bytes;
+    Option<rstd::process::ResidentMemory> resident_memory;
     slice<DiagnosticRamArea> application_ram {};
 };
 
 class DiagnosticsOverlay {
-    static constexpr unsigned row_count_ = 4;
+    static constexpr unsigned row_count_ = 5;
     static constexpr unsigned memory_categories_ = 7;
     static constexpr unsigned gpu_entries_ = memory_categories_ + 1;
     static constexpr unsigned ram_categories_ = unsigned(MemoryKind::Count);
+    static constexpr unsigned rss_entries_ = 4;
 
     Option<Box<vectext::SystemTextService>> text_;
     Option<TextLayout> fps_, fps_unit_, frame_time_;
@@ -57,6 +58,7 @@ class DiagnosticsOverlay {
     } rows_[row_count_];
     Row memory_rows_[gpu_entries_];
     Vec<Row> ram_rows_;
+    Row rss_rows_[rss_entries_];
     struct MemoryEntry {
         ref<str> label;
         Serial bytes;
@@ -65,6 +67,7 @@ class DiagnosticsOverlay {
     };
     Vec<MemoryEntry> ram_entries_;
 
+    static auto fill_rss_entries(const rstd::process::ResidentMemory &, MemoryEntry (&)[rss_entries_]) -> bool;
     void draw_text(Vec<FrameDraw> &, Option<TextLayout> &, ref<str>, Rect, Color, TextAlignment, Scalar size,
                    bool bold = false);
     void draw_memory_breakdown(Vec<FrameDraw> &, Rect, slice<MemoryEntry>, Serial total, unsigned columns, Row *);

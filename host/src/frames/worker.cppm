@@ -71,13 +71,14 @@ class ThreadedFrames {
         Option<DiagnosticCompletion> completion;
         MemoryStats memory;
         Vec<DiagnosticRamArea> application_ram;
-        Option<Serial> anonymous_rss_bytes;
+        Option<rstd::process::ResidentMemory> resident_memory;
         Option<Serial> last_memory_sample_ns;
     };
     using DiagnosticStorage = Box<Diagnostics, rstd::alloc::SharedAllocator>;
     Option<DiagnosticStorage> diagnostics_;
     Option<DiagnosticRamSource> diagnostic_ram_source_;
     SurfaceInfo diagnostic_surface_;
+    Insets diagnostic_insets_;
     bool closing_ {}, windowed_;
     gpu::DrawOptions draw_;
     Serial capture_pending_ {};
@@ -430,7 +431,7 @@ class ThreadedFrames {
     void set_surface(VkExtent2D extent, Serial generation);
     auto set_diagnostics_enabled(bool enabled) -> bool;
     auto set_diagnostic_ram_source(Option<DiagnosticRamSource> source) -> bool;
-    void set_diagnostic_surface(const SurfaceInfo &surface);
+    void set_diagnostic_surface(const SurfaceInfo &surface, Insets insets = {});
     void set_suspended(bool value);
     void set_frame_opportunity(Option<Serial> sequence, FrameTiming timing);
     auto visual_opportunity(FrameTiming timing) const -> Option<FrameTiming>;

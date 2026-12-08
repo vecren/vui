@@ -22,6 +22,7 @@ public class VuiActivity extends Activity {
         getWindow().requestFeature(Window.FEATURE_NO_TITLE);
         enableEdgeToEdge();
         view = new VuiView(this);
+        if (getIntent().getBooleanExtra("vui.diagnostics", false)) view.setDiagnosticsEnabled(true);
         setContentView(view);
     }
 

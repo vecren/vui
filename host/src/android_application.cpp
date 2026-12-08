@@ -18,6 +18,7 @@ struct AndroidApplication::Impl {
     Option<Box<detail::AndroidHost>> host;
     Option<Box<ThreadedFrames>> frames;
     Option<Box<SessionRunner<ThreadedFrames>>> runner;
+    bool diagnostics_enabled {};
     bool initialized {}, failed {}, closed {};
 };
 AndroidApplication::AndroidApplication() : data_(Box<Impl>::make()) {}
@@ -50,6 +51,14 @@ auto AndroidApplication::snapshot() -> RenderSnapshot {
 }
 auto AndroidApplication::metrics() const -> AndroidMetrics {
     return data_->host.is_some() ? (*data_->host)->metrics() : AndroidMetrics {};
+}
+void AndroidApplication::set_diagnostics_enabled(bool enabled) {
+    data_->diagnostics_enabled = enabled;
+    if (!data_->frames || !(*data_->frames)->set_diagnostics_enabled(enabled))
+        return;
+    if (data_->runner)
+        (*data_->runner)->set_diagnostics({ .timings = enabled });
+    request_redraw();
 }
 void AndroidApplication::set_system_bar_icons(AndroidSystemBarIcons status, AndroidSystemBarIcons navigation) {
     if (data_->host.is_some())
@@ -172,12 +181,14 @@ struct AndroidBridge {
                 return false;
             }
             data.frames = Some(Box<ThreadedFrames>::make(data.session, true, Some(host.waker(true))));
+            (*data.frames)->set_diagnostics_enabled(data.diagnostics_enabled);
             auto started = (*data.frames)->start(data.renderer);
             if (started.is_err()) {
                 failure(app, "start renderer", started.unwrap_err());
                 return false;
             }
-            data.runner = Some(Box<SessionRunner<ThreadedFrames>>::make(data.session, **data.frames));
+            data.runner = Some(Box<SessionRunner<ThreadedFrames>>::make(
+                data.session, **data.frames, DiagnosticsOptions { .timings = data.diagnostics_enabled }));
             data.initialized = true;
         } else {
             auto attached = (*data.frames)->attach_surface(host, host.metrics().surface.generation);
@@ -211,6 +222,9 @@ struct AndroidBridge {
                                         return app.on_close_requested();
                                     });
         auto events = host.events();
+        const auto safe_area = host.metrics().safe_area;
+        (*data.frames)->set_diagnostic_surface(events.surface,
+                                               { safe_area.left, safe_area.top, safe_area.right, safe_area.bottom });
         events.frame_opportunity = Some(frame_sequence);
         events.renderer_wake = technical_wake;
         auto clock = [timing]() mutable {
@@ -272,6 +286,9 @@ JNIEXPORT jlong JNICALL Java_io_vui_VuiView_nativeCreate(JNIEnv *env, jclass, jo
 }
 JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeDestroy(JNIEnv *, jclass, jlong handle) {
     delete &AndroidBridge::get(handle);
+}
+JNIEXPORT void JNICALL Java_io_vui_VuiView_nativeDiagnostics(JNIEnv *, jclass, jlong handle, jboolean enabled) {
+    AndroidBridge::get(handle).set_diagnostics_enabled(enabled == JNI_TRUE);
 }
 JNIEXPORT jboolean JNICALL Java_io_vui_VuiView_nativeSurface(JNIEnv *env, jclass, jlong handle, jobject surface) {
     return AndroidBridge::surface(env, handle, surface);

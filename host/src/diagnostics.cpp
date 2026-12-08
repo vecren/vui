@@ -70,10 +70,14 @@ auto integer_value(Option<Serial> value) -> String {
     return value ? rstd::format("{}", *value) : String::make("--"_str);
 }
 
-auto ram_overview(Serial live, Serial mapped, Option<Serial> anonymous_rss) -> String {
-    const auto total = anonymous_rss ? rstd::format("{:.2f}", bytes_in(*anonymous_rss, memory_unit)) : "--"_Str;
-    return rstd::format("{:.2f} / {:.2f} / {} {}", bytes_in(live, memory_unit), bytes_in(mapped, memory_unit),
-                        total.as_str(), byte_unit_symbol(memory_unit));
+auto ram_overview(Serial live, Serial mapped) -> String {
+    return rstd::format("{:.2f} / {:.2f} {}", bytes_in(live, memory_unit), bytes_in(mapped, memory_unit), byte_unit_symbol(memory_unit));
+}
+
+auto rss_overview(const Option<rstd::process::ResidentMemory> &memory) -> String {
+    if (!memory)
+        return "--"_Str;
+    return rstd::format("{:.2f} {}", bytes_in(memory->total_bytes.to_primitive(), memory_unit), byte_unit_symbol(memory_unit));
 }
 
 auto memory_overview(const Option<GpuMemoryUsage> &usage) -> String {
@@ -117,6 +121,43 @@ void draw_chart(Vec<FrameDraw> &draws, Rect rect, slice<Scalar> intervals) {
     }
 }
 } // namespace
+
+auto DiagnosticsOverlay::fill_rss_entries(const rstd::process::ResidentMemory &memory,
+                                          MemoryEntry (&entries)[rss_entries_]) -> bool {
+    if (!memory.breakdown)
+        return false;
+    const auto &breakdown = *memory.breakdown;
+    const auto private_color = Color::from_srgba8(0x70, 0xcf, 0xb3).unwrap();
+    const auto file_color = Color::from_srgba8(0x72, 0xb7, 0xf0).unwrap();
+    const auto shared_color = Color::from_srgba8(0xe9, 0xad, 0x72).unwrap();
+    if (breakdown.is_Linux()) {
+        const auto &counts = breakdown.as_Linux();
+        entries[0] = { "Anon"_str, counts.anonymous_bytes.to_primitive(), private_color };
+        entries[1] = { "File"_str, counts.file_bytes.to_primitive(), file_color };
+        entries[2] = { "Shmem"_str, counts.shared_memory_bytes.to_primitive(), shared_color };
+    } else if (breakdown.is_Windows()) {
+        entries[0] = { "Private"_str, breakdown.as_Windows().private_bytes.to_primitive(), private_color };
+    } else if (breakdown.is_Darwin()) {
+        const auto &counts = breakdown.as_Darwin();
+        entries[0] = { "Internal"_str, counts.internal_bytes.to_primitive(), private_color };
+        entries[1] = { "External"_str, counts.external_bytes.to_primitive(), file_color };
+        entries[2] = { "Reusable"_str, counts.reusable_bytes.to_primitive(), shared_color };
+    }
+
+    auto remaining = memory.total_bytes.to_primitive();
+    for (const auto &entry : entries) {
+        if (entry.bytes > remaining)
+            return false;
+        remaining -= entry.bytes;
+    }
+    if (breakdown.is_Windows())
+        entries[1] = { "Shareable"_str, remaining, shared_color };
+    else if (breakdown.is_Darwin())
+        entries[3] = { "Unclassified"_str, remaining, Color::from_srgba8(0x87, 0x90, 0x9d).unwrap() };
+    else if (remaining)
+        return false;
+    return true;
+}
 
 void DiagnosticsOverlay::draw_text(Vec<FrameDraw> &draws, Option<TextLayout> &cache, ref<str> value, Rect bounds,
                                    Color color, TextAlignment alignment, Scalar size, bool bold) {
@@ -224,24 +265,30 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         }
         ram_entries_.push({ area.label(), bytes, application_colors[index.to_primitive() % 3] });
     }
-    const auto rss = sample.anonymous_rss_bytes ? *sample.anonymous_rss_bytes : Serial {};
-    // Mapped pages need not be resident, so this can underestimate untracked RAM.
-    const auto other_bytes = rss - min(rss, mapped_bytes);
-    ram_entries_.push({ "Other"_str, other_bytes, Color::from_srgba8(0x87, 0x90, 0x9d).unwrap() });
     unsigned ram_categories_shown {};
     for (const auto &entry : ram_entries_.as_slice())
         ram_categories_shown += entry.bytes != 0;
+    MemoryEntry rss_entries[rss_entries_] {};
+    unsigned rss_categories_shown {};
+    if (sample.resident_memory && fill_rss_entries(*sample.resident_memory, rss_entries))
+        for (const auto &entry : rss_entries)
+            rss_categories_shown += entry.bytes != 0;
     const auto legend_columns = available_width >= panel_width ? 2u : 1u;
-    auto breakdown_height = [legend_columns](unsigned categories) {
-        const auto rows = (categories + legend_columns - 1) / legend_columns;
+    const auto rss_legend_columns = rss_entries[3].bytes ? 1u : legend_columns;
+    auto breakdown_height = [](unsigned categories, unsigned columns) {
+        const auto rows = (categories + columns - 1) / columns;
         return 3 * memory_gap + memory_bar_height + rows * row_height;
     };
     auto height = base_height;
-    const auto ram_height = breakdown_height(ram_categories_shown);
+    const auto ram_height = breakdown_height(ram_categories_shown, legend_columns);
     const bool show_ram_breakdown = ram_categories_shown && available_height >= height + ram_height;
     if (show_ram_breakdown)
         height += ram_height;
-    const auto gpu_height = breakdown_height(gpu_categories);
+    const auto rss_height = breakdown_height(rss_categories_shown, rss_legend_columns);
+    const bool show_rss_breakdown = rss_categories_shown && available_height >= height + rss_height;
+    if (show_rss_breakdown)
+        height += rss_height;
+    const auto gpu_height = breakdown_height(gpu_categories, legend_columns);
     const bool show_gpu_breakdown = gpu_categories && available_height >= height + gpu_height;
     if (show_gpu_breakdown)
         height += gpu_height;
@@ -280,21 +327,23 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
     draw_chart(draws, { x, y, width, chart_height }, history);
     y += chart_height + rows_gap;
 
-    constexpr unsigned memory_row = 2, ram_row = 3;
+    constexpr unsigned memory_row = 2, ram_row = 3, rss_row = 4;
     const ref<str> labels[row_count_] {
         "UI / GPU"_str,
         "Items / Batches"_str,
         sample.gpu_memory && sample.gpu_memory->source == GpuMemorySource::Allocator ? "VRAM alloc"_str : "VRAM"_str,
         "RAM"_str,
+        "RSS"_str,
     };
     const String values[row_count_] {
         rstd::format("{} / {} ms", time_value(sample.ui_ms).as_str(), time_value(sample.gpu_ms).as_str()),
         rstd::format("{} / {}", integer_value(sample.items).as_str(), integer_value(sample.batches).as_str()),
         memory_overview(sample.gpu_memory),
-        ram_overview(live_bytes, mapped_bytes, sample.anonymous_rss_bytes),
+        ram_overview(live_bytes, mapped_bytes),
+        rss_overview(sample.resident_memory),
     };
     for (unsigned i = 0; i < row_count_; ++i) {
-        const auto row_label_width = i == ram_row ? Scalar(28) : label_width;
+        const auto row_label_width = i == ram_row || i == rss_row ? Scalar(28) : label_width;
         const auto value_x = x + row_label_width + column_gap;
         const auto value_width = width - row_label_width - column_gap;
         draw_text(draws, rows_[i].label, labels[i], { x, y, row_label_width, row_height }, label_color, TextAlignment::Left, row_font);
@@ -316,8 +365,11 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         }
         if (i == ram_row && show_ram_breakdown) {
             ram_rows_.resize_with(ram_entries_.len(), [] { return Row {}; });
-            draw_memory_breakdown(draws, { x, y, width, ram_height }, ram_entries_.as_slice(), live_bytes + other_bytes,
-                                  legend_columns, ram_rows_.as_mut_slice().as_raw_ptr());
+            draw_memory_breakdown(draws, { x, y, width, ram_height }, ram_entries_.as_slice(), live_bytes, legend_columns, ram_rows_.as_mut_slice().as_raw_ptr());
+            y += ram_height;
+        }
+        if (i == rss_row && show_rss_breakdown) {
+            draw_memory_breakdown(draws, { x, y, width, rss_height }, slice<MemoryEntry>::from_raw_parts(rss_entries, usize(rss_entries_)), sample.resident_memory->total_bytes.to_primitive(), rss_legend_columns, rss_rows_);
         }
     }
     ram_entries_.clear();

@@ -1,7 +1,7 @@
 module vui.host;
 import :frames.worker;
 import vui;
-import vui.process_memory;
+import rstd;
 using namespace rstd::prelude;
 
 namespace vui::host {
@@ -66,13 +66,14 @@ auto ThreadedFrames::set_diagnostic_ram_source(Option<DiagnosticRamSource> sourc
     return true;
 }
 
-void ThreadedFrames::set_diagnostic_surface(const SurfaceInfo &surface) {
+void ThreadedFrames::set_diagnostic_surface(const SurfaceInfo &surface, Insets insets) {
     if (diagnostics_ && diagnostic_surface_ != surface) {
         auto &diagnostics = **diagnostics_;
         diagnostics.intervals_ms.clear();
         diagnostics.completion = None();
     }
     diagnostic_surface_ = surface;
+    diagnostic_insets_ = insets;
 }
 
 void ThreadedFrames::observe_diagnostic_completion(DiagnosticCompletion completion) {
@@ -107,16 +108,16 @@ auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
     sample.gpu_memory = snapshot_.gpu_memory;
     const auto now = clock().now_ns;
     if (!diagnostics.last_memory_sample_ns || now - *diagnostics.last_memory_sample_ns >= 500'000'000) {
-        diagnostics.anonymous_rss_bytes = process_anonymous_rss_bytes();
+        diagnostics.resident_memory = rstd::process::resident_memory().ok();
         diagnostics.memory = memory_stats();
         if (diagnostic_ram_source_)
             diagnostics.application_ram = (**diagnostic_ram_source_)();
         diagnostics.last_memory_sample_ns = Some(Serial(now));
     }
     sample.memory = diagnostics.memory;
-    sample.anonymous_rss_bytes = diagnostics.anonymous_rss_bytes;
+    sample.resident_memory = diagnostics.resident_memory;
     sample.application_ram = diagnostics.application_ram.as_slice();
-    return diagnostics.overlay.draw(diagnostic_surface_, {}, sample);
+    return diagnostics.overlay.draw(diagnostic_surface_, diagnostic_insets_, sample);
 }
 
 ThreadedFrames::~ThreadedFrames() {
