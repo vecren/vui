@@ -1,4 +1,5 @@
 export module vui.image:async_loader;
+import :animation;
 import :loader;
 import :reader;
 import rstd;
@@ -18,6 +19,8 @@ enum class AsyncImageState { Absent,
 struct AsyncImageStamp {
     AsyncImageState status { AsyncImageState::Absent };
     Serial image {}, resident_ticket {};
+    Option<ImageReadStage> error;
+    bool sufficient {}, resident_bound {};
     auto operator==(const AsyncImageStamp &) const -> bool = default;
 };
 
@@ -25,6 +28,11 @@ struct AsyncImageSample {
     AsyncImageState status { AsyncImageState::Absent };
     Option<ImageData> image;
     Option<ImageResidentRequest> resident;
+    Index intrinsic_width {}, intrinsic_height {};
+    Option<ImageReadStage> error;
+    // A smaller fallback can be Ready while another decode is still needed.
+    bool sufficient {};
+    bool resident_bound {};
 
     auto stamp() const -> AsyncImageStamp;
 };
@@ -39,10 +47,19 @@ class AsyncImageInput {
     Option<rstd::bytes::Bytes> bytes_;
     Option<rstd::io::ReadRange> range_;
 
+    AsyncImageInput() = default;
+
   public:
     explicit AsyncImageInput(rstd::bytes::Bytes bytes);
     explicit AsyncImageInput(rstd::io::ReadRange range);
-    auto decode(const ImageDecodeSpec &spec) const -> Result<DecodedImage, ImageReadError>;
+    auto clone() const -> AsyncImageInput;
+    auto decode(const ImageDecodeSpec &spec,
+                rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode)) const
+        -> Result<DecodedImage, ImageReadError>;
+    auto open_animation(const ImageDecodeSpec &spec,
+                        rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode),
+                        ImageAnimationLoop loop = ImageAnimationLoop::Source) const
+        -> Result<ImageAnimation, ImageReadError>;
 };
 
 struct AsyncImageLoaderState;
@@ -69,6 +86,10 @@ struct AsyncImageSource {
     Box<rstd::dyn<Fn<coro<Result<AsyncImageInput, ImageReadError>>(AsyncImageCancellation)>>> open;
     ImageReadOptions options;
     bool allow_gif_first_frame {};
+    bool retain_cpu { true };
+    bool retain_gpu { true };
+    // Runs on the blocking worker after decoding, before publishing pixels.
+    Option<Box<rstd::dyn<Fn<Result<empty, ImageReadError>()>>>> validate;
 };
 
 struct AsyncImageLoaderOptions {
@@ -76,6 +97,10 @@ struct AsyncImageLoaderOptions {
     usize max_sources { 512 };
     unsigned concurrency { 4 };
     Serial retained_bytes { 16 * 1024 * 1024 };
+    // Zero makes opening and decoding share concurrency.
+    unsigned opening_concurrency {};
+    Option<rstd::alloc::SharedAllocator> working_allocator;
+    Option<Arc<rstd::async::Semaphore>> decode_slots;
 };
 
 class AsyncImageLease {
@@ -108,14 +133,18 @@ class AsyncImageLoader {
     ~AsyncImageLoader();
 
     auto sample(const ImageKey &key, const AsyncImageRequest &request) const -> AsyncImageSample;
-    // Equal keys identify interchangeable encoded input and read options.
+    // Equal keys identify interchangeable encoded input, policy, and read options.
     // Omitting source observes results without requesting work.
     auto watch(ImageKey key, AsyncImageRequest request, Option<AsyncImageSource> source,
                AsyncImageStamp seen, Box<rstd::dyn<Fn<void()>>> changed) -> AsyncImageLease;
     void advance();
+    // Cancels work and invalidates outstanding leases for one source.
+    void invalidate(const ImageKey &key);
     // Cancels requests and invalidates the outstanding leases.
     void reset();
     void set_retained_bytes(Serial bytes);
+    void set_surface_generation(Serial generation);
+    void observe_resident(Serial generation, slice<ImageResidentResult> results);
     void observe_resident(slice<ImageResidentResult> results);
     // Counts idle decoded pixels.
     auto stats() const -> ImageLoaderStats;

@@ -50,21 +50,44 @@ class ImageHttpVersion {
     auto fresh() const -> bool;
 };
 
+struct ImageHttpCacheReceiptData;
+
+class ImageHttpCacheReceipt {
+    Arc<ImageHttpCacheReceiptData> state_;
+
+    explicit ImageHttpCacheReceipt(Arc<ImageHttpCacheReceiptData> state);
+    friend struct ImageHttpCacheReceiptData;
+
+  public:
+    ImageHttpCacheReceipt(ImageHttpCacheReceipt &&) noexcept;
+    auto operator=(ImageHttpCacheReceipt &&) noexcept -> ImageHttpCacheReceipt &;
+    ~ImageHttpCacheReceipt();
+    auto clone() const -> ImageHttpCacheReceipt;
+    // Publish only after at least one decode of this response succeeds.
+    auto publish() const -> coro<bool>;
+    // Discard the representation returned to this reader, never its replacement.
+    auto invalidate() const -> coro<bool>;
+};
+
 struct ImageHttpResponse {
     Bytes bytes;
     // Only present for an anonymous, unredirected, reusable response.
     Option<ImageHttpVersion> version;
+    Option<ImageHttpCacheReceipt> cache;
+    bool from_cache {}, revalidated {};
 };
 
 auto image_http_url(ref<str> url) -> bool;
 auto image_http_public_cacheable(ref<str> url, slice<ImageHttpHeader> headers) -> bool;
+enum class ImageHttpCacheMode { Disabled, Default, Bypass };
 struct ImageHttpOptions {
     usize max_encoded_bytes { 32 * 1024 * 1024 };
     // An optional response header that also rules out public reuse.
     String private_response_header;
+    ImageHttpCacheMode cache_mode { ImageHttpCacheMode::Disabled };
 };
 
-// Uses the caller's session and cancellation control without reading or writing a cache.
+// Default uses the caller's configured cache for eligible public requests only.
 auto fetch_image_http(Arc<ncrequest::Session> session, String url,
                       Vec<ImageHttpHeader> headers, Arc<ncrequest::RequestControl> control,
                       ImageHttpOptions options = {}) -> coro<Option<ImageHttpResponse>>;
