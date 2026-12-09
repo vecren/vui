@@ -14,9 +14,9 @@ auto cache_vector() -> MemoryVector<T> {
     return MemoryVector<T>(memory_allocator(MemoryKind::RenderCache));
 }
 
-template <class K, class V>
+template <class K, class V, class A = rstd::alloc::SharedAllocator>
 using RenderMap = rstd::collections::HashMap<K, V, rstd::hash::RandomState,
-                                             ::alloc::collections::DefaultHashEqual<K>, rstd::alloc::SharedAllocator>;
+                                             ::alloc::collections::DefaultHashEqual<K>, A>;
 
 template <class T>
 using RenderTable = rstd::collections::HashTable<T, rstd::alloc::SharedAllocator>;

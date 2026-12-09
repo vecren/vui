@@ -198,6 +198,8 @@ struct DrawStats {
     // Successful descriptor work during preparation, including presentation.
     Serial descriptor_pool_creates {}, descriptor_set_allocations {}, descriptor_update_calls {}, descriptor_writes {};
     Serial descriptor_cache_hits {};
+    // CPU graph scratch usage; these chunks have been returned when prepare finishes.
+    Serial graph_scratch_used_bytes {}, graph_scratch_reserved_bytes {};
 };
 using CpuTiming = vui::CpuTiming;
 enum class GpuTimingStatus { Unsupported,

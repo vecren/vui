@@ -76,6 +76,11 @@ auto Error::resource(Stage stage, vrento::resource::ResourceError cause) -> Erro
 }
 namespace {
 using CpuSample = vui::CpuTimer;
+using GraphScratchArena = ::alloc::BumpArena<rstd::alloc::SharedHeap::SpanAllocator>;
+using GraphScratchAllocator = ::alloc::ArenaAllocator<rstd::alloc::SharedHeap::SpanAllocator>;
+template <class T>
+using GraphScratchVector = Vec<T, GraphScratchAllocator>;
+
 enum class DrawKind {
     Shape,
     Composite,
@@ -206,12 +211,13 @@ struct SampleUse {
     rg::PassId pass;
     Index ordinal {};
 };
+template <class A>
 class SampleMask {
     static constexpr Index word_bits = 64;
-    MemoryVector<rstd::uint64_t> words_ = frame_vector<rstd::uint64_t>();
+    Vec<rstd::uint64_t, A> words_;
 
   public:
-    explicit SampleMask(usize count) {
+    SampleMask(usize count, A allocator) : words_(rstd::move(allocator)) {
         words_.resize(usize((count.to_primitive() + word_bits - 1) / word_bits), 0);
     }
     void clear() {
@@ -3377,8 +3383,9 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
     -> Result<empty, Error> {
     if (coverage.pages.is_empty() && color.pages.is_empty())
         return Ok(empty {});
-    SampleMask used_coverage(coverage.pages.len());
-    Option<SampleMask> used_color;
+    using AtlasSampleMask = SampleMask<rstd::alloc::SharedAllocator>;
+    AtlasSampleMask used_coverage(coverage.pages.len(), memory_allocator(MemoryKind::RenderFrame));
+    Option<AtlasSampleMask> used_color;
     for (const auto &items : frame.items) {
         for (usize draw {}; draw < items.len();) {
             const auto &item = items[draw];
@@ -3387,12 +3394,12 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
                 used_coverage.set(item.resource_index);
             } else if (item.kind == DrawKind::ColorGlyph) {
                 if (!used_color)
-                    used_color = Some(SampleMask(color.pages.len()));
+                    used_color = Some(AtlasSampleMask(color.pages.len(), memory_allocator(MemoryKind::RenderFrame)));
                 used_color->set(item.resource_index);
             }
         }
     }
-    auto prepare = [&](GlyphCache &cache, const SampleMask &used, DrawKind kind) -> Result<empty, Error> {
+    auto prepare = [&](GlyphCache &cache, const AtlasSampleMask &used, DrawKind kind) -> Result<empty, Error> {
         return used.visit([&](Index index) -> Result<empty, Error> {
             auto &page = cache.pages[usize(index)];
             if (!page.gpu) {
@@ -4968,10 +4975,14 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             return fail(Stage::Allocation, result);
     }
     CpuSample graph_assembly(frame.metric(&FrameTimings::graph_shape));
+    const auto heap = rstd_try(try_memory_heap(), Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
+    // Bindings keep their own references. Only the vectors and lookup tables borrow this arena.
+    GraphScratchArena graph_scratch(heap.page_size(), heap.allocator());
+    const auto scratch = graph_scratch.allocator();
     Impl::GraphShape graph;
     constexpr Serial graph_scope = 1;
     using BindingSource = rstd::sync::Arc<dyn<vk::GraphBinding>>;
-    auto binding_sources = frame_vector<BindingSource>();
+    GraphScratchVector<BindingSource> binding_sources(scratch);
     auto add_resource = [&](Impl::GraphShape::Resource resource, BindingSource binding) -> rg::ResourceId {
         const rg::ResourceId id { binding_sources.len().to_primitive() + 1, 1 };
         resource.id = id;
@@ -5020,10 +5031,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         frame.gpu->gradient_data.capacity ? host_buffer(frame.gpu_mut().gradient_data) : rg::ResourceId {};
     const auto effect_uniforms =
         frame.gpu->effect_uniforms.capacity ? host_buffer(frame.gpu_mut().effect_uniforms) : rg::ResourceId {};
-    auto glyph_samples = frame_vector<Index>();
-    auto color_glyph_samples = frame_vector<Index>();
-    auto image_samples = frame_vector<Index>();
-    auto indices_for = [&](DrawKind kind) -> MemoryVector<Index> & {
+    GraphScratchVector<Index> glyph_samples(scratch), color_glyph_samples(scratch), image_samples(scratch);
+    auto indices_for = [&](DrawKind kind) -> GraphScratchVector<Index> & {
         return kind == DrawKind::Glyph ? glyph_samples : kind == DrawKind::ColorGlyph ? color_glyph_samples : image_samples;
     };
     for (usize i {}; i < frame.samples.len(); ++i) {
@@ -5040,12 +5049,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         const auto cache = usize(paint.resource_index);
         return cache < indices.len() ? indices[cache] : DrawSources::none;
     };
-    auto draw_sources = frame_vector<PassDrawSources>();
+    GraphScratchVector<PassDrawSources> draw_sources(scratch);
     draw_sources.reserve(frame.segments.len());
-    SampleMask sampled_pages(frame.samples.len()), sampled_externals(frame.externals.len());
-    auto target_reads = frame_vector<MemoryVector<SampleUse>>();
-    target_reads.resize_with(frame.textures.len(), [] {
-        return frame_vector<SampleUse>();
+    SampleMask sampled_pages(frame.samples.len(), scratch), sampled_externals(frame.externals.len(), scratch);
+    GraphScratchVector<GraphScratchVector<SampleUse>> target_reads(scratch);
+    target_reads.resize_with(frame.textures.len(), [&] {
+        return GraphScratchVector<SampleUse>(scratch);
     });
     for (usize index {}; index < frame.segments.len(); ++index) {
         const auto &segment = frame.segments[index];
@@ -5221,8 +5230,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                 }
         }
         Vec<vk::PassInput> descriptions;
-        auto sample_indices =
-            RenderMap<vrento::fg::ResourceVersion, Index>::make_in(memory_allocator(MemoryKind::RenderFrame));
+        auto sample_indices = RenderMap<vrento::fg::ResourceVersion, Index, GraphScratchAllocator>::make_in(scratch);
         auto sampled = cache_vector<vrento::fg::ResourceVersion>();
         for (const auto &pass : graph.passes) {
             UiDrawPassDesc desc;
@@ -5302,7 +5310,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         rstd_try(bindings.bind({ rg::GraphIndex(index.to_primitive()) }, binding_sources[usize(id.value - 1)].clone()),
                  Err(Error::graph(rstd::move(_e))));
     }
-    auto inputs = frame_vector<vk::PassFrameBinding>();
+    GraphScratchVector<vk::PassFrameBinding> inputs(scratch);
+    inputs.reserve(frame.segments.len());
     Option<rstd::sync::Arc<ClipScissors>> scissors;
     if (options.scissor && !coverage.is_empty())
         scissors = Some(rstd::sync::Arc<ClipScissors>::make_in(memory_allocator(MemoryKind::RenderFrame),
@@ -5369,6 +5378,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         auto stats = (*frame.pass_stats)->lock().unwrap();
         stats->descriptor_pool_creates += preparation->descriptor_allocations.pools;
         stats->descriptor_set_allocations += preparation->descriptor_allocations.sets;
+        const auto scratch_stats = graph_scratch.stats();
+        stats->graph_scratch_used_bytes = scratch_stats.used_bytes.to_primitive();
+        stats->graph_scratch_reserved_bytes = scratch_stats.reserved_bytes.to_primitive();
         frame.timings.draw_prepare = preparation->draw_prepare;
         frame.timings.descriptor_prepare = preparation->descriptor_prepare;
     }
