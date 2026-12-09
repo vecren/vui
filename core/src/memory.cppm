@@ -17,6 +17,8 @@ using MemoryVector = ::alloc::vec::Vec<T, rstd::alloc::SharedAllocator>;
 struct MemoryAreaStats {
     Serial live_bytes {}, peak_bytes {}, reserved_bytes {}, idle_bytes {};
     Serial allocations {}, reuses {};
+    Serial live_block_bytes {}, metadata_bytes {}, slabs {}, cached_block_bytes {};
+    bool initialized {};
 };
 
 struct MemoryStats {
@@ -26,6 +28,7 @@ struct MemoryStats {
     Serial pool_free_bytes {};
 };
 
+auto memory_kind_name(MemoryKind kind) -> rstd::ref<rstd::str>;
 auto memory_allocator(MemoryKind kind) -> rstd::alloc::SharedAllocator;
 auto memory_stats() -> MemoryStats;
 void trim_memory(MemoryKind kind);
