@@ -7,21 +7,58 @@ using namespace rstd::alloc;
 
 namespace vui {
 namespace {
-using Root = rstd::sync::Arc<VirtualMemoryAllocator>;
+using AreaTracker = SharedTrackingAllocator<SharedPoolAllocator>;
+
+auto memory_heap_slot() -> const rstd::sync::OnceLock<SharedHeap> & {
+    static const rstd::sync::OnceLock<SharedHeap> heap;
+    return heap;
+}
+
+struct PoolBinding {
+    MemoryKind owner;
+    Option<ref<str>> shared_name;
+};
+
+auto pool_binding(MemoryKind kind) -> PoolBinding {
+    switch (kind) {
+    case MemoryKind::Document:
+    case MemoryKind::Composition:
+        return { MemoryKind::Document, Some("document_composition"_str) };
+    case MemoryKind::Scene:
+    case MemoryKind::DisplayList:
+        return { MemoryKind::Scene, Some("scene_display_list"_str) };
+    default:
+        return { kind, None() };
+    }
+}
 
 auto pool_options(MemoryKind kind, usize page_size) -> PoolOptions {
     PoolOptions options {
+        .retained_bytes = usize(),
         .size_classes = PoolSizeClasses::Fine,
         .target_blocks_per_slab = usize(32),
         .slab_granularity = page_size
     };
+    static const bool compact_slabs = [] {
+        const auto value = rstd::env::var("VUI_MEMORY_COMPACT_SLABS"_str);
+        return value.is_err() || value->as_str() != "0"_str;
+    }();
+    static const bool prefer_fuller_slabs =
+        rstd::env::var("VUI_MEMORY_DENSE_SLABS"_str).is_ok_and([](const auto &value) {
+            return value.as_str() == "1"_str;
+        });
+    if (compact_slabs) {
+        options.min_slab_bytes = page_size;
+        options.target_blocks_per_slab = usize(16);
+        options.slab_bytes = (usize(96 * 1024) / page_size).max(usize(1)) * page_size;
+    }
+    if (prefer_fuller_slabs)
+        options.slab_selection = PoolSlabSelection::PreferFuller;
     switch (kind) {
     case MemoryKind::FramePlan:
     case MemoryKind::FramePlanner:
     case MemoryKind::Document:
     case MemoryKind::Scene:
-    case MemoryKind::DisplayList:
-    case MemoryKind::Composition:
     case MemoryKind::RenderFrame:
     case MemoryKind::RenderCache:
     case MemoryKind::Text:
@@ -35,19 +72,30 @@ auto pool_options(MemoryKind kind, usize page_size) -> PoolOptions {
 }
 
 struct Area {
-    SharedPoolAllocator pool;
     SharedAllocator allocator;
-
-    explicit Area(const Root &root, MemoryKind kind)
-        : pool(SharedPoolAllocator::try_make_in(
-                   root.clone(), pool_options(kind, root->page_size()), root.clone())
-                   .unwrap()),
-          allocator(SharedAllocator::try_make_in(root.clone(), pool.clone()).unwrap()) {}
+    Option<AreaTracker::Observer> tracker;
 };
 
 struct Memory {
-    Root root = Root::make_in(VirtualMemoryAllocator {});
+    rstd::sync::OnceLock<SharedPoolAllocator> pools[unsigned(MemoryKind::Count)];
     rstd::sync::OnceLock<Area> areas[unsigned(MemoryKind::Count)];
+
+    auto create_area(MemoryKind kind) const -> Area {
+        const auto binding = pool_binding(kind);
+        const auto heap = try_memory_heap().unwrap();
+        const auto pool = pools[unsigned(binding.owner)].get_or_init([&] {
+            return SharedPoolAllocator::try_make_in(
+                       heap.allocator(), pool_options(binding.owner, heap.page_size()), heap.allocator())
+                .unwrap();
+        });
+        if (binding.shared_name) {
+            auto tracker = AreaTracker::try_make_in(heap.allocator(), pool->clone()).unwrap();
+            auto observer = tracker.downgrade();
+            auto allocator = SharedAllocator::try_make_in(heap.allocator(), rstd::move(tracker)).unwrap();
+            return { rstd::move(allocator), Some(rstd::move(observer)) };
+        }
+        return { SharedAllocator::try_make_in(heap.allocator(), pool->clone()).unwrap(), None() };
+    }
 };
 
 auto memory() -> Memory & {
@@ -55,10 +103,9 @@ auto memory() -> Memory & {
     return instance;
 }
 
-auto slot(MemoryKind kind) -> const rstd::sync::OnceLock<Area> & {
+void validate_memory_kind(MemoryKind kind) {
     if (unsigned(kind) >= unsigned(MemoryKind::Count))
         rstd::panic("invalid memory area");
-    return memory().areas[unsigned(kind)];
 }
 }
 
@@ -70,13 +117,35 @@ auto memory_kind_name(MemoryKind kind) -> ref<str> {
         "host"_str, "cpu_raster"_str, "localization"_str, "vulkan_host"_str
     };
     static_assert(sizeof(names) / sizeof(names[0]) == unsigned(MemoryKind::Count));
-    if (unsigned(kind) >= unsigned(MemoryKind::Count))
-        rstd::panic("invalid memory area");
+    validate_memory_kind(kind);
     return names[unsigned(kind)];
 }
 
+auto memory_pool_name(MemoryKind kind) -> ref<str> {
+    const auto binding = pool_binding(kind);
+    if (binding.shared_name)
+        return *binding.shared_name;
+    return memory_kind_name(binding.owner);
+}
+
+auto try_memory_heap() -> Result<SharedHeap, AllocError> {
+    const auto &slot = memory_heap_slot();
+    if (const auto existing = slot.get())
+        return Ok((*existing)->clone());
+    auto heap = SharedHeap::try_make();
+    if (heap.is_ok())
+        (void)slot.set(heap.unwrap_unchecked());
+    if (const auto existing = slot.get())
+        return Ok((*existing)->clone());
+    return Err(AllocError {});
+}
+
 auto memory_allocator(MemoryKind kind) -> SharedAllocator {
-    const auto area = slot(kind).get_or_init([kind] { return Area(memory().root, kind); });
+    validate_memory_kind(kind);
+    const auto &owner = memory();
+    const auto area = owner.areas[unsigned(kind)].get_or_init([&] {
+        return owner.create_area(kind);
+    });
     return area->allocator.clone();
 }
 
@@ -87,32 +156,64 @@ auto memory_stats() -> MemoryStats {
         const auto area = owner.areas[i].get();
         if (!area)
             continue;
-        const auto stats = (*area)->pool.statistics();
-        result.areas[i] = {
-            .live_bytes = stats.live_bytes.to_primitive(),
-            .peak_bytes = stats.peak_live_bytes.to_primitive(),
-            .reserved_bytes = stats.reserved_bytes.to_primitive(),
-            .idle_bytes = stats.retained_bytes.to_primitive(),
-            .allocations = stats.allocations.to_primitive(),
-            .reuses = stats.reuses.to_primitive(),
-            .live_block_bytes = stats.live_block_bytes.to_primitive(),
-            .metadata_bytes = stats.metadata_bytes.to_primitive(),
-            .slabs = stats.slabs.to_primitive(),
-            .cached_block_bytes = stats.cached_block_bytes.to_primitive(),
-            .initialized = true
-        };
-        result.pool_free_bytes += stats.reserved_bytes.saturating_sub(stats.live_block_bytes).to_primitive();
+        const auto pool_kind = pool_binding(MemoryKind(i)).owner;
+        auto &pool = result.pools[unsigned(pool_kind)];
+        if (!pool.initialized) {
+            pool.usage = owner.pools[unsigned(pool_kind)].get().unwrap()->statistics();
+            pool.initialized = true;
+            result.pool_free_bytes += pool.usage.free_bytes().to_primitive();
+        }
+
+        auto &stats = result.areas[i];
+        stats.pool = pool_kind;
+        stats.initialized = true;
+        if (const auto &tracker = (*area)->tracker) {
+            const auto tracked = tracker->snapshot().unwrap();
+            stats.live_bytes = tracked.live_bytes.to_primitive();
+            stats.peak_bytes = tracked.peak_live_bytes.to_primitive();
+            stats.allocations = tracked.allocations.to_primitive();
+            stats.deallocations = Some(Serial(tracked.deallocations.to_primitive()));
+        } else {
+            stats.live_bytes = pool.usage.live_bytes.to_primitive();
+            stats.peak_bytes = pool.usage.peak_live_bytes.to_primitive();
+            stats.allocations = pool.usage.allocations.to_primitive();
+        }
     }
-    const auto stats = owner.root->statistics();
-    result.mapped_bytes = stats.mapped_bytes.to_primitive();
-    result.peak_mapped_bytes = stats.mapped_bytes_peak.to_primitive();
-    result.mappings = stats.mappings.to_primitive();
-    result.mapping_allocations = stats.allocation_calls.to_primitive();
+    if (const auto heap = memory_heap_slot().get()) {
+        const auto stats = (*heap)->statistics();
+        result.mapped_bytes = stats.mapped_bytes.to_primitive();
+        result.peak_mapped_bytes = stats.peak_mapped_bytes.to_primitive();
+        result.mappings = stats.mappings.to_primitive();
+        result.mapping_allocations = stats.mapping_allocations.to_primitive();
+        result.heap_reserved_bytes = stats.reserved_bytes.to_primitive();
+        result.heap_retained_bytes = stats.retained_bytes.to_primitive();
+        result.heap_free_bytes = stats.free_bytes.to_primitive();
+        result.heap_metadata_bytes = stats.metadata_bytes.to_primitive();
+    }
     return result;
 }
 
+auto memory_pool_snapshot(MemoryKind kind) -> Option<PoolSnapshot> {
+    validate_memory_kind(kind);
+    const auto pool_kind = pool_binding(kind).owner;
+    return memory().pools[unsigned(pool_kind)].get().map([](auto pool) {
+        return pool->snapshot();
+    });
+}
+
+auto memory_heap_snapshot() -> Option<PageAllocatorSnapshot> {
+    return memory_heap_slot().get().map([](auto heap) {
+        return heap->snapshot();
+    });
+}
+
 void trim_memory(MemoryKind kind) {
-    if (const auto area = slot(kind).get())
-        (void)(*area)->pool.trim();
+    validate_memory_kind(kind);
+    const auto pool_kind = pool_binding(kind).owner;
+    if (const auto pool = memory().pools[unsigned(pool_kind)].get()) {
+        (void)(*pool)->trim();
+        if (const auto heap = memory_heap_slot().get())
+            (void)(*heap)->trim();
+    }
 }
 }

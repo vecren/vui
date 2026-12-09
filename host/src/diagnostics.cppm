@@ -9,14 +9,22 @@ class DiagnosticRamArea {
     String label_;
     Serial live_bytes_, mapped_bytes_;
     Option<MemoryKind> vui_kind_;
+    Option<Serial> shared_pool_free_bytes_;
 
-    DiagnosticRamArea(String label, Serial live_bytes, Serial mapped_bytes, Option<MemoryKind> vui_kind)
-        : label_(rstd::move(label)), live_bytes_(live_bytes), mapped_bytes_(mapped_bytes), vui_kind_(vui_kind) {}
+    DiagnosticRamArea(String label, Serial live_bytes, Serial mapped_bytes, Option<MemoryKind> vui_kind,
+                      Option<Serial> shared_pool_free_bytes = {})
+        : label_(rstd::move(label)), live_bytes_(live_bytes), mapped_bytes_(mapped_bytes), vui_kind_(vui_kind),
+          shared_pool_free_bytes_(shared_pool_free_bytes) {}
 
   public:
     // Both byte counts are outside Vui's memory_stats().
     static auto independent(String label, Serial live_bytes, Serial mapped_bytes) -> DiagnosticRamArea {
         return DiagnosticRamArea(rstd::move(label), live_bytes, mapped_bytes, None());
+    }
+    // Adds a distinct pool backed by the heap whose mappings memory_stats() already includes.
+    static auto from_shared_heap(String label, const rstd::alloc::PoolStatistics &pool) -> DiagnosticRamArea {
+        return DiagnosticRamArea(rstd::move(label), Serial(pool.live_bytes.to_primitive()), 0, None(),
+                                 Some(Serial(pool.free_bytes().to_primitive())));
     }
     // Attributes a portion of memory_allocator(kind)'s existing live bytes.
     static auto from_vui(String label, MemoryKind kind, Serial live_bytes) -> DiagnosticRamArea {
@@ -27,6 +35,7 @@ class DiagnosticRamArea {
     auto live_bytes() const -> Serial { return live_bytes_; }
     auto mapped_bytes() const -> Serial { return mapped_bytes_; }
     auto vui_kind() const -> Option<MemoryKind> { return vui_kind_; }
+    auto shared_pool_free_bytes() const -> Option<Serial> { return shared_pool_free_bytes_; }
 };
 using DiagnosticRamSource = Box<dyn<rstd::Fn<Vec<DiagnosticRamArea>()>>>;
 }
