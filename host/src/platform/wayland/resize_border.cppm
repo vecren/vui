@@ -10,6 +10,9 @@ namespace vui::host::detail {
 inline constexpr int resize_border_width = 6;
 inline constexpr int resize_corner_extent = 16;
 inline constexpr unsigned all_resize_edges = ChromeTop | ChromeBottom | ChromeLeft | ChromeRight;
+inline constexpr unsigned resize_regions[] { ChromeTop, ChromeBottom, ChromeLeft, ChromeRight,
+                                           ChromeTop | ChromeLeft, ChromeTop | ChromeRight,
+                                           ChromeBottom | ChromeLeft, ChromeBottom | ChromeRight };
 
 auto resize_region_bounds(unsigned edges, Size size, unsigned enabled) -> Rect {
     if ((edges & enabled) != edges || size.width <= 0 || size.height <= 0)
@@ -36,6 +39,13 @@ auto resize_region_bounds(unsigned edges, Size size, unsigned enabled) -> Rect {
     }
 }
 
+constexpr auto resize_insets(unsigned enabled) -> Insets {
+    return { enabled & ChromeLeft ? Scalar(resize_corner_extent) : 0,
+             enabled & ChromeTop ? Scalar(resize_corner_extent) : 0,
+             enabled & ChromeRight ? Scalar(resize_corner_extent) : 0,
+             enabled & ChromeBottom ? Scalar(resize_corner_extent) : 0 };
+}
+
 auto resize_region_edges(unsigned edges, Point local, Size size, unsigned enabled) -> unsigned {
     const auto region = resize_region_bounds(edges, size, enabled);
     if (!region.width || !region.height || !Rect { 0, 0, region.width, region.height }.contains(local))
@@ -53,6 +63,17 @@ auto resize_region_edges(unsigned edges, Point local, Size size, unsigned enable
     return edges & enabled;
 }
 
+auto resize_edges_at(Point position, Size size, unsigned enabled) -> unsigned {
+    if (!enabled || Rect { 0, 0, size.width, size.height }.contains(position))
+        return 0;
+    for (const auto edges : resize_regions) {
+        const auto bounds = resize_region_bounds(edges, size, enabled);
+        if (bounds.width > 0 && bounds.height > 0 && bounds.contains(position))
+            return resize_region_edges(edges, { position.x - bounds.x, position.y - bounds.y }, size, enabled);
+    }
+    return 0;
+}
+
 class WaylandResizeBorder {
     struct Region {
         unsigned edges;
@@ -62,10 +83,13 @@ class WaylandResizeBorder {
         ffi::wl_buffer *buffer {};
         Rect bounds;
     };
-    Region regions_[8] { { ChromeTop }, { ChromeBottom }, { ChromeLeft }, { ChromeRight }, { ChromeTop | ChromeLeft }, { ChromeTop | ChromeRight }, { ChromeBottom | ChromeLeft }, { ChromeBottom | ChromeRight } };
+    Region regions_[sizeof resize_regions / sizeof *resize_regions] {};
 
   public:
-    WaylandResizeBorder() = default;
+    WaylandResizeBorder() {
+        for (unsigned i = 0; i < sizeof resize_regions / sizeof *resize_regions; ++i)
+            regions_[i].edges = resize_regions[i];
+    }
     WaylandResizeBorder(const WaylandResizeBorder &) = delete;
     ~WaylandResizeBorder() { close(); }
 

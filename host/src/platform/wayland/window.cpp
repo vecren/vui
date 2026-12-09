@@ -57,18 +57,23 @@ void WaylandWindow::setup_fractional() {
         scale_failed_ = true;
         return;
     }
-    viewport_ = viewport;
+    {
+        auto lock = appearance_ack_.lock().unwrap();
+        viewport_ = viewport;
+    }
     fractional_ = fractional;
-    ffi::viewport_destination(viewport_, rstd::int32_t(width_), rstd::int32_t(height_));
-    if (ffi::wl_surface_get_version(surface_) >= ffi::WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)
-        ffi::wl_surface_set_buffer_scale(surface_, 1);
+    if (!manages_surface_geometry()) {
+        ffi::viewport_destination(viewport_, rstd::int32_t(width_), rstd::int32_t(height_));
+        if (ffi::wl_surface_get_version(surface_) >= ffi::WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)
+            ffi::wl_surface_set_buffer_scale(surface_, 1);
+    }
     mark_geometry_changed();
 }
 
 void WaylandWindow::update_scale() {
     if (!surface_)
         return;
-    if (viewport_ && viewport_ != appearance_viewport_)
+    if (viewport_ && !manages_surface_geometry())
         ffi::viewport_destination(viewport_, rstd::int32_t(width_), rstd::int32_t(height_));
     if (fractional_) {
         if (!valid_scale(scale_numerator_, width_, height_))
@@ -86,7 +91,8 @@ void WaylandWindow::update_scale() {
     if (scale_numerator_ == numerator)
         return;
     scale_numerator_ = rstd::uint32_t(numerator);
-    ffi::wl_surface_set_buffer_scale(surface_, scale);
+    if (!manages_surface_geometry())
+        ffi::wl_surface_set_buffer_scale(surface_, scale);
     mark_geometry_changed();
 }
 
@@ -173,7 +179,9 @@ void WaylandWindow::apply_configure(bool pace) {
     apply_geometry(next);
     if (manages_surface_geometry()) {
         auto ack = appearance_ack_.lock().unwrap();
-        *ack = Some(ConfigureAck { revision_ + 1, pending_->serial, next.activated, floating(), allowed_resize_edges() });
+        // A mapped resize border can retain pointer focus after the compositor's resize grab ends.
+        const auto edges = next.resizing ? 0u : allowed_resize_edges();
+        *ack = Some(ConfigureAck { revision_ + 1, pending_->serial, next.activated, floating(), edges });
         configure_redraw_ = true;
     }
     pending_ = None();
@@ -246,13 +254,17 @@ void WaylandWindow::resize(void *data, ffi::xdg_toplevel *, rstd::int32_t width,
                 next.tiled |= ffi::XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
         }
     }
-    const bool restoring = (self.fullscreen_ || self.maximized_) && !(next.fullscreen || next.maximized);
-    auto previous_width = self.pending_.is_some() ? self.pending_->state.width : self.width_;
-    auto previous_height = self.pending_.is_some() ? self.pending_->state.height : self.height_;
-    next.width = width > 0 ? rstd::uint32_t(width) : restoring ? self.windowed_width_
-                                                               : previous_width;
-    next.height = height > 0 ? rstd::uint32_t(height) : restoring ? self.windowed_height_
-                                                                  : previous_height;
+    const bool applied_expanded = self.fullscreen_ || self.maximized_;
+    const auto *pending = self.pending_ ? &self.pending_->state : nullptr;
+    const bool previous_expanded = pending ? pending->fullscreen || pending->maximized : applied_expanded;
+    auto previous_width = pending ? pending->width : self.width_;
+    auto previous_height = pending ? pending->height : self.height_;
+    if (previous_expanded && !(next.fullscreen || next.maximized)) {
+        previous_width = applied_expanded ? self.windowed_width_ : self.width_;
+        previous_height = applied_expanded ? self.windowed_height_ : self.height_;
+    }
+    next.width = width > 0 ? rstd::uint32_t(width) : previous_width;
+    next.height = height > 0 ? rstd::uint32_t(height) : previous_height;
 }
 
 void WaylandWindow::capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array *values) {
@@ -339,17 +351,21 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
         ffi::server_side(decoration_);
     }
     if (decoration != WindowDecoration::System) {
-        resize_border_.open(connection_, surface_);
         connection_.input().set_chrome_handler(
             this,
-            [](void *data, ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position, PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) {
-                return static_cast<WaylandWindow *>(data)->chrome_input(seat, surface, type, position, button, serial, time);
+            [](void *data, ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
+               const WaylandInputGeometry *geometry, PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) {
+                return static_cast<WaylandWindow *>(data)->chrome_input(seat, surface, type, position, geometry, button,
+                                                                        serial, time);
             },
             [](void *data, ffi::wl_surface *surface) {
-                return static_cast<WaylandWindow *>(data)->resize_border_.edges(surface) != 0;
+                return static_cast<WaylandWindow *>(data)->resize_border_.lock().unwrap()->edges(surface) != 0;
             },
-            [](void *data, ffi::wl_surface *surface, Point position) {
-                return static_cast<WaylandWindow *>(data)->resize_edges(surface, position);
+            [](void *data, ffi::wl_surface *surface, Point position, const WaylandInputGeometry *geometry) {
+                return static_cast<WaylandWindow *>(data)->resize_edges(surface, position, geometry);
+            },
+            [](void *data) {
+                return static_cast<WaylandWindow *>(data)->content_geometry();
             });
     }
     set_toplevel_icon(connection_, toplevel_, icon);
@@ -428,13 +444,45 @@ auto WaylandWindow::corners() const -> CornerRadii {
     return { radius, radius, radius, radius };
 }
 
-void WaylandWindow::enable_appearance() {
-    if (appearance_enabled_)
-        return;
-    appearance_viewport_ = viewport_;
-    presented_floating_ = floating();
-    appearance_enabled_ = true;
-    mark_geometry_changed();
+void WaylandWindow::configure_presentation(bool transparent) {
+    auto borders = resize_border_.lock().unwrap();
+    if (!transparent && !borders->available())
+        borders->open(connection_, surface_);
+    if (appearance_enabled_ != transparent) {
+        appearance_enabled_ = transparent;
+        mark_geometry_changed();
+    }
+}
+
+void WaylandWindow::composite_alpha_changed(VkCompositeAlphaFlagBitsKHR alpha) {
+    *pending_transparency_.lock().unwrap() = Some(alpha == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+}
+
+auto WaylandWindow::surface_info() const -> SurfaceInfo {
+    SurfaceInfo info { { Scalar(width_), Scalar(height_) }, scale(), revision_ + 1,
+                       Some(PixelSize { pixel_width(), pixel_height() }), corners() };
+    if (appearance_enabled_ && configured()) {
+        const auto insets = resize_insets(allowed_resize_edges());
+        const auto scaled = [&](Scalar position) {
+            return Index(pixels(rstd::uint32_t(position), scale_numerator_));
+        };
+        const auto x = scaled(insets.left), y = scaled(insets.top);
+        info.pixel_size = Some(PixelSize { scaled(insets.left + width_) - x, scaled(insets.top + height_) - y });
+        info.presentation = Some(SurfacePresentation {
+            { scaled(insets.left + width_ + insets.right), scaled(insets.top + height_ + insets.bottom) },
+            x, y, insets });
+    }
+    return info;
+}
+
+auto WaylandWindow::buffer_extent() const -> VkExtent2D {
+    const auto info = surface_info();
+    const auto pixels = info.presentation ? info.presentation->extent : *info.pixel_size;
+    return { pixels.width, pixels.height };
+}
+
+auto WaylandWindow::content_geometry() const -> Option<WaylandInputGeometry> {
+    return *committed_geometry_.lock().unwrap();
 }
 
 void WaylandWindow::prepare_frame(SurfaceInfo info) {
@@ -451,6 +499,17 @@ void WaylandWindow::prepare_frame(SurfaceInfo info) {
     }
 }
 
+void WaylandWindow::accept_frame(SurfaceInfo info) {
+    auto geometry = committed_geometry_.lock().unwrap();
+    if (info.presentation) {
+        const auto insets = info.presentation->insets;
+        *geometry = Some(WaylandInputGeometry { { insets.left, insets.top, info.logical_size.width, info.logical_size.height },
+                                               prepared_appearance_.resize_edges, info.generation });
+    } else {
+        *geometry = None();
+    }
+}
+
 void WaylandWindow::reject_frame(SurfaceInfo info) {
     auto pacing = frame_pacing_.lock().unwrap();
     if (pacing->generation && pacing->generation == info.generation && pacing->callback)
@@ -458,8 +517,10 @@ void WaylandWindow::reject_frame(SurfaceInfo info) {
 }
 
 void WaylandWindow::prepare_appearance(SurfaceInfo info) {
+    ffi::wp_viewport *viewport;
     {
         auto ack = appearance_ack_.lock().unwrap();
+        viewport = viewport_;
         if (*ack && info.generation >= (*ack)->generation) {
             // A queued frame from the previous swapchain must not consume this configure.
             ffi::xdg_surface_ack_configure(xdg_, (*ack)->serial);
@@ -469,29 +530,52 @@ void WaylandWindow::prepare_appearance(SurfaceInfo info) {
             *ack = None();
         }
     }
-    const Appearance next { rstd::int32_t(info.logical_size.width), rstd::int32_t(info.logical_size.height), appearance_enabled_ ? info.corners.top_left : 0 };
-    resize_border_.prepare({ Scalar(next.width), Scalar(next.height) }, presented_resize_edges_);
-    if (appearance_enabled_)
-        shadow_.prepare(connection_, surface_, next.width, next.height, next.radius, shadow_style_, presented_floating_, presented_activated_);
-    if (next == presented_appearance_)
+    const auto margins = info.presentation ? Some(info.presentation->insets) : None<Insets>();
+    const auto insets = margins ? *margins : Insets {};
+    const auto edges = (insets.left > 0 ? unsigned(ChromeLeft) : 0u) |
+                       (insets.top > 0 ? unsigned(ChromeTop) : 0u) |
+                       (insets.right > 0 ? unsigned(ChromeRight) : 0u) |
+                       (insets.bottom > 0 ? unsigned(ChromeBottom) : 0u);
+    const auto width = rstd::int32_t(info.logical_size.width);
+    const auto height = rstd::int32_t(info.logical_size.height);
+    const auto x = rstd::int32_t(insets.left), y = rstd::int32_t(insets.top);
+    const auto radius = info.corners.top_left;
+    resize_border_.lock().unwrap()->prepare(info.logical_size, margins ? 0u : presented_resize_edges_);
+    shadow_.prepare(connection_, surface_, width, height, radius, shadow_style_, margins && presented_floating_,
+                    presented_activated_, x, y);
+
+    const Appearance next { width, height, radius, margins, viewport, info.scale, edges };
+    if (next == prepared_appearance_)
         return;
-    presented_appearance_ = next;
-    const auto [width, height, radius] = next;
-    if (appearance_viewport_)
-        ffi::viewport_destination(appearance_viewport_, width, height);
-    ffi::xdg_surface_geometry(xdg_, width, height);
-    if (radius == 0) {
+    if (ffi::wl_surface_get_version(surface_) >= ffi::WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION &&
+        (next.scale != prepared_appearance_.scale || next.viewport != prepared_appearance_.viewport))
+        ffi::wl_surface_set_buffer_scale(surface_, viewport ? 1 : rstd::int32_t(info.scale));
+    prepared_appearance_ = next;
+    if (viewport)
+        ffi::viewport_destination(viewport, width + x + rstd::int32_t(insets.right),
+                                 height + y + rstd::int32_t(insets.bottom));
+    ffi::xdg_surface_geometry(xdg_, x, y, width, height);
+    if (radius == 0 && !margins) {
         ffi::wl_surface_input_region(surface_, nullptr);
     } else if (auto region = ffi::wl_region_create(connection_.compositor())) {
         const auto rows = int(__builtin_ceil(radius - .5));
         if (height > 2 * rows)
-            ffi::wl_region_add(region, 0, rows, width, height - 2 * rows);
-        for (int y = 0; y < rows; ++y) {
-            const auto dy = radius - y - .5;
+            ffi::wl_region_add(region, x, y + rows, width, height - 2 * rows);
+        for (int row = 0; row < rows; ++row) {
+            const auto dy = radius - row - .5;
             const auto inset = int(radius - __builtin_sqrt(radius * radius - dy * dy) + .5);
-            ffi::wl_region_add(region, inset, y, width - 2 * inset, 1);
-            ffi::wl_region_add(region, inset, height - 1 - y, width - 2 * inset, 1);
+            if (width > 2 * inset) {
+                ffi::wl_region_add(region, x + inset, y + row, width - 2 * inset, 1);
+                ffi::wl_region_add(region, x + inset, y + height - 1 - row, width - 2 * inset, 1);
+            }
         }
+        if (margins)
+            for (const auto edge : resize_regions) {
+                const auto bounds = resize_region_bounds(edge, info.logical_size, edges);
+                if (bounds.width > 0 && bounds.height > 0)
+                    ffi::wl_region_add(region, x + rstd::int32_t(bounds.x), y + rstd::int32_t(bounds.y),
+                                       rstd::int32_t(bounds.width), rstd::int32_t(bounds.height));
+            }
         ffi::wl_surface_input_region(surface_, region);
         ffi::wl_region_destroy(region);
     }
@@ -514,12 +598,24 @@ auto WaylandWindow::set_chrome_regions(slice<WindowChromeRegion> regions, Serial
     return Ok(empty {});
 }
 
-auto WaylandWindow::resize_edges(ffi::wl_surface *surface, Point position) const -> unsigned {
-    return resize_region_edges(resize_border_.edges(surface), position, { Scalar(width_), Scalar(height_) }, allowed_resize_edges());
+auto WaylandWindow::resize_edges(ffi::wl_surface *surface, Point position,
+                                 const WaylandInputGeometry *geometry) const -> unsigned {
+    const auto enabled = allowed_resize_edges();
+    if (geometry) {
+        const auto bounds = geometry->bounds;
+        return resize_edges_at(position, { bounds.width, bounds.height }, geometry->resize_edges & enabled);
+    }
+    const Size size { Scalar(width_), Scalar(height_) };
+    const auto borders = resize_border_.lock().unwrap();
+    // The compositor can keep the pointer on the content surface after a fallback border resize.
+    if (surface == surface_)
+        return borders->available() ? resize_edges_at(position, size, enabled) : 0u;
+    return resize_region_edges(borders->edges(surface), position, size, enabled);
 }
 
 auto WaylandWindow::chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
-                                 PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) -> bool {
+                                 const WaylandInputGeometry *geometry, PointerButton button, rstd::uint32_t serial,
+                                 rstd::uint32_t time) -> bool {
     if (type == ChromeInput::Cancel || !toplevel_ || !seat || !configured_ || fullscreen_ || suspended_) {
         caption_.cancel();
         return false;
@@ -531,7 +627,8 @@ auto WaylandWindow::chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, C
         return false;
     }
 
-    const bool have_regions = surface == surface_ && chrome_generation_ == revision_ + 1;
+    const bool have_regions = surface == surface_ && chrome_generation_ == revision_ + 1 &&
+                              (!geometry || geometry->generation == chrome_generation_);
     const bool over_caption = have_regions && Rect { 0, 0, Scalar(width_), Scalar(height_) }.contains(position) &&
                               window_chrome_role_at(chrome_regions_.as_slice(), position) == WindowChromeRole::Drag;
     if (type == ChromeInput::Move) {
@@ -560,18 +657,19 @@ auto WaylandWindow::chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, C
     }
     caption_.cancel();
 
-    if (surface != surface_) {
-        if (button != PointerButton::Primary)
-            return false;
-        if (auto edges = resize_edges(surface, position)) {
+    if (button == PointerButton::Primary) {
+        if (auto edges = resize_edges(surface, position, geometry)) {
             ffi::xdg_toplevel_resize(toplevel_, seat, serial, edges);
             return true;
         }
-        return false;
     }
+    if (surface != surface_)
+        return false;
     if (button == PointerButton::Secondary && over_caption &&
         (ffi::xdg_toplevel_get_version(toplevel_) < 5 || menu_capability_ == Some(true))) {
-        ffi::xdg_toplevel_show_window_menu(toplevel_, seat, serial, rstd::int32_t(position.x), rstd::int32_t(position.y));
+        const auto content = geometry ? geometry->bounds : Rect {};
+        ffi::xdg_toplevel_show_window_menu(toplevel_, seat, serial, rstd::int32_t(position.x + content.x),
+                                          rstd::int32_t(position.y + content.y));
         return true;
     }
     if (type == ChromeInput::TouchPress && over_caption) {
@@ -596,6 +694,9 @@ auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, Serial obse
     -> Result<empty, gpu::Error> {
     auto native_display = display();
     auto &input = connection_.input();
+    if (auto transparent = pending_transparency_.lock().unwrap()->take())
+        configure_presentation(*transparent);
+    input.update_content_geometry();
     bool dispatched_events {};
     while (ffi::wl_display_prepare_read(native_display) != 0) {
         auto dispatched = ffi::wl_display_dispatch_pending(native_display);
@@ -630,6 +731,7 @@ auto WaylandWindow::wait_for_events(Index milliseconds, int wake_fd, Serial obse
         ffi::wl_display_cancel_read(native_display);
     }
     apply_configure();
+    input.update_content_geometry();
     input.clipboard().drain();
     redraw |= rstd::exchange(configure_redraw_, false);
     redraw = redraw || input.has_input() || display_revision() != observed_display_revision;
@@ -776,11 +878,12 @@ void WaylandWindow::close() {
     clear_frame_signal();
     clear_resize_frame();
     reset_frame_pacing();
-    resize_border_.close();
+    resize_border_.lock().unwrap()->close();
     shadow_.close();
     appearance_enabled_ = false;
-    appearance_viewport_ = nullptr;
-    presented_appearance_ = {};
+    *pending_transparency_.lock().unwrap() = None();
+    *committed_geometry_.lock().unwrap() = None();
+    prepared_appearance_ = {};
     presented_activated_ = presented_floating_ = false;
     presented_resize_edges_ = 0;
     *appearance_ack_.lock().unwrap() = None();

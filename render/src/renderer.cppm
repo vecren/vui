@@ -99,6 +99,7 @@ struct SurfacePreparation {
     Option<Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>> before_present;
     Option<Box<dyn<rstd::FnMut<void(VkCompositeAlphaFlagBitsKHR)>>>> alpha_changed;
     Option<Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>> present_rejected;
+    Option<Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>> present_accepted;
 };
 class SurfaceHost {
   public:
@@ -248,6 +249,7 @@ class Renderer {
     auto clear_text_cache_impl() -> Result<empty, Error>;
     auto set_text_cache_limits_impl(TextCacheLimits limits) -> Result<empty, Error>;
     auto finish_initialize() -> Result<empty, Error>;
+    auto prepare_surface_presentation(SurfaceHost &, VkExtent2D, Serial timeout_nanoseconds) -> Result<empty, Error>;
     auto initialize_session_impl(vrento::vulkan::DeviceSession, bool) -> Result<empty, Error>;
     auto prepare_impl(FramePlan plan, DrawOptions options, Option<vrento::texture::TextureViewRef> target = None(),
                       vrento::vulkan::AttachmentLoad load = vrento::vulkan::AttachmentLoad::Clear,

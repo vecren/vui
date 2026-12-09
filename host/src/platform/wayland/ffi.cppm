@@ -582,8 +582,8 @@ auto xdg_surface_get_toplevel(::xdg_surface *s) -> decltype(::xdg_surface_get_to
     return ::xdg_surface_get_toplevel(s);
 }
 void xdg_surface_ack_configure(::xdg_surface *s, uint32_t serial) { ::xdg_surface_ack_configure(s, serial); }
-void xdg_surface_geometry(::xdg_surface *surface, int32_t width, int32_t height) {
-    ::xdg_surface_set_window_geometry(surface, 0, 0, width, height);
+void xdg_surface_geometry(::xdg_surface *surface, int32_t x, int32_t y, int32_t width, int32_t height) {
+    ::xdg_surface_set_window_geometry(surface, x, y, width, height);
 }
 auto xdg_toplevel_add_listener(::xdg_toplevel *t, const ::xdg_toplevel_listener *l, void *p)
     -> decltype(::xdg_toplevel_add_listener(t, l, p)) {

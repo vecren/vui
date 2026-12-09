@@ -2,6 +2,7 @@ module;
 #include <rstd/enum.hpp>
 export module vui:frame.types;
 import :diagnostics;
+import :image.nine_patch;
 import :memory;
 import :paint.effect;
 import :paint.gradient;
@@ -37,12 +38,24 @@ struct PixelSize {
     Index width {}, height {};
     friend auto operator==(const PixelSize &, const PixelSize &) -> bool = default;
 };
+struct SurfacePresentation {
+    PixelSize extent;
+    Index content_x {}, content_y {};
+    Insets insets;
+    friend auto operator==(const SurfacePresentation &, const SurfacePresentation &) -> bool = default;
+    auto valid(PixelSize content) const -> bool {
+        return insets.valid() && content.width && content.height && content_x <= extent.width &&
+               content_y <= extent.height && content.width <= extent.width - content_x &&
+               content.height <= extent.height - content_y;
+    }
+};
 struct SurfaceInfo {
     Size logical_size;
     Scalar scale { 1 };
     Serial generation { 1 };
     Option<PixelSize> pixel_size;
     CornerRadii corners;
+    Option<SurfacePresentation> presentation;
     friend auto operator==(const SurfaceInfo &, const SurfaceInfo &) -> bool = default;
     auto raster_size() const -> Size {
         if (pixel_size)
@@ -51,7 +64,8 @@ struct SurfaceInfo {
     }
     auto valid() const -> bool {
         return logical_size.valid() && corners.valid() && finite(scale) && scale > 0 && generation != 0 &&
-               finite(logical_size.width * scale) && finite(logical_size.height * scale);
+               finite(logical_size.width * scale) && finite(logical_size.height * scale) &&
+               (!presentation || (pixel_size && presentation->valid(*pixel_size)));
     }
 };
 enum class FrameDamageKind { Empty,

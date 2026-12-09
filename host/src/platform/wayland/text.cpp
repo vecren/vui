@@ -98,12 +98,15 @@ void WaylandText::apply_state() {
         enabled_ = true;
         sent_surrounding_ = false;
     }
+    auto area = state.request.area;
+    area.x += origin_.x;
+    area.y += origin_.y;
     rstd::int32_t x {}, y {}, w {}, h {};
-    if (!rect(state.request.area, x, y, w, h)) {
+    if (!rect(area, x, y, w, h)) {
         failed_ = true;
         return;
     }
-    if (fresh || sent_state_.is_none() || sent_state_->request.area != state.request.area)
+    if (fresh || sent_state_.is_none() || sent_state_->request.area != area)
         ffi::rectangle(input_, x, y, w, h);
     bool text_changed = fresh || sent_state_.is_none() || !(sent_state_->surrounding == state.surrounding);
     if (text_changed && supports_surrounding) {
@@ -115,6 +118,7 @@ void WaylandText::apply_state() {
     }
     record_commit(&state, sent_surrounding_);
     sent_state_ = Some(TextInputState(state));
+    sent_state_->request.area = area;
 }
 
 void WaylandText::enter(void *data, ffi::zwp_text_input_v3 *, ffi::wl_surface *surface) {
@@ -263,7 +267,16 @@ void WaylandText::close() {
     seat_ = nullptr;
     surface_ = nullptr;
     desired_ = None();
+    origin_ = {};
     failed_ = false;
+}
+
+void WaylandText::set_origin(Point origin) {
+    if (origin_ == origin)
+        return;
+    origin_ = origin;
+    if (desired_)
+        apply_state();
 }
 
 auto WaylandText::set_state(Option<TextInputState> state) -> NativeTextInputResult {

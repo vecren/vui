@@ -1,6 +1,7 @@
 module vui.host:platform.wayland.window;
 import :platform.wayland.connection;
 import :platform.wayland.ffi;
+import :platform.wayland.input;
 import :platform.wayland.resize_border;
 import :platform.wayland.shadow;
 import :platform.linux.chrome;
@@ -61,16 +62,22 @@ class WaylandWindow {
     bool maximized_ {};
     rstd::uint32_t tiled_ {};
     Option<bool> minimize_capability_, maximize_capability_, menu_capability_;
-    WaylandResizeBorder resize_border_;
+    mutable rstd::sync::Mutex<WaylandResizeBorder> resize_border_;
     WaylandShadow shadow_;
     bool appearance_enabled_ {};
-    ffi::wp_viewport *appearance_viewport_ {};
+    rstd::sync::Mutex<Option<bool>> pending_transparency_;
     struct Appearance {
         rstd::int32_t width {}, height {};
         Scalar radius {};
+        Option<Insets> insets;
+        ffi::wp_viewport *viewport {};
+        Scalar scale {};
+        unsigned resize_edges {};
         auto operator==(const Appearance &) const -> bool = default;
     };
-    Appearance presented_appearance_;
+    Appearance prepared_appearance_;
+    mutable rstd::sync::Mutex<Option<WaylandInputGeometry>> committed_geometry_;
+    auto content_geometry() const -> Option<WaylandInputGeometry>;
     bool presented_activated_ {}, presented_floating_ {};
     unsigned presented_resize_edges_ {};
     struct ConfigureAck {
@@ -99,7 +106,7 @@ class WaylandWindow {
         return (rstd::uint64_t(size) * numerator + 60) / 120;
     }
     auto floating() const -> bool { return !fullscreen_ && !maximized_ && !tiled_; }
-    auto manages_surface_geometry() const -> bool { return appearance_enabled_ || resize_border_.available(); }
+    auto manages_surface_geometry() const -> bool { return uses_client_appearance(); }
     auto allowed_resize_edges() const -> unsigned {
         return configured_ && !fullscreen_ && !maximized_ && !suspended_ ? all_resize_edges & ~tiled_ : 0;
     }
@@ -149,9 +156,11 @@ class WaylandWindow {
     }
     static void bounds(void *, ffi::xdg_toplevel *, rstd::int32_t, rstd::int32_t) {}
     static void capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array *values);
-    auto resize_edges(ffi::wl_surface *surface, Point position) const -> unsigned;
+    auto resize_edges(ffi::wl_surface *surface, Point position, const WaylandInputGeometry *geometry) const
+        -> unsigned;
     auto chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
-                      PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) -> bool;
+                      const WaylandInputGeometry *geometry, PointerButton button, rstd::uint32_t serial,
+                      rstd::uint32_t time) -> bool;
 
     ffi::xdg_surface_listener surface_listener_ { configure };
     ffi::xdg_toplevel_listener toplevel_listener_ { resize, request_close, bounds, capabilities };
@@ -204,9 +213,16 @@ class WaylandWindow {
     auto set_fullscreen(bool enabled) -> Result<empty, WaylandWindowError>;
     auto decoration() const -> Option<WindowDecoration>;
     auto uses_client_appearance() const -> bool { return decoration_policy_ != WindowDecoration::System; }
+    auto client_transparency() const -> WindowTransparency {
+        return appearance_enabled_ ? WindowTransparency::Transparent : WindowTransparency::Opaque;
+    }
     auto corners() const -> CornerRadii;
-    void enable_appearance();
+    void configure_presentation(bool transparent);
+    void composite_alpha_changed(VkCompositeAlphaFlagBitsKHR alpha);
+    auto surface_info() const -> SurfaceInfo;
+    auto buffer_extent() const -> VkExtent2D;
     void prepare_frame(SurfaceInfo info);
+    void accept_frame(SurfaceInfo info);
     void reject_frame(SurfaceInfo info);
     auto frame_opportunity() const -> Option<Serial>;
     auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;

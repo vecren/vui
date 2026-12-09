@@ -21,7 +21,7 @@ class WaylandShadow {
     };
     Slice slices_[8];
     Option<Scalar> radius_;
-    int width_ {}, height_ {};
+    int width_ {}, height_ {}, x_ {}, y_ {};
     bool visible_ {}, active_ {};
 
     static auto opacity(int x, int y, int tile_width, int tile_height, float radius) -> float {
@@ -143,7 +143,7 @@ class WaylandShadow {
 
   public:
     void prepare(WaylandConnection &connection, ffi::wl_surface *parent, int width, int height, Scalar radius,
-                 ClientShadow style, bool visible, bool active) {
+                 ClientShadow style, bool visible, bool active, int x, int y) {
         if (style == ClientShadow::None)
             return;
         const int horizontal_inset = int(__builtin_ceil(radius));
@@ -160,19 +160,21 @@ class WaylandShadow {
         }
         if (!slices_[0].active_buffer || (!visible && !visible_))
             return;
-        const bool layout = visible && (!visible_ || width != width_ || height != height_);
+        const bool layout = visible && (!visible_ || width != width_ || height != height_ || x != x_ || y != y_);
         const bool attach = visible != visible_ || (visible && active != active_);
         if (!layout && !attach)
             return;
         width_ = width;
         height_ = height;
-        const int x[] { -margin, horizontal_inset, width - horizontal_inset };
-        const int y[] { -margin, vertical_inset, height - vertical_inset };
+        x_ = x;
+        y_ = y;
+        const int xs[] { x - margin, x + horizontal_inset, x + width - horizontal_inset };
+        const int ys[] { y - margin, y + vertical_inset, y + height - vertical_inset };
         const int horizontal[] { tile_width, width - 2 * horizontal_inset, tile_width };
         const int vertical[] { tile_height, height - 2 * vertical_inset, tile_height };
         for (auto &slice : slices_) {
             if (layout) {
-                ffi::wl_subsurface_position(slice.subsurface, x[slice.column], y[slice.row]);
+                ffi::wl_subsurface_position(slice.subsurface, xs[slice.column], ys[slice.row]);
                 ffi::viewport_destination(slice.viewport, horizontal[slice.column], vertical[slice.row]);
             }
             if (attach) {

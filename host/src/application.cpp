@@ -56,11 +56,18 @@ auto WindowDriver::wait(Index milliseconds) -> HostEvents {
         return events;
     }
     auto events = rstd::move(result).unwrap();
-    auto extent = window.configured()
-                      ? (events.surface.pixel_size
-                             ? VkExtent2D { events.surface.pixel_size->width, events.surface.pixel_size->height }
-                             : window.pixel_extent())
-                      : VkExtent2D {};
+    VkExtent2D extent {};
+    if (window.configured()) {
+        if (events.surface.presentation) {
+            const auto pixels = events.surface.presentation->extent;
+            extent = { pixels.width, pixels.height };
+        } else if (events.surface.pixel_size) {
+            const auto pixels = *events.surface.pixel_size;
+            extent = { pixels.width, pixels.height };
+        } else {
+            extent = window.pixel_extent();
+        }
+    }
     return { rstd::move(events.input), events.surface, extent, events.redraw, events.close_requested,
              events.dropped_input, {}, events.minimized, events.suspended, events.frame_opportunity,
              events.renderer_wake, rstd::move(events.desktop) };

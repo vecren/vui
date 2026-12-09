@@ -19,6 +19,7 @@ class WaylandText {
     Serial epoch_ {};
     bool focused_ {}, enabled_ {}, failed_ {}, sent_surrounding_ {}, preedit_active_ {};
     Option<TextInputState> desired_, sent_state_;
+    Point origin_;
     struct Commit {
         rstd::uint32_t serial;
         Serial session, epoch;
@@ -75,6 +76,7 @@ class WaylandText {
     void set_surface(ffi::wl_surface *surface) { surface_ = surface; }
     void close();
     auto set_state(Option<TextInputState> state) -> NativeTextInputResult;
+    void set_origin(Point origin);
     auto failed() const -> bool { return failed_; }
     auto available() const -> bool { return input_ != nullptr; }
     auto session() const -> Option<Serial> {

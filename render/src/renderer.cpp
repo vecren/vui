@@ -396,6 +396,7 @@ struct FrameOutput {
     Option<vrento::resource_registry::PipelineResourceResult> presentation_pipeline;
     VkDescriptorSet presentation_descriptor {};
     Index presentation_instance {};
+    VkOffset2D content_offset {};
     Index image_index {};
     bool acquired {}, presented {}, suboptimal {}, presentation_accepted {};
     explicit FrameOutput(vk::DeviceSession session)
@@ -4192,14 +4193,21 @@ struct Renderer::Impl {
         VkRenderPassBeginInfo begin { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
         begin.renderPass = **presentation_pass->render_pass;
         begin.framebuffer = *presents[usize(frame.output.image_index)].framebuffer;
-        begin.renderArea = { { 0, 0 }, frame.extent };
+        begin.renderArea = { {}, device().swapchain().extent() };
+        const VkRect2D content { frame.output.content_offset, frame.extent };
         d.vkCmdBeginRenderPass(command, &begin, VK_SUBPASS_CONTENTS_INLINE);
-        VkViewport viewport { 0, 0, float(frame.extent.width), float(frame.extent.height), 0, 1 };
+        if (!same_rect(content, begin.renderArea)) {
+            const VkClearAttachment transparent { VK_IMAGE_ASPECT_COLOR_BIT, 0, {} };
+            const VkClearRect area { begin.renderArea, 0, 1 };
+            d.vkCmdClearAttachments(command, 1, &transparent, 1, &area);
+        }
+        const VkViewport viewport { float(content.offset.x), float(content.offset.y), float(content.extent.width),
+                                    float(content.extent.height), 0, 1 };
         d.vkCmdSetViewport(command, 0, 1, &viewport);
-        d.vkCmdSetScissor(command, 0, 1, &begin.renderArea);
+        d.vkCmdSetScissor(command, 0, 1, &content);
         d.vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, *frame.output.presentation_pipeline->pipeline->pipeline.handle);
         const auto layout = *(*assets)->lock().unwrap()->layout->physical->layout;
-        const RasterViewport viewport_mapping {};
+        const RasterViewport viewport_mapping { -float(content.offset.x), -float(content.offset.y) };
         d.vkCmdPushConstants(command, layout, raster_stages, 0, sizeof(viewport_mapping), &viewport_mapping);
         d.vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &frame.output.presentation_descriptor, 0, nullptr);
         d.vkCmdDraw(command, 6, 1, 0, frame.output.presentation_instance);
@@ -4484,10 +4492,19 @@ auto Renderer::initialize_impl(SurfaceHost *host, bool validation, bool readback
         return Err(Error::session(created.unwrap_err()));
     }
     self.session = Some(created.unwrap());
-    auto initialized = finish_initialize();
-    if (initialized.is_ok() && host)
-        self.surface_preparation = host->prepare_presentation(self.device().swapchain().composite_alpha());
-    return initialized;
+    rstd_try(finish_initialize());
+    if (host)
+        return prepare_surface_presentation(*host, options.extent, 1'000'000'000);
+    return Ok(empty {});
+}
+auto Renderer::prepare_surface_presentation(SurfaceHost &host, VkExtent2D requested, Serial timeout_nanoseconds)
+    -> Result<empty, Error> {
+    auto &self = *impl_;
+    self.surface_preparation = host.prepare_presentation(self.device().swapchain().composite_alpha());
+    const auto extent = host.pixel_extent();
+    if (extent.width != requested.width || extent.height != requested.height)
+        return resize_impl(extent, timeout_nanoseconds, {}, true);
+    return Ok(empty {});
 }
 auto Renderer::initialize(vk::DeviceSession session, bool readback) -> Result<empty, Error> {
     if (impl_->state == Impl::State::Closed)
@@ -4616,19 +4633,26 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     auto [width, height] = surface.raster_size();
     if (self.windowed) {
         const auto extent = self.device().swapchain().extent();
+        if (surface.presentation) {
+            const auto expected = surface.presentation->extent;
+            if (expected.width != extent.width || expected.height != extent.height || !self.presentation_pass)
+                return Err(Error { Stage::Surface, VK_ERROR_OUT_OF_DATE_KHR });
+        } else {
 #if __is_target_environment(android)
-        // SurfaceView can report the new size before WSI updates the buffer extent.
-        if (width != extent.width || height != extent.height)
-            return Err(Error { Stage::Surface, VK_ERROR_OUT_OF_DATE_KHR });
+            // SurfaceView can report the new size before WSI updates the buffer extent.
+            if (width != extent.width || height != extent.height)
+                return Err(Error { Stage::Surface, VK_ERROR_OUT_OF_DATE_KHR });
 #endif
-        width = extent.width;
-        height = extent.height;
+            width = extent.width;
+            height = extent.height;
+        }
     }
     if (!(surface.logical_size.width > 0 && surface.logical_size.height > 0) || width < 1 || height < 1)
         return Err(Error { Stage::Unsupported });
     const auto max_extent = self.device().limits().maxImageDimension2D;
     if (auto extent = rstd::cmp::max(width, height); extent > max_extent)
         return Err(Error::limit_exceeded("frame_extent"_str, extent, max_extent));
+    const VkExtent2D raster_extent { static_cast<unsigned>(width), static_cast<unsigned>(height) };
     if (plan.pass_count() >= usize(no_clip))
         return Err(Error::limit_exceeded("frame_pass_index"_str, plan.pass_count(), no_clip - 1));
     const auto max_storage_bytes = self.device().limits().maxStorageBufferRange;
@@ -4646,7 +4670,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     self.trim_retained_images();
     self.acknowledge_uploads();
-    self.frame_resources->lock().unwrap()->begin_layer_frame();
+    {
+        auto resources = self.frame_resources->lock().unwrap();
+        if (self.windowed)
+            resources->set_window_extent(raster_extent);
+        resources->begin_layer_frame();
+    }
     self.scopes.collect();
     if (self.assets)
         (*self.assets)->lock().unwrap()->pipelines.PruneExpired();
@@ -4670,7 +4699,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     frame.options = options;
     frame.stats.frame = frame.plan.identity();
     frame.timings.frame = frame.plan.identity();
-    frame.extent = { static_cast<unsigned>(width), static_cast<unsigned>(height) };
+    frame.extent = raster_extent;
+    if (self.windowed && surface.presentation)
+        frame.output.content_offset = { rstd::int32_t(surface.presentation->content_x),
+                                        rstd::int32_t(surface.presentation->content_y) };
     const auto presentation_clip = frame.plan.surface_clip();
     if (self.presentation_pass)
         frame.output.presentation_pipeline = Some(
@@ -5451,9 +5483,10 @@ auto Renderer::submit_impl() -> Result<Serial, Error> {
                                               draw_presentation ? tex::Stages::Fragment : tex::Stages::Transfer });
     if (used.is_err())
         return Err(Error { Stage::Record, VkResult(used.unwrap_err().native) });
-    auto capture_image = [&](VkImage source) {
+    auto capture_image = [&](VkImage source, VkOffset2D offset = {}) {
         VkBufferImageCopy copy {};
         copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        copy.imageOffset = { offset.x, offset.y, 0 };
         copy.imageExtent = { frame.extent.width, frame.extent.height, 1 };
         d.vkCmdCopyImageToBuffer(command, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, frame.gpu->readback.handle(), 1, &copy);
         VkBufferMemoryBarrier memory { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
@@ -5503,7 +5536,7 @@ auto Renderer::submit_impl() -> Result<Serial, Error> {
             readback.image = surface.image.handle;
             readback.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
             d.vkCmdPipelineBarrier(command, destination.stages, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &readback);
-            capture_image(surface.image.handle);
+            capture_image(surface.image.handle, frame.output.content_offset);
             auto final = vk::recordSurfaceFinalState(work, *self.session, surface, { VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, self.device().graphics_queue().family_index });
             if (final.is_err())
                 return Err(Error { Stage::Record, VkResult(final.unwrap_err().native) });
@@ -5740,10 +5773,12 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
     const bool measure_damage = frame.options.measure_damage || frame.options.present_damage_hint;
     Option<PresentDamage> damage;
     bool measure_matches_extent = false;
+    const auto &chain = self.device().swapchain();
     if (measure_damage) {
         FrameDamage change { FrameDamageKind::Full, FrameDamageReason::NoBaseline, {} };
         const auto [width, height] = frame.plan.surface().raster_size();
-        measure_matches_extent = width == frame.extent.width && height == frame.extent.height;
+        measure_matches_extent = width == frame.extent.width && height == frame.extent.height &&
+                                 same_rect({ frame.output.content_offset, frame.extent }, { {}, chain.extent() });
         if (!measure_matches_extent || frame.output.suboptimal) {
             change.reason = FrameDamageReason::SurfaceChanged;
         } else if (self.last_presented_damage) {
@@ -5756,12 +5791,11 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
             else
                 change = frame.plan.damage_from(*last.plan);
         }
-        damage = Some(present_damage(change, frame.plan.surface().logical_size, frame.extent));
+        damage = Some(present_damage(change, frame.plan.surface().logical_size, chain.extent()));
     }
     VkRectLayerKHR rect {};
     VkPresentRegionKHR region { 1, &rect };
     VkPresentRegionsKHR regions { VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR };
-    const auto &chain = self.device().swapchain();
     if (frame.options.present_damage_hint && damage && damage->kind == FrameDamageKind::Partial &&
         chain.presentMode() == VK_PRESENT_MODE_FIFO_KHR && chain.supports_incremental_present()) {
         rect = { damage->pixels.offset, damage->pixels.extent, 0 };
@@ -5778,6 +5812,8 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
             (**self.surface_preparation.before_present)(frame.plan.surface());
         result = device.Dispatch().vkQueuePresentKHR(*self.device().present_queue().handle, &info);
     }
+    if ((result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) && self.surface_preparation.present_accepted)
+        (**self.surface_preparation.present_accepted)(frame.plan.surface());
     if (measure_matches_extent && result == VK_SUCCESS && !frame.output.suboptimal) {
         bool has_lease = false;
         for (const auto &source : frame.plan.sources())
@@ -6015,9 +6051,11 @@ auto Renderer::attach_surface_impl(SurfaceHost &host, Serial timeout_nanoseconds
         return sync;
     }
     self.frame_resources->lock().unwrap()->set_window_extent(self.device().swapchain().extent());
-    self.surface_preparation = host.prepare_presentation(self.device().swapchain().composite_alpha());
     self.state = Impl::State::Ready;
-    return Ok(empty {});
+    auto prepared = prepare_surface_presentation(host, extent, timeout_nanoseconds);
+    if (prepared.is_err())
+        (void)detach_surface_impl(timeout_nanoseconds);
+    return prepared;
 }
 auto Renderer::shutdown(Serial timeout_nanoseconds) -> Result<empty, Error> {
     return impl_->observe_result(shutdown_impl(timeout_nanoseconds));
