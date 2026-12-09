@@ -397,6 +397,7 @@ struct FrameOutput {
     VkDescriptorSet presentation_descriptor {};
     Index presentation_instance {};
     VkOffset2D content_offset {};
+    bool window_shadow {};
     Index image_index {};
     bool acquired {}, presented {}, suboptimal {}, presentation_accepted {};
     explicit FrameOutput(vk::DeviceSession session)
@@ -4195,19 +4196,24 @@ struct Renderer::Impl {
         begin.framebuffer = *presents[usize(frame.output.image_index)].framebuffer;
         begin.renderArea = { {}, device().swapchain().extent() };
         const VkRect2D content { frame.output.content_offset, frame.extent };
+        const auto &draw = frame.output.window_shadow ? begin.renderArea : content;
         d.vkCmdBeginRenderPass(command, &begin, VK_SUBPASS_CONTENTS_INLINE);
-        if (!same_rect(content, begin.renderArea)) {
+        if (!same_rect(draw, begin.renderArea)) {
             const VkClearAttachment transparent { VK_IMAGE_ASPECT_COLOR_BIT, 0, {} };
             const VkClearRect area { begin.renderArea, 0, 1 };
             d.vkCmdClearAttachments(command, 1, &transparent, 1, &area);
         }
-        const VkViewport viewport { float(content.offset.x), float(content.offset.y), float(content.extent.width),
-                                    float(content.extent.height), 0, 1 };
+        const VkViewport viewport { float(draw.offset.x), float(draw.offset.y), float(draw.extent.width),
+                                    float(draw.extent.height), 0, 1 };
         d.vkCmdSetViewport(command, 0, 1, &viewport);
-        d.vkCmdSetScissor(command, 0, 1, &content);
+        d.vkCmdSetScissor(command, 0, 1, &draw);
         d.vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, *frame.output.presentation_pipeline->pipeline->pipeline.handle);
         const auto layout = *(*assets)->lock().unwrap()->layout->physical->layout;
-        const RasterViewport viewport_mapping { -float(content.offset.x), -float(content.offset.y) };
+        const RasterViewport viewport_mapping {
+            -float(content.offset.x), -float(content.offset.y),
+            frame.output.window_shadow ? float(draw.extent.width) : 0.f,
+            frame.output.window_shadow ? float(draw.extent.height) : 0.f,
+        };
         d.vkCmdPushConstants(command, layout, raster_stages, 0, sizeof(viewport_mapping), &viewport_mapping);
         d.vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &frame.output.presentation_descriptor, 0, nullptr);
         d.vkCmdDraw(command, 6, 1, 0, frame.output.presentation_instance);
@@ -4919,6 +4925,20 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         data.row1[3] = raster_y;
         data.params[2] = presentation_clip == no_clip ? -1.f : static_cast<float>(presentation_clip);
         data.params[3] = 1;
+        if (surface.presentation && surface.presentation->shadow) {
+            const auto &presentation = *surface.presentation;
+            const auto &shadow = *presentation.shadow;
+            rectangle_values(data.rect, { -float(presentation.content_x) / raster_x,
+                                           -float(presentation.content_y) / raster_y,
+                                           float(presentation.extent.width) / raster_x,
+                                           float(presentation.extent.height) / raster_y });
+            radii_values(data.radial, surface.corners);
+            data.uv[0] = float(shadow.offset_y);
+            data.uv[1] = float(shadow.sigma);
+            data.uv[2] = float(shadow.spread);
+            data.params[0] = float(shadow.opacity);
+            frame.output.window_shadow = true;
+        }
         frame.output.presentation_instance = static_cast<Index>(instance_data.len().to_primitive());
         instance_data.push(rstd::move(data));
     }

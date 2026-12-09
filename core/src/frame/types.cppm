@@ -38,13 +38,28 @@ struct PixelSize {
     Index width {}, height {};
     friend auto operator==(const PixelSize &, const PixelSize &) -> bool = default;
 };
+struct SurfaceShadow {
+    Scalar offset_y {}, sigma {}, spread {}, opacity {};
+    friend auto operator==(const SurfaceShadow &, const SurfaceShadow &) -> bool = default;
+    auto valid() const -> bool {
+        return finite(offset_y) && finite(sigma) && sigma > 0 && finite(spread) && spread >= 0 &&
+               finite(opacity) && opacity >= 0 && opacity <= 1;
+    }
+    auto insets() const -> Insets {
+        const auto reach = spread + 3 * sigma;
+        const auto edge = [](Scalar distance) { return __builtin_ceil(rstd::cmp::max(Scalar(1), distance)); };
+        return { edge(reach), edge(reach - offset_y), edge(reach), edge(reach + offset_y) };
+    }
+};
 struct SurfacePresentation {
     PixelSize extent;
     Index content_x {}, content_y {};
     Insets insets;
+    Option<SurfaceShadow> shadow;
     friend auto operator==(const SurfacePresentation &, const SurfacePresentation &) -> bool = default;
     auto valid(PixelSize content) const -> bool {
-        return insets.valid() && content.width && content.height && content_x <= extent.width &&
+        return insets.valid() && (!shadow || shadow->valid()) && content.width && content.height &&
+               content_x <= extent.width &&
                content_y <= extent.height && content.width <= extent.width - content_x &&
                content.height <= extent.height - content_y;
     }

@@ -3,7 +3,6 @@ import :platform.wayland.connection;
 import :platform.wayland.ffi;
 import :platform.wayland.input;
 import :platform.wayland.resize_border;
-import :platform.wayland.shadow;
 import :platform.linux.chrome;
 import :desktop;
 import :display;
@@ -59,11 +58,10 @@ class WaylandWindow {
     rstd::uint32_t scale_numerator_ { 120 };
     rstd::uint64_t revision_ {};
     bool configured_ {}, close_requested_ {}, fullscreen_ {}, mode_known_ {}, scale_failed_ {}, suspended_ {};
-    bool maximized_ {};
+    bool maximized_ {}, activated_ {};
     rstd::uint32_t tiled_ {};
     Option<bool> minimize_capability_, maximize_capability_, menu_capability_;
     mutable rstd::sync::Mutex<WaylandResizeBorder> resize_border_;
-    WaylandShadow shadow_;
     bool appearance_enabled_ {};
     rstd::sync::Mutex<Option<bool>> pending_transparency_;
     struct Appearance {
@@ -78,12 +76,10 @@ class WaylandWindow {
     Appearance prepared_appearance_;
     mutable rstd::sync::Mutex<Option<WaylandInputGeometry>> committed_geometry_;
     auto content_geometry() const -> Option<WaylandInputGeometry>;
-    bool presented_activated_ {}, presented_floating_ {};
     unsigned presented_resize_edges_ {};
     struct ConfigureAck {
         Serial generation;
         rstd::uint32_t serial;
-        bool activated, floating;
         unsigned resize_edges;
     };
     rstd::sync::Mutex<Option<ConfigureAck>> appearance_ack_;

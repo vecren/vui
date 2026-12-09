@@ -3,7 +3,6 @@ import :platform.wayland.window;
 import :platform.window_owner;
 import :platform.wayland.connection;
 import :platform.wayland.resize_border;
-import :platform.wayland.shadow;
 import :platform.wayland.toplevel_icon;
 import :platform.linux.poll;
 import :platform.linux.chrome;
@@ -181,7 +180,7 @@ void WaylandWindow::apply_configure(bool pace) {
         auto ack = appearance_ack_.lock().unwrap();
         // A mapped resize border can retain pointer focus after the compositor's resize grab ends.
         const auto edges = next.resizing ? 0u : allowed_resize_edges();
-        *ack = Some(ConfigureAck { revision_ + 1, pending_->serial, next.activated, floating(), edges });
+        *ack = Some(ConfigureAck { revision_ + 1, pending_->serial, edges });
         configure_redraw_ = true;
     }
     pending_ = None();
@@ -196,9 +195,10 @@ void WaylandWindow::apply_geometry(const Configure &next) {
                               (next.mode_known && (fullscreen_ != next.fullscreen || suspended_ != next.suspended ||
                                                    maximized_ != next.maximized || tiled_ != next.tiled));
     const bool changed = !configured_ || size_changed || mode_changed || decoration_mode_ != next.decoration_mode ||
-                         minimize_capability_ != next.minimize_capability ||
+                         activated_ != next.activated || minimize_capability_ != next.minimize_capability ||
                          maximize_capability_ != next.maximize_capability || menu_capability_ != next.menu_capability;
     decoration_mode_ = next.decoration_mode;
+    activated_ = next.activated;
     if (next.mode_known && !(fullscreen_ || maximized_) && (next.fullscreen || next.maximized)) {
         windowed_width_ = width_;
         windowed_height_ = height_;
@@ -462,7 +462,22 @@ auto WaylandWindow::surface_info() const -> SurfaceInfo {
     SurfaceInfo info { { Scalar(width_), Scalar(height_) }, scale(), revision_ + 1,
                        Some(PixelSize { pixel_width(), pixel_height() }), corners() };
     if (appearance_enabled_ && configured()) {
-        const auto insets = resize_insets(allowed_resize_edges());
+        const auto edges = allowed_resize_edges();
+        auto insets = resize_insets(edges);
+        Option<SurfaceShadow> shadow;
+        if (edges == all_resize_edges && shadow_style_ != ClientShadow::None) {
+            constexpr SurfaceShadow active { .offset_y = 4.5, .sigma = 6.75, .spread = 1.5, .opacity = .5 };
+            constexpr SurfaceShadow inactive { .offset_y = 3, .sigma = 4.5, .spread = 3, .opacity = .2 };
+            auto style = activated_ ? active : inactive;
+            if (shadow_style_ == ClientShadow::Subtle)
+                style.opacity *= .65;
+            shadow = Some(style);
+            // Keep the active extent when focus changes, as in GTK's backdrop style.
+            const auto extent = active.insets();
+            using rstd::cmp::max;
+            insets = { max(insets.left, extent.left), max(insets.top, extent.top),
+                       max(insets.right, extent.right), max(insets.bottom, extent.bottom) };
+        }
         const auto scaled = [&](Scalar position) {
             return Index(pixels(rstd::uint32_t(position), scale_numerator_));
         };
@@ -470,7 +485,7 @@ auto WaylandWindow::surface_info() const -> SurfaceInfo {
         info.pixel_size = Some(PixelSize { scaled(insets.left + width_) - x, scaled(insets.top + height_) - y });
         info.presentation = Some(SurfacePresentation {
             { scaled(insets.left + width_ + insets.right), scaled(insets.top + height_ + insets.bottom) },
-            x, y, insets });
+            x, y, insets, shadow });
     }
     return info;
 }
@@ -524,8 +539,6 @@ void WaylandWindow::prepare_appearance(SurfaceInfo info) {
         if (*ack && info.generation >= (*ack)->generation) {
             // A queued frame from the previous swapchain must not consume this configure.
             ffi::xdg_surface_ack_configure(xdg_, (*ack)->serial);
-            presented_activated_ = (*ack)->activated;
-            presented_floating_ = (*ack)->floating;
             presented_resize_edges_ = (*ack)->resize_edges;
             *ack = None();
         }
@@ -541,8 +554,6 @@ void WaylandWindow::prepare_appearance(SurfaceInfo info) {
     const auto x = rstd::int32_t(insets.left), y = rstd::int32_t(insets.top);
     const auto radius = info.corners.top_left;
     resize_border_.lock().unwrap()->prepare(info.logical_size, margins ? 0u : presented_resize_edges_);
-    shadow_.prepare(connection_, surface_, width, height, radius, shadow_style_, margins && presented_floating_,
-                    presented_activated_, x, y);
 
     const Appearance next { width, height, radius, margins, viewport, info.scale, edges };
     if (next == prepared_appearance_)
@@ -879,12 +890,10 @@ void WaylandWindow::close() {
     clear_resize_frame();
     reset_frame_pacing();
     resize_border_.lock().unwrap()->close();
-    shadow_.close();
-    appearance_enabled_ = false;
+    appearance_enabled_ = activated_ = false;
     *pending_transparency_.lock().unwrap() = None();
     *committed_geometry_.lock().unwrap() = None();
     prepared_appearance_ = {};
-    presented_activated_ = presented_floating_ = false;
     presented_resize_edges_ = 0;
     *appearance_ack_.lock().unwrap() = None();
     configure_redraw_ = false;
