@@ -44,6 +44,11 @@ struct SurfaceInfo {
     Option<PixelSize> pixel_size;
     CornerRadii corners;
     friend auto operator==(const SurfaceInfo &, const SurfaceInfo &) -> bool = default;
+    auto raster_size() const -> Size {
+        if (pixel_size)
+            return { Scalar(pixel_size->width), Scalar(pixel_size->height) };
+        return { __builtin_ceil(logical_size.width * scale), __builtin_ceil(logical_size.height * scale) };
+    }
     auto valid() const -> bool {
         return logical_size.valid() && corners.valid() && finite(scale) && scale > 0 && generation != 0 &&
                finite(logical_size.width * scale) && finite(logical_size.height * scale);
@@ -98,6 +103,7 @@ using FrameClipPolicy = FrameClipCulling (*)(const SurfaceInfo &);
 struct FrameDrawPlacement {
     Point translation;
     Index inherited_clip { no_clip }, clip_base {};
+    bool local_text_raster {};
 
     auto map_transform(Transform local) const -> Transform {
         if (translation.x != 0)
@@ -140,7 +146,8 @@ class FrameDraw {
                         Index clip; RenderId node; Option<BackdropSampling> backdrop;
                         Vec<ResolvedEffectTexture> inputs;)),
               (Text, (TextLayout layout; Point origin; Color color; Transform transform; Index clip;
-                      RenderId node; TextEffects effects{}; TextColors colors{}; Color tint{1, 1, 1, 1};)),
+                      RenderId node; TextEffects effects{}; TextColors colors{}; Color tint{1, 1, 1, 1};
+                      bool local_raster{};)),
               (Image, (ImageData data; Rect destination; Rect source; ImageSampling sampling;
                        Color tint; ImageEdges edges; bool clamp_source; Transform transform;
                        Index clip; RenderId node; ImageBlend blend{ImageBlend::SourceOver};
@@ -207,6 +214,8 @@ struct RetainedLayerSource {
     RenderId node;
     Serial scene {}, revision {};
     Transform world;
+    Point inherited_scroll;
+    bool local_text_raster {};
     friend auto operator==(const RetainedLayerSource &, const RetainedLayerSource &) -> bool = default;
 };
 
@@ -389,6 +398,11 @@ class FramePlan {
 };
 
 class FramePlanner {
+    struct Placement {
+        Transform transform;
+        Point scroll;
+        bool animated {};
+    };
     struct State {
         Transform transform;
         Index clip;
@@ -413,6 +427,7 @@ class FramePlanner {
     FrameContentCapture capture_;
     bool measure_ {};
     FrameClipCulling culling_;
+    Point pixel_scale_;
     struct Retained {
         Serial generation, revision, used;
         Option<rstd::sync::Arc<FramePlan::LocalReplay>> replay;
@@ -440,7 +455,7 @@ class FramePlanner {
 
     struct PatchSite {
         RenderId node;
-        Transform parent;
+        Placement parent;
         FrameClipCoverage coverage;
         Index inherited_clip, depth, pass;
         usize begin, end, preceding_instances, clip_begin, clip_end;
@@ -461,13 +476,14 @@ class FramePlanner {
     void begin_replay(const RenderScene &scene);
     static auto valid_overlay(slice<FrameDraw>) -> bool;
     static auto can_modulate_opacity(slice<DrawOp>) -> bool;
-    auto try_retain(const RenderScene &scene, RenderScene::NodeView read, Transform parent, Index inherited_clip,
+    auto try_retain(const RenderScene &scene, RenderScene::NodeView read, Placement placement, Index inherited_clip,
                     FrameClipCoverage scope, Index destination, Index depth) -> bool;
     auto try_incremental(const RenderScene &, FrameIdentity, const SurfaceInfo &, FrameClipPolicy, FrameClipCulling)
         -> Option<FramePlan>;
     auto clip_count() const -> usize { return clip_offset_ + output_.clips.len() + retained_clip_count_; }
     auto clips_match(const CachedClips &cached) const -> bool;
     void finish_clips();
+    auto place_children(Placement parent, const RenderProperties &properties) const -> Placement;
 
     auto push_pass() -> Index {
         const auto id = static_cast<Index>(output_.passes.len().to_primitive());
@@ -507,15 +523,16 @@ class FramePlanner {
         output_.clips.push(rstd::move(instance));
         return id;
     }
-    auto append(const RenderScene &scene, RenderScene::NodeView read, Transform parent_transform, Index inherited_clip,
+    auto append(const RenderScene &scene, RenderScene::NodeView read, Placement parent, Index inherited_clip,
                 FrameClipCoverage scope, Index destination, Index depth, bool retain = false) -> Option<FrameError> {
         if (depth_limit_ && depth >= *depth_limit_)
             return Some(FrameError::Limit);
         if (!read)
             return Some(FrameError::MissingNode);
+        const bool animated = parent.animated || read.node().properties.animated_transform;
         if (retain) {
             ++output_.planning.retained_visits;
-            if (try_retain(scene, read, parent_transform, inherited_clip, scope, destination, depth))
+            if (try_retain(scene, read, parent, inherited_clip, scope, destination, depth))
                 return None();
             ++output_.planning.retained_fallbacks;
         }
@@ -525,7 +542,7 @@ class FramePlanner {
         const auto inherited_coverage = scope;
         if (!node->properties.visible || node->properties.opacity == 0)
             return None();
-        auto world = parent_transform * node->properties.transform;
+        auto world = parent.transform * node->properties.transform;
         if (!world.valid())
             return Some(FrameError::InvalidTransform);
         const auto clips_begin = output_.clips.len();
@@ -708,7 +725,7 @@ class FramePlanner {
             } else if (op.is_Text()) {
                 const auto &value = op.as_Text();
                 output_.passes[usize(target)].draws.push(
-                    FrameDraw::Text(TextLayout(value.layout), value.origin, value.color, state.transform, state.clip, id, value.effects, TextColors(value.colors), tint));
+                    FrameDraw::Text(TextLayout(value.layout), value.origin, value.color, state.transform, state.clip, id, value.effects, TextColors(value.colors), tint, animated));
             } else if (op.is_Image()) {
                 const auto &value = op.as_Image();
                 output_.passes[usize(target)].draws.push(FrameDraw::Image(
@@ -777,8 +794,9 @@ class FramePlanner {
                         id));
                 }
             } else if (op.is_Children()) {
-                const auto child_space = state.transform * op.as_Children().parent_coordinates *
-                                         node->properties.child_transform;
+                const auto child_space = place_children(
+                    { state.transform * op.as_Children().parent_coordinates, parent.scroll, animated },
+                    node->properties);
                 for (auto child : node->children.values()) {
                     auto error = append(scene, scene.read_node(child), child_space, state.clip, scope, target, depth + 1, retain || (retain_local_subtrees_ && node->properties.retain_children));
                     if (error.is_some())
@@ -791,12 +809,13 @@ class FramePlanner {
                 FrameDraw::Composite(target, opacity, node_clip, id));
             if (!read.has_frame_queries() && usize(target) + usize(1) == output_.passes.len())
                 output_.passes[usize(target)].retained_layer =
-                    Some(RetainedLayerSource { id, scene.replay_identity(), read.layer_revision(), world });
+                    Some(RetainedLayerSource { id, scene.replay_identity(), read.layer_revision(), world,
+                                               parent.scroll, animated });
         }
         if (patchable) {
             const auto &pass = output_.passes[usize(target)];
             if (draw_begin < pass.draws.len() && draw_begin < usize(~Index {}))
-                (void)patch_sites_.insert(id.slot, PatchSite { id, parent_transform, inherited_coverage,
+                (void)patch_sites_.insert(id.slot, PatchSite { id, parent, inherited_coverage,
                     inherited_clip, depth, target, draw_begin, pass.draws.len(), pass.instances.len(),
                     clip_offset_ + clips_begin + retained_clip_count_, clip_count() });
         }
@@ -843,6 +862,10 @@ class FramePlanner {
         culling_ = culling;
         record_patch_sites_ = retain_local_subtrees_ && capture_ == FrameContentCapture::None && overlay.is_empty();
         output_.surface = surface;
+        const auto pixels = surface.raster_size();
+        pixel_scale_ = surface.logical_size.width > 0 && surface.logical_size.height > 0
+                           ? Point { pixels.width / surface.logical_size.width, pixels.height / surface.logical_size.height }
+                           : Point {};
         output_.passes.push(FramePlan::Pass {});
         const auto root = scene.root();
         const bool round = root.is_some() && surface.corners != CornerRadii {};

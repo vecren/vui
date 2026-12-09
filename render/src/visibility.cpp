@@ -64,14 +64,6 @@ auto QuadMapping::quad(const DrawData &data, VkExtent2D extent) const -> Option<
     auto y = Range(data.rect[1]) - my + Range(0, 1) * (Range(data.rect[3]) + my * Range(2));
     auto world_x = a * x + c * y + Range(data.row0[2]);
     auto world_y = b * x + d * y + Range(data.row1[2]);
-    if (data.params[3] == native_glyph_quad) {
-        auto snap = [](Range position, Range scale) {
-            const auto pixels = position * scale + Range(.5);
-            return Range(std::floor(pixels.low), std::floor(pixels.high)) / scale;
-        };
-        world_x = snap(world_x, Range(data.row0[3]));
-        world_y = snap(world_y, Range(data.row1[3]));
-    }
     auto screen_x =
         (world_x / Range(data.surface[0]) * Range(2) - Range(1) + Range(1)) * Range(double(extent.width) / 2);
     auto screen_y =
@@ -124,11 +116,6 @@ auto center_in(const DrawData &data, RasterBounds bounds) -> bool {
 }
 
 auto quad_inside(const DrawData &data, VkExtent2D extent, RasterBounds bounds) -> bool {
-    if (data.params[3] == native_glyph_quad) {
-        const auto quad = QuadMapping(data).quad(data, extent);
-        return quad && quad->left >= bounds.left && quad->top >= bounds.top &&
-               quad->right <= bounds.right && quad->bottom <= bounds.bottom;
-    }
     // The fast estimate budgets at most sixteen elementary rounding steps per expression.
     constexpr double error = 16 * interval_error;
     constexpr double working_limit = 0x1p40;

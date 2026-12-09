@@ -51,7 +51,7 @@ auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDr
     }
     if (draw.is_Text()) {
         const auto &v = draw.as_Text();
-        return FrameDraw::Text(TextLayout(v.layout), v.origin, v.color, at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.effects, TextColors(v.colors), v.tint);
+        return FrameDraw::Text(TextLayout(v.layout), v.origin, v.color, at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.effects, TextColors(v.colors), v.tint, v.local_raster || at.local_text_raster);
     }
     if (draw.is_Image()) {
         const auto &v = draw.as_Image();
@@ -273,6 +273,29 @@ auto same_planned_clip(const ClipInstance &a, const ClipInstance &b) -> bool {
 }
 } // namespace
 
+auto FramePlanner::place_children(Placement parent, const RenderProperties &properties) const -> Placement {
+    const auto &local = properties.child_transform;
+    const auto &basis = parent.transform;
+    const auto transform = basis * local;
+    if (!properties.scroll_children || parent.animated || basis.b != 0 || basis.c != 0 ||
+        basis.a <= 0 || basis.d <= 0 || local.a != 1 || local.d != 1 || local.b != 0 || local.c != 0 ||
+        pixel_scale_.x <= 0 || pixel_scale_.y <= 0 || !finite(pixel_scale_.x) || !finite(pixel_scale_.y))
+        return { transform, parent.scroll, parent.animated };
+
+    const Point accumulated { parent.scroll.x + basis.a * local.tx, parent.scroll.y + basis.d * local.ty };
+    const auto snap = [](Scalar offset, Scalar scale) {
+        const auto pixel = offset * scale;
+        if (!finite(pixel) || __builtin_fabs(pixel) > 0x1p40)
+            return offset;
+        // Stabilize the half-pixel tie against noise from composing scroll transforms.
+        return __builtin_round(__builtin_round(pixel * 128) / 128) / scale;
+    };
+    auto placed = basis;
+    placed.tx += snap(accumulated.x, pixel_scale_.x) - snap(parent.scroll.x, pixel_scale_.x);
+    placed.ty += snap(accumulated.y, pixel_scale_.y) - snap(parent.scroll.y, pixel_scale_.y);
+    return { placed, accumulated, parent.animated };
+}
+
 auto FramePlanner::try_incremental(const RenderScene &scene, FrameIdentity identity, const SurfaceInfo &surface,
                                    FrameClipPolicy policy, FrameClipCulling culling) -> Option<FramePlan> {
     if (!incremental_ || incremental_->scene != scene.replay_identity() || incremental_->session != identity.scene_session ||
@@ -348,8 +371,9 @@ void FramePlanner::begin_replay(const RenderScene &scene) {
     });
 }
 
-auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView read, Transform parent,
+auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView read, Placement inherited,
                               Index inherited_clip, FrameClipCoverage scope, Index destination, Index depth) -> bool {
+    const auto &parent = inherited.transform;
     if (!replay_translation(parent))
         return false;
     const auto metadata = read.replay();
@@ -410,7 +434,8 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
     if (hit)
         ++output_.planning.retained_hits;
     output_.planning.retained_draws += replay.draws.len().to_primitive();
-    const FrameDrawPlacement placement { { parent.tx, parent.ty }, inherited_clip, Index(clip_count().to_primitive()) };
+    const FrameDrawPlacement placement { { parent.tx, parent.ty }, inherited_clip, Index(clip_count().to_primitive()),
+                                         inherited.animated };
     auto &pass = output_.passes[usize(destination)];
     if (output_.content_snapshot) {
         auto &snapshot = **output_.content_snapshot;
@@ -671,7 +696,7 @@ auto same_draw(const DamageReplay &old, usize i, const DamageReplay &now, usize 
     if (before.is_Text() && after.is_Text()) {
         const auto &a = before.as_Text(), &b = after.as_Text();
         return a.layout.id() == b.layout.id() && a.origin == b.origin && a.color == b.color && a.effects == b.effects &&
-               a.colors == b.colors && a.tint == b.tint && same_placement(a, b);
+               a.colors == b.colors && a.tint == b.tint && a.local_raster == b.local_raster && same_placement(a, b);
     }
     return false;
 }

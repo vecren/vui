@@ -96,6 +96,8 @@ struct RenderProperties {
     bool retain_children {};
     GraphicsLayers graphics_layers;
     Clip layer_viewport_clip, layer_layout_clip;
+    bool scroll_children {}; // The child transform carries a viewport translation.
+    bool animated_transform {};
     auto valid() const -> bool {
         return transform.valid() && bounds.valid() && clip.valid() && clip_transform.valid() && layout_clip.valid() &&
                layout_clip_transform.valid() && content_tint.valid() && paint_color.valid() && finite(opacity) &&
@@ -219,7 +221,9 @@ class RenderScene {
         auto replay() const -> SubtreeReplay {
             const auto cost = static_cast<Index>(
                 rstd::cmp::min(Serial(self_replay_cost) + child_replay_cost, Serial(replay_cost_cap)));
-            const bool local = content_local && !node->properties.retain_children && node->properties.opacity == 1 &&
+            const bool local = content_local && !node->properties.retain_children &&
+                               !node->properties.scroll_children && !node->properties.animated_transform &&
+                               node->properties.opacity == 1 &&
                                !nonlocal_children && cost < replay_cost_cap;
             return { replay_revision, local, replay_depth, cost };
         }

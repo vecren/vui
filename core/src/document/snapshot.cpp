@@ -128,6 +128,8 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
     auto transform = node.layout_mapping == Transform {} ? placement * style.transform
                                                          : placement * node.layout_mapping * style.transform;
     RenderProperties properties { transform, content_bounds, clip, style.opacity, style.visible, node.layout_clip, style.content_tint, style.paint_color, node.layout_clip_transform, clip_transform, child_transform };
+    properties.scroll_children = node.viewport.is_some();
+    properties.animated_transform = node.animated.transform.is_some();
     if (!layers.is_empty()) {
         properties.graphics_layers = GraphicsLayers::from_owned(rstd::move(layers));
         if (viewport_clipped) {

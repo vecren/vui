@@ -504,8 +504,9 @@ struct RetainedDrawBlock {
     MemoryVector<FramePath> paths = cache_vector<FramePath>();
     MemoryVector<LocalGradient> gradients = cache_vector<LocalGradient>();
     Option<RetainedCull> cull;
+    Point text_placement;
     Serial used {};
-    bool shape_clips {};
+    bool shape_clips {}, device_text {}, local_text_raster {};
 };
 struct DrawBlockUse {
     usize begin, end;
@@ -716,12 +717,6 @@ void shape_values(float (&rect)[4], float (&radii)[4], float &kind, const Shape 
     rectangle_values(rect, shape.bounds);
     radii_values(radii, shape.radii);
     kind = static_cast<float>(shape.kind);
-}
-auto surface_pixels(const SurfaceInfo &surface) -> Size {
-    if (surface.pixel_size)
-        return { Scalar(surface.pixel_size->width), Scalar(surface.pixel_size->height) };
-    return { f64(surface.logical_size.width * surface.scale).ceil().to_primitive(),
-             f64(surface.logical_size.height * surface.scale).ceil().to_primitive() };
 }
 auto present_damage(FrameDamage damage, Size logical_size, VkExtent2D extent) -> PresentDamage {
     PresentDamage result { damage.kind, damage.reason, {}, extent };
@@ -1864,9 +1859,15 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 const auto transform = map_transform(value.transform);
                 if (!value.effects.valid())
                     return Err(Error { Stage::Unsupported });
-                if (transform.inverse().is_none())
+                const auto inverse = transform.inverse();
+                if (!inverse)
                     return Ok(empty {});
                 Option<Scalar> legacy_scale;
+                const auto device_scale = transform.a * raster_scale;
+                const bool axis_aligned = transform.b == 0 && transform.c == 0 &&
+                                          transform.a == transform.d && device_scale > 0 && device_scale <= 64;
+                const bool local_raster = value.local_raster || placement.local_text_raster ||
+                                          (local && local->block.local_text_raster);
                 item.kind = DrawKind::Glyph;
                 item.clip = placement.map_clip(value.clip);
                 transform_values(item.data, transform);
@@ -1893,32 +1894,48 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                         color(ink);
                         const auto &font = value.layout.fonts()[usize(glyph.font)];
                         const auto native = font.supports_raster_options();
+                        const auto glyph_color = font.glyph_color(glyph.glyph);
+                        const bool device_capable = native && axis_aligned && glyph_color == vectext::GlyphColor::Monochrome;
+                        const bool device = device_capable && !local_raster;
+                        if (local && device_capable)
+                            local->block.device_text = true;
+                        const Point pen { value.origin.x + glyph.position.x + paint.offset.x,
+                                          value.origin.y + glyph.position.y + paint.offset.y };
                         Point origin;
-                        auto bitmap_scale = surface.scale;
+                        auto bitmap_scale = device ? device_scale : surface.scale;
+                        Point raster_basis { bitmap_scale, bitmap_scale };
                         vectext::GlyphRasterOptions raster_options;
                         if (native) {
-                            // Raster phase is local; the vertex shader snaps the placed quad.
-                            raster_options = font.native_raster_options(value.layout.hinting(), bitmap_scale);
-                            const auto local_x = (value.origin.x + glyph.position.x) * bitmap_scale;
-                            const auto quarter_x = local_x * 4;
-                            const auto y = (value.origin.y + glyph.position.y) * bitmap_scale;
-                            if (!finite(quarter_x) || !finite(y))
+                            raster_options = font.native_raster_options(value.layout.hinting(), surface.scale);
+                            const auto translation = local && device ? local->block.text_placement : Point {};
+                            const auto position = device ? transform.map(pen) : pen;
+                            const auto x = (position.x + translation.x) * (device ? scale_x : bitmap_scale);
+                            const auto y = (position.y + translation.y) * (device ? scale_y : bitmap_scale);
+                            const auto quarter = __builtin_floor(x * 4 + .5);
+                            if (!finite(quarter) || !finite(y))
                                 return Err(Error { Stage::Unsupported });
-                            const auto anchor_x = f64(local_x).floor().to_primitive();
-                            if (raster_options.supports_x_phase())
-                                raster_options.x_phase =
-                                    static_cast<unsigned>(f64(quarter_x).floor().to_primitive() - anchor_x * 4);
-                            origin = { anchor_x / bitmap_scale + paint.offset.x,
-                                       f64(y + .5).floor().to_primitive() / bitmap_scale + paint.offset.y };
+                            auto anchor_x = __builtin_floor(x + .5);
+                            if (raster_options.supports_x_phase()) {
+                                anchor_x = __builtin_floor(quarter / 4);
+                                raster_options.x_phase = static_cast<unsigned>(quarter - anchor_x * 4);
+                            }
+                            const auto anchor_y = __builtin_floor(y + .5);
+                            if (device) {
+                                origin = inverse->map({ anchor_x / scale_x - translation.x,
+                                                        anchor_y / scale_y - translation.y });
+                                raster_basis = { scale_x * transform.a, scale_y * transform.d };
+                            } else {
+                                origin = { anchor_x / bitmap_scale, anchor_y / bitmap_scale };
+                            }
                         } else {
                             if (!legacy_scale)
                                 legacy_scale = Some(rstd_try(glyph_scale(transform, raster_scale)));
                             bitmap_scale = *legacy_scale;
-                            origin = { value.origin.x + paint.offset.x + glyph.position.x,
-                                       value.origin.y + paint.offset.y + glyph.position.y };
+                            raster_basis = { bitmap_scale, bitmap_scale };
+                            origin = pen;
                         }
                         Option<GlyphEntry> colored;
-                        if (pass == 2 && font.glyph_color(glyph.glyph) == vectext::GlyphColor::Color)
+                        if (pass == 2 && glyph_color == vectext::GlyphColor::Color)
                             colored = rstd_try(color_cache.resolve_color(font, glyph.glyph, bitmap_scale, max_extent, raster_options));
                         item.kind = colored ? DrawKind::ColorGlyph : DrawKind::Glyph;
                         const auto entry = colored ? colored.unwrap()
@@ -1929,15 +1946,15 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                         item.data.radial[0] = -1.0f;
                         if (luminance_adaptive && !colored && ink.a > 0)
                             set_luminance_coverage(item.data, ink);
-                        item.data.params[3] = native ? native_glyph_quad : 2;
-                        item.sampling = native ? ImageSampling::Nearest : ImageSampling::Linear;
+                        item.data.params[3] = 2;
+                        item.sampling = ImageSampling::Linear;
                         item.resource_index = entry.page;
                         const auto &page = (item.kind == DrawKind::ColorGlyph ? color_cache : cache).pages[usize(entry.page)];
                         rectangle_values(item.data.rect,
-                                         { origin.x + (entry.bearing.x - 1) / bitmap_scale,
-                                           origin.y + (entry.bearing.y - 1) / bitmap_scale,
-                                           (entry.width + 2) / bitmap_scale,
-                                           (entry.height + 2) / bitmap_scale });
+                                         { origin.x + (entry.bearing.x - 1) / raster_basis.x,
+                                           origin.y + (entry.bearing.y - 1) / raster_basis.y,
+                                           (entry.width + 2) / raster_basis.x,
+                                           (entry.height + 2) / raster_basis.y });
                         item.data.uv[0] = float(entry.x - 1) / page.width;
                         item.data.uv[1] = float(entry.y - 1) / page.height;
                         item.data.uv[2] = float(entry.width + 2) / page.width;
@@ -1966,6 +1983,19 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
             const auto begin = items.len();
             auto *block = retained.get(id);
             if (block) {
+                const auto whole_pixel = [](Scalar before, Scalar after, Scalar scale) {
+                    const auto delta = (after - before) * scale;
+                    // A snapped translation can lose precision on conversion back to logical coordinates.
+                    return __builtin_fabs(delta - __builtin_round(delta)) <= 0x1p-28;
+                };
+                if (block->device_text) {
+                    const bool same_raster = block->local_text_raster == placement.local_text_raster;
+                    const bool same_phase = placement.local_text_raster ||
+                        (whole_pixel(block->text_placement.x, placement.translation.x, scale_x) &&
+                         whole_pixel(block->text_placement.y, placement.translation.y, scale_y));
+                    if (!same_raster || !same_phase)
+                        return resolve(placement);
+                }
                 const bool first_use = !retained.touched(*block);
                 const auto count = block->items.len().to_primitive();
                 const bool cull_hit =
@@ -1993,6 +2023,8 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                     draw.is_External() || draw.is_ResidentImage())
                     return resolve(placement);
             RetainedDrawBlock prepared;
+            prepared.text_placement = placement.translation;
+            prepared.local_text_raster = placement.local_text_raster;
             prepared.shape_clips = true;
             for (const auto &clip : local_clips)
                 prepared.shape_clips &= !clip.path;
@@ -3474,7 +3506,7 @@ auto prepare_images(OwnedFrame &frame, ImageRegistry &images, vk::TextureContext
 } // namespace
 
 auto frame_clip_culling(const SurfaceInfo &surface) -> FrameClipCulling {
-    const auto size = surface_pixels(surface);
+    const auto size = surface.raster_size();
     if (!surface.valid() || size.width < 1 || size.height < 1 || size.width > Scalar(~Index {}) ||
         size.height > Scalar(~Index {}))
         return {};
@@ -4573,7 +4605,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (self.frame)
         self.lock_frame()->resident_results.clear();
     auto surface = plan.surface();
-    auto [width, height] = surface_pixels(surface);
+    auto [width, height] = surface.raster_size();
     if (self.windowed) {
         const auto extent = self.device().swapchain().extent();
 #if __is_target_environment(android)
@@ -5697,7 +5729,7 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
     bool measure_matches_extent = false;
     if (measure_damage) {
         FrameDamage change { FrameDamageKind::Full, FrameDamageReason::NoBaseline, {} };
-        const auto [width, height] = surface_pixels(frame.plan.surface());
+        const auto [width, height] = frame.plan.surface().raster_size();
         measure_matches_extent = width == frame.extent.width && height == frame.extent.height;
         if (!measure_matches_extent || frame.output.suboptimal) {
             change.reason = FrameDamageReason::SurfaceChanged;
