@@ -74,6 +74,7 @@ auto GlyphKey::hash() const noexcept -> u64 {
     mix(static_cast<Serial>(options.hinting));
     mix(options.x_phase);
     mix(options.autohint);
+    mix(Serial(foreground.r) << 16 | Serial(foreground.g) << 8 | foreground.b);
     return u64(h ^ (h >> 32));
 }
 
@@ -167,12 +168,18 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
 }
 
 auto GlyphCache::resolve_color(const FontFace &font, Index glyph, Scalar scale, Index max_extent,
-                               vectext::GlyphRasterOptions options) -> Result<Option<GlyphEntry>, Error> {
+                               vectext::GlyphRasterOptions options, Color ink) -> Result<Option<GlyphEntry>, Error> {
     if (format_ != AtlasFormat::Color)
         return Err(Error { Stage::Unsupported });
-    if (font.glyph_color(glyph) != vectext::GlyphColor::Color)
-        return Ok(None());
-    const GlyphKey key { font.id(), glyph, scale, 0, options };
+    vectext::GlyphForeground foreground;
+    if (ink.a > 0 && font.color_uses_foreground(glyph)) {
+        const auto channel = [&](float value) -> unsigned char {
+            const auto srgb = licolor::to_encoded(licolor::LinearSrgb { f64(value / ink.a) }).r;
+            return static_cast<unsigned char>(srgb.to_primitive() * 255 + .5);
+        };
+        foreground = { channel(ink.r), channel(ink.g), channel(ink.b) };
+    }
+    const GlyphKey key { font.id(), glyph, scale, 0, options, foreground };
     if (auto hit = entries.find(key.hash(), [&](const GlyphEntry &entry) { return entry.key == key; })) {
         ++stats.hits;
         return Ok(Some(GlyphEntry(**hit)));
@@ -181,7 +188,7 @@ auto GlyphCache::resolve_color(const FontFace &font, Index glyph, Scalar scale, 
     if (entries.len() >= usize(limits.max_entries))
         return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_entries"_str, entries.len() + usize(1), limits.max_entries));
     ++stats.rasterizations;
-    auto bitmap = rstd_try(font.rasterize_color(glyph, scale, options),
+    auto bitmap = rstd_try(font.rasterize_color(glyph, scale, options, foreground),
                           Err(Error { Stage::TextRaster, VK_SUCCESS, Some(rstd::move(_e)) }));
     if (!bitmap)
         return Ok(None());

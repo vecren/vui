@@ -23,6 +23,7 @@ struct GlyphKey {
     Index glyph;
     Scalar scale, outline;
     vectext::GlyphRasterOptions options;
+    vectext::GlyphForeground foreground;
     auto operator==(const GlyphKey &) const -> bool = default;
     auto hash() const noexcept -> u64;
 };
@@ -44,7 +45,7 @@ struct GlyphCache {
     auto resolve(const FontFace &font, Index glyph, Scalar scale, Index max_extent, Scalar outline = 0,
                  vectext::GlyphRasterOptions options = {}) -> Result<GlyphEntry, Error>;
     auto resolve_color(const FontFace &font, Index glyph, Scalar scale, Index max_extent,
-                       vectext::GlyphRasterOptions options = {}) -> Result<Option<GlyphEntry>, Error>;
+                       vectext::GlyphRasterOptions options, Color ink) -> Result<Option<GlyphEntry>, Error>;
 
   private:
     struct Neighbor {

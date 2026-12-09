@@ -1936,7 +1936,8 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                         }
                         Option<GlyphEntry> colored;
                         if (pass == 2 && glyph_color == vectext::GlyphColor::Color)
-                            colored = rstd_try(color_cache.resolve_color(font, glyph.glyph, bitmap_scale, max_extent, raster_options));
+                            colored = rstd_try(color_cache.resolve_color(font, glyph.glyph, bitmap_scale, max_extent,
+                                                                        raster_options, ink));
                         item.kind = colored ? DrawKind::ColorGlyph : DrawKind::Glyph;
                         const auto entry = colored ? colored.unwrap()
                                                    : rstd_try(cache.resolve(font, glyph.glyph, bitmap_scale, max_extent,
