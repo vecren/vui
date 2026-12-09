@@ -1,6 +1,7 @@
 module vui.compose:modifier.chain;
 import :runtime;
 import :types;
+import vui;
 
 using namespace rstd::prelude;
 using rstd::rc::Rc;

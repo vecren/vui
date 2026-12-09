@@ -5,6 +5,7 @@ import :modifier.element;
 import :modifier.node;
 import :saveable;
 import :types;
+import vui;
 export import :statistics;
 using namespace rstd::prelude;
 using vui::compose::detail::make_composition_rc;
@@ -173,32 +174,26 @@ struct ScopeDraft {
     MemoryVector<Rc<CommitAction>> deferred_actions { composition_allocator() };
     Serial invalidation;
     bool precompose {};
-    explicit ScopeDraft(Rc<ScopeState> value) : scope(rstd::move(value)), invalidation(scope->invalidation) {}
+    explicit ScopeDraft(Rc<ScopeState> value);
     template <class T, class F>
     auto memory(MemoryKind kind, Key key, F make, EffectKeys dependencies = {}) -> ComposeResult<Rc<MemorySlot>> {
-        if (memories.len() >= usize(4096))
-            return Err(ComposeError(ComposeStage::Limit));
-        for (const auto &slot : memories)
-            if (slot->kind == kind && slot->key == key)
-                return Err(ComposeError(ComposeStage::Key));
-        for (auto &slot : scope.get()->memories)
-            if (slot->kind == kind && slot->key == key) {
-                if (slot->payload->type() != rstd::any::TypeId::of<T>())
-                    return Err(ComposeError(ComposeStage::Type));
-                if (slot->dependencies == dependencies) {
-                    memories.push(slot.clone());
-                    return Ok(slot.clone());
-                }
-                break;
-            }
+        auto reusable = reuse_memory(kind, key, rstd::any::TypeId::of<T>(), dependencies);
+        if (reusable.is_err())
+            return Err(reusable.unwrap_err());
+        if (auto slot = rstd::move(reusable).unwrap())
+            return Ok(rstd::move(slot).unwrap());
         auto made = make();
         if (made.is_err())
             return Err(made.unwrap_err());
-        auto value = make_composition_rc<MemoryPayload>(rstd::move(made.unwrap()));
-        auto slot = make_composition_rc<MemorySlot>(rstd::move(key), kind, rstd::move(value), rstd::move(dependencies));
-        memories.push(slot.clone());
-        return Ok(rstd::move(slot));
+        auto payload = make_composition_rc<MemoryPayload>(rstd::move(made.unwrap()));
+        return Ok(add_memory(kind, rstd::move(key), rstd::move(payload), rstd::move(dependencies)));
     }
+
+  private:
+    auto reuse_memory(MemoryKind kind, const Key &key, rstd::any::TypeId type, const EffectKeys &dependencies)
+        -> ComposeResult<Option<Rc<MemorySlot>>>;
+    auto add_memory(MemoryKind kind, Key key, Rc<MemoryPayload> value, EffectKeys dependencies)
+        -> Rc<MemorySlot>;
 };
 struct EvaluatedCall {
     Option<CompositionBox<ScopeDraft>> scope;
@@ -300,15 +295,16 @@ class SlotTable {
         LazyWindowCause cause {};
 #endif
     };
-    CompositionMap<Serial, ComposeInstance *> groups_ = decltype(groups_)::make_in(composition_allocator());
-    CompositionMap<Serial, Serial> invalidations_ = decltype(invalidations_)::make_in(composition_allocator());
-    CompositionMap<Serial, Rc<SubcomposeRequest>> subcompositions_ = decltype(subcompositions_)::make_in(composition_allocator());
-    CompositionMap<Serial, rstd::rc::Weak<ComposeInstance>> movable_ = decltype(movable_)::make_in(composition_allocator());
-    CompositionMap<Serial, const ComposeInstance *> references_ = decltype(references_)::make_in(composition_allocator());
-    CompositionMap<Serial, const ComposeInstance *> detached_ = decltype(detached_)::make_in(composition_allocator());
+    CompositionMap<Serial, ComposeInstance *> groups_;
+    CompositionMap<Serial, Serial> invalidations_;
+    CompositionMap<Serial, Rc<SubcomposeRequest>> subcompositions_;
+    CompositionMap<Serial, rstd::rc::Weak<ComposeInstance>> movable_;
+    CompositionMap<Serial, const ComposeInstance *> references_;
+    CompositionMap<Serial, const ComposeInstance *> detached_;
     Serial sequence_ {};
 
   public:
+    SlotTable();
     Rc<ComposeInstance> root;
     Serial validated_revision {};
     static auto reference_key(const NodeLink *link) -> Serial {
@@ -472,23 +468,15 @@ class ComposeBuild {
     usize &precompose_budget;
     bool speculative {};
     ComposeBuild(UiSession &ui, vui::state::GraphView graph, Rc<ComposeSignal> source, const Rc<SlotTable> &table,
-                 const UiTreeOwner &owner, usize &budget, const rstd::rc::Weak<CompositionRuntime> &composition)
-        : session(ui), runtime(composition), tree_owner(owner), local(graph), signal(rstd::move(source)), slots(table.clone()),
-          edit(owner.access()), precompose_budget(budget) {}
+                 const UiTreeOwner &owner, usize &budget, const rstd::rc::Weak<CompositionRuntime> &composition);
     auto tracing() const -> bool { return trace_generation_ != 0; }
     bool layout_drafting {};
-    auto acquire_read() -> Result<UiDocument::ReadScope, UiError> {
-        auto &document = session.document();
-        return layout_drafting ? document.acquire_layout_read() : document.acquire_read();
-    }
+    auto acquire_read() -> Result<UiDocument::ReadScope, UiError>;
     void trace_scope(const ScopeState &, rstd::source_location, RecomposeActivity, RecomposeReason = {}, bool = false,
                      const ElementData *element = nullptr);
     void trace_retained(const ComposeInstance &, RecomposeActivity);
     auto observe(vui::state::GraphView graph) -> ComposeResult<vui::state::ObservationBatch *>;
-    void retire(Rc<ComposeInstance> instance) {
-        retired_anchors_.insert(instance->anchor, empty {});
-        retired.push(rstd::move(instance));
-    }
+    void retire(Rc<ComposeInstance> instance);
     void index_invalidations();
     auto discards(const ComposeInstance &instance) const -> bool;
     auto claim_movable(Rc<MovableIdentity>, Rc<ComposeInstance>, bool relocating = false) -> ComposeResult<usize>;
@@ -500,15 +488,7 @@ class ComposeBuild {
     auto stage_saved_items(ComposeDraft &draft) -> ComposeResult<empty>;
     void apply_saved_items(ComposeDraft &draft);
     auto needs_visit(const ComposeInstance &instance, const CompositionEnvironment &environment) const -> bool;
-    static void committed_roots(const ComposeInstance &instance, Vec<ComposeRoot> &roots) {
-        if (instance.element.data().precompose)
-            return;
-        if (instance.id.is_some())
-            roots.push({ {}, instance.id });
-        else
-            for (auto id : instance.roots)
-                roots.push({ {}, Some(id) });
-    }
+    static void committed_roots(const ComposeInstance &instance, Vec<ComposeRoot> &roots);
     static void append_roots(const ComposeDraft &draft, Vec<ComposeRoot> &roots);
     static void committed_overlays(const ComposeInstance &instance, Vec<ComposeRoot> &overlays);
     static void append_overlays(const ComposeDraft &draft, Vec<ComposeRoot> &overlays);
@@ -532,6 +512,8 @@ class CompositionContext {
     Vec<Occurrence> occurrences_;
     Vec<CallIdentity> groups_seen_;
     friend struct LazySavedState;
+    void add_commit_action(CommitAction action);
+    auto read_local(LocalBinding fallback, rstd::any::TypeId type) -> ComposeResult<Rc<LocalValue>>;
 
     template <class T, class Snapshot, auto Capture, class Restore>
     auto remember_saved(Key key, Restore restore) -> ComposeResult<Remembered<T>> {
@@ -624,17 +606,12 @@ class CompositionContext {
         }
     };
     CompositionContext(ComposeBuild &build, ScopeDraft &draft, CompositionEnvironment environment = {},
-                       SavedScopeCursor saved = {})
-        : build_(build), draft_(draft), environment_(rstd::move(environment)), saved_(saved) {}
+                       SavedScopeCursor saved = {});
     CompositionContext(const CompositionContext &) = delete;
     auto session() -> UiSession & { return build_.session; }
     template <class F>
     void on_commit(F action) {
-        auto callback = CommitAction::make(rstd::move(action));
-        if (draft_.precompose)
-            draft_.deferred_actions.push(make_composition_rc<CommitAction>(rstd::move(callback)));
-        else
-            draft_.actions.push(rstd::move(callback));
+        add_commit_action(CommitAction::make(rstd::move(action)));
     }
     struct Invocation {
         void *arguments;
@@ -672,68 +649,27 @@ class CompositionContext {
     auto node(Key key) -> ComposeResult<NodeRef>;
     template <class T>
     auto read(const CompositionLocal<T> &local) -> ComposeResult<LocalSnapshot<T>> {
-        auto fallback = local.fallback();
-        auto value = environment_.resolve(fallback);
-        if (value.value_->type() != rstd::any::TypeId::of<T>())
-            return Err(ComposeError(ComposeStage::Type));
-        bool present {};
-        for (const auto &entry : draft_.local_reads)
-            present |= entry.fallback.identity() == fallback.identity();
-        if (!present) {
-            if (draft_.local_reads.len() >= usize(4096))
-                return Err(ComposeError(ComposeStage::Limit));
-            draft_.local_reads.push({ rstd::move(fallback), LocalBinding(value) });
-        }
-        return Ok(LocalSnapshot<T>(value.value_.clone()));
+        auto value = read_local(local.fallback(), rstd::any::TypeId::of<T>());
+        if (value.is_err())
+            return Err(value.unwrap_err());
+        return Ok(LocalSnapshot<T>(rstd::move(value).unwrap()));
     }
     template <class T>
     auto read(vui::state::Value<T> value) -> ComposeResult<vui::state::ValueSnapshot<T>> {
-        return read_observed(value, ScopeInvalidation::Observed);
-    }
-
-  private:
-    template <class T>
-    auto read_observed(vui::state::Value<T> value, ScopeInvalidation cause)
-        -> ComposeResult<vui::state::ValueSnapshot<T>> {
         auto observation = build_.observe(value.graph());
         if (observation.is_err())
             return Err(observation.unwrap_err());
-        auto result = observation.unwrap()->read(value);
+        auto &batch = *observation.unwrap();
+        auto result = batch.read(value);
         if (result.is_err())
             return Err(state_error(result.unwrap_err()));
-        bool present {};
-        for (const auto &entry : draft_.reads)
-            present |= entry->id == value.id();
-        if (!present) {
-            Rc<DependencyWatch> reused;
-            for (const auto &entry : draft_.scope->reads)
-                if (entry->id == value.id()) {
-                    reused = entry.clone();
-                    break;
-                }
-            if (reused)
-                draft_.reads.push(rstd::move(reused));
-            else {
-                auto scope = draft_.scope.downgrade();
-                auto signal = build_.signal.downgrade();
-                auto table = build_.slots.downgrade();
-                auto watched = observation.unwrap()->watch(value, [scope, signal, table, cause](vui::state::Invalidation) {
-                    auto receiver = scope.upgrade();
-                    auto owner = signal.upgrade();
-                    if (receiver.is_some() && receiver->get()->alive && owner.is_some() && !owner->get()->closed) {
-                        if (auto slots = table.upgrade())
-                            slots->get()->invalidate(*receiver->get(), cause);
-                        if (!receiver->get()->precomposed)
-                            owner->get()->invalidate();
-                    }
-                });
-                if (watched.is_err())
-                    return Err(state_error(watched.unwrap_err()));
-                draft_.reads.push(make_composition_rc<DependencyWatch>(value.id(), watched.unwrap()));
-            }
-        }
+        if (auto tracked = track_read(batch, value.id()); tracked.is_err())
+            return Err(tracked.unwrap_err());
         return Ok(result.unwrap());
     }
+
+  private:
+    auto track_read(vui::state::ObservationBatch &observation, vui::state::NodeId id) -> ComposeResult<empty>;
 
   public:
     template <class F>
@@ -773,17 +709,7 @@ class PrepareContext {
     ComposeDraft &draft_;
     friend struct detail::SubcomposeSlotsAccess;
 
-    auto subcompose_slots(const Vec<usize> &recycle_seeds) -> SubcomposeSlots {
-        draft_.subcompose_slots = true;
-        // Seed operations belong to a new adapter, not later visits to the same adapter.
-        if (!recycle_seeds.is_empty() && !draft_.fresh &&
-            draft_.instance->element.data().adapter.get() != draft_.element.data().adapter.get())
-            draft_.recycle_seeds = recycle_seeds.clone();
-        SubcomposeSlots slots;
-        slots.runtime_ = build_.runtime;
-        slots.parent_ = draft_.instance.downgrade();
-        return slots;
-    }
+    auto subcompose_slots(const Vec<usize> &recycle_seeds) -> SubcomposeSlots;
 
   public:
     PrepareContext(ComposeBuild &build, ComposeDraft &draft) : build_(build), draft_(draft) {}
@@ -791,9 +717,7 @@ class PrepareContext {
     auto session() -> UiSession & { return build_.session; }
     auto document() -> UiDocument & { return build_.session.document(); }
     auto edit() -> UiEditBatch & { return build_.edit; }
-    auto previous_style() const -> Option<NodeStyle> {
-        return draft_.fresh ? None<NodeStyle>() : Some(NodeStyle(draft_.instance->element.data().style));
-    }
+    auto previous_style() const -> Option<NodeStyle>;
     template <class T>
     auto same_adapter(const T &config) const -> bool {
         if (draft_.fresh)
@@ -803,12 +727,7 @@ class PrepareContext {
             return false;
         return *static_cast<const T *>(previous->value.deref().as_raw_ptr()) == config;
     }
-    void style(UiNodeRef id, NodeStyle value) {
-        if (draft_.fresh)
-            build_.edit.style(id, value);
-        else
-            build_.edit.style(id, NodeStylePatch::difference(draft_.instance->element.data().style, value));
-    }
+    void style(UiNodeRef id, NodeStyle value);
     template <class T>
     auto layout_adapter(Option<UiId> previous, NodeStyle style, const T &adapter) -> UiNodeRef {
         const auto node = previous ? edit().existing(*previous) : edit().create(LayoutKind::Custom, style);
@@ -824,17 +743,8 @@ class PrepareContext {
     auto activating() const -> bool { return draft_.fresh || draft_.promoted; }
     auto source() const -> rstd::source_location { return draft_.element.data().source; }
     auto target() -> NodeRef { return NodeRef(draft_.instance->link.clone()); }
-    auto detached_children() -> DetachedChildren {
-        draft_.detached_environment = Some(CompositionEnvironment {});
-        DetachedChildren children;
-        children.runtime_ = build_.runtime;
-        children.parent_ = draft_.instance.downgrade();
-        return children;
-    }
-    auto layout_subcompose_slots() -> SubcomposeSlots {
-        draft_.layout_subcompose_environment = Some(CompositionEnvironment {});
-        return subcompose_slots({});
-    }
+    auto detached_children() -> DetachedChildren;
+    auto layout_subcompose_slots() -> SubcomposeSlots;
     void owns_children() { draft_.owns_children = true; }
     template <class T, class F>
     auto runtime(F make) -> ComposeResult<Rc<T>> {
@@ -894,7 +804,7 @@ class CompositionRuntime {
     UiTreeOwner children_claim_;
     rstd::rc::Weak<CompositionRuntime> weak_;
     vui::state::Graph graph_;
-    Rc<SlotTable> slots_ { make_composition_rc<SlotTable>() };
+    Rc<SlotTable> slots_;
     Rc<ViewFunction> content_;
     rstd::source_location content_source_;
     Serial attempt_ {};
@@ -903,9 +813,7 @@ class CompositionRuntime {
         Serial base;
         usize precompose_budget { 16 };
         ComposeBuild build;
-        LayoutRound(UiSession &session, CompositionRuntime &owner)
-            : base(session.document().revision()), build(session, owner.graph_.view(), owner.signal, owner.slots_,
-                                                          owner.children_claim_, precompose_budget, owner.weak_) {}
+        LayoutRound(UiSession &session, CompositionRuntime &owner);
     };
     Option<Box<LayoutRound>> layout_round_;
     RecomposeTrace trace_;
@@ -918,19 +826,7 @@ class CompositionRuntime {
     void publish_trace(ComposeBuild &, Serial revision);
     static void cleanup(const Rc<ComposeInstance> &instance, const ComposeBuild *retained = nullptr);
     static void invalidate_links(const Rc<ComposeInstance> &instance, const ComposeBuild *retained = nullptr);
-    static void native_roots(const ComposeInstance &instance, Vec<UiId> &result, bool covered = false) {
-        if (instance.element.data().precompose || instance.element.data().overlay == OverlayRole::Portal)
-            covered = false;
-        if (!covered && instance.id) {
-            result.push(UiId(*instance.id));
-            covered = true;
-        }
-        for (const auto &child : instance.children)
-            native_roots(*child.get(), result, covered);
-        if (instance.detached_children)
-            for (const auto &child : (*instance.detached_children)->slots)
-                native_roots(*child, result);
-    }
+    static void native_roots(const ComposeInstance &instance, Vec<UiId> &result, bool covered = false);
     struct OldScope {
         Rc<ScopeState> scope;
         MemoryVector<Rc<MemorySlot>> memories { composition_allocator() };
@@ -967,14 +863,8 @@ class CompositionRuntime {
 
   public:
     Rc<ComposeSignal> signal;
-    CompositionRuntime(UiDocument &document, UiId mount, UiTreeOwner claim)
-        : mount_(mount), children_claim_(rstd::move(claim)), signal(make_composition_rc<ComposeSignal>()) {
-        signal.get()->document = &document;
-        signal.get()->lifetime = document.lifetime();
-    }
-    auto pending() const -> bool {
-        return !signal->closed && (signal->pending || (signal->lifetime.alive() && !signal->document->valid(mount_)));
-    }
+    CompositionRuntime(UiDocument &document, UiId mount, UiTreeOwner claim);
+    auto pending() const -> bool;
     auto update(UiSession &session) -> Result<empty, UiError>;
     template <class F>
     void content(F evaluate, rstd::source_location source) {
@@ -983,29 +873,18 @@ class CompositionRuntime {
         signal.get()->source = source;
         invalidate(ScopeInvalidation::Content);
     }
-    void invalidate(ScopeInvalidation cause = ScopeInvalidation::Explicit) {
-        if (slots_->root && slots_->root->scope)
-            slots_.get()->invalidate(*slots_.get()->root.get()->scope.get(), cause);
-        signal.get()->invalidate();
-    }
+    void invalidate(ScopeInvalidation cause = ScopeInvalidation::Explicit);
     void retry_effects();
     void close(UiSession &session);
     auto last_result() const -> Option<ComposeResult<CommitReport>>;
-    auto take_diagnostics() -> ComposeDiagnostics {
-        return rstd::exchange(signal.get()->diagnostics, ComposeDiagnostics {});
-    }
-    void enable_recompose_trace(usize capacity) {
-        trace_capacity_ = capacity;
-        ++trace_generation_;
-        trace_ = {};
-    }
+    auto take_diagnostics() -> ComposeDiagnostics;
+    void enable_recompose_trace(usize capacity);
     auto drain_recompose_trace() -> RecomposeTrace { return rstd::exchange(trace_, RecomposeTrace {}); }
 };
 class Composition {
     Rc<CompositionRuntime> runtime_;
     Binding binding_;
-    Composition(Rc<CompositionRuntime> runtime, Binding binding)
-        : runtime_(rstd::move(runtime)), binding_(rstd::move(binding)) {}
+    Composition(Rc<CompositionRuntime> runtime, Binding binding);
 
   public:
     static auto create(UiSession &session, UiId mount) -> ComposeResult<Composition>;
@@ -1019,12 +898,8 @@ class Composition {
         }
         return *this;
     }
-    ~Composition() { close(); }
-    void close() {
-        if (runtime_)
-            runtime_.get()->signal.get()->closed = true;
-        binding_.disconnect();
-    }
+    ~Composition();
+    void close();
     template <class F>
     auto set_content(F evaluate, rstd::source_location source = rstd::source_location::current())
         -> ComposeResult<empty> {
@@ -1035,29 +910,19 @@ class Composition {
     }
     auto set_content(Element value, rstd::source_location source = rstd::source_location::current())
         -> ComposeResult<empty>;
-    void invalidate() {
-        if (runtime_)
-            runtime_.get()->invalidate();
-    }
-    void retry_effects() {
-        if (runtime_)
-            runtime_.get()->retry_effects();
-    }
-    auto last_result() const -> Option<ComposeResult<CommitReport>> {
-        return runtime_ ? runtime_->last_result() : None<ComposeResult<CommitReport>>();
-    }
-    auto take_diagnostics() -> ComposeDiagnostics {
-        return runtime_ ? runtime_.get()->take_diagnostics() : ComposeDiagnostics {};
-    }
+    void invalidate();
+    void retry_effects();
+    auto last_result() const -> Option<ComposeResult<CommitReport>>;
+    auto take_diagnostics() -> ComposeDiagnostics;
     auto start_statistics(StatisticsOptions = {}) -> Option<StatisticsSession>;
     // Reconfiguring clears buffered entries. Zero disables tracing.
-    void enable_recompose_trace(usize capacity = usize(4096)) {
-        if (runtime_)
-            runtime_.get()->enable_recompose_trace(capacity);
-    }
+    void enable_recompose_trace(usize capacity = usize(4096));
     // Drain between updates. Failed publications are not recorded.
-    auto drain_recompose_trace() -> RecomposeTrace {
-        return runtime_ ? runtime_.get()->drain_recompose_trace() : RecomposeTrace {};
-    }
+    auto drain_recompose_trace() -> RecomposeTrace;
 };
 } // namespace vui::compose
+
+export extern template auto vui::compose::CompositionContext::state<bool>(vui::compose::Key, bool)
+    -> vui::compose::ComposeResult<vui::compose::State<bool>>;
+export extern template auto vui::compose::CompositionContext::read<bool>(vui::state::Value<bool>)
+    -> vui::compose::ComposeResult<vui::state::ValueSnapshot<bool>>;

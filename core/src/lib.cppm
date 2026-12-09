@@ -7,6 +7,7 @@ export import :memory;
 export import :binding;
 export import :node;
 export import :style;
+export import vectext;
 export import :text;
 export import :image;
 export import :layout;

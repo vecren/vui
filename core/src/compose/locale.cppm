@@ -1,6 +1,7 @@
 export module vui.compose:locale;
 import :callables;
 import :types;
+import vui;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 

@@ -1,5 +1,5 @@
 export module vui.compose:types;
-export import vui;
+import vui;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::rc::Rc;

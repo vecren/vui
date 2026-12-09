@@ -1,6 +1,7 @@
 export module vui.compose:modifier.node;
 import :environment;
 import :types;
+import vui;
 using namespace rstd::prelude;
 
 export namespace vui::compose {

@@ -49,9 +49,7 @@ class EventContext {
     using ScrollCompletion = rstd::dyn<rstd::FnMut<Point()>>;
     auto defer_scroll_completion(Box<ScrollCompletion> completion) -> Result<empty, InputError>;
     friend class EventRouter;
-    EventContext(EventRouter &router, const RoutedEvent &event, bool &stopped, bool &prevented, Point &remaining_scroll)
-        : router_(router), event_(event), stopped_(stopped), prevented_(prevented),
-          remaining_scroll_(remaining_scroll) {}
+    EventContext(EventRouter &router, const RoutedEvent &event, bool &stopped, bool &prevented, Point &remaining_scroll);
 
   public:
     auto document() -> UiDocument &;
@@ -100,11 +98,11 @@ class EventRouter {
         UiId target;
         NodeStateKey role;
         Serial registration { new_session() }, group {};
-        explicit BehaviorEntry(UiId id, NodeStateKey key = {}) : target(id), role(key) {}
+        explicit BehaviorEntry(UiId id, NodeStateKey key = {});
         Option<BindingGuard> binding;
         InputDelivery delivery { InputDelivery::EverySample };
         bool input_position {};
-        virtual ~BehaviorEntry() = default;
+        virtual ~BehaviorEntry();
         virtual void invoke(EventContext &, const RoutedEvent &) = 0;
     };
     template <class T>
@@ -113,6 +111,19 @@ class EventRouter {
         void invoke(EventContext &context, const RoutedEvent &event) override {
             if (auto state = context.document().template state<T>(this->target, this->role))
                 rstd::as<vui::Behavior>(*state).handle(context, event);
+        }
+    };
+    template <class T>
+    struct ReceiverBehavior : BehaviorEntry {
+        rstd::rc::Weak<T> receiver;
+        ReceiverBehavior(UiId target, rstd::rc::Weak<T> value, BindingGuard guard, NodeStateKey role)
+            : BehaviorEntry(target, role), receiver(rstd::move(value)) {
+            this->binding = Some(rstd::move(guard));
+        }
+        void invoke(EventContext &context, const RoutedEvent &event) override {
+            auto value = receiver.upgrade();
+            if (this->binding->alive() && value.is_some())
+                rstd::as<vui::Behavior>(*value->get()).handle(context, event);
         }
     };
     struct Handler {
@@ -124,9 +135,8 @@ class EventRouter {
         bool active { true }, owns_binding {};
         ScopeAccess access { ScopeAccess::Scoped };
         Option<BindingGuard> binding;
-        Handler(ConnectionId id, UiId target, EventType type, RoutePhase phase)
-            : id(id), target(target), type(type), phase(phase) {}
-        virtual ~Handler() = default;
+        Handler(ConnectionId id, UiId target, EventType type, RoutePhase phase);
+        virtual ~Handler();
         virtual void invoke(EventContext &, const RoutedEvent &) = 0;
     };
     template <class F>
@@ -192,11 +202,7 @@ class EventRouter {
     Serial owner_ { new_session() }, next_handler_ { 1 };
     Serial registration_group_ {};
     bool *group_registered_ {};
-    void set_registration_group(Serial group, bool *registered) {
-        registration_group_ = group;
-        group_registered_ = registered;
-        arena_.set_registration_group(group, registered);
-    }
+    void set_registration_group(Serial group, bool *registered);
     Vec<Box<Handler>> handlers_;
     Vec<Box<BehaviorEntry>> behaviors_;
     template <class T>
@@ -229,25 +235,17 @@ class EventRouter {
     void select_availability(slice<UiId> roots, const InputSnapshot *next);
     void synchronize_availability(const InputSnapshot *next);
     void prune_availability();
-    struct NodeRoutes {
-        Vec<usize> behaviors, handlers;
-    };
+    struct NodeRoutes;
     Vec<NodeRoutes> node_routes_;
     bool routes_dirty_ { true }, prune_requested_ { true };
     Serial route_disconnect_revision_ {}, destruction_revision_ {};
     Vec<BindingGuard> polled_routes_;
-    void watch_route_guard(const BindingGuard &guard) {
-        if (!prune_requested_ && !document_.bindings().tracks_disconnect(guard))
-            polled_routes_.push(BindingGuard(guard));
-    }
+    void watch_route_guard(const BindingGuard &guard);
     auto expired_receivers() const -> bool;
     void prune_routes();
     usize every_sample_ {}, motion_handlers_ {}, positioned_behaviors_ {};
     void index_routes();
-    auto node_routes(UiId id) -> NodeRoutes * {
-        index_routes();
-        return usize(id.slot) < node_routes_.len() ? &node_routes_[usize(id.slot)] : nullptr;
-    }
+    auto node_routes(UiId id) -> NodeRoutes *;
     Vec<Pointer> pointers_;
     Vec<PointerContact> contacts_;
     InputArena arena_ { document_ };
@@ -494,41 +492,7 @@ class EventRouter {
     void apply_transfer(const OwnershipChange &change);
     void drain();
     void begin();
-    void dispatch_availability(auto &observers, UiWork stage, auto read, Vec<usize> *selected = nullptr) {
-        auto probes = document_.active_work_probes_;
-        auto work = UiWorkProbes::span(probes, stage);
-        auto counts = probes ? &probes->counts(stage) : nullptr;
-        auto notify = [&](auto &observer) {
-            if (!observer.guard.alive())
-                return;
-            if (counts)
-                ++counts->checked;
-            auto available = read(observer.target);
-            if (available != observer.available) {
-                if (counts)
-                    ++counts->changed;
-                observer.available = available;
-                observer.changed->operator()(available);
-            }
-            if (!document_.valid(observer.target))
-                observer.guard.disconnect();
-        };
-        if (!selected) {
-            for (auto &observer : observers)
-                notify(observer);
-        } else {
-            rstd::slice_::sort_unstable_by(selected->as_mut_slice().as_mut_ref(),
-                                           [](usize a, usize b) {
-                                               return a < b;
-                                           });
-            usize previous = observers.len();
-            for (auto i : *selected) {
-                if (previous != i)
-                    notify(observers[i]);
-                previous = i;
-            }
-        }
-    }
+    void dispatch_availability(auto &observers, UiWork stage, auto read, Vec<usize> *selected = nullptr);
     auto end() -> Result<empty, InputError>;
     auto command(Command value) -> Result<empty, InputError>;
     auto same_mount(const InputSnapshot &next, UiId id, bool pointer) const -> bool;
@@ -552,52 +516,36 @@ class EventRouter {
         friend class EventRouter;
 
       public:
-        BehaviorEdit() = default;
+        BehaviorEdit();
         BehaviorEdit(const BehaviorEdit &) = delete;
         BehaviorEdit(BehaviorEdit &&) = default;
-        ~BehaviorEdit() {
-            if (!published_)
-                for (auto &binding : bindings_)
-                    binding.disconnect();
-        }
+        ~BehaviorEdit();
     };
     class RegistrationScope {
         EventRouter &router_;
         Serial previous_;
         bool *was_registered_;
         friend class EventRouter;
-        RegistrationScope(EventRouter &router, Serial group, bool &registered)
-            : router_(router), previous_(router.registration_group_), was_registered_(router.group_registered_) {
-            router_.set_registration_group(group, &registered);
-        }
+        RegistrationScope(EventRouter &router, Serial group, bool &registered);
 
       public:
         RegistrationScope(const RegistrationScope &) = delete;
-        ~RegistrationScope() { router_.set_registration_group(previous_, was_registered_); }
+        ~RegistrationScope();
     };
     auto registration_scope(Serial group, bool &registered) -> RegistrationScope { return RegistrationScope(*this, group, registered); }
     template <class T>
         requires rstd::Impled<T, vui::Behavior>
     auto prepare_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref,
                           NodeStateKey role = {}) -> Result<empty, InputError> {
-        if (closed_)
-            return Err(InputError::Unavailable);
-        if (busy_ || document_.routing())
-            return Err(InputError::Reentrant);
+        if (auto ready = check_behavior_registration(); ready.is_err())
+            return Err(ready.unwrap_err());
         auto target = document.id(ref);
         if (target.session != document_.session() || document.state_type(ref, role) != Some(rstd::any::TypeId::of<T>()))
             return Err(InputError::InvalidId);
-        for (const auto &entry : behaviors_)
-            if (entry->target == target && entry->role == role && (entry->binding.is_none() || entry->binding->alive()))
-                return Err(InputError::InvalidSequence);
-        for (const auto &entry : edit.entries_)
-            if (entry->target == target && entry->role == role)
-                return Err(InputError::InvalidSequence);
-        if (behaviors_.len() + edit.entries_.len() >= usize(65536))
-            return Err(InputError::Limit);
+        if (auto slot = check_behavior_slot(target, role, &edit); slot.is_err())
+            return Err(slot.unwrap_err());
         auto entry = Box<NodeBehavior<T>>::make(target, role);
-        edit.entries_.push(Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
-        behaviors_.reserve(edit.entries_.len());
+        stage_behavior(edit, Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
         return Ok(empty {});
     }
     template <class T>
@@ -616,45 +564,31 @@ class EventRouter {
     }
 
   private:
+    auto check_behavior_registration() const -> Result<empty, InputError>;
+    auto check_behavior_slot(UiId target, NodeStateKey role, const BehaviorEdit *edit = nullptr) const
+        -> Result<empty, InputError>;
+    void stage_behavior(BehaviorEdit &edit, Box<BehaviorEntry> entry);
+    auto reserve_handler(UiId target) -> Result<ConnectionId, InputError>;
+    void add_handler(Box<Handler> handler, ScopeAccess access);
+    void bind_handler(ConnectionId id, const BindingGuard &guard, bool owns_binding);
+
     template <class T>
         requires rstd::Impled<T, vui::Behavior>
     auto prepare_receiver_behavior(BehaviorEdit &edit, const UiDocument::PreparedEdit &document, UiNodeRef ref,
                                    rstd::rc::Weak<T> receiver, BindingReceiver<T> *lifetime, InputDelivery delivery,
                                    NodeStateKey role, bool input_position) -> Result<Binding, InputError> {
-        if (closed_)
-            return Err(InputError::Unavailable);
-        if (busy_ || document_.routing())
-            return Err(InputError::Reentrant);
+        if (auto ready = check_behavior_registration(); ready.is_err())
+            return Err(ready.unwrap_err());
         auto target = document.id(ref);
         if (target.session != document_.session() || receiver.expired())
             return Err(InputError::InvalidId);
-        for (const auto &entry : behaviors_)
-            if (entry->target == target && entry->role == role && (entry->binding.is_none() || entry->binding->alive()))
-                return Err(InputError::InvalidSequence);
-        for (const auto &entry : edit.entries_)
-            if (entry->target == target && entry->role == role)
-                return Err(InputError::InvalidSequence);
-        if (behaviors_.len() + edit.entries_.len() >= usize(65536))
-            return Err(InputError::Limit);
+        if (auto slot = check_behavior_slot(target, role, &edit); slot.is_err())
+            return Err(slot.unwrap_err());
         auto binding = lifetime ? document_.bindings().make(*lifetime) : document_.bindings().make(receiver);
-        struct Entry : BehaviorEntry {
-            rstd::rc::Weak<T> receiver;
-            Entry(UiId id, rstd::rc::Weak<T> value, BindingGuard guard, NodeStateKey key, InputDelivery delivery)
-                : BehaviorEntry(id, key), receiver(rstd::move(value)) {
-                this->binding = Some(rstd::move(guard));
-                this->delivery = delivery;
-            }
-            void invoke(EventContext &context, const RoutedEvent &event) override {
-                auto value = receiver.upgrade();
-                if (this->binding->alive() && value.is_some())
-                    rstd::as<vui::Behavior>(*value->get()).handle(context, event);
-            }
-        };
-        auto entry = Box<Entry>::make(target, rstd::move(receiver), binding.guard(), role, delivery);
+        auto entry = Box<ReceiverBehavior<T>>::make(target, rstd::move(receiver), binding.guard(), role);
+        entry->delivery = delivery;
         entry.get()->input_position = input_position;
-        edit.entries_.push(Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
-        edit.bindings_.push(binding.guard());
-        behaviors_.reserve(edit.entries_.len());
+        stage_behavior(edit, Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
         return Ok(rstd::move(binding));
     }
 
@@ -663,29 +597,20 @@ class EventRouter {
         -> Result<empty, InputError>;
     auto prepare_behavior_order(BehaviorEdit &edit, UiId target, Vec<NodeStateKey> roles) -> Result<empty, InputError>;
     auto publish_behaviors(BehaviorEdit edit) -> Result<empty, InputError>;
-    explicit EventRouter(UiDocument &document) : document_(document) {}
+    explicit EventRouter(UiDocument &document);
     ~EventRouter();
-    void begin_input_batch() {
-        if (!busy_ && route_disconnect_revision_ != document_.bindings().disconnect_revision())
-            prune_requested_ = true;
-    }
+    void begin_input_batch();
     EventRouter(const EventRouter &) = delete;
     auto operator=(const EventRouter &) -> EventRouter & = delete;
     template <class T>
         requires rstd::Impled<T, vui::Behavior>
     auto attach_behavior(UiId target, NodeStateKey role = {}) -> Result<empty, InputError> {
-        if (closed_)
-            return Err(InputError::Unavailable);
-        if (busy_ || document_.routing())
-            return Err(InputError::Reentrant);
+        if (auto ready = check_behavior_registration(); ready.is_err())
+            return Err(ready.unwrap_err());
         if (!document_.state<T>(target, role))
             return Err(InputError::InvalidId);
-        for (const auto &behavior : behaviors_)
-            if (behavior->target == target && behavior->role == role &&
-                (behavior->binding.is_none() || behavior->binding->alive()))
-                return Err(InputError::InvalidSequence);
-        if (behaviors_.len() >= usize(65536))
-            return Err(InputError::Limit);
+        if (auto slot = check_behavior_slot(target, role); slot.is_err())
+            return Err(slot.unwrap_err());
         auto behavior = Box<NodeBehavior<T>>::make(target, role);
         behaviors_.push(Box<BehaviorEntry>::from_raw(rstd::move(behavior).into_raw().template cast<BehaviorEntry>()));
         routes_dirty_ = true;
@@ -695,33 +620,16 @@ class EventRouter {
         requires rstd::Impled<T, vui::Behavior>
     auto bind_behavior(UiId target, rstd::rc::Weak<T> receiver, InputDelivery delivery = InputDelivery::EverySample,
                        NodeStateKey role = {}) -> Result<Binding, InputError> {
-        if (closed_)
-            return Err(InputError::Unavailable);
-        if (busy_ || document_.routing())
-            return Err(InputError::Reentrant);
+        if (auto ready = check_behavior_registration(); ready.is_err())
+            return Err(ready.unwrap_err());
         if (!document_.valid(target))
             return Err(InputError::InvalidId);
-        for (const auto &entry : behaviors_)
-            if (entry->target == target && entry->role == role && (entry->binding.is_none() || entry->binding->alive()))
-                return Err(InputError::InvalidSequence);
-        if (behaviors_.len() >= usize(65536))
-            return Err(InputError::Limit);
+        if (auto slot = check_behavior_slot(target, role); slot.is_err())
+            return Err(slot.unwrap_err());
         routes_dirty_ = true;
         auto binding = document_.bindings().make(receiver);
         watch_route_guard(binding.guard());
-        struct Entry : BehaviorEntry {
-            rstd::rc::Weak<T> receiver;
-            Entry(UiId id, rstd::rc::Weak<T> value, BindingGuard guard, NodeStateKey role)
-                : BehaviorEntry(id, role), receiver(rstd::move(value)) {
-                this->binding = Some(BindingGuard(guard));
-            }
-            void invoke(EventContext &context, const RoutedEvent &event) override {
-                auto value = receiver.upgrade();
-                if (this->binding->alive() && value.is_some())
-                    rstd::as<vui::Behavior>(*value->get()).handle(context, event);
-            }
-        };
-        auto entry = Box<Entry>::make(target, rstd::move(receiver), binding.guard(), role);
+        auto entry = Box<ReceiverBehavior<T>>::make(target, rstd::move(receiver), binding.guard(), role);
         entry->delivery = delivery;
         entry->group = registration_group_;
         behaviors_.push(Box<BehaviorEntry>::from_raw(rstd::move(entry).into_raw().template cast<BehaviorEntry>()));
@@ -748,31 +656,18 @@ class EventRouter {
             access);
         if (result.is_err())
             return Err(result.unwrap_err());
-        for (auto &handler : handlers_)
-            if (handler->id == result.unwrap()) {
-                handler->binding = Some(BindingGuard(guard));
-                handler->owns_binding = true;
-                watch_route_guard(guard);
-            }
+        bind_handler(result.unwrap(), guard, true);
         return Ok(rstd::move(binding));
     }
     template <class F>
     auto on(UiId target, EventType type, F callback, RoutePhase phase = RoutePhase::Target,
             ScopeAccess access = ScopeAccess::Scoped) -> Result<ConnectionId, InputError> {
-        if (closed_)
-            return Err(InputError::Unavailable);
-        if (!document_.valid(target))
-            return Err(InputError::InvalidId);
-        if (next_handler_ == ~Serial {} || handlers_.len() >= usize(65536))
-            return Err(InputError::Limit);
-        routes_dirty_ = true;
-        ConnectionId id { owner_, next_handler_++ };
+        auto reserved = reserve_handler(target);
+        if (reserved.is_err())
+            return reserved;
+        const auto id = reserved.unwrap();
         auto handler = Box<Callback<F>>::make(id, target, type, phase, rstd::move(callback));
-        handler->access = access;
-        handler->group = registration_group_;
-        handlers_.push(Box<Handler>::from_raw(rstd::move(handler).into_raw().template cast<Handler>()));
-        if (group_registered_)
-            *group_registered_ = true;
+        add_handler(Box<Handler>::from_raw(rstd::move(handler).into_raw().template cast<Handler>()), access);
         return Ok(id);
     }
     template <class F>
@@ -788,11 +683,7 @@ class EventRouter {
             phase,
             access);
         if (result.is_ok())
-            for (auto &handler : handlers_)
-                if (handler->id == result.unwrap()) {
-                    handler->binding = Some(BindingGuard(guard));
-                    watch_route_guard(guard);
-                }
+            bind_handler(result.unwrap(), guard, false);
         return result;
     }
     auto disconnect(ConnectionId id) -> bool;
@@ -869,11 +760,7 @@ class EventRouter {
                                     TextChangeCause cause = TextChangeCause::Other,
                                     TextInputComposition composition = {}, bool resend = false)
         -> Result<empty, InputError>;
-    auto restart_text_input(UiId client) -> Result<empty, InputError> {
-        if (text_client_ != Some(client))
-            return Err(InputError::Unavailable);
-        return command({ CommandType::RestartText, 0, Some(client) });
-    }
+    auto restart_text_input(UiId client) -> Result<empty, InputError>;
     template <class Read, class Write>
     auto set_clipboard(Read read, Write write) -> Result<empty, InputError> {
         if (closed_)
@@ -1092,57 +979,28 @@ class EventRouter {
     auto focus_revision() const -> Serial { return focus_revision_; }
     auto captured(Index id, DeviceId device = 0) const -> Option<UiId>;
     auto open_scope(UiId root, InputScopeOptions options, BindingGuard guard)
-        -> Result<InputScopeRegistration, InputError> {
-        return scopes_.open(root, options, guard);
-    }
+        -> Result<InputScopeRegistration, InputError>;
     auto set_scope_options(const InputScopeRegistration &scope, InputScopeOptions options)
-        -> Result<empty, InputError> {
-        return scopes_.set_options(scope, options);
-    }
-    auto pointer_scope_allows(UiId target) const -> bool {
-        return !closed_ && update_ && scopes_.allows(*update_, target, true);
-    }
+        -> Result<empty, InputError>;
+    auto pointer_scope_allows(UiId target) const -> bool;
     auto focus_when_ready(UiId target, Option<ScopeId> scope, BindingGuard guard)
-        -> Result<FocusRequestId, InputError> {
-        return scopes_.request(target, scope, guard);
-    }
+        -> Result<FocusRequestId, InputError>;
     auto focus_when_ready(UiId target, ScopeId scope, BindingGuard guard) -> Result<FocusRequestId, InputError> {
         return scopes_.request(target, Some(scope), guard);
     }
-    auto bookmark_focus() const -> FocusBookmark {
-        return update_.is_some() ? scopes_.bookmark(*update_, focus_) : FocusBookmark {};
-    }
-    auto restore_focus(const FocusBookmark &bookmark) -> Result<bool, InputError> {
-        if (!update_ || focus_)
-            return Ok(false);
-        auto target = scopes_.restore_target(*update_, { bookmark, false }, [this](const InputSnapshot &snapshot, UiId id) {
-            return focus_request_eligible(snapshot, id);
-        });
-        if (!target)
-            return Ok(false);
-        auto restored = request_focus(target);
-        return restored.is_ok() ? Result<bool, InputError>(Ok(true))
-                                : Result<bool, InputError>(Err(restored.unwrap_err()));
-    }
+    auto bookmark_focus() const -> FocusBookmark;
+    auto restore_focus(const FocusBookmark &bookmark) -> Result<bool, InputError>;
     auto poll_scope_events() -> Vec<ScopeEvent> { return scopes_.poll_events(); }
     auto poll_focus_events() -> Vec<FocusRequestEvent> { return scopes_.poll_focus_events(); }
     auto scope_diagnostics() const -> ScopeDiagnostics { return scopes_.diagnostics(); }
     auto focus_request_result(FocusRequestId id) const -> Option<FocusRequestEvent> { return scopes_.focus_result(id); }
     auto pending_sync() const -> bool;
     auto request_focus(Option<UiId> target, FocusDirection direction = FocusDirection::Enter,
-                       FocusOrigin origin = FocusOrigin::Programmatic) -> Result<empty, InputError> {
-        if (!target && direction == FocusDirection::Enter)
-            direction = FocusDirection::Exit;
-        return command({ .type = CommandType::Focus, .target = target, .direction = direction, .focus_origin = origin, .report_focus_refusal = true });
-    }
-    auto clear_focus(bool force = false) -> Result<empty, InputError> {
-        return command({ .type = CommandType::Focus, .direction = FocusDirection::Exit, .force_focus = force, .report_focus_refusal = true });
-    }
+                       FocusOrigin origin = FocusOrigin::Programmatic) -> Result<empty, InputError>;
+    auto clear_focus(bool force = false) -> Result<empty, InputError>;
     auto synchronize(InputSnapshot update) -> Result<empty, InputError>;
     auto can_coalesce(const InputEvent &a, const InputEvent &b) -> bool;
-    auto snapshot() const -> Option<InputSnapshot> {
-        return update_.is_some() ? Some(InputSnapshot(*update_)) : None<InputSnapshot>();
-    }
+    auto snapshot() const -> Option<InputSnapshot>;
     auto completed_content(UiId id, Serial source_id) const -> Result<Option<FrameContent>, FrameError>;
     auto completed_image(UiId id, Serial image_id) const -> Result<Option<FrameImage>, FrameError>;
     auto dispatch(InputEvent input) -> Result<empty, InputError>;

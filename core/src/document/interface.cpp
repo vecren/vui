@@ -787,4 +787,194 @@ auto UiDocument::dispatch_geometry_callbacks(const UiUpdate &snapshot) -> Result
     }
     return Ok(empty {});
 }
+auto UiDocument::resolve(UiId id) const -> const Node * {
+    if (!id.valid() || id.session != session_ || usize(id.slot) >= slots_.len())
+        return nullptr;
+    const auto &slot = slots_[usize(id.slot)];
+    return slot.generation == id.generation && slot.node.is_some() ? &*slot.node : nullptr;
+}
+
+auto UiDocument::property_occupied(Node &node, PresentationProperty property) -> bool {
+    auto owner = node.property_owner[property_index(property)].upgrade();
+    return owner.is_some() && owner->get()->active && owner->get()->owner.alive() &&
+           (owner->get()->driver.is_none() || owner->get()->driver->alive());
+}
+
+auto UiDocument::effective_style(const Node &node, NodeStyle result) -> NodeStyle {
+    if (node.animated.transform.is_some())
+        result.transform = *node.animated.transform;
+    if (node.animated.opacity.is_some())
+        result.opacity = *node.animated.opacity;
+    if (node.animated.width.is_some())
+        result.layout.width = node.animated.width;
+    if (node.animated.height.is_some())
+        result.layout.height = node.animated.height;
+    if (node.animated.background.is_some())
+        result.background = *node.animated.background;
+    return result;
+}
+
+auto UiDocument::viewport_offset(const ViewportLayout &view, Point requested) -> Point {
+    if (view.metrics.boundary == ViewportBoundary::Clamped)
+        return { limit(requested.x, view.metrics.maximum.x), limit(requested.y, view.metrics.maximum.y) };
+    return { view.axes.horizontal ? requested.x : 0, view.axes.vertical ? requested.y : 0 };
+}
+
+void UiDocument::clamp_viewport(ViewportLayout &view) {
+    view.metrics.offset = viewport_offset(view, view.requested);
+    view.requested = view.metrics.offset;
+}
+
+auto UiDocument::enable_collect_trace() -> UiCollectTrace & {
+    if (!collect_trace_)
+        collect_trace_ = Some(Box<UiCollectTrace>::make());
+    return **collect_trace_;
+}
+
+auto UiDocument::frame_repaint_pending(Serial revision) const -> bool {
+    return revision == repaint_from_ && revision_ == repaint_through_ && input_base_ &&
+           input_base_->revision() == revision && input_base_->data_->recorded;
+}
+
+auto UiDocument::binding_check_pending() const -> bool {
+    return !weak_binding_nodes_.is_empty() || !disconnected_nodes_.is_empty() ||
+           (!bindings_.open() && !bindings_closed_swept_);
+}
+
+auto UiDocument::can_route() const -> bool {
+    return !routing_ && !draining_ && !animation_dispatching_ && !layout_active_ && !painting_ && !evaluating_ &&
+           !editing_;
+}
+
+auto UiDocument::valid(UiId id) const -> bool {
+    if (!id.valid() || id.session != session_ || usize(id.slot) >= slots_.len())
+        return false;
+    const auto &slot = slots_[usize(id.slot)];
+    return slot.generation == id.generation && slot.node.is_some();
+}
+
+void UiDocument::notify_edit_targets() {
+    if (!editing_ && !evaluating_)
+        notify_targets();
+}
+
+auto UiDocument::pending_geometry_callbacks() const -> bool {
+    return geometry_.stale || !geometry_.pending.is_empty() || pending_text_layouts_;
+}
+
+auto UiDocument::invalidate_viewport_observation(UiId id) -> Result<empty, UiError> {
+    auto node = resolve(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!node->viewport)
+        return Err(UiError::InvalidValue);
+    auto &view = **node->viewport;
+    if (view.observer) {
+        view.observer->get()->published = None();
+        pending_viewports_ = true;
+    }
+    return Ok(empty {});
+}
+
+auto UiDocument::PreparedEdit::lookup(UiId id) -> Entry * {
+    auto index = indices_.get(id);
+    return index ? &entries_[*index] : nullptr;
+}
+
+auto UiDocument::PreparedEdit::id(UiNodeRef ref) const -> UiId {
+    return ref.batch == batch_ && ref.index < entries_.len() ? entries_[ref.index].id : UiId {};
+}
+
+auto UiDocument::PreparedEdit::state_type(UiNodeRef ref, NodeStateKey key) const -> Option<rstd::any::TypeId> {
+    if (ref.batch == batch_ && ref.index < entries_.len())
+        for (const auto &state : entries_[ref.index].state_types)
+            if (state.key == key)
+                return Some(rstd::any::TypeId(state.type));
+    return None();
+}
+
+auto UiDocument::PreparedEdit::children(UiNodeRef ref) const -> slice<UiId> {
+    return ref.batch == batch_ && ref.index < entries_.len() ? entries_[ref.index].children.as_slice()
+                                                             : slice<UiId> {};
+}
+
+auto UiDocument::PreparedEdit::viewport_layout(UiId id, ScrollAxes axes, Option<ViewportLayoutOptions> options)
+    -> Result<empty, UiError> {
+    auto entry = lookup(id);
+    if (!entry)
+        return Err(UiError::InvalidId);
+    if (entry->kind != LayoutKind::Viewport)
+        return Err(UiError::InvalidValue);
+    entry->axes = Some(axes);
+    if (options)
+        entry->viewport_layout = options;
+    return Ok(empty {});
+}
+
+UiDocument::ReadScope::~ReadScope() {
+    if (document_)
+        document_->evaluating_ = false;
+}
+
+UiDocument::RouteScope::~RouteScope() {
+    if (document_)
+        document_->routing_ = false;
+}
+
+UiDocument::UiDocument()
+    : slots_(detail::document_allocator()),
+      deferred_paint_(detail::document_allocator()),
+      repaint_after_publish_(detail::document_allocator()),
+      input_changes_(detail::document_allocator()),
+      input_change_index_(detail::DocumentMap<Index, usize>::make_in(detail::document_allocator())),
+      changed_children_(detail::DocumentSet<Index>::make_in(detail::document_allocator())),
+      input_eligibility_history_(detail::document_allocator()),
+      stacking_changes_(detail::DocumentSet<Index>::make_in(detail::document_allocator())),
+      weak_binding_nodes_(detail::document_allocator()),
+      disconnected_nodes_(detail::DocumentMap<Index, UiId>::make_in(detail::document_allocator())),
+      subcomposition_nodes_(detail::document_allocator()),
+      pending_layout_(detail::document_allocator()),
+      animations_(detail::document_allocator()),
+      animation_completions_(detail::document_allocator()),
+      lease_owner_(bindings_.make()),
+      value_targets_(detail::document_allocator()),
+      observed_viewports_(detail::document_allocator()),
+      text_layout_observers_(detail::document_allocator()),
+      paint_diagnostics_(detail::document_allocator()),
+      phase_diagnostics_(detail::document_allocator()),
+      phase_invalidations_(detail::document_allocator()),
+      mutations_(detail::document_allocator()) {}
+
+UiDocument::PreparedEdit::PreparedEdit() = default;
+
+UiDocument::PreparedEdit::~PreparedEdit() = default;
+
+auto UiDocument::find_value_target(UiId id, UiValueProperty property) -> Result<Rc<UiTargetState>, UiError> {
+    auto node = resolve(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if ((property == UiValueProperty::Text && node->text.is_none()) ||
+        (property == UiValueProperty::Image && node->image.is_none()))
+        return Err(UiError::InvalidValue);
+    value_targets_.retain([](const auto &weak) {
+        return !weak.expired();
+    });
+    for (auto &weak : value_targets_) {
+        auto target = weak.upgrade();
+        if (target.is_some() && (*target)->node == id && (*target)->property == property)
+            return Ok(rstd::move(*target));
+    }
+    if (value_targets_.len() >= usize(4096))
+        return Err(UiError::Limit);
+    auto target = rstd::rc::make_rc_in<UiTargetState>(detail::document_allocator(), UiTargetState {
+        session_,
+        id,
+        property,
+        lease_owner_.guard(),
+        { true, mounted(id), node->mount_generation },
+        {} });
+    value_targets_.push(target.downgrade());
+    return Ok(rstd::move(target));
+}
+
 } // namespace vui

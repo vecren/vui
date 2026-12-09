@@ -1,5 +1,6 @@
 export module vui.compose:lazy_grid;
 import :types;
+import vui;
 using namespace rstd::prelude;
 
 namespace vui::compose {

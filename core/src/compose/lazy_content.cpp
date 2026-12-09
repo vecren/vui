@@ -1,11 +1,41 @@
 module vui.compose;
 import :lazy_content;
 import :types;
+import :lifecycle;
 
 using namespace rstd::prelude;
 using vui::compose::detail::make_composition_rc;
 
 namespace vui::compose {
+struct LazyContent::Provider {
+    Builder build;
+    Option<Box<Metadata>> describe;
+    Option<Box<Span>> span;
+};
+struct LazyContent::Interval {
+    Index start, count;
+    Rc<Provider> provider;
+};
+struct LazyContent::Data {
+    Vec<Interval> intervals;
+    Vec<Index> headers;
+    Vec<LazyRangeSpec> ranges;
+    Index count {};
+    bool has_spans {};
+};
+
+LazyContent::LazyContent() : data_(make_composition_rc<Data>()) {}
+LazyContent::LazyContent(const LazyContent &) = default;
+LazyContent::LazyContent(LazyContent &&) noexcept = default;
+auto LazyContent::operator=(const LazyContent &) -> LazyContent & = default;
+auto LazyContent::operator=(LazyContent &&) noexcept -> LazyContent & = default;
+LazyContent::~LazyContent() = default;
+
+auto LazyContent::count() const -> Index { return data_->count; }
+auto LazyContent::identity() const -> const void * { return data_.get(); }
+auto LazyContent::has_spans() const -> bool { return data_->has_spans; }
+auto LazyContent::ranges() const & -> slice<LazyRangeSpec> { return data_->ranges.as_slice(); }
+
 auto nearby_lazy_index(const LazyContent &content, Index index, const Option<Key> &key) -> Option<Index> {
     if (!key)
         return index < content.count() ? Some(Index(index)) : None<Index>();

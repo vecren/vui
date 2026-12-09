@@ -1,6 +1,6 @@
 export module vui.svg:picture;
-export import vui;
-export import vecsvg;
+import vui;
+import vecsvg;
 
 using namespace rstd::prelude;
 

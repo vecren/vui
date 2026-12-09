@@ -1,13 +1,12 @@
 export module vui.compose:lazy_content;
 import :element;
 import :types;
+import vui;
 import :callables;
-import :lifecycle;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
 using namespace rstd::prelude;
-using vui::compose::detail::make_composition_rc;
 
 struct LazyItemAnimationOptions {
     Option<AnimationOptions> fade_in { Some(AnimationOptions { 180'000'000, AnimationEasing::EaseInOut }) };
@@ -53,23 +52,10 @@ class LazyContent {
     using Metadata = rstd::dyn<rstd::FnMut<LazyItemInfo(Index)>>;
     using Span = rstd::dyn<rstd::FnMut<Index(Index, LazyGridSpanScope)>>;
 
-    struct Provider {
-        Builder build;
-        Option<Box<Metadata>> describe;
-        Option<Box<Span>> span;
-    };
-    struct Interval {
-        Index start, count;
-        Rc<Provider> provider;
-    };
-    struct Data {
-        Vec<Interval> intervals;
-        Vec<Index> headers;
-        Vec<LazyRangeSpec> ranges;
-        Index count {};
-        bool has_spans {};
-    };
-    Rc<Data> data_ { make_composition_rc<Data>() };
+    struct Provider;
+    struct Interval;
+    struct Data;
+    Rc<Data> data_;
 
     auto writable_data() -> Data &;
     auto append(Index count, Builder, Option<Box<Metadata>>, Option<Box<Span>> = {}, bool sticky = false)
@@ -109,12 +95,19 @@ class LazyContent {
     static auto indexed_builder(F body) -> Builder { return Builder::from_checked(rstd::move(body)); }
 
   public:
-    auto count() const -> Index { return data_->count; }
-    auto identity() const -> const void * { return data_.get(); }
-    auto has_spans() const -> bool { return data_->has_spans; }
+    LazyContent();
+    LazyContent(const LazyContent &);
+    LazyContent(LazyContent &&) noexcept;
+    auto operator=(const LazyContent &) -> LazyContent &;
+    auto operator=(LazyContent &&) noexcept -> LazyContent &;
+    ~LazyContent();
+
+    auto count() const -> Index;
+    auto identity() const -> const void *;
+    auto has_spans() const -> bool;
     auto describe(Index index) const -> LazyItemInfo;
     // Half-open item intervals in declaration order, with enclosing ranges first.
-    auto ranges() const & -> slice<LazyRangeSpec> { return data_->ranges.as_slice(); }
+    auto ranges() const & -> slice<LazyRangeSpec>;
     auto ranges() const && -> slice<LazyRangeSpec> = delete;
     // A span of zero occupies the entire line.
     auto span(Index index, LazyGridSpanScope scope) const -> Index;
@@ -132,7 +125,7 @@ class LazyContent {
         if (decoration && (!decoration->color.valid() || !decoration->radii.valid() ||
                            !finite(decoration->trailing_outset) || decoration->trailing_outset < 0))
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
-        const auto position = data_->ranges.len();
+        const auto position = ranges().len();
         const auto start = count();
         ComposeResult<empty> result = build(*this);
         if (result.is_err())

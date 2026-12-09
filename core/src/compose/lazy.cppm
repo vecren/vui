@@ -32,63 +32,35 @@ struct LazyOptions {
     friend auto operator==(const LazyOptions &, const LazyOptions &) -> bool = default;
 };
 
-}
+auto lazy_column(LazyContent content, LazyOptions options, LazyState state,
+                 rstd::source_location source = rstd::source_location::current()) -> Element;
 
-namespace vui::compose {
-auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal, Option<GridCells> grid,
-                      Option<LazyState> state, rstd::source_location source, bool masonry = false) -> Element;
-}
+auto lazy_column(LazyContent content, LazyOptions options = {},
+                 rstd::source_location source = rstd::source_location::current()) -> Element;
 
-export namespace vui::compose {
-inline auto lazy_column(LazyContent content, LazyOptions options, LazyState state,
-                        rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, {}, Some(rstd::move(state)), source);
-}
+auto lazy_row(LazyContent content, LazyOptions options, LazyState state,
+              rstd::source_location source = rstd::source_location::current()) -> Element;
 
-inline auto lazy_column(LazyContent content, LazyOptions options = {},
-                        rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, {}, {}, source);
-}
+auto lazy_row(LazyContent content, LazyOptions options = {},
+              rstd::source_location source = rstd::source_location::current()) -> Element;
 
-inline auto lazy_row(LazyContent content, LazyOptions options, LazyState state,
-                     rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, true, {}, Some(rstd::move(state)), source);
-}
+auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
+                        rstd::source_location source = rstd::source_location::current()) -> Element;
 
-inline auto lazy_row(LazyContent content, LazyOptions options = {},
-                     rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, true, {}, {}, source);
-}
-
-inline auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
-                               rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, Some(cells), Some(rstd::move(state)), source);
-}
-
-inline auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions options = {},
-                               rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, Some(cells), {}, source);
-}
+auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions options = {},
+                        rstd::source_location source = rstd::source_location::current()) -> Element;
 
 // Grid-sized lanes with independently measured heights and one virtual viewport.
 // Custom spans, sticky items and range decorations are not supported.
-inline auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
-                                       rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, Some(cells), Some(rstd::move(state)), source, true);
-}
+auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
+                                rstd::source_location source = rstd::source_location::current()) -> Element;
 
-inline auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options = {},
-                                       rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, Some(cells), {}, source, true);
-}
+auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options = {},
+                                rstd::source_location source = rstd::source_location::current()) -> Element;
 
-inline auto lazy_horizontal_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
-                                 rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, true, Some(cells), Some(rstd::move(state)), source);
-}
+auto lazy_horizontal_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
+                          rstd::source_location source = rstd::source_location::current()) -> Element;
 
-inline auto lazy_horizontal_grid(GridCells cells, LazyContent content, LazyOptions options = {},
-                                 rstd::source_location source = rstd::source_location::current()) -> Element {
-    return make_lazy_layout(rstd::move(content), options, true, Some(cells), {}, source);
-}
+auto lazy_horizontal_grid(GridCells cells, LazyContent content, LazyOptions options = {},
+                          rstd::source_location source = rstd::source_location::current()) -> Element;
 } // namespace vui::compose

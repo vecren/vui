@@ -6,4 +6,4 @@ standard = "c++23"
 
 [plugin]
 module = "vui.compose.plugin"
-sources = ["src/lib.cppm", "src/plugin.cpp"]
+sources = ["src/lib.cppm", "src/lib.cpp", "src/plugin.cpp"]

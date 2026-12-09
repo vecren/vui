@@ -1,5 +1,6 @@
 export module vui.compose:lazy_masonry_geometry;
 import :types;
+import vui;
 
 using namespace rstd::prelude;
 

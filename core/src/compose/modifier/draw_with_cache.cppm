@@ -1,6 +1,7 @@
 export module vui.compose:modifier.draw_with_cache;
 import :modifier.element;
 import :types;
+import vui;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 

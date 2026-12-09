@@ -4,6 +4,7 @@ import :modifier.element;
 import :modifier.node;
 import :runtime;
 import :types;
+import vui;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 using rstd::rc::Weak;

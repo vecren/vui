@@ -1,5 +1,6 @@
 export module vui.compose:element;
 import :types;
+import vui;
 export import :modifier.element;
 import :modifier.value;
 import :environment;

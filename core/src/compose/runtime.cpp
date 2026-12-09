@@ -737,6 +737,36 @@ auto CompositionContext::node(Key key) -> ComposeResult<NodeRef> {
     return Ok(NodeRef(owned.get()->payload.get()->get<Rc<NodeLink>>().clone()));
 }
 
+auto CompositionContext::track_read(vui::state::ObservationBatch &observation, vui::state::NodeId id)
+    -> ComposeResult<empty> {
+    for (const auto &entry : draft_.reads)
+        if (entry->id == id)
+            return Ok(empty {});
+    for (const auto &entry : draft_.scope->reads)
+        if (entry->id == id) {
+            draft_.reads.push(entry.clone());
+            return Ok(empty {});
+        }
+
+    auto scope = draft_.scope.downgrade();
+    auto signal = build_.signal.downgrade();
+    auto table = build_.slots.downgrade();
+    auto watched = observation.watch(id, [scope, signal, table](vui::state::Invalidation) {
+        auto receiver = scope.upgrade();
+        auto owner = signal.upgrade();
+        if (receiver.is_some() && receiver->get()->alive && owner.is_some() && !owner->get()->closed) {
+            if (auto slots = table.upgrade())
+                slots->get()->invalidate(*receiver->get(), ScopeInvalidation::Observed);
+            if (!receiver->get()->precomposed)
+                owner->get()->invalidate();
+        }
+    });
+    if (watched.is_err())
+        return Err(state_error(watched.unwrap_err()));
+    draft_.reads.push(make_composition_rc<DependencyWatch>(id, watched.unwrap()));
+    return Ok(empty {});
+}
+
 auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, source_location source,
                                 Invocation invocation) -> Element {
     if (build_.evaluated_calls.len() >= usize(65536))
@@ -2989,4 +3019,216 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
     }
     return Ok(rstd::move(plan));
 }
+
+auto ScopeDraft::reuse_memory(MemoryKind kind, const Key &key, rstd::any::TypeId type, const EffectKeys &dependencies)
+    -> ComposeResult<Option<Rc<MemorySlot>>> {
+    if (memories.len() >= usize(4096))
+        return Err(ComposeError(ComposeStage::Limit));
+    for (const auto &slot : memories)
+        if (slot->kind == kind && slot->key == key)
+            return Err(ComposeError(ComposeStage::Key));
+    for (auto &slot : scope.get()->memories)
+        if (slot->kind == kind && slot->key == key) {
+            if (slot->payload->type() != type)
+                return Err(ComposeError(ComposeStage::Type));
+            if (slot->dependencies == dependencies) {
+                memories.push(slot.clone());
+                return Ok(Some(slot.clone()));
+            }
+            break;
+        }
+    return Ok(None<Rc<MemorySlot>>());
+}
+
+auto ScopeDraft::add_memory(MemoryKind kind, Key key, Rc<MemoryPayload> value, EffectKeys dependencies)
+    -> Rc<MemorySlot> {
+    auto slot = make_composition_rc<MemorySlot>(rstd::move(key), kind, rstd::move(value), rstd::move(dependencies));
+    memories.push(slot.clone());
+    return slot;
+}
+
+void CompositionRuntime::invalidate(ScopeInvalidation cause) {
+    if (slots_->root && slots_->root->scope)
+        slots_.get()->invalidate(*slots_.get()->root.get()->scope.get(), cause);
+    signal.get()->invalidate();
+}
+
+auto CompositionRuntime::take_diagnostics() -> ComposeDiagnostics {
+    return rstd::exchange(signal.get()->diagnostics, ComposeDiagnostics {});
+}
+
+void CompositionRuntime::enable_recompose_trace(usize capacity) {
+    trace_capacity_ = capacity;
+    ++trace_generation_;
+    trace_ = {};
+}
+
+void Composition::close() {
+    if (runtime_)
+        runtime_.get()->signal.get()->closed = true;
+    binding_.disconnect();
+}
+
+void Composition::invalidate() {
+    if (runtime_)
+        runtime_.get()->invalidate();
+}
+
+void Composition::retry_effects() {
+    if (runtime_)
+        runtime_.get()->retry_effects();
+}
+
+auto Composition::take_diagnostics() -> ComposeDiagnostics {
+    return runtime_ ? runtime_.get()->take_diagnostics() : ComposeDiagnostics {};
+}
+
+void Composition::enable_recompose_trace(usize capacity) {
+    if (runtime_)
+        runtime_.get()->enable_recompose_trace(capacity);
+}
+
+auto Composition::drain_recompose_trace() -> RecomposeTrace {
+    return runtime_ ? runtime_.get()->drain_recompose_trace() : RecomposeTrace {};
+}
+ScopeDraft::ScopeDraft(Rc<ScopeState> value) : scope(rstd::move(value)), invalidation(scope->invalidation) {}
+
+ComposeBuild::ComposeBuild(UiSession &ui, vui::state::GraphView graph, Rc<ComposeSignal> source, const Rc<SlotTable> &table,
+             const UiTreeOwner &owner, usize &budget, const rstd::rc::Weak<CompositionRuntime> &composition)
+    : session(ui), runtime(composition), tree_owner(owner), local(graph), signal(rstd::move(source)), slots(table.clone()),
+      edit(owner.access()), precompose_budget(budget) {}
+
+auto ComposeBuild::acquire_read() -> Result<UiDocument::ReadScope, UiError> {
+    auto &document = session.document();
+    return layout_drafting ? document.acquire_layout_read() : document.acquire_read();
+}
+
+void ComposeBuild::retire(Rc<ComposeInstance> instance) {
+    retired_anchors_.insert(instance->anchor, empty {});
+    retired.push(rstd::move(instance));
+}
+
+void ComposeBuild::committed_roots(const ComposeInstance &instance, Vec<ComposeRoot> &roots) {
+    if (instance.element.data().precompose)
+        return;
+    if (instance.id.is_some())
+        roots.push({ {}, instance.id });
+    else
+        for (auto id : instance.roots)
+            roots.push({ {}, Some(id) });
+}
+
+CompositionContext::CompositionContext(ComposeBuild &build, ScopeDraft &draft, CompositionEnvironment environment,
+                   SavedScopeCursor saved)
+    : build_(build), draft_(draft), environment_(rstd::move(environment)), saved_(saved) {}
+
+auto PrepareContext::subcompose_slots(const Vec<usize> &recycle_seeds) -> SubcomposeSlots {
+    draft_.subcompose_slots = true;
+    // Seed operations belong to a new adapter, not later visits to the same adapter.
+    if (!recycle_seeds.is_empty() && !draft_.fresh &&
+        draft_.instance->element.data().adapter.get() != draft_.element.data().adapter.get())
+        draft_.recycle_seeds = recycle_seeds.clone();
+    SubcomposeSlots slots;
+    slots.runtime_ = build_.runtime;
+    slots.parent_ = draft_.instance.downgrade();
+    return slots;
+}
+
+auto PrepareContext::previous_style() const -> Option<NodeStyle> {
+    return draft_.fresh ? None<NodeStyle>() : Some(NodeStyle(draft_.instance->element.data().style));
+}
+
+auto PrepareContext::detached_children() -> DetachedChildren {
+    draft_.detached_environment = Some(CompositionEnvironment {});
+    DetachedChildren children;
+    children.runtime_ = build_.runtime;
+    children.parent_ = draft_.instance.downgrade();
+    return children;
+}
+
+auto PrepareContext::layout_subcompose_slots() -> SubcomposeSlots {
+    draft_.layout_subcompose_environment = Some(CompositionEnvironment {});
+    return subcompose_slots({});
+}
+
+void PrepareContext::style(UiNodeRef id, NodeStyle value) {
+    if (draft_.fresh)
+        build_.edit.style(id, value);
+    else
+        build_.edit.style(id, NodeStylePatch::difference(draft_.instance->element.data().style, value));
+}
+
+CompositionRuntime::LayoutRound::LayoutRound(UiSession &session, CompositionRuntime &owner)
+    : base(session.document().revision()), build(session, owner.graph_.view(), owner.signal, owner.slots_,
+                                                  owner.children_claim_, precompose_budget, owner.weak_) {}
+
+void CompositionRuntime::native_roots(const ComposeInstance &instance, Vec<UiId> &result, bool covered) {
+    if (instance.element.data().precompose || instance.element.data().overlay == OverlayRole::Portal)
+        covered = false;
+    if (!covered && instance.id) {
+        result.push(UiId(*instance.id));
+        covered = true;
+    }
+    for (const auto &child : instance.children)
+        native_roots(*child.get(), result, covered);
+    if (instance.detached_children)
+        for (const auto &child : (*instance.detached_children)->slots)
+            native_roots(*child, result);
+}
+
+CompositionRuntime::CompositionRuntime(UiDocument &document, UiId mount, UiTreeOwner claim)
+    : mount_(mount), children_claim_(rstd::move(claim)),
+      slots_(make_composition_rc<SlotTable>()), signal(make_composition_rc<ComposeSignal>()) {
+    signal.get()->document = &document;
+    signal.get()->lifetime = document.lifetime();
+}
+
+auto CompositionRuntime::pending() const -> bool {
+    return !signal->closed && (signal->pending || (signal->lifetime.alive() && !signal->document->valid(mount_)));
+}
+
+Composition::Composition(Rc<CompositionRuntime> runtime, Binding binding)
+    : runtime_(rstd::move(runtime)), binding_(rstd::move(binding)) {}
+
+Composition::~Composition() { close(); }
+
+auto Composition::last_result() const -> Option<ComposeResult<CommitReport>> {
+    return runtime_ ? runtime_->last_result() : None<ComposeResult<CommitReport>>();
+}
+
+void CompositionContext::add_commit_action(CommitAction action) {
+    if (draft_.precompose)
+        draft_.deferred_actions.push(make_composition_rc<CommitAction>(rstd::move(action)));
+    else
+        draft_.actions.push(rstd::move(action));
+}
+
+auto CompositionContext::read_local(LocalBinding fallback, rstd::any::TypeId type) -> ComposeResult<Rc<LocalValue>> {
+    auto value = environment_.resolve(fallback);
+    if (value.value_->type() != type)
+        return Err(ComposeError(ComposeStage::Type));
+    bool present {};
+    for (const auto &entry : draft_.local_reads)
+        present |= entry.fallback.identity() == fallback.identity();
+    if (!present) {
+        if (draft_.local_reads.len() >= usize(4096))
+            return Err(ComposeError(ComposeStage::Limit));
+        draft_.local_reads.push({ rstd::move(fallback), LocalBinding(value) });
+    }
+    return Ok(value.value_.clone());
+}
+
+SlotTable::SlotTable()
+    : groups_(decltype(groups_)::make_in(composition_allocator())),
+      invalidations_(decltype(invalidations_)::make_in(composition_allocator())),
+      subcompositions_(decltype(subcompositions_)::make_in(composition_allocator())),
+      movable_(decltype(movable_)::make_in(composition_allocator())),
+      references_(decltype(references_)::make_in(composition_allocator())),
+      detached_(decltype(detached_)::make_in(composition_allocator())) {}
+
 } // namespace vui::compose
+
+template auto vui::compose::CompositionContext::state<bool>(vui::compose::Key, bool)
+    -> vui::compose::ComposeResult<vui::compose::State<bool>>;
+template auto vui::compose::CompositionContext::read<bool>(vui::state::Value<bool>)
+    -> vui::compose::ComposeResult<vui::state::ValueSnapshot<bool>>;

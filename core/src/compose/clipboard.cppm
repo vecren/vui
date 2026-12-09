@@ -9,6 +9,7 @@ import :focus;
 import :modifier.element;
 import :modifier.node;
 import :types;
+import vui;
 
 using namespace rstd::prelude;
 using rstd::rc::Weak;

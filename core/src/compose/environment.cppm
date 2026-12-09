@@ -1,5 +1,6 @@
 export module vui.compose:environment;
 import :types;
+import vui;
 import :inputs;
 using namespace rstd::prelude;
 using rstd::rc::Rc;

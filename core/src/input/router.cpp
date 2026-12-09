@@ -5,6 +5,10 @@ import :document.reveal;
 using namespace rstd::prelude;
 
 namespace vui {
+struct EventRouter::NodeRoutes {
+    Vec<usize> behaviors, handlers;
+};
+
 namespace {
 auto valid_scroll_amount(Point amount, Point remaining) -> bool {
     auto valid = [](Scalar value, Scalar available) {
@@ -1257,6 +1261,42 @@ void EventRouter::select_availability(slice<UiId> roots, const InputSnapshot *ne
         });
 }
 
+void EventRouter::dispatch_availability(auto &observers, UiWork stage, auto read, Vec<usize> *selected) {
+    auto probes = document_.active_work_probes_;
+    auto work = UiWorkProbes::span(probes, stage);
+    auto counts = probes ? &probes->counts(stage) : nullptr;
+    auto notify = [&](auto &observer) {
+        if (!observer.guard.alive())
+            return;
+        if (counts)
+            ++counts->checked;
+        auto available = read(observer.target);
+        if (available != observer.available) {
+            if (counts)
+                ++counts->changed;
+            observer.available = available;
+            observer.changed->operator()(available);
+        }
+        if (!document_.valid(observer.target))
+            observer.guard.disconnect();
+    };
+    if (!selected) {
+        for (auto &observer : observers)
+            notify(observer);
+    } else {
+        rstd::slice_::sort_unstable_by(selected->as_mut_slice().as_mut_ref(),
+                                       [](usize a, usize b) {
+                                           return a < b;
+                                       });
+        usize previous = observers.len();
+        for (auto i : *selected) {
+            if (previous != i)
+                notify(observers[i]);
+            previous = i;
+        }
+    }
+}
+
 void EventRouter::synchronize_availability(const InputSnapshot *next) {
     const auto live = document_.input_eligibility_revision();
     const auto previous_live = rstd::exchange(live_availability_revision_, live);
@@ -1486,6 +1526,66 @@ auto EventRouter::same_mount(const InputSnapshot &next, UiId id, bool pointer) c
     auto before = update_->get(id), after = next.get(id);
     return before && after && before->mount_generation == after->mount_generation &&
            (pointer ? eligible(next, id, true) : focus_eligible(next, id));
+}
+
+auto EventRouter::check_behavior_registration() const -> Result<empty, InputError> {
+    if (closed_)
+        return Err(InputError::Unavailable);
+    if (busy_ || document_.routing())
+        return Err(InputError::Reentrant);
+    return Ok(empty {});
+}
+
+auto EventRouter::check_behavior_slot(UiId target, NodeStateKey role, const BehaviorEdit *edit) const
+    -> Result<empty, InputError> {
+    for (const auto &entry : behaviors_)
+        if (entry->target == target && entry->role == role && (entry->binding.is_none() || entry->binding->alive()))
+            return Err(InputError::InvalidSequence);
+    if (edit)
+        for (const auto &entry : edit->entries_)
+            if (entry->target == target && entry->role == role)
+                return Err(InputError::InvalidSequence);
+    const auto staged = edit ? edit->entries_.len() : usize();
+    if (behaviors_.len() + staged >= usize(65536))
+        return Err(InputError::Limit);
+    return Ok(empty {});
+}
+
+void EventRouter::stage_behavior(BehaviorEdit &edit, Box<BehaviorEntry> entry) {
+    auto *staged = entry.get();
+    edit.entries_.push(rstd::move(entry));
+    if (staged->binding)
+        edit.bindings_.push(BindingGuard(*staged->binding));
+    behaviors_.reserve(edit.entries_.len());
+}
+
+auto EventRouter::reserve_handler(UiId target) -> Result<ConnectionId, InputError> {
+    if (closed_)
+        return Err(InputError::Unavailable);
+    if (!document_.valid(target))
+        return Err(InputError::InvalidId);
+    if (next_handler_ == ~Serial {} || handlers_.len() >= usize(65536))
+        return Err(InputError::Limit);
+    routes_dirty_ = true;
+    return Ok(ConnectionId { owner_, next_handler_++ });
+}
+
+void EventRouter::add_handler(Box<Handler> handler, ScopeAccess access) {
+    handler->access = access;
+    handler->group = registration_group_;
+    handlers_.push(rstd::move(handler));
+    if (group_registered_)
+        *group_registered_ = true;
+}
+
+void EventRouter::bind_handler(ConnectionId id, const BindingGuard &guard, bool owns_binding) {
+    for (auto &handler : handlers_)
+        if (handler->id == id) {
+            handler->binding = Some(BindingGuard(guard));
+            if (owns_binding)
+                handler->owns_binding = true;
+            watch_route_guard(guard);
+        }
 }
 
 auto EventRouter::retire_behavior(BehaviorEdit &edit, UiId target, NodeStateKey role, bool include_group)
@@ -3131,4 +3231,112 @@ auto EventContext::focus_revision() const -> Serial { return router_.focus_revis
 auto EventContext::activate_text_link(Serial id) -> bool {
     return event_.phase == RoutePhase::Target && router_.activate_text_link(event_.current, id);
 }
+EventContext::EventContext(EventRouter &router, const RoutedEvent &event, bool &stopped, bool &prevented, Point &remaining_scroll)
+    : router_(router), event_(event), stopped_(stopped), prevented_(prevented),
+      remaining_scroll_(remaining_scroll) {}
+
+EventRouter::BehaviorEntry::BehaviorEntry(UiId id, NodeStateKey key) : target(id), role(key) {}
+
+EventRouter::Handler::Handler(ConnectionId id, UiId target, EventType type, RoutePhase phase)
+    : id(id), target(target), type(type), phase(phase) {}
+
+EventRouter::BehaviorEntry::~BehaviorEntry() = default;
+
+EventRouter::Handler::~Handler() = default;
+
+void EventRouter::set_registration_group(Serial group, bool *registered) {
+    registration_group_ = group;
+    group_registered_ = registered;
+    arena_.set_registration_group(group, registered);
+}
+
+void EventRouter::watch_route_guard(const BindingGuard &guard) {
+    if (!prune_requested_ && !document_.bindings().tracks_disconnect(guard))
+        polled_routes_.push(BindingGuard(guard));
+}
+
+auto EventRouter::node_routes(UiId id) -> NodeRoutes * {
+    index_routes();
+    return usize(id.slot) < node_routes_.len() ? &node_routes_[usize(id.slot)] : nullptr;
+}
+
+void EventRouter::begin_input_batch() {
+    if (!busy_ && route_disconnect_revision_ != document_.bindings().disconnect_revision())
+        prune_requested_ = true;
+}
+
+auto EventRouter::restore_focus(const FocusBookmark &bookmark) -> Result<bool, InputError> {
+    if (!update_ || focus_)
+        return Ok(false);
+    auto target = scopes_.restore_target(*update_, { bookmark, false }, [this](const InputSnapshot &snapshot, UiId id) {
+        return focus_request_eligible(snapshot, id);
+    });
+    if (!target)
+        return Ok(false);
+    auto restored = request_focus(target);
+    return restored.is_ok() ? Result<bool, InputError>(Ok(true))
+                            : Result<bool, InputError>(Err(restored.unwrap_err()));
+}
+
+auto EventRouter::open_scope(UiId root, InputScopeOptions options, BindingGuard guard)
+    -> Result<InputScopeRegistration, InputError> {
+    return scopes_.open(root, options, guard);
+}
+
+auto EventRouter::set_scope_options(const InputScopeRegistration &scope, InputScopeOptions options)
+    -> Result<empty, InputError> {
+    return scopes_.set_options(scope, options);
+}
+
+auto EventRouter::pointer_scope_allows(UiId target) const -> bool {
+    return !closed_ && update_ && scopes_.allows(*update_, target, true);
+}
+
+auto EventRouter::bookmark_focus() const -> FocusBookmark {
+    return update_.is_some() ? scopes_.bookmark(*update_, focus_) : FocusBookmark {};
+}
+
+auto EventRouter::snapshot() const -> Option<InputSnapshot> {
+    return update_.is_some() ? Some(InputSnapshot(*update_)) : None<InputSnapshot>();
+}
+
+auto EventRouter::restart_text_input(UiId client) -> Result<empty, InputError> {
+    if (text_client_ != Some(client))
+        return Err(InputError::Unavailable);
+    return command({ CommandType::RestartText, 0, Some(client) });
+}
+
+auto EventRouter::focus_when_ready(UiId target, Option<ScopeId> scope, BindingGuard guard)
+    -> Result<FocusRequestId, InputError> {
+    return scopes_.request(target, scope, guard);
+}
+
+auto EventRouter::request_focus(Option<UiId> target, FocusDirection direction,
+                   FocusOrigin origin) -> Result<empty, InputError> {
+    if (!target && direction == FocusDirection::Enter)
+        direction = FocusDirection::Exit;
+    return command({ .type = CommandType::Focus, .target = target, .direction = direction, .focus_origin = origin, .report_focus_refusal = true });
+}
+
+auto EventRouter::clear_focus(bool force) -> Result<empty, InputError> {
+    return command({ .type = CommandType::Focus, .direction = FocusDirection::Exit, .force_focus = force, .report_focus_refusal = true });
+}
+
+EventRouter::EventRouter(UiDocument &document) : document_(document) {}
+
+EventRouter::BehaviorEdit::~BehaviorEdit() {
+    if (!published_)
+        for (auto &binding : bindings_)
+            binding.disconnect();
+}
+
+EventRouter::BehaviorEdit::BehaviorEdit() = default;
+
+EventRouter::RegistrationScope::RegistrationScope(EventRouter &router, Serial group, bool &registered)
+    : router_(router), previous_(router.registration_group_), was_registered_(router.group_registered_) {
+    router_.set_registration_group(group, &registered);
+}
+
+EventRouter::RegistrationScope::~RegistrationScope() { router_.set_registration_group(previous_, was_registered_); }
+
 } // namespace vui

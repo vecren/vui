@@ -1,6 +1,7 @@
 export module vui.compose:modifier.parent_data;
 import :modifier.element;
 import :types;
+import vui;
 using namespace rstd::prelude;
 
 namespace vui::compose::detail {

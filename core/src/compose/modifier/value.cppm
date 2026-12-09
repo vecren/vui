@@ -1,5 +1,6 @@
 export module vui.compose:modifier.value;
 import :types;
+import vui;
 import :modifier.element;
 using namespace rstd::prelude;
 using rstd::rc::Rc;

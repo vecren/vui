@@ -3,6 +3,7 @@ import :callables;
 import :lifecycle;
 import :runtime;
 import :types;
+import vui;
 using namespace rstd::prelude;
 
 export namespace vui::compose {

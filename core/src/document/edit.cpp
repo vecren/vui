@@ -1,10 +1,92 @@
 module vui;
+import :document.edit;
 import :document.interface;
 import :document.memory;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+
+auto ui_edit_operation_name(UiEditOperation operation) -> ref<str> {
+    switch (operation) {
+    case UiEditOperation::Handle:
+        return "handle"_str;
+    case UiEditOperation::Style:
+        return "style"_str;
+    case UiEditOperation::Text:
+        return "text"_str;
+    case UiEditOperation::Image:
+        return "image"_str;
+    case UiEditOperation::State:
+        return "state"_str;
+    case UiEditOperation::Children:
+        return "children"_str;
+    case UiEditOperation::Relation:
+        return "relation"_str;
+    case UiEditOperation::Capacity:
+        return "capacity"_str;
+    }
+    return "edit"_str;
+}
+
+UiTextValue::UiTextValue(ref<str> text) : text_(String::make(text)) {}
+
+UiTextValue::UiTextValue(const UiTextValue &other)
+    : text_(other.text_.clone()), format_(other.format_), spans_(other.spans_.clone()), color(other.color) {}
+
+auto UiTextValue::operator=(UiTextValue other) -> UiTextValue & {
+    text_ = rstd::move(other.text_);
+    format_ = rstd::move(other.format_);
+    spans_ = rstd::move(other.spans_);
+    color = other.color;
+    return *this;
+}
+
+auto node_state(detail::DocumentVector<UiNodeStateSlot> &slots, NodeStateKey key) -> UiNodeState * {
+    for (auto &slot : slots)
+        if (slot.key == key)
+            return &*slot.value;
+    return nullptr;
+}
+
+void UiChildListPatch::retain(usize first, usize count) {
+    if (count != usize())
+        parts_.push({ first, count });
+}
+
+void UiChildListPatch::insert(UiNodeRef child) { parts_.push({ {}, {}, Some(child) }); }
+
+auto UiEditBatch::EntryIndex::get(UiId id) const -> Option<usize> {
+    auto index = entries_.get(Key { id });
+    return index ? Some(usize(**index)) : None<usize>();
+}
+
+void UiEditBatch::EntryIndex::insert(UiId id, usize index) { entries_.insert({ id }, index); }
+
+UiEditBatch::UiEditBatch(UiTreeAccess access) : entries_(detail::document_allocator()),
+                                                removed_(detail::document_allocator()),
+                                                recycled_(detail::document_allocator()),
+                                                access_(rstd::move(access)) {}
+
+UiEditBatch::UiEditBatch(UiEditBatch &&) = default;
+auto UiEditBatch::operator=(UiEditBatch &&) -> UiEditBatch & = default;
+UiEditBatch::~UiEditBatch() = default;
+
+auto UiEditBatch::existing_id(UiNodeRef ref) const -> Option<UiId> {
+    return ref.batch == owner_ && ref.index < entries_.len() ? entries_[ref.index].existing : None<UiId>();
+}
+
+void UiEditBatch::recycle_detached(UiId root, bool reuse_storage) { recycled_.push({ root, reuse_storage }); }
+
+void UiEditBatch::style(UiNodeRef id, NodeStylePatch value) {
+    if (auto target = entry(id))
+        target->style = Some(rstd::move(value));
+}
+
+void UiEditBatch::style(UiNodeRef id, NodeStyle value) { style(id, NodeStylePatch::all(rstd::move(value))); }
+
+void UiEditBatch::remove(UiId id) { removed_.push(UiId(id)); }
+
 namespace {
 auto can_reuse_native_storage(const DocumentNode &node) -> bool {
     if (node.children_owner && node.children_owner->alive())
@@ -979,5 +1061,110 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
     report.retirement = Some(
         Box<UiEditRetirement>::from_raw(rstd::move(*edit.retirement_).into_raw().template cast<UiEditRetirement>()));
     return Ok(rstd::move(report));
+}
+
+auto UiEditBatch::entry(UiNodeRef ref) -> Entry * {
+    if (ref.batch != owner_ || ref.index >= entries_.len()) {
+        error_ = Some(UiError::InvalidId);
+        return nullptr;
+    }
+    return &entries_[ref.index];
+}
+
+auto UiEditBatch::existing(UiId id) -> UiNodeRef {
+    if (auto index = indices_.get(id))
+        return { owner_, *index };
+    UiNodeRef result { owner_, entries_.len() };
+    entries_.push({ Some(id) });
+    indices_.insert(id, result.index);
+    return result;
+}
+
+auto UiEditBatch::create(LayoutKind kind, NodeStyle style) -> UiNodeRef {
+    UiNodeRef result { owner_, entries_.len() };
+    entries_.push({ {}, kind, Some(NodeStylePatch::all(style)) });
+    return result;
+}
+
+void UiEditBatch::layout_modifiers(UiNodeRef id, Vec<UiLayoutModifier> modifiers) {
+    if (auto target = entry(id))
+        target->layout_modifiers = Some(rstd::move(modifiers));
+}
+
+void UiEditBatch::claim_children(UiNodeRef id, const UiTreeOwner &owner) {
+    if (auto target = entry(id))
+        target->children_owner = Some(owner.permit());
+}
+
+void UiEditBatch::text(UiNodeRef id, UiTextValue value, const UiTextValue &before) {
+    if (auto target = entry(id))
+        target->before_text = Some(UiTextValue(before));
+    text(id, rstd::move(value));
+}
+
+void UiEditBatch::image(UiNodeRef id, UiImageValue value, const UiImageValue &before) {
+    auto target = entry(id);
+    if (!target)
+        return;
+    target->before_image =
+        Some(UiImageValue { before.data.is_some() ? Some(ImageData(*before.data)) : None<ImageData>(), before.fit, before.sampling, before.tint, before.radial });
+    image(id, rstd::move(value));
+}
+
+void UiEditBatch::text(UiNodeRef id, UiTextValue value) {
+    if (auto target = entry(id)) {
+        if (measured_content_)
+            (*measured_content_)->remove(id.index);
+        target->text = Some(rstd::move(value));
+    }
+}
+
+void UiEditBatch::image(UiNodeRef id, UiImageValue value) {
+    if (auto target = entry(id)) {
+        if (measured_content_)
+            (*measured_content_)->remove(id.index);
+        target->image = Some(rstd::move(value));
+    }
+}
+
+void UiEditBatch::children(UiNodeRef id, Vec<UiNodeRef> values) {
+    if (auto target = entry(id)) {
+        if (target->child_patch) {
+            error_ = Some(UiError::InvalidValue);
+            return;
+        }
+        target->children = Some(rstd::move(values));
+    }
+}
+
+void UiEditBatch::patch_children(UiNodeRef id, UiChildListPatch patch) {
+    if (auto target = entry(id)) {
+        if (target->children || target->child_patch) {
+            error_ = Some(UiError::InvalidValue);
+            return;
+        }
+        target->child_patch = Some(detail::document_box<ChildPatch>(ChildPatch { rstd::move(patch) }));
+    }
+}
+
+void UiEditBatch::parent_data(UiNodeRef id, ParentData value) {
+    if (auto target = entry(id))
+        target->parent_data = Some(rstd::move(value));
+}
+
+void UiEditBatch::preserve_mount(UiNodeRef id) {
+    if (auto target = entry(id))
+        target->preserve_mount = true;
+}
+
+void UiEditBatch::patch(UiNodeRef id, Box<UiStatePatch> value, NodeStateKey key) {
+    if (auto target = entry(id)) {
+        for (const auto &previous : target->patches)
+            if (previous.key == key) {
+                error_ = Some(UiError::InvalidValue);
+                return;
+            }
+        target->patches.push({ key, rstd::move(value) });
+    }
 }
 } // namespace vui

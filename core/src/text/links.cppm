@@ -1,5 +1,6 @@
 export module vui:text.links;
 import :text.types;
+import vectext;
 import :types;
 import :memory;
 using namespace rstd::prelude;

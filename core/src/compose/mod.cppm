@@ -1,4 +1,5 @@
 export module vui.compose;
+export import vui;
 export import :types;
 export import :environment;
 export import :saveable;

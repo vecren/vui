@@ -1,5 +1,6 @@
 export module vui.compose:saveable;
 import :types;
+import vui;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 using vui::compose::detail::composition_allocator;

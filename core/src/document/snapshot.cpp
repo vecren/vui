@@ -1,10 +1,194 @@
 module vui;
+import :document.snapshot;
 import :document.interface;
 import :document.memory;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui {
+
+UiChildren::UiChildren(Vec<UiId> ids) {
+    if (!ids.is_empty())
+        ids_ = Some(rstd::move(ids).into_arc());
+}
+
+auto UiChildren::from_owned(MemoryVector<UiId> ids) -> UiChildren {
+    UiChildren result;
+    if (!ids.is_empty())
+        result.ids_ = Some(rstd::move(ids).into_arc());
+    return result;
+}
+
+UiChildren::UiChildren(const UiChildren &other) : ids_(other.ids_ ? Some(other.ids_->clone()) : None<Storage>()) {}
+
+auto UiChildren::operator=(const UiChildren &other) -> UiChildren & {
+    if (this != &other)
+        ids_ = other.ids_ ? Some(other.ids_->clone()) : None<Storage>();
+    return *this;
+}
+
+auto ModifierHitGeometry::find(NodeStateKey role) const -> const ModifierHitRegion * {
+    for (const auto &region : regions)
+        if (region.role == role)
+            return &region;
+    return nullptr;
+}
+
+auto ModifierHitGeometry::inside_clips(Point local, usize count) const -> bool {
+    for (usize index {}; index < count; ++index)
+        if (!clips[index].clip.contains(clips[index].node_to_local.map(local)))
+            return false;
+    return true;
+}
+
+auto ModifierHitGeometry::contains(const ModifierHitRegion &region, Point host_local) const -> bool {
+    const Rect bounds { 0, 0, region.size.width, region.size.height };
+    return bounds.contains(region.node_to_local.map(host_local)) && inside_clips(host_local, region.enclosing_clips);
+}
+
+ModifierHitData::ModifierHitData(ModifierHitGeometry geometry)
+    : value_(Some(Storage::make_in(detail::document_allocator(), rstd::move(geometry)))) {}
+
+ModifierHitData::ModifierHitData(const ModifierHitData &other) : value_(other ? Some(other.value_->clone()) : None<Storage>()) {}
+
+auto ModifierHitData::operator=(ModifierHitData other) -> ModifierHitData & {
+    value_ = rstd::move(other.value_);
+    return *this;
+}
+
+auto UiVisual::content_position(Point local) const -> Option<Point> {
+    auto inverse = content_geometry.local_to_node.inverse();
+    if (inverse.is_none())
+        return None();
+    auto point = inverse->map(local);
+    return finite(point.x) && finite(point.y) ? Some(point) : None<Point>();
+}
+
+auto UiVisual::text_link_at(Point local) const -> Option<Serial> {
+    if (text_links.links().is_empty())
+        return None();
+    const auto inverse = text_links_to_node().inverse();
+    return inverse ? text_links.hit(inverse->map(local)) : None<Serial>();
+}
+
+void UpdateStats::add(UpdateStats other) {
+    measurements += other.measurements;
+    recordings += other.recordings;
+    text_layouts += other.text_layouts;
+    arrangements += other.arrangements;
+    layout_passes += other.layout_passes;
+    measure_cache_hits += other.measure_cache_hits;
+    arrange_cache_hits += other.arrange_cache_hits;
+    collected_nodes += other.collected_nodes;
+    geometry_overrides += other.geometry_overrides;
+    full_collect.add(other.full_collect);
+}
+
+auto UiUpdate::Data::get(UiId id) const -> const UiVisual * {
+    if (!id.valid() || id.session != document)
+        return nullptr;
+    const auto *visual = nodes.get(id.slot);
+    return visual && visual->id == id ? visual : nullptr;
+}
+
+auto UiUpdate::Data::order() const -> const Order & {
+    return *tree->order.get_or_init([this] {
+        Order result;
+        result.slots.reserve(count);
+        result.indices.reserve(count);
+        auto visit = [&](auto &self, UiId id) -> void {
+            const auto *visual = get(id);
+            if (!visual || result.indices.insert(id.slot, result.slots.len()))
+                rstd::panic("vui invalid snapshot topology");
+            result.slots.push(Index(id.slot));
+            for (auto child : visual->children)
+                self(self, child);
+        };
+        if (root)
+            visit(visit, *root);
+        if (result.slots.len() != count)
+            rstd::panic("vui invalid snapshot count");
+        return result;
+    });
+}
+
+UiUpdate::UiUpdate(Data data)
+    : data_(rstd::sync::Arc<Data>::make_in(detail::document_allocator(), rstd::move(data))) {}
+
+UiUpdate::UiUpdate(const UiUpdate &other) : data_(other.data_.clone()) {}
+
+auto UiUpdate::operator=(const UiUpdate &other) -> UiUpdate & {
+    if (this != &other)
+        data_ = other.data_.clone();
+    return *this;
+}
+
+auto UiUpdate::Visuals::operator[](usize index) const -> const UiVisual & {
+    return *data_->nodes.get(data_->order().slots[index]);
+}
+
+auto UiUpdate::changes_from(const UiUpdate &base) const -> Option<Vec<UiId>> {
+    const auto &next = *data_;
+    const auto &previous = *base.data_;
+    if (next.document != previous.document || next.full_epoch != previous.full_epoch)
+        return None();
+    Vec<UiId> nodes;
+    next.nodes.diff(previous.nodes, [&](Index slot) {
+        const auto *old = previous.nodes.get(slot);
+        const auto *now = next.nodes.get(slot);
+        if (old && (!now || old->id != now->id))
+            nodes.push(UiId(old->id));
+        if (now)
+            nodes.push(UiId(now->id));
+    });
+    return Some(rstd::move(nodes));
+}
+
+auto UiUpdate::layout_rect(UiId id) const -> Result<Rect, UiError> {
+    auto node = get(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    return Ok(Rect(node->layout_rect));
+}
+
+auto UiUpdate::layout_slot(UiId id) const -> Result<Option<Rect>, UiError> {
+    auto node = get(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    return Ok(Option<Rect>(node->layout_slot));
+}
+
+auto UiUpdate::local_to_surface(UiId id) const -> Result<Transform, UiError> { return surface_transform(*this, id); }
+
+auto UiUpdate::transform_to(UiId from, UiId to) const -> Result<Transform, UiError> {
+    return between_transform(*this, from, to);
+}
+
+auto UiUpdate::content_to_surface(UiId id) const -> Result<Transform, UiError> {
+    return content_surface_transform(*this, id);
+}
+
+auto UiUpdate::content_transform_to(UiId from, UiId to) const -> Result<Transform, UiError> {
+    return between_content_transform(*this, from, to);
+}
+
+auto UiUpdate::map_point(UiId from, UiId to, Point point) const -> Result<Point, UiError> {
+    auto transform = transform_to(from, to);
+    if (transform.is_err())
+        return Err(transform.unwrap_err());
+    auto mapped = transform.unwrap().map(point);
+    if (!finite(mapped.x) || !finite(mapped.y))
+        return Err(UiError::InvalidValue);
+    return Ok(mapped);
+}
+
+auto UiUpdate::visual_index(UiId id) const -> Option<usize> {
+    if (!get(id))
+        return None();
+    auto index = data_->order().indices.get(id.slot);
+    return index ? Some(usize(**index)) : None<usize>();
+}
+
 static auto painted_bounds(Rect layout, const DisplayList &content) -> Rect {
     if (auto extent = content.bounds(); extent.is_some()) {
         auto left = rstd::cmp::min(Scalar(0), extent->x), top = rstd::cmp::min(Scalar(0), extent->y);

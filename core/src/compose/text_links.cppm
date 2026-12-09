@@ -2,6 +2,7 @@ export module vui.compose:text_links;
 import :callables;
 import :element;
 import :types;
+import vui;
 using namespace rstd::prelude;
 
 export namespace vui::compose {

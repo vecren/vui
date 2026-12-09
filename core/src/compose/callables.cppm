@@ -4,6 +4,7 @@ import :runtime;
 import :element;
 import :environment;
 import :types;
+import vui;
 using namespace rstd::prelude;
 using vui::compose::detail::make_composition_rc;
 using namespace rstd::literals;

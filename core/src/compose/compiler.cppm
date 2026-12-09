@@ -2,10 +2,16 @@ export module vui.compose:compiler;
 import :runtime;
 import :element;
 import :types;
+import vui;
 export import :inputs;
 using namespace rstd::prelude;
 using vui::compose::detail::make_composition_rc;
 using rstd::rc::Rc;
+
+namespace vui::compose::compiler {
+auto compose_invocation(CallSite site, rstd::any::TypeId component_type, CompositionContext::Invocation invocation)
+    -> Element;
+}
 
 export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
@@ -146,18 +152,8 @@ struct Invocation {
             });
     }
     auto compose(CallSite site) -> Element {
-        require(site.id != 0, "compose invocation requires a compiler site"_str, site.source);
-        auto *context = current();
-        if (context && context->synchronous())
-            return context->invoke(identity(site), rstd::any::TypeId::of<Tag>(), site.source, { this, evaluate, retain, restart, Signature::comparable });
-        auto data = make_composition_rc<ElementData>();
-        data.get()->kind = ElementKind::Component;
-        data.get()->identity = Some(identity(site));
-        data.get()->component_type = rstd::any::TypeId::of<Tag>();
-        data.get()->source = site.source;
-        data.get()->parameters = retain(this);
-        data.get()->view = restart(this, data->parameters.clone());
-        return Element(rstd::move(data));
+        return compose_invocation(site, rstd::any::TypeId::of<Tag>(),
+                                  { this, evaluate, retain, restart, Signature::comparable });
     }
 };
 

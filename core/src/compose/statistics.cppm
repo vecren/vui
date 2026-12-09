@@ -1,5 +1,6 @@
 export module vui.compose:statistics;
 import :types;
+import vui;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 

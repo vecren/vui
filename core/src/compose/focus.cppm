@@ -1,7 +1,9 @@
 export module vui.compose:focus;
 import :callables;
 import :element;
+import :runtime;
 import :types;
+import vui;
 
 using namespace rstd::prelude;
 using rstd::rc::Rc;
@@ -62,6 +64,8 @@ class FocusRequester {
     }
 };
 
+[[clang::annotate("vui.compose.hook.v2")]]
+auto remember_focus_requester(CallSite site = {}) -> Remembered<FocusRequester>;
 auto focusable(Element element, Focusability mode = Focusability::Always) -> Element;
 auto focus_group(Element element) -> Element;
 auto focus_properties(Element element, FocusProperties properties) -> Element;
@@ -72,3 +76,5 @@ auto focus_restorer(Element element, FocusRequester fallback) -> Element;
 auto focus_requester(Element element, FocusRequester requester) -> Element;
 auto on_focus_changed(Element element, FocusChangedAction changed) -> Element;
 }
+
+export template class vui::compose::Remembered<vui::compose::FocusRequester>;

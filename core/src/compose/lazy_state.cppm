@@ -1,5 +1,6 @@
 export module vui.compose:lazy_state;
 import :types;
+import vui;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
