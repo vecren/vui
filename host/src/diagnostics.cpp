@@ -236,6 +236,7 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
     for (const auto &area : ram_areas.areas)
         live_bytes += area.live_bytes;
     auto mapped_bytes = ram_areas.mapped_bytes;
+    Serial application_pool_free_bytes {};
     constexpr usize built_in_ram_entries { sizeof(ram_categories) / sizeof(RamCategory) };
     ram_entries_.resize_with(built_in_ram_entries, [] { return MemoryEntry {}; });
     static const Color application_colors[] {
@@ -253,8 +254,10 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
             bytes = min(bytes, source);
             source -= bytes;
         } else {
+            const auto mapped = area.mapped_bytes();
             live_bytes += bytes;
-            mapped_bytes += area.mapped_bytes();
+            mapped_bytes += mapped;
+            application_pool_free_bytes += mapped - min(mapped, bytes);
         }
         ram_entries_.push({ area.label(), bytes, application_colors[index.to_primitive() % 3] });
     }
@@ -267,8 +270,9 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
             category.label, bytes, Color::from_srgba8(category.red, category.green, category.blue).unwrap()
         };
     }
-    const auto pool_free_bytes = sample.memory.pool_free_bytes;
-    ram_entries_.push({ "Pool free"_str, pool_free_bytes, Color::from_srgba8(0x62, 0x6e, 0x81).unwrap() });
+    const auto pool_free_bytes = sample.memory.pool_free_bytes + application_pool_free_bytes;
+    ram_entries_.push({ "Pool free"_str, pool_free_bytes, Color::from_srgba8(0x62, 0x6e, 0x81).unwrap(),
+                        application_pool_free_bytes != 0 });
     Option<Serial> anonymous_rss;
     if (sample.resident_memory && sample.resident_memory->breakdown && sample.resident_memory->breakdown->is_Linux())
         anonymous_rss = Some(Serial(sample.resident_memory->breakdown->as_Linux().anonymous_bytes.to_primitive()));
