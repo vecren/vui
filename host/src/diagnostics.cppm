@@ -73,14 +73,14 @@ class DiagnosticsOverlay {
         Color color;
         bool estimated {};
     };
-    Vec<MemoryEntry> ram_entries_;
+    MemoryVector<MemoryEntry> ram_entries_ { memory_allocator(MemoryKind::Host) };
 
     static auto fill_rss_entries(const rstd::process::ResidentMemory &, MemoryEntry (&)[rss_entries_]) -> bool;
-    void draw_text(Vec<FrameDraw> &, Option<TextLayout> &, ref<str>, Rect, Color, TextAlignment, Scalar size,
+    void draw_text(MemoryVector<FrameDraw> &, Option<TextLayout> &, ref<str>, Rect, Color, TextAlignment, Scalar size,
                    bool bold = false);
-    void draw_memory_breakdown(Vec<FrameDraw> &, Rect, slice<MemoryEntry>, Serial total, unsigned columns, Row *);
+    void draw_memory_breakdown(MemoryVector<FrameDraw> &, Rect, slice<MemoryEntry>, Serial total, unsigned columns, Row *);
 
   public:
-    auto draw(const SurfaceInfo &, Insets, const DiagnosticSample &) -> Vec<FrameDraw>;
+    auto draw(const SurfaceInfo &, Insets, const DiagnosticSample &) -> MemoryVector<FrameDraw>;
 };
 } // namespace vui::host::detail

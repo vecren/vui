@@ -8,10 +8,10 @@ using rstd::rc::Rc;
 export namespace vui::compose {
 // An outer-to-inner chain of declarations. Each host creates its own nodes.
 class Modifier {
-    Rc<Vec<BehaviorDeclaration>> declarations_;
+    Rc<MemoryVector<BehaviorDeclaration>> declarations_;
     friend class Element;
 
-    auto writable() -> Vec<BehaviorDeclaration> &;
+    auto writable() -> MemoryVector<BehaviorDeclaration> &;
     auto elements() const -> slice<BehaviorDeclaration> {
         return declarations_ ? declarations_->as_slice() : slice<BehaviorDeclaration> {};
     }

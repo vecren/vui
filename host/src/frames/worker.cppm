@@ -64,7 +64,7 @@ class ThreadedFrames {
         Option<UiFrame> view;
     };
     MemoryVector<Lease> leases_ { memory_allocator(MemoryKind::Host) };
-    Vec<FrameEvent> events_;
+    MemoryVector<FrameEvent> events_ { memory_allocator(MemoryKind::Host) };
     FrameLoopStatus status_;
     RenderSnapshot snapshot_;
     struct Diagnostics {
@@ -115,6 +115,7 @@ class ThreadedFrames {
     static void execute(Backend &renderer, bool windowed, gpu::DrawOptions draw,
                         rstd::sync::Arc<Channel> channel) {
         FrameExecutor frames(renderer, windowed, draw);
+        MemoryVector<FrameEvent> events { memory_allocator(MemoryKind::Host) };
         Option<FramePacket> packet;
         Serial request {}, revision {}, surface_completed {};
         Option<Serial> image_retention_bytes;
@@ -228,7 +229,7 @@ class ThreadedFrames {
                             frames.close();
                     });
             }
-            auto events = frames.poll_events();
+            frames.drain_events(events);
             if (packet.is_some() && changed_surface) {
                 bool terminal {};
                 for (const auto &event : events)
@@ -357,8 +358,7 @@ class ThreadedFrames {
             bool notify = !events.is_empty() || released.is_some() || stopped;
             {
                 auto locked = channel->state.lock().unwrap();
-                for (auto &event : events)
-                    locked->events.push(rstd::move(event));
+                locked->events.append(events);
                 if (stopped && locked->capture.is_some()) {
                     locked->events.push(capture_failed(locked->capture->id, status.fault.clone()));
                     locked->capture = None();
@@ -402,7 +402,7 @@ class ThreadedFrames {
     }
     void collect();
     void observe_diagnostic_completion(DiagnosticCompletion);
-    auto diagnostic_draws() -> Vec<FrameDraw>;
+    auto diagnostic_draws() -> MemoryVector<FrameDraw>;
     auto pump_pending(FrameTiming timing) -> Result<empty, gpu::Error>;
 
   public:
@@ -475,9 +475,12 @@ class ThreadedFrames {
         collect();
         return snapshot_;
     }
-    auto poll_events() -> Vec<FrameEvent> {
+    auto poll_events() -> MemoryVector<FrameEvent> {
         collect();
-        return rstd::exchange(events_, Vec<FrameEvent> {});
+        MemoryVector<FrameEvent> result { memory_allocator(MemoryKind::Host) };
+        if (!events_.is_empty())
+            rstd::mem::swap(events_, result);
+        return result;
     }
     auto wait_milliseconds(bool animating = false, FrameTiming timing = {}, Option<Serial> deadline = {}) -> Index;
 };

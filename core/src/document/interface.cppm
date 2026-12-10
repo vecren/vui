@@ -431,9 +431,7 @@ class UiDocument {
                     return Err(UiError::InvalidId);
                 node->states.reserve(entry.states.len() + usize(1));
             }
-            auto stored = Box<UiStoredState<T>>::make(rstd::move(value));
-            entry.states.push(
-                { key, Box<UiNodeState>::from_raw(rstd::move(stored).into_raw().template cast<UiNodeState>()) });
+            entry.states.emplace_back(key, rstd::move(value));
             entry.state_types.push({ key, rstd::any::TypeId::of<T>() });
             return Ok(empty {});
         }
@@ -550,8 +548,7 @@ class UiDocument {
             return Err(UiError::InvalidId);
         if (node_state(node->states, key))
             return Err(UiError::InvalidValue);
-        auto state = Box<StoredState<T>>::make(rstd::move(value));
-        node->states.push({ key, Box<State>::from_raw(rstd::move(state).into_raw().template cast<State>()) });
+        node->states.emplace_back(key, rstd::move(value));
         changed(false, Some(id));
         return Ok(empty {});
     }

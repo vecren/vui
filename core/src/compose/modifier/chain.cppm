@@ -19,6 +19,6 @@ struct ModifierChainMatch {
     }
 };
 
-auto match_modifier_chain(const Vec<Rc<AttachedBehaviorSlot>> &before, const Vec<BehaviorDeclaration> &after)
+auto match_modifier_chain(const Vec<Rc<AttachedBehaviorSlot>> &before, slice<BehaviorDeclaration> after)
     -> ModifierChainMatch;
 }

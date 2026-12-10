@@ -298,7 +298,7 @@ class Renderer {
     auto poll() -> Result<Option<Completion>, Error>;
     auto wait(Serial timeout_nanoseconds = 1'000'000'000) -> Result<Completion, Error>;
     // Moves the completed frame's attempted resident bindings out once; rejected presentations are excluded.
-    auto take_resident_image_results() -> Vec<ImageResidentResult>;
+    auto take_resident_image_results() -> MemoryVector<ImageResidentResult>;
     auto readback() -> Result<Pixels, Error>;
     auto present(Option<Serial> target_present_ns = {}) -> Result<PresentResult, Error>;
     auto poll_presentations() -> Vec<PresentationSample>;

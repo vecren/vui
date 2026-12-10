@@ -1,4 +1,5 @@
 export module vui:input.router;
+import :document.memory;
 import :input.focus;
 import :input.hit_test;
 import :input.protocol;
@@ -236,7 +237,7 @@ class EventRouter {
     void synchronize_availability(const InputSnapshot *next);
     void prune_availability();
     struct NodeRoutes;
-    Vec<NodeRoutes> node_routes_;
+    detail::DocumentVector<NodeRoutes> node_routes_;
     bool routes_dirty_ { true }, prune_requested_ { true };
     Serial route_disconnect_revision_ {}, destruction_revision_ {};
     Vec<BindingGuard> polled_routes_;

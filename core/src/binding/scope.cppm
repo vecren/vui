@@ -98,6 +98,8 @@ class BindingReceiver {
 
   public:
     explicit BindingReceiver(T value) : receiver_(rstd::rc::make_rc<T>(rstd::move(value))) {}
+    BindingReceiver(T value, rstd::alloc::SharedAllocator allocator)
+        : receiver_(rstd::rc::make_rc_in<T>(rstd::move(allocator), rstd::move(value))) {}
     BindingReceiver(const BindingReceiver &) = delete;
     ~BindingReceiver() {
         for (const auto &guard : guards_)

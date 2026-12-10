@@ -93,7 +93,7 @@ void ThreadedFrames::observe_diagnostic_completion(DiagnosticCompletion completi
     diagnostics.completion = Some(completion);
 }
 
-auto ThreadedFrames::diagnostic_draws() -> Vec<FrameDraw> {
+auto ThreadedFrames::diagnostic_draws() -> MemoryVector<FrameDraw> {
     if (!diagnostics_)
         return {};
     auto &diagnostics = **diagnostics_;

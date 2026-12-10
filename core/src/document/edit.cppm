@@ -95,7 +95,15 @@ struct UiStatePatch {
 };
 struct UiNodeStateSlot {
     NodeStateKey key;
-    Box<UiNodeState> value;
+    rstd::rc::Rc<UiNodeState> value;
+
+    template <class T>
+    UiNodeStateSlot(NodeStateKey role, T &&source)
+        : key(role), value(rstd::rc::make_rc_as_in<UiNodeState, UiStoredState<rstd::mtp::rm_cvf<T>>>(
+                         detail::document_allocator(), rstd::forward<T>(source))) {}
+    UiNodeStateSlot(const UiNodeStateSlot &) = delete;
+    UiNodeStateSlot(UiNodeStateSlot &&) = default;
+    auto operator=(UiNodeStateSlot &&) -> UiNodeStateSlot & = default;
 };
 struct UiNodeStateUpdate {
     NodeStateKey key;
@@ -214,9 +222,7 @@ class UiEditBatch {
             error_ = Some(UiError::InvalidValue);
             return;
         }
-        auto stored = Box<UiStoredState<T>>::make(rstd::move(value));
-        target->states.push(
-            { key, Box<UiNodeState>::from_raw(rstd::move(stored).into_raw().template cast<UiNodeState>()) });
+        target->states.emplace_back(key, rstd::move(value));
     }
     template <class T>
     auto prepared_state(UiNodeRef id, NodeStateKey key = {}) -> T * {

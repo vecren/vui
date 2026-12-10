@@ -815,6 +815,10 @@ auto UiSession::publish_update() -> Result<empty, SessionError> {
 }
 
 auto UiSession::plan_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) -> Result<FramePlan, FrameError> {
+    return plan_frame_impl(clip_policy, overlay.deref_mut());
+}
+
+auto UiSession::plan_frame_impl(FrameClipPolicy clip_policy, mut_ref<FrameDraw[]> overlay) -> Result<FramePlan, FrameError> {
     if (closed_ || closing_ || surface_.is_none())
         return Err(FrameError::InvalidSurface);
     if (advancing_ || planning_ || !document_.can_route())
@@ -863,16 +867,21 @@ auto UiSession::plan_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) 
         return Err(recorded.unwrap_err());
     if (!document_.frame_current(update_->revision()) || document_.pending_mutations() != usize())
         return Err(FrameError::InvalidContent);
-    if (draws.is_empty())
-        draws = rstd::move(overlay);
-    else
-        for (auto &draw : overlay)
-            draws.push(rstd::move(draw));
-    return planner_.build(endpoint_.scene(), *surface_, ++frame_id_, clip_policy, rstd::move(draws));
+    return planner_.build_with_overlays(endpoint_.scene(), *surface_, ++frame_id_, clip_policy, draws.deref_mut(),
+                                        overlay);
 }
 
 auto UiSession::plan_ui_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) -> Result<UiFrame, FrameError> {
-    auto plan = plan_frame(clip_policy, rstd::move(overlay));
+    return plan_ui_frame_impl(clip_policy, overlay.deref_mut());
+}
+
+auto UiSession::plan_ui_frame_with_overlay(FrameClipPolicy clip_policy, MemoryVector<FrameDraw> overlay)
+    -> Result<UiFrame, FrameError> {
+    return plan_ui_frame_impl(clip_policy, overlay.deref_mut());
+}
+
+auto UiSession::plan_ui_frame_impl(FrameClipPolicy clip_policy, mut_ref<FrameDraw[]> overlay) -> Result<UiFrame, FrameError> {
+    auto plan = plan_frame_impl(clip_policy, overlay);
     if (plan.is_err())
         return Err(plan.unwrap_err());
     auto frame = visual_.frame(rstd::move(*plan));

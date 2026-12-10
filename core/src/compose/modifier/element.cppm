@@ -61,7 +61,8 @@ struct ModifierNodeElementModel final : ErasedModifierNodeElement {
         auto created = rstd::as<ModifierNodeElement>(value).create();
         if (created.is_err())
             return Err(created.unwrap_err());
-        return Ok(Rc<AttachedModifierNode>(new AttachedModifierNodeModel<Node>(created.unwrap())));
+        return Ok(rstd::rc::make_rc_as_in<AttachedModifierNode, AttachedModifierNodeModel<Node>>(
+            detail::composition_allocator(), created.unwrap()));
     }
     auto validate(const AttachedModifierNode &node) const -> ComposeResult<empty> override {
         const auto &receiver = *static_cast<const AttachedModifierNodeModel<Node> &>(node).receiver.get();
@@ -92,12 +93,13 @@ struct BehaviorDeclaration {
     template <class T>
         requires (!rstd::mtp::same_as<T, BehaviorDeclaration> && rstd::Impled<T, ModifierNodeElement>)
     explicit BehaviorDeclaration(T value)
-        : element(Rc<ErasedModifierNodeElement>(new ModifierNodeElementModel<T>(rstd::move(value)))) {}
+        : element(rstd::rc::make_rc_as_in<ErasedModifierNodeElement, ModifierNodeElementModel<T>>(
+              detail::composition_allocator(), rstd::move(value))) {}
 };
 
 // Populated during prepare by a descriptor's optional delegates(const Node &, ModifierDelegates &) hook.
 class ModifierDelegates {
-    Vec<BehaviorDeclaration> declarations_;
+    MemoryVector<BehaviorDeclaration> declarations_ { detail::composition_allocator() };
     friend class ComposeBuild;
 
   public:

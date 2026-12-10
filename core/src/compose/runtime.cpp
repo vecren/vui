@@ -1248,7 +1248,7 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
             ComposeBuild build(session, graph_.view(), signal, slots_, children_claim_, budget, weak_);
             build.speculative = true;
             stage_trace(build);
-            auto output = apply_modifiers(*instance.output, data.modifiers);
+            auto output = apply_modifiers(*instance.output, data.modifiers.as_slice());
             if (output.is_err())
                 return;
             auto content = output.unwrap();
@@ -2495,7 +2495,7 @@ void ComposeBuild::stage_modifier_retirement(const AttachedBehaviorSlot &slot, U
 }
 
 auto ComposeBuild::reconcile_modifiers(ComposeDraft &draft, const Vec<Rc<AttachedBehaviorSlot>> &previous_chain,
-                                      const Vec<BehaviorDeclaration> &declarations, Vec<NodeStateKey> &input_order,
+                                      slice<BehaviorDeclaration> declarations, Vec<NodeStateKey> &input_order,
                                       Option<usize> owner) -> ComposeResult<empty> {
     auto matches = detail::match_modifier_chain(previous_chain, declarations);
     for (usize i {}; i < declarations.len(); ++i) {
@@ -2551,7 +2551,7 @@ auto ComposeBuild::reconcile_modifiers(ComposeDraft &draft, const Vec<Rc<Attache
         const auto index = draft.attached.len();
         draft.attached.push({ slot.clone(), declaration.element.clone(), owner });
         if (!delegates.declarations_.is_empty() || !slot->delegates.is_empty()) {
-            auto reconciled = reconcile_modifiers(draft, slot->delegates, delegates.declarations_, input_order,
+            auto reconciled = reconcile_modifiers(draft, slot->delegates, delegates.declarations_.as_slice(), input_order,
                                                   Some(usize(index)));
             if (reconciled.is_err()) {
                 auto error = reconciled.unwrap_err();
@@ -2848,7 +2848,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                     actions.push(CommitAction::make([action = action.clone()](CommittedContext &context) mutable {
                         return (*action.get())->operator()(context);
                     }));
-            auto modified = apply_modifiers(Element(*draft.output), data.modifiers);
+            auto modified = apply_modifiers(Element(*draft.output), data.modifiers.as_slice());
             if (modified.is_err())
                 return Err(modified.unwrap_err());
             children.push(modified.unwrap());
@@ -2865,7 +2865,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 error.operation = String::make("component modifiers require exactly one root"_str);
                 return Err(rstd::move(error));
             }
-            auto modified = apply_modifiers(rstd::move(children[usize()]), data.modifiers);
+            auto modified = apply_modifiers(rstd::move(children[usize()]), data.modifiers.as_slice());
             if (modified.is_err())
                 return Err(modified.unwrap_err());
             children[usize()] = modified.unwrap();
@@ -2948,7 +2948,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         if (!data.behaviors.is_empty() || !draft.instance->attached.is_empty())
             draft.modifier_environment = environment;
         Vec<NodeStateKey> input_order;
-        auto reconciled = reconcile_modifiers(draft, draft.instance->attached, data.behaviors, input_order);
+        auto reconciled = reconcile_modifiers(draft, draft.instance->attached, data.behaviors.as_slice(), input_order);
         if (reconciled.is_err())
             return Err(reconciled.unwrap_err());
         if (!draft.attached.is_empty() || !draft.instance->attached.is_empty()) {

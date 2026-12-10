@@ -97,11 +97,11 @@ auto memory_legend_value(Serial bytes, bool estimated) -> String {
     return rstd::format("{}{:.0f} {}", prefix, value, symbol);
 }
 
-void shape(Vec<FrameDraw> &draws, Shape value, Color color) {
+void shape(MemoryVector<FrameDraw> &draws, Shape value, Color color) {
     draws.push(FrameDraw::Shape(value, color, Scalar {}, Transform {}, no_clip, RenderId {}));
 }
 
-void draw_chart(Vec<FrameDraw> &draws, Rect rect, slice<Scalar> intervals) {
+void draw_chart(MemoryVector<FrameDraw> &draws, Rect rect, slice<Scalar> intervals) {
     const auto baseline = rect.y + rect.height - 1;
     shape(draws, Shape::rectangle({ rect.x, baseline, rect.width, 1 }), Color::from_srgba8(157, 197, 231, 76).unwrap());
     const auto length = min(diagnostic_history_capacity, intervals.len());
@@ -156,7 +156,7 @@ auto DiagnosticsOverlay::fill_rss_entries(const rstd::process::ResidentMemory &m
     return true;
 }
 
-void DiagnosticsOverlay::draw_text(Vec<FrameDraw> &draws, Option<TextLayout> &cache, ref<str> value, Rect bounds,
+void DiagnosticsOverlay::draw_text(MemoryVector<FrameDraw> &draws, Option<TextLayout> &cache, ref<str> value, Rect bounds,
                                    Color color, TextAlignment alignment, Scalar size, bool bold) {
     if (!cache || cache->text() != value || cache->logical_bounds().width != bounds.width) {
         TextRequest request;
@@ -178,7 +178,7 @@ void DiagnosticsOverlay::draw_text(Vec<FrameDraw> &draws, Option<TextLayout> &ca
             FrameDraw::Text(TextLayout(*cache), Point { bounds.x, bounds.y }, color, Transform {}, no_clip, RenderId {}));
 }
 
-void DiagnosticsOverlay::draw_memory_breakdown(Vec<FrameDraw> &draws, Rect rect, slice<MemoryEntry> entries,
+void DiagnosticsOverlay::draw_memory_breakdown(MemoryVector<FrameDraw> &draws, Rect rect, slice<MemoryEntry> entries,
                                               Serial total, unsigned columns, Row *rows) {
     const auto label_color = Color::from_srgba8(181, 191, 202).unwrap();
     const auto value_color = Color::from_srgba8(242, 246, 250).unwrap();
@@ -216,8 +216,8 @@ void DiagnosticsOverlay::draw_memory_breakdown(Vec<FrameDraw> &draws, Rect rect,
 }
 
 auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const DiagnosticSample &sample)
-    -> Vec<FrameDraw> {
-    Vec<FrameDraw> draws;
+    -> MemoryVector<FrameDraw> {
+    MemoryVector<FrameDraw> draws { memory_allocator(MemoryKind::FramePlan) };
     const auto base_height = 2 * padding + header_height + chart_gap + chart_height + rows_gap + row_count_ * row_height;
     const auto available_width = surface.logical_size.width - insets.left - insets.right - 2 * margin;
     const auto available_height = surface.logical_size.height - insets.top - insets.bottom - 2 * margin;

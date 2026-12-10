@@ -17,6 +17,13 @@ auto make_composition_rc(Args &&...args) -> Rc<T> {
 template <class T>
 using CompositionBox = Box<T, rstd::alloc::SharedAllocator>;
 
+template <class T>
+auto into_composition_vector(Vec<T> values) -> MemoryVector<T> {
+    auto result = MemoryVector<T>::with_capacity_in(values.len(), composition_allocator());
+    rstd::move(values).into_iter().append_to(result);
+    return result;
+}
+
 template <class K, class V>
 using CompositionMap = rstd::collections::HashMap<K, V, rstd::hash::RandomState,
                                                   ::alloc::collections::DefaultHashEqual<K>,

@@ -45,7 +45,7 @@ auto UiTextValue::operator=(UiTextValue other) -> UiTextValue & {
 auto node_state(detail::DocumentVector<UiNodeStateSlot> &slots, NodeStateKey key) -> UiNodeState * {
     for (auto &slot : slots)
         if (slot.key == key)
-            return &*slot.value;
+            return slot.value.get();
     return nullptr;
 }
 

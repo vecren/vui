@@ -1246,13 +1246,20 @@ auto FramePlanner::append(const RenderScene &scene, RenderScene::NodeView read, 
 auto FramePlanner::build(const RenderScene &scene, SurfaceInfo surface, Serial frame_id, FrameClipPolicy clip_policy,
                          Vec<FrameDraw> overlay)
     -> Result<FramePlan, FrameError> {
+    return build_with_overlays(scene, surface, frame_id, clip_policy, {}, overlay.deref_mut());
+}
+
+auto FramePlanner::build_with_overlays(const RenderScene &scene, SurfaceInfo surface, Serial frame_id,
+                                       FrameClipPolicy clip_policy, mut_ref<FrameDraw[]> driver_overlay,
+                                       mut_ref<FrameDraw[]> overlay) -> Result<FramePlan, FrameError> {
     if (!surface.valid())
         return Err(FrameError::InvalidSurface);
-    if (!overlay.is_empty() && !valid_overlay(overlay.as_slice()))
+    const bool has_overlay = !driver_overlay.is_empty() || !overlay.is_empty();
+    if (has_overlay && (!valid_overlay(driver_overlay.as_ref()) || !valid_overlay(overlay.as_ref())))
         return Err(FrameError::InvalidContent);
     const FrameIdentity identity { frame_id, scene.session(), scene.revision(), scene.ui_revision(), surface.generation };
     const auto culling = clip_policy ? clip_policy(surface) : FrameClipCulling {};
-    if (overlay.is_empty())
+    if (!has_overlay)
         if (auto patched = try_incremental(scene, identity, surface, clip_policy, culling))
             return Ok(patched.take().unwrap());
 
@@ -1267,7 +1274,7 @@ auto FramePlanner::build(const RenderScene &scene, SurfaceInfo surface, Serial f
         begin_replay(scene);
     }
     culling_ = culling;
-    record_patch_sites_ = retain_local_subtrees_ && capture_ == FrameContentCapture::None && overlay.is_empty();
+    record_patch_sites_ = retain_local_subtrees_ && capture_ == FrameContentCapture::None && !has_overlay;
     output_.surface = surface;
     const auto pixels = surface.raster_size();
     pixel_scale_ = surface.logical_size.width > 0 && surface.logical_size.height > 0
@@ -1291,8 +1298,11 @@ auto FramePlanner::build(const RenderScene &scene, SurfaceInfo surface, Serial f
         }
     }
     // Screen-space draws follow any retained replays and share the surface composite.
+    auto &draws = output_.passes[usize(destination)].draws;
+    for (auto &draw : driver_overlay)
+        draws.push(rstd::move(draw));
     for (auto &draw : overlay)
-        output_.passes[usize(destination)].draws.push(rstd::move(draw));
+        draws.push(rstd::move(draw));
     if (round) {
         const auto size = surface.logical_size;
         const auto mask = clip(Shape::rounded_rect({ 0, 0, size.width, size.height }, surface.corners).normalized(),

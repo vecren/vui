@@ -2,9 +2,12 @@ module vui.compose;
 import :element;
 import :callables;
 import :focus;
+import :types;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::rc::Rc;
+using vui::compose::detail::composition_allocator;
+using vui::compose::detail::make_composition_rc;
 
 namespace vui::compose {
 namespace {
@@ -52,12 +55,16 @@ ElementData::ElementData(const ElementData &other)
         const auto &source = *other.image;
         image = Some(UiImageValue { source.data.is_some() ? Some(ImageData(*source.data)) : None<ImageData>(), source.fit, source.sampling, source.tint, source.radial });
     }
+    modifiers.reserve(other.modifiers.len());
     for (const auto &modifier : other.modifiers)
         modifiers.push(ElementModifier(modifier));
+    behaviors.reserve(other.behaviors.len());
     for (const auto &behavior : other.behaviors)
         behaviors.push(BehaviorDeclaration(behavior));
+    locals.reserve(other.locals.len());
     for (const auto &local : other.locals)
         locals.push(LocalBinding(local));
+    children.reserve(other.children.len());
     for (const auto &child : other.children)
         children.push(Element(child));
 }
@@ -230,7 +237,7 @@ auto Element::modifier(const Modifier &value) && -> Element {
         pending.chain = value;
         data.modifiers.push(rstd::move(pending));
     } else {
-        Vec<BehaviorDeclaration> chain;
+        MemoryVector<BehaviorDeclaration> chain { composition_allocator() };
         chain.reserve(value.elements().len() + data.behaviors.len());
         chain.extend_from_slice(value.elements());
         chain.append(data.behaviors);
@@ -257,7 +264,7 @@ auto Element::with_focus(ElementFocus value) && -> Element {
     auto &data = *next.data_.get();
     if (forwards_modifiers(data.kind)) {
         auto modifier = ElementModifier(ModifierKind::Focus);
-        modifier.focus = rstd::rc::make_rc<ElementFocus>(rstd::move(value));
+        modifier.focus = make_composition_rc<ElementFocus>(rstd::move(value));
         data.modifiers.push(rstd::move(modifier));
         return next;
     }
@@ -274,7 +281,7 @@ auto Element::with_focus(ElementFocus value) && -> Element {
     }
     focus.group |= value.group;
     auto declaration = focus_policy_behavior(focus);
-    data.focus = rstd::rc::make_rc<ElementFocus>(rstd::move(focus));
+    data.focus = make_composition_rc<ElementFocus>(rstd::move(focus));
     for (auto &behavior : data.behaviors) {
         if (behavior.element->type() == declaration.element->type()) {
             behavior = rstd::move(declaration);
@@ -317,7 +324,19 @@ auto with_semantics(Element element, SemanticsProperties properties) -> Element 
 }
 
 auto native(LayoutKind kind, Vec<Element> children, rstd::source_location source) -> Element {
-    auto data = rstd::rc::make_rc<ElementData>();
+    return detail::native_with_children(kind, detail::into_composition_vector(rstd::move(children)), source);
+}
+
+auto detail::composition_elements(initializer_list<Element> values) -> MemoryVector<Element> {
+    auto result = MemoryVector<Element>::with_capacity_in(usize(values.size()), composition_allocator());
+    for (const auto &value : values)
+        result.push(Element(value));
+    return result;
+}
+
+auto detail::native_with_children(LayoutKind kind, MemoryVector<Element> children, rstd::source_location source)
+    -> Element {
+    auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Native;
     data.get()->source = source;
     data.get()->layout = kind;
@@ -325,10 +344,21 @@ auto native(LayoutKind kind, Vec<Element> children, rstd::source_location source
     return Element(rstd::move(data));
 }
 
+auto fragment(Vec<Element> children, rstd::source_location source) -> Element {
+    return detail::fragment_with_children(detail::into_composition_vector(rstd::move(children)), source);
+}
+
+auto detail::fragment_with_children(MemoryVector<Element> children, rstd::source_location source) -> Element {
+    auto data = make_composition_rc<ElementData>();
+    data.get()->source = source;
+    data.get()->children = rstd::move(children);
+    return Element(rstd::move(data));
+}
+
 auto text(ref<str> value, rstd::source_location source) -> Element { return text(UiTextValue(value), source); }
 
 auto text(UiTextValue value, rstd::source_location source) -> Element {
-    auto data = rstd::rc::make_rc<ElementData>();
+    auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Native;
     data.get()->source = source;
     data.get()->layout = LayoutKind::Text;
@@ -341,7 +371,7 @@ auto image(ImageData value, rstd::source_location source) -> Element {
 }
 
 auto image(ImageData value, ImageFit fit, rstd::source_location source) -> Element {
-    auto data = rstd::rc::make_rc<ElementData>();
+    auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Native;
     data.get()->source = source;
     data.get()->layout = LayoutKind::Image;
@@ -350,7 +380,7 @@ auto image(ImageData value, ImageFit fit, rstd::source_location source) -> Eleme
 }
 
 auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit, rstd::source_location source) -> Element {
-    auto data = rstd::rc::make_rc<ElementData>();
+    auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Native;
     data.get()->source = source;
     data.get()->layout = LayoutKind::Image;
@@ -359,7 +389,13 @@ auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit, rstd::s
 }
 
 auto provide(Vec<LocalBinding> values, Element content, rstd::source_location source) -> Element {
-    auto data = rstd::rc::make_rc<ElementData>();
+    return detail::provide_with_bindings(detail::into_composition_vector(rstd::move(values)), rstd::move(content),
+                                         source);
+}
+
+auto detail::provide_with_bindings(MemoryVector<LocalBinding> values, Element content, rstd::source_location source)
+    -> Element {
+    auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Provider;
     data.get()->source = source;
     data.get()->locals = rstd::move(values);
@@ -367,11 +403,11 @@ auto provide(Vec<LocalBinding> values, Element content, rstd::source_location so
     return Element(rstd::move(data));
 }
 
-auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> ComposeResult<Element> {
+auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> ComposeResult<Element> {
     if (modifiers.is_empty())
         return Ok(rstd::move(value));
     if (forwards_modifiers(value.data().kind)) {
-        auto data = rstd::rc::make_rc<ElementData>(value.data());
+        auto data = make_composition_rc<ElementData>(value.data());
         for (const auto &modifier : modifiers)
             data.get()->modifiers.push(ElementModifier(modifier));
         return Ok(Element(rstd::move(data)));

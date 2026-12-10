@@ -471,6 +471,10 @@ class FramePlanner {
     auto append(const RenderScene &scene, RenderScene::NodeView read, Placement parent, Index inherited_clip,
                 FrameClipCoverage scope, Index destination, Index depth, bool retain = false) -> Option<FrameError>;
 
+    friend class UiSession;
+    auto build_with_overlays(const RenderScene &, SurfaceInfo, Serial, FrameClipPolicy, mut_ref<FrameDraw[]>,
+                             mut_ref<FrameDraw[]>) -> Result<FramePlan, FrameError>;
+
   public:
     explicit FramePlanner(Option<Index> depth_limit = {}, bool retain_local_subtrees = false,
                           FrameContentCapture capture = FrameContentCapture::None);

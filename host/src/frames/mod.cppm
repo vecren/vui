@@ -1,4 +1,5 @@
 export module vui.host:frames;
+import vui;
 import vui.render;
 using namespace rstd::prelude;
 
@@ -60,7 +61,7 @@ struct FrameEvent {
     Option<Serial> platform_frame_id;
     Option<gpu::PresentDamage> damage;
     // Attempts observed in this completed frame, not in a dropped, rejected or obsolete frame.
-    Vec<ImageResidentResult> resident_images;
+    MemoryVector<ImageResidentResult> resident_images;
     auto completed_view() const -> Option<UiFrame> {
         if (type != FrameEventType::GpuComplete || !view || present == Some(gpu::PresentStatus::OutOfDate) ||
             present == Some(gpu::PresentStatus::Rejected))
@@ -86,15 +87,15 @@ struct FramePacket {
 } // namespace vui::host
 
 namespace vui::host::detail {
-inline auto plan_frame_packet(UiSession &session, bool culling = true, Vec<FrameDraw> overlay = {})
+inline auto plan_frame_packet(UiSession &session, bool culling = true, MemoryVector<FrameDraw> overlay = {})
     -> Result<FramePacket, FrameError> {
-    auto frame = session.plan_ui_frame(culling ? gpu::frame_clip_culling : nullptr, rstd::move(overlay));
+    auto frame = session.plan_ui_frame_with_overlay(culling ? gpu::frame_clip_culling : nullptr, rstd::move(overlay));
     if (frame.is_err())
         return Err(frame.unwrap_err());
     return Ok(FramePacket { frame->plan(), session.last_successful_input_timings(), false, Some(rstd::move(*frame)) });
 }
 
-inline void finish_pending_request(Option<Serial> &pending, Vec<FrameEvent> &events, FrameEventType outcome) {
+inline void finish_pending_request(Option<Serial> &pending, MemoryVector<FrameEvent> &events, FrameEventType outcome) {
     if (pending.is_none())
         return;
     events.push({ *pending, outcome });
@@ -111,7 +112,7 @@ class FrameLimitWarnings {
         String name;
         Serial reported_ns, repeated {};
     };
-    Vec<Warning> warnings_;
+    MemoryVector<Warning> warnings_ { memory_allocator(MemoryKind::Host) };
 
   public:
     ~FrameLimitWarnings();
@@ -142,8 +143,8 @@ class FrameExecutor {
     gpu::DrawOptions options_;
     Option<Active> active_;
     Option<Serial> pending_;
-    Vec<FrameEvent> events_;
-    Vec<PendingPresentation> presentations_;
+    MemoryVector<FrameEvent> events_ { memory_allocator(MemoryKind::Host) };
+    MemoryVector<PendingPresentation> presentations_ { memory_allocator(MemoryKind::Host) };
     Serial frame_period_ns_ { 16'666'667 };
     Serial frame_interval_ns_ {};
     Option<Serial> last_submission_ns_;
@@ -240,9 +241,18 @@ class FrameExecutor {
             event.present = active_->present;
             if constexpr (requires { renderer_.take_resident_image_results(); }) {
                 auto results = renderer_.take_resident_image_results();
-                if (!obsolete(active_->frame) && event.present != Some(gpu::PresentStatus::OutOfDate) &&
-                    event.present != Some(gpu::PresentStatus::Rejected))
-                    event.resident_images = rstd::move(results);
+                if (!results.is_empty() && !obsolete(active_->frame) &&
+                    event.present != Some(gpu::PresentStatus::OutOfDate) &&
+                    event.present != Some(gpu::PresentStatus::Rejected)) {
+                    if constexpr (requires { event.resident_images = rstd::move(results); }) {
+                        event.resident_images = rstd::move(results);
+                    } else {
+                        event.resident_images = MemoryVector<ImageResidentResult>::with_capacity_in(
+                            results.len(), memory_allocator(MemoryKind::Host));
+                        for (auto &result : results)
+                            event.resident_images.push(rstd::move(result));
+                    }
+                }
             }
         }
         if (active_->inputs.is_some()) {
@@ -321,9 +331,7 @@ class FrameExecutor {
     // The loop exclusively schedules renderer work. Both owners must outlive it.
     FrameExecutor(Backend &renderer, bool windowed = true, gpu::DrawOptions options = {})
         : renderer_(renderer), windowed_(windowed), options_(options), extent_(renderer.pixel_extent()),
-          configured_extent_(extent_) {
-        events_.reserve(usize(64));
-    }
+          configured_extent_(extent_) {}
     FrameExecutor(const FrameExecutor &) = delete;
     auto operator=(const FrameExecutor &) -> FrameExecutor & = delete;
     auto request(Option<Serial> identity = {}) -> Result<Serial, FrameRequestError> {
@@ -368,12 +376,21 @@ class FrameExecutor {
         closing_ = true;
         detail::finish_pending_request(pending_, events_, FrameEventType::Cancelled);
     }
-    auto poll_events() -> Vec<FrameEvent> {
-        Vec<FrameEvent> result = rstd::move(events_);
-        events_ = Vec<FrameEvent> {};
-        events_.reserve(usize(64));
+    auto poll_events() -> MemoryVector<FrameEvent> {
+        MemoryVector<FrameEvent> result { memory_allocator(MemoryKind::Host) };
+        if (!events_.is_empty())
+            rstd::mem::swap(events_, result);
         return result;
     }
+  private:
+    friend class ThreadedFrames;
+    void drain_events(MemoryVector<FrameEvent> &result) {
+        result.clear();
+        if (!events_.is_empty())
+            rstd::mem::swap(events_, result);
+    }
+
+  public:
     auto status() const -> FrameLoopStatus {
         return { active_.is_some() ? Some(Serial(active_->request)) : None<Serial>(),
                  pending_,

@@ -1,11 +1,12 @@
 module vui.compose;
 import :modifier.value;
 import :modifier.node;
+import :types;
 
 using namespace rstd::prelude;
 using rstd::cmp::max;
 using rstd::cmp::min;
-using rstd::rc::make_rc;
+using vui::compose::detail::make_composition_rc;
 
 namespace vui::compose {
 namespace {
@@ -93,11 +94,11 @@ struct ClipShape {
 };
 }
 
-auto Modifier::writable() -> Vec<BehaviorDeclaration> & {
+auto Modifier::writable() -> MemoryVector<BehaviorDeclaration> & {
     if (!declarations_)
-        declarations_ = make_rc<Vec<BehaviorDeclaration>>();
+        declarations_ = make_composition_rc<MemoryVector<BehaviorDeclaration>>(detail::composition_allocator());
     else if (!declarations_.is_unique())
-        declarations_ = make_rc<Vec<BehaviorDeclaration>>(declarations_->clone());
+        declarations_ = make_composition_rc<MemoryVector<BehaviorDeclaration>>(declarations_->clone());
     return *declarations_.get();
 }
 

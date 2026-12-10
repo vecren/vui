@@ -144,8 +144,9 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
         }
     };
     BindingReceiver<Node> receiver;
-    Option<Box<BindingReceiver<DelegateInputReceiver>>> delegate_input;
-    explicit AttachedModifierNodeModel(Node value) : receiver(rstd::move(value)) {}
+    using DelegateReceiverBox = detail::CompositionBox<BindingReceiver<DelegateInputReceiver>>;
+    Option<DelegateReceiverBox> delegate_input;
+    explicit AttachedModifierNodeModel(Node value) : receiver(rstd::move(value), detail::composition_allocator()) {}
 
     static constexpr bool positioned_input = [] {
         if constexpr (rstd::Impled<Node, vui::Behavior> && requires { Node::hit_test_at_modifier; })
@@ -203,8 +204,8 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
         if constexpr (rstd::Impled<Node, vui::Behavior>) {
             if (delegated) {
                 if (!delegate_input)
-                    delegate_input = Some(Box<BindingReceiver<DelegateInputReceiver>>::make(
-                        DelegateInputReceiver { receiver.downgrade() }));
+                    delegate_input = Some(DelegateReceiverBox::make_in(detail::composition_allocator(),
+                        DelegateInputReceiver { receiver.downgrade() }, detail::composition_allocator()));
                 return input.prepare_bind_behavior(edit, document, target, **delegate_input, InputDelivery::EverySample, role, true);
             }
             return input.prepare_bind_behavior(edit, document, target, receiver, InputDelivery::EverySample, role, positioned_input);

@@ -1,5 +1,6 @@
 module vui;
 import :semantics;
+import :document.memory;
 import :document.reveal;
 import :document.snapshot;
 import :node.state;
@@ -65,8 +66,8 @@ struct StoredSemantics {
     Option<SemanticsProperties> defaults, custom;
     BindingGuard long_press;
     bool long_press_enabled {};
-    Vec<SemanticsContribution> modifiers;
-    Vec<NodeStateKey> modifier_order;
+    detail::DocumentVector<SemanticsContribution> modifiers { detail::document_allocator() };
+    detail::DocumentVector<NodeStateKey> modifier_order { detail::document_allocator() };
 
     void apply_long_press(SemanticsProperties &properties) const {
         if (long_press.alive()) {
@@ -365,7 +366,7 @@ void Semantics::set_modifier_order(UiId id, slice<NodeStateKey> roles) {
     auto stored = document_.state<StoredSemantics>(id, semantics_key());
     if (!stored || stored->modifiers.is_empty())
         return;
-    Vec<NodeStateKey> order;
+    detail::DocumentVector<NodeStateKey> order { detail::document_allocator() };
     for (auto role : roles) {
         for (const auto &modifier : stored->modifiers)
             if (modifier.role == role) {

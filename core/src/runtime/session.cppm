@@ -4,6 +4,7 @@ import :motion.drivers;
 import :scene.visual;
 import :frame.types;
 import :frame.content;
+import :memory;
 import :state.bindings;
 import :runtime.update;
 import :semantics;
@@ -276,10 +277,14 @@ class UiSession {
         -> Result<AdvanceResult, SessionError>;
 
     auto publish_update() -> Result<empty, SessionError>;
+    auto plan_frame_impl(FrameClipPolicy, mut_ref<FrameDraw[]>) -> Result<FramePlan, FrameError>;
+    auto plan_ui_frame_impl(FrameClipPolicy, mut_ref<FrameDraw[]>) -> Result<UiFrame, FrameError>;
 
   public:
     auto plan_frame(FrameClipPolicy clip_policy = {}, Vec<FrameDraw> overlay = {}) -> Result<FramePlan, FrameError>;
     auto plan_ui_frame(FrameClipPolicy clip_policy = {}, Vec<FrameDraw> overlay = {}) -> Result<UiFrame, FrameError>;
+    auto plan_ui_frame_with_overlay(FrameClipPolicy clip_policy, MemoryVector<FrameDraw> overlay)
+        -> Result<UiFrame, FrameError>;
     // The host acknowledges a completed plan; GPU completion does not prove display presentation.
     auto complete_frame(UiFrame frame) -> Result<bool, FrameError>;
     auto close() -> Result<empty, SessionError>;

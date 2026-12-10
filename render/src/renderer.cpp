@@ -680,7 +680,7 @@ struct OwnedFrame {
     MemoryVector<FrameLayer> layers = frame_vector<FrameLayer>();
     MemoryVector<FrameDraw> custom_effects = frame_vector<FrameDraw>();
     ImageVector<ResidentImageRequest> resident_requests { image_allocator(ImageMemoryKind::Control) };
-    Vec<ImageResidentResult> resident_results;
+    ImageVector<ImageResidentResult> resident_results { image_allocator(ImageMemoryKind::Control) };
     MemoryVector<unsigned char> effect_uniforms = frame_vector<unsigned char>();
     MemoryVector<rg::ResourceId> textures = frame_vector<rg::ResourceId>();
     bool has_images {};
@@ -3587,7 +3587,8 @@ template <rstd::size_t N>
 auto ui_shader(const unsigned (&words)[N], vrento::ShaderType type) -> vk::Uni_ShaderSpv {
     auto result = Box<vk::ShaderSpv>::make();
     result->stage = type;
-    result->spirv = vrento::ShaderCode::from(slice<rstd::uint32_t>::from_raw_parts(words, usize(N)));
+    result->spirv = vrento::ShaderCode::from_in(slice<rstd::uint32_t>::from_raw_parts(words, usize(N)),
+                                              memory_allocator(MemoryKind::RenderCache));
     return result;
 }
 auto UiAssets::initialize(vk::PipelinePreparationMode mode) -> Result<empty, Error> {
@@ -5708,14 +5709,17 @@ auto Renderer::wait_impl(Serial timeout_nanoseconds) -> Result<Completion, Error
     self.reported = true;
     return Ok(Completion { self.submission, self.lock_frame()->plan.identity() });
 }
-auto Renderer::take_resident_image_results() -> Vec<ImageResidentResult> {
+auto Renderer::take_resident_image_results() -> MemoryVector<ImageResidentResult> {
     auto &self = *impl_;
     if (self.is_lost() || self.state != Impl::State::Complete || !self.frame)
         return {};
     auto frame = self.lock_frame();
     if (self.windowed && !frame->output.presentation_accepted)
         return {};
-    return rstd::exchange(frame->resident_results, Vec<ImageResidentResult> {});
+    if (frame->resident_results.is_empty())
+        return {};
+    return rstd::exchange(frame->resident_results,
+                          ImageVector<ImageResidentResult> { image_allocator(ImageMemoryKind::Control) });
 }
 auto Renderer::readback() -> Result<Pixels, Error> {
     if (impl_->is_lost())

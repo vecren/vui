@@ -438,7 +438,7 @@ class ComposeBuild {
                          const CompositionEnvironment &, bool reconciled, bool shared);
     void on_subcompose_commit(Serial anchor, const Rc<SlotTable::SubcomposeRequest> &);
     auto route_children(ComposeDraft &, Vec<ComposeRoot> roots, Vec<ComposeRoot> overlays) -> ComposeResult<empty>;
-    auto reconcile_modifiers(ComposeDraft &, const Vec<Rc<AttachedBehaviorSlot>> &, const Vec<BehaviorDeclaration> &,
+    auto reconcile_modifiers(ComposeDraft &, const Vec<Rc<AttachedBehaviorSlot>> &, slice<BehaviorDeclaration>,
                              Vec<NodeStateKey> &, Option<usize> = {}) -> ComposeResult<empty>;
     void stage_modifier_retirement(const AttachedBehaviorSlot &, UiId);
 

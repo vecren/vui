@@ -84,7 +84,7 @@ class ChainDiff {
     }
 
   public:
-    ChainDiff(const Vec<Rc<AttachedBehaviorSlot>> &before, const Vec<BehaviorDeclaration> &after, usize prefix)
+    ChainDiff(const Vec<Rc<AttachedBehaviorSlot>> &before, slice<BehaviorDeclaration> after, usize prefix)
         : before_(before), center_(Position((before.len() + after.len() - prefix * usize(2)).to_primitive() + 1) / 2) {
         after_.reserve(after.len());
         for (const auto &declaration : after)
@@ -114,7 +114,7 @@ class ChainDiff {
 };
 }
 
-auto match_modifier_chain(const Vec<Rc<AttachedBehaviorSlot>> &before, const Vec<BehaviorDeclaration> &after)
+auto match_modifier_chain(const Vec<Rc<AttachedBehaviorSlot>> &before, slice<BehaviorDeclaration> after)
     -> ModifierChainMatch {
     ModifierChainMatch result {};
     if (before.len() == after.len()) {

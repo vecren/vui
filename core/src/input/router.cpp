@@ -1,4 +1,5 @@
 module vui;
+import :document.memory;
 import :input.router;
 import :interaction.navigation;
 import :document.reveal;
@@ -6,7 +7,8 @@ using namespace rstd::prelude;
 
 namespace vui {
 struct EventRouter::NodeRoutes {
-    Vec<usize> behaviors, handlers;
+    detail::DocumentVector<usize> behaviors { detail::document_allocator() };
+    detail::DocumentVector<usize> handlers { detail::document_allocator() };
 };
 
 namespace {
@@ -3322,7 +3324,8 @@ auto EventRouter::clear_focus(bool force) -> Result<empty, InputError> {
     return command({ .type = CommandType::Focus, .direction = FocusDirection::Exit, .force_focus = force, .report_focus_refusal = true });
 }
 
-EventRouter::EventRouter(UiDocument &document) : document_(document) {}
+EventRouter::EventRouter(UiDocument &document)
+    : document_(document), node_routes_(detail::document_allocator()) {}
 
 EventRouter::BehaviorEdit::~BehaviorEdit() {
     if (!published_)
