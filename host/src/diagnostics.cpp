@@ -66,9 +66,11 @@ auto integer_value(Option<Serial> value) -> String {
     return value ? rstd::format("{}", *value) : String::make("--"_str);
 }
 
-auto ram_overview(Serial live, Serial mapped, ref<str> anonymous_rss) -> String {
+auto ram_overview(Serial live, Serial mapped, Option<Serial> anonymous_total) -> String {
+    const auto total = anonymous_total ? rstd::format("{:.2f}", bytes_in(*anonymous_total, memory_unit))
+                                       : "--"_Str;
     return rstd::format("{:.2f} / {:.2f} / {} {}", bytes_in(live, memory_unit), bytes_in(mapped, memory_unit),
-                        anonymous_rss, byte_unit_symbol(memory_unit));
+                        total.as_str(), byte_unit_symbol(memory_unit));
 }
 
 auto rss_overview(const Option<rstd::process::ResidentMemory> &memory) -> String {
@@ -277,15 +279,19 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         sample.memory.pool_free_bytes + sample.memory.heap_free_bytes + shared_pool_free_bytes + estimated_pool_free_bytes;
     ram_entries_.push({ "Pool free"_str, pool_free_bytes, Color::from_srgba8(0x62, 0x6e, 0x81).unwrap(),
                         estimated_pool_free_bytes != 0 });
-    Option<Serial> anonymous_rss;
-    if (sample.resident_memory && sample.resident_memory->breakdown && sample.resident_memory->breakdown->is_Linux())
-        anonymous_rss = Some(Serial(sample.resident_memory->breakdown->as_Linux().anonymous_bytes.to_primitive()));
+    Option<Serial> anonymous_total;
+    if (sample.resident_memory && sample.resident_memory->breakdown && sample.resident_memory->breakdown->is_Linux()) {
+        const auto &memory = *sample.resident_memory;
+        const auto rss = memory.breakdown->as_Linux().anonymous_bytes;
+        const auto swap = memory.anonymous_swap_bytes ? *memory.anonymous_swap_bytes : u64();
+        anonymous_total = Some(Serial(rss.saturating_add(swap).to_primitive()));
+    }
     auto ram_bar_bytes = live_bytes + pool_free_bytes;
-    if (anonymous_rss) {
-        // Allocator mappings can include nonresident pages, so the untracked remainder is an estimate.
-        const auto other_bytes = *anonymous_rss - min(*anonymous_rss, mapped_bytes);
+    if (anonymous_total) {
+        // Allocator mappings may include pages without backing, so this remainder is an estimate.
+        const auto other_bytes = *anonymous_total - min(*anonymous_total, mapped_bytes);
         ram_entries_.push({ "Other"_str, other_bytes, Color::from_srgba8(0x87, 0x90, 0x9d).unwrap(), true });
-        ram_bar_bytes = max(*anonymous_rss, ram_bar_bytes + other_bytes);
+        ram_bar_bytes = max(*anonymous_total, ram_bar_bytes + other_bytes);
     }
     unsigned ram_categories_shown {};
     for (const auto &entry : ram_entries_.as_slice())
@@ -357,12 +363,11 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
         "RAM"_str,
         "RSS"_str,
     };
-    const auto anonymous_rss_value = anonymous_rss ? rstd::format("{:.2f}", bytes_in(*anonymous_rss, memory_unit)) : "--"_Str;
     const String values[row_count_] {
         rstd::format("{} / {} ms", time_value(sample.ui_ms).as_str(), time_value(sample.gpu_ms).as_str()),
         rstd::format("{} / {}", integer_value(sample.items).as_str(), integer_value(sample.batches).as_str()),
         memory_overview(sample.gpu_memory),
-        ram_overview(live_bytes, mapped_bytes, anonymous_rss_value.as_str()),
+        ram_overview(live_bytes, mapped_bytes, anonymous_total),
         rss_overview(sample.resident_memory),
     };
     for (unsigned i = 0; i < row_count_; ++i) {
