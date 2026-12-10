@@ -58,6 +58,16 @@ enum ChromeEdge : unsigned { ChromeTop = 1,
                              ChromeLeft = 4,
                              ChromeRight = 8 };
 
+inline constexpr SurfaceShadow active_client_shadow { .offset_y = 4.5, .sigma = 6.75, .spread = 1.5, .opacity = .5 };
+
+auto client_shadow(ClientShadow style, bool active) -> SurfaceShadow {
+    constexpr SurfaceShadow inactive { .offset_y = 3, .sigma = 4.5, .spread = 3, .opacity = .2 };
+    auto shadow = active ? active_client_shadow : inactive;
+    if (style == ClientShadow::Subtle)
+        shadow.opacity *= .65;
+    return shadow;
+}
+
 auto chrome_resize_edges(Point position, Size size) -> unsigned {
     const auto horizontal = size.width < 12 ? size.width / 2 : Scalar(6);
     const auto vertical = size.height < 12 ? size.height / 2 : Scalar(6);

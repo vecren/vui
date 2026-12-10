@@ -55,10 +55,18 @@ class X11Window {
     X11Displays displays_;
     Vec<ffi::pollfd> pollfds_;
     Vec<X11InternalConnection> poll_connections_;
+    ffi::XlibAppearance appearance_;
+    ffi::Colormap colormap_ {};
     ffi::Window window_ {};
     ffi::Atom protocols_ {}, delete_window_ {}, supported_atom_ {}, state_atom_ {}, fullscreen_atom_ {};
     ffi::Atom maximized_horizontal_atom_ {}, maximized_vertical_atom_ {}, move_resize_atom_ {};
+    ffi::Atom frame_extents_atom_ {};
     WindowDecoration decoration_policy_ { WindowDecoration::System };
+    ClientShadow shadow_style_ { ClientShadow::Default };
+    Scalar corner_radius_ {};
+    Insets shadow_insets_;
+    bool input_shape_ {}, transparent_ {}, constrained_ {}, focused_ {};
+    rstd::sync::Mutex<Option<bool>> pending_transparency_;
     Vec<WindowChromeRegion> chrome_regions_;
     Serial chrome_generation_ {};
     Option<int> chrome_pointer_;
@@ -81,6 +89,12 @@ class X11Window {
     Serial dropped_input_ {}, sample_clock_ { new_session() };
 
     void emit(InputEvent input);
+    auto content_insets() const -> Insets;
+    auto content_point(Point native) const -> Point;
+    void update_appearance();
+    void update_input_region();
+    void update_minimum_hint();
+    void set_focused(bool focused);
     auto request_wm_state(bool enabled, ffi::Atom first, ffi::Atom second = 0) -> bool;
     auto resize_edges(Point position) const -> unsigned;
     void update_chrome_cursor(unsigned edges);
@@ -113,7 +127,9 @@ class X11Window {
     ~X11Window() { close(); }
 
     auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr,
-              WindowDecoration decoration = WindowDecoration::System, const char *app_id = nullptr)
+              WindowDecoration decoration = WindowDecoration::System, const char *app_id = nullptr,
+              ClientShadow shadow = ClientShadow::Default, Scalar corner_radius = 0,
+              WindowTransparency transparency = WindowTransparency::Default)
         -> Result<empty, X11WindowError>;
     auto resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
@@ -130,6 +146,14 @@ class X11Window {
         return window_ && decoration_policy_ == WindowDecoration::System ? Some(WindowDecoration(decoration_policy_))
                                                                          : None<WindowDecoration>();
     }
+    auto wants_alpha() const -> bool { return colormap_ != 0; }
+    auto client_transparency() const -> WindowTransparency {
+        return transparent_ ? WindowTransparency::Transparent : WindowTransparency::Opaque;
+    }
+    void configure_presentation(bool transparent);
+    void composite_alpha_changed(VkCompositeAlphaFlagBitsKHR alpha);
+    auto surface_info() const -> SurfaceInfo;
+    auto buffer_extent() const -> VkExtent2D { return window_ ? VkExtent2D { width_, height_ } : VkExtent2D {}; }
     auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
     auto maximized() const -> Option<bool> { return window_ ? state_.maximized() : None<bool>(); }
     auto set_maximized(bool enabled) -> Result<empty, WindowActionError>;
@@ -159,17 +183,14 @@ class X11Window {
         return clipboard_.request(id);
     }
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError> { return clipboard_owner_.write(text); }
-    auto dispatch_state() -> bool {
-        state_.dispatch();
-        return state_.take_changed();
-    }
+    auto dispatch_state() -> bool;
     void dispatch_displays() { displays_.dispatch(); }
     auto displays() const -> DisplaySnapshot { return displays_.snapshot(); }
     auto display_revision() const -> Serial { return displays_.revision(); }
     auto window() const -> ffi::Window { return window_; }
     auto close_requested() const -> bool { return close_requested_; }
-    auto width() const -> rstd::uint32_t { return width_; }
-    auto height() const -> rstd::uint32_t { return height_; }
+    auto width() const -> rstd::uint32_t;
+    auto height() const -> rstd::uint32_t;
     auto minimum_size() const -> Size { return { Scalar(minimum_width_), Scalar(minimum_height_) }; }
     auto revision() const -> rstd::uint64_t { return revision_; }
     auto has_input() const -> bool { return !input_.is_empty() || dropped_input_ != 0; }

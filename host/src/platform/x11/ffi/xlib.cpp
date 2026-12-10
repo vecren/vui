@@ -1,3 +1,5 @@
+module;
+#include <stdio.h>
 module vui.host;
 import :platform.x11.ffi.xlib;
 
@@ -29,6 +31,10 @@ auto XlibDispatch::open() -> Option<XlibDispatch> {
     LOAD(XProcessInternalConnection);
     LOAD(XInternalConnectionNumbers);
     LOAD(XCreateSimpleWindow);
+    LOAD(XCreateWindow);
+    LOAD(XCreateColormap);
+    LOAD(XFreeColormap);
+    LOAD(XGetVisualInfo);
     LOAD(XDefaultScreen);
     LOAD(XDestroyWindow);
     LOAD(XGetEventData);
@@ -96,6 +102,88 @@ auto XlibDispatch::open() -> Option<XlibDispatch> {
     LOAD(XGetICValues);
 #undef LOAD
     return Some(rstd::move(result));
+}
+
+auto XlibAppearance::create_window(const XlibDispatch &api, Display *display, int screen, Window root, unsigned width,
+                                   unsigned height, Colormap &colormap) -> Window {
+    char selection[32];
+    snprintf(selection, sizeof(selection), "_NET_WM_CM_S%d", screen);
+    const auto compositor = api.XInternAtom(display, selection, 1);
+    if (!compositor || !api.XGetSelectionOwner(display, compositor))
+        return 0;
+
+    auto opened = rstd::dlopn::Library::open(rstd::ffi::CStr::from_ptr("libXrender.so.1"));
+    if (!opened)
+        return 0;
+    render_ = Some(rstd::move(opened).unwrap());
+    auto query = render_->symbol<RenderQueryExtension>(rstd::ffi::CStr::from_ptr("XRenderQueryExtension"));
+    auto format = render_->symbol<RenderFindVisualFormat>(rstd::ffi::CStr::from_ptr("XRenderFindVisualFormat"));
+    int event_base {}, error_base {};
+    if (!query || !*query || !format || !*format || !(*query)(display, &event_base, &error_base))
+        return 0;
+
+    VisualInfo filter {};
+    filter.screen = screen;
+    filter.depth = 32;
+    filter.c_class = true_color;
+    int count {};
+    auto visuals = api.XGetVisualInfo(display, visual_filter, &filter, &count);
+    if (!visuals)
+        return 0;
+    Window window {};
+    for (int i = 0; i < count; ++i) {
+        const auto &info = visuals[i];
+        const auto picture = (*format)(display, info.visual);
+        if (!picture || picture->type != direct_picture || !picture->direct.alphaMask)
+            continue;
+        colormap = api.XCreateColormap(display, root, info.visual, alloc_none);
+        if (!colormap)
+            continue;
+        WindowAttributes attributes {};
+        attributes.colormap = colormap;
+        window = api.XCreateWindow(display, root, 0, 0, width, height, 0, info.depth, input_output, info.visual,
+                                   window_attributes, &attributes);
+        if (window)
+            break;
+        api.XFreeColormap(display, colormap);
+        colormap = 0;
+    }
+    api.XFree(visuals);
+    return window;
+}
+
+auto XlibAppearance::probe_input_shape(Display *display) -> bool {
+    auto opened = rstd::dlopn::Library::open(rstd::ffi::CStr::from_ptr("libXext.so.6"));
+    if (!opened)
+        return false;
+    shape_ = Some(rstd::move(opened).unwrap());
+    auto query = shape_->symbol<ShapeQueryVersion>(rstd::ffi::CStr::from_ptr("XShapeQueryVersion"));
+    auto rectangles = shape_->symbol<decltype(rectangles_)>(rstd::ffi::CStr::from_ptr("XShapeCombineRectangles"));
+    auto mask = shape_->symbol<decltype(mask_)>(rstd::ffi::CStr::from_ptr("XShapeCombineMask"));
+    int major {}, minor {};
+    if (!query || !*query || !rectangles || !*rectangles || !mask || !*mask ||
+        !(*query)(display, &major, &minor) || major < 1 || (major == 1 && minor < 1))
+        return false;
+    rectangles_ = *rectangles;
+    mask_ = *mask;
+    return true;
+}
+
+void XlibAppearance::set_input_region(Display *display, Window window, short x, short y, unsigned short width,
+                                      unsigned short height) const {
+    Rectangle rectangle { x, y, width, height };
+    rectangles_(display, window, shape_input, 0, 0, &rectangle, 1, shape_set, unsorted);
+}
+
+void XlibAppearance::reset_input_region(Display *display, Window window) const {
+    mask_(display, window, shape_input, 0, 0, 0, shape_set);
+}
+
+void XlibAppearance::close() {
+    rectangles_ = nullptr;
+    mask_ = nullptr;
+    shape_ = None();
+    render_ = None();
 }
 
 auto XlibDispatch::styles(XIM im, XIMStyles **styles) const -> char * {

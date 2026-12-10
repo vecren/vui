@@ -4,6 +4,8 @@ module;
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
+#include <X11/extensions/Xrender.h>
+#include <X11/extensions/shape.h>
 
 inline constexpr auto alias_XC_top_side = XC_top_side;
 inline constexpr auto alias_XC_bottom_side = XC_bottom_side;
@@ -194,6 +196,7 @@ inline constexpr auto XC_bottom_right_corner = alias_XC_bottom_right_corner;
 inline constexpr auto XC_hand1 = alias_XC_hand1;
 inline constexpr auto XC_hand2 = alias_XC_hand2;
 using ::XClassHint;
+using ::Colormap;
 using ::XEvent;
 using ::XFontSet;
 using ::XIC;
@@ -315,6 +318,10 @@ class XlibDispatch {
     decltype(&::XProcessInternalConnection) XProcessInternalConnection {};
     decltype(&::XInternalConnectionNumbers) XInternalConnectionNumbers {};
     decltype(&::XCreateSimpleWindow) XCreateSimpleWindow {};
+    decltype(&::XCreateWindow) XCreateWindow {};
+    decltype(&::XCreateColormap) XCreateColormap {};
+    decltype(&::XFreeColormap) XFreeColormap {};
+    decltype(&::XGetVisualInfo) XGetVisualInfo {};
     decltype(&::XDefaultScreen) XDefaultScreen {};
     decltype(&::XDestroyWindow) XDestroyWindow {};
     decltype(&::XGetEventData) XGetEventData {};
@@ -391,5 +398,30 @@ class XlibDispatch {
     auto set_spot(XIC context, XPoint *spot) const -> bool;
     auto get_spot(XIC context, XPoint *spot) const -> bool;
     auto filter_events(XIC ic, unsigned long *mask) const -> char *;
+};
+
+class XlibAppearance {
+    rstd::Option<rstd::dlopn::Library> render_, shape_;
+    using RenderQueryExtension = decltype(&::XRenderQueryExtension);
+    using RenderFindVisualFormat = decltype(&::XRenderFindVisualFormat);
+    using ShapeQueryVersion = decltype(&::XShapeQueryVersion);
+    using VisualInfo = ::XVisualInfo;
+    using WindowAttributes = ::XSetWindowAttributes;
+    using Rectangle = ::XRectangle;
+    static constexpr int true_color = TrueColor, direct_picture = PictTypeDirect;
+    static constexpr long visual_filter = VisualScreenMask | VisualDepthMask | VisualClassMask;
+    static constexpr int alloc_none = AllocNone, input_output = InputOutput;
+    static constexpr unsigned long window_attributes = CWColormap | CWBackPixel | CWBorderPixel;
+    static constexpr int shape_input = ShapeInput, shape_set = ShapeSet, unsorted = Unsorted;
+    decltype(&::XShapeCombineRectangles) rectangles_ {};
+    decltype(&::XShapeCombineMask) mask_ {};
+
+  public:
+    auto create_window(const XlibDispatch &api, Display *display, int screen, Window root, unsigned width,
+                       unsigned height, Colormap &colormap) -> Window;
+    auto probe_input_shape(Display *display) -> bool;
+    void set_input_region(Display *display, Window window, short x, short y, unsigned short width, unsigned short height) const;
+    void reset_input_region(Display *display, Window window) const;
+    void close();
 };
 } // namespace ffi

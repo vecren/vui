@@ -36,6 +36,18 @@ auto startup_time(ref<str> id) -> rstd::uint32_t {
 } // namespace
 
 void X11Window::emit(InputEvent input) {
+    switch (input.type) {
+    case EventType::PointerMove:
+    case EventType::PointerDown:
+    case EventType::PointerUp:
+    case EventType::Wheel:
+    case EventType::WindowPointerEnter:
+    case EventType::WindowPointerLeave:
+        input.position = content_point(input.position);
+        break;
+    default:
+        break;
+    }
     dropped_input_ += input_.push(rstd::move(input), clipboard_.pending(), [&](InputEvent &queued) {
         if (!queued.sample_time.clock) {
             auto now = rstd::time::Instant::now().duration_since_epoch().as_nanos().to_primitive();
@@ -58,7 +70,8 @@ auto X11Window::native_time(rstd::uint32_t value) -> SampleTime {
 }
 
 auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display,
-                     WindowDecoration decoration, const char *app_id) -> Result<empty, X11WindowError> {
+                     WindowDecoration decoration, const char *app_id, ClientShadow shadow, Scalar corner_radius,
+                     WindowTransparency transparency) -> Result<empty, X11WindowError> {
     if (window_)
         return Err(X11WindowError::State);
     if (!title || !width || !height || width > 32768 || height > 32768)
@@ -68,7 +81,11 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     auto native = connection_.display();
     auto screen = api().XDefaultScreen(native);
     auto root = api().XRootWindow(native, screen);
-    window_ = api().XCreateSimpleWindow(native, root, 0, 0, width, height, 0, 0, 0);
+    if (transparency == WindowTransparency::Transparent ||
+        (transparency == WindowTransparency::Default && decoration != WindowDecoration::System))
+        window_ = appearance_.create_window(api(), native, screen, root, width, height, colormap_);
+    if (!window_)
+        window_ = api().XCreateSimpleWindow(native, root, 0, 0, width, height, 0, 0, 0);
     if (!window_)
         return fail(X11WindowError::Window);
     if (app_id) {
@@ -95,6 +112,16 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     if (!protocols_ || !delete_window_ || !api().XSetWMProtocols(native, window_, &delete_window_, 1))
         return fail(X11WindowError::Protocol);
     decoration_policy_ = decoration;
+    shadow_style_ = shadow;
+    corner_radius_ = corner_radius;
+    auto edge_constraints = wants_alpha() && decoration != WindowDecoration::System
+                                ? api().XInternAtom(native, "_GTK_EDGE_CONSTRAINTS", 0)
+                                : 0;
+    if (wants_alpha() && decoration != WindowDecoration::System && shadow != ClientShadow::None &&
+        appearance_.probe_input_shape(native)) {
+        input_shape_ = true;
+        frame_extents_atom_ = api().XInternAtom(native, "_GTK_FRAME_EXTENTS", 0);
+    }
     if (decoration != WindowDecoration::System) {
         auto motif = api().XInternAtom(native, "_MOTIF_WM_HINTS", 0);
         if (!motif)
@@ -116,13 +143,15 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
                       ffi::KeyPressMask | ffi::KeyReleaseMask;
     api().XSelectInput(native, window_, event_mask);
     api().XSync(native, 0);
-    (void)state_.open(api().XDisplayString(native), root, window_, supported_atom_, state_atom_, fullscreen_atom_, wm_state, maximized_horizontal_atom_, maximized_vertical_atom_, move_resize_atom_);
+    (void)state_.open(api().XDisplayString(native), root, window_, supported_atom_, state_atom_, fullscreen_atom_,
+                      wm_state, maximized_horizontal_atom_, maximized_vertical_atom_, move_resize_atom_,
+                      frame_extents_atom_, edge_constraints);
     (void)displays_.open(api().XDisplayString(native), root, window_, desktop, workarea);
     xi_.open(connection_, window_, root);
     if (decoration != WindowDecoration::System)
         xi_.set_chrome_handler([](void *data, const ffi::XIDeviceEvent &event) {
             auto &self = *static_cast<X11Window *>(data);
-            Point position { event.event_x, event.event_y };
+            auto position = self.content_point({ event.event_x, event.event_y });
             Point root { event.root_x, event.root_y };
             if (event.evtype == ffi::XI_Motion)
                 return self.chrome_motion(position, root, event.deviceid, event.buttons.mask_len > 0 && event.buttons.mask && (event.buttons.mask[0] & 2));
@@ -137,12 +166,118 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     return Ok(empty {});
 }
 
+auto X11Window::content_insets() const -> Insets {
+    if (width_ <= shadow_insets_.left + shadow_insets_.right || height_ <= shadow_insets_.top + shadow_insets_.bottom)
+        return {};
+    return shadow_insets_;
+}
+
+auto X11Window::width() const -> rstd::uint32_t {
+    const auto insets = content_insets();
+    return width_ - rstd::uint32_t(insets.left + insets.right);
+}
+
+auto X11Window::height() const -> rstd::uint32_t {
+    const auto insets = content_insets();
+    return height_ - rstd::uint32_t(insets.top + insets.bottom);
+}
+
+auto X11Window::content_point(Point native) const -> Point {
+    const auto insets = content_insets();
+    return { native.x - insets.left, native.y - insets.top };
+}
+
+auto X11Window::surface_info() const -> SurfaceInfo {
+    if (!window_)
+        return { .generation = revision_ + 1 };
+    const auto size = Size { Scalar(width()), Scalar(height()) };
+    SurfaceInfo info { size, 1, revision_ + 1, Some(PixelSize { width(), height() }) };
+    if (!transparent_ || decoration_policy_ == WindowDecoration::System || constrained_)
+        return info;
+    const auto radius = rstd::cmp::min(corner_radius_, rstd::cmp::min(size.width, size.height) / 2);
+    info.corners = { radius, radius, radius, radius };
+    const auto insets = content_insets();
+    if (insets != Insets {})
+        info.presentation = Some(SurfacePresentation { { width_, height_ }, Index(insets.left), Index(insets.top), insets,
+                                                        Some(client_shadow(shadow_style_, focused_)) });
+    return info;
+}
+
+void X11Window::configure_presentation(bool transparent) {
+    transparent = transparent && wants_alpha();
+    if (transparent_ != transparent) {
+        transparent_ = transparent;
+        ++revision_;
+        update_appearance();
+    }
+}
+
+void X11Window::composite_alpha_changed(VkCompositeAlphaFlagBitsKHR alpha) {
+    *pending_transparency_.lock().unwrap() = Some(alpha == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+}
+
+void X11Window::update_input_region() {
+    if (!input_shape_)
+        return;
+    const auto insets = content_insets();
+    if (insets != Insets {})
+        appearance_.set_input_region(display(), window_, short(insets.left), short(insets.top),
+                                     static_cast<unsigned short>(width()), static_cast<unsigned short>(height()));
+    else
+        appearance_.reset_input_region(display(), window_);
+}
+
+void X11Window::update_appearance() {
+    if (!window_ || !wants_alpha() || decoration_policy_ == WindowDecoration::System)
+        return;
+    const auto constrained = state_.constrained();
+    const auto padding = transparent_ && !constrained && input_shape_ && state_.supports_frame_extents()
+                             ? active_client_shadow.insets()
+                             : Insets {};
+    const auto was_constrained = rstd::exchange(constrained_, constrained);
+    if (was_constrained != constrained)
+        ++revision_;
+    if (padding == shadow_insets_)
+        return;
+    const auto content_width = width(), content_height = height();
+    shadow_insets_ = padding;
+    ++revision_;
+    const unsigned long extents[] { static_cast<unsigned long>(padding.left), static_cast<unsigned long>(padding.right),
+                                    static_cast<unsigned long>(padding.top), static_cast<unsigned long>(padding.bottom) };
+    api().XChangeProperty(display(), window_, frame_extents_atom_, ffi::XA_CARDINAL, 32, ffi::PropModeReplace,
+                          reinterpret_cast<const unsigned char *>(extents), 4);
+    update_input_region();
+    if (minimum_width_ || minimum_height_)
+        update_minimum_hint();
+    // The WM owns constrained geometry and restores the floating window on exit.
+    if (!was_constrained && !constrained)
+        (void)resize(content_width, content_height);
+    flush();
+}
+
+auto X11Window::dispatch_state() -> bool {
+    const auto revision = revision_;
+    if (auto transparent = pending_transparency_.lock().unwrap()->take())
+        configure_presentation(*transparent);
+    state_.dispatch();
+    const bool changed = state_.take_changed();
+    if (changed)
+        update_appearance();
+    return changed || revision != revision_;
+}
+
+void X11Window::set_focused(bool focused) {
+    if (rstd::exchange(focused_, focused) != focused && shadow_insets_ != Insets {})
+        ++revision_;
+}
+
 auto X11Window::resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError> {
     if (!window_)
         return Err(X11WindowError::State);
     if (!width || !height || width > 32768 || height > 32768)
         return Err(X11WindowError::InvalidSize);
-    api().XResizeWindow(connection_.display(), window_, width, height);
+    api().XResizeWindow(display(), window_, width + unsigned(shadow_insets_.left + shadow_insets_.right),
+                        height + unsigned(shadow_insets_.top + shadow_insets_.bottom));
     api().XFlush(connection_.display());
     return Ok(empty {});
 }
@@ -152,20 +287,24 @@ auto X11Window::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) ->
         return Err(X11WindowError::State);
     if (width > 32768 || height > 32768)
         return Err(X11WindowError::InvalidSize);
-    ffi::XSizeHints hints {};
-    long supplied {};
-    (void)api().XGetWMNormalHints(connection_.display(), window_, &hints, &supplied);
-    hints.flags &= ~ffi::PMinSize;
-    if (width || height) {
-        hints.flags |= ffi::PMinSize;
-        hints.min_width = int(width);
-        hints.min_height = int(height);
-    }
-    api().XSetWMNormalHints(connection_.display(), window_, &hints);
-    api().XFlush(connection_.display());
     minimum_width_ = width;
     minimum_height_ = height;
+    update_minimum_hint();
+    flush();
     return Ok(empty {});
+}
+
+void X11Window::update_minimum_hint() {
+    ffi::XSizeHints hints {};
+    long supplied {};
+    (void)api().XGetWMNormalHints(display(), window_, &hints, &supplied);
+    hints.flags &= ~ffi::PMinSize;
+    if (minimum_width_ || minimum_height_) {
+        hints.flags |= ffi::PMinSize;
+        hints.min_width = int(minimum_width_) + int(shadow_insets_.left + shadow_insets_.right);
+        hints.min_height = int(minimum_height_) + int(shadow_insets_.top + shadow_insets_.bottom);
+    }
+    api().XSetWMNormalHints(display(), window_, &hints);
 }
 
 auto X11Window::position() const -> Option<Point> {
@@ -177,13 +316,17 @@ auto X11Window::position() const -> Option<Point> {
     int x {}, y {};
     if (!api().XTranslateCoordinates(display, window_, root, 0, 0, &x, &y, &child))
         return None();
-    return Some(Point { Scalar(x), Scalar(y) });
+    const auto insets = content_insets();
+    return Some(Point { Scalar(x) + insets.left, Scalar(y) + insets.top });
 }
 
 auto X11Window::set_position(int x, int y) -> Result<empty, X11WindowError> {
     if (!window_)
         return Err(X11WindowError::State);
-    api().XMoveWindow(connection_.display(), window_, x, y);
+    const auto insets = content_insets();
+    constexpr auto minimum = -2147483647 - 1;
+    api().XMoveWindow(display(), window_, rstd::cmp::max(x, minimum + int(insets.left)) - int(insets.left),
+                      rstd::cmp::max(y, minimum + int(insets.top)) - int(insets.top));
     api().XFlush(connection_.display());
     return Ok(empty {});
 }
@@ -296,11 +439,12 @@ auto X11Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial gen
 }
 
 auto X11Window::resize_edges(Point position) const -> unsigned {
+    const auto size = Size { Scalar(width()), Scalar(height()) };
     if (decoration_policy_ == WindowDecoration::System || !state_.supports_move_resize() ||
-        fullscreen() == Some(true) || maximized() == Some(true) ||
-        !Rect { 0, 0, Scalar(width_), Scalar(height_) }.contains(position))
+        fullscreen() == Some(true) || maximized() == Some(true) || (transparent_ && constrained_) ||
+        !Rect { 0, 0, size.width, size.height }.contains(position))
         return 0;
-    return chrome_resize_edges(position, { Scalar(width_), Scalar(height_) });
+    return chrome_resize_edges(position, size);
 }
 
 void X11Window::update_chrome_cursor(unsigned edges) {
@@ -476,7 +620,7 @@ auto X11Window::chrome_button(Point position, Point root, int device, bool press
     }
     chrome_pointer_ = None();
     if (decoration_policy_ == WindowDecoration::System || fullscreen() == Some(true) || pointer_grabbed_ ||
-        xi_.has_implicit_pointer_capture() || !Rect { 0, 0, Scalar(width_), Scalar(height_) }.contains(position) ||
+        xi_.has_implicit_pointer_capture() || !Rect { 0, 0, Scalar(width()), Scalar(height()) }.contains(position) ||
         !finite(root.x) || !finite(root.y)) {
         caption_.cancel();
         return false;
@@ -556,6 +700,11 @@ auto X11Window::set_text_input(Option<TextInputState> state) -> NativeTextInputR
         if (dispatch().is_err() || !window_)
             return state.is_some() ? NativeTextInputResult::Failed : NativeTextInputResult::Succeeded;
     }
+    if (state) {
+        const auto insets = content_insets();
+        state->request.area.x += insets.left;
+        state->request.area.y += insets.top;
+    }
     return text_.set_state(rstd::move(state));
 }
 
@@ -593,6 +742,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
                 width_ = width;
                 height_ = height;
                 ++revision_;
+                update_input_region();
             }
         } else if (event.type == ffi::ClientMessage && event.xclient.message_type == protocols_ &&
                    event.xclient.format == 32 && static_cast<ffi::Atom>(event.xclient.data.l[0]) == delete_window_) {
@@ -608,6 +758,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             window_ = 0;
             close_requested_ = true;
         } else if (event.type == ffi::UnmapNotify) {
+            set_focused(false);
             pointer_grabbed_ = false;
             caption_.cancel();
             chrome_pointer_ = None();
@@ -637,6 +788,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             }
             InputEvent input;
             input.type = event.type == ffi::FocusIn ? EventType::WindowFocusGained : EventType::WindowFocusLost;
+            set_focused(event.type == ffi::FocusIn);
             text_.focus(event.type == ffi::FocusIn);
             if (event.type == ffi::FocusOut) {
                 cancel_caption();
@@ -700,7 +852,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             if (event.type == ffi::MotionNotify) {
                 input.position = { Scalar(event.xmotion.x), Scalar(event.xmotion.y) };
                 if (!event.xmotion.send_event &&
-                    chrome_motion(input.position, { Scalar(event.xmotion.x_root), Scalar(event.xmotion.y_root) }, 0, event.xmotion.state & ffi::Button1Mask))
+                    chrome_motion(content_point(input.position), { Scalar(event.xmotion.x_root), Scalar(event.xmotion.y_root) }, 0, event.xmotion.state & ffi::Button1Mask))
                     continue;
                 input.modifiers = modifiers(event.xmotion.state);
                 input.sample_time = native_time(rstd::uint32_t(event.xmotion.time));
@@ -709,7 +861,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
                 input.modifiers = modifiers(event.xcrossing.state);
                 input.sample_time = native_time(rstd::uint32_t(event.xcrossing.time));
             }
-            update_chrome_cursor(event.type == ffi::LeaveNotify ? 0u : resize_edges(input.position));
+            update_chrome_cursor(event.type == ffi::LeaveNotify ? 0u : resize_edges(content_point(input.position)));
             emit(rstd::move(input));
         } else if (event.type == ffi::ButtonPress || event.type == ffi::ButtonRelease) {
             if (xi_.enabled())
@@ -719,7 +871,7 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
             input.position = { Scalar(event.xbutton.x), Scalar(event.xbutton.y) };
             input.modifiers = modifiers(event.xbutton.state);
             if (button == 1 && !event.xbutton.send_event &&
-                chrome_button(input.position, { Scalar(event.xbutton.x_root), Scalar(event.xbutton.y_root) }, 0, event.type == ffi::ButtonPress, rstd::uint32_t(event.xbutton.time)))
+                chrome_button(content_point(input.position), { Scalar(event.xbutton.x_root), Scalar(event.xbutton.y_root) }, 0, event.type == ffi::ButtonPress, rstd::uint32_t(event.xbutton.time)))
                 continue;
             if (button >= 4 && button <= 7) {
                 if (event.type == ffi::ButtonRelease)
@@ -882,7 +1034,15 @@ void X11Window::close() {
     if (window_)
         api().XDestroyWindow(connection_.display(), window_);
     window_ = 0;
+    if (colormap_)
+        api().XFreeColormap(display(), colormap_);
+    colormap_ = 0;
     connection_.close();
+    appearance_.close();
+    frame_extents_atom_ = 0;
+    input_shape_ = transparent_ = constrained_ = focused_ = false;
+    shadow_insets_ = {};
+    *pending_transparency_.lock().unwrap() = None();
     close_requested_ = false;
     chrome_generation_ = 0;
     caption_.cancel();

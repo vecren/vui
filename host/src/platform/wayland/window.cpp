@@ -466,14 +466,9 @@ auto WaylandWindow::surface_info() const -> SurfaceInfo {
         auto insets = resize_insets(edges);
         Option<SurfaceShadow> shadow;
         if (edges == all_resize_edges && shadow_style_ != ClientShadow::None) {
-            constexpr SurfaceShadow active { .offset_y = 4.5, .sigma = 6.75, .spread = 1.5, .opacity = .5 };
-            constexpr SurfaceShadow inactive { .offset_y = 3, .sigma = 4.5, .spread = 3, .opacity = .2 };
-            auto style = activated_ ? active : inactive;
-            if (shadow_style_ == ClientShadow::Subtle)
-                style.opacity *= .65;
-            shadow = Some(style);
+            shadow = Some(client_shadow(shadow_style_, activated_));
             // Keep the active extent when focus changes, as in GTK's backdrop style.
-            const auto extent = active.insets();
+            const auto extent = active_client_shadow.insets();
             using rstd::cmp::max;
             insets = { max(insets.left, extent.left), max(insets.top, extent.top),
                        max(insets.right, extent.right), max(insets.bottom, extent.bottom) };

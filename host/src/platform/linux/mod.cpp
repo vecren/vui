@@ -211,7 +211,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     }
     auto window = detail::WindowOwner<detail::X11Window>();
     window->set_input_tracing(impl_->trace_input);
-    auto opened = window->open(title, width, height, nullptr, decoration, app_id);
+    auto opened = window->open(title, width, height, nullptr, decoration, app_id, shadow, client_corner_radius, transparency);
     if (opened.is_err())
         return Err(gpu::Error { gpu::Stage::Surface });
     impl_->x11 = Some(rstd::move(window));
@@ -258,7 +258,7 @@ auto Window::configured() const -> bool {
 }
 auto Window::actual_transparency() const -> Option<WindowTransparency> {
     if (impl_->x11)
-        return Some(WindowTransparency::Opaque);
+        return Some((*impl_->x11)->client_transparency());
     if (impl_->actual_transparency && impl_->wayland && (*impl_->wayland)->uses_client_appearance())
         return Some((*impl_->wayland)->client_transparency());
     return impl_->actual_transparency;
@@ -578,10 +578,8 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
                                                      : Serial {};
     redraw = redraw || display_revision != impl_->observed_display_revision;
     impl_->observed_display_revision = display_revision;
-    const auto extent = pixel_extent();
     const auto surface = impl_->wayland ? (*impl_->wayland)->surface_info()
-                                       : SurfaceInfo { logical_size().unwrap_or(Size {}), 1, revision + 1,
-                                                       Some(PixelSize { extent.width, extent.height }) };
+                                       : (*impl_->x11)->surface_info();
     return Ok(WindowEvents {
         rstd::move(input),
         surface,
@@ -614,10 +612,12 @@ auto Window::pixel_extent() const -> VkExtent2D {
     if (impl_->wayland.is_some())
         return (*impl_->wayland)->buffer_extent();
     if (impl_->x11.is_some())
-        return { (*impl_->x11)->width(), (*impl_->x11)->height() };
+        return (*impl_->x11)->buffer_extent();
     return {};
 }
 auto Window::preferred_composite_alpha() const -> VkCompositeAlphaFlagBitsKHR {
+    if (impl_->x11 && (*impl_->x11)->wants_alpha())
+        return VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
     if (impl_->wayland.is_some() && impl_->transparency != WindowTransparency::Opaque &&
         (impl_->transparency == WindowTransparency::Transparent || (*impl_->wayland)->uses_client_appearance()))
         return VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
@@ -627,6 +627,21 @@ auto Window::prepare_presentation(VkCompositeAlphaFlagBitsKHR alpha) -> gpu::Sur
     const bool transparent = preferred_composite_alpha() == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR &&
                              alpha == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
     impl_->actual_transparency = Some(transparent ? WindowTransparency::Transparent : WindowTransparency::Opaque);
+    if (impl_->x11) {
+        auto &native = *impl_->x11;
+        native->configure_presentation(transparent);
+        gpu::SurfacePreparation preparation;
+        if (native->wants_alpha()) {
+            auto changed = native.bind_presentation(&detail::X11Window::composite_alpha_changed);
+            preparation.alpha_changed = Some(Box<dyn<rstd::FnMut<void(VkCompositeAlphaFlagBitsKHR)>>>::make(
+                [changed = rstd::move(changed), wake = make_waker(detail::WindowWake::Application)](VkCompositeAlphaFlagBitsKHR value) mutable {
+                    (*changed)(value);
+                    if (wake)
+                        (void)wake->request();
+                }));
+        }
+        return preparation;
+    }
     if (impl_->wayland.is_none())
         return {};
     auto &native = *impl_->wayland;

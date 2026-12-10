@@ -33,6 +33,8 @@ vui-render = { workspace = true, pub = true }
 [external-dependencies.pkg-config]
 wayland-client = { module = "wayland-client", usage = "compile", condition = 'target.os == "linux"' }
 x11 = { module = "x11", usage = "compile", condition = 'target.os == "linux"' }
+xext = { module = "xext", usage = "compile", condition = 'target.os == "linux"' }
+xrender = { module = "xrender", usage = "compile", condition = 'target.os == "linux"' }
 xcb = { module = "xcb", usage = "compile", condition = 'target.os == "linux"' }
 xcb-randr = { module = "xcb-randr", usage = "compile", condition = 'target.os == "linux"' }
 xkbcommon = { module = "xkbcommon", usage = "compile", condition = 'target.os == "linux"' }
