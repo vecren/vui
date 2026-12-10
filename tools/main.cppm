@@ -9,7 +9,6 @@ module;
 export module vui.arb;
 import rstd;
 import rstd.json;
-import vui.l10n;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -17,7 +16,6 @@ using rstd::path::PathBuf;
 
 namespace {
 namespace json = rstd::json;
-namespace l10n = vui::l10n;
 
 struct Bundle {
     ref<str> source;
@@ -25,7 +23,9 @@ struct Bundle {
     json::Value root;
 };
 
-enum class ArgumentKind { Any, Integer, Text };
+enum class ArgumentKind { Any,
+                          Integer,
+                          Text };
 
 struct MessageParameter {
     String name;
@@ -218,7 +218,7 @@ auto translated_pattern(const Bundle &bundle, ref<str> id, slice<MessageParamete
     return Ok(Some(rstd::move(parsed)));
 }
 
-auto cxx_literal(ref<str> value) -> String {
+auto cxx_literal(ref<str> value, ref<str> suffix = "_str"_str) -> String {
     auto result = "\""_Str;
     for (auto item : value->as_bytes()) {
         const auto c = item.to_primitive();
@@ -234,17 +234,24 @@ auto cxx_literal(ref<str> value) -> String {
             result.push_ascii(char('0' + (c & 7)));
         }
     }
-    result.push_str("\"_str"_str);
+    result.push_ascii('"');
+    result.push_str(suffix);
     return result;
 }
 
 auto plural_category_name(ref<str> selector) -> Option<ref<str>> {
-    if (selector == "zero"_str) return Some("Zero"_str);
-    if (selector == "one"_str) return Some("One"_str);
-    if (selector == "two"_str) return Some("Two"_str);
-    if (selector == "few"_str) return Some("Few"_str);
-    if (selector == "many"_str) return Some("Many"_str);
-    if (selector == "other"_str) return Some("Other"_str);
+    if (selector == "zero"_str)
+        return Some("Zero"_str);
+    if (selector == "one"_str)
+        return Some("One"_str);
+    if (selector == "two"_str)
+        return Some("Two"_str);
+    if (selector == "few"_str)
+        return Some("Few"_str);
+    if (selector == "many"_str)
+        return Some("Many"_str);
+    if (selector == "other"_str)
+        return Some("Other"_str);
     return None();
 }
 
@@ -325,15 +332,14 @@ struct MessageCompiler {
             if (!variant.exact)
                 continue;
             const auto number = *variant.exact == i64::MIN ? "(-9223372036854775807LL - 1LL)"_Str
-                                                         : rstd::format("{}", *variant.exact);
+                                                           : rstd::format("{}", *variant.exact);
             line(depth, rstd::format("if (value{} == i64({})) {{", index, number.as_str()).as_str());
             rstd_try(emit(variant.start, depth + 1, Some(usize(index))));
             line(depth, "} else"_str);
         }
         if (variants.len() == usize(1) && variants[usize()].category == Some("Other"_str))
             return emit(variants[usize()].start, depth, Some(usize(index)));
-        line(depth, rstd::format("switch (vui::l10n::cardinal_plural({}, value{})) {{",
-                                 cxx_literal(locale), index).as_str());
+        line(depth, rstd::format("switch (vui::l10n::cardinal_plural({}, value{})) {{", cxx_literal(locale), index).as_str());
         for (const auto &variant : variants) {
             if (!variant.category)
                 continue;
@@ -392,9 +398,6 @@ struct MessageCompiler {
 
 auto compile_message(const icu::MessagePattern &pattern, slice<MessageParameter> fields, ref<str> locale)
     -> Result<String, String> {
-    for (const auto &field : fields)
-        if (field.kind == ArgumentKind::Integer && !l10n::has_integer_format(locale))
-            return Err(rstd::format("no integer format for locale '{}'", locale));
     MessageCompiler compiler { pattern, fields, locale, {} };
     rstd_try(compiler.emit(0, 3));
     return Ok(rstd::move(compiler.output));
@@ -414,7 +417,7 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         }
     }
 
-    auto output = rstd::format("export module {};\nimport vui.compose;\nimport vui.l10n;\n"
+    auto output = rstd::format("export module {};\nimport vui;\nimport vui.compose;\n"
                                "using namespace rstd::prelude;\nusing namespace rstd::literals;\n"
                                "namespace {} {{\n",
                                module,
@@ -431,6 +434,8 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         "  return locale ? vui::l10n::message_locale_index(supported_locales(), locale->message_locale.as_str()) : usize{};\n"
         "}\n}\n"_str);
 
+    Vec<Option<ref<str>>> integer_messages;
+    integer_messages.resize(bundles.len(), {});
     for (auto [key, value] : (*base.root.as_object())->iter()) {
         const auto id = key->as_str();
         if (id->starts_with("@"_str))
@@ -450,10 +455,12 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
             return Err(report_error(base, id, base_code.unwrap_err()));
 
         output.push_str(rstd::format("export inline auto {}(", id).as_str());
-        for (usize i {}; i < fields.len(); ++i)
-            output.push_str(rstd::format("{}{} value{}", i == usize() ? ""_str : ", "_str,
-                                         fields[i].kind == ArgumentKind::Integer ? "i64"_str : "ref<str>"_str, i)
-                                .as_str());
+        bool has_integer = false;
+        for (usize i {}; i < fields.len(); ++i) {
+            const bool integer = fields[i].kind == ArgumentKind::Integer;
+            has_integer |= integer;
+            output.push_str(rstd::format("{}{} value{}", i == usize() ? ""_str : ", "_str, integer ? "i64"_str : "ref<str>"_str, i).as_str());
+        }
         output.push_str(") -> String {\n"_str);
         const auto literal = fields.is_empty();
         if (literal)
@@ -461,6 +468,8 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         else
             output.push_str("  String output;\n  switch (local_detail::selected_locale().to_primitive()) {\n"_str);
         const auto emit = [&](usize index, ref<str> code) {
+            if (has_integer && !integer_messages[index])
+                integer_messages[index] = Some(ref<str>(id));
             if (literal) {
                 output.push_str(rstd::format("    {},\n", cxx_literal(code)).as_str());
             } else {
@@ -493,6 +502,17 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
             output.push_str("  };\n  return String::make(messages[local_detail::selected_locale().to_primitive()]);\n}\n"_str);
         else
             output.push_str("  }\n  return output;\n}\n"_str);
+    }
+    for (usize i {}; i < bundles.len(); ++i) {
+        if (auto id = integer_messages[i]) {
+            const auto &bundle = bundles[i];
+            auto detail = rstd::format("no integer format for locale '{}'", bundle.locale.as_str());
+            auto message = report_error(bundle, *id, rstd::move(detail));
+            output.push_str(rstd::format("static_assert(vui::l10n::has_integer_format({}), {});\n",
+                                         cxx_literal(bundle.locale.as_str()).as_str(),
+                                         cxx_literal(message.as_str(), ""_str).as_str())
+                                .as_str());
+        }
     }
     output.push_str("}\n"_str);
     return Ok(rstd::move(output));

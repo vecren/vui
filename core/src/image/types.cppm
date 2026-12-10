@@ -158,7 +158,8 @@ class ImageData {
     auto with_metadata(T value, bool concurrent_read = false) const -> ImageData {
         auto result = ImageData(*this);
         result.metadata_ = Some(detail::FrameMetadata::make_in(image_allocator(ImageMemoryKind::Control),
-                                                              rstd::move(value), concurrent_read));
+                                                               rstd::move(value),
+                                                               concurrent_read));
         return result;
     }
     template <class T>
@@ -190,8 +191,7 @@ class ImageData {
             return Err(ImageError::InvalidValue);
         Index w = width() >> index, h = height() >> index;
         const auto bytes = data_->levels[usize(index)].as_slice();
-        return Ok(ImageMipLevel { w ? w : 1, h ? h : 1,
-            slice<unsigned char>::from_raw_parts(reinterpret_cast<const unsigned char *>(bytes.as_raw_ptr()), bytes.len()) });
+        return Ok(ImageMipLevel { w ? w : 1, h ? h : 1, slice<unsigned char>::from_raw_parts(reinterpret_cast<const unsigned char *>(bytes.as_raw_ptr()), bytes.len()) });
     }
 };
 enum class ImageEdges : unsigned { None = 0,

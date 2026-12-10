@@ -1,49 +1,20 @@
-module vui.l10n;
+module vui;
+import :l10n.integer;
 
 using namespace rstd::prelude;
-using namespace rstd::literals;
 
 namespace vui::l10n {
 namespace {
-enum class IntegerPluralRule { Other, One, Spanish, French, EastSlavic };
-
-struct IntegerFormat {
-    ref<str> locale;
-    ref<str> separator;
-    IntegerPluralRule plural;
-};
-
-// CLDR integer cardinal rules and grouping separators for the current ARB locales.
-constexpr IntegerFormat formats[] {
-    { "en"_str, ","_str, IntegerPluralRule::One },
-    { "de"_str, "."_str, IntegerPluralRule::One },
-    { "es"_str, "."_str, IntegerPluralRule::Spanish },
-    { "fr"_str, "\u202f"_str, IntegerPluralRule::French },
-    { "ru"_str, "\u00a0"_str, IntegerPluralRule::EastSlavic },
-    { "uk"_str, "\u00a0"_str, IntegerPluralRule::EastSlavic },
-    { "zh-Hans"_str, ","_str, IntegerPluralRule::Other },
-};
-
-auto find_format(ref<str> locale) -> const IntegerFormat* {
-    for (const auto &format : formats)
-        if (format.locale == locale)
-            return &format;
-    return nullptr;
-}
-
-auto integer_format(ref<str> locale) -> const IntegerFormat& {
-    if (auto *format = find_format(locale))
+auto integer_format(ref<str> locale) -> const integer_detail::IntegerFormat & {
+    if (auto *format = integer_detail::find_format(locale))
         return *format;
-    return formats[0];
+    return integer_detail::formats[0];
 }
-}
-
-auto has_integer_format(ref<str> locale) -> bool {
-    return find_format(locale) != nullptr;
 }
 
 auto cardinal_plural(ref<str> locale, i64 value) -> PluralCategory {
     using Category = PluralCategory;
+    using integer_detail::IntegerPluralRule;
     const auto count = value.unsigned_abs().to_primitive();
     const auto rule = integer_format(locale).plural;
     switch (rule) {
@@ -56,8 +27,10 @@ auto cardinal_plural(ref<str> locale, i64 value) -> PluralCategory {
         return count && count % 1'000'000 == 0 ? Category::Many : Category::Other;
     case IntegerPluralRule::EastSlavic: {
         const auto digit = count % 10, pair = count % 100;
-        if (digit == 1 && pair != 11) return Category::One;
-        if (digit >= 2 && digit <= 4 && (pair < 12 || pair > 14)) return Category::Few;
+        if (digit == 1 && pair != 11)
+            return Category::One;
+        if (digit >= 2 && digit <= 4 && (pair < 12 || pair > 14))
+            return Category::Few;
         return Category::Many;
     }
     case IntegerPluralRule::Other:

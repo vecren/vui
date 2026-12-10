@@ -645,9 +645,7 @@ class UiDocument {
         if (state.observers.len() >= usize(4096))
             return Err(UiError::Limit);
         auto lifetime = bindings_.make();
-        state.observers.push(rstd::rc::make_rc_in<UiTargetObserver>(detail::document_allocator(), UiTargetObserver {
-            lifetime.guard(),
-            Box<rstd::dyn<rstd::FnMut<void(UiTargetStatus)>>>::make(rstd::move(callback)) }));
+        state.observers.push(rstd::rc::make_rc_in<UiTargetObserver>(detail::document_allocator(), UiTargetObserver { lifetime.guard(), Box<rstd::dyn<rstd::FnMut<void(UiTargetStatus)>>>::make(rstd::move(callback)) }));
         return Ok(rstd::move(lifetime));
     }
     auto apply_values(UiValueBatch batch) -> Result<usize, UiValueBatchError>;

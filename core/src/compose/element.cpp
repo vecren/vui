@@ -389,8 +389,7 @@ auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit, rstd::s
 }
 
 auto provide(Vec<LocalBinding> values, Element content, rstd::source_location source) -> Element {
-    return detail::provide_with_bindings(detail::into_composition_vector(rstd::move(values)), rstd::move(content),
-                                         source);
+    return detail::provide_with_bindings(detail::into_composition_vector(rstd::move(values)), rstd::move(content), source);
 }
 
 auto detail::provide_with_bindings(MemoryVector<LocalBinding> values, Element content, rstd::source_location source)

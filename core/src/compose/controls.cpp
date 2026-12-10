@@ -215,10 +215,9 @@ struct ClickableModifier {
         bool attached {};
 
         auto attach(BehaviorContext &context, rstd::rc::Weak<Node> receiver) -> ComposeResult<EffectLease> {
-            auto connected = button.bind_clicked(context.document().bindings(), receiver,
-                                                 [](Node &node, EventContext &event, const ClickEvent &click) {
-                                                     node.slot.invoke(event, click);
-                                                 });
+            auto connected = button.bind_clicked(context.document().bindings(), receiver, [](Node &node, EventContext &event, const ClickEvent &click) {
+                node.slot.invoke(event, click);
+            });
             if (connected.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(UiError::Limit)));
             auto result = configure_click_focus(context, options);
@@ -295,8 +294,7 @@ auto detail::ordered_button(Element content, Rc<ClickFunction> clicked, ButtonSt
 auto detail::clickable(Rc<ClickFunction> clicked, ButtonOptions options, rstd::source_location source) -> Modifier {
     options.appearance = ButtonAppearance::Custom;
     const auto actions = Button::default_semantics(options.activation_enabled).actions;
-    return Modifier {}.then(ClickableModifier { rstd::move(clicked), options, source })
-        .then(semantics({ .actions = actions, .merge_descendants = true }));
+    return Modifier {}.then(ClickableModifier { rstd::move(clicked), options, source }).then(semantics({ .actions = actions, .merge_descendants = true }));
 }
 
 void ButtonClickSlot::invoke(EventContext &event, const ClickEvent &click) {
@@ -331,8 +329,7 @@ auto ButtonElement::prepare(PrepareContext &context, Option<UiId> previous, Node
     if (runtime.is_err())
         return Err(runtime.unwrap_err());
     auto slot = runtime.unwrap();
-    auto prepared = Button::prepare(context.document(), context.edit(), previous, style, appearance, options,
-                                    context.previous_style(), positioned_input);
+    auto prepared = Button::prepare(context.document(), context.edit(), previous, style, appearance, options, context.previous_style(), positioned_input);
     if (prepared.is_err())
         return Err(ComposeError(ComposeStage::Prepare, prepared.unwrap_err().ui));
     auto node = prepared.unwrap();

@@ -24,7 +24,8 @@ struct SrgbPremultiplication {
 static auto premultiply_srgb(slice<unsigned char> pixels) -> Result<rstd::bytes::Bytes, Error> {
     static const SrgbPremultiplication conversion;
     auto output = rstd_try(rstd::bytes::BytesMut::try_with_capacity_in(
-                               pixels.len(), image_allocator(ImageMemoryKind::Upload)),
+                               pixels.len(),
+                               image_allocator(ImageMemoryKind::Upload)),
                            Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
     // The validated RGBA8 source guarantees that this fills the entire destination.
     [[unsafe]] {
@@ -45,14 +46,15 @@ auto image_upload_sources(const FramePlan &plan) -> ImageUploadSources {
     auto sources = ImageUploadSources::make_in(image_allocator(ImageMemoryKind::Control));
     for (Index pass {}; pass < plan.pass_count().to_primitive(); ++pass)
         plan.for_each_draw(pass, [&](const FrameDraw &draw, const FrameDrawPlacement &) -> Result<empty, Error> {
-            if (draw.is_Image())
-                sources.insert(draw.as_Image().data.id(), &draw.as_Image().data);
-            if (draw.is_Effect())
-                for (const auto &input : draw.as_Effect().inputs)
-                    if (input.source.is_Image())
-                        sources.insert(input.source.as_Image().data.id(), &input.source.as_Image().data);
-            return Ok(empty {});
-        }).unwrap();
+                if (draw.is_Image())
+                    sources.insert(draw.as_Image().data.id(), &draw.as_Image().data);
+                if (draw.is_Effect())
+                    for (const auto &input : draw.as_Effect().inputs)
+                        if (input.source.is_Image())
+                            sources.insert(input.source.as_Image().data.id(), &input.source.as_Image().data);
+                return Ok(empty {});
+            })
+            .unwrap();
     return sources;
 }
 
@@ -67,9 +69,7 @@ auto ImageRegistry::reuse(Serial id) -> Option<rstd::sync::Arc<SampledImage>> {
 }
 
 auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source) -> Result<PreparedImage, Error> {
-    auto image = rstd_try(make_sampled(textures, { source.width(), source.height() },
-                                       vrento::TextureFormat::RGBA8_SRGB, vrento::texture::TextureMemoryPurpose::Image,
-                                       source.mip_count()));
+    auto image = rstd_try(make_sampled(textures, { source.width(), source.height() }, vrento::TextureFormat::RGBA8_SRGB, vrento::texture::TextureMemoryPurpose::Image, source.mip_count()));
     auto data = image.get_mut().unwrap();
     data->bytes = source.byte_size();
     if (source.texture_options() != ImageTextureOptions {}) {

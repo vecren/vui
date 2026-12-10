@@ -1,5 +1,9 @@
-export module vui.image:loader;
-import :reader;
+export module vui:image.loader;
+import :image.reader;
+import :image.memory;
+import :image.types;
+import :types;
+import rstd;
 
 using namespace rstd::prelude;
 using rstd::sync::Arc;
@@ -25,8 +29,7 @@ class ImageKey {
         Variants values(control.clone());
         for (auto value : variants)
             values.push(Serial(value));
-        return { rstd::any::TypeId::of<Provider>(), rstd::bytes::Bytes::copy_from_slice_in(source.as_str().as_bytes(), rstd::move(control)),
-                 rstd::move(values) };
+        return { rstd::any::TypeId::of<Provider>(), rstd::bytes::Bytes::copy_from_slice_in(source.as_str().as_bytes(), rstd::move(control)), rstd::move(values) };
     }
 
     auto source() const [[clang::lifetimebound]] -> ref<str> {
@@ -119,7 +122,8 @@ class ImageCache {
 
     ImageLoaderLimits limits_;
     rstd::collections::LruMap<ImageKey, Entry, rstd::hash::RandomState,
-                              ::alloc::collections::DefaultHashEqual<ImageKey>, rstd::alloc::SharedAllocator> completed_;
+                              ::alloc::collections::DefaultHashEqual<ImageKey>, rstd::alloc::SharedAllocator>
+        completed_;
     Serial bytes_ {}, evictions_ {};
 
     template <class A>

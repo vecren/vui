@@ -147,7 +147,9 @@ class ContentSource {
         Vec<Listener> listeners;
 
         void prune_listeners() {
-            listeners.retain([](const auto &weak) { return !weak.expired(); });
+            listeners.retain([](const auto &weak) {
+                return !weak.expired();
+            });
         }
         auto pending_listeners() -> PendingListeners {
             prune_listeners();

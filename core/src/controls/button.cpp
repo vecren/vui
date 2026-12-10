@@ -237,7 +237,8 @@ void ButtonState::draw_background(PaintContext &paint) {
     if (options_.appearance != ButtonAppearance::Default)
         return;
     const auto size = paint.size();
-    const auto color = status().pressed ? style_.pressed : focused_ ? style_.focused : style_.normal;
+    const auto color = status().pressed ? style_.pressed : focused_ ? style_.focused
+                                                                    : style_.normal;
     paint.canvas().rect({ 0, 0, size.width, size.height }, color, style_.radius);
 }
 

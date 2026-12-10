@@ -345,8 +345,7 @@ auto modifier_coordinates(const Snapshot &snapshot, UiId source, NodeStateKey ro
     auto visible = position->visible
                        ? visible_surface_bounds(snapshot, source, bounds, *local, Some(usize(position->enclosing_clips)))
                        : None<Rect>();
-    return Some(ModifierCoordinates { position->measured_size, position->size, *local, mapping,
-                                      rstd::move(visible), visual->mount_generation });
+    return Some(ModifierCoordinates { position->measured_size, position->size, *local, mapping, rstd::move(visible), visual->mount_generation });
 }
 class UiDocument;
 class UiUpdate {

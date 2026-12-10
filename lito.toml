@@ -1,6 +1,6 @@
 [workspace]
 name = "vui"
-members = ["core", "host", "render", "cpu", "image", "plugin", "l10n", "l10n/tools"]
+members = ["core", "host", "render", "plugin", "tools"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,15 +12,12 @@ exceptions = true
 rtti = false
 
 [workspace.dependencies]
-vui = { path = "core" }
-vui-render = { path = "render" }
-vui-cpu = { path = "cpu" }
+vui = { path = "core", version = "0.1.0" }
+vui-render = { path = "render", version = "0.1.0" }
 vui-host = { path = "host" }
-vui-image = { path = "image" }
-vui-l10n = { path = "l10n" }
 rstd-std = { version = "0.1.5" }
 rstd-bench = { version = "0.1.12" }
 licolor = { version = "0.1.0" }
 ligraph = { version = "0.1.0" }
-vrento = { git = "https://github.com/vecren/vrento.git" }
-vectext = { git = "https://github.com/vecren/vectext.git" }
+vrento = { version = "0.1.0" }
+vectext = { version = "0.1.0" }

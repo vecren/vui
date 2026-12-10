@@ -9,7 +9,12 @@ namespace vui {
 auto ImageData::make(Index width, Index height, Scalar density, ImageTextureOptions options, Levels levels, Serial bytes)
     -> Result<ImageData, ImageError> {
     auto data = rstd::sync::Arc<Data>::try_make_in(image_allocator(ImageMemoryKind::Control),
-        width, height, density, options, rstd::move(levels), bytes);
+                                                   width,
+                                                   height,
+                                                   density,
+                                                   options,
+                                                   rstd::move(levels),
+                                                   bytes);
     if (!data)
         return Err(ImageError::Limit);
     return Ok(ImageData(rstd::move(data).unwrap()));

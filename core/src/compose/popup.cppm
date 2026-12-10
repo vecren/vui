@@ -7,7 +7,8 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
-enum class PopupPresentation { Inline, Overlay };
+enum class PopupPresentation { Inline,
+                               Overlay };
 
 // Presents content at the nearest popup or window_popup_host in this composition.
 // The declaration owns the content and contributes no roots to its local layout.
@@ -99,7 +100,9 @@ auto popup_with_overlays(Element panel, Vec<Element> overlays,
                      .build();
     const auto presentation = options.presentation;
     auto root = element(PopupElement { rstd::rc::make_rc<PopupFunction>(rstd::move(on_close_requested)), rstd::move(options) },
-                        rstd::move(children), source).style(style);
+                        rstd::move(children),
+                        source)
+                    .style(style);
     auto hosted = set_overlay_role(rstd::move(root),
                                    overlays.is_empty() ? OverlayRole::SingleChildHost : OverlayRole::Host);
     if (presentation == PopupPresentation::Overlay)

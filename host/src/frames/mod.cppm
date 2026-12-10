@@ -248,7 +248,8 @@ class FrameExecutor {
                         event.resident_images = rstd::move(results);
                     } else {
                         event.resident_images = MemoryVector<ImageResidentResult>::with_capacity_in(
-                            results.len(), memory_allocator(MemoryKind::Host));
+                            results.len(),
+                            memory_allocator(MemoryKind::Host));
                         for (auto &result : results)
                             event.resident_images.push(rstd::move(result));
                     }
@@ -382,6 +383,7 @@ class FrameExecutor {
             rstd::mem::swap(events_, result);
         return result;
     }
+
   private:
     friend class ThreadedFrames;
     void drain_events(MemoryVector<FrameEvent> &result) {
@@ -615,8 +617,7 @@ class FrameExecutor {
             const bool limited = error.is_frame_limit();
             if (limited)
                 limit_warnings_.record(error, timing.now_ns);
-            events_.push({ id, limited ? FrameEventType::Skipped : FrameEventType::Failed,
-                           Some(identity), 0, {}, Some(gpu::Error(error)) });
+            events_.push({ id, limited ? FrameEventType::Skipped : FrameEventType::Failed, Some(identity), 0, {}, Some(gpu::Error(error)) });
             pending_ = None();
             if (error.result == VK_ERROR_DEVICE_LOST)
                 return fail(error);

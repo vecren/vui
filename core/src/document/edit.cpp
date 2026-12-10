@@ -197,7 +197,11 @@ auto UiDocument::stage_text(Node &node, const UiEditBatch::Entry &entry) -> Resu
 auto UiDocument::stage_image(Node &node, const UiEditBatch::Entry &entry) -> Result<Option<ImageContent>, UiError> {
     const auto &source = *entry.image;
     UiImageValue value { source.data ? Some(ImageData(*source.data)) : None<ImageData>(),
-                         source.fit, source.sampling, source.tint, source.radial, source.resident };
+                         source.fit,
+                         source.sampling,
+                         source.tint,
+                         source.radial,
+                         source.resident };
     if (node.kind != LayoutKind::Image || !value.tint.valid() || !value.radial.valid() ||
         unsigned(value.fit) > unsigned(ImageFit::Cover) ||
         unsigned(value.sampling) > unsigned(ImageSampling::Linear) ||
@@ -247,7 +251,7 @@ auto UiDocument::node_kind(const UiEditBatch &edit, UiNodeRef ref) -> Result<Lay
 }
 
 auto UiDocument::inspect_child_patch(const UiChildListPatch &patch, slice<UiId> old,
-                                   detail::DocumentVector<u8> &kept) -> Result<usize, UiError> {
+                                     detail::DocumentVector<u8> &kept) -> Result<usize, UiError> {
     kept.resize(old.len(), u8 {});
     usize size {};
     for (const auto &part : patch.parts_) {
@@ -335,7 +339,8 @@ auto UiDocument::stage_measure_view(const UiEditBatch &edit, UiNodeRef root, Edi
         Option<Node> fresh;
         if (entry && !node)
             fresh = Some(Node(kind, {}));
-        auto *base = node ? node : entry ? &*fresh : nullptr;
+        auto *base = node ? node : entry ? &*fresh
+                                         : nullptr;
         if (entry && entry->style) {
             auto checked = validate_style(*base, *entry->style);
             if (checked.is_err())
@@ -343,7 +348,7 @@ auto UiDocument::stage_measure_view(const UiEditBatch &edit, UiNodeRef root, Edi
             staged.style = checked.unwrap();
         }
         const auto cached = !node && edit.measured_content_ ? (*edit.measured_content_)->get(*index)
-                                                           : None<ref<UiEditBatch::FreshContent>>();
+                                                            : None<ref<UiEditBatch::FreshContent>>();
         if (cached) {
             const auto &content = **cached;
             staged.fresh_text = content.text ? &**content.text : nullptr;
@@ -370,8 +375,7 @@ auto UiDocument::stage_measure_view(const UiEditBatch &edit, UiNodeRef root, Edi
                     UiEditBatch::FreshContentMap::make_in(detail::document_allocator())));
             staged.fresh_text = staged.text ? &**staged.text : nullptr;
             staged.fresh_image = staged.image ? &**staged.image : nullptr;
-            (*edit.measured_content_)->insert(*index,
-                UiEditBatch::FreshContent { staged.text.take(), staged.image.take() });
+            (*edit.measured_content_)->insert(*index, UiEditBatch::FreshContent { staged.text.take(), staged.image.take() });
         }
         if (!node && kind == LayoutKind::Text && !staged.text && !staged.fresh_text)
             staged.text = Some(detail::document_box<TextContent>());
@@ -665,7 +669,8 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
                 prepared.children_owner = Some(rstd::move(permit));
         }
         auto cached = edit.measured_content_ && !entry.existing
-                          ? (*edit.measured_content_)->remove(active_ref->index) : None<UiEditBatch::FreshContent>();
+                          ? (*edit.measured_content_)->remove(active_ref->index)
+                          : None<UiEditBatch::FreshContent>();
         if (cached && cached->text) {
             if (prepared.reuse_storage) {
                 prepared.rebound_content = Some(result.rebound_text_.len());

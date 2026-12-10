@@ -1,6 +1,6 @@
-export module vui.image:http;
+export module vui:image.http;
 
-#if LITO_FEAT_HTTP
+#if LITO_FEAT_IMAGE_HTTP
 import rstd;
 import licrypto;
 import ncrequest;
@@ -79,7 +79,9 @@ struct ImageHttpResponse {
 
 auto image_http_url(ref<str> url) -> bool;
 auto image_http_public_cacheable(ref<str> url, slice<ImageHttpHeader> headers) -> bool;
-enum class ImageHttpCacheMode { Disabled, Default, Bypass };
+enum class ImageHttpCacheMode { Disabled,
+                                Default,
+                                Bypass };
 struct ImageHttpOptions {
     usize max_encoded_bytes { 32 * 1024 * 1024 };
     // An optional response header that also rules out public reuse.

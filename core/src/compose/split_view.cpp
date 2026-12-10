@@ -35,8 +35,7 @@ struct SplitElement {
             *parts.get() = { children[usize(0)], children[usize(1)], Some(UiId(children[usize(2)])) };
             return Ok(empty {});
         });
-        context.on_commit([target = context.target(), parts, first = context.first_activation(), options = options,
-                           expansion = expansion.unwrap()](CommittedContext &committed) mutable -> ComposeResult<empty> {
+        context.on_commit([target = context.target(), parts, first = context.first_activation(), options = options, expansion = expansion.unwrap()](CommittedContext &committed) mutable -> ComposeResult<empty> {
             auto id = committed.resolve(target);
             if (!id)
                 return Err(id.unwrap_err());
@@ -62,12 +61,10 @@ struct SplitElement {
                 previous = Some(bool(expanded));
                 return Ok(empty {});
             };
-            auto leading = sync(SplitSide::Leading, options.leading_expanded, options.collapse_anchors.leading,
-                                expansion.get()->leading);
+            auto leading = sync(SplitSide::Leading, options.leading_expanded, options.collapse_anchors.leading, expansion.get()->leading);
             if (!leading)
                 return leading;
-            return sync(SplitSide::Trailing, options.trailing_expanded, options.collapse_anchors.trailing,
-                        expansion.get()->trailing);
+            return sync(SplitSide::Trailing, options.trailing_expanded, options.collapse_anchors.trailing, expansion.get()->trailing);
         });
         return Ok(node);
     }

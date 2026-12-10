@@ -174,12 +174,7 @@ struct TextAdapter {
             for (const auto &box : *boxes)
                 result.links.push({ i, css_rect(box.bounds) });
         }
-        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph {
-            rstd::move(layout),
-            canvas_color(request.style.color),
-            text_colors.unwrap(),
-            text_decorations.unwrap(),
-            pending_images.unwrap() }));
+        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap() }));
         return Ok(rstd::move(result));
     }
 };

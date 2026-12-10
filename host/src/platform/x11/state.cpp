@@ -43,9 +43,7 @@ void X11State::receive(Query<AtomFlags> &query, bool supported) {
                 edge_constraints |= edge_constraints_ && values[i] == edge_constraints_;
             }
             const bool applicable = !supported || found_state;
-            result = Some(AtomFlags { applicable && found_fullscreen, applicable && horizontal && vertical,
-                                      supported && move_resize, supported && frame_extents,
-                                      !supported && (found_fullscreen || horizontal || vertical), supported && edge_constraints });
+            result = Some(AtomFlags { applicable && found_fullscreen, applicable && horizontal && vertical, supported && move_resize, supported && frame_extents, !supported && (found_fullscreen || horizontal || vertical), supported && edge_constraints });
         }
     }
     if (raw)

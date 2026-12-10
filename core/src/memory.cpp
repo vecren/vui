@@ -85,7 +85,9 @@ struct Memory {
         const auto heap = try_memory_heap().unwrap();
         const auto pool = pools[unsigned(binding.owner)].get_or_init([&] {
             return SharedPoolAllocator::try_make_in(
-                       heap.allocator(), pool_options(binding.owner, heap.page_size()), heap.allocator())
+                       heap.allocator(),
+                       pool_options(binding.owner, heap.page_size()),
+                       heap.allocator())
                 .unwrap();
         });
         if (binding.shared_name) {
@@ -111,10 +113,24 @@ void validate_memory_kind(MemoryKind kind) {
 
 auto memory_kind_name(MemoryKind kind) -> ref<str> {
     constexpr ref<str> names[] {
-        "image_encoded"_str, "image_decode"_str, "image_pixels"_str, "image_upload"_str,
-        "image_control"_str, "frame_plan"_str, "frame_planner"_str, "document"_str, "scene"_str,
-        "display_list"_str, "composition"_str, "render_frame"_str, "render_cache"_str, "text"_str,
-        "host"_str, "cpu_raster"_str, "localization"_str, "vulkan_host"_str
+        "image_encoded"_str,
+        "image_decode"_str,
+        "image_pixels"_str,
+        "image_upload"_str,
+        "image_control"_str,
+        "frame_plan"_str,
+        "frame_planner"_str,
+        "document"_str,
+        "scene"_str,
+        "display_list"_str,
+        "composition"_str,
+        "render_frame"_str,
+        "render_cache"_str,
+        "text"_str,
+        "host"_str,
+        "cpu_raster"_str,
+        "localization"_str,
+        "vulkan_host"_str
     };
     static_assert(sizeof(names) / sizeof(names[0]) == unsigned(MemoryKind::Count));
     validate_memory_kind(kind);

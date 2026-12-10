@@ -153,7 +153,7 @@ auto forwarded_value(const clang::Expr *expr) -> const clang::Expr * {
         return copy->getArg(0);
     if (const auto *call = llvm::dyn_cast<clang::CallExpr>(expr); call && call->getNumArgs() == 1)
         if (const auto *callee = call->getDirectCallee(); callee && callee->getIdentifier() &&
-            (callee->getName() == "move" || callee->getName() == "forward")) {
+                                                          (callee->getName() == "move" || callee->getName() == "forward")) {
             auto name = callee->getQualifiedNameAsString();
             if (name == "rstd::move" || name == "rstd::forward" || name == "std::move" || name == "std::forward")
                 return call->getArg(0);
@@ -443,8 +443,7 @@ class Consumer final : public clang::ASTConsumer {
             auto *variable = reference ? llvm::dyn_cast<clang::VarDecl>(reference->getDecl()) : nullptr;
             if (((variable && variable->hasGlobalStorage()) || llvm::isa<clang::CXXThisExpr>(value)) &&
                 remount_diagnostics_.insert(returned->getReturnLoc()).second)
-                diagnose(compiler_, returned->getReturnLoc(),
-                         "remount content reuses an external UI value; build it inside the remount factory");
+                diagnose(compiler_, returned->getReturnLoc(), "remount content reuses an external UI value; build it inside the remount factory");
             return;
         }
         for (auto *child : statement->children())
@@ -457,8 +456,7 @@ class Consumer final : public clang::ASTConsumer {
         auto *expression = retained_lambda(&argument, true);
         if (!expression) {
             if (remount_diagnostics_.insert(argument.getExprLoc()).second)
-                diagnose(compiler_, argument.getExprLoc(),
-                         "remount content requires a visible lambda or a checked RemountContentFor factory");
+                diagnose(compiler_, argument.getExprLoc(), "remount content requires a visible lambda or a checked RemountContentFor factory");
             return;
         }
         for (const auto &capture : expression->captures()) {
@@ -469,7 +467,7 @@ class Consumer final : public clang::ASTConsumer {
                 continue;
             auto &diagnostics = compiler_.getDiagnostics();
             auto error = diagnostics.getCustomDiagID(clang::DiagnosticsEngine::Error,
-                "remount content captures %0 with an existing UI value of type %1; build it inside the remount factory");
+                                                     "remount content captures %0 with an existing UI value of type %1; build it inside the remount factory");
             diagnostics.Report(capture.getLocation(), error) << variable << variable->getType();
             if (!variable->isInitCapture()) {
                 auto note = diagnostics.getCustomDiagID(clang::DiagnosticsEngine::Note, "captured value declared here");
@@ -691,8 +689,7 @@ class Consumer final : public clang::ASTConsumer {
                         check_remount(argument);
                     if (parameter_annotation(*callee, index - deferred_first, remount_data_marker) &&
                         mount_bound(argument.getType()) && remount_diagnostics_.insert(argument.getExprLoc()).second)
-                        diagnose(compiler_, argument.getExprLoc(),
-                                 "remount item data contains an existing UI value; store the input data instead");
+                        diagnose(compiler_, argument.getExprLoc(), "remount item data contains an existing UI value; store the input data instead");
                 }
                 if (callee && parameter_redecl_annotation(*callee, index - deferred_first, deferred_marker))
                     warn_retained_capture(*call->getArg(index));

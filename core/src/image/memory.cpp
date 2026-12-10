@@ -5,8 +5,7 @@ import :memory;
 namespace vui {
 namespace {
 constexpr MemoryKind kinds[] {
-    MemoryKind::ImageEncoded, MemoryKind::ImageDecode, MemoryKind::ImagePixels,
-    MemoryKind::ImageUpload, MemoryKind::ImageControl
+    MemoryKind::ImageEncoded, MemoryKind::ImageDecode, MemoryKind::ImagePixels, MemoryKind::ImageUpload, MemoryKind::ImageControl
 };
 static_assert(sizeof(kinds) / sizeof(*kinds) == unsigned(ImageMemoryKind::Count));
 }

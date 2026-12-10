@@ -387,7 +387,8 @@ struct UiDocument::MeasureDraft {
         if (const auto *staged = preview_entry(id))
             return staged->style;
         const auto *staged = entry(id);
-        return staged && staged->style ? *staged->style : node ? node->style : NodeStyle {};
+        return staged && staged->style ? *staged->style : node ? node->style
+                                                               : NodeStyle {};
     }
     auto style(UiId id, const Node *node) const -> NodeStyle {
         auto base = base_style(id, node);
@@ -395,7 +396,8 @@ struct UiDocument::MeasureDraft {
     }
     auto modifier_count(UiId id, const Node *node) const -> usize {
         const auto *staged = preview_entry(id);
-        return staged && staged->modifiers ? staged->modifiers->len() : node ? node->modifiers.len() : usize();
+        return staged && staged->modifiers ? staged->modifiers->len() : node ? node->modifiers.len()
+                                                                             : usize();
     }
     struct ModifierContext final : ModifierMeasureContext {
         MeasureDraft &draft;
@@ -539,7 +541,8 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
     const auto style = (Draft ? draft->style(id, node) : effective_style(*node)).layout;
     const auto children = preview ? preview->children.as_slice() : entry ? entry->children.as_slice()
                                                                          : node->children.as_slice();
-    const auto kind = preview ? preview->kind : entry ? entry->kind : node->kind;
+    const auto kind = preview ? preview->kind : entry ? entry->kind
+                                                      : node->kind;
     auto fail = [&](LayoutIssue issue, UiError error = UiError::LayoutFailed) -> Result<Size, UiError> {
         if (!intrinsic && !Draft)
             layout_failure(id, issue, error);

@@ -32,8 +32,7 @@ void ComposeBuild::trace_scope(const ScopeState &scope, source_location source, 
                                RecomposeReason reason, bool precompose, [[maybe_unused]] const ElementData *element) {
 #if LITO_FEAT_COMPOSE_STATISTICS
     if (statistics_)
-        statistics_.get()->scope(source, element ? element->diagnostic_call_name() : nullptr, activity,
-                                 precompose || speculative);
+        statistics_.get()->scope(source, element ? element->diagnostic_call_name() : nullptr, activity, precompose || speculative);
 #endif
     if (!tracing())
         return;
@@ -52,9 +51,9 @@ void ComposeBuild::trace_retained(const ComposeInstance &instance, RecomposeActi
 #if LITO_FEAT_COMPOSE_STATISTICS
          || statistics_
 #endif
-        ) && instance.scope)
-        trace_scope(*instance.scope.get(), instance.element.data().source, activity, {}, instance.element.data().precompose,
-                    &instance.element.data());
+         ) &&
+        instance.scope)
+        trace_scope(*instance.scope.get(), instance.element.data().source, activity, {}, instance.element.data().precompose, &instance.element.data());
 }
 
 void CompositionRuntime::stage_trace(ComposeBuild &build) const {
@@ -291,9 +290,10 @@ void ComposeBuild::on_subcompose_commit(Serial anchor, const Rc<SlotTable::Subco
     actions.push(CommitAction::make(
         [table = slots.clone(), anchor, request = request.clone()
 #if LITO_FEAT_COMPOSE_STATISTICS
-         , statistics = statistics_.downgrade()
+                                            ,
+         statistics = statistics_.downgrade()
 #endif
-        ](CommittedContext &context) mutable
+    ](CommittedContext &context) mutable
             -> ComposeResult<empty> {
             auto &pending = table.get()->subcompositions_;
             auto current = pending.get(anchor);
@@ -805,8 +805,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
                 const auto &old = (*previous)->element.data();
                 if (data->parameters->type() == old.parameters->type() && data->parameters->equal(*old.parameters)) {
                     ++build_.skipped;
-                    build_.trace_scope(*scope.get(), source, RecomposeActivity::Skipped, {}, false,
-                                       data.get());
+                    build_.trace_scope(*scope.get(), source, RecomposeActivity::Skipped, {}, false, data.get());
                     data.get()->children.push(Element(*(*previous)->output));
                     data.get()->evaluated_call = build_.evaluated_calls.len();
                     build_.evaluated_calls.push({ None(), rstd::move(scope) });
@@ -1395,7 +1394,8 @@ auto CompositionRuntime::submit_slots(const ComposeInstance &parent, Vec<Subcomp
         make_composition_rc<SlotTable::SubcomposeRequest>(
             SlotTable::SubcomposeRequest { rstd::move(slots), rstd::move(committed)
 #if LITO_FEAT_COMPOSE_STATISTICS
-                                           , cause
+                                                                  ,
+                                           cause
 #endif
             }));
     signal.get()->invalidate();
@@ -1442,7 +1442,7 @@ auto SubcomposeSlots::measure(UiSession &session, SubcompositionRequest request,
 }
 
 auto CompositionRuntime::measure_slot(UiSession &session, Rc<ComposeInstance> host, SubcompositionRequest request,
-                                       Element child, CommitAction committed)
+                                      Element child, CommitAction committed)
     -> Result<Option<LayoutSubcompositionDraft>, UiError> {
     if (!session.accepting_layout_transaction() || signal->pending || host->detached || host->element.data().precompose ||
         slots_->group(host->anchor) != host.get() || host->id != Some(request.target) ||
@@ -1467,7 +1467,7 @@ auto CompositionRuntime::measure_slot(UiSession &session, Rc<ComposeInstance> ho
     auto &build = (*layout_round_)->build;
     if (auto previous = build.layout_drafts_.get(host->anchor))
         return Ok(Some(LayoutSubcompositionDraft { (*previous)->request == request ? (*previous)->desired
-                                                                                     : None<Size>() }));
+                                                                                   : None<Size>() }));
 
     const auto &environment = *host->layout_subcompose_environment;
     Vec<const ComposeInstance *> path;
@@ -2246,7 +2246,7 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
     const auto count = request ? request->slots.len() : seeds ? seeds->len()
                                                               : instance.children.len();
     auto next = CompositionBox<SubcomposeIndex>::make_in(composition_allocator(),
-        SubcomposeIndex::with_capacity_in(count, composition_allocator()));
+                                                         SubcomposeIndex::with_capacity_in(count, composition_allocator()));
     draft.committed_children.reserve(count);
     const auto recycle_parked = [&](const auto &self, const ComposeInstance &item) -> void {
         if (item.element.data().retain_native) {
@@ -2485,7 +2485,9 @@ void ComposeBuild::stage_modifier_retirement(const AttachedBehaviorSlot &slot, U
     if (slot.input || slot.input_group) {
         auto role = slot.role;
         behaviors.push(Box<rstd::dyn<rstd::FnMut<Result<empty, InputError>(
-                           EventRouter &, EventRouter::BehaviorEdit &, const UiDocument::PreparedEdit &)>>>::
+                           EventRouter &,
+                           EventRouter::BehaviorEdit &,
+                           const UiDocument::PreparedEdit &)>>>::
                            make([target, role](EventRouter &input, EventRouter::BehaviorEdit &edit, const UiDocument::PreparedEdit &) {
                                return input.retire_behavior(edit, target, role, true);
                            }));
@@ -2495,8 +2497,8 @@ void ComposeBuild::stage_modifier_retirement(const AttachedBehaviorSlot &slot, U
 }
 
 auto ComposeBuild::reconcile_modifiers(ComposeDraft &draft, const Vec<Rc<AttachedBehaviorSlot>> &previous_chain,
-                                      slice<BehaviorDeclaration> declarations, Vec<NodeStateKey> &input_order,
-                                      Option<usize> owner) -> ComposeResult<empty> {
+                                       slice<BehaviorDeclaration> declarations, Vec<NodeStateKey> &input_order,
+                                       Option<usize> owner) -> ComposeResult<empty> {
     auto matches = detail::match_modifier_chain(previous_chain, declarations);
     for (usize i {}; i < declarations.len(); ++i) {
         if (draft.attached.len() >= usize(65536))
@@ -2551,8 +2553,7 @@ auto ComposeBuild::reconcile_modifiers(ComposeDraft &draft, const Vec<Rc<Attache
         const auto index = draft.attached.len();
         draft.attached.push({ slot.clone(), declaration.element.clone(), owner });
         if (!delegates.declarations_.is_empty() || !slot->delegates.is_empty()) {
-            auto reconciled = reconcile_modifiers(draft, slot->delegates, delegates.declarations_.as_slice(), input_order,
-                                                  Some(usize(index)));
+            auto reconciled = reconcile_modifiers(draft, slot->delegates, delegates.declarations_.as_slice(), input_order, Some(usize(index)));
             if (reconciled.is_err()) {
                 auto error = reconciled.unwrap_err();
                 error.path = rstd::format("{}[{}]/{}", kind, i, error.path.as_str());
@@ -2797,8 +2798,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                         reason = reason | RecomposeReason::LocalsChanged;
                     if (parameters_changed)
                         reason = reason | RecomposeReason::ParametersChanged;
-                    trace_scope(*scope.get(), data.source, RecomposeActivity::Evaluated, reason, data.precompose,
-                                &data);
+                    trace_scope(*scope.get(), data.source, RecomposeActivity::Evaluated, reason, data.precompose, &data);
                 }
                 try {
                     return Ok(evaluate.get()->invoke->operator()(context));
@@ -2828,8 +2828,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         else if (!data.precompose)
             return Err(ComposeError(ComposeStage::Type));
         if (!evaluated && !needs_evaluation)
-            trace_scope(*scope.get(), data.source, parameters_equal ? RecomposeActivity::Skipped : RecomposeActivity::Visited,
-                        activation, data.precompose, &data);
+            trace_scope(*scope.get(), data.source, parameters_equal ? RecomposeActivity::Skipped : RecomposeActivity::Visited, activation, data.precompose, &data);
         if (draft.scope)
             for (auto &action : (**draft.scope).actions)
                 actions.push(rstd::move(action));
@@ -2939,8 +2938,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
     const bool preserve_layout_slots = !draft.fresh && draft.layout_subcompose_environment &&
                                        draft.instance->layout_subcompose_environment && children.is_empty();
     auto replaced = draft.subcompose_slots
-                        ? replace_slots(draft, request, same_declaration || preserve_layout_slots ? nullptr : &children,
-                                        force, environment, saved, descendants, overlays)
+                        ? replace_slots(draft, request, same_declaration || preserve_layout_slots ? nullptr : &children, force, environment, saved, descendants, overlays)
                         : replace_children(draft, children, force, environment, saved, descendants, overlays);
     if (replaced.is_err())
         return Err(replaced.unwrap_err());
@@ -3094,7 +3092,7 @@ auto Composition::drain_recompose_trace() -> RecomposeTrace {
 ScopeDraft::ScopeDraft(Rc<ScopeState> value) : scope(rstd::move(value)), invalidation(scope->invalidation) {}
 
 ComposeBuild::ComposeBuild(UiSession &ui, vui::state::GraphView graph, Rc<ComposeSignal> source, const Rc<SlotTable> &table,
-             const UiTreeOwner &owner, usize &budget, const rstd::rc::Weak<CompositionRuntime> &composition)
+                           const UiTreeOwner &owner, usize &budget, const rstd::rc::Weak<CompositionRuntime> &composition)
     : session(ui), runtime(composition), tree_owner(owner), local(graph), signal(rstd::move(source)), slots(table.clone()),
       edit(owner.access()), precompose_budget(budget) {}
 
@@ -3119,7 +3117,7 @@ void ComposeBuild::committed_roots(const ComposeInstance &instance, Vec<ComposeR
 }
 
 CompositionContext::CompositionContext(ComposeBuild &build, ScopeDraft &draft, CompositionEnvironment environment,
-                   SavedScopeCursor saved)
+                                       SavedScopeCursor saved)
     : build_(build), draft_(draft), environment_(rstd::move(environment)), saved_(saved) {}
 
 auto PrepareContext::subcompose_slots(const Vec<usize> &recycle_seeds) -> SubcomposeSlots {
@@ -3160,7 +3158,7 @@ void PrepareContext::style(UiNodeRef id, NodeStyle value) {
 
 CompositionRuntime::LayoutRound::LayoutRound(UiSession &session, CompositionRuntime &owner)
     : base(session.document().revision()), build(session, owner.graph_.view(), owner.signal, owner.slots_,
-                                                  owner.children_claim_, precompose_budget, owner.weak_) {}
+                                                 owner.children_claim_, precompose_budget, owner.weak_) {}
 
 void CompositionRuntime::native_roots(const ComposeInstance &instance, Vec<UiId> &result, bool covered) {
     if (instance.element.data().precompose || instance.element.data().overlay == OverlayRole::Portal)

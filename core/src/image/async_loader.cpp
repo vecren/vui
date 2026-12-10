@@ -1,8 +1,8 @@
-module vui.image;
-import :animation;
-import :async_loader;
-import :loader;
-import :reader;
+module vui;
+import :image.animation;
+import :image.async_loader;
+import :image.loader;
+import :image.reader;
 
 using namespace rstd::prelude;
 using rstd::alloc::SharedAllocator;
@@ -126,7 +126,10 @@ auto AsyncImageInput::open_animation(const ImageDecodeSpec &spec, SharedAllocato
 auto AsyncImageSample::stamp() const -> AsyncImageStamp {
     return { status, image ? image->id() : resident ? resident->image.id()
                                                     : 0,
-             resident ? resident->ticket : 0, error, sufficient, resident_bound };
+             resident ? resident->ticket : 0,
+             error,
+             sufficient,
+             resident_bound };
 }
 
 struct AsyncImageCancellation::State {
@@ -236,7 +239,9 @@ auto acquire_decode_slot(const Semaphore &slots, const AsyncImageCancellation &c
     auto stop = rstd::async::Notify::make();
     if (stop.is_err())
         co_return Err(ImageReadStage::Limit);
-    cancel.on_cancel(Action::make([notify = stop->notifier()] { (void)notify.notify(); }));
+    cancel.on_cancel(Action::make([notify = stop->notifier()] {
+        (void)notify.notify();
+    }));
     auto competing = co_await rstd::async::select(stop->notified(), slots.acquire_owned());
     if (competing.is_left() || cancel.cancelled())
         co_return Err(ImageReadStage::Cancelled);
@@ -261,9 +266,7 @@ auto decode_image(Arc<Inbox> inbox, RuntimeHandle runtime, ImageKey key, Serial 
             permit = Some(rstd::move(admission).unwrap());
     }
     if (!error && !cancel.cancelled()) {
-        auto pending = runtime.spawn_blocking([input = rstd::move(input), source = rstd::move(source), spec,
-                                               working = rstd::move(working), cancel = cancel.clone(),
-                                               permit = rstd::move(permit)]() mutable -> Result<DecodedImage, ImageReadStage> {
+        auto pending = runtime.spawn_blocking([input = rstd::move(input), source = rstd::move(source), spec, working = rstd::move(working), cancel = cancel.clone(), permit = rstd::move(permit)]() mutable -> Result<DecodedImage, ImageReadStage> {
             [[maybe_unused]] auto occupied = permit.take();
             if (cancel.cancelled())
                 return Err(ImageReadStage::Cancelled);
@@ -294,8 +297,7 @@ auto decode_image(Arc<Inbox> inbox, RuntimeHandle runtime, ImageKey key, Serial 
         image = None();
         error = Some(ImageReadStage::Cancelled);
     }
-    inbox->publish({ .key = rstd::move(key), .id = id, .decoded = rstd::move(image), .error = error,
-                    .decoding = true });
+    inbox->publish({ .key = rstd::move(key), .id = id, .decoded = rstd::move(image), .error = error, .decoding = true });
 }
 
 struct ImageJob {
@@ -397,10 +399,8 @@ struct LoaderState {
             const auto &variant = entry.variants[*selected];
             const bool sufficient = !(variant.scale < requested_scale(request, entry.width, entry.height));
             if (auto image = pixels(variant))
-                return { AsyncImageState::Ready, Some(ImageData(**image)), None(), entry.width, entry.height,
-                         error, sufficient };
-            return { AsyncImageState::Ready, None(), variant.resident, entry.width, entry.height,
-                     error, sufficient, variant.resident_bound };
+                return { AsyncImageState::Ready, Some(ImageData(**image)), None(), entry.width, entry.height, error, sufficient };
+            return { AsyncImageState::Ready, None(), variant.resident, entry.width, entry.height, error, sufficient, variant.resident_bound };
         }
         return { .status = error ? AsyncImageState::Failed : AsyncImageState::Pending, .error = error };
     }
@@ -508,7 +508,7 @@ struct LoaderState {
         const auto density = decoded.image.density();
         auto image = decoded.image.with_gpu_retention(entry.retain_gpu);
         auto resident = entry.retain_gpu ? Some(ImageResidentRequest { image.resident_ref(), new_session() })
-                                        : None<ImageResidentRequest>();
+                                         : None<ImageResidentRequest>();
         for (auto &variant : entry.variants) {
             if (variant.density != density || variant.scale != scale)
                 continue;
@@ -518,8 +518,7 @@ struct LoaderState {
             variant.resident_bound = false;
             return;
         }
-        entry.variants.push({ ImageKey::make<RetainedImage>(String {}, { new_session() }), scale, density,
-                              Some(rstd::move(image)), rstd::move(resident) });
+        entry.variants.push({ ImageKey::make<RetainedImage>(String {}, { new_session() }), scale, density, Some(rstd::move(image)), rstd::move(resident) });
     }
 };
 
@@ -628,19 +627,14 @@ struct AsyncImageLoaderState {
         if (entry.input) {
             const auto spec = decode_spec(**entry.source, request);
             (void)runtime.spawn_with(
-                [inbox = inbox.clone(), runtime = runtime.clone(), key = key.clone(), id, input = (*entry.input).clone(),
-                 source = (*entry.source).clone(), spec, working = working_allocator.clone(),
-                 slots = decode_slots.clone(), cancel = cancel.clone()]() mutable {
-                    return decode_image(rstd::move(inbox), rstd::move(runtime), rstd::move(key), id,
-                                        rstd::move(input), rstd::move(source), spec, rstd::move(working),
-                                        rstd::move(slots), rstd::move(cancel));
+                [inbox = inbox.clone(), runtime = runtime.clone(), key = key.clone(), id, input = (*entry.input).clone(), source = (*entry.source).clone(), spec, working = working_allocator.clone(), slots = decode_slots.clone(), cancel = cancel.clone()]() mutable {
+                    return decode_image(rstd::move(inbox), rstd::move(runtime), rstd::move(key), id, rstd::move(input), rstd::move(source), spec, rstd::move(working), rstd::move(slots), rstd::move(cancel));
                 });
             entry.job = Some(ImageJob { id, Some(request), rstd::move(cancel) });
             ++state.decoding;
         } else {
             (void)runtime.spawn_with(
-                [inbox = inbox.clone(), key = key.clone(), id, source = (*entry.source).clone(),
-                 cancel = cancel.clone()]() mutable {
+                [inbox = inbox.clone(), key = key.clone(), id, source = (*entry.source).clone(), cancel = cancel.clone()]() mutable {
                     return open_image(rstd::move(inbox), rstd::move(key), id, rstd::move(source), rstd::move(cancel));
                 });
             entry.job = Some(ImageJob { id, None(), rstd::move(cancel) });
@@ -820,8 +814,7 @@ void observe_resident(const AsyncImageLoaderState &owner, Option<Serial> generat
         auto state = owner.local.lock().unwrap();
         if (generation && *generation != state->surface_generation)
             return;
-        using Reports = HashMap<Serial, const ImageResidentResult *, rstd::hash::RandomState,
-                                ::alloc::collections::DefaultHashEqual<Serial>, SharedAllocator>;
+        using Reports = HashMap<Serial, const ImageResidentResult *, rstd::hash::RandomState, ::alloc::collections::DefaultHashEqual<Serial>, SharedAllocator>;
         auto reported = Reports::with_capacity_in(results.len(), image_allocator(ImageMemoryKind::Control));
         for (const auto &result : results)
             if (generation || !result.bound)

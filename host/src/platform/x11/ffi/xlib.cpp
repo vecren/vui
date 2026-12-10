@@ -141,8 +141,7 @@ auto XlibAppearance::create_window(const XlibDispatch &api, Display *display, in
             continue;
         WindowAttributes attributes {};
         attributes.colormap = colormap;
-        window = api.XCreateWindow(display, root, 0, 0, width, height, 0, info.depth, input_output, info.visual,
-                                   window_attributes, &attributes);
+        window = api.XCreateWindow(display, root, 0, 0, width, height, 0, info.depth, input_output, info.visual, window_attributes, &attributes);
         if (window)
             break;
         api.XFreeColormap(display, colormap);

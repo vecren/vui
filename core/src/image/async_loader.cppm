@@ -1,7 +1,10 @@
-export module vui.image:async_loader;
-import :animation;
-import :loader;
-import :reader;
+export module vui:image.async_loader;
+import :image.animation;
+import :image.loader;
+import :image.reader;
+import :image.memory;
+import :image.types;
+import :types;
 import rstd;
 
 using namespace rstd::prelude;

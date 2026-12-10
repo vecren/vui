@@ -61,11 +61,7 @@ auto PathClip::path(Path value, PathFillRule rule, Transform transform) -> Resul
     if (bounds.width == 0 || bounds.height == 0)
         return Ok(empty());
 
-    return Ok(PathClip(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::DisplayList), Data { .kind = PathClipKind::Path,
-                                                          .bounds = bounds,
-                                                          .geometry = Some(rstd::move(value)),
-                                                          .transform = transform,
-                                                          .rule = rule })));
+    return Ok(PathClip(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::DisplayList), Data { .kind = PathClipKind::Path, .bounds = bounds, .geometry = Some(rstd::move(value)), .transform = transform, .rule = rule })));
 }
 
 auto PathClip::combine(PathClipKind kind, PathClip left, PathClip right) -> Result<PathClip, UiError> {
@@ -95,12 +91,7 @@ auto PathClip::combine(PathClipKind kind, PathClip left, PathClip right) -> Resu
     const auto depth = max((*left.data_)->depth, (*right.data_)->depth) + 1;
     if (nodes > max_nodes || depth > max_depth)
         return Err(UiError::Limit);
-    return Ok(PathClip(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::DisplayList), Data { .kind = kind,
-                                                          .bounds = bounds,
-                                                          .left = Some(rstd::move(left)),
-                                                          .right = Some(rstd::move(right)),
-                                                          .nodes = nodes,
-                                                          .depth = depth })));
+    return Ok(PathClip(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::DisplayList), Data { .kind = kind, .bounds = bounds, .left = Some(rstd::move(left)), .right = Some(rstd::move(right)), .nodes = nodes, .depth = depth })));
 }
 
 auto PathClip::unite(PathClip left, PathClip right) -> Result<PathClip, UiError> {

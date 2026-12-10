@@ -353,10 +353,8 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
     if (decoration != WindowDecoration::System) {
         connection_.input().set_chrome_handler(
             this,
-            [](void *data, ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position,
-               const WaylandInputGeometry *geometry, PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) {
-                return static_cast<WaylandWindow *>(data)->chrome_input(seat, surface, type, position, geometry, button,
-                                                                        serial, time);
+            [](void *data, ffi::wl_seat *seat, ffi::wl_surface *surface, ChromeInput type, Point position, const WaylandInputGeometry *geometry, PointerButton button, rstd::uint32_t serial, rstd::uint32_t time) {
+                return static_cast<WaylandWindow *>(data)->chrome_input(seat, surface, type, position, geometry, button, serial, time);
             },
             [](void *data, ffi::wl_surface *surface) {
                 return static_cast<WaylandWindow *>(data)->resize_border_.lock().unwrap()->edges(surface) != 0;
@@ -459,8 +457,7 @@ void WaylandWindow::composite_alpha_changed(VkCompositeAlphaFlagBitsKHR alpha) {
 }
 
 auto WaylandWindow::surface_info() const -> SurfaceInfo {
-    SurfaceInfo info { { Scalar(width_), Scalar(height_) }, scale(), revision_ + 1,
-                       Some(PixelSize { pixel_width(), pixel_height() }), corners() };
+    SurfaceInfo info { { Scalar(width_), Scalar(height_) }, scale(), revision_ + 1, Some(PixelSize { pixel_width(), pixel_height() }), corners() };
     if (appearance_enabled_ && configured()) {
         const auto edges = allowed_resize_edges();
         auto insets = resize_insets(edges);
@@ -470,8 +467,7 @@ auto WaylandWindow::surface_info() const -> SurfaceInfo {
             // Keep the active extent when focus changes, as in GTK's backdrop style.
             const auto extent = active_client_shadow.insets();
             using rstd::cmp::max;
-            insets = { max(insets.left, extent.left), max(insets.top, extent.top),
-                       max(insets.right, extent.right), max(insets.bottom, extent.bottom) };
+            insets = { max(insets.left, extent.left), max(insets.top, extent.top), max(insets.right, extent.right), max(insets.bottom, extent.bottom) };
         }
         const auto scaled = [&](Scalar position) {
             return Index(pixels(rstd::uint32_t(position), scale_numerator_));
@@ -480,7 +476,10 @@ auto WaylandWindow::surface_info() const -> SurfaceInfo {
         info.pixel_size = Some(PixelSize { scaled(insets.left + width_) - x, scaled(insets.top + height_) - y });
         info.presentation = Some(SurfacePresentation {
             { scaled(insets.left + width_ + insets.right), scaled(insets.top + height_ + insets.bottom) },
-            x, y, insets, shadow });
+            x,
+            y,
+            insets,
+            shadow });
     }
     return info;
 }
@@ -514,7 +513,8 @@ void WaylandWindow::accept_frame(SurfaceInfo info) {
     if (info.presentation) {
         const auto insets = info.presentation->insets;
         *geometry = Some(WaylandInputGeometry { { insets.left, insets.top, info.logical_size.width, info.logical_size.height },
-                                               prepared_appearance_.resize_edges, info.generation });
+                                                prepared_appearance_.resize_edges,
+                                                info.generation });
     } else {
         *geometry = None();
     }
@@ -558,8 +558,7 @@ void WaylandWindow::prepare_appearance(SurfaceInfo info) {
         ffi::wl_surface_set_buffer_scale(surface_, viewport ? 1 : rstd::int32_t(info.scale));
     prepared_appearance_ = next;
     if (viewport)
-        ffi::viewport_destination(viewport, width + x + rstd::int32_t(insets.right),
-                                 height + y + rstd::int32_t(insets.bottom));
+        ffi::viewport_destination(viewport, width + x + rstd::int32_t(insets.right), height + y + rstd::int32_t(insets.bottom));
     ffi::xdg_surface_geometry(xdg_, x, y, width, height);
     if (radius == 0 && !margins) {
         ffi::wl_surface_input_region(surface_, nullptr);
@@ -579,8 +578,7 @@ void WaylandWindow::prepare_appearance(SurfaceInfo info) {
             for (const auto edge : resize_regions) {
                 const auto bounds = resize_region_bounds(edge, info.logical_size, edges);
                 if (bounds.width > 0 && bounds.height > 0)
-                    ffi::wl_region_add(region, x + rstd::int32_t(bounds.x), y + rstd::int32_t(bounds.y),
-                                       rstd::int32_t(bounds.width), rstd::int32_t(bounds.height));
+                    ffi::wl_region_add(region, x + rstd::int32_t(bounds.x), y + rstd::int32_t(bounds.y), rstd::int32_t(bounds.width), rstd::int32_t(bounds.height));
             }
         ffi::wl_surface_input_region(surface_, region);
         ffi::wl_region_destroy(region);
@@ -674,8 +672,7 @@ auto WaylandWindow::chrome_input(ffi::wl_seat *seat, ffi::wl_surface *surface, C
     if (button == PointerButton::Secondary && over_caption &&
         (ffi::xdg_toplevel_get_version(toplevel_) < 5 || menu_capability_ == Some(true))) {
         const auto content = geometry ? geometry->bounds : Rect {};
-        ffi::xdg_toplevel_show_window_menu(toplevel_, seat, serial, rstd::int32_t(position.x + content.x),
-                                          rstd::int32_t(position.y + content.y));
+        ffi::xdg_toplevel_show_window_menu(toplevel_, seat, serial, rstd::int32_t(position.x + content.x), rstd::int32_t(position.y + content.y));
         return true;
     }
     if (type == ChromeInput::TouchPress && over_caption) {

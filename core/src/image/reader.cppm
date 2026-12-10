@@ -1,6 +1,8 @@
-export module vui.image:reader;
-export import vui;
-export import rstd;
+export module vui:image.reader;
+import :image.memory;
+import :image.types;
+import :types;
+import rstd;
 using namespace rstd::prelude;
 
 export namespace vui {

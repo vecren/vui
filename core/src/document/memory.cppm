@@ -22,11 +22,11 @@ auto document_box(Args &&...args) -> DocumentBox<T> {
 
 template <class K, class V>
 using DocumentMap = rstd::collections::HashMap<K, V, rstd::hash::RandomState,
-                                              ::alloc::collections::DefaultHashEqual<K>,
-                                              rstd::alloc::SharedAllocator>;
+                                               ::alloc::collections::DefaultHashEqual<K>,
+                                               rstd::alloc::SharedAllocator>;
 
 template <class K>
 using DocumentSet = rstd::collections::HashSet<K, rstd::hash::RandomState,
-                                              ::alloc::collections::DefaultHashEqual<K>,
-                                              rstd::alloc::SharedAllocator>;
+                                               ::alloc::collections::DefaultHashEqual<K>,
+                                               rstd::alloc::SharedAllocator>;
 }

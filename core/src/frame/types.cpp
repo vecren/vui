@@ -535,7 +535,7 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
             if (local.output_.content_snapshot)
                 contents = rstd::move((*local.output_.content_snapshot)->direct);
             value = Some(rstd::sync::Arc<FramePlan::LocalReplay>::make_in(memory_allocator(MemoryKind::FramePlan),
-                FramePlan::LocalReplay { new_session(), rstd::move(pass.draws), rstd::move(local.output_.clips), rstd::move(contents), concurrent }));
+                                                                          FramePlan::LocalReplay { new_session(), rstd::move(pass.draws), rstd::move(local.output_.clips), rstd::move(contents), concurrent }));
         }
         if (value)
             ++output_.planning.retained_builds;
@@ -552,8 +552,7 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
     if (hit)
         ++output_.planning.retained_hits;
     output_.planning.retained_draws += replay.draws.len().to_primitive();
-    const FrameDrawPlacement placement { { parent.tx, parent.ty }, inherited_clip, Index(clip_count().to_primitive()),
-                                         inherited.animated };
+    const FrameDrawPlacement placement { { parent.tx, parent.ty }, inherited_clip, Index(clip_count().to_primitive()), inherited.animated };
     auto &pass = output_.passes[usize(destination)];
     if (output_.content_snapshot) {
         auto &snapshot = **output_.content_snapshot;
@@ -1230,15 +1229,12 @@ auto FramePlanner::append(const RenderScene &scene, RenderScene::NodeView read, 
             FrameDraw::Composite(target, opacity, node_clip, id));
         if (!read.has_frame_queries() && usize(target) + usize(1) == output_.passes.len())
             output_.passes[usize(target)].retained_layer =
-                Some(RetainedLayerSource { id, scene.replay_identity(), read.layer_revision(), world,
-                                           parent.scroll, animated });
+                Some(RetainedLayerSource { id, scene.replay_identity(), read.layer_revision(), world, parent.scroll, animated });
     }
     if (patchable) {
         const auto &pass = output_.passes[usize(target)];
         if (draw_begin < pass.draws.len() && draw_begin < usize(~Index {}))
-            (void)patch_sites_.insert(id.slot, PatchSite { id, parent, inherited_coverage,
-                inherited_clip, depth, target, draw_begin, pass.draws.len(), pass.instances.len(),
-                clip_offset_ + clips_begin + retained_clip_count_, clip_count() });
+            (void)patch_sites_.insert(id.slot, PatchSite { id, parent, inherited_coverage, inherited_clip, depth, target, draw_begin, pass.draws.len(), pass.instances.len(), clip_offset_ + clips_begin + retained_clip_count_, clip_count() });
     }
     return None();
 }
@@ -1324,10 +1320,10 @@ auto FramePlanner::build_with_overlays(const RenderScene &scene, SurfaceInfo sur
             break;
     }
     auto recording = rstd::sync::Arc<FramePlan::Recording>::make_in(
-        memory_allocator(MemoryKind::FramePlan), rstd::move(static_cast<FramePlan::Recording &>(output_)));
+        memory_allocator(MemoryKind::FramePlan),
+        rstd::move(static_cast<FramePlan::Recording &>(output_)));
     if (record_patch_sites_ && !patch_sites_.is_empty() && recording->sources.is_empty() && recording->concurrent)
-        incremental_ = Some(Incremental { recording.clone(), {}, scene.replay_identity(), identity.scene_session,
-                                          identity.scene_revision, surface, clip_policy, culling });
+        incremental_ = Some(Incremental { recording.clone(), {}, scene.replay_identity(), identity.scene_session, identity.scene_revision, surface, clip_policy, culling });
     else
         patch_sites_.clear();
     total.pause();

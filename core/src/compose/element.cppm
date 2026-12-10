@@ -123,7 +123,10 @@ struct ElementModifier {
     }
 };
 struct ElementData;
-enum class OverlayRole { None, Host, SingleChildHost, Portal };
+enum class OverlayRole { None,
+                         Host,
+                         SingleChildHost,
+                         Portal };
 class [[clang::annotate("vui.compose.element.v1")]] Element {
     Rc<ElementData> data_;
     auto copy() const -> Element;
@@ -240,7 +243,8 @@ struct ElementData {
     ElementData() = default;
     ElementData(const ElementData &other);
     auto diagnostic_call_name() const -> const char * {
-        return diagnostic_label ? diagnostic_label : identity ? identity->diagnostic_name : nullptr;
+        return diagnostic_label ? diagnostic_label : identity ? identity->diagnostic_name
+                                                              : nullptr;
     }
 };
 auto set_overlay_role(Element, OverlayRole) -> Element;

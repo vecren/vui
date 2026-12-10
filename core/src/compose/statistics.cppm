@@ -5,7 +5,9 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
-enum class LazyWindowCause { Normal, ScrollMeasurement, Mixed };
+enum class LazyWindowCause { Normal,
+                             ScrollMeasurement,
+                             Mixed };
 
 struct StatisticsOptions {
     usize max_sites { 4096 };
@@ -45,11 +47,16 @@ struct StatisticsState {
               function(reinterpret_cast<rstd::uintptr_t>(source.function_name())),
               name(reinterpret_cast<rstd::uintptr_t>(label)), line(source.line()), column(source.column()), kind(detail) {}
         auto operator<(const Site &other) const -> bool {
-            if (file != other.file) return file < other.file;
-            if (line != other.line) return line < other.line;
-            if (column != other.column) return column < other.column;
-            if (function != other.function) return function < other.function;
-            if (name != other.name) return name < other.name;
+            if (file != other.file)
+                return file < other.file;
+            if (line != other.line)
+                return line < other.line;
+            if (column != other.column)
+                return column < other.column;
+            if (function != other.function)
+                return function < other.function;
+            if (name != other.name)
+                return name < other.name;
             return kind < other.kind;
         }
     };
@@ -82,10 +89,15 @@ struct StatisticsState {
 
     void scope(rstd::source_location source, const char *name, RecomposeActivity activity, bool speculative) {
         auto *value = row(scopes, Site(source, name), ScopeStatistics { source, name });
-        if (!value) return;
+        if (!value)
+            return;
         switch (activity) {
-        case RecomposeActivity::Visited: ++value->visited; break;
-        case RecomposeActivity::Skipped: ++value->skipped; break;
+        case RecomposeActivity::Visited:
+            ++value->visited;
+            break;
+        case RecomposeActivity::Skipped:
+            ++value->skipped;
+            break;
         case RecomposeActivity::Evaluated:
             if (speculative)
                 ++value->speculative;
@@ -110,7 +122,8 @@ class StatisticsSession {
     auto operator=(StatisticsSession &&) -> StatisticsSession & = default;
     auto snapshot() const -> StatisticsSnapshot {
         StatisticsSnapshot result;
-        if (!state_) return result;
+        if (!state_)
+            return result;
         auto scopes = state_->scopes.values();
         while (auto scope = scopes.next())
             result.scopes.push(ScopeStatistics(**scope));
@@ -122,14 +135,16 @@ class StatisticsSession {
         return result;
     }
     void reset() {
-        if (!state_) return;
+        if (!state_)
+            return;
         state_.get()->scopes.clear();
         state_.get()->lazy.clear();
         state_.get()->transactions = {};
         state_.get()->omitted_sites = 0;
     }
     void stop() {
-        if (state_) state_.get()->active = false;
+        if (state_)
+            state_.get()->active = false;
     }
 };
 }

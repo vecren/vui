@@ -289,8 +289,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
             if (!inverse)
                 return Err(UiError::InvalidValue);
             if (entry.input_position || entry.observe_layout)
-                geometry.regions.push({ entry.role, *inverse, entry.measured, geometry.clips.len(), entry.input_position,
-                                        entry.desired, layer_content_visible });
+                geometry.regions.push({ entry.role, *inverse, entry.measured, geometry.clips.len(), entry.input_position, entry.desired, layer_content_visible });
             if (entry.content_clip.enabled)
                 geometry.clips.push({ entry.content_clip, *inverse });
         }

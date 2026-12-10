@@ -316,7 +316,9 @@ auto Semantics::set_modifier(UiId id, NodeStateKey role, SemanticsPatch patch, S
     if (document_.routing() || !document_.can_animate())
         return Err(UiError::Routing);
     if (!valid_description(patch.role ? *patch.role : SemanticsRole::Generic,
-                           patch.live_region ? *patch.live_region : SemanticsLiveRegion::None, patch.actions, patch.progress))
+                           patch.live_region ? *patch.live_region : SemanticsLiveRegion::None,
+                           patch.actions,
+                           patch.progress))
         return Err(UiError::InvalidValue);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
         for (auto &modifier : stored->modifiers) {
@@ -348,9 +350,13 @@ auto Semantics::clear_modifier(UiId id, NodeStateKey role) -> Result<empty, UiEr
         return Err(UiError::InvalidId);
     if (auto stored = document_.state<StoredSemantics>(id, semantics_key())) {
         const auto len = stored->modifiers.len();
-        stored->modifiers.retain([&](const auto &modifier) { return modifier.role != role; });
+        stored->modifiers.retain([&](const auto &modifier) {
+            return modifier.role != role;
+        });
         if (stored->modifiers.len() != len) {
-            stored->modifier_order.retain([&](auto current) { return current != role; });
+            stored->modifier_order.retain([&](auto current) {
+                return current != role;
+            });
             document_.bindings().wake();
         }
     }

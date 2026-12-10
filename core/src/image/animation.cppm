@@ -1,5 +1,9 @@
-export module vui.image:animation;
-import :reader;
+export module vui:image.animation;
+import :image.reader;
+import :image.memory;
+import :image.types;
+import :types;
+import rstd;
 
 using namespace rstd::prelude;
 using rstd::alloc::SharedAllocator;

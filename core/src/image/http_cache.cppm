@@ -1,7 +1,7 @@
-export module vui.image:http_cache;
+export module vui:image.http_cache;
 
-#if LITO_FEAT_HTTP && defined(__linux__) && !defined(__ANDROID__)
-import :http;
+#if LITO_FEAT_IMAGE_HTTP && defined(__linux__) && !defined(__ANDROID__)
+import :image.http;
 import rstd;
 
 using namespace rstd::prelude;

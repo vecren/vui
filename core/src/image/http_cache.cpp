@@ -1,16 +1,16 @@
 module;
-#if LITO_FEAT_HTTP && defined(__linux__) && !defined(__ANDROID__)
+#if LITO_FEAT_IMAGE_HTTP && defined(__linux__) && !defined(__ANDROID__)
 #include <fcntl.h>
 #endif
 
-module vui.image;
+module vui;
 
-#if LITO_FEAT_HTTP && defined(__linux__) && !defined(__ANDROID__)
-import :http_cache;
-import :http;
+#if LITO_FEAT_IMAGE_HTTP && defined(__linux__) && !defined(__ANDROID__)
+import :image.http_cache;
+import :image.http;
 import licrypto;
 import rstd;
-import vui;
+import :image.memory;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;

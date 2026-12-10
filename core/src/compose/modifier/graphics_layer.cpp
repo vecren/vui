@@ -31,9 +31,10 @@ struct GraphicsLayerElement {
             if (mounted.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(mounted.unwrap_err())));
             auto watched = context.session().state_bindings().watch(
-                next, [target, role, generation = mounted->generation](StateUpdateContext &update,
-                                                                      const GraphicsLayerProperties &value)
-                          -> Result<empty, UiError> {
+                next,
+                [target, role, generation = mounted->generation](StateUpdateContext &update,
+                                                                 const GraphicsLayerProperties &value)
+                    -> Result<empty, UiError> {
                     auto &document = update.document();
                     const auto mount = document.mount_state(target);
                     if (!mount || !mount->mounted || mount->generation != generation)

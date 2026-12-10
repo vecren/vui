@@ -966,13 +966,7 @@ auto UiDocument::find_value_target(UiId id, UiValueProperty property) -> Result<
     }
     if (value_targets_.len() >= usize(4096))
         return Err(UiError::Limit);
-    auto target = rstd::rc::make_rc_in<UiTargetState>(detail::document_allocator(), UiTargetState {
-        session_,
-        id,
-        property,
-        lease_owner_.guard(),
-        { true, mounted(id), node->mount_generation },
-        {} });
+    auto target = rstd::rc::make_rc_in<UiTargetState>(detail::document_allocator(), UiTargetState { session_, id, property, lease_owner_.guard(), { true, mounted(id), node->mount_generation }, {} });
     value_targets_.push(target.downgrade());
     return Ok(rstd::move(target));
 }

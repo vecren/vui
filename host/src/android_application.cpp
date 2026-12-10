@@ -188,7 +188,9 @@ struct AndroidBridge {
                 return false;
             }
             data.runner = Some(Box<SessionRunner<ThreadedFrames>>::make(
-                data.session, **data.frames, DiagnosticsOptions { .timings = data.diagnostics_enabled }));
+                data.session,
+                **data.frames,
+                DiagnosticsOptions { .timings = data.diagnostics_enabled }));
             data.initialized = true;
         } else {
             auto attached = (*data.frames)->attach_surface(host, host.metrics().surface.generation);
@@ -223,8 +225,7 @@ struct AndroidBridge {
                                     });
         auto events = host.events();
         const auto safe_area = host.metrics().safe_area;
-        (*data.frames)->set_diagnostic_surface(events.surface,
-                                               { safe_area.left, safe_area.top, safe_area.right, safe_area.bottom });
+        (*data.frames)->set_diagnostic_surface(events.surface, { safe_area.left, safe_area.top, safe_area.right, safe_area.bottom });
         events.frame_opportunity = Some(frame_sequence);
         events.renderer_wake = technical_wake;
         auto clock = [timing]() mutable {

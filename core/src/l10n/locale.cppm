@@ -1,5 +1,5 @@
-export module vui.l10n;
-export import rstd;
+export module vui:l10n.locale;
+import rstd;
 
 using namespace rstd::prelude;
 
@@ -13,10 +13,4 @@ struct LocaleSelection {
 auto resolve_locale(slice<ref<str>> supported, slice<String> preferred) -> LocaleSelection;
 auto message_locale_index(slice<ref<str>> supported, ref<str> requested) -> usize;
 auto canonical_locale(ref<str> tag) -> Result<String, String>;
-
-enum class PluralCategory { Zero, One, Two, Few, Many, Other };
-
-auto has_integer_format(ref<str> locale) -> bool;
-auto cardinal_plural(ref<str> locale, i64 value) -> PluralCategory;
-void append_integer(String &output, ref<str> locale, i64 value);
 }

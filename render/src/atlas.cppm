@@ -4,7 +4,8 @@ import :sampled;
 import :memory;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
-enum class AtlasFormat { Coverage, Color };
+enum class AtlasFormat { Coverage,
+                         Color };
 struct AtlasPage {
     AtlasFormat format { AtlasFormat::Coverage };
     Index width {}, height {}, x { 1 }, y { 1 }, row_height {};

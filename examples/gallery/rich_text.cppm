@@ -2,7 +2,7 @@ export module vui.examples.gallery:rich_text;
 import :style;
 import vui.compose;
 import vui.examples;
-import vui.image;
+import vui;
 import vui.rich_text;
 import rstd;
 

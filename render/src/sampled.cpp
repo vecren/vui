@@ -22,14 +22,19 @@ auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::Textu
     auto image = rstd_try(textures.CreateTexture(info), Err(Error { Stage::Allocation, VkResult(_e.native) }));
     auto view = rstd_try(textures.CreateView(image, {}), Err(Error { Stage::Allocation, VkResult(_e.native) }));
     auto allocator = purpose == vrento::texture::TextureMemoryPurpose::Image
-                         ? image_allocator(ImageMemoryKind::Control) : memory_allocator(MemoryKind::RenderCache);
+                         ? image_allocator(ImageMemoryKind::Control)
+                         : memory_allocator(MemoryKind::RenderCache);
     auto binding = rstd_try(rstd::sync::Arc<dyn<vk::GraphBinding>>::try_make_in(
-                               allocator.clone(), vk::GraphTextureBinding(view)),
-                           Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
+                                allocator.clone(),
+                                vk::GraphTextureBinding(view)),
+                            Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
     auto sampled = rstd_try(rstd::sync::Arc<SampledImage>::try_make_in(
-                               rstd::move(allocator),
-                               rstd::move(image), rstd::move(view), rstd::move(binding), extent),
-                           Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
+                                rstd::move(allocator),
+                                rstd::move(image),
+                                rstd::move(view),
+                                rstd::move(binding),
+                                extent),
+                            Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
     return Ok(rstd::move(sampled));
 }
 

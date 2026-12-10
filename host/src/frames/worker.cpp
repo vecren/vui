@@ -404,7 +404,7 @@ auto ThreadedFrames::wait_milliseconds(bool animating, FrameTiming timing, Optio
     if (pending_.is_some() && opportunity_ready(timing.now_ns)) {
         auto locked = channel_->state.lock().unwrap();
         if (locked->ready && (!windowed_ || (!locked->control.suspended && locked->control.extent.width &&
-                                               locked->control.extent.height)))
+                                             locked->control.extent.height)))
             return 1;
     }
     auto target = deadline;

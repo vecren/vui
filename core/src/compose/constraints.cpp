@@ -29,7 +29,8 @@ auto constraint_content(Rc<ConstraintBody> body, LayoutConstraints constraints, 
         [body = rstd::move(body), constraints](CompositionContext &context) mutable {
             return body.get()->invoke->operator()(context, constraints);
         },
-        source, rstd::move(parameters));
+        source,
+        rstd::move(parameters));
 }
 
 struct ConstraintBoundary {
@@ -105,7 +106,7 @@ struct ConstraintBoundaryElement {
                         if (submitted.is_err()) {
                             auto error = submitted.unwrap_err();
                             return Err(error.ui.unwrap_or(error.stage == ComposeStage::Closed ? UiError::Cancelled
-                                                                                                : UiError::InvalidValue));
+                                                                                              : UiError::InvalidValue));
                         }
                         return Ok(empty {});
                     }),
@@ -115,8 +116,7 @@ struct ConstraintBoundaryElement {
                             auto live = weak.upgrade();
                             if (!live || !live->get()->slots)
                                 return Err(UiError::Cancelled);
-                            return (*live)->slots->measure(*session, request, (*live)->content(request.constraints),
-                                                          complete_constraint(weak, request, live->get()->body.clone()));
+                            return (*live)->slots->measure(*session, request, (*live)->content(request.constraints), complete_constraint(weak, request, live->get()->body.clone()));
                         }));
                 if (bound.is_err())
                     return Err(ComposeError(ComposeStage::Effect, Some(bound.unwrap_err())));

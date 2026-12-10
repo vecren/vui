@@ -80,8 +80,7 @@ struct EdgeList {
     }
 
     auto line(Point a, Point b) -> bool {
-        const Edge edge { static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(b.x),
-                          static_cast<float>(b.y) };
+        const Edge edge { static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(b.x), static_cast<float>(b.y) };
         if (edge.start_x == edge.end_x && edge.start_y == edge.end_y)
             return true;
         edges.push(Edge(edge));
@@ -647,8 +646,7 @@ auto append_stroke(EdgeList &edges, const Path &path, Transform to_pixels, const
                    Scalar raster_y) -> bool {
     Transform to_stroke;
     if (style.non_scaling) {
-        to_stroke = { to_pixels.a / raster_x, to_pixels.b / raster_y, to_pixels.c / raster_x,
-                      to_pixels.d / raster_y, to_pixels.tx / raster_x, to_pixels.ty / raster_y };
+        to_stroke = { to_pixels.a / raster_x, to_pixels.b / raster_y, to_pixels.c / raster_x, to_pixels.d / raster_y, to_pixels.tx / raster_x, to_pixels.ty / raster_y };
         to_pixels = { raster_x, 0, 0, raster_y };
     }
     const auto a = f64(to_pixels.a).abs().to_primitive(), b = f64(to_pixels.b).abs().to_primitive();

@@ -1,9 +1,9 @@
 module;
 #include <rstd/macro.hpp>
 
-module vui.image;
-import :animation;
-import :reader;
+module vui;
+import :image.animation;
+import :image.reader;
 import liimage;
 
 using namespace rstd::prelude;
@@ -189,7 +189,7 @@ auto ImageAnimation::open(Bytes source, const ImageDecodeSpec &spec, SharedAlloc
     auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(animation_memory(limits.max_working_bytes, rstd::move(memory)));
     auto state = rstd_try(Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
-                          State { rstd::move(source), {}, spec, rstd::move(budget), limits, loop }),
+                                               State { rstd::move(source), {}, spec, rstd::move(budget), limits, loop }),
                           Err(ImageReadError { ImageReadStage::Limit }));
     rstd_try(state->start());
     return Ok(ImageAnimation(rstd::move(state)));
@@ -200,7 +200,7 @@ auto ImageAnimation::open(ReadRange source, const ImageDecodeSpec &spec, SharedA
     auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(animation_memory(limits.max_working_bytes, rstd::move(memory)));
     auto state = rstd_try(Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
-                          State { {}, Some(rstd::move(source)), spec, rstd::move(budget), limits, loop }),
+                                               State { {}, Some(rstd::move(source)), spec, rstd::move(budget), limits, loop }),
                           Err(ImageReadError { ImageReadStage::Limit }));
     rstd_try(state->start());
     return Ok(ImageAnimation(rstd::move(state)));
@@ -245,9 +245,9 @@ auto ImageReader::read(ref<rstd::path::Path> path) const -> Result<ImageData, Im
         return Err(ImageReadError { ImageReadStage::InvalidInput });
     const auto limits = rstd_try(read_limits(metadata.len().to_primitive(), options_));
     auto owner = rstd_try(rstd::io::SharedReadAt::try_make_in(image_allocator(ImageMemoryKind::Control), rstd::move(file)),
-                         Err(ImageReadError { ImageReadStage::Limit }));
+                          Err(ImageReadError { ImageReadStage::Limit }));
     auto range = rstd_try(ReadRange::make(rstd::move(owner), u64(), metadata.len()),
-                         Err(ImageReadError { ImageReadStage::Io, Some(rstd::move(_e)) }));
+                          Err(ImageReadError { ImageReadStage::Io, Some(rstd::move(_e)) }));
     auto source = rstd_try(liimage::Image::open(rstd::move(range), limits, decode_allocators(image_allocator(ImageMemoryKind::Decode))),
                            Err(read_error(_e)));
     return decode_pixels(rstd::move(source), options_, limits.max_working_bytes);

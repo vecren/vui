@@ -110,7 +110,7 @@ struct Observer {
     template <class F>
     Observer(NodeId id, F callback)
         : value(id), schedule(decltype(schedule)::make_in(memory_allocator(MemoryKind::Composition),
-                                                        rstd::move(callback))) {}
+                                                          rstd::move(callback))) {}
 };
 class Subscription {
     Rc<Observer> observer_;
@@ -524,8 +524,7 @@ auto allocate_node(Rc<GraphData> &data, Equal comparison, NodeOptions options, b
         return comparison(*rstd::any::downcast_ref<T>(a.deref()).unwrap(),
                           *rstd::any::downcast_ref<T>(b.deref()).unwrap());
     };
-    auto node = rstd::rc::make_rc_in<Node>(memory_allocator(MemoryKind::Composition), id, rstd::any::TypeId::of<T>(),
-                                           rstd::move(equal), rstd::move(options));
+    auto node = rstd::rc::make_rc_in<Node>(memory_allocator(MemoryKind::Composition), id, rstd::any::TypeId::of<T>(), rstd::move(equal), rstd::move(options));
     data.get()->slots[slot].node = node;
     ++data.get()->stats.nodes;
     return Ok(rstd::move(node));
@@ -598,8 +597,7 @@ class ObservationBatch {
             return Err(*error);
         if (data_.get()->observers.len() + observers_.len() >= data_.get()->limits.observers)
             return Err(StateError::Capacity);
-        auto observer = rstd::rc::make_rc_in<Observer>(memory_allocator(MemoryKind::Composition), id,
-                                                       rstd::forward<F>(callback));
+        auto observer = rstd::rc::make_rc_in<Observer>(memory_allocator(MemoryKind::Composition), id, rstd::forward<F>(callback));
         observers_.push(observer.clone());
         data_.get()->observers.reserve(observers_.len());
         return Ok(Subscription(rstd::move(observer), data_.downgrade()));

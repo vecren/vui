@@ -192,8 +192,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     if (backend == WindowBackend::Automatic || backend == WindowBackend::Wayland) {
         auto window = detail::WindowOwner<detail::WaylandWindow>();
         window->input().set_input_tracing(impl_->trace_input);
-        auto opened = window->open(title, width, height, nullptr, decoration, shadow,
-                                                      client_corner_radius, app_id, icon);
+        auto opened = window->open(title, width, height, nullptr, decoration, shadow, client_corner_radius, app_id, icon);
         if (opened.is_ok()) {
             window->input().clipboard().set_waker(
                 FrameWaker::make([state = wake.clone()] {
@@ -579,7 +578,7 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     redraw = redraw || display_revision != impl_->observed_display_revision;
     impl_->observed_display_revision = display_revision;
     const auto surface = impl_->wayland ? (*impl_->wayland)->surface_info()
-                                       : (*impl_->x11)->surface_info();
+                                        : (*impl_->x11)->surface_info();
     return Ok(WindowEvents {
         rstd::move(input),
         surface,

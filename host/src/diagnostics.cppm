@@ -23,8 +23,7 @@ class DiagnosticRamArea {
     }
     // Adds a distinct pool backed by the heap whose mappings memory_stats() already includes.
     static auto from_shared_heap(String label, const rstd::alloc::PoolStatistics &pool) -> DiagnosticRamArea {
-        return DiagnosticRamArea(rstd::move(label), Serial(pool.live_bytes.to_primitive()), 0, None(),
-                                 Some(Serial(pool.free_bytes().to_primitive())));
+        return DiagnosticRamArea(rstd::move(label), Serial(pool.live_bytes.to_primitive()), 0, None(), Some(Serial(pool.free_bytes().to_primitive())));
     }
     // Attributes a portion of memory_allocator(kind)'s existing live bytes.
     static auto from_vui(String label, MemoryKind kind, Serial live_bytes) -> DiagnosticRamArea {

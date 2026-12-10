@@ -37,7 +37,7 @@ class TextInlineImages {
     Option<rstd::sync::Arc<Data>> data_;
     TextInlineImages(TextInlineObjects objects, MemoryVector<TextInlineImage> images, MemoryVector<Option<Index>> slots = {})
         : data_(Some(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::Text), rstd::move(objects),
-                                                   rstd::move(images), rstd::move(slots)))) {}
+                                                    rstd::move(images), rstd::move(slots)))) {}
 
   public:
     TextInlineImages() = default;

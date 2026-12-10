@@ -57,7 +57,8 @@ class DocumentLayoutDiagnostics {
             return failures_.as_slice();
         if (!combined_) {
             auto result = detail::DocumentVector<LayoutDiagnostic>::with_capacity_in(
-                conflicts_.len() + failures_.len(), detail::document_allocator());
+                conflicts_.len() + failures_.len(),
+                detail::document_allocator());
             auto conflicts = conflicts_.values();
             while (auto id = conflicts.next())
                 result.push({ **id, LayoutIssue::ConstraintConflict });

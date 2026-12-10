@@ -205,7 +205,8 @@ struct AttachedModifierNodeModel final : AttachedModifierNode {
             if (delegated) {
                 if (!delegate_input)
                     delegate_input = Some(DelegateReceiverBox::make_in(detail::composition_allocator(),
-                        DelegateInputReceiver { receiver.downgrade() }, detail::composition_allocator()));
+                                                                       DelegateInputReceiver { receiver.downgrade() },
+                                                                       detail::composition_allocator()));
                 return input.prepare_bind_behavior(edit, document, target, **delegate_input, InputDelivery::EverySample, role, true);
             }
             return input.prepare_bind_behavior(edit, document, target, receiver, InputDelivery::EverySample, role, positioned_input);

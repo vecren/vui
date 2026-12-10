@@ -1,8 +1,8 @@
-module vui.image;
+module vui;
 
-#if LITO_FEAT_HTTP
-import :http;
-import vui;
+#if LITO_FEAT_IMAGE_HTTP
+import :image.http;
+import :image.memory;
 import lihttpto;
 import lifetchto;
 import licrypto;
@@ -28,7 +28,9 @@ struct ImageHttpCacheReceiptData {
     static auto make(lifetchto::http::CacheReceipt receipt, Arc<ncrequest::RequestControl> control)
         -> ImageHttpCacheReceipt {
         return ImageHttpCacheReceipt(Arc<ImageHttpCacheReceiptData>::make_in(
-            image_allocator(ImageMemoryKind::Control), rstd::move(receipt), rstd::move(control)));
+            image_allocator(ImageMemoryKind::Control),
+            rstd::move(receipt),
+            rstd::move(control)));
     }
 
     static auto apply(Arc<ImageHttpCacheReceiptData> state, bool publish) -> coro<bool> {
@@ -210,9 +212,9 @@ auto fetch_image_http(Arc<ncrequest::Session> session, String url,
     using lifetchto::http::CacheProvider;
     const bool use_store = may_cache && options.cache_mode == ImageHttpCacheMode::Default &&
                            session->cache_capabilities().provider == CacheProvider::Store;
-    policy.cache = use_store ? CacheMode::Default
+    policy.cache = use_store                                            ? CacheMode::Default
                    : options.cache_mode == ImageHttpCacheMode::Disabled ? CacheMode::Disabled
-                                                                      : CacheMode::Bypass;
+                                                                        : CacheMode::Bypass;
     request.options().collect_bytes = Some(usize(encoded_limit));
     auto &execution = request.options().execution;
     execution.policy = Some(rstd::move(policy));
@@ -223,7 +225,8 @@ auto fetch_image_http(Arc<ncrequest::Session> session, String url,
         receipt = Some(lifetchto::http::CacheReceipt {});
         execution.cache_receipt = Some(receipt->clone());
         execution.cache_admission = Some(Arc<rstd::dyn<lifetchto::http::CacheAdmission>>::make_in(
-            image_allocator(ImageMemoryKind::Control), PublicImageCache { options.private_response_header.clone() }));
+            image_allocator(ImageMemoryKind::Control),
+            PublicImageCache { options.private_response_header.clone() }));
     }
 
     const auto started = Instant::now();
@@ -252,11 +255,11 @@ auto fetch_image_http(Arc<ncrequest::Session> session, String url,
         if (use_store) {
             if (received.seconds >= i64() && cache.fresh_until && *cache.fresh_until > received.seconds)
                 freshness = u64(rstd::cmp::min(i64(maximum_age.to_primitive()),
-                                               *cache.fresh_until - received.seconds).to_primitive());
+                                               *cache.fresh_until - received.seconds)
+                                    .to_primitive());
         } else {
             const auto version_policy = lihttpto::CachePolicy::make(fields, requested, received.seconds);
-            freshness = public_freshness(fields, version_policy, received.seconds, arrived - started,
-                                         options.private_response_header.as_str());
+            freshness = public_freshness(fields, version_policy, received.seconds, arrived - started, options.private_response_header.as_str());
         }
     } else {
         receipt = None();
@@ -279,9 +282,7 @@ auto fetch_image_http(Arc<ncrequest::Session> session, String url,
         version = None();
     auto cache_receipt = receipt ? Some(ImageHttpCacheReceiptData::make(receipt.take().unwrap(), control.clone()))
                                  : None<ImageHttpCacheReceipt>();
-    co_return Some(ImageHttpResponse { rstd::move(bytes).unwrap(), rstd::move(version),
-                                       rstd::move(cache_receipt), cache.from_cache(),
-                                       cache.validation == lifetchto::http::CacheValidation::Confirmed });
+    co_return Some(ImageHttpResponse { rstd::move(bytes).unwrap(), rstd::move(version), rstd::move(cache_receipt), cache.from_cache(), cache.validation == lifetchto::http::CacheValidation::Confirmed });
 }
 } // namespace vui
 #endif

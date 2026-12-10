@@ -552,7 +552,10 @@ void EventRouter::positioned_hover(Pointer &pointer) {
             if (entry.registration != hovered.registration || (entry.binding && !entry.binding->alive()))
                 continue;
             RoutedEvent hovered_event { event(entered ? EventType::PointerEnter : EventType::PointerLeave, pointer),
-                                        hovered.node, hovered.node, RoutePhase::Target, inverse->map(pointer.position),
+                                        hovered.node,
+                                        hovered.node,
+                                        RoutePhase::Target,
+                                        inverse->map(pointer.position),
                                         update_->revision() };
             bool stopped {}, prevented {};
             Point remaining;
@@ -625,7 +628,8 @@ void EventRouter::update_hover(Pointer &pointer) {
         target = HitTest::target_at_observing(*update_, pointer.position, [](UiId) {
             return true;
         },
-                                              observe, [this](const UiVisual &node, Point local, bool ordinary) {
+                                              observe,
+                                              [this](const UiVisual &node, Point local, bool ordinary) {
                                                   return hit_self(node, local, ordinary);
                                               });
         if (target && !scopes_.allows(*update_, *target, true))
@@ -2040,10 +2044,9 @@ auto EventRouter::hit_at(const InputSnapshot &snapshot, Point position, bool whe
         return true;
     };
     empty ignore;
-    auto target = HitTest::target_at_observing(snapshot, position, include, ignore,
-                                                [this](const UiVisual &node, Point local, bool ordinary) {
-                                                    return hit_self(node, local, ordinary);
-                                                });
+    auto target = HitTest::target_at_observing(snapshot, position, include, ignore, [this](const UiVisual &node, Point local, bool ordinary) {
+        return hit_self(node, local, ordinary);
+    });
     return target.is_some() && scopes_.allows(snapshot, *target, true) ? target : None<UiId>();
 }
 
@@ -3173,7 +3176,10 @@ auto EventContext::hit_within() const -> bool {
         return false;
     const auto snapshot = &*router_.update_;
     empty ignore;
-    auto hit = HitTest::target_at_observing(*snapshot, event_.input.position, [](UiId) { return true; }, ignore,
+    auto hit = HitTest::target_at_observing(*snapshot, event_.input.position, [](UiId) {
+        return true;
+    },
+                                            ignore,
                                             [this](const UiVisual &node, Point local, bool ordinary) {
                                                 return router_.hit_self(node, local, ordinary);
                                             });
@@ -3314,7 +3320,7 @@ auto EventRouter::focus_when_ready(UiId target, Option<ScopeId> scope, BindingGu
 }
 
 auto EventRouter::request_focus(Option<UiId> target, FocusDirection direction,
-                   FocusOrigin origin) -> Result<empty, InputError> {
+                                FocusOrigin origin) -> Result<empty, InputError> {
     if (!target && direction == FocusDirection::Enter)
         direction = FocusDirection::Exit;
     return command({ .type = CommandType::Focus, .target = target, .direction = direction, .focus_origin = origin, .report_focus_refusal = true });

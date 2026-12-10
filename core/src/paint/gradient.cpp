@@ -24,7 +24,7 @@ auto Gradient::create(GradientKind kind, Point start, Scalar start_radius, Point
     auto values = MemoryVector<GradientStop>::with_capacity_in(stops.len(), allocator.clone());
     values.extend_from_slice(stops);
     return Ok(Gradient(rstd::sync::Arc<Data>::make_in(rstd::move(allocator),
-        Data { kind, start, end, start_radius, end_radius, rstd::move(values), spread, interpolation })));
+                                                      Data { kind, start, end, start_radius, end_radius, rstd::move(values), spread, interpolation })));
 }
 
 auto Gradient::linear(Point start, Point end, slice<GradientStop> stops, GradientSpread spread,

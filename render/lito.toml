@@ -31,14 +31,3 @@ vrento = { workspace = true, pub = true }
 
 [build-tools.glslang]
 path = "glslangValidator"
-
-[dev-dependencies]
-rstd-test = { version = "0.1.5" }
-
-[[test]]
-name = "path-clip"
-sources = ["tests/main.cpp"]
-
-[[test.attach]]
-package = "vui-render"
-sources = ["tests/path_clip_mesh.cpp"]

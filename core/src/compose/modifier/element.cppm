@@ -62,7 +62,8 @@ struct ModifierNodeElementModel final : ErasedModifierNodeElement {
         if (created.is_err())
             return Err(created.unwrap_err());
         return Ok(rstd::rc::make_rc_as_in<AttachedModifierNode, AttachedModifierNodeModel<Node>>(
-            detail::composition_allocator(), created.unwrap()));
+            detail::composition_allocator(),
+            created.unwrap()));
     }
     auto validate(const AttachedModifierNode &node) const -> ComposeResult<empty> override {
         const auto &receiver = *static_cast<const AttachedModifierNodeModel<Node> &>(node).receiver.get();
@@ -91,7 +92,7 @@ struct ModifierNodeElementModel final : ErasedModifierNodeElement {
 struct BehaviorDeclaration {
     Rc<ErasedModifierNodeElement> element;
     template <class T>
-        requires (!rstd::mtp::same_as<T, BehaviorDeclaration> && rstd::Impled<T, ModifierNodeElement>)
+        requires(!rstd::mtp::same_as<T, BehaviorDeclaration> && rstd::Impled<T, ModifierNodeElement>)
     explicit BehaviorDeclaration(T value)
         : element(rstd::rc::make_rc_as_in<ErasedModifierNodeElement, ModifierNodeElementModel<T>>(
               detail::composition_allocator(), rstd::move(value))) {}

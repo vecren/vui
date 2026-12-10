@@ -10,9 +10,7 @@ namespace vui::host::detail {
 inline constexpr int resize_border_width = 6;
 inline constexpr int resize_corner_extent = 16;
 inline constexpr unsigned all_resize_edges = ChromeTop | ChromeBottom | ChromeLeft | ChromeRight;
-inline constexpr unsigned resize_regions[] { ChromeTop, ChromeBottom, ChromeLeft, ChromeRight,
-                                           ChromeTop | ChromeLeft, ChromeTop | ChromeRight,
-                                           ChromeBottom | ChromeLeft, ChromeBottom | ChromeRight };
+inline constexpr unsigned resize_regions[] { ChromeTop, ChromeBottom, ChromeLeft, ChromeRight, ChromeTop | ChromeLeft, ChromeTop | ChromeRight, ChromeBottom | ChromeLeft, ChromeBottom | ChromeRight };
 
 auto resize_region_bounds(unsigned edges, Size size, unsigned enabled) -> Rect {
     if ((edges & enabled) != edges || size.width <= 0 || size.height <= 0)

@@ -192,7 +192,9 @@ void EventRouter::clear_modifier_focus_target(UiId id, NodeStateKey role) {
         return;
     auto &targets = (*stored)->targets;
     const auto count = targets.len();
-    targets.retain([role](const auto &entry) { return entry.role != role; });
+    targets.retain([role](const auto &entry) {
+        return entry.role != role;
+    });
     const bool changed = targets.len() != count;
     if (targets.is_empty())
         (void)modifier_focus_targets_.remove(id.slot);

@@ -24,9 +24,10 @@ struct Padding {
 
     auto measure(ModifierMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
         const auto total = 2 * amount;
-        auto subtract = [total](Scalar length) { return max(Scalar(0), length - total); };
-        auto inner = context.measure_content({ limits.max_width.map(subtract), limits.max_height.map(subtract),
-                                               subtract(limits.min_width), subtract(limits.min_height) });
+        auto subtract = [total](Scalar length) {
+            return max(Scalar(0), length - total);
+        };
+        auto inner = context.measure_content({ limits.max_width.map(subtract), limits.max_height.map(subtract), subtract(limits.min_width), subtract(limits.min_height) });
         if (inner.is_err())
             return inner;
         auto fit = [total](Scalar content, Scalar minimum, Option<Scalar> maximum) {

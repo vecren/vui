@@ -142,7 +142,7 @@ class LazyContent {
     }
 
     template <class F>
-        requires (compiler::RemountBody<F, Index> || compiler::RemountBody<F> || rstd::mtp::same_as<F, Builder>)
+        requires(compiler::RemountBody<F, Index> || compiler::RemountBody<F> || rstd::mtp::same_as<F, Builder>)
     auto sticky_header([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, Option<Key> key = {},
                        Option<Key> content_type = {}, Option<LazyItemAnimationOptions> animation = {})
         -> ComposeResult<empty> {
@@ -150,7 +150,7 @@ class LazyContent {
     }
 
     template <class F>
-        requires (compiler::RemountBody<F, Index> || rstd::mtp::same_as<F, Builder>)
+        requires(compiler::RemountBody<F, Index> || rstd::mtp::same_as<F, Builder>)
     auto items(Index count, [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content) -> ComposeResult<empty> {
         if (!count)
             return Ok(empty {});
@@ -158,7 +158,7 @@ class LazyContent {
     }
 
     template <class F, class M>
-        requires (compiler::RemountBody<F, Index> || rstd::mtp::same_as<F, Builder>)
+        requires(compiler::RemountBody<F, Index> || rstd::mtp::same_as<F, Builder>)
     auto items(Index count, [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, M metadata)
         -> ComposeResult<empty> {
         if (!count)
@@ -167,7 +167,7 @@ class LazyContent {
     }
 
     template <class F, class M, class S>
-        requires (compiler::RemountBody<F, Index> || rstd::mtp::same_as<F, Builder>)
+        requires(compiler::RemountBody<F, Index> || rstd::mtp::same_as<F, Builder>)
     auto items(Index count, [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, M metadata, S span)
         -> ComposeResult<empty> {
         if (!count)
@@ -176,7 +176,7 @@ class LazyContent {
     }
 
     template <class T, class F, class M>
-        requires (compiler::RemountBody<F, const T &> || rstd::mtp::same_as<F, RemountContentFor<const T &>>)
+        requires(compiler::RemountBody<F, const T &> || rstd::mtp::same_as<F, RemountContentFor<const T &>>)
     auto items([[clang::annotate("vui.compose.remount.data.v1")]] state::ValueSnapshot<Vec<T>> data,
                [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, M metadata)
         -> ComposeResult<empty> {
@@ -192,7 +192,7 @@ class LazyContent {
     }
 
     template <class T, class F, class M, class S>
-        requires (compiler::RemountBody<F, const T &> || rstd::mtp::same_as<F, RemountContentFor<const T &>>)
+        requires(compiler::RemountBody<F, const T &> || rstd::mtp::same_as<F, RemountContentFor<const T &>>)
     auto items([[clang::annotate("vui.compose.remount.data.v1")]] state::ValueSnapshot<Vec<T>> data,
                [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, M metadata,
                S span) -> ComposeResult<empty> {
@@ -212,7 +212,7 @@ class LazyContent {
     }
 
     template <class T, class F>
-        requires (compiler::RemountBody<F, const T &> || rstd::mtp::same_as<F, RemountContentFor<const T &>>)
+        requires(compiler::RemountBody<F, const T &> || rstd::mtp::same_as<F, RemountContentFor<const T &>>)
     auto items([[clang::annotate("vui.compose.remount.data.v1")]] state::ValueSnapshot<Vec<T>> data,
                [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content)
         -> ComposeResult<empty> {

@@ -8,6 +8,13 @@ name = "vui"
 module = "vui"
 archive = "vui"
 
+[features.image]
+default = false
+
+[features.image-http]
+default = false
+enables = ["image"]
+
 [features.svg]
 default = false
 
@@ -21,6 +28,11 @@ default = false
 exceptions = true
 
 [dependencies]
+liimage = { version = "0.1.0", condition = "feature.image" }
+licrypto = { version = "0.2.2", condition = "feature.image-http" }
+lihttpto = { version = "0.1.2", condition = "feature.image-http" }
+lifetchto = { version = "0.1.2", features = ["http"], condition = "feature.image-http" }
+ncrequest = { version = "0.2.4", pub = true, condition = "feature.image-http" }
 rstd-bench = { workspace = true }
 licolor = { workspace = true }
 ligraph = { workspace = true }

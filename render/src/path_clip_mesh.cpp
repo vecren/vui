@@ -112,7 +112,8 @@ class ClipSweep {
         const auto max_edges = rstd::cmp::min(usize(absent), usize::MAX / usize(2));
         if (geometry.edges.len() > max_edges - edges_.len())
             return Err(Error::limit_exceeded("path_clip_flattened_edges"_str,
-                                             Serial(edges_.len().to_primitive()) + geometry.edges.len().to_primitive(), max_edges));
+                                             Serial(edges_.len().to_primitive()) + geometry.edges.len().to_primitive(),
+                                             max_edges));
         for (const auto &edge : geometry.edges)
             if (auto snapped = edge_on_grid(edge, index))
                 edges_.push(snapped.unwrap());
@@ -302,7 +303,7 @@ class ClipSweep {
             return edge.low;
         });
         auto endpoints = MemoryVector<Grid>::with_capacity_in(edges_.len() * usize(2),
-                                                               memory_allocator(MemoryKind::RenderFrame));
+                                                              memory_allocator(MemoryKind::RenderFrame));
         for (const auto &edge : edges_) {
             endpoints.push(Grid(edge.low));
             endpoints.push(Grid(edge.high));

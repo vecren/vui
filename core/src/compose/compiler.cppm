@@ -133,7 +133,8 @@ struct Invocation {
         auto &call = *static_cast<Invocation *>(address);
         if (!call.retained)
             call.retained = rstd::rc::make_rc_as_in<ComponentParameters, Storage>(
-                vui::compose::detail::composition_allocator(), rstd::move(call.values));
+                vui::compose::detail::composition_allocator(),
+                rstd::move(call.values));
         return call.retained.clone();
     }
     static auto evaluate(void *address) -> Element {
@@ -153,8 +154,7 @@ struct Invocation {
             });
     }
     auto compose(CallSite site) -> Element {
-        return compose_invocation(site, rstd::any::TypeId::of<Tag>(),
-                                  { this, evaluate, retain, restart, Signature::comparable });
+        return compose_invocation(site, rstd::any::TypeId::of<Tag>(), { this, evaluate, retain, restart, Signature::comparable });
     }
 };
 

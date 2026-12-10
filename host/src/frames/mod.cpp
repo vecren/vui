@@ -13,10 +13,14 @@ namespace vui::host::detail {
 namespace {
 auto limit_stage_name(gpu::Stage stage) -> ref<str> {
     switch (stage) {
-    case gpu::Stage::DrawLimit: return "DrawLimit"_str;
-    case gpu::Stage::TextCacheLimit: return "TextCacheLimit"_str;
-    case gpu::Stage::FrameResourceLimit: return "FrameResourceLimit"_str;
-    default: return "unknown"_str;
+    case gpu::Stage::DrawLimit:
+        return "DrawLimit"_str;
+    case gpu::Stage::TextCacheLimit:
+        return "TextCacheLimit"_str;
+    case gpu::Stage::FrameResourceLimit:
+        return "FrameResourceLimit"_str;
+    default:
+        return "unknown"_str;
     }
 }
 
@@ -25,8 +29,7 @@ void warn_frame_limit(gpu::Stage stage, ref<str> details, Serial repeated) {
 #if __is_target_environment(android)
     auto message = rstd::format("frame skipped stage={} {} repeated={}", name, details, repeated);
     const auto bytes = message.as_str()->as_bytes();
-    __android_log_print(ANDROID_LOG_WARN, "Vui", "%.*s", int(bytes.len().to_primitive()),
-                        reinterpret_cast<const char *>(bytes.as_raw_ptr()));
+    __android_log_print(ANDROID_LOG_WARN, "Vui", "%.*s", int(bytes.len().to_primitive()), reinterpret_cast<const char *>(bytes.as_raw_ptr()));
 #else
     rstd::io::eprintln("Vui warning frame skipped stage={} {} repeated={}", name, details, repeated);
 #endif

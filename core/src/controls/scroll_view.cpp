@@ -1954,9 +1954,7 @@ auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, 
                 return false;
             if (auto target = result.unwrap(); target) {
                 if (target->after_layout) {
-                    auto deferred = context.defer_scroll([owner = interaction.owner_, gesture, to_input, device,
-                                                          phase = event.input.scroll_phase, momentum = event.input.momentum,
-                                                          complete = target->after_layout.unwrap()]() mutable -> Point {
+                    auto deferred = context.defer_scroll([owner = interaction.owner_, gesture, to_input, device, phase = event.input.scroll_phase, momentum = event.input.momentum, complete = target->after_layout.unwrap()]() mutable -> Point {
                         auto live = owner.upgrade();
                         if (!live || live->get()->gesture_ != gesture)
                             return {};
@@ -2143,7 +2141,7 @@ void ScrollState::handle(EventContext &context, const RoutedEvent &event) {
 
 auto ScrollState::rebase_offset(UiDocument &ui, Point value) -> Result<empty, UiError> {
     return interaction_ ? interaction_.get()->rebase_offset(value)
-                                  : ui.set_viewport_offset(viewport_, value);
+                        : ui.set_viewport_offset(viewport_, value);
 }
 
 auto ScrollView::rebase_offset(UiDocument &ui, UiId id, Point value) -> Result<empty, UiError> {

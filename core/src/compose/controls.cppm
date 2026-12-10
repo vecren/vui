@@ -80,8 +80,7 @@ template <class F>
 auto button(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F clicked, ButtonStyle appearance = {},
             ButtonOptions options = { .focus_on_press = false },
             rstd::source_location source = rstd::source_location::current()) -> Element {
-    return detail::ordered_button(rstd::move(content), rstd::rc::make_rc<ClickFunction>(rstd::move(clicked)),
-                                  appearance, options, source);
+    return detail::ordered_button(rstd::move(content), rstd::rc::make_rc<ClickFunction>(rstd::move(clicked)), appearance, options, source);
 }
 template <class F>
 auto button(ref<str> title, [[clang::annotate("vui.compose.deferred.v2")]] F clicked, ButtonStyle appearance = {},

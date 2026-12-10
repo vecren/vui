@@ -278,7 +278,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
         shapes.push({ path.unwrap(), transform(shape.transform), shape.bounds, shape.user_viewport, fill.unwrap(), rule(shape.fill_rule), stroke.unwrap(), rstd::move(style), pending_dash, shape.stroke.dash_offset });
     }
     return Ok(Picture(rstd::sync::Arc<Picture::Data>::make_in(rstd::move(allocator),
-        Picture::Data { document, rstd::move(shapes), rstd::move(stops), rstd::move(clips), rstd::move(layers) })));
+                                                              Picture::Data { document, rstd::move(shapes), rstd::move(stops), rstd::move(clips), rstd::move(layers) })));
 }
 
 auto Picture::Data::stroke(const Shape &shape, vecsvg::Size viewport) const -> Result<PathStroke, UiError> {

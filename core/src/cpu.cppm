@@ -1,5 +1,9 @@
-export module vui.cpu;
-export import vui;
+export module vui:cpu;
+import :frame.types;
+import :memory;
+import :paint.path;
+import :types;
+import rstd;
 
 export namespace vui::cpu {
 struct PathOptions {

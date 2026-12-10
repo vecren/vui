@@ -19,7 +19,7 @@ struct SplitLayout {
     auto operator==(const SplitLayout &) const -> bool = default;
     auto shows_divider() const -> bool {
         return axis.divider > 0 && (edge_divider || (axis.leading.visible && axis.trailing.visible &&
-                                                    (!reveal || reveal->shows_divider())));
+                                                     (!reveal || reveal->shows_divider())));
     }
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
@@ -111,8 +111,7 @@ struct SplitLayout {
         if (edge_divider)
             return *edge_divider == SplitSide::Trailing ? main - extent : 0;
         if (preserve_divider_extent)
-            return rstd::cmp::max(Scalar {}, rstd::min(main - extent,
-                                                     geometry.leading + (geometry.divider - extent) / 2));
+            return rstd::cmp::max(Scalar {}, rstd::min(main - extent, geometry.leading + (geometry.divider - extent) / 2));
         return geometry.leading;
     }
 };

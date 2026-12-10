@@ -867,8 +867,7 @@ auto UiSession::plan_frame_impl(FrameClipPolicy clip_policy, mut_ref<FrameDraw[]
         return Err(recorded.unwrap_err());
     if (!document_.frame_current(update_->revision()) || document_.pending_mutations() != usize())
         return Err(FrameError::InvalidContent);
-    return planner_.build_with_overlays(endpoint_.scene(), *surface_, ++frame_id_, clip_policy, draws.deref_mut(),
-                                        overlay);
+    return planner_.build_with_overlays(endpoint_.scene(), *surface_, ++frame_id_, clip_policy, draws.deref_mut(), overlay);
 }
 
 auto UiSession::plan_ui_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) -> Result<UiFrame, FrameError> {

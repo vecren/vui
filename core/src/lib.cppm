@@ -9,7 +9,20 @@ export import :node;
 export import :style;
 export import vectext;
 export import :text;
+export import :l10n;
 export import :image;
+#if LITO_FEAT_IMAGE
+export import :image.reader;
+export import :image.animation;
+export import :image.loader;
+export import :image.async_loader;
+#if LITO_FEAT_IMAGE_HTTP
+export import :image.http;
+#if defined(__linux__) && !defined(__ANDROID__)
+export import :image.http_cache;
+#endif
+#endif
+#endif
 export import :layout;
 export import :paint;
 export import :modifier;
@@ -17,6 +30,7 @@ export import :content;
 export import :scene;
 export import :document;
 export import :frame;
+export import :cpu;
 export import :state;
 export import :input;
 export import :interaction;

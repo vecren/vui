@@ -1,6 +1,6 @@
-module vui.image;
-import :loader;
-import :reader;
+module vui;
+import :image.loader;
+import :image.reader;
 
 using namespace rstd::prelude;
 using rstd::collections::HashMap;

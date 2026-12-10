@@ -4,9 +4,23 @@ import :types;
 
 export namespace vui {
 enum class MemoryKind {
-    ImageEncoded, ImageDecode, ImagePixels, ImageUpload, ImageControl,
-    FramePlan, FramePlanner,
-    Document, Scene, DisplayList, Composition, RenderFrame, RenderCache, Text, Host, CpuRaster, Localization,
+    ImageEncoded,
+    ImageDecode,
+    ImagePixels,
+    ImageUpload,
+    ImageControl,
+    FramePlan,
+    FramePlanner,
+    Document,
+    Scene,
+    DisplayList,
+    Composition,
+    RenderFrame,
+    RenderCache,
+    Text,
+    Host,
+    CpuRaster,
+    Localization,
     VulkanHost,
     Count
 };

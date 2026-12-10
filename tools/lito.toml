@@ -1,12 +1,11 @@
 [package]
-name = "vui-arb"
+name = "vui-tools"
 version.workspace = true
 license.workspace = true
 
 [dependencies]
 rstd-std = { workspace = true }
 rstd-json = { version = "0.1.9" }
-vui-l10n = { workspace = true }
 
 [external-dependencies.pkg-config]
 icu-i18n = { module = "icu-i18n" }

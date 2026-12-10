@@ -1,7 +1,7 @@
 export module vui.examples.gallery:glass;
 import :parts;
 import vui.compose;
-import vui.image;
+import vui;
 import rstd;
 
 namespace examples::gallery::detail {

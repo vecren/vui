@@ -1,8 +1,13 @@
 module;
 #include <rstd/macro.hpp>
-module vui.cpu;
+module vui;
+import :cpu;
+import :frame.types;
+import :memory;
+import :paint.path;
+import :types;
+import rstd;
 import vui.path_geometry;
-import vui;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;

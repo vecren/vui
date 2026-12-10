@@ -68,9 +68,7 @@ auto WindowDriver::wait(Index milliseconds) -> HostEvents {
             extent = window.pixel_extent();
         }
     }
-    return { rstd::move(events.input), events.surface, extent, events.redraw, events.close_requested,
-             events.dropped_input, {}, events.minimized, events.suspended, events.frame_opportunity,
-             events.renderer_wake, rstd::move(events.desktop) };
+    return { rstd::move(events.input), events.surface, extent, events.redraw, events.close_requested, events.dropped_input, {}, events.minimized, events.suspended, events.frame_opportunity, events.renderer_wake, rstd::move(events.desktop) };
 }
 
 struct Application::Execution {
@@ -95,9 +93,7 @@ Application::~Application() {
 auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> {
     if (opened_ || finished_)
         return Err(gpu::Error { gpu::Stage::State });
-    auto opened = window_.open(options.title, options.width, options.height, options.backend, options.decoration,
-                               options.client_shadow, options.client_corner_radius, options.transparency, options.app_id,
-                               options.icon);
+    auto opened = window_.open(options.title, options.width, options.height, options.backend, options.decoration, options.client_shadow, options.client_corner_radius, options.transparency, options.app_id, options.icon);
     if (opened.is_err())
         return opened;
     auto initialized = renderer_.initialize(window_, options.validation, options.readback);

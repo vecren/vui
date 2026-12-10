@@ -1,4 +1,5 @@
-module vui.l10n;
+module vui;
+import :l10n.locale;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -51,14 +52,24 @@ struct Alias {
 
 // CLDR aliases for shipped languages and the common legacy RTL spellings.
 constexpr Alias language_aliases[] {
-    { "cmn"_str, "zh"_str }, { "zho"_str, "zh"_str }, { "chi"_str, "zh"_str },
-    { "eng"_str, "en"_str }, { "deu"_str, "de"_str }, { "ger"_str, "de"_str },
-    { "spa"_str, "es"_str }, { "fra"_str, "fr"_str }, { "fre"_str, "fr"_str },
-    { "rus"_str, "ru"_str }, { "ukr"_str, "uk"_str },
-    { "iw"_str, "he"_str },  { "ji"_str, "yi"_str },
+    { "cmn"_str, "zh"_str },
+    { "zho"_str, "zh"_str },
+    { "chi"_str, "zh"_str },
+    { "eng"_str, "en"_str },
+    { "deu"_str, "de"_str },
+    { "ger"_str, "de"_str },
+    { "spa"_str, "es"_str },
+    { "fra"_str, "fr"_str },
+    { "fre"_str, "fr"_str },
+    { "rus"_str, "ru"_str },
+    { "ukr"_str, "uk"_str },
+    { "iw"_str, "he"_str },
+    { "ji"_str, "yi"_str },
 };
 constexpr Alias region_aliases[] {
-    { "DD"_str, "DE"_str }, { "FX"_str, "FR"_str }, { "UK"_str, "GB"_str },
+    { "DD"_str, "DE"_str },
+    { "FX"_str, "FR"_str },
+    { "UK"_str, "GB"_str },
 };
 
 auto with_alias(ref<str> original, slice<Alias> aliases) -> ref<str> {
@@ -121,7 +132,9 @@ auto parse(ref<str> input) -> Option<LocaleTag> {
         return None();
 
     LocaleTag tag { with_alias(language, slice<Alias>::from_array(language_aliases)),
-                    ""_str, ""_str, ""_str };
+                    ""_str,
+                    ""_str,
+                    ""_str };
     if (equal(tag.language, "zh"_str) && equal(head(rest), "cmn"_str))
         (void)take(rest);
     auto part = head(rest);
@@ -145,21 +158,42 @@ struct Likely {
 // CLDR likelySubtags for shipped languages and common RTL locale defaults.
 // For unlisted languages, do not guess a script or region.
 constexpr Likely likely_subtags[] {
-    { "en"_str, "Latn"_str, "US"_str }, { "de"_str, "Latn"_str, "DE"_str },
-    { "es"_str, "Latn"_str, "ES"_str }, { "fr"_str, "Latn"_str, "FR"_str },
-    { "ru"_str, "Cyrl"_str, "RU"_str }, { "uk"_str, "Cyrl"_str, "UA"_str },
+    { "en"_str, "Latn"_str, "US"_str },
+    { "de"_str, "Latn"_str, "DE"_str },
+    { "es"_str, "Latn"_str, "ES"_str },
+    { "fr"_str, "Latn"_str, "FR"_str },
+    { "ru"_str, "Cyrl"_str, "RU"_str },
+    { "uk"_str, "Cyrl"_str, "UA"_str },
     { "zh"_str, "Hans"_str, "CN"_str },
-    { "ar"_str, "Arab"_str, "EG"_str }, { "fa"_str, "Arab"_str, "IR"_str },
-    { "he"_str, "Hebr"_str, "IL"_str }, { "ur"_str, "Arab"_str, "PK"_str },
-    { "ps"_str, "Arab"_str, "AF"_str }, { "yi"_str, "Hebr"_str, "UA"_str },
-    { "dv"_str, "Thaa"_str, "MV"_str }, { "ckb"_str, "Arab"_str, "IQ"_str },
-    { "sd"_str, "Arab"_str, "PK"_str }, { "ug"_str, "Arab"_str, "CN"_str },
+    { "ar"_str, "Arab"_str, "EG"_str },
+    { "fa"_str, "Arab"_str, "IR"_str },
+    { "he"_str, "Hebr"_str, "IL"_str },
+    { "ur"_str, "Arab"_str, "PK"_str },
+    { "ps"_str, "Arab"_str, "AF"_str },
+    { "yi"_str, "Hebr"_str, "UA"_str },
+    { "dv"_str, "Thaa"_str, "MV"_str },
+    { "ckb"_str, "Arab"_str, "IQ"_str },
+    { "sd"_str, "Arab"_str, "PK"_str },
+    { "ug"_str, "Arab"_str, "CN"_str },
 };
 
 auto traditional_chinese_region(ref<str> region) -> bool {
     constexpr ref<str> regions[] {
-        "AU"_str, "BN"_str, "GB"_str, "GF"_str, "HK"_str, "ID"_str, "MO"_str, "PA"_str,
-        "PF"_str, "PH"_str, "SR"_str, "TH"_str, "TW"_str, "US"_str, "VN"_str,
+        "AU"_str,
+        "BN"_str,
+        "GB"_str,
+        "GF"_str,
+        "HK"_str,
+        "ID"_str,
+        "MO"_str,
+        "PA"_str,
+        "PF"_str,
+        "PH"_str,
+        "SR"_str,
+        "TH"_str,
+        "TW"_str,
+        "US"_str,
+        "VN"_str,
     };
     for (auto value : regions)
         if (equal(region, value))
@@ -197,8 +231,17 @@ auto maximize(LocaleTag tag) -> LocaleTag {
 
 auto right_to_left(ref<str> script) -> bool {
     constexpr ref<str> rtl[] {
-        "Adlm"_str, "Arab"_str, "Hebr"_str, "Mand"_str, "Mend"_str, "Nkoo"_str,
-        "Rohg"_str, "Samr"_str, "Syrc"_str, "Thaa"_str, "Yezi"_str,
+        "Adlm"_str,
+        "Arab"_str,
+        "Hebr"_str,
+        "Mand"_str,
+        "Mend"_str,
+        "Nkoo"_str,
+        "Rohg"_str,
+        "Samr"_str,
+        "Syrc"_str,
+        "Thaa"_str,
+        "Yezi"_str,
     };
     for (auto value : rtl)
         if (equal(script, value))
@@ -224,8 +267,8 @@ auto match(slice<ref<str>> supported, ref<str> preference) -> Option<usize> {
         if (!equal(effective.script, resolved.script))
             continue;
         const unsigned next = equal(effective.region, resolved.region) ? 3
-                              : candidate->region.is_empty()            ? 2
-                                                                        : 1;
+                              : candidate->region.is_empty()           ? 2
+                                                                       : 1;
         if (next > rank) {
             rank = next;
             best = Some(i);
@@ -251,11 +294,17 @@ auto canonical_locale(ref<str> input) -> Result<String, String> {
     const auto tag = parse(input);
     if (!tag)
         return Err(rstd::format("invalid locale '{}'", input));
-    constexpr auto lowercase = [](char c, bool) { return lower(c); };
+    constexpr auto lowercase = [](char c, bool) {
+        return lower(c);
+    };
     String result;
     append_subtag(result, tag->language, lowercase);
-    append_subtag(result, tag->script, [](char c, bool first) { return first ? upper(c) : lower(c); });
-    append_subtag(result, tag->region, [](char c, bool) { return upper(c); });
+    append_subtag(result, tag->script, [](char c, bool first) {
+        return first ? upper(c) : lower(c);
+    });
+    append_subtag(result, tag->region, [](char c, bool) {
+        return upper(c);
+    });
     append_subtag(result, tag->suffix, lowercase);
     return Ok(rstd::move(result));
 }

@@ -683,9 +683,10 @@ class LazyRuntime {
 
     auto publish_requested(Vec<Index> wanted
 #if LITO_FEAT_COMPOSE_STATISTICS
-                           , Vec<Index> probes = {}
+                           ,
+                           Vec<Index> probes = {}
 #endif
-    ) -> Result<empty, UiError> {
+                           ) -> Result<empty, UiError> {
         bool changed = wanted.len() != requested_.len();
         for (usize i {}; !changed && i < wanted.len(); ++i)
             changed = wanted[i] != requested_[i];
@@ -757,7 +758,9 @@ class LazyRuntime {
     auto request_window(Index first_item, Scalar logical, Scalar viewport, Option<ScrollProbe> measure,
                         Option<Index> center_line) -> Result<empty, UiError> {
         if (masonry_)
-            return request_masonry_window(logical, viewport, center_line ? center_line : measure.map([](const ScrollProbe &probe) { return probe.first; }));
+            return request_masonry_window(logical, viewport, center_line ? center_line : measure.map([](const ScrollProbe &probe) {
+                return probe.first;
+            }));
         Vec<Index> wanted;
 #if LITO_FEAT_COMPOSE_STATISTICS
         Vec<Index> probes;
@@ -2315,8 +2318,9 @@ class LazyRuntime {
         }
         probe_changed |= previous_probe != usize();
         normal_changed |= previous_normal != usize();
-        return !probe_changed ? LazyWindowCause::Normal
-                             : normal_changed ? LazyWindowCause::Mixed : LazyWindowCause::ScrollMeasurement;
+        return !probe_changed   ? LazyWindowCause::Normal
+               : normal_changed ? LazyWindowCause::Mixed
+                                : LazyWindowCause::ScrollMeasurement;
     }
 #endif
 
@@ -2339,7 +2343,8 @@ class LazyRuntime {
 #if LITO_FEAT_COMPOSE_STATISTICS
                                              had_probes = !requested_probes_.is_empty(),
 #endif
-                                             slots = rstd::move(window.slots), wrappers = rstd::move(window.wrappers)](CommittedContext &) mutable
+                                             slots = rstd::move(window.slots),
+                                             wrappers = rstd::move(window.wrappers)](CommittedContext &) mutable
                                                 -> ComposeResult<empty> {
             auto live = weak.upgrade();
             if (!live || !live->get()->session_ || live->get()->revision_ != next)
@@ -2721,14 +2726,24 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
     Vec<Element> contents;
     if (slot.kind == LazySlot::Kind::Spare) {
         auto data = detail::component_data<LazyItemTag>(
-            Key(slot.key), [](CompositionContext &) -> Element { return Element {}; }, source, {}, true);
+            Key(slot.key),
+            [](CompositionContext &) -> Element {
+                return Element {};
+            },
+            source,
+            {},
+            true);
         data.get()->retain_native = true;
         contents.push(Element(rstd::move(data)));
     } else {
         const auto index = slot.index;
         auto data = detail::component_data<LazyItemTag>(
-            Key(slot.key), [content, index](CompositionContext &context) { return content.build(index, context); },
-            source, Rc<ComponentParameters>(new LazyItemParameters(content, index)),
+            Key(slot.key),
+            [content, index](CompositionContext &context) {
+                return content.build(index, context);
+            },
+            source,
+            Rc<ComponentParameters>(new LazyItemParameters(content, index)),
             slot.kind == LazySlot::Kind::Prefetched);
         data.get()->activation_reason = RecomposeReason::LazyActivation;
         if (slot.kind == LazySlot::Kind::Prefetched)
@@ -2794,8 +2809,15 @@ static auto make_lazy_layout(LazyContent content, LazyOptions options, bool hori
             const bool cache_wrappers = context.synchronous() && runtime->can_cache_wrappers();
             const bool reuse_wrappers =
                 cache_wrappers && runtime->matches_wrapper_configuration(
-                                      context.session(), content, options, horizontal, grid, masonry, state,
-                                      parent_pin, source);
+                                      context.session(),
+                                      content,
+                                      options,
+                                      horizontal,
+                                      grid,
+                                      masonry,
+                                      state,
+                                      parent_pin,
+                                      source);
             auto window = require(runtime.get()->build_window(runtime, content, options, nested, cache_wrappers, reuse_wrappers, source));
             auto ghosts = runtime->capture_item_changes(context.session().document(), content, window.slots);
             context.on_commit(

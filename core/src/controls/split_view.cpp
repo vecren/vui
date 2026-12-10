@@ -521,9 +521,7 @@ struct SplitState {
                 return;
             const auto leading_floor = collapse_anchors.leading ? drag_floor(*target, SplitSide::Leading) : 0;
             const auto trailing_floor = collapse_anchors.trailing ? drag_floor(*target, SplitSide::Trailing) : 0;
-            grab = Some(Grab { pointer, in.sequence, *target, *point, *viewport, *transform,
-                               session.input().captured(pointer.pointer, pointer.device) == parts.divider,
-                               leading_floor, trailing_floor });
+            grab = Some(Grab { pointer, in.sequence, *target, *point, *viewport, *transform, session.input().captured(pointer.pointer, pointer.device) == parts.divider, leading_floor, trailing_floor });
         } else {
             if (!point || !viewport || *viewport != grab->viewport || *transform != grab->content_to_surface) {
                 (void)discard_grab();
@@ -718,8 +716,7 @@ auto SplitView::pane_status(UiDocument &ui, UiId view, SplitSide side) -> Result
         return Err(UiError::InvalidValue);
     const auto i = SplitState::index(side);
     const auto &pane = state.get()->panes[i.to_primitive()];
-    return Ok(SplitPaneStatus { pane.expanded, state.get()->reveals_pane(i) || pane.completion.alive(),
-                               state.get()->pane_progress(i) });
+    return Ok(SplitPaneStatus { pane.expanded, state.get()->reveals_pane(i) || pane.completion.alive(), state.get()->pane_progress(i) });
 }
 
 auto SplitView::set_expanded(UiDocument &ui, UiId view, SplitSide side, bool expanded, Option<SpringSpec> spring)

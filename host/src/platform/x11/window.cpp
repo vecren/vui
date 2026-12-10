@@ -143,9 +143,7 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
                       ffi::KeyPressMask | ffi::KeyReleaseMask;
     api().XSelectInput(native, window_, event_mask);
     api().XSync(native, 0);
-    (void)state_.open(api().XDisplayString(native), root, window_, supported_atom_, state_atom_, fullscreen_atom_,
-                      wm_state, maximized_horizontal_atom_, maximized_vertical_atom_, move_resize_atom_,
-                      frame_extents_atom_, edge_constraints);
+    (void)state_.open(api().XDisplayString(native), root, window_, supported_atom_, state_atom_, fullscreen_atom_, wm_state, maximized_horizontal_atom_, maximized_vertical_atom_, move_resize_atom_, frame_extents_atom_, edge_constraints);
     (void)displays_.open(api().XDisplayString(native), root, window_, desktop, workarea);
     xi_.open(connection_, window_, root);
     if (decoration != WindowDecoration::System)
@@ -198,8 +196,7 @@ auto X11Window::surface_info() const -> SurfaceInfo {
     info.corners = { radius, radius, radius, radius };
     const auto insets = content_insets();
     if (insets != Insets {})
-        info.presentation = Some(SurfacePresentation { { width_, height_ }, Index(insets.left), Index(insets.top), insets,
-                                                        Some(client_shadow(shadow_style_, focused_)) });
+        info.presentation = Some(SurfacePresentation { { width_, height_ }, Index(insets.left), Index(insets.top), insets, Some(client_shadow(shadow_style_, focused_)) });
     return info;
 }
 
@@ -221,8 +218,7 @@ void X11Window::update_input_region() {
         return;
     const auto insets = content_insets();
     if (insets != Insets {})
-        appearance_.set_input_region(display(), window_, short(insets.left), short(insets.top),
-                                     static_cast<unsigned short>(width()), static_cast<unsigned short>(height()));
+        appearance_.set_input_region(display(), window_, short(insets.left), short(insets.top), static_cast<unsigned short>(width()), static_cast<unsigned short>(height()));
     else
         appearance_.reset_input_region(display(), window_);
 }
@@ -242,10 +238,8 @@ void X11Window::update_appearance() {
     const auto content_width = width(), content_height = height();
     shadow_insets_ = padding;
     ++revision_;
-    const unsigned long extents[] { static_cast<unsigned long>(padding.left), static_cast<unsigned long>(padding.right),
-                                    static_cast<unsigned long>(padding.top), static_cast<unsigned long>(padding.bottom) };
-    api().XChangeProperty(display(), window_, frame_extents_atom_, ffi::XA_CARDINAL, 32, ffi::PropModeReplace,
-                          reinterpret_cast<const unsigned char *>(extents), 4);
+    const unsigned long extents[] { static_cast<unsigned long>(padding.left), static_cast<unsigned long>(padding.right), static_cast<unsigned long>(padding.top), static_cast<unsigned long>(padding.bottom) };
+    api().XChangeProperty(display(), window_, frame_extents_atom_, ffi::XA_CARDINAL, 32, ffi::PropModeReplace, reinterpret_cast<const unsigned char *>(extents), 4);
     update_input_region();
     if (minimum_width_ || minimum_height_)
         update_minimum_hint();
@@ -276,8 +270,7 @@ auto X11Window::resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<em
         return Err(X11WindowError::State);
     if (!width || !height || width > 32768 || height > 32768)
         return Err(X11WindowError::InvalidSize);
-    api().XResizeWindow(display(), window_, width + unsigned(shadow_insets_.left + shadow_insets_.right),
-                        height + unsigned(shadow_insets_.top + shadow_insets_.bottom));
+    api().XResizeWindow(display(), window_, width + unsigned(shadow_insets_.left + shadow_insets_.right), height + unsigned(shadow_insets_.top + shadow_insets_.bottom));
     api().XFlush(connection_.display());
     return Ok(empty {});
 }
@@ -325,8 +318,7 @@ auto X11Window::set_position(int x, int y) -> Result<empty, X11WindowError> {
         return Err(X11WindowError::State);
     const auto insets = content_insets();
     constexpr auto minimum = -2147483647 - 1;
-    api().XMoveWindow(display(), window_, rstd::cmp::max(x, minimum + int(insets.left)) - int(insets.left),
-                      rstd::cmp::max(y, minimum + int(insets.top)) - int(insets.top));
+    api().XMoveWindow(display(), window_, rstd::cmp::max(x, minimum + int(insets.left)) - int(insets.left), rstd::cmp::max(y, minimum + int(insets.top)) - int(insets.top));
     api().XFlush(connection_.display());
     return Ok(empty {});
 }
