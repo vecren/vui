@@ -335,6 +335,6 @@ auto load_spirv_effect(SpirvEffectAsset asset) -> Result<EffectProgram, EffectEr
     }
     if (auto error = check_interface(asset, reflected.module, declarations); error)
         return Err(*error);
-    return Ok(detail::EffectProgramAccess::from_validated(asset.layout, Vec<Word>::from(asset.words), String::make(asset.entry_point)));
+    return Ok(detail::EffectProgramAccess::from_validated(asset.layout, asset.words, asset.entry_point));
 }
 } // namespace vui

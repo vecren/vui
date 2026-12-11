@@ -3857,7 +3857,7 @@ auto UiAssets::custom_pipeline(const EffectProgram &program)
         auto fragment = Box<vk::ShaderSpv>::make();
         fragment->stage = vrento::ShaderType::FRAGMENT;
         fragment->entry_point = String::make(program.entry_point());
-        fragment->spirv = vrento::ShaderCode::from(program.words());
+        fragment->spirv = vrento::ShaderCode::from_shared(vui::detail::EffectProgramAccess::share_words(program));
         description.shader_stages.push(rstd::move(fragment));
         auto recipe = pipelines.RegisterRecipe(rstd::move(description), layouts);
         if (!recipe)
@@ -4509,7 +4509,7 @@ auto Renderer::initialize_impl(SurfaceHost *host, bool validation, bool readback
     Option<mut_ref<dyn<vk::SessionSurfaceFactory>>> surface;
     if (adapter.is_some())
         surface = Some(dyn<vk::SessionSurfaceFactory>::from_ref(*adapter).as_mut_ref());
-    auto created = vk::DeviceSession::create(options, surface, Some(memory_allocator(MemoryKind::VulkanHost)));
+    auto created = vk::DeviceSession::create(options, surface, Some(memory_allocator(MemoryKind::VulkanHost)), memory_allocator(MemoryKind::RenderCache));
     if (created.is_err()) {
         if (adapter.is_some() && adapter->error.is_some())
             return Err(*adapter->error);

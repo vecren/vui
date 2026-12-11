@@ -204,7 +204,7 @@ class EventRouter {
     Serial registration_group_ {};
     bool *group_registered_ {};
     void set_registration_group(Serial group, bool *registered);
-    Vec<Box<Handler>> handlers_;
+    detail::DocumentVector<rstd::rc::Rc<Handler>> handlers_ { detail::document_allocator() };
     Vec<Box<BehaviorEntry>> behaviors_;
     template <class T>
     struct AvailabilityObserver {
@@ -570,7 +570,7 @@ class EventRouter {
         -> Result<empty, InputError>;
     void stage_behavior(BehaviorEdit &edit, Box<BehaviorEntry> entry);
     auto reserve_handler(UiId target) -> Result<ConnectionId, InputError>;
-    void add_handler(Box<Handler> handler, ScopeAccess access);
+    void add_handler(rstd::rc::Rc<Handler> handler, ScopeAccess access);
     void bind_handler(ConnectionId id, const BindingGuard &guard, bool owns_binding);
 
     template <class T>
@@ -667,8 +667,14 @@ class EventRouter {
         if (reserved.is_err())
             return reserved;
         const auto id = reserved.unwrap();
-        auto handler = Box<Callback<F>>::make(id, target, type, phase, rstd::move(callback));
-        add_handler(Box<Handler>::from_raw(rstd::move(handler).into_raw().template cast<Handler>()), access);
+        auto handler = rstd::rc::make_rc_as_in<Handler, Callback<F>>(
+            handlers_.allocator().clone(),
+            id,
+            target,
+            type,
+            phase,
+            rstd::move(callback));
+        add_handler(rstd::move(handler), access);
         return Ok(id);
     }
     template <class F>

@@ -581,7 +581,7 @@ void UiDocument::GeometryObservations::index(Serial key, GeometryObserver &obser
             NodeKey node { *cursor };
             auto entries = by_node.get_mut(node);
             if (!entries) {
-                by_node.insert(node, Subscribers {});
+                by_node.insert(node, Subscribers::make_in(detail::document_allocator()));
                 entries = by_node.get_mut(node);
             }
             unsigned role = *cursor == id ? Endpoint : Ancestor;

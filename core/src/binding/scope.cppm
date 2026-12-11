@@ -2,19 +2,23 @@ export module vui:binding.scope;
 import :runtime.wakeup;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
+using rstd::alloc::SharedAllocator;
 
 export namespace vui {
 struct BindingOwner {
     bool open { true };
     Serial disconnect_revision {};
     Option<FrameWaker> waker;
+    SharedAllocator allocator;
 };
 struct BindingState {
     bool active { true };
     rstd::rc::Weak<BindingOwner> owner;
-    Option<Box<rstd::dyn<rstd::Fn<bool()>>>> available;
-    Option<Box<rstd::dyn<rstd::Fn<void()>>>> on_disconnect;
-    BindingState(rstd::rc::Weak<BindingOwner> source, Option<Box<rstd::dyn<rstd::Fn<bool()>>>> receiver = {})
+    using Check = Box<rstd::dyn<rstd::Fn<bool()>>, SharedAllocator>;
+    using Disconnect = Box<rstd::dyn<rstd::Fn<void()>>, SharedAllocator>;
+    Option<Check> available;
+    Option<Disconnect> on_disconnect;
+    BindingState(rstd::rc::Weak<BindingOwner> source, Option<Check> receiver = {})
         : owner(rstd::move(source)), available(rstd::move(receiver)) {}
     auto alive() const -> bool {
         auto source = owner.upgrade();
@@ -44,8 +48,11 @@ class BindingGuard {
     }
     template <class F>
     void notify_disconnect(F callback) const {
-        if (auto state = state_.upgrade(); state)
-            state->get()->on_disconnect = Some(Box<rstd::dyn<rstd::Fn<void()>>>::make(rstd::move(callback)));
+        if (auto state = state_.upgrade(); state) {
+            if (auto owner = state->get()->owner.upgrade(); owner)
+                state->get()->on_disconnect = Some(
+                    BindingState::Disconnect::make_in(owner->get()->allocator.clone(), rstd::move(callback)));
+        }
     }
 
   public:
@@ -94,12 +101,13 @@ template <class T>
 class BindingReceiver {
     friend class BindingRegistry;
     Rc<T> receiver_;
-    Vec<BindingGuard> guards_;
+    Vec<BindingGuard, SharedAllocator> guards_;
 
   public:
     explicit BindingReceiver(T value) : receiver_(rstd::rc::make_rc<T>(rstd::move(value))) {}
     BindingReceiver(T value, rstd::alloc::SharedAllocator allocator)
-        : receiver_(rstd::rc::make_rc_in<T>(rstd::move(allocator), rstd::move(value))) {}
+        : receiver_(rstd::rc::make_rc_in<T>(allocator.clone(), rstd::move(value))),
+          guards_(rstd::move(allocator)) {}
     BindingReceiver(const BindingReceiver &) = delete;
     ~BindingReceiver() {
         for (const auto &guard : guards_)
@@ -110,18 +118,24 @@ class BindingReceiver {
     auto downgrade() const -> rstd::rc::Weak<T> { return receiver_.downgrade(); }
 };
 class BindingRegistry {
-    Rc<BindingOwner> owner_ { rstd::rc::make_rc<BindingOwner>() };
+    Rc<BindingOwner> owner_;
 
   public:
-    BindingRegistry() = default;
+    BindingRegistry() : BindingRegistry(SharedAllocator {}) {}
+    explicit BindingRegistry(SharedAllocator allocator)
+        : owner_(rstd::rc::make_rc_in<BindingOwner>(allocator.clone(),
+                                                    BindingOwner { .allocator = allocator.clone() })) {}
     BindingRegistry(const BindingRegistry &) = delete;
     ~BindingRegistry() { close(); }
     template <class F>
     auto make(F available) -> Binding {
         if (!owner_.get()->open)
             return {};
-        auto check = Box<rstd::dyn<rstd::Fn<bool()>>>::make(rstd::move(available));
-        return Binding(rstd::rc::make_rc<BindingState>(owner_.downgrade(), Some(rstd::move(check))));
+        auto check = BindingState::Check::make_in(owner_->allocator.clone(), rstd::move(available));
+        return Binding(rstd::rc::make_rc_in<BindingState>(
+            owner_->allocator.clone(),
+            owner_.downgrade(),
+            Some(rstd::move(check))));
     }
     template <class T>
     auto make(rstd::rc::Weak<T> receiver) -> Binding {
@@ -132,7 +146,7 @@ class BindingRegistry {
     auto make() -> Binding {
         if (!owner_->open)
             return {};
-        return Binding(rstd::rc::make_rc<BindingState>(owner_.downgrade()));
+        return Binding(rstd::rc::make_rc_in<BindingState>(owner_->allocator.clone(), owner_.downgrade()));
     }
     template <class T>
     auto make(BindingReceiver<T> &receiver) -> Binding {

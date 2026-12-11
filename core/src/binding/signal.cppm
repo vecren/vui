@@ -1,5 +1,6 @@
 export module vui:binding.signal;
 import :binding.scope;
+import :document.memory;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -10,12 +11,13 @@ template <class Signature>
 class Signal;
 template <class... Args>
 class Signal<void(Args...)> {
+    using CallbackBox = detail::DocumentBox<rstd::dyn<rstd::FnMut<void(Args...)>>>;
     struct Entry {
         Serial id;
         BindingGuard guard;
-        Box<rstd::dyn<rstd::FnMut<void(Args...)>>> callback;
+        CallbackBox callback;
     };
-    Vec<Entry> entries_;
+    detail::DocumentVector<Entry> entries_ { detail::document_allocator() };
     Serial next_ { 1 };
     bool busy_ {}, closed_ {};
 
@@ -39,7 +41,7 @@ class Signal<void(Args...)> {
             F function;
             void operator()(Args... args) { function(rstd::forward<Args>(args)...); }
         };
-        entries_.push({ next_++, binding.guard(), Box<rstd::dyn<rstd::FnMut<void(Args...)>>>::make(Callback { rstd::move(callback) }) });
+        entries_.push({ next_++, binding.guard(), CallbackBox::make_in(entries_.allocator().clone(), Callback { rstd::move(callback) }) });
         return Ok(rstd::move(binding));
     }
     template <class T, class F>
@@ -55,7 +57,7 @@ class Signal<void(Args...)> {
         auto binding = registry.make(receiver);
         auto guard = binding.guard();
         entries_.push(
-            { next_++, guard, Box<rstd::dyn<rstd::FnMut<void(Args...)>>>::make([guard, receiver = rstd::move(receiver), callback = rstd::move(callback)](Args... args) mutable {
+            { next_++, guard, CallbackBox::make_in(entries_.allocator().clone(), [guard, receiver = rstd::move(receiver), callback = rstd::move(callback)](Args... args) mutable {
                   auto value = receiver.upgrade();
                   if (guard.alive() && value.is_some())
                       callback(*value->get(), rstd::forward<Args>(args)...);

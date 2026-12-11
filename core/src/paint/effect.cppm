@@ -44,7 +44,7 @@ struct EffectProgramAccess;
 class EffectProgram {
     struct Data;
     rstd::sync::Arc<Data> data_;
-    EffectProgram(EffectLayout layout, Vec<rstd::uint32_t> words, String entry);
+    explicit EffectProgram(rstd::sync::Arc<Data> data);
     friend struct detail::EffectProgramAccess;
 
   public:
@@ -64,7 +64,9 @@ class EffectProgram {
 namespace detail {
 // Bridge for the render loader only. The caller must first validate the SPIR-V against the layout.
 struct EffectProgramAccess {
-    static auto from_validated(EffectLayout layout, Vec<rstd::uint32_t> words, String entry) -> EffectProgram;
+    using Words = Vec<rstd::uint32_t, ref<rstd::dyn<rstd::alloc::Allocator>>>;
+    static auto from_validated(EffectLayout layout, slice<rstd::uint32_t> words, ref<str> entry) -> EffectProgram;
+    static auto share_words(const EffectProgram &program) -> rstd::sync::Arc<Words>;
 };
 }
 

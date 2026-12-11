@@ -365,7 +365,7 @@ void EventRouter::invoke(const InputSnapshot &update, slice<UiId> nodes, usize i
     auto row = node_routes(event.current);
     if (row)
         for (auto index : row->handlers) {
-            auto *handler = &*handlers_[index];
+            auto *handler = handlers_[index].get();
             ++work_.handlers_examined;
             if (handler->active && (handler->binding.is_none() || handler->binding->alive()) &&
                 handler->id.value < route.cutoff && handler->target == event.current && handler->type == input.type &&
@@ -1576,9 +1576,9 @@ auto EventRouter::reserve_handler(UiId target) -> Result<ConnectionId, InputErro
     return Ok(ConnectionId { owner_, next_handler_++ });
 }
 
-void EventRouter::add_handler(Box<Handler> handler, ScopeAccess access) {
-    handler->access = access;
-    handler->group = registration_group_;
+void EventRouter::add_handler(rstd::rc::Rc<Handler> handler, ScopeAccess access) {
+    handler.get()->access = access;
+    handler.get()->group = registration_group_;
     handlers_.push(rstd::move(handler));
     if (group_registered_)
         *group_registered_ = true;
@@ -1587,9 +1587,9 @@ void EventRouter::add_handler(Box<Handler> handler, ScopeAccess access) {
 void EventRouter::bind_handler(ConnectionId id, const BindingGuard &guard, bool owns_binding) {
     for (auto &handler : handlers_)
         if (handler->id == id) {
-            handler->binding = Some(BindingGuard(guard));
+            handler.get()->binding = Some(BindingGuard(guard));
             if (owns_binding)
-                handler->owns_binding = true;
+                handler.get()->owns_binding = true;
             watch_route_guard(guard);
         }
 }
@@ -1826,7 +1826,7 @@ EventRouter::~EventRouter() {
 auto EventRouter::disconnect(ConnectionId id) -> bool {
     for (auto &handler : handlers_)
         if (handler->id == id && handler->active) {
-            handler->active = false;
+            handler.get()->active = false;
             routes_dirty_ = true;
             prune_requested_ = true;
             if (!busy_)
@@ -2028,7 +2028,7 @@ auto EventRouter::hit_self(const UiVisual &node, Point local, bool ordinary) -> 
     }
     if (ordinary)
         for (auto index : row->handlers) {
-            const auto &entry = *handlers_[index];
+            const auto &entry = *handlers_[index].get();
             if (entry.target == node.id && entry.active && (!entry.binding || entry.binding->alive()))
                 return true;
         }

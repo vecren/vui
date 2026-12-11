@@ -100,7 +100,10 @@ class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
 
     template <class Identity>
     auto describe(Identity identity, source_location source, A... args) const -> Element {
-        auto parameters = Rc<ComponentParameters>(new Parameters(function_, rstd::forward<A>(args)...));
+        auto parameters = rstd::rc::make_rc_as_in<ComponentParameters, Parameters>(
+            detail::composition_allocator(),
+            function_,
+            rstd::forward<A>(args)...);
         auto evaluate = [parameters](CompositionContext &context) mutable {
             return static_cast<Parameters &>(*parameters.get()).evaluate(context);
         };

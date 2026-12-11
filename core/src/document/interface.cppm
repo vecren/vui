@@ -112,7 +112,7 @@ class UiDocument {
     UpdateStats stats_;
     UpdateStats input_stats_;
     bool updating_ {}, painting_ {};
-    BindingRegistry bindings_;
+    BindingRegistry bindings_ { detail::document_allocator() };
     Binding lease_owner_;
     detail::DocumentVector<rstd::rc::Weak<UiTargetState>> value_targets_;
     detail::DocumentVector<UiId> observed_viewports_;
@@ -141,10 +141,17 @@ class UiDocument {
                                Ancestor = 2,
                                ModifierEndpoint = 4,
                                ModifierAncestor = 8 };
-        using Subscribers = rstd::collections::HashMap<Serial, unsigned>;
-        rstd::collections::HashMap<Serial, Rc<GeometryObserver>> observers;
-        rstd::collections::BTreeMap<NodeKey, Subscribers> by_node;
-        rstd::collections::BTreeMap<Serial, bool> pending;
+        using Allocator = rstd::alloc::SharedAllocator;
+        using Subscribers = detail::DocumentMap<Serial, unsigned>;
+        detail::DocumentMap<Serial, Rc<GeometryObserver>> observers {
+            detail::DocumentMap<Serial, Rc<GeometryObserver>>::make_in(detail::document_allocator())
+        };
+        rstd::collections::BTreeMap<NodeKey, Subscribers, Allocator> by_node {
+            rstd::collections::BTreeMap<NodeKey, Subscribers, Allocator>::make_in(detail::document_allocator())
+        };
+        rstd::collections::BTreeMap<Serial, bool, Allocator> pending {
+            rstd::collections::BTreeMap<Serial, bool, Allocator>::make_in(detail::document_allocator())
+        };
         Option<UiUpdate> base;
         Serial next { 1 };
         bool stale {};

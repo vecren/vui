@@ -1,6 +1,7 @@
 module vui;
 import :paint.effect;
 import :paint.display_list;
+import :memory;
 
 using namespace rstd::prelude;
 using rstd::bytes::Bytes;
@@ -8,13 +9,12 @@ using rstd::bytes::Bytes;
 namespace vui {
 struct EffectProgram::Data {
     EffectLayout layout;
-    Vec<rstd::uint32_t> words;
-    String entry;
+    rstd::sync::Arc<detail::EffectProgramAccess::Words> words;
+    rstd::string::SmallStr entry;
     const Serial id { new_session() };
 };
 
-EffectProgram::EffectProgram(EffectLayout layout, Vec<rstd::uint32_t> words, String entry)
-    : data_(rstd::sync::Arc<Data>::make(Data { layout, rstd::move(words), rstd::move(entry) })) {}
+EffectProgram::EffectProgram(rstd::sync::Arc<Data> data) : data_(rstd::move(data)) {}
 EffectProgram::EffectProgram(const EffectProgram &other) : data_(other.data_.clone()) {}
 auto EffectProgram::operator=(const EffectProgram &other) -> EffectProgram & {
     if (this != &other)
@@ -27,13 +27,23 @@ EffectProgram::~EffectProgram() = default;
 
 auto EffectProgram::valid() const -> bool { return bool(data_); }
 auto EffectProgram::layout() const -> EffectLayout { return data_->layout; }
-auto EffectProgram::words() const -> slice<rstd::uint32_t> { return data_->words.as_slice(); }
+auto EffectProgram::words() const -> slice<rstd::uint32_t> { return data_->words->as_slice(); }
 auto EffectProgram::entry_point() const -> ref<str> { return data_->entry.as_str(); }
 auto EffectProgram::id() const -> Serial { return data_ ? data_->id : Serial {}; }
 
-auto detail::EffectProgramAccess::from_validated(EffectLayout layout, Vec<rstd::uint32_t> words, String entry)
+auto detail::EffectProgramAccess::from_validated(EffectLayout layout, slice<rstd::uint32_t> words, ref<str> entry)
     -> EffectProgram {
-    return EffectProgram(layout, rstd::move(words), rstd::move(entry));
+    auto allocator = memory_allocator(MemoryKind::RenderCache);
+    auto stored = MemoryVector<rstd::uint32_t>::with_capacity_in(words.len(), allocator.clone());
+    stored.extend_from_slice(words);
+    auto entry_point = rstd::string::SmallStr::make_in(entry, allocator.clone());
+    return EffectProgram(rstd::sync::Arc<EffectProgram::Data>::make_in(
+        rstd::move(allocator),
+        EffectProgram::Data { layout, rstd::move(stored).into_arc(), rstd::move(entry_point) }));
+}
+
+auto detail::EffectProgramAccess::share_words(const EffectProgram &program) -> rstd::sync::Arc<Words> {
+    return program.data_->words.clone();
 }
 
 auto effect_params(const EffectProgram &program, Bytes uniforms) -> Result<EffectParams, EffectError> {
