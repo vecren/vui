@@ -525,6 +525,22 @@ struct DrawBlockUse {
     FrameDrawPlacement placement;
     bool culled;
 };
+} // namespace
+} // namespace vui::gpu
+
+namespace rstd {
+template <>
+struct Impl<Copy, vui::gpu::PaintItem> {};
+template <>
+struct Impl<Copy, vui::gpu::PreparedDraw> {};
+template <>
+struct Impl<Copy, vui::gpu::DrawBlockUse> {};
+} // namespace rstd
+
+namespace vui::gpu {
+namespace {
+static_assert(Impled<PaintItem, Copy> && Impled<PreparedDraw, Copy> && Impled<DrawBlockUse, Copy>);
+
 class DrawBlockCache {
     struct Context {
         SurfaceInfo surface;
@@ -936,6 +952,7 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
     if (sampled_slots.len() != usize(frame.sources.sampled_count))
         return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass });
     rstd_try(preparation.samples.resolve(pass, bindings, stats));
+    draws.reserve_exact(frame.sources.draws.len());
     const auto views = preparation.samples.views->as_slice();
     const auto view = [&](Index index) -> VkImageView {
         return index == DrawSources::none ? VK_NULL_HANDLE : views[usize(sampled_slots[usize(index)])];
@@ -1433,6 +1450,10 @@ void replay_resolved_block(OwnedFrame &frame, MemoryVector<PaintItem> &items, co
     const auto first = items.len();
     auto path_base = Index(frame.paths.len().to_primitive());
     auto gradient_base = float(frame.gradients.len().to_primitive());
+    if (!block.paths.is_empty())
+        frame.paths.reserve(block.paths.len());
+    if (!block.gradients.is_empty())
+        frame.gradients.reserve(block.gradients.len());
     for (const auto &path : block.paths)
         frame.paths.push(copy_frame_path(path));
     for (const auto &gradient : block.gradients)
@@ -2107,7 +2128,6 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
 auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clips,
                 slice<visibility::ClipCoverage> coverage, float raster_x, float raster_y) -> Result<empty, Error> {
     RasterBounds surface { 0, 0, double(frame.extent.width), double(frame.extent.height) };
-    static_assert(__is_trivially_copyable(PaintItem));
     for (usize pass {}; pass < frame.items.len(); ++pass) {
         auto &items = frame.items[pass];
         Option<visibility::QuadMapping> mapping;

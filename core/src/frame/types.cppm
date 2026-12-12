@@ -392,6 +392,7 @@ class FramePlanner {
         Index mask { no_clip };
         Option<Index> layer_clip;
     };
+    using SaveStack = rstd::vec::SmallVec<Saved, 4, rstd::alloc::SharedAllocator>;
     struct Output : FramePlan::Recording {
         SurfaceInfo surface;
         FramePlanningStats planning;
@@ -469,7 +470,10 @@ class FramePlanner {
     auto clip(const PathClip &value, Transform transform, Index parent) -> Index;
     auto clip(Clip value, Transform transform, Index parent, FrameClipCoverage &scope) -> Index;
     auto append(const RenderScene &scene, RenderScene::NodeView read, Placement parent, Index inherited_clip,
-                FrameClipCoverage scope, Index destination, Index depth, bool retain = false) -> Option<FrameError>;
+                FrameClipCoverage scope, Index destination, Index depth) -> Option<FrameError>;
+    auto append_node(SaveStack &stack, const RenderScene &scene, RenderScene::NodeView read, Placement parent,
+                     Index inherited_clip, FrameClipCoverage scope, Index destination, Index depth, bool retain)
+        -> Option<FrameError>;
 
     friend class UiSession;
     auto build_with_overlays(const RenderScene &, SurfaceInfo, Serial, FrameClipPolicy, mut_ref<FrameDraw[]>,

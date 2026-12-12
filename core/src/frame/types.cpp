@@ -945,7 +945,14 @@ auto FramePlan::content(RenderId node, Serial source_id) const -> Result<Option<
 }
 
 auto FramePlanner::append(const RenderScene &scene, RenderScene::NodeView read, Placement parent, Index inherited_clip,
-                          FrameClipCoverage scope, Index destination, Index depth, bool retain) -> Option<FrameError> {
+                          FrameClipCoverage scope, Index destination, Index depth) -> Option<FrameError> {
+    auto stack = SaveStack::make_in(memory_allocator(MemoryKind::FramePlanner));
+    return append_node(stack, scene, read, parent, inherited_clip, scope, destination, depth, false);
+}
+
+auto FramePlanner::append_node(SaveStack &stack, const RenderScene &scene, RenderScene::NodeView read, Placement parent,
+                               Index inherited_clip, FrameClipCoverage scope, Index destination, Index depth, bool retain)
+    -> Option<FrameError> {
     if (depth_limit_ && depth >= *depth_limit_)
         return Some(FrameError::Limit);
     if (!read)
@@ -989,7 +996,6 @@ auto FramePlanner::append(const RenderScene &scene, RenderScene::NodeView read, 
                            node->children.values().is_empty() && read.replay().local;
     const auto draw_begin = patchable ? output_.passes[usize(target)].draws.len() : usize();
     State state { world, base_clip };
-    auto stack = detail::frame_vector<Saved>(MemoryKind::FramePlanner);
     auto tint_gradient = [](const Option<GradientPaint> &paint, Color tint)
         -> Option<GradientPaint> {
         if (!paint)
@@ -1219,7 +1225,8 @@ auto FramePlanner::append(const RenderScene &scene, RenderScene::NodeView read, 
                 { state.transform * op.as_Children().parent_coordinates, parent.scroll, animated },
                 node->properties);
             for (auto child : node->children.values()) {
-                auto error = append(scene, scene.read_node(child), child_space, state.clip, scope, target, depth + 1, retain || (retain_local_subtrees_ && node->properties.retain_children));
+                auto error = append_node(stack, scene, scene.read_node(child), child_space, state.clip, scope, target,
+                                         depth + 1, retain || (retain_local_subtrees_ && node->properties.retain_children));
                 if (error.is_some())
                     return error;
             }
