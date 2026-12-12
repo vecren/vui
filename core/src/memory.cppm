@@ -46,7 +46,8 @@ struct MemoryStats {
     MemoryPoolStats pools[unsigned(MemoryKind::Count)] {};
     // Mapping statistics cover the shared heap, including any application pools using it.
     Serial mapped_bytes {}, peak_mapped_bytes {}, mappings {}, mapping_allocations {};
-    Serial heap_reserved_bytes {}, heap_retained_bytes {}, heap_free_bytes {}, heap_metadata_bytes {};
+    Serial heap_reserved_bytes {}, heap_retained_bytes {}, heap_free_bytes {}, heap_discarded_free_bytes {};
+    Serial heap_metadata_bytes {};
     // Reserved space in Vui pools outside live blocks.
     Serial pool_free_bytes {};
 };

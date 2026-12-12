@@ -205,6 +205,7 @@ auto memory_stats() -> MemoryStats {
         result.heap_reserved_bytes = stats.reserved_bytes.to_primitive();
         result.heap_retained_bytes = stats.retained_bytes.to_primitive();
         result.heap_free_bytes = stats.free_bytes.to_primitive();
+        result.heap_discarded_free_bytes = stats.discarded_free_bytes.to_primitive();
         result.heap_metadata_bytes = stats.metadata_bytes.to_primitive();
     }
     return result;

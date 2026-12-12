@@ -115,6 +115,8 @@ class ThreadedFrames {
     static void execute(Backend &renderer, bool windowed, gpu::DrawOptions draw,
                         rstd::sync::Arc<Channel> channel) {
         FrameExecutor frames(renderer, windowed, draw);
+        const auto heap = try_memory_heap().unwrap();
+        Serial next_maintenance_ns {};
         MemoryVector<FrameEvent> events { memory_allocator(MemoryKind::Host) };
         Option<FramePacket> packet;
         Serial request {}, revision {}, surface_completed {};
@@ -392,11 +394,17 @@ class ThreadedFrames {
                 channel->changed.notify_all();
                 break;
             }
+            const auto timing = clock();
+            const auto wait = changing_surface || release_pending ? Index(1) : frames.wait_milliseconds(false, timing);
+            // Periodic UI updates can interrupt every idle wait before it times out.
+            if (!control.close && !packet && wait >= 1000 && timing.now_ns >= next_maintenance_ns) {
+                (void)heap.maintain();
+                next_maintenance_ns = timing.now_ns + 1'000'000'000;
+            }
             auto locked = channel->state.lock().unwrap();
             if (locked->control.revision != revision || locked->control.close != control.close ||
                 locked->packet.is_some() || locked->capture.is_some())
                 continue;
-            auto wait = changing_surface || release_pending ? Index(1) : frames.wait_milliseconds(false, clock());
             (void)channel->changed.wait_timeout(locked, rstd::time::Duration::from_millis(rstd::u64(wait ? wait : 1)));
         }
     }

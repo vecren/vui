@@ -276,8 +276,11 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
             Color::from_srgba8(category.red, category.green, category.blue).unwrap()
         };
     }
+    const auto discarded = min(sample.memory.heap_discarded_free_bytes,
+                               min(sample.memory.heap_free_bytes, sample.memory.mapped_bytes));
+    const auto heap_free_bytes = sample.memory.heap_free_bytes - discarded;
     const auto pool_free_bytes =
-        sample.memory.pool_free_bytes + sample.memory.heap_free_bytes + shared_pool_free_bytes + estimated_pool_free_bytes;
+        sample.memory.pool_free_bytes + heap_free_bytes + shared_pool_free_bytes + estimated_pool_free_bytes;
     ram_entries_.push({ "Pool free"_str, pool_free_bytes, Color::from_srgba8(0x62, 0x6e, 0x81).unwrap(), estimated_pool_free_bytes != 0 });
     Option<Serial> anonymous_total;
     if (sample.resident_memory && sample.resident_memory->breakdown && sample.resident_memory->breakdown->is_Linux()) {
@@ -288,8 +291,8 @@ auto DiagnosticsOverlay::draw(const SurfaceInfo &surface, Insets insets, const D
     }
     auto ram_bar_bytes = live_bytes + pool_free_bytes;
     if (anonymous_total) {
-        // Allocator mappings may include pages without backing, so this remainder is an estimate.
-        const auto other_bytes = *anonymous_total - min(*anonymous_total, mapped_bytes);
+        // Even after excluding discarded pages, mappings can still include untouched pages.
+        const auto other_bytes = *anonymous_total - min(*anonymous_total, mapped_bytes - discarded);
         ram_entries_.push({ "Other"_str, other_bytes, Color::from_srgba8(0x87, 0x90, 0x9d).unwrap(), true });
         ram_bar_bytes = max(*anonymous_total, ram_bar_bytes + other_bytes);
     }
