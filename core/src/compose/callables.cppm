@@ -162,6 +162,7 @@ class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
         return describe(compiler::identity(site), site.source, rstd::forward<A>(args)...);
     }
     auto same_instance(const ContentFor &other) const -> bool { return function_.get() == other.function_.get(); }
+    auto operator==(const ContentFor &other) const -> bool { return same_instance(other); }
 };
 using Content = ContentFor<>;
 
@@ -226,6 +227,7 @@ class [[clang::annotate("vui.compose.action.v2")]] Action<R(A...)> {
         return function.get()->invoke->operator()(rstd::forward<A>(args)...);
     }
     auto same_instance(const Action &other) const -> bool { return function_.get() == other.function_.get(); }
+    auto operator==(const Action &other) const -> bool { return same_instance(other); }
 };
 
 namespace compiler {
@@ -252,6 +254,7 @@ class OptionalCallback {
     Option<Handle> value_;
     OptionalCallback() = default;
     explicit OptionalCallback(Handle value) : value_(Some(rstd::move(value))) {}
+    explicit OptionalCallback(Option<Handle> value) : value_(rstd::move(value)) {}
     OptionalCallback(const OptionalCallback &other) : value_(other.copy()) {}
     OptionalCallback(OptionalCallback &&) = default;
     auto operator=(const OptionalCallback &other) -> OptionalCallback & {
@@ -268,6 +271,7 @@ class OptionalCallback {
     explicit operator bool() const { return is_some(); }
     auto operator*() const & -> const Handle & { return *value_; }
     auto operator->() const & -> const Handle * { return &*value_; }
+    auto operator==(const OptionalCallback &other) const -> bool { return same_instance(other); }
     auto same_instance(const OptionalCallback &other) const -> bool {
         return is_some() == other.is_some() && (!value_ || value_->same_instance(*other));
     }
@@ -291,6 +295,7 @@ class OptionalAction<R(A...)> : public compiler::OptionalCallback<Action<R(A...)
   public:
     OptionalAction() = default;
     OptionalAction(Handle action) : Base(rstd::move(action)) {}
+    OptionalAction(Option<Handle> action) : Base(rstd::move(action)) {}
     template <class F>
         requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, Handle> && compiler::ActionBody<F, R, A...>)
     OptionalAction([[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F callback)
@@ -312,6 +317,7 @@ class [[clang::annotate("vui.compose.content.type.v2")]] OptionalContentFor
   public:
     OptionalContentFor() = default;
     OptionalContentFor(Handle content) : Base(rstd::move(content)) {}
+    OptionalContentFor(Option<Handle> content) : Base(rstd::move(content)) {}
     template <class F>
         requires compiler::SlotBody<F, A...>
     OptionalContentFor([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body)

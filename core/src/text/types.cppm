@@ -85,6 +85,7 @@ class TextFormatValue {
         language_ = rstd::move(other.language_);
         return *this;
     }
+    auto operator==(const TextFormatValue &other) const -> bool { return view() == other.view(); }
     auto view() const [[clang::lifetimebound]] -> TextFormat {
         auto format = format_;
         if (family_)

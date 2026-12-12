@@ -21,6 +21,7 @@ class Modifier {
     auto is_empty() const -> bool { return elements().is_empty(); }
     auto clone() const -> Modifier { return *this; }
     auto eq(const Modifier &other) const noexcept -> bool;
+    auto operator==(const Modifier &other) const noexcept -> bool { return eq(other); }
     auto ne(const Modifier &other) const noexcept -> bool { return !eq(other); }
 
     auto then(const Modifier &other) const & -> Modifier;
