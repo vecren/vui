@@ -242,10 +242,15 @@ auto TextEdit::create(ref<str> text, TextEditOptions options) -> Result<TextEdit
     auto end = Index(prepared.text()->len().to_primitive());
     auto allocator = memory_allocator(MemoryKind::Text);
     auto data = Storage::make_in(allocator.clone(), options);
-    auto cell = data->graph.cell(TextEditState { prepared, prepared, { end, end }, {}, {}, end });
+    auto initialized = state::ObservationBatch::begin(data->graph.view());
+    if (initialized.is_err())
+        return Err(edit_error(initialized.unwrap_err()));
+    auto batch = rstd::move(initialized).unwrap();
+    auto cell = batch.cell(TextEditState { prepared, prepared, { end, end }, {}, {}, end });
     if (cell.is_err())
         return Err(edit_error(cell.unwrap_err()));
     data->cell = Some(rstd::move(cell).unwrap());
+    batch.publish();
     return Ok(TextEdit(rstd::rc::make_rc_in<Storage>(rstd::move(allocator), rstd::move(data))));
 }
 auto TextEdit::impl() -> Impl & { return *data_.get()->get(); }

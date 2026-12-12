@@ -47,18 +47,23 @@ auto prepare_observation(LazyStateData &data) -> Result<empty, state::StateError
     if (data.observation)
         return Ok(empty {});
     auto observation = rstd::rc::make_rc<LazyStateObservation>();
-    auto layout = observation.get()->graph.cell(data.info, same_layout);
+    auto initialized = state::ObservationBatch::begin(observation.get()->graph.view());
+    if (initialized.is_err())
+        return Err(initialized.unwrap_err());
+    auto batch = rstd::move(initialized).unwrap();
+    auto layout = batch.cell(data.info, same_layout);
     if (layout.is_err())
         return Err(layout.unwrap_err());
-    auto index = observation.get()->graph.cell(data.info.first_visible_index);
+    auto index = batch.cell(data.info.first_visible_index);
     if (index.is_err())
         return Err(index.unwrap_err());
-    auto availability = observation.get()->graph.cell(scroll_availability(data.info));
+    auto availability = batch.cell(scroll_availability(data.info));
     if (availability.is_err())
         return Err(availability.unwrap_err());
     observation.get()->layout = Some(layout.unwrap());
     observation.get()->first_index = Some(index.unwrap());
     observation.get()->availability = Some(availability.unwrap());
+    batch.publish();
     data.observation = rstd::move(observation);
     return Ok(empty {});
 }

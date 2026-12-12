@@ -553,14 +553,14 @@ class ObservationBatch {
     auto ready() const -> Result<empty, StateError>;
     void finish_reads();
     void publish();
-    template <class T>
-    auto cell(T initial) -> Result<Cell<T>, StateError> {
+    template <class T, class Equal = ValueEqual>
+    auto cell(T initial, Equal equal = {}) -> Result<Cell<T>, StateError> {
         if (!reading_)
             return Err(StateError::Reentrant);
         auto available = ready();
         if (available.is_err())
             return Err(available.unwrap_err());
-        auto allocated = allocate_node<T>(data_, ValueEqual {}, {}, true);
+        auto allocated = allocate_node<T>(data_, rstd::move(equal), {}, true);
         if (allocated.is_err())
             return Err(allocated.unwrap_err());
         auto node = allocated.unwrap();
