@@ -148,6 +148,15 @@ struct CommitReport {
     Serial comparisons {}, skipped {};
     usize visited_groups {};
 };
+struct ComponentSource {
+    rstd::source_location source;
+    const char *name {};
+};
+struct NodeSource {
+    rstd::source_location element;
+    // From the innermost committed component to the root.
+    Vec<ComponentSource> components;
+};
 struct ComposeDiagnostics {
     Vec<ComposeError> entries;
     Serial omitted {};

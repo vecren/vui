@@ -317,6 +317,7 @@ class SlotTable {
         return Serial(reinterpret_cast<rstd::uintptr_t>(link));
     }
     auto group(Serial anchor) const -> const ComposeInstance *;
+    auto node_source(UiId node) const -> Option<NodeSource>;
     auto mutable_group(Serial anchor) -> ComposeInstance *;
     auto invalidations() const { return invalidations_.iter(); }
     auto stamp(Serial anchor) const -> Serial;
@@ -947,6 +948,8 @@ class Composition {
     void retry_effects();
     auto last_result() const -> Option<ComposeResult<CommitReport>>;
     auto take_diagnostics() -> ComposeDiagnostics;
+    // Scans committed slots on demand. Unowned and stale node IDs have no source.
+    auto node_source(UiId node) const -> Option<NodeSource>;
     auto start_statistics(StatisticsOptions = {}) -> Option<StatisticsSession>;
     // Reconfiguring clears buffered entries. Zero disables tracing.
     void enable_recompose_trace(usize capacity = usize(4096));

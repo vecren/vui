@@ -114,8 +114,9 @@ void UiDocument::apply_layout_requests() {
     }
 }
 
-auto UiDocument::layout_failure(UiId id, LayoutIssue issue, UiError error) -> Option<UiError> {
-    layout_diagnostics_.push(LayoutDiagnostic { id, issue });
+auto UiDocument::layout_failure(LayoutDiagnostic diagnostic, UiError error) -> Option<UiError> {
+    const auto id = diagnostic.node;
+    layout_diagnostics_.push(rstd::move(diagnostic));
     dirty_measure(id);
     return Some(error);
 }
@@ -167,7 +168,8 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
         if (error.is_some() && *error != UiError::LayoutPending)
             return Err(*error);
         if (index >= child_count() || !constraints.valid()) {
-            error = intrinsic ? Some(UiError::InvalidValue) : document.layout_failure(id, LayoutIssue::InvalidChild);
+            error = intrinsic ? Some(UiError::InvalidValue)
+                              : document.layout_failure({ id, LayoutIssue::InvalidChild, "measure_child"_str, index >= child_count() ? "out_of_bounds"_str : "invalid_constraints"_str, Some(usize(index)) });
             return Err(*error);
         }
         const auto child = node.children[index];
@@ -188,7 +190,8 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
         if (error)
             return Err(*error);
         if (index >= child_count() || effective_style(*document.resolve(node.children[index])).visible) {
-            error = intrinsic ? Some(UiError::InvalidValue) : document.layout_failure(id, LayoutIssue::InvalidChild);
+            error = intrinsic ? Some(UiError::InvalidValue)
+                              : document.layout_failure({ id, LayoutIssue::InvalidChild, "skip_hidden_child"_str, index >= child_count() ? "out_of_bounds"_str : "visible_child"_str, Some(usize(index)) });
             return Err(*error);
         }
         visited[index] = true;
@@ -209,11 +212,11 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
         if (!intrinsic)
             document.request_layout(id);
     }
-    auto complete() -> bool {
-        for (auto done : visited)
-            if (!done)
-                return false;
-        return true;
+    auto missing_child() const -> Option<usize> {
+        for (usize index {}; index < visited.len(); ++index)
+            if (!visited[index])
+                return Some(usize(index));
+        return None();
     }
 };
 
@@ -256,7 +259,7 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
         if (error.is_some())
             return Err(*error);
         if (index >= child_count()) {
-            error = document.layout_failure(id, LayoutIssue::InvalidChild);
+            error = document.layout_failure({ id, LayoutIssue::InvalidChild, "desired_child"_str, "out_of_bounds"_str, Some(usize(index)) });
             return Err(*error);
         }
         return Ok(Size(document.resolve(node.children[index])->desired));
@@ -304,13 +307,19 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
         return Ok(empty {});
     }
     void request_paint() override { node.paint_dirty = true; }
+    auto invalid_child(usize index, ref<str> operation, ref<str> reason) -> Result<empty, UiError> {
+        if (index >= child_count())
+            reason = "out_of_bounds"_str;
+        else if (visited[index])
+            reason = "already_placed"_str;
+        error = document.layout_failure({ id, LayoutIssue::InvalidChild, operation, reason, Some(usize(index)) });
+        return Err(*error);
+    }
     auto arrange_child(usize index, Rect slot) -> Result<empty, UiError> override {
         if (error.is_some())
             return Err(*error);
-        if (index >= child_count() || visited[index] || !slot.valid()) {
-            error = document.layout_failure(id, LayoutIssue::InvalidChild);
-            return Err(*error);
-        }
+        if (index >= child_count() || visited[index] || !slot.valid())
+            return invalid_child(index, "arrange_child"_str, "invalid_slot"_str);
         slot.x += padding;
         slot.y += padding;
         error = document.arrange(node.children[index], slot);
@@ -322,10 +331,8 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
     auto place_child(usize index, LayoutPlacement placement) -> Result<empty, UiError> override {
         if (error.is_some())
             return Err(*error);
-        if (index >= child_count() || visited[index] || !placement.valid()) {
-            error = document.layout_failure(id, LayoutIssue::InvalidChild);
-            return Err(*error);
-        }
+        if (index >= child_count() || visited[index] || !placement.valid())
+            return invalid_child(index, "place_child"_str, "invalid_placement"_str);
         placement.slot.x += padding;
         placement.slot.y += padding;
         auto child = node.children[index];
@@ -341,16 +348,14 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
     auto skip_hidden_child(usize index) -> Result<empty, UiError> override {
         if (error)
             return Err(*error);
-        if (index >= child_count() || visited[index] || effective_style(*document.resolve(node.children[index])).visible) {
-            error = document.layout_failure(id, LayoutIssue::InvalidChild);
-            return Err(*error);
-        }
+        if (index >= child_count() || visited[index] || effective_style(*document.resolve(node.children[index])).visible)
+            return invalid_child(index, "skip_hidden_child"_str, "visible_child"_str);
         visited[index] = true;
         return Ok(empty {});
     }
     auto set_clip(Clip clip) -> Result<empty, UiError> override {
         if (!clip.valid()) {
-            error = document.layout_failure(id, LayoutIssue::InvalidChild);
+            error = document.layout_failure({ id, LayoutIssue::InvalidChild, "set_clip"_str, "invalid_clip"_str });
             return Err(*error);
         }
         clip.shape.bounds.x += padding;
@@ -360,11 +365,11 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
         return Ok(empty {});
     }
     void request_layout() override { document.request_layout(id); }
-    auto complete() -> bool {
-        for (auto done : visited)
-            if (!done)
-                return false;
-        return true;
+    auto missing_child() const -> Option<usize> {
+        for (usize index {}; index < visited.len(); ++index)
+            if (!visited[index])
+                return Some(usize(index));
+        return None();
     }
 };
 
@@ -543,9 +548,9 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
                                                                          : node->children.as_slice();
     const auto kind = preview ? preview->kind : entry ? entry->kind
                                                       : node->kind;
-    auto fail = [&](LayoutIssue issue, UiError error = UiError::LayoutFailed) -> Result<Size, UiError> {
+    auto fail = [&](LayoutIssue issue, ref<str> reason, UiError error = UiError::LayoutFailed, Option<usize> child = {}) -> Result<Size, UiError> {
         if (!intrinsic && !Draft)
-            layout_failure(id, issue, error);
+            layout_failure({ id, issue, "measure"_str, reason, child }, error);
         return Err(error);
     };
     Size desired;
@@ -670,15 +675,15 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
     if ((node && node->layout_strategy) || kind == LayoutKind::Custom ||
         (kind == LayoutKind::Item && !children.is_empty())) {
         if (Draft || !node->layout_strategy)
-            return fail(LayoutIssue::Strategy);
+            return fail(LayoutIssue::Strategy, "missing_strategy"_str);
         MeasureContext context(*this, *node, id, intrinsic);
         auto result = (*node->layout_strategy)->measure(context, inner);
         if (context.error.is_some())
             return Err(*context.error);
         if (result.is_err())
-            return fail(LayoutIssue::Strategy, result.unwrap_err());
-        if (!context.complete())
-            return fail(LayoutIssue::MissingChild);
+            return fail(LayoutIssue::Strategy, "strategy_error"_str, result.unwrap_err());
+        if (auto index = context.missing_child())
+            return fail(LayoutIssue::MissingChild, "unmeasured"_str, UiError::LayoutFailed, index);
         desired = result.unwrap();
     } else {
         const bool row = kind == LayoutKind::Row;
@@ -768,7 +773,7 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
             desired.height += gaps;
     }
     if (!desired.valid())
-        return fail(LayoutIssue::Strategy, UiError::InvalidValue);
+        return fail(LayoutIssue::Strategy, "invalid_size"_str, UiError::InvalidValue);
     const Size constrained { bounded(desired.width, inner.min_width, inner.max_width),
                              bounded(desired.height, inner.min_height, inner.max_height) };
     if (!intrinsic && !Draft)
@@ -827,7 +832,7 @@ auto UiDocument::premeasure_detached(UiId id, LayoutConstraints constraints) -> 
 
 auto UiDocument::measure(UiId id, LayoutConstraints available) -> Option<UiError> {
     if (++layout_work_ > 1'000'000)
-        return layout_failure(id, LayoutIssue::Limit, UiError::Limit);
+        return layout_failure({ id, LayoutIssue::Limit, "measure"_str, "work_limit"_str }, UiError::Limit);
     auto &node = *resolve(id);
     if (!node.measure_dirty && node.measure_constraints == Some(available)) {
         ++stats_.measure_cache_hits;
@@ -921,7 +926,7 @@ auto UiDocument::measure_node_impl(UiId id, LayoutConstraints available, bool in
         if (viewport.requires_bounds &&
             ((viewport.axes.horizontal && !inner.max_width) || (viewport.axes.vertical && !inner.max_height))) {
             if (!intrinsic)
-                layout_failure(id, LayoutIssue::ConstraintConflict, UiError::InvalidValue);
+                layout_failure({ id, LayoutIssue::ConstraintConflict, "measure"_str, "unbounded_viewport"_str }, UiError::InvalidValue);
             return Err(UiError::InvalidValue);
         }
         // Descendants normally see an unbounded scroll axis, so its resize would hit their measure cache.
@@ -943,7 +948,7 @@ auto UiDocument::measure_node_impl(UiId id, LayoutConstraints available, bool in
     if (content.is_err()) {
         if (!intrinsic && !Draft && content.unwrap_err() != UiError::LayoutPending && !node->modifiers.is_empty() &&
             !layout_diagnostics_.last_failure_on(id))
-            layout_failure(id, LayoutIssue::Strategy, content.unwrap_err());
+            layout_failure({ id, LayoutIssue::Strategy, "measure_modifier"_str, "content_error"_str }, content.unwrap_err());
         return content;
     }
     auto desired = content.unwrap();
@@ -951,7 +956,7 @@ auto UiDocument::measure_node_impl(UiId id, LayoutConstraints available, bool in
     desired.height += 2 * style.padding;
     if (!desired.valid()) {
         if (!intrinsic && !Draft)
-            layout_failure(id, LayoutIssue::Strategy, UiError::InvalidValue);
+            layout_failure({ id, LayoutIssue::Strategy, "measure"_str, "invalid_padded_size"_str }, UiError::InvalidValue);
         return Err(UiError::InvalidValue);
     }
     const auto *viewport = node && node->viewport ? &**node->viewport : nullptr;
@@ -984,9 +989,9 @@ auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform 
         if (context.error.is_some())
             return context.error;
         if (result.is_err())
-            return layout_failure(id, LayoutIssue::Strategy, result.unwrap_err());
-        if (!context.complete())
-            return layout_failure(id, LayoutIssue::MissingChild);
+            return layout_failure({ id, LayoutIssue::Strategy, "arrange"_str, "strategy_error"_str }, result.unwrap_err());
+        if (auto index = context.missing_child())
+            return layout_failure({ id, LayoutIssue::MissingChild, "arrange"_str, "unplaced"_str, index });
         if (!context.text_links)
             node.layout_text_links = None();
         else if (node.layout_text_links)
@@ -1053,9 +1058,9 @@ auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform 
 auto UiDocument::arrange(UiId id, Rect slot, Option<LayoutPlacement> mapped,
                          Option<DocumentCrossAlignment> cross_alignment) -> Option<UiError> {
     if (++layout_work_ > 1'000'000)
-        return layout_failure(id, LayoutIssue::Limit, UiError::Limit);
+        return layout_failure({ id, LayoutIssue::Limit, "arrange"_str, "work_limit"_str }, UiError::Limit);
     if (!slot.valid())
-        return layout_failure(id, LayoutIssue::Strategy, UiError::InvalidValue);
+        return layout_failure({ id, LayoutIssue::Strategy, "arrange"_str, "invalid_slot"_str }, UiError::InvalidValue);
     auto &node = *resolve(id);
     if (!node.arrange_dirty && !node.subtree_arrange_dirty && node.arranged_slot == Some(slot) &&
         node.arranged_cross_alignment == cross_alignment &&
@@ -1123,7 +1128,7 @@ auto UiDocument::arrange(UiId id, Rect slot, Option<LayoutPlacement> mapped,
                 : arrange_modifier(id, usize(), inner, Transform { 1, 0, 0, 1, style.padding, style.padding });
         if (error.is_some()) {
             if (*error != UiError::LayoutPending && !node.modifiers.is_empty())
-                return layout_failure(id, LayoutIssue::Strategy, *error);
+                return layout_failure({ id, LayoutIssue::Strategy, "arrange_modifier"_str, "content_error"_str }, *error);
             return error;
         }
     }

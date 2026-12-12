@@ -131,6 +131,23 @@ auto SlotTable::group(Serial anchor) const -> const ComposeInstance * {
     return found ? **found : nullptr;
 }
 
+auto SlotTable::node_source(UiId node) const -> Option<NodeSource> {
+    auto entries = groups_.values();
+    while (auto entry = entries.next()) {
+        const auto &instance = ***entry;
+        if (!instance.id || *instance.id != node)
+            continue;
+        NodeSource trace { instance.element.data().source, {} };
+        for (auto *parent = group(instance.parent); parent; parent = group(parent->parent)) {
+            const auto &data = parent->element.data();
+            if (data.kind == ElementKind::Component)
+                trace.components.push({ data.source, data.diagnostic_call_name() });
+        }
+        return Some(rstd::move(trace));
+    }
+    return None();
+}
+
 auto SlotTable::mutable_group(Serial anchor) -> ComposeInstance * {
     auto found = groups_.get(anchor);
     return found ? **found : nullptr;
@@ -1826,9 +1843,7 @@ auto CompositionRuntime::perform(UiSession &session, ComposeBuild &build) -> Com
         data.get()->component_type = rstd::any::TypeId::of<RootTag>();
         data.get()->view = content_;
         data.get()->source = content_source_;
-#if LITO_FEAT_COMPOSE_STATISTICS
         data.get()->diagnostic_label = "WindowRoot";
-#endif
         return Element(rstd::move(data));
     }();
     auto built = build.reconcile(rstd::move(content), root.clone(), force);
@@ -3106,6 +3121,12 @@ void Composition::invalidate() {
 void Composition::retry_effects() {
     if (runtime_)
         runtime_.get()->retry_effects();
+}
+
+auto Composition::node_source(UiId node) const -> Option<NodeSource> {
+    if (!runtime_ || runtime_->signal->closed || !node.valid() || node.session != runtime_->mount_.session)
+        return None();
+    return runtime_->slots_->node_source(node);
 }
 
 auto Composition::take_diagnostics() -> ComposeDiagnostics {

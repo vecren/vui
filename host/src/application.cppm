@@ -37,7 +37,9 @@ class Application {
     gpu::PresentMode presentation_ { gpu::PresentMode::Fifo };
     bool opened_ {}, running_ {}, finished_ {};
     using WakeCallback = dyn<rstd::FnMut<Result<bool, UiError>(const HostEvents &)>>;
-    auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake) -> Result<RunStats, RunError>;
+    using ErrorCallback = dyn<rstd::FnMut<void(const RunError &)>>;
+    auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake, mut_ref<ErrorCallback> before_error_close)
+        -> Result<RunStats, RunError>;
 
   public:
     Application();
@@ -68,10 +70,12 @@ class Application {
     auto request_capture(CaptureSelection selection) -> Result<Serial, FrameRequestError>;
     auto snapshot() -> RenderSnapshot;
     // The optional wake callback drains application work before scheduling. Return true to require an advance.
-    template <class Hooks, class Wake = detail::AdvanceOnWake>
+    // A failed pump notifies the caller synchronously before closing the session and releasing its UI tree.
+    template <class Hooks, class Wake = detail::AdvanceOnWake, class BeforeErrorClose = detail::IgnoreRunError>
         requires rstd::Impled<Hooks, RunHooks>
-    auto run(Hooks &hooks, Wake &&wake = {}) -> Result<RunStats, RunError> {
-        return run_with_hooks(dyn<RunHooks>::from_ref(hooks).as_mut_ref(), WakeCallback::from_ref(wake).as_mut_ref());
+    auto run(Hooks &hooks, Wake &&wake = {}, BeforeErrorClose &&before_error_close = {}) -> Result<RunStats, RunError> {
+        return run_with_hooks(dyn<RunHooks>::from_ref(hooks).as_mut_ref(), WakeCallback::from_ref(wake).as_mut_ref(),
+                              ErrorCallback::from_ref(before_error_close).as_mut_ref());
     }
 };
 } // namespace vui::host

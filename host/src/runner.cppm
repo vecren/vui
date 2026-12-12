@@ -84,6 +84,9 @@ namespace detail {
 struct AdvanceOnWake {
     auto operator()(const HostEvents &) const -> Result<bool, UiError> { return Ok(true); }
 };
+struct IgnoreRunError {
+    void operator()(const RunError &) const {}
+};
 }
 template <class Frames>
 class SessionRunner {
@@ -282,9 +285,10 @@ class SessionRunner {
         finished_ = stopped;
         return Ok(!stopped);
     }
-    template <class Driver, class Hooks, class Wake = detail::AdvanceOnWake>
+    template <class Driver, class Hooks, class Wake = detail::AdvanceOnWake, class BeforeErrorClose = detail::IgnoreRunError>
         requires rstd::Impled<Driver, HostDriver> && rstd::Impled<Hooks, RunHooks>
-    auto run(Driver &driver, Hooks &hooks, Wake &&wake = {}) -> Result<RunStats, RunError> {
+    auto run(Driver &driver, Hooks &hooks, Wake &&wake = {}, BeforeErrorClose &&before_error_close = {})
+        -> Result<RunStats, RunError> {
         if (running_ || finished_ || driving_)
             return Err(RunError { RunStage::State });
         driving_ = true;
@@ -301,6 +305,8 @@ class SessionRunner {
                                           hooks,
                                           wake);
             if (result.is_err()) {
+                auto error = result.unwrap_err();
+                before_error_close(static_cast<const RunError &>(error));
                 (void)session_.close();
                 frames_.close();
                 while (!frames_.status().closed) {
@@ -311,7 +317,7 @@ class SessionRunner {
                     (void)platform.wait(1);
                 }
                 finished_ = true;
-                return fail(result.unwrap_err());
+                return fail(rstd::move(error));
             }
             if (!result.unwrap())
                 return Ok(stats_);
@@ -330,9 +336,10 @@ class Runner {
     void set_frame_interval(Serial value) { runner_.set_frame_interval(value); }
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> { return runner_.set_present_mode(mode); }
     auto stats() const -> RunStats { return runner_.stats(); }
-    template <class Driver, class Hooks, class Wake = detail::AdvanceOnWake>
-    auto run(Driver &driver, Hooks &hooks, Wake &&wake = {}) -> Result<RunStats, RunError> {
-        return runner_.run(driver, hooks, wake);
+    template <class Driver, class Hooks, class Wake = detail::AdvanceOnWake, class BeforeErrorClose = detail::IgnoreRunError>
+    auto run(Driver &driver, Hooks &hooks, Wake &&wake = {}, BeforeErrorClose &&before_error_close = {})
+        -> Result<RunStats, RunError> {
+        return runner_.run(driver, hooks, wake, before_error_close);
     }
 };
 } // namespace vui::host

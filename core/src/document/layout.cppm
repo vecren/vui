@@ -52,6 +52,7 @@ class DocumentLayoutDiagnostics {
         failures_.truncate(size);
         combined_ = None();
     }
+    auto failures() const -> slice<LayoutDiagnostic> { return failures_.as_slice(); }
     auto view() const -> slice<LayoutDiagnostic> {
         if (conflicts_.is_empty())
             return failures_.as_slice();

@@ -1,6 +1,7 @@
 module vui;
 import :document.interface;
 using namespace rstd::prelude;
+using namespace rstd::literals;
 using rstd::rc::Rc;
 
 namespace vui {
@@ -207,7 +208,7 @@ auto UiDocument::dispatch_subcompositions() -> Result<usize, UiError> {
 
 void UiDocument::report_subcomposition_limit() {
     for (const auto &request : subcomposition_requests())
-        layout_diagnostics_.push({ request.target, LayoutIssue::Limit });
+        layout_diagnostics_.push({ request.target, LayoutIssue::Limit, "subcompose"_str, "request_limit"_str });
 }
 
 void UiDocument::close_subcompositions() {

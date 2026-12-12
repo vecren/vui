@@ -541,7 +541,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, detail::DocumentVect
             }
         }
         if (layout_dirty_) {
-            layout_failure(layout_requester_.is_some() ? *layout_requester_ : *root_, LayoutIssue::Limit, UiError::Limit);
+            layout_failure({ layout_requester_.is_some() ? *layout_requester_ : *root_, LayoutIssue::Limit, "layout"_str, "pass_limit"_str }, UiError::Limit);
             return Err(UiError::Limit);
         }
         if (layout_revision_ == ~Serial {})

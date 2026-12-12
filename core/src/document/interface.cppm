@@ -258,7 +258,7 @@ class UiDocument {
     static auto bounded(Scalar value, Scalar minimum, Option<Scalar> maximum) -> Scalar {
         return constrain(value < minimum ? minimum : value, maximum);
     }
-    auto layout_failure(UiId id, LayoutIssue issue, UiError error = UiError::LayoutFailed) -> Option<UiError>;
+    auto layout_failure(LayoutDiagnostic diagnostic, UiError error = UiError::LayoutFailed) -> Option<UiError>;
     struct MeasureContext;
     struct MeasureDraft;
     struct StagedText {
@@ -1015,6 +1015,8 @@ class UiDocument {
   public:
     auto invalidate_layout(UiId id) -> Result<empty, UiError>;
     auto layout_diagnostics() const -> slice<LayoutDiagnostic> { return layout_diagnostics_.view(); }
+    // Failures from the last layout pass, excluding non-fatal constraint conflicts.
+    auto layout_failures() const -> slice<LayoutDiagnostic> { return layout_diagnostics_.failures(); }
     auto patch_style(UiId id, const NodeStylePatch &patch) -> Result<empty, UiError>;
     auto set_layout(UiId id, LayoutStyle value) -> Result<empty, UiError>;
     auto premeasure_detached(UiId id, LayoutConstraints constraints) -> Result<Size, UiError>;

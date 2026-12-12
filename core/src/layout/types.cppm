@@ -1,6 +1,7 @@
 export module vui:layout.types;
 import :types;
 using namespace rstd::prelude;
+using namespace rstd::literals;
 using rstd::rc::Rc;
 
 export namespace vui {
@@ -88,5 +89,24 @@ enum class LayoutIssue { ConstraintConflict,
 struct LayoutDiagnostic {
     UiId node;
     LayoutIssue issue;
+    // Operation and reason are static labels. Child indices include zero.
+    ref<str> operation { "layout"_str }, reason { ""_str };
+    Option<usize> child {};
+
+    auto issue_name() const -> ref<str> {
+        switch (issue) {
+        case LayoutIssue::ConstraintConflict:
+            return "ConstraintConflict"_str;
+        case LayoutIssue::Strategy:
+            return "Strategy"_str;
+        case LayoutIssue::MissingChild:
+            return "MissingChild"_str;
+        case LayoutIssue::InvalidChild:
+            return "InvalidChild"_str;
+        case LayoutIssue::Limit:
+            return "Limit"_str;
+        }
+        rstd::unreachable();
+    }
 };
 } // namespace vui
