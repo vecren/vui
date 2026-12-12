@@ -7,10 +7,9 @@ using rstd::rc::Rc;
 export namespace vui::compose {
 [[vui::compose]]
 inline auto animation_scope() -> Rc<AnimationScope> {
-    auto memory = remember<Rc<AnimationScope>>([] {
+    auto owner = remember([] {
         return AnimationScope::create(compiler::context()->session().document(), false);
     });
-    auto owner = require(memory.get())->clone();
     effect({}, [owner](CommittedContext &) mutable -> ComposeResult<EffectLease> {
         auto activated = owner.get()->activate();
         if (activated.is_err())

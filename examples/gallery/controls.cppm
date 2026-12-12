@@ -387,8 +387,8 @@ struct OrderLayoutProbe {
 auto order_preview(ref<str> name, const cx::Modifier &frame, bool padding_first) -> cx::Element {
     const auto clicks = cx::state(0u);
     const auto height = cx::state(Scalar(0));
-    const auto count = cx::read(clicks.value()).value();
-    const auto caption = rstd::format("{} {} · {} px", count, count == 1 ? "click"_str : "clicks"_str, Index(cx::read(height.value()).value()));
+    const auto count = clicks.get();
+    const auto caption = rstd::format("{} {} · {} px", count, count == 1 ? "click"_str : "clicks"_str, Index(height.get()));
     const auto fill_and_click = cx::Modifier {}
         .background(white(.16f))
         .then(OrderLayoutProbe { height })
@@ -486,7 +486,7 @@ struct ChipLayout {
 [[vui::compose]]
 auto modifier_context_panel(Scalar width) -> cx::Element {
     const auto swapped = cx::state(false);
-    const auto at_end = cx::read(swapped).value();
+    const auto at_end = swapped.get();
     const auto shared = cx::Modifier {}.then(MountedColor {});
     auto chip = [&](ref<str> text, Color color, bool end, Scalar inset) {
         auto body = cx::Stack { button_label(text) }
@@ -506,7 +506,7 @@ auto modifier_context_panel(Scalar width) -> cx::Element {
 [[vui::compose]]
 auto input_panel(const TextEdit &edit, Scalar width) -> cx::Element {
     auto state = cx::state(CaptureDemoState {});
-    const auto view = cx::read(state.value()).value();
+    const auto view = state.get();
     auto meter = meter_track(view.position)
                      .style(fill().height(12).vertical(Alignment::Center).hit_test_visible(false).build());
     auto drag = cx::Stack { rstd::move(meter) }
@@ -538,18 +538,18 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit,
     const auto left_width = wide ? (width - column_gap) * .55 : width;
     const auto right_width = wide ? width - column_gap - left_width : width;
     auto settings = cx::state(ControlSettings{});
-    const auto view = cx::read(settings.value()).value();
+    const auto view = settings.get();
 
     Vec<ChoiceItem> quality_choices;
     for (unsigned i{}; i < 3; ++i) {
-        quality_choices.push({qualities[i], cx::Action<void()>{[settings, i] {
+        quality_choices.push({qualities[i], [settings, i] {
                                   settings
                                       .update([i](ControlSettings current) {
                                           current.quality = i;
                                           return current;
                                       })
                                       .unwrap();
-                              }},
+                              },
                               true, view.quality == i});
     }
     auto adjustments =
@@ -559,33 +559,33 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit,
                        left_width);
     auto input = input_panel(edit, left_width);
 
-    auto effects = toggle_control("Effects"_str, view.effects, SemanticsRole::Switch, cx::Action<void()>{[settings] {
+    auto effects = toggle_control("Effects"_str, view.effects, SemanticsRole::Switch, [settings] {
                                       settings
                                           .update([](ControlSettings current) {
                                               current.effects = !current.effects;
                                               return current;
                                           })
                                           .unwrap();
-                                  }});
-    auto grid = toggle_control("Show grid"_str, view.grid, SemanticsRole::Checkbox, cx::Action<void()>{[settings] {
+                                  });
+    auto grid = toggle_control("Show grid"_str, view.grid, SemanticsRole::Checkbox, [settings] {
                                    settings
                                        .update([](ControlSettings current) {
                                            current.grid = !current.grid;
                                            return current;
                                        })
                                        .unwrap();
-                               }});
+                               });
     Vec<cx::Element> modes;
     for (unsigned i{}; i < 3; ++i) {
         modes.push(toggle_control(difficulties[i], view.difficulty == i, SemanticsRole::RadioButton,
-                                  cx::Action<void()>{[settings, i] {
+                                  [settings, i] {
                                       settings
                                           .update([i](ControlSettings current) {
                                               current.difficulty = i;
                                               return current;
                                           })
                                           .unwrap();
-                                  }})
+                                  })
                        .key(cx::Key{i + 1}));
     }
 
@@ -624,10 +624,10 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit,
 auto controls_dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets> insets, const TextEdit &edit)
     -> cx::Element {
     const auto open = cx::read(shown->value());
-    if (!open.value())
+    if (!open)
         return cx::Stack{}.style(NodeStyleBuilder{}.hit_self(false).build());
     const auto area = cx::read(insets);
-    const auto text = cx::read(edit.value());
+    const auto text = cx::snapshot(edit.value());
     const auto can_clear = !text.value().text.text()->is_empty();
     auto cancel_ref = cx::node();
     auto cancel = action_button("Cancel"_str, false, [shown] { shown->set(false).unwrap(); }).width(88).reference(cancel_ref);
@@ -648,7 +648,7 @@ auto controls_dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets>
     cx::PopupOptions options;
     options.initial_focus = Some(rstd::move(cancel_ref));
     options.backdrop = {0, 0, 0, .32f};
-    options.content_insets = area.value();
+    options.content_insets = area;
     return cx::dialog(
         rstd::move(panel), [shown](PopupCloseReason) { shown->set(false).unwrap(); }, rstd::move(options));
 }

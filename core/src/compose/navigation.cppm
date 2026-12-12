@@ -2,6 +2,7 @@ export module vui.compose:navigation;
 
 import rstd;
 import vui.controls;
+import :inputs;
 import :callables;
 import :transition;
 import :types;
@@ -91,7 +92,7 @@ auto on_page_active(EffectKeys keys, ActivePageEffect start) -> void;
 
 struct PageDecorator {
     ContentFor<const PageScope &, Content> wrap;
-    Option<Action<void(PageId)>> on_removed;
+    OptionalAction<void(PageId)> on_removed;
 };
 
 struct NavDisplayOptions {

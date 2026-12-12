@@ -254,10 +254,8 @@ struct FadeDriver {
 [[vui::compose]]
 auto image_layer_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<MotionDemo> demo, Scalar width) -> cx::Element {
     auto progress = cx::state(FadeProgress{});
-    const auto current = cx::read(progress.value()).value();
-    auto remembered =
-        cx::remember<Rc<FadePlayback>>([progress] { return rstd::rc::make_rc<FadePlayback>(FadePlayback{progress}); });
-    auto player = remembered.get().unwrap()->clone();
+    const auto current = progress.get();
+    auto player = cx::remember([progress] { return rstd::rc::make_rc<FadePlayback>(FadePlayback{progress}); });
     auto play = finished_button(button_label(current.playing ? "Pause"_str : "Play"_str),
                                 [session, player]() mutable { player.get()->play_or_pause(session.get()); }, button_style())
                     .style(NodeStyleBuilder{}.width(76).height(42).build());
@@ -293,7 +291,7 @@ auto image_layer_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<Mot
                        .style(fill().hit_test_visible(false).build())
                        .reference(image);
     const auto clicks = cx::state(0u);
-    const auto count = cx::read(clicks).value();
+    const auto count = clicks.get();
     const auto caption = rstd::format("Layer · {}", count);
     auto marker = finished_button(button_label(caption.as_str()),
                                   [clicks] { return clicks.update([](unsigned value) { return value + 1; }); },
@@ -322,14 +320,8 @@ auto image_layer_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<Mot
 
 [[vui::compose]]
 auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) -> cx::Element {
-    auto made = cx::node();
-    auto canvas = made;
-    auto remembered =
-        cx::remember<Rc<MotionDemo>>([session, canvas] { return rstd::rc::make_rc<MotionDemo>(session, canvas); });
-    auto model = remembered.get();
-    if (model.is_err())
-        vui::compose::fail(model.unwrap_err());
-    auto demo = model.unwrap()->clone();
+    auto canvas = cx::node();
+    auto demo = cx::remember([session, canvas] { return rstd::rc::make_rc<MotionDemo>(session, canvas); });
     auto tile = demo->tile.clone();
     auto reset = finished_button(
                      button_label("Reset position"_str),

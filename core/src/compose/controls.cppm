@@ -5,7 +5,6 @@ import :runtime;
 import :element;
 import :focus;
 using namespace rstd::prelude;
-using rstd::rc::Rc;
 
 export namespace vui::compose {
 class ActionContext {
@@ -21,37 +20,29 @@ class ActionContext {
     auto document() -> UiDocument & { return native_.document(); }
     auto guard() const -> BindingGuard { return guard_; }
     template <class F>
-    auto defer([[clang::annotate("vui.compose.deferred.v2")]] F callback) -> ComposeResult<Serial> {
+    auto defer([[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F callback)
+        -> ComposeResult<Serial> {
         auto result = document().defer(target_, guard_, rstd::move(callback));
         return result.is_ok()
                    ? ComposeResult<Serial>(Ok(result.unwrap()))
                    : ComposeResult<Serial>(Err(ComposeError(ComposeStage::Action, Some(result.unwrap_err()))));
     }
 };
-struct ClickFunction {
-    Box<rstd::dyn<rstd::FnMut<ComposeResult<empty>(ActionContext &, const ClickEvent &)>>> invoke;
-    template <class F>
-    explicit ClickFunction(F callback)
-        : invoke(Box<rstd::dyn<rstd::FnMut<ComposeResult<empty>(ActionContext &, const ClickEvent &)>>>::make(
-              [callback = rstd::move(callback)](ActionContext &context,
-                                                const ClickEvent &event) mutable -> ComposeResult<empty> {
-                  if constexpr (requires { callback(context, event); }) {
-                      if constexpr (rstd::mtp::same_as<decltype(callback(context, event)), void>) {
-                          callback(context, event);
-                          return Ok(empty {});
-                      } else
-                          return callback(context, event);
-                  } else {
-                      if constexpr (rstd::mtp::same_as<decltype(callback()), void>) {
-                          callback();
-                          return Ok(empty {});
-                      } else
-                          return callback();
-                  }
-              })) {}
-};
+using ClickAction = Action<ComposeResult<empty>(ActionContext &, const ClickEvent &)>;
+template <class F>
+concept ClickCallback = EventCallback<F, ActionContext &, const ClickEvent &> || EventCallback<F>;
+
+template <ClickCallback F>
+auto click_action([[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F callback)
+    -> ClickAction {
+    if constexpr (EventCallback<F, ActionContext &, const ClickEvent &>)
+        return rstd::move(callback);
+    else
+        return [callback = rstd::move(callback)](ActionContext &, const ClickEvent &) mutable { return callback(); };
+}
+
 struct ButtonClickSlot {
-    Rc<ClickFunction> callback;
+    OptionalAction<ClickAction::Signature> callback;
     rstd::rc::Weak<ComposeSignal> signal;
     Option<Binding> binding;
     Binding action;
@@ -60,30 +51,34 @@ struct ButtonClickSlot {
     void invoke(EventContext &, const ClickEvent &);
 };
 struct ButtonElement {
-    Rc<ClickFunction> clicked;
+    ClickAction clicked;
     ButtonStyle appearance;
     ButtonOptions options;
     bool positioned_input {};
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef>;
 };
 namespace detail {
-auto ordered_button(Element content, Rc<ClickFunction>, ButtonStyle, ButtonOptions, rstd::source_location) -> Element;
-auto clickable(Rc<ClickFunction>, ButtonOptions, rstd::source_location) -> Modifier;
+auto ordered_button(Element content, ClickAction, ButtonStyle, ButtonOptions, rstd::source_location) -> Element;
+auto clickable(ClickAction, ButtonOptions, rstd::source_location) -> Modifier;
 }
-template <class F>
-auto clickable([[clang::annotate("vui.compose.deferred.v2")]] F clicked,
+template <ClickCallback F>
+auto clickable([[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F clicked,
                ButtonOptions options = { .focus_on_press = false },
                rstd::source_location source = rstd::source_location::current()) -> Modifier {
-    return detail::clickable(rstd::rc::make_rc<ClickFunction>(rstd::move(clicked)), options, source);
+    return detail::clickable(click_action(rstd::move(clicked)), options, source);
 }
-template <class F>
-auto button(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F clicked, ButtonStyle appearance = {},
+template <ClickCallback F>
+auto button(Element content,
+            [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F clicked,
+            ButtonStyle appearance = {},
             ButtonOptions options = { .focus_on_press = false },
             rstd::source_location source = rstd::source_location::current()) -> Element {
-    return detail::ordered_button(rstd::move(content), rstd::rc::make_rc<ClickFunction>(rstd::move(clicked)), appearance, options, source);
+    return detail::ordered_button(rstd::move(content), click_action(rstd::move(clicked)), appearance, options, source);
 }
-template <class F>
-auto button(ref<str> title, [[clang::annotate("vui.compose.deferred.v2")]] F clicked, ButtonStyle appearance = {},
+template <ClickCallback F>
+auto button(ref<str> title,
+            [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F clicked,
+            ButtonStyle appearance = {},
             ButtonOptions options = { .focus_on_press = false },
             rstd::source_location source = rstd::source_location::current()) -> Element {
     auto label = with_semantics(text(title).style(NodeStyleBuilder {}
@@ -94,8 +89,9 @@ auto button(ref<str> title, [[clang::annotate("vui.compose.deferred.v2")]] F cli
                                 { .role = SemanticsRole::Text, .label = String::make(title) });
     return button(rstd::move(label), rstd::move(clicked), appearance, options, source);
 }
-template <class F>
-auto pressable(Element content, [[clang::annotate("vui.compose.deferred.v2")]] F clicked,
+template <ClickCallback F>
+auto pressable(Element content,
+               [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F clicked,
                ButtonOptions options = { .focus_on_press = false },
                rstd::source_location source = rstd::source_location::current()) -> Element {
     options.appearance = ButtonAppearance::Custom;
@@ -110,8 +106,8 @@ struct BasicTextFieldOptions {
     Index min_lines { 1 }, max_lines {};
     bool select_all_on_focus {}, blur_on_submit {}, propagate_escape {};
     TextInputAction input_action {};
-    Option<TextFieldSubmitAction> submitted;
-    Option<TextFieldEditedAction> edited;
+    OptionalAction<TextFieldSubmitAction::Signature> submitted;
+    OptionalAction<TextFieldEditedAction::Signature> edited;
     bool secure {};
     TextObfuscationMode obfuscation { TextObfuscationMode::Hidden };
     // Escape first cancels preedit, then releases focus without changing the committed text.

@@ -59,7 +59,7 @@ auto caption_button(const cx::WindowCaptionButton &button) -> cx::Element {
 
 [[vui::compose]]
 auto caption_view(cx::Borrowed<host::WindowCaption> caption) -> cx::Element {
-    const auto state = cx::read(caption->value()).value();
+    const auto state = cx::read(caption->value());
     if (!state.visible)
         return cx::Stack{}.hit_self(false);
     auto controls = caption->controls(state);

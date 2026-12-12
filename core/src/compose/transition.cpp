@@ -32,14 +32,14 @@ struct Segment {
     Serial id;
     PageLayer from, to;
     TransitionSpec visual;
-    Option<Action<void(const ContentTransitionEvent &)>> on_end;
+    OptionalAction<void(const ContentTransitionEvent &)> on_end;
     Serial duration {};
     Option<Serial> preview;
     SpringSpec settle;
     Rc<GhostPaint> ghost;
 
     auto clone() const -> Segment {
-        return { id, from, to, visual, copy_some(on_end), duration, preview, settle, ghost };
+        return { id, from, to, visual, on_end, duration, preview, settle, ghost };
     }
 };
 
@@ -250,7 +250,7 @@ struct TransitionPlayback::State {
     }
 
     void close() {
-        const auto callback = run ? rstd::move(run->on_end) : None<Action<void(const ContentTransitionEvent &)>>();
+        const auto callback = run ? rstd::move(run->on_end) : OptionalAction<void(const ContentTransitionEvent &)> {};
         auto event = finish(terminal.unwrap_or(AnimationEndReason::TargetDetached));
         driver = None();
         restage = None();
@@ -491,7 +491,7 @@ struct TransitionHost {
                                            rstd::move(peer),
                                            next.current,
                                            transition.visual,
-                                           copy_some(options.on_end),
+                                           options.on_end,
                                            transition.duration_ns,
                                            {},
                                            {},
@@ -508,7 +508,7 @@ struct TransitionHost {
                                        next.current,
                                        { preview->target, preview->content },
                                        preview->transition.visual,
-                                       copy_some(options.on_end),
+                                       options.on_end,
                                        0,
                                        Some(Serial(preview->request_id)),
                                        preview->transition.settle,
@@ -534,7 +534,7 @@ struct TransitionHost {
     }
 
     static auto layer(PageLayer page, TransitionLayerRole role, Scalar z, Rc<GhostPaint> ghost,
-                      const Option<TransitionLayerResolver> &resolve, rstd::source_location source) -> Element {
+                      const OptionalAction<TransitionLayerResolver::Signature> &resolve, rstd::source_location source) -> Element {
         const auto live = role == TransitionLayerRole::Current;
         const auto visible = role != TransitionLayerRole::Parked;
         if (!ghost && resolve) {
@@ -558,7 +558,7 @@ struct TransitionHost {
     static auto compose(CompositionContext &context, const Key &target, const Content &content,
                         const AnimatedContentOptions &options, const Option<TransitionPreview> &preview,
                         const Rc<TransitionPlayback> &playback, const Vec<ParkedTransitionLayer> &parked,
-                        const Option<TransitionLayerResolver> &resolve, bool allow_preview_handoff,
+                        const OptionalAction<TransitionLayerResolver::Signature> &resolve, bool allow_preview_handoff,
                         rstd::source_location source) -> Element {
         auto invalidation = require(context.state<Serial>(Key { 2 }, 0), source);
         (void)require(context.read(invalidation.value()), source);
@@ -624,7 +624,7 @@ struct TransitionHost {
             const bool changed = value.run.is_some() != plan.pair.is_some() ||
                                  (value.run && plan.pair && value.run->id != plan.pair->id);
             Option<ContentTransitionEvent> event;
-            Option<Action<void(const ContentTransitionEvent &)>> callback;
+            OptionalAction<void(const ContentTransitionEvent &)> callback;
             if (changed) {
                 value.resume_from = None();
                 value.resume_to = None();
@@ -696,10 +696,9 @@ namespace {
 auto describe(CompositionContext &context, const Key &target, const Content &content,
               const AnimatedContentOptions &options, const Option<TransitionPreview> &preview,
               Rc<TransitionPlayback> playback, const Vec<ParkedTransitionLayer> &parked,
-              const Option<TransitionLayerResolver> &resolve, bool allow_preview_handoff) -> Element {
+              const OptionalAction<TransitionLayerResolver::Signature> &resolve, bool allow_preview_handoff) -> Element {
     if (!playback) {
-        auto memory = remember<Rc<TransitionPlayback>>([] { return rstd::rc::make_rc<TransitionPlayback>(); });
-        playback = require(memory.get())->clone();
+        playback = remember([] { return rstd::rc::make_rc<TransitionPlayback>(); });
     }
     return TransitionHost::compose(context, target, content, options, preview, playback, parked, resolve,
                                    allow_preview_handoff, context.source());
@@ -708,7 +707,7 @@ auto describe(CompositionContext &context, const Key &target, const Content &con
 
 auto transition_content(const Key &target, Content content, const AnimatedContentOptions &options,
                         Option<TransitionPreview> preview, Rc<TransitionPlayback> playback,
-                        Vec<ParkedTransitionLayer> parked, Option<TransitionLayerResolver> resolve,
+                        Vec<ParkedTransitionLayer> parked, OptionalAction<TransitionLayerResolver::Signature> resolve,
                         bool allow_preview_handoff) -> Element {
     return describe(*compiler::context(), target, content, options, preview, rstd::move(playback), parked, resolve,
                     allow_preview_handoff);
@@ -721,7 +720,7 @@ auto NavTransitions::clone() const -> NavTransitions {
 }
 
 auto AnimatedContentOptions::clone() const -> AnimatedContentOptions {
-    return { detail::copy_some(transition), detail::copy_some(on_end) };
+    return { detail::copy_some(transition), on_end };
 }
 
 auto animated_content(const Key &target, Content content, const AnimatedContentOptions &options) -> Element {

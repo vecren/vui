@@ -18,6 +18,7 @@ namespace vui_compose {
 constexpr llvm::StringLiteral compose_marker = "vui.compose.v3";
 constexpr llvm::StringLiteral content_marker = "vui.compose.content.v2";
 constexpr llvm::StringLiteral deferred_marker = "vui.compose.deferred.v2";
+constexpr llvm::StringLiteral event_marker = "vui.compose.event.v1";
 constexpr llvm::StringLiteral remount_marker = "vui.compose.remount.v1";
 constexpr llvm::StringLiteral remount_data_marker = "vui.compose.remount.data.v1";
 constexpr llvm::StringLiteral remount_type = "vui.compose.remount.type.v1";
@@ -576,7 +577,13 @@ class Consumer final : public clang::ASTConsumer {
                 process(*specialization);
     }
     void parameter_lambda(clang::Expr *argument, const clang::FunctionDecl &callee, unsigned index, Region &region) {
-        if (content_parameter(callee, index)) {
+        if (parameter_annotation(callee, index, event_marker)) {
+            if (auto *expression = retained_lambda(argument, true)) {
+                auto *function = expression->getCallOperator();
+                if (marked(*function, compose_marker) || explicit_compose_context(*function))
+                    diagnose(compiler_, argument->getExprLoc(), "event callbacks cannot be compose functions");
+            }
+        } else if (content_parameter(callee, index)) {
             if (auto *expression = lambda(argument))
                 lambda_body(*expression, region, LambdaRole::Content);
         } else if (parameter_annotation(callee, index, synchronous_marker)) {

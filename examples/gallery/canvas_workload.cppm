@@ -289,7 +289,7 @@ auto canvas_menu(ref<str> title, const CanvasChoice<Value> (&choices)[Count], Va
         if (matches)
             current = choice.label;
         items.push(ChoiceItem{.label = choice.label,
-                              .action = cx::Action<void()>([choose, value = choice.value] { choose(value); }),
+                              .action = [choose, value = choice.value] { choose(value); },
                               .selected = matches});
     }
     return select_menu(title, current, rstd::move(items));
@@ -299,8 +299,7 @@ auto canvas_menu(ref<str> title, const CanvasChoice<Value> (&choices)[Count], Va
 [[vui::compose]]
 auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borrowed<CanvasRecording> recording,
                      Scalar width) -> cx::Element {
-    auto read = cx::read(settings->value());
-    const auto options = read.value();
+    const auto options = cx::read(settings->value());
     constexpr auto gap = CanvasLayout::toolbar_gap;
     constexpr auto group_gap = CanvasToolbarSlots::column_gap;
     constexpr Scalar paired_selects_width = 304;
@@ -438,9 +437,9 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
             apply([sample](auto &value) { value.svg.sample = sample; });
         });
         auto accent = toggle_control("Alternate accent"_str, options.svg.alternate_ink, SemanticsRole::Switch,
-                                     cx::Action<void()>([apply] {
+                                     [apply] {
                                          apply([](auto &value) { value.svg.alternate_ink = !value.svg.alternate_ink; });
-                                     }));
+                                     });
         toolbar_items.push(rstd::move(sample));
         toolbar_items.push(rstd::move(accent));
         if (options.svg.sample == SvgSample::Caps)

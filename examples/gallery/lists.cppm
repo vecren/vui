@@ -102,10 +102,10 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
     -> cx::Element {
     return cx::saveable_state_scope(
         rows->details, cx::Key{level.id},
-        cx::Content{[rows, level, previous, next](cx::CompositionContext &context) -> cx::Element {
-            const auto selected = cx::require(context.read(rows->selected.value())).value();
-            auto expanded = cx::require(context.saved_state(cx::Key{"expanded"_str}, bool(level.bonus)));
-            const auto open = cx::require(context.read(expanded.value())).value();
+        [rows, level, previous, next]() -> cx::Element {
+            const auto selected = cx::read(rows->selected.value());
+            auto expanded = cx::saved_state(cx::Key{"expanded"_str}, bool(level.bonus));
+            const auto open = expanded.get();
             const auto active = selected == level.id;
             auto name = level_title(level.id);
             auto title = label(name.as_str(), 14, foreground, true);
@@ -126,12 +126,9 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
             semantics.label = rstd::move(name);
             semantics.selected = Some(bool(active));
             auto actions = Vec<ChoiceItem>();
-            actions.push({"Move up"_str, cx::Action<void()>{[rows, id = level.id, previous] {
-                              move_level(rows, id, previous, false);
-                          }},
+            actions.push({"Move up"_str, [rows, id = level.id, previous] { move_level(rows, id, previous, false); },
                           previous.is_some()});
-            actions.push({"Move down"_str,
-                          cx::Action<void()>{[rows, id = level.id, next] { move_level(rows, id, next, true); }},
+            actions.push({"Move down"_str, [rows, id = level.id, next] { move_level(rows, id, next, true); },
                           next.is_some()});
             return cx::Row{cx::with_semantics(rstd::move(select), rstd::move(semantics)),
                            detail_button(expanded, open, level.id),
@@ -145,7 +142,7 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
                            .radius(8)
                            .hit_self(false)
                            .build());
-        }});
+        });
 }
 
 struct LevelMatch {
@@ -252,18 +249,17 @@ auto mode_button(cx::Borrowed<LevelRows> rows, LevelMode current, LevelMode targ
 [[vui::compose]]
 auto mode_switch(cx::Borrowed<LevelRows> rows, LevelMode mode) -> cx::Element {
     auto indicator = cx::node();
-    cx::effect({cx::Key{Serial(mode)}},
-               [indicator, mode](cx::CommittedContext &committed) -> cx::ComposeResult<cx::EffectLease> {
-                   auto id = committed.resolve(indicator);
-                   if (id.is_err())
-                       return Err(id.unwrap_err());
-                   const auto x = mode == LevelMode::Grid ? segment_width : Scalar(0);
-                   auto animation = committed.session().document().animate_transform(
-                       *id, {1, 0, 0, 1, x, 0}, {170'000'000, AnimationEasing::EaseInOut, AnimationEndPolicy::CommitFinal});
-                   if (animation.is_err())
-                       return Err(cx::ComposeError(cx::ComposeStage::Effect));
-                   return Ok(cx::EffectLease{});
-               });
+    cx::on_change({mode, indicator}, [indicator, mode](cx::CommittedContext &committed) -> cx::ComposeResult<empty> {
+        auto id = committed.resolve(indicator);
+        if (id.is_err())
+            return Err(id.unwrap_err());
+        const auto x = mode == LevelMode::Grid ? segment_width : Scalar(0);
+        auto animation = committed.session().document().animate_transform(
+            *id, {1, 0, 0, 1, x, 0}, {170'000'000, AnimationEasing::EaseInOut, AnimationEndPolicy::CommitFinal});
+        if (animation.is_err())
+            return Err(cx::ComposeError(cx::ComposeStage::Effect));
+        return Ok(empty {});
+    });
     auto highlight = cx::native(LayoutKind::Leaf)
                          .style(NodeStyleBuilder{}.width(segment_width).height(segment_height).background(selected_surface)
                                     .radius(6).hit_test_visible(false).build())
@@ -299,14 +295,12 @@ auto level_search(const TextEdit &model) -> cx::Element {
 
 [[vui::compose]]
 auto level_view(cx::Borrowed<LevelRows> rows, String filter) -> cx::Element {
-    const auto mode = cx::read(rows->mode.value()).value();
-    auto levels = cx::read(rows->levels.value());
+    const auto mode = cx::read(rows->mode.value());
+    auto levels = cx::snapshot(rows->levels.value());
     auto content = level_content(rows, levels, filter.as_str());
-    auto view_ref = cx::node(cx::Key{Serial(mode)});
-    auto rail_ref = cx::node();
-    auto view = view_ref;
-    auto rail = rail_ref;
-    cx::effect({cx::Key{Serial(mode)}},
+    auto view = cx::node(cx::Key{Serial(mode)});
+    auto rail = cx::node();
+    cx::effect({view, rail},
                [view, rail](cx::CommittedContext &committed) -> cx::ComposeResult<cx::EffectLease> {
                    auto target = committed.resolve(view);
                    if (target.is_err())
@@ -369,7 +363,7 @@ auto level_view(cx::Borrowed<LevelRows> rows, String filter) -> cx::Element {
 
 [[vui::compose]]
 auto lists(cx::Borrowed<LevelRows> rows) -> cx::Element {
-    auto search = cx::read(rows->search.value());
+    auto search = cx::snapshot(rows->search.value());
     auto filter = String::make(search.value().text.text().trim());
     filter.as_mut_str().make_ascii_lowercase();
     auto content = level_view(rows, rstd::move(filter));

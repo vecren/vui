@@ -56,7 +56,7 @@ class View {
 
     struct MoveAction {
         cx::Latest<bool> enabled;
-        cx::Latest<cx::Action<void(Direction)>> on_move;
+        cx::Action<void(Direction)> on_move;
         BindingGuard lifetime;
         auto active() const -> bool {
             auto current = enabled.get();
@@ -64,11 +64,8 @@ class View {
         }
         void enqueue(EventContext &context, UiId target, Direction direction) const {
             context.document().defer(target, lifetime, [action = *this, direction](UiDocument &) -> Result<empty, UiError> {
-                                  if (action.active()) {
-                                      auto callback = action.on_move.get();
-                                      if (callback.is_ok())
-                                          callback.unwrap().value()(direction);
-                                  }
+                                  if (action.active())
+                                      action.on_move(direction);
                                   return Ok(empty {});
                               })
                 .unwrap();
@@ -296,21 +293,19 @@ class View {
     }
     [[vui::compose]]
     static auto content(cx::Borrowed<View> owner, state::Value<Rc<Model>> source, bool wide) -> cx::Element {
-        auto observed = cx::read(source);
-        auto snapshot = observed;
-        const auto &model = *snapshot.value();
-        auto animated = cx::animation_scope();
-        auto animations = animated;
+        auto snapshot = cx::read(source);
+        const auto &model = *snapshot;
+        auto animations = cx::animation_scope();
         cx::effect({}, [owner, animations](cx::CommittedContext &) -> cx::EffectLease {
             owner->animations_ = Some(Rc<AnimationScope>(animations));
             return {};
         });
         auto enabled = cx::latest(!model.busy && !model.over && !model.won);
-        auto on_move = cx::latest(cx::Action<void(Direction)>([owner](Direction direction) {
+        auto on_move = cx::remember_action([owner](Direction direction) {
             owner->move(direction);
-        }));
+        });
         MoveAction move { enabled, on_move, owner->lifetime_.guard() };
-        cx::effect(cx::EffectKeys { cx::Key { Serial(model.result_visible) } },
+        cx::effect({ model.result_visible },
                    [owner, visible = model.result_visible](
                        cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
                        if (visible)
@@ -338,16 +333,14 @@ class View {
         auto message = model.over  ? "没有可移动的方块了，再来一局吧。"_str
                        : model.won ? "合成了 2048！还想挑战更大的数字吗？"_str
                                    : "合并相同数字，向 2048 前进。"_str;
-        cx::effect(cx::EffectKeys { cx::Key { model.ready.is_some() ? model.ready->id() : 0 } },
-                   [ready = model.ready.is_some() ? Some(AnimationGate(*model.ready)) : None<AnimationGate>()](
-                       cx::CommittedContext &) -> cx::ComposeResult<cx::EffectLease> {
-                       if (ready.is_some()) {
-                           auto signaled = ready->signal();
-                           if (signaled.is_err())
-                               return Err(cx::ComposeError(cx::ComposeStage::Effect, signaled.unwrap_err().ui));
-                       }
-                       return Ok(cx::EffectLease {});
-                   });
+        if (model.ready) {
+            cx::on_change({ model.ready->id() }, [ready = *model.ready]() -> cx::ComposeResult<empty> {
+                auto signaled = ready.signal();
+                if (signaled.is_err())
+                    return Err(cx::ComposeError(cx::ComposeStage::Effect, signaled.unwrap_err().ui));
+                return Ok(empty {});
+            });
+        }
         const auto hint = owner->input_hint_ == InputHint::Swipe ? "在棋盘上滑动以移动方块"_str
                                                                  : "方向键移动 · Tab 切换按钮 · Esc 退出"_str;
         constexpr Scalar panel_x = 506;
@@ -396,8 +389,8 @@ class View {
     [[vui::compose]]
     static auto result_dialog(cx::Borrowed<View> owner, state::Value<Rc<Model>> source, state::Value<Insets> insets)
         -> cx::Element {
-        auto observed = cx::read(source);
-        const auto &model = *observed.value();
+        auto snapshot = cx::read(source);
+        const auto &model = *snapshot;
         if (!model.result_visible)
             return cx::Stack {}.style(NodeStyleBuilder {}.hit_self(false).build());
         auto area = cx::read(insets);
@@ -429,7 +422,7 @@ class View {
                          .style(NodeStyleBuilder {}.width(panel_size.width).height(panel_size.height).hit_self(false).build());
         cx::PopupOptions options;
         options.initial_focus = Some(cx::NodeRef(result_focus));
-        options.content_insets = area.value();
+        options.content_insets = area;
         return cx::dialog(
             rstd::move(panel),
             [owner](PopupCloseReason) {

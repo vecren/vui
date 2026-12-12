@@ -36,6 +36,8 @@ template <>
 inline constexpr bool input_stable<Color> = true;
 template <>
 inline constexpr bool input_stable<String> = true;
+template <>
+inline constexpr bool input_stable<Key> = true;
 template <class T>
 inline constexpr bool input_stable<StableValue<T>> = requires(const T &a, const T &b) {
     { a == b } -> rstd::mtp::convertible_to<bool>;
@@ -64,6 +66,8 @@ struct ParameterEquality {
             return a == b;
     }
 };
+template <>
+struct ParameterEquality<NodeRef> : compiler::InstanceEquality<NodeRef> {};
 template <class T>
 struct ParameterEquality<Option<T>> {
     static constexpr bool comparable = ParameterEquality<T>::comparable;
@@ -170,4 +174,64 @@ struct InputTraits<TextFormat> {
     static auto capture(TextFormat format) -> Stored { return Stored(format); }
     static auto replay(const Stored &value) -> TextFormat { return value.view(); }
 };
+
+namespace compiler {
+template <class P>
+using StoredParameter = typename InputTraits<P>::Stored;
+template <class... P>
+struct InputPack {
+    using Parameters = rstd::tuple<StoredParameter<P>...>;
+    static constexpr bool comparable = (ParameterEquality<StoredParameter<P>>::comparable && ...);
+
+    template <class... A>
+    static auto capture(A &&...args) -> Parameters {
+        return Parameters(InputTraits<P>::capture(rstd::forward<A>(args))...);
+    }
+    template <rstd::size_t... I>
+    static auto equal(const Parameters &a, const Parameters &b, rstd::mtp::index_sequence<I...>) -> bool {
+        return (ParameterEquality<StoredParameter<P>>::equal(a.template get<I>(), b.template get<I>()) && ...);
+    }
+    static auto equal(const Parameters &a, const Parameters &b) -> bool {
+        if constexpr (comparable)
+            return equal(a, b, rstd::mtp::make_index_sequence<sizeof...(P)> {});
+        else
+            return false;
+    }
+};
+}
+
+class EffectKeys {
+    struct Values {
+        virtual ~Values() = default;
+        virtual auto type() const -> rstd::any::TypeId = 0;
+        virtual auto equal(const Values &other) const -> bool = 0;
+    };
+    template <class... P>
+    struct Snapshot final : Values {
+        using Pack = compiler::InputPack<P...>;
+        typename Pack::Parameters values;
+
+        template <class... A>
+        explicit Snapshot(A &&...args) : values(Pack::capture(rstd::forward<A>(args)...)) {}
+        auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<Snapshot>(); }
+        auto equal(const Values &other) const -> bool override {
+            return other.type() == type() && Pack::equal(values, static_cast<const Snapshot &>(other).values);
+        }
+    };
+    rstd::rc::Rc<Values> values_;
+
+  public:
+    EffectKeys() = default;
+    template <class... A>
+        requires(sizeof...(A) > 0 && (!rstd::mtp::same_as<rstd::mtp::rm_cvf<A>, EffectKeys> && ...) &&
+                 compiler::InputPack<rstd::mtp::rm_cvf<A>...>::comparable)
+    EffectKeys(A &&...args)
+        : values_(rstd::rc::make_rc_as_in<Values, Snapshot<rstd::mtp::rm_cvf<A>...>>(
+              detail::composition_allocator(), rstd::forward<A>(args)...)) {}
+    friend auto operator==(const EffectKeys &a, const EffectKeys &b) -> bool {
+        return a.values_ ? b.values_ && a.values_->equal(*b.values_) : !b.values_;
+    }
+};
+template <>
+inline constexpr bool compiler::input_stable<EffectKeys> = true;
 }

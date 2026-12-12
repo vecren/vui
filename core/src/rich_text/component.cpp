@@ -422,11 +422,7 @@ namespace vui::compose {
 auto rich_text(RichTextDocument document, const RichTextOptions &options, source_location source) -> Element {
     using namespace rich_text_detail;
     const bool interactive = options.on_link.is_some();
-    auto owned = RichTextOptions {
-        options.on_link ? Some(RichTextLinkAction(*options.on_link)) : None(),
-        options.image ? Some(RichTextImageResolver(*options.image)) : None(),
-    };
-    const auto view = rstd::rc::make_rc<View>(rstd::move(document), rstd::move(owned));
+    const auto view = rstd::rc::make_rc<View>(rstd::move(document), options);
     auto result = element(RichTextElement { view.clone() }, {}, source)
                       .behavior(RichTextPaint { view.clone() })
                       .hit_self(interactive);

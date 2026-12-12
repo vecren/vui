@@ -1,5 +1,6 @@
 module vui.compose;
 import :slider;
+import :callables;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 
@@ -67,7 +68,7 @@ struct SliderLayout {
 };
 
 struct SliderCallback {
-    Rc<SliderChangeFunction> changed;
+    OptionalAction<SliderChangeAction::Signature> changed;
     SliderInteractionBindings interaction;
     rstd::rc::Weak<ComposeSignal> signal;
     Binding binding;
@@ -79,8 +80,7 @@ struct SliderCallback {
         auto owner = signal.upgrade();
         if (owner.is_none() || owner->get()->closed || !changed)
             return;
-        auto callback = changed.clone();
-        auto result = callback.get()->invoke->operator()(value);
+        auto result = (*changed)(value);
         if (result.is_err()) {
             auto error = result.unwrap_err();
             error.stage = ComposeStage::Action;
@@ -94,7 +94,7 @@ struct SliderCallback {
 
 struct SliderElement {
     Scalar value;
-    Rc<SliderChangeFunction> changed;
+    SliderChangeAction changed;
     SliderOptions options;
     SliderInteractionCallbacks interaction;
     String label;
@@ -192,8 +192,8 @@ struct SliderElement {
 };
 } // namespace
 
-auto slider_element(Element track, Element thumb, Scalar value, Rc<SliderChangeFunction> changed, SliderOptions options,
-                    ref<str> label, SliderInteractionCallbacks interaction, rstd::source_location source) -> Element {
+auto slider(Element track, Element thumb, Scalar value, SliderChangeAction changed, SliderOptions options,
+            ref<str> label, SliderInteractionCallbacks interaction, rstd::source_location source) -> Element {
     Vec<Element> children;
     children.push(rstd::move(track));
     children.push(rstd::move(thumb));

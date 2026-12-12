@@ -182,17 +182,15 @@ auto tab(cx::Borrowed<Tabs> tabs, const TabButtons &buttons, Page page, bool sel
 
 [[vui::compose]]
 auto tab_list(cx::Borrowed<Tabs> tabs, Page current, bool desktop, bool show_wordmark) -> cx::Element {
-    auto remembered = cx::remember<TabButtons>([] { return TabButtons{}; });
-    auto buttons = remembered.get();
-    if (buttons.is_err())
-        vui::compose::fail(buttons.unwrap_err());
+    auto saved = cx::remember_ref<TabButtons>([] { return TabButtons{}; });
+    const auto &buttons = *cx::require(saved.get());
     constexpr Scalar padding = 12;
     auto items = cx::elements({
-        tab(tabs, **buttons, Page::Controls, current == Page::Controls, desktop),
-        tab(tabs, **buttons, Page::Lists, current == Page::Lists, desktop),
-        tab(tabs, **buttons, Page::Motion, current == Page::Motion, desktop),
-        tab(tabs, **buttons, Page::Canvas, current == Page::Canvas, desktop),
-        tab(tabs, **buttons, Page::Text, current == Page::Text, desktop),
+        tab(tabs, buttons, Page::Controls, current == Page::Controls, desktop),
+        tab(tabs, buttons, Page::Lists, current == Page::Lists, desktop),
+        tab(tabs, buttons, Page::Motion, current == Page::Motion, desktop),
+        tab(tabs, buttons, Page::Canvas, current == Page::Canvas, desktop),
+        tab(tabs, buttons, Page::Text, current == Page::Text, desktop),
     });
     auto group = cx::element(TabLayout{desktop}, rstd::move(items));
     Vec<cx::Element> sections;
@@ -216,10 +214,9 @@ auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::
                      state::Value<Scalar> height, bool show_wordmark,
                      cx::Borrowed<state::Cell<CanvasOptions>> canvas_options,
                      cx::Borrowed<CanvasRecording> canvas_recording) -> cx::Element {
-    auto selected = cx::read(tabs->selected.value());
-    auto available = cx::read(width);
-    auto current = selected.value();
-    auto content_width = GalleryLayout::content_width(available.value());
+    const auto current = cx::read(tabs->selected.value());
+    const auto available = cx::read(width);
+    const auto content_width = GalleryLayout::content_width(available);
 
     auto controls_page = controls(dialog_open, controls_edit, content_width);
     auto lists_page = lists(rows);
@@ -241,7 +238,7 @@ auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::
             tab_panel(Page::Text, current, rstd::move(text_examples)),
         }
             .style(fill().hit_self(false).build());
-    auto navigation = tab_list(tabs, current, GalleryLayout::wide(available.value()), show_wordmark);
+    auto navigation = tab_list(tabs, current, GalleryLayout::wide(available), show_wordmark);
     auto body = layout_part(GalleryLayout{}, cx::elements({
                                                  rstd::move(navigation),
                                                  label(page_title(current), 30, foreground, true),

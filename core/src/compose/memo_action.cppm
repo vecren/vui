@@ -1,4 +1,5 @@
 export module vui.compose:memo_action;
+import :inputs;
 import :callables;
 import :lifecycle;
 import :runtime;
@@ -16,16 +17,16 @@ struct MemoActionInput {
 template <class... Values>
 [[clang::annotate("vui.compose.memo-action-input.v1")]]
 auto memo_action_input(CallSite site, Values... values) -> MemoActionInput {
-    return { site, EffectKeys { Key { static_cast<Serial>(values) }... } };
+    return { site, EffectKeys { values... } };
 }
 }
 
 // Allows reuse when the plugin can key the closure solely by its captured values.
-template <class Signature, class F>
+template <class Signature = void, class F>
 [[clang::annotate("vui.compose.memo-action.v1")]]
-auto memo_action([[clang::annotate("vui.compose.deferred.v2")]] F callback, compiler::MemoActionInput input = {})
-    -> Action<Signature> {
-    using Callback = Action<Signature>;
+auto memo_action([[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F callback,
+                 compiler::MemoActionInput input = {}) -> compiler::TargetAction<Signature, F> {
+    using Callback = compiler::TargetAction<Signature, F>;
     auto *scope = compiler::current();
     if (!input.site.id || !scope)
         return Callback { rstd::move(callback) };

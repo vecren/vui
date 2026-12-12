@@ -1,4 +1,5 @@
 module vui.compose;
+import :inputs;
 import :modifier.chain;
 import :types;
 import :runtime;

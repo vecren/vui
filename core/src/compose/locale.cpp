@@ -15,7 +15,7 @@ auto locale_local() -> const CompositionLocal<StableValue<LocaleContext>> & {
 }
 
 auto current_locale() -> LocaleContext {
-    return read(locale_local()).value().value.clone();
+    return snapshot(locale_local()).value().value.clone();
 }
 
 auto with_locale(LocaleContext locale, Element content) -> Element {

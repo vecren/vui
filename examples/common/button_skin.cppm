@@ -76,13 +76,15 @@ struct SkinnedButtonElement {
     }
 };
 
-template <class F>
-auto skinned_button(vui::compose::Element content, F clicked, ImageRegion frame, NinePatchSpec border)
+template <vui::compose::ClickCallback F>
+auto skinned_button(vui::compose::Element content,
+                    [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F clicked,
+                    ImageRegion frame, NinePatchSpec border)
     -> vui::compose::Element {
     namespace cx = vui::compose;
     Vec<cx::Element> children; children.push(rstd::move(content));
     auto options = ButtonOptionsBuilder{}.appearance(ButtonAppearance::Custom).build();
-    return cx::element(SkinnedButtonElement{cx::ButtonElement{rstd::rc::make_rc<cx::ClickFunction>(rstd::move(clicked)), {}, options},
+    return cx::element(SkinnedButtonElement{cx::ButtonElement{cx::click_action(rstd::move(clicked)), {}, options},
         rstd::move(frame), border}, rstd::move(children));
 }
 } // namespace examples

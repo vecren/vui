@@ -139,7 +139,7 @@ auto BackGesture::cancel(Scalar progress_per_second) -> Result<empty, BackInputE
 }
 
 auto current_page() -> Option<PageScope> {
-    return read(page_local()).value();
+    return read(page_local());
 }
 
 void on_page_active(EffectKeys keys, ActivePageEffect start) {
@@ -494,10 +494,9 @@ auto empty_page() -> Content {
 auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const NavDisplayOptions &options) -> Element {
     const auto watch = state(Serial {});
     (void)read(watch);
-    const auto remembered = remember<Rc<NavDisplayState>>([&] {
+    auto owner = remember([&] {
         return make_rc<NavDisplayState>(options.saved_state_capacity, watch, options.decorators);
     });
-    auto owner = *require(remembered.get());
     owner.get()->validate(snapshot);
     const auto current = pages(snapshot);
     const auto previous = pages(owner->committed);
@@ -610,9 +609,9 @@ auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const Na
     auto content =
         current.is_empty() ? empty_page() : page_content(owner, current[current.len() - usize(1)], PagePhase::Current);
     auto host = detail::transition_content(Key { active.value }, rstd::move(content),
-                                           { copy_option(target_change), Some(rstd::move(on_end)) },
+                                           { copy_option(target_change), rstd::move(on_end) },
                                            rstd::move(preview), owner->motion, rstd::move(parked),
-                                           Some(rstd::move(resolver)), handoff);
+                                           rstd::move(resolver), handoff);
     return stack({ rstd::move(host) }).style(NodeStyleBuilder {}.hit_self(false).build()).reference(root);
 }
 }

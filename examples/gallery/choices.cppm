@@ -168,7 +168,7 @@ auto choice_trigger(cx::Key key, ref<str> name, Option<ref<str>> value, Vec<Choi
     auto choices = rstd::rc::make_rc<Vec<ChoiceItem>>(rstd::move(items));
     return cx::component<ChoiceTrigger>(rstd::move(key), [name, value, choices](cx::CompositionContext &context) {
         auto anchor = context.node(cx::Key{1}).unwrap();
-        auto local = context.read(gallery_choice_state).unwrap().value();
+        auto local = cx::read(gallery_choice_state);
         const bool enabled = local && !choices->is_empty();
         auto content =
             value ? cx::Element{cx::Row{
@@ -243,13 +243,12 @@ auto toggle_control(ref<str> title, bool checked, SemanticsRole role, cx::Action
 
 [[vui::compose]]
 auto choice_overlay(cx::Borrowed<ChoiceState> state, state::Value<Scalar> height) -> cx::Element {
-    auto selected = cx::read(state->value());
-    const auto &open = selected.value();
+    auto open = cx::read(state->value());
     if (!open.request)
         return cx::Stack{}.style(NodeStyleBuilder{}.hit_self(false).build());
 
-    auto request = open.request.clone();
-    const auto available = cx::read(height).value();
+    auto request = rstd::move(open.request);
+    const auto available = cx::read(height);
     const auto limit =
         rstd::min(Scalar(224), rstd::cmp::max(menu_row_height + 2 * menu_padding,
                                               (available - select_height - 2 * (menu_margin + menu_gap)) / 2));
@@ -296,14 +295,14 @@ auto choice_overlay(cx::Borrowed<ChoiceState> state, state::Value<Scalar> height
     options.content_insets = {menu_margin, menu_margin, menu_margin, menu_margin};
     options.initial_focus = rstd::move(initial);
     options.placement = Some(cx::PopupPlacement{
-        request->anchor, cx::Action<Point(Rect, Rect, Size)>([](Rect anchor, Rect area, Size size) {
+        request->anchor, [](Rect anchor, Rect area, Size size) {
             const auto below = anchor.y + anchor.height + menu_gap;
             const auto room_below = area.y + area.height - below;
             const auto room_above = anchor.y - menu_gap - area.y;
             const auto y =
                 size.height <= room_below || room_below >= room_above ? below : anchor.y - menu_gap - size.height;
             return Point{anchor.x, y};
-        })});
+        }});
     return cx::popup(
         rstd::move(panel), [state, request](PopupCloseReason) { close_choice(state, request); }, rstd::move(options));
 }

@@ -1,4 +1,5 @@
 export module vui.compose:runtime;
+import :inputs;
 import :element;
 import :environment;
 import :modifier.element;
@@ -21,6 +22,7 @@ struct SubcomposeSlotsAccess;
 
 export namespace vui::compose {
 enum class MemoryKind { Remember,
+                        Change,
                         State,
                         SavedState,
                         Node };
@@ -60,6 +62,8 @@ class State {
   public:
     State(rstd::rc::Weak<MemorySlot> slot, vui::state::Value<T> value) : slot_(rstd::move(slot)), value_(value) {}
     auto value() const -> vui::state::Value<T> { return value_; }
+    [[clang::annotate("vui.compose.hook.v2")]]
+    auto get(CallSite site = {}) const -> typename InputTraits<T>::Stored;
     auto set(T value) const -> ComposeResult<empty> {
         auto opened = cell();
         if (opened.is_err())
@@ -616,6 +620,18 @@ class CompositionContext {
     template <class F>
     void on_commit(F action) {
         add_commit_action(CommitAction::make(rstd::move(action)));
+    }
+    template <class F>
+    auto on_change(Key key, EffectKeys dependencies, F action) -> ComposeResult<empty> {
+        auto slot = draft_.memory<empty>(MemoryKind::Change, rstd::move(key),
+                                         []() -> ComposeResult<empty> { return Ok(empty {}); },
+                                         rstd::move(dependencies));
+        if (slot.is_err())
+            return Err(slot.unwrap_err());
+        // A speculative slot can be reused before its deferred action has run.
+        if (!slot.unwrap()->committed)
+            on_commit(rstd::move(action));
+        return Ok(empty {});
     }
     struct Invocation {
         void *arguments;

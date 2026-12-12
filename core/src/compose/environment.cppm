@@ -43,6 +43,9 @@ class LocalSnapshot {
     auto value() const -> decltype(auto) {
         return InputTraits<T>::replay(static_cast<const LocalStored<T> &>(*value_).value);
     }
+    auto owned() const -> typename InputTraits<T>::Stored {
+        return compiler::retain<typename InputTraits<T>::Stored>(static_cast<const LocalStored<T> &>(*value_).value);
+    }
 };
 class LocalBinding {
     Serial identity_;

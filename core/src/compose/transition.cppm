@@ -46,7 +46,7 @@ struct ContentTransitionEvent {
 };
 struct AnimatedContentOptions {
     Option<TimedTransition> transition;
-    Option<Action<void(const ContentTransitionEvent &)>> on_end;
+    OptionalAction<void(const ContentTransitionEvent &)> on_end;
 
     auto clone() const -> AnimatedContentOptions;
 };
@@ -99,7 +99,7 @@ class TransitionPlayback {
 [[vui::compose]]
 auto transition_content(const Key &target, Content content, const AnimatedContentOptions &options,
                         Option<TransitionPreview> preview, Rc<TransitionPlayback> playback,
-                        Vec<ParkedTransitionLayer> parked = {}, Option<TransitionLayerResolver> resolve = {},
+                        Vec<ParkedTransitionLayer> parked = {}, OptionalAction<TransitionLayerResolver::Signature> resolve = {},
                         bool allow_preview_handoff = true) -> Element;
 } // namespace detail
 } // namespace vui::compose

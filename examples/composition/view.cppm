@@ -72,33 +72,18 @@ auto action_label(ref<str> value, Color color = theme::ink) -> cx::Element {
 auto Screen() -> cx::Element {
     auto phase = cx::state(false);
     auto theme_choice = cx::state(false);
-    auto theme_value = cx::read(theme_choice);
-    auto accent = theme_value.value() ? Color::from_srgba8(117, 76, 157).unwrap() : theme::accent;
+    const auto accent = theme_choice.get() ? Color::from_srgba8(117, 76, 157).unwrap() : theme::accent;
     auto dialog_shown = cx::state(false);
-    auto dialog_value = cx::read(dialog_shown);
-    auto moving_saved = cx::remember<cx::MovableContent>([] {
-        return MakeMovingBadge();
-    });
-    auto moving = moving_saved.get();
-    if (moving.is_err())
-        vui::compose::fail(moving.unwrap_err());
+    const bool is_dialog_shown = dialog_shown.get();
+    auto moving = cx::remember([] { return MakeMovingBadge(); });
     auto moved = cx::state(false);
-    auto move_value = cx::read(moved);
-    bool is_moved = move_value.value();
+    const bool is_moved = moved.get();
     auto order = cx::state(Arrangement {});
 
     return cx::provide(
         { theme::local_accent.provides(accent) },
-        [phase,
-         theme_choice,
-         accent,
-         dialog_shown,
-         moved,
-         order,
-         is_moved,
-         moving = *moving.unwrap(),
-         is_dialog_shown = dialog_value.value()]() -> cx::Element {
-            const auto arrangement = cx::read(order);
+        [phase, theme_choice, accent, dialog_shown, moved, order, is_moved, moving, is_dialog_shown]() -> cx::Element {
+            const auto arrangement = order.get();
             auto repeated = cx::row([&](cx::Children &children) {
                                 for (int id = 1; id <= 2; ++id) {
                                     const auto group = cx::group(cx::Key { Serial(id) });
@@ -111,8 +96,8 @@ auto Screen() -> cx::Element {
                                 .gap(16);
             auto keyed = cx::row([&](cx::Children &children) {
                              for (int position = 0; position < 3; ++position) {
-                                 const auto id = arrangement->reversed ? 5 - position : 3 + position;
-                                 if (id != 5 || arrangement->show_last) {
+                                 const auto id = arrangement.reversed ? 5 - position : 3 + position;
+                                 if (id != 5 || arrangement.show_last) {
                                      const auto group = cx::group(cx::Key { Serial(id) });
                                      auto target = cx::node();
                                      children.add(card(Counter(id, target), target));
@@ -132,7 +117,7 @@ auto Screen() -> cx::Element {
                                       .width(112)
                                       .height(36);
             auto toggle_button = cx::button(
-                                     action_label(arrangement->show_last ? "Hide 05"_str : "Show 05"_str),
+                                     action_label(arrangement.show_last ? "Hide 05"_str : "Show 05"_str),
                                      [order] {
                                          return order.update([](Arrangement next) {
                                              next.show_last = !next.show_last;

@@ -38,9 +38,9 @@ using RichTextLinkAction = compose::Action<void(const RichTextLink &)>;
 using RichTextImageResolver = compose::Action<Option<ImageData>(ref<str>)>;
 
 struct RichTextOptions {
-    Option<RichTextLinkAction> on_link;
+    compose::OptionalAction<RichTextLinkAction::Signature> on_link;
     // Called during composition. Missing images retain their document layout size.
-    Option<RichTextImageResolver> image;
+    compose::OptionalAction<RichTextImageResolver::Signature> image;
 };
 
 }

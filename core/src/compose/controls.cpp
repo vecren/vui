@@ -1,4 +1,5 @@
 module vui.compose;
+import :inputs;
 import :controls;
 import :focus;
 import :lifecycle;
@@ -9,8 +10,8 @@ using rstd::rc::Rc;
 namespace vui::compose {
 namespace {
 struct TextFieldActions {
-    Option<TextFieldSubmitAction> submitted;
-    Option<TextFieldEditedAction> edited;
+    OptionalAction<TextFieldSubmitAction::Signature> submitted;
+    OptionalAction<TextFieldEditedAction::Signature> edited;
 };
 
 struct BasicTextFieldConfig {
@@ -114,8 +115,8 @@ struct BasicTextFieldElement {
             auto updated = field->configure(config->model, config->appearance(), config->options.placeholder.as_str(), config->behavior(), config->options.semantic_label.as_str());
             if (updated.is_err())
                 return Err(effect_error(updated.unwrap_err()));
-            slot.get()->submitted = config->options.submitted.clone();
-            slot.get()->edited = config->options.edited.clone();
+            slot.get()->submitted = config->options.submitted;
+            slot.get()->edited = config->options.edited;
             return Ok(empty {});
         });
         context.on_mount([target, weak = slot.downgrade()](CommittedContext &committed) -> ComposeResult<EffectLease> {
@@ -126,7 +127,7 @@ struct BasicTextFieldElement {
             const auto invoke = [weak](auto member) {
                 return [weak, member](EventContext &, const TextEditState &value) {
                     if (auto slot = weak.upgrade())
-                        if (auto action = (slot->get()->*member).clone())
+                        if (auto action = slot->get()->*member)
                             (*action)(value);
                 };
             };
@@ -238,7 +239,7 @@ struct ClickableModifier {
         }
         void handle(EventContext &context, const RoutedEvent &event) { button.handle(context, event); }
     };
-    Rc<ClickFunction> clicked;
+    ClickAction clicked;
     ButtonOptions options;
     rstd::source_location source;
 
@@ -283,7 +284,7 @@ struct Impl<vui::Behavior, vui::compose::detail::ClickableModifier::Node>
 } // namespace rstd
 
 namespace vui::compose {
-auto detail::ordered_button(Element content, Rc<ClickFunction> clicked, ButtonStyle appearance, ButtonOptions options,
+auto detail::ordered_button(Element content, ClickAction clicked, ButtonStyle appearance, ButtonOptions options,
                             rstd::source_location source) -> Element {
     Vec<Element> children;
     children.push(rstd::move(content));
@@ -291,7 +292,7 @@ auto detail::ordered_button(Element content, Rc<ClickFunction> clicked, ButtonSt
         .behavior(NativeButtonModifier { appearance, options });
 }
 
-auto detail::clickable(Rc<ClickFunction> clicked, ButtonOptions options, rstd::source_location source) -> Modifier {
+auto detail::clickable(ClickAction clicked, ButtonOptions options, rstd::source_location source) -> Modifier {
     options.appearance = ButtonAppearance::Custom;
     const auto actions = Button::default_semantics(options.activation_enabled).actions;
     return Modifier {}.then(ClickableModifier { rstd::move(clicked), options, source }).then(semantics({ .actions = actions, .merge_descendants = true }));
@@ -301,9 +302,8 @@ void ButtonClickSlot::invoke(EventContext &event, const ClickEvent &click) {
     auto owner = signal.upgrade();
     if (!owner || owner->get()->closed || !callback)
         return;
-    auto current = callback.clone();
     ActionContext context(event, click.target, action.guard());
-    auto result = (*current.get()->invoke)(context, click);
+    auto result = (*callback)(context, click);
     if (result.is_err()) {
         auto error = result.unwrap_err();
         error.stage = ComposeStage::Action;
@@ -433,7 +433,7 @@ auto bind_saveable_scroll(Key key, NodeRef viewport, SaveableScrollOptions optio
     auto group = scope->group(rstd::move(key), site.id, site.source);
     const auto saved = require(scope->saved_state(scope->slot(Key { 1 }), Point {}), site.source);
     const auto scrolled = require(scope->state(scope->slot(Key { 2 }), false), site.source);
-    const auto keys = EffectKeys { Key { Serial(options.content_ready) }, Key { Serial(options.write) } };
+    const auto keys = EffectKeys { viewport, options.content_ready, options.write };
     require(scope->effect(
                 scope->slot(Key { 3 }),
                 keys,

@@ -155,7 +155,7 @@ struct FocusRequesterBehavior {
 FocusRequester::FocusRequester() : targets_(rstd::rc::make_rc<Targets>()) {}
 
 auto remember_focus_requester() -> Remembered<FocusRequester> {
-    return remember<FocusRequester>([] { return FocusRequester {}; });
+    return remember_ref<FocusRequester>([] { return FocusRequester {}; });
 }
 
 auto FocusRequester::Attachment::active() const -> bool {

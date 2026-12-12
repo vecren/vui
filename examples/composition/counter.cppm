@@ -20,15 +20,15 @@ auto Title(String value) -> cx::Element {
 
 [[vui::compose]]
 auto current_accent() -> Color {
-    return cx::read(theme::local_accent).value();
+    return cx::read(theme::local_accent);
 }
 
 auto MakeMovingBadge() -> cx::MovableContent {
     return cx::MovableContent([] [[vui::compose]] () -> cx::Element {
         auto count = cx::state(0);
-        auto value = cx::read(count);
+        const auto value = count.get();
         auto accent = current_accent();
-        auto title = rstd::format("Count {}", value.value());
+        auto title = rstd::format("Count {}", value);
         return cx::button(
                    theme::button_label(title.as_str(), theme::surface, 12),
                    [count] { return count.update([](int value) { return value + 1; }); },
@@ -38,14 +38,14 @@ auto MakeMovingBadge() -> cx::MovableContent {
 }
 
 auto MakeIncrement(cx::State<int> count) -> cx::Action<cx::ComposeResult<empty>()> {
-    return cx::Action<cx::ComposeResult<empty>()>{[count] {
+    return [count] {
         return count.update([](int current) { return current + 1; });
-    }};
+    };
 }
 
 [[vui::compose]]
 void log_counter_lifetime(int id, cx::NodeRef target) {
-    cx::effect({}, [id, target](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
+    cx::effect({id, target}, [id, target](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
         auto resolved = context.resolve(target);
         if (resolved.is_err())
             return Err(resolved.unwrap_err());
@@ -67,10 +67,10 @@ void log_counter_lifetime(int id, cx::NodeRef target) {
 auto Counter(int id, cx::NodeRef target) -> cx::Element {
     auto accent = current_accent();
     auto count = cx::state(0);
-    auto value = cx::read(count);
+    const auto value = count.get();
     log_counter_lifetime(id, target);
     auto title = rstd::format("Counter {:02}", id);
-    auto number = rstd::format("{}", value.value());
+    auto number = rstd::format("{}", value);
     auto minus = cx::button(theme::button_label("-"_str, theme::ink, 20), [count] {
         return count.update([](int current) { return current - 1; });
     }, theme::button_style()).style(NodeStyleBuilder{}.width(80).height(34).build());

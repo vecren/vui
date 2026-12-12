@@ -152,33 +152,6 @@ struct ComposeDiagnostics {
     Vec<ComposeError> entries;
     Serial omitted {};
 };
-class EffectKeys {
-    Vec<Key> values_;
-
-  public:
-    EffectKeys() = default;
-    EffectKeys(initializer_list<Key> values) {
-        for (const auto &value : values)
-            values_.push(Key(value));
-    }
-    EffectKeys(const EffectKeys &other) {
-        for (const auto &value : other.values_)
-            values_.push(Key(value));
-    }
-    EffectKeys(EffectKeys &&) = default;
-    auto operator=(EffectKeys other) -> EffectKeys & {
-        values_ = rstd::move(other.values_);
-        return *this;
-    }
-    friend auto operator==(const EffectKeys &a, const EffectKeys &b) -> bool {
-        if (a.values_.len() != b.values_.len())
-            return false;
-        for (usize i {}; i < a.values_.len(); ++i)
-            if (a.values_[i] != b.values_[i])
-                return false;
-        return true;
-    }
-};
 class EffectLease {
     Option<Box<rstd::dyn<rstd::FnMut<void()>>>> cleanup_;
 
@@ -219,6 +192,7 @@ class [[clang::annotate("vui.compose.mount-bound.v1")]] NodeRef {
         return Ok(link_->id);
     }
     auto link() const -> Rc<NodeLink> { return link_.clone(); }
+    auto same_instance(const NodeRef &other) const -> bool { return link_.get() == other.link_.get(); }
 };
 struct ComposeSignal {
     UiDocument *document {};

@@ -1,4 +1,5 @@
 export module vui.compose:state_binding;
+import :inputs;
 import :element;
 import :modifier.element;
 import :modifier.node;

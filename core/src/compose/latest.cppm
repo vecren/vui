@@ -84,19 +84,28 @@ auto latest([[clang::annotate("vui.compose.deferred.v2")]] T value) -> Latest<T>
 template <class T>
 struct ParameterEquality<Latest<T>> : compiler::InstanceEquality<Latest<T>> {};
 
+namespace compiler {
+template <class R, class... A>
+auto bind_latest(Latest<Action<R(A...)>> target) -> Action<R(A...)> {
+    static_assert(rstd::mtp::same_as<R, void> || rstd::mtp::same_as<R, ComposeResult<empty>>,
+                  "remember_action requires a void or ComposeResult<empty> event");
+    return [target](A... args) -> R {
+        auto current = target.get();
+        if (current)
+            return current->value()(rstd::forward<A>(args)...);
+        if constexpr (!rstd::mtp::same_as<R, void>)
+            return Err(current.unwrap_err());
+    };
+}
+}
+
 // Preserves the action's identity while dispatching the last committed callback.
-template <class... A>
+template <class Signature = void, class F>
 [[vui::compose]]
-auto remember_action([[clang::annotate("vui.compose.deferred.v2")]] Action<void(A...)> callback)
-    -> Action<void(A...)> {
-    using Callback = Action<void(A...)>;
-    auto target = latest(rstd::move(callback));
-    auto action = remember<Callback>([target] {
-        return Callback { [target](A... args) {
-            if (auto current = target.get())
-                current->value()(rstd::forward<A>(args)...);
-        } };
-    });
-    return *require(action.get());
+auto remember_action([[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F callback)
+    -> compiler::TargetAction<Signature, F> {
+    using Callback = compiler::TargetAction<Signature, F>;
+    auto target = latest(Callback { rstd::move(callback) });
+    return remember([target] { return compiler::bind_latest(target); });
 }
 } // namespace vui::compose

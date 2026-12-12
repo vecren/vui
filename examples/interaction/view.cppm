@@ -307,27 +307,17 @@ void Panel::stop() {
 }
 
 auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
-    auto remembered = cx::remember<Rc<Panel>>([weak]() -> cx::ComposeResult<Rc<Panel>> {
+    auto panel = cx::remember([weak]() -> cx::ComposeResult<Rc<Panel>> {
         auto value = weak.upgrade();
         if (value.is_none())
             return Err(cx::ComposeError(cx::ComposeStage::Closed));
         return Ok(rstd::move(*value));
     });
-    auto owner = remembered.get();
-    if (owner.is_err())
-        vui::compose::fail(owner.unwrap_err());
-    auto panel = owner.unwrap()->clone();
-    auto dimensions = cx::read(panel->size_.value());
-    auto size = dimensions.value();
-    auto height = panel_height(size);
-    auto child =
-        cx::remember<Rc<Content>>([panel, weak] {
-            return rstd::rc::make_rc<Content>(panel->session_, weak, UiId {});
-        });
-    auto child_owner = child.get();
-    if (child_owner.is_err())
-        vui::compose::fail(child_owner.unwrap_err());
-    auto content = child_owner.unwrap()->clone();
+    const auto size = cx::read(panel->size_.value());
+    const auto height = panel_height(size);
+    auto content = cx::remember([panel, weak] {
+        return rstd::rc::make_rc<Content>(panel->session_, weak, UiId {});
+    });
     auto receiver = content.downgrade();
     cx::effect({}, [weak, receiver](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
         auto panel = weak.upgrade();
@@ -386,9 +376,8 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
         body->participant = child_participant.unwrap();
         return Ok(rstd::move(cleanup));
     });
-    auto size_key = rstd::format("{}x{}", size.width, size.height);
     cx::effect(
-        cx::EffectKeys { cx::Key { size_key.as_str() } },
+        { size },
         [weak](cx::CommittedContext &) -> cx::ComposeResult<cx::EffectLease> {
             auto panel = weak.upgrade();
             if (panel.is_none())

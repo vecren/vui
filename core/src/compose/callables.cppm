@@ -11,6 +11,11 @@ using namespace rstd::literals;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
+template <class Signature>
+class Action;
+template <class... A>
+class ContentFor;
+
 template <class F, class... A>
 concept EventCallback = requires(F &callback, A &&...args) {
     requires rstd::mtp::same_as<decltype(callback(rstd::forward<A>(args)...)), void> ||
@@ -18,19 +23,46 @@ concept EventCallback = requires(F &callback, A &&...args) {
 };
 
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
+template <class T>
+inline constexpr bool ordinary_content = false;
+template <class... A>
+inline constexpr bool ordinary_content<ContentFor<A...>> = true;
+template <class T>
+inline constexpr bool action_handle = false;
+template <class Signature>
+inline constexpr bool action_handle<Action<Signature>> = true;
+
+template <class F, class R, class... A>
+concept ActionBody = !ordinary_content<rstd::mtp::decay<F>> &&
+    ((rstd::mtp::same_as<R, ComposeResult<empty>> && EventCallback<F, A...>) ||
+     (!rstd::mtp::same_as<R, ComposeResult<empty>> && requires(F &callback, A &&...args) {
+         { callback(rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<R>;
+         requires !rstd::mtp::same_as<R, void> ||
+             rstd::mtp::same_as<decltype(callback(rstd::forward<A>(args)...)), void>;
+     }));
+
 template <class F, class... A>
-concept ContentBody = requires(F &body, A &&...args) {
-    { body(rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>;
-} || requires(F &body, CompositionContext &context, A &&...args) {
-    { body(context, rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>;
-};
+concept ContentBody = !action_handle<rstd::mtp::decay<F>> &&
+    !ordinary_content<rstd::mtp::decay<F>> &&
+    (requires(F &body, A &&...args) {
+        { body(rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>;
+    } || requires(F &body, CompositionContext &context, A &&...args) {
+        { body(context, rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>;
+    });
+
+template <class F, class... A>
+concept SlotBody = ContentBody<F, A...> || (sizeof...(A) != 0 && ContentBody<F>);
 
 template <class F, class... A>
 auto evaluate_content(F &body, CompositionContext &context, A &&...args) -> Element {
-    if constexpr (requires { body(context, rstd::forward<A>(args)...); })
-        return body(context, rstd::forward<A>(args)...);
-    else
+    if constexpr (requires { { body(rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>; })
         return body(rstd::forward<A>(args)...);
+    else if constexpr (requires { { body(context, rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>; })
+        return body(context, rstd::forward<A>(args)...);
+    else if constexpr (requires { { body() } -> rstd::mtp::convertible_to<Element>; })
+        return body();
+    else
+        return body(context);
 }
 
 template <class... A>
@@ -77,15 +109,15 @@ struct ActionFunction<R(A...)> {
 
     template <class F>
     static auto erase(F callback) -> Function {
-        if constexpr (rstd::mtp::same_as<R, ComposeResult<empty>> &&
-                      rstd::mtp::same_as<decltype(callback(rstd::mtp::declval<A>()...)), void>) {
-            return Function::make([callback = rstd::move(callback)](A... args) mutable -> ComposeResult<empty> {
+        return Function::make([callback = rstd::move(callback)](A... args) mutable -> R {
+            if constexpr (rstd::mtp::same_as<R, ComposeResult<empty>> &&
+                          rstd::mtp::same_as<decltype(callback(rstd::forward<A>(args)...)), void>) {
                 callback(rstd::forward<A>(args)...);
                 return Ok(empty {});
-            });
-        } else {
-            return Function::make(rstd::move(callback));
-        }
+            } else {
+                return callback(rstd::forward<A>(args)...);
+            }
+        });
     }
 
     template <class F>
@@ -112,8 +144,8 @@ class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
 
   public:
     template <class F>
-        requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, ContentFor>)
-    explicit ContentFor([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body)
+        requires compiler::SlotBody<F, A...>
+    ContentFor([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body)
         : function_(make_composition_rc<compiler::ContentFunction<A...>>(rstd::move(body))) {}
     ContentFor(const ContentFor &) = default;
     ContentFor(ContentFor &&) = default;
@@ -134,13 +166,8 @@ class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
 using Content = ContentFor<>;
 
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
-template <class T>
-inline constexpr bool ordinary_content = false;
-template <class... A>
-inline constexpr bool ordinary_content<ContentFor<A...>> = true;
-
 template <class F, class... A>
-concept RemountBody = !ordinary_content<rstd::mtp::decay<F>> && ContentBody<F, A...>;
+concept RemountBody = ContentBody<F, A...>;
 }
 
 template <class... A>
@@ -164,7 +191,7 @@ class [[clang::annotate("vui.compose.content.type.v2"), clang::annotate("vui.com
     // A lazy slot may evaluate the factory again after its previous subtree retires.
     template <class F>
         requires compiler::RemountBody<F, A...>
-    explicit RemountContentFor(
+    RemountContentFor(
         [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
           clang::annotate("vui.compose.remount.v1")]] F body)
         : function_(make_composition_rc<compiler::ContentFunction<A...>>(rstd::move(body))) {}
@@ -179,37 +206,16 @@ inline auto provide(initializer_list<LocalBinding> values, Content content,
                     source_location source = source_location::current()) -> Element {
     return provide(values, content.compose(Key { "provided-content"_str }, source), source);
 }
-template <class F>
-auto make_content([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body)
-    -> Content {
-    return Content(rstd::move(body));
-}
-
-template <compiler::ContentBody F>
-auto provide(Vec<LocalBinding> values,
-             [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body,
-             source_location source = source_location::current()) -> Element {
-    return provide(rstd::move(values), Content(rstd::move(body)), source);
-}
-template <compiler::ContentBody F>
-auto provide(initializer_list<LocalBinding> values,
-             [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body,
-             source_location source = source_location::current()) -> Element {
-    return provide(values, Content(rstd::move(body)), source);
-}
-
-template <class Signature>
-class Action;
 template <class R, class... A>
 class [[clang::annotate("vui.compose.action.v2")]] Action<R(A...)> {
     Rc<compiler::ActionFunction<R(A...)>> function_;
 
   public:
+    using Signature = R(A...);
     template <class F>
         requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, Action> &&
-                 (!rstd::mtp::same_as<R, ComposeResult<empty>> || EventCallback<F, A...>))
-    explicit(!rstd::mtp::same_as<R, ComposeResult<empty>>)
-        Action([[clang::annotate("vui.compose.deferred.v2")]] F callback)
+                 compiler::ActionBody<F, R, A...>)
+    Action([[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F callback)
         : function_(make_composition_rc<compiler::ActionFunction<R(A...)>>(rstd::move(callback))) {}
     Action(const Action &) = default;
     Action(Action &&) = default;
@@ -221,6 +227,102 @@ class [[clang::annotate("vui.compose.action.v2")]] Action<R(A...)> {
     }
     auto same_instance(const Action &other) const -> bool { return function_.get() == other.function_.get(); }
 };
+
+namespace compiler {
+template <class Signature, class F>
+struct ActionTarget {
+    using Type = Action<Signature>;
+};
+template <class F>
+struct ActionTarget<void, F> {
+    using Type = Action<typename CallableSignature<F>::Function>;
+};
+template <class Signature, class F>
+using TargetAction = typename ActionTarget<Signature, F>::Type;
+
+template <class F>
+struct ConditionalAction {
+    bool enabled;
+    F callback;
+};
+
+template <class Handle>
+class OptionalCallback {
+  protected:
+    Option<Handle> value_;
+    OptionalCallback() = default;
+    explicit OptionalCallback(Handle value) : value_(Some(rstd::move(value))) {}
+    OptionalCallback(const OptionalCallback &other) : value_(other.copy()) {}
+    OptionalCallback(OptionalCallback &&) = default;
+    auto operator=(const OptionalCallback &other) -> OptionalCallback & {
+        value_ = other.copy();
+        return *this;
+    }
+    auto operator=(OptionalCallback &&) -> OptionalCallback & = default;
+    auto copy() const -> Option<Handle> { return value_ ? Some(Handle(*value_)) : None<Handle>(); }
+
+  public:
+    auto is_some() const -> bool { return value_.is_some(); }
+    auto is_none() const -> bool { return value_.is_none(); }
+    auto into_option() && -> Option<Handle> { return value_.take(); }
+    explicit operator bool() const { return is_some(); }
+    auto operator*() const & -> const Handle & { return *value_; }
+    auto operator->() const & -> const Handle * { return &*value_; }
+    auto same_instance(const OptionalCallback &other) const -> bool {
+        return is_some() == other.is_some() && (!value_ || value_->same_instance(*other));
+    }
+};
+}
+
+template <class F>
+auto action_if(bool enabled,
+               [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F callback)
+    -> compiler::ConditionalAction<F> {
+    return { enabled, rstd::move(callback) };
+}
+
+template <class Signature>
+class OptionalAction;
+template <class R, class... A>
+class OptionalAction<R(A...)> : public compiler::OptionalCallback<Action<R(A...)>> {
+    using Handle = Action<R(A...)>;
+    using Base = compiler::OptionalCallback<Handle>;
+
+  public:
+    OptionalAction() = default;
+    OptionalAction(Handle action) : Base(rstd::move(action)) {}
+    template <class F>
+        requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, Handle> && compiler::ActionBody<F, R, A...>)
+    OptionalAction([[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F callback)
+        : Base(Handle(rstd::move(callback))) {}
+    template <class F>
+        requires rstd::mtp::init<Handle, F>
+    OptionalAction(compiler::ConditionalAction<F> action) {
+        if (action.enabled)
+            this->value_ = Some(Handle(rstd::move(action.callback)));
+    }
+};
+
+template <class... A>
+class [[clang::annotate("vui.compose.content.type.v2")]] OptionalContentFor
+    : public compiler::OptionalCallback<ContentFor<A...>> {
+    using Handle = ContentFor<A...>;
+    using Base = compiler::OptionalCallback<Handle>;
+
+  public:
+    OptionalContentFor() = default;
+    OptionalContentFor(Handle content) : Base(rstd::move(content)) {}
+    template <class F>
+        requires compiler::SlotBody<F, A...>
+    OptionalContentFor([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body)
+        : Base(Handle(rstd::move(body))) {}
+};
+using OptionalContent = OptionalContentFor<>;
+
+template <class... A>
+struct ParameterEquality<OptionalContentFor<A...>> : compiler::InstanceEquality<OptionalContentFor<A...>> {};
+template <class S>
+struct ParameterEquality<OptionalAction<S>> : compiler::InstanceEquality<OptionalAction<S>> {};
 template <class... A>
 struct ParameterEquality<ContentFor<A...>> : compiler::InstanceEquality<ContentFor<A...>> {};
 template <class S>

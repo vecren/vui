@@ -42,8 +42,6 @@ struct TypeIdentity {
 template <class P>
 using ParameterValue = rstd::mtp::rm_cvf<P>;
 template <class P>
-using StoredParameter = typename InputTraits<P>::Stored;
-template <class P>
 using ReplayedParameter = decltype(InputTraits<P>::replay(rstd::mtp::declval<const StoredParameter<P> &>()));
 template <class P>
 auto replay_parameter(const StoredParameter<P> &value) -> decltype(auto) {
@@ -60,22 +58,17 @@ struct FunctionSignature {
     using Result = R;
 };
 template <class R, class... P>
-struct FunctionSignature<true, R, P...> {
+struct FunctionSignature<true, R, P...> : InputPack<P...> {
     using Result = R;
     static constexpr bool observer = rstd::mtp::same_as<rstd::mtp::rm_cv<R>, void>;
-    using Parameters = rstd::tuple<StoredParameter<P>...>;
+    using Parameters = typename InputPack<P...>::Parameters;
     static constexpr bool replayable =
         ((!rstd::mtp::is_ref_rv<P> &&
           (rstd::mtp::is_ref_lv<P> ? rstd::mtp::is_const<rstd::mtp::rm_ref<P>>
                                    : rstd::mtp::init<P, ReplayedParameter<P>> ||
                                          rstd::Impled<ParameterValue<P>, rstd::clone::Clone>)) &&
          ...);
-    static constexpr bool comparable = (ParameterEquality<StoredParameter<P>>::comparable && ...);
 
-    template <class... A>
-    static auto capture(A &&...args) -> Parameters {
-        return Parameters(InputTraits<P>::capture(rstd::forward<A>(args))...);
-    }
     template <class F, rstd::size_t... I>
     static auto evaluate(F &callable, const Parameters &parameters, rstd::mtp::index_sequence<I...>) -> R {
         return callable(replay_parameter<P>(parameters.template get<I>())...);
@@ -84,21 +77,13 @@ struct FunctionSignature<true, R, P...> {
     static auto evaluate(F &callable, const Parameters &parameters) -> R {
         return evaluate(callable, parameters, rstd::mtp::make_index_sequence<sizeof...(P)> {});
     }
-    template <rstd::size_t... I>
-    static auto equal(const Parameters &a, const Parameters &b, rstd::mtp::index_sequence<I...>) -> bool {
-        return (ParameterEquality<StoredParameter<P>>::equal(a.template get<I>(), b.template get<I>()) && ...);
-    }
-    static auto equal(const Parameters &a, const Parameters &b) -> bool {
-        if constexpr (comparable)
-            return equal(a, b, rstd::mtp::make_index_sequence<sizeof...(P)> {});
-        else
-            return false;
-    }
 };
 template <class T>
 struct Signature;
 template <class R, class... P>
-struct Signature<R (*)(P...)> : FunctionSignature<restartable<R>, R, P...> {};
+struct Signature<R (*)(P...)> : FunctionSignature<restartable<R>, R, P...> {
+    using Function = R(P...);
+};
 template <class R, class... P>
 struct Signature<R (*)(P...) noexcept> : Signature<R (*)(P...)> {};
 template <class R, class C, class... P>
