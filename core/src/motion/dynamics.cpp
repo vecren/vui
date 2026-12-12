@@ -1,14 +1,15 @@
 module vui;
+import rstd;
 import :motion.dynamics;
 
 namespace vui {
 auto SpringSpec::valid() const -> bool {
     return finite(stiffness) && stiffness > 0 && finite(damping_ratio) && damping_ratio >= 0 &&
-           finite(2 * damping_ratio * __builtin_sqrt(stiffness));
+           finite(2 * damping_ratio * rstd::f64(stiffness).sqrt().to_primitive());
 }
 
 auto SpringSpec::make(ScalarMotion initial, Scalar target) const -> Spring {
-    return { initial, target, stiffness, 2 * damping_ratio * __builtin_sqrt(stiffness) };
+    return { initial, target, stiffness, 2 * damping_ratio * rstd::f64(stiffness).sqrt().to_primitive() };
 }
 
 SpringTransition::SpringTransition(Scalar value, Scalar position_tolerance, Scalar velocity_tolerance) {

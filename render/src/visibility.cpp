@@ -1,6 +1,7 @@
 module;
 #include <cmath>
 module vui.render;
+import rstd;
 import :visibility;
 using namespace rstd::prelude;
 
@@ -28,11 +29,11 @@ Range::Range(double value) : low(value), high(value) {
 
 auto Range::rounded(double low, double high) -> Range {
     if (!std::isfinite(low) || !std::isfinite(high))
-        return { -__builtin_inf(), __builtin_inf() };
+        return { rstd::f64::NEG_INFINITY.to_primitive(), rstd::f64::INFINITY_.to_primitive() };
     auto left = std::fabs(low), right = std::fabs(high);
     auto magnitude = left > right ? left : right;
     if (magnitude > 3.0e38)
-        return { -__builtin_inf(), __builtin_inf() };
+        return { rstd::f64::NEG_INFINITY.to_primitive(), rstd::f64::INFINITY_.to_primitive() };
     auto error = magnitude * interval_error + 0x1p-120;
     return { low - error, high + error };
 }
@@ -79,7 +80,7 @@ auto operator*(Range a, Range b) -> Range {
     double low = values[0], high = values[0];
     for (auto value : values) {
         if (!std::isfinite(value))
-            return { -__builtin_inf(), __builtin_inf() };
+            return { rstd::f64::NEG_INFINITY.to_primitive(), rstd::f64::INFINITY_.to_primitive() };
         low = low < value ? low : value;
         high = high > value ? high : value;
     }
@@ -88,7 +89,7 @@ auto operator*(Range a, Range b) -> Range {
 
 auto operator/(Range a, Range b) -> Range {
     if (b.low <= 0 && b.high >= 0)
-        return { -__builtin_inf(), __builtin_inf() };
+        return { rstd::f64::NEG_INFINITY.to_primitive(), rstd::f64::INFINITY_.to_primitive() };
     return a * Range::rounded(1 / b.high, 1 / b.low);
 }
 namespace {

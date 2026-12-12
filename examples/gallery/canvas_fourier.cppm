@@ -27,7 +27,7 @@ auto mix(Point a, Point b, Scalar t) -> Point {
 
 auto distance(Point a, Point b) -> Scalar {
     const auto x = b.x - a.x, y = b.y - a.y;
-    return __builtin_sqrt(x * x + y * y);
+    return rstd::f64(x * x + y * y).sqrt().to_primitive();
 }
 
 auto rotate(Point value, Point unit) -> Point {
@@ -39,7 +39,7 @@ const auto units = [] {
     UnitCircle result;
     for (Index i{}; i < sample_count; ++i) {
         const auto angle = tau * i / sample_count;
-        result.samples[i] = {__builtin_cos(angle), __builtin_sin(angle)};
+        result.samples[i] = {rstd::f64(angle).cos().to_primitive(), rstd::f64(angle).sin().to_primitive()};
     }
     return result;
 }();
@@ -53,7 +53,7 @@ auto fourier_preset() -> Vec<Vec<Point>> {
     flower.reserve(usize(sample_count));
     for (Index i{}; i < sample_count; ++i) {
         const auto angle = tau * i / sample_count;
-        const auto radius = .82 + .23 * __builtin_cos(5 * angle) + .06 * __builtin_sin(9 * angle);
+        const auto radius = .82 + .23 * rstd::f64(5 * angle).cos().to_primitive() + .06 * rstd::f64(9 * angle).sin().to_primitive();
         flower.push({radius * units.samples[i].x, radius * units.samples[i].y});
     }
     contours.push(rstd::move(flower));
@@ -177,9 +177,9 @@ void grid_lines(Canvas &canvas, Plot plot) {
     constexpr Scalar spacing = 24;
     const auto size = plot.size;
     const auto x = size.width / 2, y = size.height / 2;
-    for (auto pos = x - spacing * __builtin_floor(x / spacing); pos < size.width; pos += spacing)
+    for (auto pos = x - spacing * rstd::f64(x / spacing).floor().to_primitive(); pos < size.width; pos += spacing)
         canvas.rect({pos - .35, 0, .70, size.height}, grid);
-    for (auto pos = y - spacing * __builtin_floor(y / spacing); pos < size.height; pos += spacing)
+    for (auto pos = y - spacing * rstd::f64(y / spacing).floor().to_primitive(); pos < size.height; pos += spacing)
         canvas.rect({0, pos - .35, size.width, .70}, grid);
     canvas.rect({x - .5, 0, 1, size.height}, guide);
     canvas.rect({0, y - .5, size.width, 1}, guide);
@@ -287,7 +287,7 @@ struct FourierPainter {
                 const auto &term = curve.term(i);
                 const auto frequency = term.bin > sample_count / 2 ? int(term.bin) - int(sample_count) : int(term.bin);
                 const auto angle = tau * phase * frequency;
-                const auto delta = rotate(term.vector, {__builtin_cos(angle), __builtin_sin(angle)});
+                const auto delta = rotate(term.vector, {rstd::f64(angle).cos().to_primitive(), rstd::f64(angle).sin().to_primitive()});
                 const Point next{center.x + delta.x, center.y + delta.y};
                 const auto radius = term.radius * plot.scale();
                 if (radius >= .65) {

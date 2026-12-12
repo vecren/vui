@@ -267,7 +267,7 @@ auto LazyMasonryGeometry::anchor_at(Scalar offset) const -> Option<Index> {
         const auto node = item(*candidate).unwrap();
         const auto start = node.start;
         const auto inside = start <= offset + spacing_ && start + node.extent > offset;
-        const auto difference = __builtin_fabs(start - offset);
+        const auto difference = rstd::f64(start - offset).abs().to_primitive();
         if (best == none || (inside && !intersects) ||
             (inside == intersects && (difference < distance || (difference == distance && *candidate < best)))) {
             best = *candidate;

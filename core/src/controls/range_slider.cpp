@@ -310,8 +310,8 @@ void RangeSliderState::handle(EventContext &context, const RoutedEvent &event) {
         if (!touch && context.capture_pointer(capture).is_err())
             return;
         const auto start = box(Thumb::Start), end = box(Thumb::End);
-        const auto distance_start = __builtin_fabs(current - ratios.start);
-        const auto distance_end = __builtin_fabs(current - ratios.end);
+        const auto distance_start = rstd::f64(current - ratios.start).abs().to_primitive();
+        const auto distance_end = rstd::f64(current - ratios.end).abs().to_primitive();
         const auto thumb = distance_start < distance_end || (distance_start == distance_end && current < ratios.start)
                                ? Thumb::Start
                                : Thumb::End;

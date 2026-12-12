@@ -1,4 +1,5 @@
 module vui.controls;
+import rstd;
 import :scroll_view;
 import :wheel_scroll_motion;
 using namespace rstd::prelude;
@@ -534,7 +535,7 @@ auto ScrollInteraction::drag_value(Point position, const ViewportMetrics &metric
 auto ScrollInteraction::rubber(Scalar delta, Scalar extent) const -> Scalar {
     if (extent <= 0)
         return 0;
-    const auto amount = (1 - 1 / (1 + __builtin_fabs(delta) * .55 / extent)) * extent * style_.motion.rubber_scale;
+    const auto amount = (1 - 1 / (1 + rstd::f64(delta).abs().to_primitive() * .55 / extent)) * extent * style_.motion.rubber_scale;
     return delta < 0 ? -amount : amount;
 }
 
@@ -544,7 +545,7 @@ auto ScrollInteraction::recover_pull(const ViewportMetrics &metrics) const -> Sc
     if (capacity <= 0)
         return 0;
     const auto stretch = overscroll(metrics);
-    const auto ratio = bounded(__builtin_fabs(stretch) / capacity, .99);
+    const auto ratio = bounded(rstd::f64(stretch).abs().to_primitive() / capacity, .99);
     return (stretch < 0 ? -1 : 1) * extent * ratio / (.55 * (1 - ratio));
 }
 
@@ -787,7 +788,7 @@ auto ScrollInteraction::ancestor(Point delta, const ScrollInteraction *drag, boo
         if (!mapped)
             continue;
         const auto projected = parent->masked(*mapped);
-        if (__builtin_fabs(projected.x) + __builtin_fabs(projected.y) <= 1e-6)
+        if (rstd::f64(projected.x).abs().to_primitive() + rstd::f64(projected.y).abs().to_primitive() <= 1e-6)
             continue;
         auto metrics = ui().viewport_metrics(parent->viewport_);
         if (metrics.is_err())
@@ -1076,7 +1077,7 @@ void ScrollInteraction::begin_axis(Axis &axis, Scalar value, Scalar velocity, Sc
     if (style_.motion.movement == ScrollMovement::Elastic && value != target)
         spring(axis, value, velocity, target, started);
     else if (style_.motion.inertia && (style_.motion.fling || style_.motion.deceleration_rate > 0) &&
-             __builtin_fabs(velocity) >= 1)
+             rstd::f64(velocity).abs().to_primitive() >= 1)
         axis = { Phase::Decay, { value, velocity }, 0, started };
     else
         axis = { Phase::Rest, { target, 0 }, target, started };
@@ -1127,7 +1128,7 @@ void ScrollInteraction::begin_motion(const ViewportMetrics &metrics, Point veloc
         if (stretch) {
             const auto extent = along(metrics.viewport);
             const auto pull = edge_pull_ ? edge_pull_ : recover_pull(metrics);
-            const auto slope = extent > 0 ? 1 + __builtin_fabs(pull) * .55 / extent : 1;
+            const auto slope = extent > 0 ? 1 + rstd::f64(pull).abs().to_primitive() * .55 / extent : 1;
             Axis axis;
             spring(axis, stretch, along(velocity_) * .55 * style_.motion.rubber_scale / (slope * slope), 0, started);
             edge_spring_ = Some(EdgeSpring { axis, stretch > 0 });
@@ -1145,7 +1146,7 @@ auto ScrollInteraction::decay_sample(const Axis &axis, Serial elapsed) const -> 
         return axis.initial;
     if (const auto curve = style_.motion.fling)
         return curve(axis.initial, style_.motion.deceleration_rate, elapsed);
-    const auto drag = -__builtin_log(style_.motion.deceleration_rate);
+    const auto drag = -rstd::f64(style_.motion.deceleration_rate).ln().to_primitive();
     if (drag > 0)
         return Decay { axis.initial, drag }.sample(elapsed);
     return { axis.initial.value + axis.initial.velocity * Scalar(elapsed) / 1e9, axis.initial.velocity };
@@ -1166,9 +1167,9 @@ auto ScrollInteraction::decay_hit_time(const Axis &axis, Scalar edge, Serial ela
         return last;
     }
     auto seconds = (edge - axis.initial.value) / axis.initial.velocity;
-    const auto drag = -__builtin_log(style_.motion.deceleration_rate);
+    const auto drag = -rstd::f64(style_.motion.deceleration_rate).ln().to_primitive();
     if (drag > 0)
-        seconds = -__builtin_log1p(-bounded(seconds * drag, 1)) / drag;
+        seconds = -rstd::f64(-bounded(seconds * drag, 1)).ln_1p().to_primitive() / drag;
     return static_cast<Serial>(bounded(seconds * 1e9, Scalar(elapsed)));
 }
 
@@ -1186,7 +1187,7 @@ auto ScrollInteraction::begin_snap(const ViewportMetrics &metrics, Serial time) 
         chosen = (**snap_layout_)(request);
     if (!chosen && !snap.target && snap.interval != Point {}) {
         const auto nearest = [](Scalar value, Scalar step) {
-            return step > 0 ? __builtin_round(value / step) * step : value;
+            return step > 0 ? rstd::f64(value / step).round().to_primitive() * step : value;
         };
         chosen = Some(Point { nearest(from.x, snap.interval.x), nearest(from.y, snap.interval.y) });
     }
@@ -1231,7 +1232,7 @@ auto ScrollInteraction::sample_axis(Axis &axis, Scalar maximum, Serial time) -> 
             spring(axis, target, speed, target, axis.started + hit);
             elapsed = time - axis.started;
         } else {
-            if (__builtin_fabs(result.velocity) < 1) {
+            if (rstd::f64(result.velocity).abs().to_primitive() < 1) {
                 axis = { Phase::Rest, { result.value, 0 }, result.value, time };
                 result.velocity = 0;
             }
@@ -1333,7 +1334,7 @@ auto ScrollInteraction::handoff_fling(Point velocity, Point remaining, const Vie
             return Err(available.unwrap_err());
         if (source.gesture_ != gesture || !complete)
             return Ok(empty {});
-        if (source.uses_elastic_deltas() && __builtin_fabs(source.along(*available)) >= 1 &&
+        if (source.uses_elastic_deltas() && rstd::f64(source.along(*available)).abs().to_primitive() >= 1 &&
             source.start_boundary_spring(source.along(remaining), metrics, { source.along(*available), hit }, time))
             return Ok(empty {});
         if (source.begin_snap(metrics, time))
@@ -1356,7 +1357,7 @@ auto ScrollInteraction::reached_boundary(Point remaining, const ViewportMetrics 
         return true;
     if (single_axis()) {
         const auto delta = along(remaining);
-        if (__builtin_fabs(delta) <= 1e-6)
+        if (rstd::f64(delta).abs().to_primitive() <= 1e-6)
             return true;
         const auto &axis = style_.axes.horizontal ? x_ : y_;
         const auto hit = boundary_hit(axis, along(decay_position_) - delta, time);
@@ -1369,7 +1370,7 @@ auto ScrollInteraction::reached_boundary(Point remaining, const ViewportMetrics 
     Point velocity;
     Serial hit = time;
     auto cut_axis = [&](Axis &axis, Scalar remainder, Scalar &position, Scalar offset, Scalar &available) {
-        if (axis.phase != Phase::Decay || __builtin_fabs(remainder) <= 1e-6)
+        if (axis.phase != Phase::Decay || rstd::f64(remainder).abs().to_primitive() <= 1e-6)
             return;
         const auto boundary = boundary_hit(axis, position - remainder, time);
         available = boundary.velocity;
@@ -1474,7 +1475,7 @@ auto ScrollInteraction::sample_scroll_deltas(MotionContext &context, const Viewp
         if (gesture != gesture_)
             return Ok(MotionStatus::Idle);
     }
-    if (__builtin_fabs(x.velocity) < 1 && __builtin_fabs(y.velocity) < 1)
+    if (rstd::f64(x.velocity).abs().to_primitive() < 1 && rstd::f64(y.velocity).abs().to_primitive() < 1)
         return finish();
     return tick();
 }
@@ -1903,9 +1904,9 @@ auto ScrollState::connect(UiSession &session, UiId root) -> Result<empty, Contro
 auto ScrollState::handle_wheel(EventContext &context, const RoutedEvent &event, ViewportMetrics metrics) -> bool {
     const auto remaining = context.scroll_remaining();
     const bool horizontal = style_.wheel_mode == ScrollWheelMode::SingleAxis && style_.axes.horizontal &&
-                            !style_.axes.vertical && __builtin_fabs(remaining.y) > __builtin_fabs(remaining.x);
+                            !style_.axes.vertical && rstd::f64(remaining.y).abs().to_primitive() > rstd::f64(remaining.x).abs().to_primitive();
     const bool vertical = style_.wheel_mode == ScrollWheelMode::SingleAxis && style_.axes.vertical &&
-                          !style_.axes.horizontal && __builtin_fabs(remaining.x) > __builtin_fabs(remaining.y);
+                          !style_.axes.horizontal && rstd::f64(remaining.x).abs().to_primitive() > rstd::f64(remaining.y).abs().to_primitive();
     const auto amount = horizontal ? Point { remaining.y, 0 } : vertical ? Point { 0, remaining.x }
                                                                          : remaining;
     Point step { 1, 1 };

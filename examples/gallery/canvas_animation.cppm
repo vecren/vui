@@ -57,7 +57,7 @@ void draw_wave(Canvas &canvas, Rect bounds, Scalar phase) {
     canvas.rect({bounds.x + bounds.width * .10, center.y - .5, bounds.width * .80, 1}, white(.09f));
     for (Index i{}; i < 3; ++i) {
         const auto point = [=](Scalar t) -> Point {
-            const auto offset = __builtin_sin(canvas_turn * (1.12 * t - phase) + i * .93);
+            const auto offset = rstd::f64(canvas_turn * (1.12 * t - phase) + i * .93).sin().to_primitive();
             return {bounds.x + bounds.width * (.10 + .80 * t), center.y + amplitude * offset};
         };
         const auto color = animation_cyan.modulate(white(.27f + .34f * i));
@@ -71,12 +71,13 @@ void draw_wave(Canvas &canvas, Rect bounds, Scalar phase) {
 void draw_morph(Canvas &canvas, Rect bounds, Scalar phase) {
     const Point center{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2};
     const auto radius = rstd::min(bounds.width, bounds.height) * .30;
-    const auto power = 2.8 + 1.65 * __builtin_cos(2 * canvas_turn * phase);
-    const auto aspect = .91 + .15 * __builtin_sin(2 * canvas_turn * phase);
+    const auto power = 2.8 + 1.65 * rstd::f64(2 * canvas_turn * phase).cos().to_primitive();
+    const auto aspect = .91 + .15 * rstd::f64(2 * canvas_turn * phase).sin().to_primitive();
     auto outline = [=](Scalar t) -> Point {
-        const auto x = __builtin_cos(canvas_turn * t), y = __builtin_sin(canvas_turn * t);
-        const auto extent = __builtin_pow(__builtin_pow(__builtin_fabs(x), power) +
-                                          __builtin_pow(__builtin_fabs(y), power), -1 / power);
+        const auto x = rstd::f64(canvas_turn * t).cos().to_primitive(), y = rstd::f64(canvas_turn * t).sin().to_primitive();
+        const auto exponent = rstd::f64(power);
+        const auto sum = rstd::f64(x).abs().powf(exponent) + rstd::f64(y).abs().powf(exponent);
+        const auto extent = sum.powf(rstd::f64(-1 / power)).to_primitive();
         return {center.x + x * extent * radius, center.y + y * extent * radius * aspect};
     };
     stroke_curve(canvas, 64, 2, animation_violet, outline);
@@ -99,7 +100,7 @@ void draw_stagger(Canvas &canvas, Rect bounds, Scalar phase) {
         for (Index col{}; col < 3; ++col) {
             const auto x = center.x + (Scalar(col) - 1) * spacing;
             const auto y = center.y + (Scalar(row) - 1) * spacing;
-            const auto t = __builtin_fmod(1 + 2 * phase - .10 * (row + col), 1);
+            const auto t = (rstd::f64(1 + 2 * phase - .10 * (row + col)) % rstd::f64(1)).to_primitive();
             const auto progress = smooth(t / .28) * (1 - smooth((t - .57) / .32));
             const auto tile = side * (.32 + .68 * progress);
             canvas.border(Shape::rounded_rect({x - side / 2, y - side / 2, side, side}, 4), 1, white(.11f));
@@ -165,7 +166,7 @@ struct AnimationPainter {
         auto sample(MotionContext &runtime, FrameTiming timing) -> Result<MotionStatus, MotionError> {
             auto time = timing.sample_time_ns();
             if (options.playing && last_sample && time >= *last_sample)
-                loop_phase = __builtin_fmod(loop_phase + Scalar(time - *last_sample) / 4'800'000'000, 1);
+                loop_phase = (rstd::f64(loop_phase + Scalar(time - *last_sample) / 4'800'000'000) % rstd::f64(1)).to_primitive();
             last_sample = Some(time);
             bool moving{};
             for (auto &track : tracks) {
@@ -203,7 +204,7 @@ struct AnimationPainter {
                 const auto y = size.height * (.59 + i * .125);
                 const auto head = left + tracks[i].position.value * track / 2;
                 const auto velocity = tracks[i].position.velocity;
-                const auto trail = track * rstd::min(Scalar(.12), __builtin_fabs(velocity) * .006);
+                const auto trail = track * rstd::min(Scalar(.12), rstd::f64(velocity).abs().to_primitive() * .006);
                 ink.rect({left, y - .5, track, 1}, white(.18f));
                 for (Index stop{}; stop < 3; ++stop)
                     ink.fill(Shape::circle({left + stop * track / 2, y}, knob * .32), white(.28f));

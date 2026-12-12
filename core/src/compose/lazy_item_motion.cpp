@@ -290,7 +290,7 @@ auto LazyItemAnimator::update(UiDocument &doc, const LazyContent &content, Vec<L
                 current.move = None();
             } else if (!value.sticky && !before->geometry.sticky && value.options.placement &&
                        value.options.placement->duration_ns &&
-                       (__builtin_fabs(delta.x) > .01 || __builtin_fabs(delta.y) > .01)) {
+                       (rstd::f64(delta.x).abs().to_primitive() > .01 || rstd::f64(delta.y).abs().to_primitive() > .01)) {
                 auto style = doc.resolved_style(value.node);
                 if (style.is_err())
                     return Err(style.unwrap_err());

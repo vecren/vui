@@ -4,6 +4,7 @@ module;
 #include <jni.h>
 
 module vui.host;
+import rstd;
 import :platform.android;
 
 namespace vui::host::detail {
@@ -174,7 +175,7 @@ auto accessibility_class(SemanticsRole role) -> const char * {
     }
 }
 struct AccessibilityRange {
-    jfloat minimum {}, maximum {}, value { __builtin_nanf("") };
+    jfloat minimum {}, maximum {}, value { rstd::f32::NAN_.to_primitive() };
 };
 
 auto accessibility_range(Option<SemanticsProgress> progress) -> AccessibilityRange {

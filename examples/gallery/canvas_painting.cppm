@@ -42,11 +42,11 @@ void dashed_segment(Canvas &canvas, Point start, Point end, Scalar width, Scalar
         const auto to = rstd::min(length, cursor + dash_length);
         if (to > from) stroke_segment(canvas, along(start, end, from / length), along(start, end, to / length), width, ink_color);
     }
-    phase = __builtin_fmod(phase + length, dash_period);
+    phase = (rstd::f64(phase + length) % rstd::f64(dash_period)).to_primitive();
 }
 
 auto polar(Point center, Scalar radius, Scalar angle) -> Point {
-    return {center.x + radius * __builtin_cos(angle), center.y + radius * __builtin_sin(angle)};
+    return {center.x + radius * rstd::f64(angle).cos().to_primitive(), center.y + radius * rstd::f64(angle).sin().to_primitive()};
 }
 
 void draw_rosette(Canvas &canvas, Size size) {
@@ -77,7 +77,7 @@ void draw_rosette(Canvas &canvas, Size size) {
     });
     stroke_curve(canvas, 240, width * .82, gold.modulate(white(.85f)), [&](Scalar t) {
         const auto angle = canvas_turn * t;
-        return polar(center, radius * .275 * __builtin_cos(6 * angle), angle);
+        return polar(center, radius * .275 * rstd::f64(6 * angle).cos().to_primitive(), angle);
     });
 }
 
@@ -126,7 +126,7 @@ struct PaintingPainter {
             point.x = rstd::min(bounds.width, rstd::cmp::max(Scalar(0), point.x));
             point.y = rstd::min(bounds.height, rstd::cmp::max(Scalar(0), point.y));
             if (straighten) {
-                if (__builtin_fabs(point.x - start.x) >= __builtin_fabs(point.y - start.y)) point.y = start.y;
+                if (rstd::f64(point.x - start.x).abs() >= rstd::f64(point.y - start.y).abs()) point.y = start.y;
                 else point.x = start.x;
                 line.truncate(usize(1));
             }

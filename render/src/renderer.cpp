@@ -1,6 +1,7 @@
 module;
 #include <rstd/macro.hpp>
 module vui.render;
+import rstd;
 import licolor;
 import vrento;
 import :atlas;
@@ -1943,15 +1944,15 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                             const auto position = device ? transform.map(pen) : pen;
                             const auto x = (position.x + translation.x) * (device ? scale_x : bitmap_scale);
                             const auto y = (position.y + translation.y) * (device ? scale_y : bitmap_scale);
-                            const auto quarter = __builtin_floor(x * 4 + .5);
+                            const auto quarter = rstd::f64(x * 4 + .5).floor().to_primitive();
                             if (!finite(quarter) || !finite(y))
                                 return Err(Error { Stage::Unsupported });
-                            auto anchor_x = __builtin_floor(x + .5);
+                            auto anchor_x = rstd::f64(x + .5).floor().to_primitive();
                             if (raster_options.supports_x_phase()) {
-                                anchor_x = __builtin_floor(quarter / 4);
+                                anchor_x = rstd::f64(quarter / 4).floor().to_primitive();
                                 raster_options.x_phase = static_cast<unsigned>(quarter - anchor_x * 4);
                             }
-                            const auto anchor_y = __builtin_floor(y + .5);
+                            const auto anchor_y = rstd::f64(y + .5).floor().to_primitive();
                             if (device) {
                                 origin = inverse->map({ anchor_x / scale_x - translation.x,
                                                         anchor_y / scale_y - translation.y });
@@ -2017,7 +2018,8 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 const auto whole_pixel = [](Scalar before, Scalar after, Scalar scale) {
                     const auto delta = (after - before) * scale;
                     // A snapped translation can lose precision on conversion back to logical coordinates.
-                    return __builtin_fabs(delta - __builtin_round(delta)) <= 0x1p-28;
+                    const auto value = rstd::f64(delta);
+                    return (value - value.round()).abs().to_primitive() <= 0x1p-28;
                 };
                 if (block->device_text) {
                     const bool same_raster = block->local_text_raster == placement.local_text_raster;
@@ -2067,7 +2069,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 const auto det = t.a * t.d - t.b * t.c;
                 // An extreme transform can make inversion depend on translation overflow.
                 if (!bounded(t.a) || !bounded(t.b) || !bounded(t.c) || !bounded(t.d) ||
-                    !bounded(t.tx) || !bounded(t.ty) || (det != 0 && __builtin_fabs(det) < 0x1p-60))
+                    !bounded(t.tx) || !bounded(t.ty) || (det != 0 && rstd::f64(det).abs().to_primitive() < 0x1p-60))
                     return resolve(placement);
                 rstd_try(rstd::move(result));
                 const auto end = prepared.items.len();
@@ -3087,8 +3089,8 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
     const auto yx = to_px.c * height, yy = to_px.d * height;
     const Rect domain { origin.x + rstd::cmp::min(xx, Scalar(0)) + rstd::cmp::min(yx, Scalar(0)),
                         origin.y + rstd::cmp::min(xy, Scalar(0)) + rstd::cmp::min(yy, Scalar(0)),
-                        __builtin_fabs(xx) + __builtin_fabs(yx),
-                        __builtin_fabs(xy) + __builtin_fabs(yy) };
+                        rstd::f64(xx).abs().to_primitive() + rstd::f64(yx).abs().to_primitive(),
+                        rstd::f64(xy).abs().to_primitive() + rstd::f64(yy).abs().to_primitive() };
     if (!domain.valid() || !finite(float(domain.x)) || !finite(float(domain.y)) || !finite(float(domain.width)) ||
         !finite(float(domain.height)) || domain.width <= 0 || domain.height <= 0)
         return Ok(empty {});
@@ -3097,10 +3099,10 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
     const auto scale = rstd::cmp::min(capture.scale == EffectScale::Half ? 0.5 : 1.0,
                                       Scalar(capture_limit) / rstd::cmp::max(domain.width, domain.height));
     const auto capture_extent = [&](Scalar size) -> Index {
-        return rstd::cmp::min(capture_limit, Index(rstd::cmp::max(1.0, __builtin_ceil(size * scale))));
+        return rstd::cmp::min(capture_limit, Index(rstd::cmp::max(1.0, rstd::f64(size * scale).ceil().to_primitive())));
     };
     const auto round_extent = [](Scalar size) -> Index {
-        return Index(rstd::cmp::max(1.0, __builtin_round(size)));
+        return Index(rstd::cmp::max(1.0, rstd::f64(size).round().to_primitive()));
     };
     const VkExtent2D visible { Index(output.width), Index(output.height) };
     VkExtent2D extents[1 + max_backdrop_passes] { { capture_extent(domain.width), capture_extent(domain.height) } };

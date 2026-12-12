@@ -39,12 +39,12 @@ struct MeasuredOutline {
 };
 
 auto wrap(Scalar value) -> Scalar {
-    const auto fraction = value - __builtin_floor(value);
+    const auto fraction = value - rstd::f64(value).floor().to_primitive();
     return fraction < 1 ? fraction : 0;
 }
 
 auto circular_distance(Scalar from, Scalar to) -> Scalar {
-    const auto difference = __builtin_fabs(to - from);
+    const auto difference = rstd::f64(to - from).abs().to_primitive();
     return min(difference, 1 - difference);
 }
 
@@ -68,7 +68,7 @@ auto chord_lengths(const PolygonCubic &cubic, Scalar scale, Scalar (&lengths)[ch
     Scalar length {};
     for (unsigned i = 0; i < chord_count; ++i) {
         const auto next = i + 1 == chord_count ? cubic.end : cubic.point(Scalar(i + 1) / chord_count);
-        lengths[i] = __builtin_sqrt(squared_distance(previous, next, scale));
+        lengths[i] = rstd::f64(squared_distance(previous, next, scale)).sqrt().to_primitive();
         length += lengths[i];
         previous = next;
     }
@@ -126,7 +126,7 @@ auto corner_map(slice<MeasuredCorner> from, slice<MeasuredCorner> to) -> Result<
     Scalar scale {};
     for (const auto corners : { from, to })
         for (const auto &corner : corners)
-            scale = max(scale, max(__builtin_fabs(corner.center.x), __builtin_fabs(corner.center.y)));
+            scale = max(scale, max(rstd::f64(corner.center.x).abs().to_primitive(), rstd::f64(corner.center.y).abs().to_primitive()));
     if (scale == 0)
         scale = 1;
 

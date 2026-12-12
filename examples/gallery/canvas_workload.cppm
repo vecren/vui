@@ -127,7 +127,7 @@ auto make_particles(Index count) -> Vec<Particle> {
 }
 
 auto bounce(Scalar position, Scalar span, Scalar margin) -> Scalar {
-    const auto phase = position - 2 * __builtin_floor(position / 2);
+    const auto phase = position - 2 * rstd::f64(position / 2).floor().to_primitive();
     return rstd::min(phase, 2 - phase) * (span + 2 * margin) - margin;
 }
 
@@ -180,8 +180,8 @@ struct CanvasPainter {
             for (Index i{}; i < count; ++i) {
                 const auto &particle = particles[usize(i)];
                 const auto angle = particle.angle + particle.spin * time;
-                const auto c = __builtin_cos(angle);
-                const auto s = __builtin_sin(angle);
+                const auto c = rstd::f64(angle).cos().to_primitive();
+                const auto s = rstd::f64(angle).sin().to_primitive();
                 const auto x = bounce(particle.x + particle.vx * time, size.width, particle.width / 2);
                 const auto y = bounce(particle.y + particle.vy * time, size.height, particle.height / 2);
                 const Rect body{-particle.width / 2, -particle.height / 2, particle.width, particle.height};

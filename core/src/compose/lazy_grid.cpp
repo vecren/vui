@@ -1,4 +1,5 @@
 module vui.compose;
+import rstd;
 import :lazy_grid;
 using namespace rstd::prelude;
 
@@ -36,7 +37,7 @@ auto GridCells::slots(Scalar available, Scalar spacing, Index max_slots, LazyArr
         const auto stride = value_ + spacing;
         if (!finite(stride) || stride <= 0)
             return Err(UiError::InvalidValue);
-        count = rstd::cmp::max(Scalar(1), __builtin_floor((available + spacing) / stride));
+        count = rstd::cmp::max(Scalar(1), rstd::f64((available + spacing) / stride).floor().to_primitive());
     }
     if (!finite(count) || count > Scalar(max_slots))
         return Err(UiError::Limit);
@@ -49,8 +50,8 @@ auto GridCells::slots(Scalar available, Scalar spacing, Index max_slots, LazyArr
     const auto space = rstd::cmp::max(Scalar(0), size_without_spacing);
     auto width = distribute ? space / count : rstd::cmp::min(available, value_);
     Scalar remainder {};
-    if (distribute && __builtin_floor(space) == space && __builtin_floor(spacing) == spacing) {
-        width = __builtin_floor(width);
+    if (distribute && rstd::f64(space).floor().to_primitive() == space && rstd::f64(spacing).floor().to_primitive() == spacing) {
+        width = rstd::f64(width).floor().to_primitive();
         remainder = space - width * count;
     }
 
@@ -75,7 +76,7 @@ void LazyGridLines::reset(Index count, Index slots, bool has_custom_spans) {
     slots_ = slots;
     custom_ = has_custom_spans;
     // Store sparse checkpoints and keep detailed cursors for one nearby bucket.
-    bucket_size_ = slots ? Index(__builtin_sqrt(Scalar(count) / Scalar(slots))) + 1 : 1;
+    bucket_size_ = slots ? Index(rstd::f64(Scalar(count) / Scalar(slots)).sqrt().to_primitive()) + 1 : 1;
     buckets_.clear();
     recent_.clear();
     farthest_ = {};

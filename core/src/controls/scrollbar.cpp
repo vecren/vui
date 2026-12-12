@@ -1,4 +1,5 @@
 module vui.controls;
+import rstd;
 import :scrollbar;
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -110,7 +111,7 @@ void ScrollbarState::page_at(UiId id, Point local, Size size) {
          center = vertical() ? rect.y + rect.height / 2 : rect.x + rect.width / 2;
     auto next = bounded(value_.position + (coordinate < center ? -page() : page()));
     if (options_.track_quantum > 0)
-        next = bounded(__builtin_roundeven(next / options_.track_quantum) * options_.track_quantum);
+        next = bounded(rstd::f64(next / options_.track_quantum).round_ties_even().to_primitive() * options_.track_quantum);
     write(session_.document(), id, next);
 }
 

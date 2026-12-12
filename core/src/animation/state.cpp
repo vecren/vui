@@ -1,4 +1,5 @@
 module vui;
+import rstd;
 import :animation.state;
 
 using namespace rstd::prelude;
@@ -23,7 +24,7 @@ auto StateAnimationProgram::parameter_value(StateAnimationParameterKind kind, Sc
     case StateAnimationParameterKind::Float:
         return true;
     case StateAnimationParameterKind::Int:
-        return __builtin_floor(value) == value && __builtin_fabs(value) <= 9'007'199'254'740'991.0;
+        return rstd::f64(value).floor().to_primitive() == value && rstd::f64(value).abs().to_primitive() <= 9'007'199'254'740'991.0;
     case StateAnimationParameterKind::Bool:
     case StateAnimationParameterKind::Trigger:
         return value == 0 || value == 1;
@@ -71,7 +72,7 @@ auto StateAnimationProgram::sample_state(Index index, StateAnimationTime time, s
         return Err(StateAnimationError::InvalidValue);
     auto duration = period(index);
     if (s.loop && duration > 0) {
-        auto cycle = __builtin_floor(p);
+        auto cycle = rstd::f64(p).floor().to_primitive();
         bool edge {};
         for (unsigned i {}; i < 2; ++i) {
             auto ordinal = cycle + Scalar(i);
@@ -82,12 +83,12 @@ auto StateAnimationProgram::sample_state(Index index, StateAnimationTime time, s
     } else
         p = duration > 0 && time.now == time.started + (1 - time.offset) * duration
                 ? Scalar(1)
-                : __builtin_fmax(0, __builtin_fmin(1, p));
+                : rstd::f64(0).max(rstd::f64(1).min(rstd::f64(p))).to_primitive();
     auto sample = clip.start + (clip.stop - clip.start) * p;
     if (clip.sampling == StateAnimationClipSampling::NormalizedFloat32Ceil) {
         auto normalized = float(p);
         if (Scalar(normalized) < p)
-            normalized = __builtin_bit_cast(float, __builtin_bit_cast(__UINT32_TYPE__, normalized) + static_cast<__UINT32_TYPE__>(1));
+            normalized = rstd::f32(normalized).next_up().to_primitive();
         volatile float rounded = float(Scalar(normalized) * clip.stop);
         sample = Scalar(rounded);
     }
@@ -124,7 +125,7 @@ auto StateAnimationProgram::next_state_boundary(Index index, StateAnimationTime 
     if (!finite(p))
         return Err(StateAnimationError::InvalidValue);
     const auto &state = definition().states[usize(index)];
-    auto cycle = state.loop ? __builtin_floor(p) + 1 : Scalar(1);
+    auto cycle = state.loop ? rstd::f64(p).floor().to_primitive() + 1 : Scalar(1);
     for (unsigned attempt {}; attempt < 2; ++attempt) {
         auto time = begin.started + (cycle - begin.offset) * duration;
         if (!finite(time))
@@ -277,7 +278,7 @@ auto StateAnimationPlayer::marker_time(const Cursor &cursor, Scalar point) const
     auto delta = (point - cursor.offset) * period(cursor) * 1e9;
     if (!finite(point) || !finite(delta) || delta >= Scalar(~Serial {} - cursor.started))
         return Err(StateAnimationError::Limit);
-    return delta < 0 ? Ok(None<Serial>()) : Ok(Some(cursor.started + Serial(__builtin_ceil(delta))));
+    return delta < 0 ? Ok(None<Serial>()) : Ok(Some(cursor.started + Serial(rstd::f64(delta).ceil().to_primitive())));
 }
 
 auto StateAnimationPlayer::markers(Cursor &cursor, Serial time) -> Result<empty, StateAnimationError> {
@@ -288,7 +289,7 @@ auto StateAnimationPlayer::markers(Cursor &cursor, Serial time) -> Result<empty,
         auto marker = clip.markers[index];
         auto fraction = marker_fraction(cursor, marker);
         auto from = cursor.marker_seen.is_some() ? position(cursor, *cursor.marker_seen) : cursor.offset;
-        auto cycle = s.loop && duration > 0 ? __builtin_fmax(0, __builtin_floor(from - fraction)) : Scalar(0);
+        auto cycle = s.loop && duration > 0 ? rstd::f64(0).max(rstd::f64(from - fraction).floor()).to_primitive() : Scalar(0);
         for (;;) {
             auto deadline = marker_time(cursor, cycle + fraction);
             if (deadline.is_err())
@@ -318,7 +319,7 @@ auto StateAnimationPlayer::collect_markers(Serial time) -> Result<empty, StateAn
     auto first = events_.len();
     auto source_end = time;
     if (blend_.is_some()) {
-        auto ns = __builtin_ceil(blend_->duration * 1e9);
+        auto ns = rstd::f64(blend_->duration * 1e9).ceil().to_primitive();
         if (!finite(ns) || ns >= Scalar(~Serial {} - blend_->started))
             return Err(StateAnimationError::Limit);
         auto end = blend_->started + Serial(ns);
@@ -378,7 +379,7 @@ auto StateAnimationPlayer::render(Serial time) -> Result<empty, StateAnimationEr
         auto target = values_at(blend_->next, time);
         if (target.is_err())
             return Err(target.unwrap_err());
-        auto t = __builtin_fmin(1, Scalar(time - blend_->started) / 1e9 / blend_->duration);
+        auto t = rstd::f64(1).min(rstd::f64(Scalar(time - blend_->started) / 1e9 / blend_->duration)).to_primitive();
         for (usize i {}; i < values.len(); ++i) {
             auto a = values[i], b = (*target)[i];
             auto value = t >= 1 ? b : (1 - t) * a + t * b;
@@ -421,7 +422,7 @@ auto StateAnimationPlayer::eligible(const StateAnimationTransition &t, const Cur
     auto now = position(source, time);
     auto before = source.evaluated.is_some() ? position(source, *source.evaluated) : source.offset - 1e-12;
     if (state(source).loop && t.exit_time < 1 && period(source) > 0)
-        return __builtin_floor(now - t.exit_time) > __builtin_floor(before - t.exit_time);
+        return rstd::f64(now - t.exit_time).floor() > rstd::f64(before - t.exit_time).floor();
     return before < t.exit_time && now >= t.exit_time;
 }
 
@@ -746,7 +747,7 @@ auto StateAnimationPlayer::next_tick(Serial interval) const -> Result<Option<Ser
         if (sample_markers && duration > 0)
             for (auto marker : s.clip.markers) {
                 auto fraction = marker_fraction(cursor, marker);
-                auto cycle = s.loop ? __builtin_fmax(0, __builtin_floor(p - fraction)) : Scalar(0);
+                auto cycle = s.loop ? rstd::f64(0).max(rstd::f64(p - fraction).floor()).to_primitive() : Scalar(0);
                 for (;;) {
                     auto deadline = marker_time(cursor, cycle + fraction);
                     if (deadline.is_err())
@@ -775,7 +776,7 @@ auto StateAnimationPlayer::next_tick(Serial interval) const -> Result<Option<Ser
                         continue;
                     auto next = t.exit_time;
                     if (s.loop && next < 1)
-                        next += __builtin_floor(p - next) + 1;
+                        next += rstd::f64(p - next).floor().to_primitive() + 1;
                     add((next - p) * duration);
                 }
         };
@@ -806,7 +807,7 @@ auto StateAnimationPlayer::next_tick(Serial interval) const -> Result<Option<Ser
         add(Scalar(interval) / 1e9);
     if (seconds.is_none())
         return Ok(marker_tick);
-    auto ns = __builtin_ceil(*seconds * 1e9);
+    auto ns = rstd::f64(*seconds * 1e9).ceil().to_primitive();
     if (!finite(ns) || ns >= Scalar(~Serial {} - now)) {
         if (marker_tick.is_some())
             return Ok(marker_tick);

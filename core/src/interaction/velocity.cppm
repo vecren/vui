@@ -1,4 +1,5 @@
 export module vui:interaction.velocity;
+import rstd;
 import :interaction.arena;
 using namespace rstd::prelude;
 
@@ -140,9 +141,9 @@ class PanRecognizer {
         const auto moved = displacement(key, position);
         if (!moved)
             return {};
-        const auto along = options_.axis == PanAxis::Free         ? __builtin_hypot(moved->x, moved->y)
-                           : options_.axis == PanAxis::Horizontal ? __builtin_fabs(moved->x)
-                                                                  : __builtin_fabs(moved->y);
+        const auto along = options_.axis == PanAxis::Free         ? rstd::f64(moved->x).hypot(rstd::f64(moved->y)).to_primitive()
+                           : options_.axis == PanAxis::Horizontal ? rstd::f64(moved->x).abs().to_primitive()
+                                                                  : rstd::f64(moved->y).abs().to_primitive();
         if (along <= options_.threshold)
             return {};
         const auto fraction = 1 - options_.threshold / along;
@@ -162,8 +163,8 @@ class PanRecognizer {
         }
         if (packet.input.type == EventType::PointerMove)
             if (const auto moved = displacement(key, packet.input.position)) {
-                const auto dx = __builtin_fabs(moved->x);
-                const auto dy = __builtin_fabs(moved->y);
+                const auto dx = rstd::f64(moved->x).abs().to_primitive();
+                const auto dy = rstd::f64(moved->y).abs().to_primitive();
                 const auto enough = options_.axis == PanAxis::Free
                                         ? dx * dx + dy * dy >= options_.threshold * options_.threshold
                                     : options_.axis == PanAxis::Horizontal ? dx >= options_.threshold && dx >= dy

@@ -437,7 +437,7 @@ auto WaylandWindow::corners() const -> CornerRadii {
     if (!appearance_enabled_ || !floating())
         return {};
     const auto scale = Scalar(scale_numerator_) / 120;
-    const auto radius = rstd::cmp::min(__builtin_round(client_corner_radius_ * scale) / scale,
+    const auto radius = rstd::cmp::min(rstd::f64(client_corner_radius_ * scale).round().to_primitive() / scale,
                                        Scalar(rstd::cmp::min(width_, height_)) / 2);
     return { radius, radius, radius, radius };
 }
@@ -563,12 +563,12 @@ void WaylandWindow::prepare_appearance(SurfaceInfo info) {
     if (radius == 0 && !margins) {
         ffi::wl_surface_input_region(surface_, nullptr);
     } else if (auto region = ffi::wl_region_create(connection_.compositor())) {
-        const auto rows = int(__builtin_ceil(radius - .5));
+        const auto rows = int(rstd::f64(radius - .5).ceil().to_primitive());
         if (height > 2 * rows)
             ffi::wl_region_add(region, x, y + rows, width, height - 2 * rows);
         for (int row = 0; row < rows; ++row) {
             const auto dy = radius - row - .5;
-            const auto inset = int(radius - __builtin_sqrt(radius * radius - dy * dy) + .5);
+            const auto inset = int(radius - rstd::f64(radius * radius - dy * dy).sqrt().to_primitive() + .5);
             if (width > 2 * inset) {
                 ffi::wl_region_add(region, x + inset, y + row, width - 2 * inset, 1);
                 ffi::wl_region_add(region, x + inset, y + height - 1 - row, width - 2 * inset, 1);

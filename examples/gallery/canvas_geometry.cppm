@@ -1,4 +1,5 @@
 export module vui.examples.gallery:canvas_geometry;
+import rstd;
 import vui.compose;
 
 namespace examples::gallery::detail {
@@ -8,7 +9,7 @@ inline constexpr Scalar canvas_turn = 6.283185307179586;
 
 auto point_distance(Point start, Point end) -> Scalar {
     const auto x = end.x - start.x, y = end.y - start.y;
-    return __builtin_sqrt(x * x + y * y);
+    return rstd::f64(x * x + y * y).sqrt().to_primitive();
 }
 
 void stroke_segment(Canvas &canvas, Point start, Point end, Scalar width, Color color) {

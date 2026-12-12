@@ -1,4 +1,5 @@
 module vui.host;
+import rstd;
 import :platform.x11.text;
 import :platform.x11.ffi.xlib;
 import :platform.xkb.ffi;
@@ -13,7 +14,7 @@ using namespace rstd::literals;
 auto X11Text::spot(Rect area, ffi::XPoint &point) -> bool {
     if (!area.valid())
         return false;
-    auto x = __builtin_floor(area.x), y = __builtin_ceil(area.y + area.height);
+    auto x = rstd::f64(area.x).floor().to_primitive(), y = rstd::f64(area.y + area.height).ceil().to_primitive();
     if (!finite(x) || !finite(y) || x < -32768 || x > 32767 || y < -32768 || y > 32767)
         return false;
     point.x = static_cast<short>(x);

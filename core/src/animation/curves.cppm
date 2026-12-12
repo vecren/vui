@@ -1,4 +1,5 @@
 export module vui:animation.curves;
+import rstd;
 import :types;
 using namespace rstd::prelude;
 export namespace vui {
@@ -40,7 +41,7 @@ struct ScalarCurveKey {
   public:
     auto sample(Scalar delta, ScalarCurveArithmetic arithmetic = ScalarCurveArithmetic::Double) const -> Scalar {
         if (unsigned(arithmetic) > unsigned(ScalarCurveArithmetic::Float32Horner))
-            return __builtin_nan("");
+            return rstd::f64::NAN_.to_primitive();
         if (arithmetic == ScalarCurveArithmetic::Double)
             return ((a * delta + b) * delta + c) * delta + d;
         delta = rounded(delta);
@@ -71,7 +72,7 @@ struct ScalarCurve {
         while (next < keys.len() && keys[next].time <= begin)
             key = keys[next++];
         while (begin < end) {
-            auto stop = next < keys.len() ? __builtin_fmin(end, keys[next].time) : end;
+            auto stop = next < keys.len() ? rstd::f64(end).min(rstd::f64(keys[next].time)).to_primitive() : end;
             visit(key, begin - key.time, stop - key.time);
             begin = stop;
             if (next < keys.len())
@@ -99,10 +100,10 @@ struct ScalarCurve {
     }
     auto sample(Scalar elapsed, ScalarCurveArithmetic arithmetic = ScalarCurveArithmetic::Double) const -> Scalar {
         if (unsigned(arithmetic) > unsigned(ScalarCurveArithmetic::Float32Horner))
-            return __builtin_nan("");
+            return rstd::f64::NAN_.to_primitive();
         if (keys.is_empty())
             return 0;
-        auto time = __builtin_fmax(start, __builtin_fmin(stop, start + elapsed * speed));
+        auto time = rstd::f64(start).max(rstd::f64(stop).min(rstd::f64(start + elapsed * speed))).to_primitive();
         auto key = keys[usize()];
         for (auto candidate : keys) {
             if (candidate.time > time)
@@ -123,10 +124,11 @@ struct ScalarCurve {
             return Err(UiError::InvalidValue);
         Scalar result {};
         if (begin < 0)
-            result += (__builtin_fmin(end, Scalar(0)) - begin) * sample(0);
+            result += (rstd::f64(end).min(rstd::f64(0)).to_primitive() - begin) * sample(0);
         if (end > duration)
-            result += (end - __builtin_fmax(begin, duration)) * sample(duration);
-        auto lo = __builtin_fmax(begin, Scalar(0)), hi = __builtin_fmin(end, duration);
+            result += (end - rstd::f64(begin).max(rstd::f64(duration)).to_primitive()) * sample(duration);
+        auto lo = rstd::f64(begin).max(rstd::f64(0)).to_primitive();
+        auto hi = rstd::f64(end).min(rstd::f64(duration)).to_primitive();
         if (hi > lo)
             segments(start + lo * speed, start + hi * speed, [&](ScalarCurveKey key, Scalar a, Scalar b) {
                 auto primitive = [&](Scalar t) {
@@ -146,15 +148,15 @@ struct ScalarCurve {
         bool valid_values = finite(value);
         auto take = [&](Scalar v) {
             valid_values &= finite(v);
-            result.minimum = __builtin_fmin(result.minimum, v);
-            result.maximum = __builtin_fmax(result.maximum, v);
+            result.minimum = rstd::f64(result.minimum).min(rstd::f64(v)).to_primitive();
+            result.maximum = rstd::f64(result.maximum).max(rstd::f64(v)).to_primitive();
         };
         take(sample((stop - start) / speed));
         segments(start, stop, [&](ScalarCurveKey key, Scalar lo, Scalar hi) {
             take(polynomial(key, lo));
             take(polynomial(key, hi));
             auto scale =
-                __builtin_fmax(__builtin_fabs(key.a), __builtin_fmax(__builtin_fabs(key.b), __builtin_fabs(key.c)));
+                rstd::f64(key.a).abs().max(rstd::f64(key.b).abs().max(rstd::f64(key.c).abs())).to_primitive();
             if (!scale)
                 return;
             auto a = 3 * (key.a / scale), b = 2 * (key.b / scale), c = key.c / scale;
@@ -170,7 +172,7 @@ struct ScalarCurve {
             auto discriminant = b * b - 4 * a * c;
             if (discriminant < 0)
                 return;
-            auto sqrt = __builtin_sqrt(discriminant), q = -.5 * (b + (b < 0 ? -sqrt : sqrt));
+            auto sqrt = rstd::f64(discriminant).sqrt().to_primitive(), q = -.5 * (b + (b < 0 ? -sqrt : sqrt));
             if (!q)
                 root(0);
             else {

@@ -36,7 +36,7 @@ enum class UiError {
     StaleBase
 };
 
-inline auto finite(Scalar value) -> bool { return __builtin_isfinite(value); }
+inline auto finite(Scalar value) -> bool { return rstd::f64(value).is_finite(); }
 
 struct Point {
     Scalar x {}, y {};

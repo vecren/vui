@@ -1,4 +1,5 @@
 module vui.controls;
+import rstd;
 import :slider;
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -20,8 +21,8 @@ auto detail::SliderTouchGesture::Recognizer::observe(InputContext &context, cons
     }
     const auto local = inverse->map(input.position);
     const auto origin = inverse->map(press->origin);
-    const auto dx = __builtin_fabs(local.x - origin.x);
-    const auto dy = __builtin_fabs(local.y - origin.y);
+    const auto dx = rstd::f64(local.x - origin.x).abs().to_primitive();
+    const auto dy = rstd::f64(local.y - origin.y).abs().to_primitive();
     constexpr auto slop = PanOptions {}.threshold;
     if (dx * dx + dy * dy < slop * slop)
         return {};
@@ -94,7 +95,7 @@ auto SliderOptions::bounded(Scalar value) const -> Scalar {
     value = value < minimum ? minimum : value > maximum ? maximum
                                                         : value;
     if (step > 0 && value != maximum)
-        value = minimum + __builtin_roundeven((value - minimum) / step) * step;
+        value = minimum + rstd::f64((value - minimum) / step).round_ties_even().to_primitive() * step;
     return value < minimum ? minimum : value > maximum ? maximum
                                                        : value;
 }
@@ -108,7 +109,7 @@ auto detail::slider_key_target(const SliderOptions &options, Scalar value, Key k
     const auto step = options.step > 0 ? options.step : options.keyboard_step;
     if (key == Key::PageUp || key == Key::PageDown) {
         const auto intervals = (options.maximum - options.minimum) / step;
-        const auto page = rstd::min(Scalar(10), rstd::cmp::max(Scalar(1), __builtin_floor(intervals / 10)));
+        const auto page = rstd::min(Scalar(10), rstd::cmp::max(Scalar(1), rstd::f64(intervals / 10).floor().to_primitive()));
         return Some(value + (key == Key::PageUp ? page : -page) * step);
     }
     const auto increment = options.reversed ? -step : step;

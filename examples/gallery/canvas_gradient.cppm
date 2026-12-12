@@ -16,9 +16,9 @@ struct Channels {
 };
 
 auto oklab(Channels rgb) -> Channels {
-    const auto l = __builtin_cbrt(.4122214708 * rgb.r + .5363325363 * rgb.g + .0514459929 * rgb.b);
-    const auto m = __builtin_cbrt(.2119034982 * rgb.r + .6806995451 * rgb.g + .1073969566 * rgb.b);
-    const auto s = __builtin_cbrt(.0883024619 * rgb.r + .2817188376 * rgb.g + .6299787005 * rgb.b);
+    const auto l = rstd::f64(.4122214708 * rgb.r + .5363325363 * rgb.g + .0514459929 * rgb.b).cbrt().to_primitive();
+    const auto m = rstd::f64(.2119034982 * rgb.r + .6806995451 * rgb.g + .1073969566 * rgb.b).cbrt().to_primitive();
+    const auto s = rstd::f64(.0883024619 * rgb.r + .2817188376 * rgb.g + .6299787005 * rgb.b).cbrt().to_primitive();
     return {.2104542553 * l + .7936177850 * m - .0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + .4505937099 * s,
             .0259040371 * l + .7827717662 * m - .8086757660 * s};
 }
@@ -111,8 +111,8 @@ auto draw_swatches(ModifierDrawContext &context, const Vec<Gradient> &gradients,
         const Rect cell{(i % columns) * (width + gap), (i / columns) * (height + gap), width, height};
         const auto mask = i == 5 ? Shape::ellipse(cell) : Shape::rounded_rect(cell, panel_radius);
         const auto angle = swatches[i].angle + turns * eighth_turn;
-        const auto c = __builtin_cos(angle), s = __builtin_sin(angle);
-        const auto span = __builtin_fabs(c) * width + __builtin_fabs(s) * height;
+        const auto c = rstd::f64(angle).cos().to_primitive(), s = rstd::f64(angle).sin().to_primitive();
+        const auto span = rstd::f64(c).abs().to_primitive() * width + rstd::f64(s).abs().to_primitive() * height;
         const auto x = cell.x + width / 2, y = cell.y + height / 2;
         const Transform mapping =
             i == 5 ? Transform{c * width, s * width, -s * height, c * height, x, y}

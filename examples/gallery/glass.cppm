@@ -48,7 +48,7 @@ auto grain(Index x, Index y) -> Scalar {
 auto light(Scalar x, Scalar y, Scalar u, Scalar v) -> Scalar {
     const auto dx = (x - u) / .58;
     const auto dy = (y - v) / .68;
-    return __builtin_exp(-(dx * dx + dy * dy) * 2.6);
+    return rstd::f64(-(dx * dx + dy * dy) * 2.6).exp().to_primitive();
 }
 
 auto texture(Index width, Index height, auto sample) -> ImageData {
@@ -79,7 +79,7 @@ auto backdrop_image() -> ImageData {
 auto panel_light() -> ImageData {
     return texture(160, 112, [](Scalar x, Scalar y, Scalar noise) {
         const auto fade = unit(9 * rstd::min(x, 1 - x)) * unit(9 * rstd::min(y, 1 - y));
-        const auto gray = 128 * __builtin_sqrt(light(x, y, .44, .39) * fade) + 2 * noise;
+        const auto gray = 128 * rstd::f64(light(x, y, .44, .39) * fade).sqrt().to_primitive() + 2 * noise;
         return Pixel{gray, gray, gray, 18};
     });
 }
@@ -93,8 +93,8 @@ auto frost_image() -> ImageData {
 
 auto sheen_image() -> ImageData {
     return texture(96, 32, [](Scalar x, Scalar y, Scalar noise) {
-        const auto sheen = __builtin_exp(-6 * y) * (1 - .55 * x);
-        const auto gray = 126 * __builtin_sqrt(sheen) + noise;
+        const auto sheen = rstd::f64(-6 * y).exp().to_primitive() * (1 - .55 * x);
+        const auto gray = 126 * rstd::f64(sheen).sqrt().to_primitive() + noise;
         return Pixel{gray, gray, gray, 24};
     });
 }

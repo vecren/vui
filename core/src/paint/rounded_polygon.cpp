@@ -4,6 +4,7 @@ module;
 #include <rstd/macro.hpp>
 
 module vui;
+import rstd;
 import :paint.rounded_polygon;
 
 using namespace rstd::prelude;
@@ -38,11 +39,11 @@ auto valid_rounding(CornerRounding rounding) -> bool {
 }
 
 auto length(Point point) -> Scalar {
-    const auto scale = max(__builtin_fabs(point.x), __builtin_fabs(point.y));
+    const auto scale = max(rstd::f64(point.x).abs().to_primitive(), rstd::f64(point.y).abs().to_primitive());
     if (scale == 0)
         return 0;
     const auto scaled = point / scale;
-    return scale * __builtin_sqrt(dot(scaled, scaled));
+    return scale * rstd::f64(dot(scaled, scaled)).sqrt().to_primitive();
 }
 
 auto direction(Point vector) -> Point {
@@ -65,8 +66,8 @@ auto arc(Point center, Point from, Point to, Scalar radius) -> PolygonCubic {
     const auto cosine = max(Scalar(-1), min(Scalar(1), dot(first, last)));
     if (cosine > .999)
         return line(from, to);
-    const auto sine_half = __builtin_sqrt((1 - cosine) / 2);
-    const auto cosine_half = __builtin_sqrt((1 + cosine) / 2);
+    const auto sine_half = rstd::f64((1 - cosine) / 2).sqrt().to_primitive();
+    const auto cosine_half = rstd::f64((1 + cosine) / 2).sqrt().to_primitive();
     const auto tangent = (4.0 / 3) * (sine_half / (1 + cosine_half)) * radius;
     const auto length = cross(first, last) < 0 ? -tangent : tangent;
     return { from, from + perpendicular(first) * length, to - perpendicular(last) * length, to };
@@ -94,7 +95,7 @@ struct Corner {
     Corner(Point previous, Point current, Point next, CornerRounding rounding)
         : vertex(current), incoming(direction(previous - current)), outgoing(direction(next - current)),
           rounding(rounding) {
-        const auto sine = __builtin_fabs(cross(incoming, outgoing));
+        const auto sine = rstd::f64(cross(incoming, outgoing)).abs().to_primitive();
         if (sine > 1e-3)
             round_cut = rounding.radius * ((1 + dot(incoming, outgoing)) / sine);
     }
@@ -132,8 +133,8 @@ auto flank(Point vertex, Point side, Point intersection, Point other_intersectio
     const auto divisor = dot(side, radial);
     const auto distance = dot(end - vertex, radial);
     auto control = intersection;
-    if (__builtin_fabs(divisor) >= distance_epsilon &&
-        __builtin_fabs(divisor) >= distance_epsilon * __builtin_fabs(distance))
+    if (rstd::f64(divisor).abs().to_primitive() >= distance_epsilon &&
+        rstd::f64(divisor).abs().to_primitive() >= distance_epsilon * rstd::f64(distance).abs().to_primitive())
         control = vertex + side * (distance / divisor);
     return { start, mix(start, control, 2.0 / 3), control, end };
 }
@@ -337,8 +338,8 @@ auto RoundedPolygon::create(slice<Point> vertices, CornerRounding rounding, slic
 auto RoundedPolygon::transformed(Transform transform) const -> Result<RoundedPolygon, PolygonError> {
     if (!transform.valid())
         return Err(PolygonError::InvalidValue);
-    const auto x_scale = max(__builtin_fabs(transform.a), __builtin_fabs(transform.b));
-    const auto y_scale = max(__builtin_fabs(transform.c), __builtin_fabs(transform.d));
+    const auto x_scale = max(rstd::f64(transform.a).abs().to_primitive(), rstd::f64(transform.b).abs().to_primitive());
+    const auto y_scale = max(rstd::f64(transform.c).abs().to_primitive(), rstd::f64(transform.d).abs().to_primitive());
     if (x_scale == 0 || y_scale == 0)
         return Err(PolygonError::InvalidContour);
     const auto determinant = (transform.a / x_scale) * (transform.d / y_scale) -

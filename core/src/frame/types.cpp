@@ -18,7 +18,7 @@ auto SurfaceShadow::valid() const -> bool {
 auto SurfaceShadow::insets() const -> Insets {
     const auto reach = spread + 3 * sigma;
     const auto edge = [](Scalar distance) {
-        return __builtin_ceil(rstd::cmp::max(Scalar(1), distance));
+        return rstd::f64(rstd::cmp::max(Scalar(1), distance)).ceil().to_primitive();
     };
     return { edge(reach), edge(reach - offset_y), edge(reach), edge(reach + offset_y) };
 }
@@ -33,7 +33,7 @@ auto SurfacePresentation::valid(PixelSize content) const -> bool {
 auto SurfaceInfo::raster_size() const -> Size {
     if (pixel_size)
         return { Scalar(pixel_size->width), Scalar(pixel_size->height) };
-    return { __builtin_ceil(logical_size.width * scale), __builtin_ceil(logical_size.height * scale) };
+    return { rstd::f64(logical_size.width * scale).ceil().to_primitive(), rstd::f64(logical_size.height * scale).ceil().to_primitive() };
 }
 
 auto SurfaceInfo::valid() const -> bool {
@@ -134,7 +134,7 @@ auto image_raster_destination(Rect destination, Transform transform, Scalar scal
 
     // On an exact half-pixel, keep the edge on the side of the pixel the image already covers.
     const auto snap = [](Scalar value, Scalar scale) {
-        return __builtin_ceil(value * scale - 0.5) / scale;
+        return rstd::f64(value * scale - 0.5).ceil().to_primitive() / scale;
     };
     const auto first = transform.map({ destination.x, destination.y });
     const auto last = transform.map({ destination.x + destination.width, destination.y + destination.height });
@@ -375,7 +375,7 @@ constexpr Serial cache_age = 24;
 
 auto replay_translation(Transform transform) -> bool {
     return transform.a == 1 && transform.d == 1 && transform.b == 0 && transform.c == 0 &&
-           __builtin_fabs(transform.tx) < 0x1p20 && __builtin_fabs(transform.ty) < 0x1p20;
+           rstd::f64(transform.tx).abs().to_primitive() < 0x1p20 && rstd::f64(transform.ty).abs().to_primitive() < 0x1p20;
 }
 
 auto same_planned_clip(const ClipInstance &a, const ClipInstance &b) -> bool {
@@ -403,10 +403,11 @@ auto FramePlanner::place_children(Placement parent, const RenderProperties &prop
     const Point accumulated { parent.scroll.x + basis.a * local.tx, parent.scroll.y + basis.d * local.ty };
     const auto snap = [](Scalar offset, Scalar scale) {
         const auto pixel = offset * scale;
-        if (!finite(pixel) || __builtin_fabs(pixel) > 0x1p40)
+        if (!finite(pixel) || rstd::f64(pixel).abs().to_primitive() > 0x1p40)
             return offset;
         // Stabilize the half-pixel tie against noise from composing scroll transforms.
-        return __builtin_round(__builtin_round(pixel * 128) / 128) / scale;
+        const auto quantized = rstd::f64(pixel * 128).round() / rstd::f64(128);
+        return quantized.round().to_primitive() / scale;
     };
     auto placed = basis;
     placed.tx += snap(accumulated.x, pixel_scale_.x) - snap(parent.scroll.x, pixel_scale_.x);
@@ -695,7 +696,7 @@ auto unsupported_content(const FramePlan &plan, Index first_pass) -> Reason {
 }
 
 auto axis_aligned(Transform t) -> bool { return t.b == 0 && t.c == 0 && t.a > 0 && t.d > 0; }
-auto magnitude(Scalar value) -> Scalar { return __builtin_fabs(value); }
+auto magnitude(Scalar value) -> Scalar { return rstd::f64(value).abs().to_primitive(); }
 
 struct RasterEnvelope {
     Bounds surface;
@@ -892,8 +893,8 @@ auto FramePlan::damage_from(const FramePlan &previous) const -> FrameDamage {
     if (before_reason != Reason::None || after_reason != Reason::None)
         return full(Reason::Complex);
 
-    const auto pw = surface.pixel_size ? Scalar(surface.pixel_size->width) : __builtin_ceil(width * surface.scale);
-    const auto ph = surface.pixel_size ? Scalar(surface.pixel_size->height) : __builtin_ceil(height * surface.scale);
+    const auto pw = surface.pixel_size ? Scalar(surface.pixel_size->width) : rstd::f64(width * surface.scale).ceil().to_primitive();
+    const auto ph = surface.pixel_size ? Scalar(surface.pixel_size->height) : rstd::f64(height * surface.scale).ceil().to_primitive();
     if (min(width, height) < 0x1p-8 || max(width, height) > 0x1p20 || min(pw, ph) < 1 || max(pw, ph) > 65535)
         return full(Reason::UncertainBounds);
     const RasterEnvelope raster { { 0, 0, width, height }, max(width / pw, height / ph) };

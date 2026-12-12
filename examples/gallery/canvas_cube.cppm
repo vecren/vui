@@ -38,7 +38,7 @@ struct Rotation {
     Scalar cosine{1}, sine{};
 
     static auto from_angle(Index axis, Scalar angle) -> Rotation {
-        return {axis, __builtin_cos(angle), __builtin_sin(angle)};
+        return {axis, rstd::f64(angle).cos().to_primitive(), rstd::f64(angle).sin().to_primitive()};
     }
     constexpr auto apply(Vec3 value) const -> Vec3 {
         const auto a = (axis + 1) % 3, b = (axis + 2) % 3;
@@ -272,7 +272,7 @@ struct CubePainter {
                 const auto dx = event.local.x - drag->previous.x, dy = event.local.y - drag->previous.y;
                 if (!finite(dx) || !finite(dy)) return;
                 drag->previous = event.local;
-                orbit.yaw = __builtin_fmod(orbit.yaw - dx * .009, 2 * pi);
+                orbit.yaw = (rstd::f64(orbit.yaw - dx * .009) % rstd::f64(2 * pi)).to_primitive();
                 orbit.pitch = rstd::cmp::max(Scalar(-1.47), rstd::min(Scalar(1.47), orbit.pitch + dy * .009));
                 (void)context.document().invalidate_paint(node);
             } else if (input.type == EventType::PointerUp &&

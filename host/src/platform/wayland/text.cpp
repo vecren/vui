@@ -1,4 +1,5 @@
 module vui.host;
+import rstd;
 import :platform.wayland.text;
 import :platform.wayland.ffi;
 import vui.render;
@@ -36,8 +37,8 @@ void WaylandText::record_commit(const TextInputState *state, bool has_surroundin
 }
 
 auto WaylandText::rect(Rect area, rstd::int32_t &x, rstd::int32_t &y, rstd::int32_t &w, rstd::int32_t &h) -> bool {
-    auto left = __builtin_floor(area.x), top = __builtin_floor(area.y);
-    auto right = __builtin_ceil(area.x + area.width), bottom = __builtin_ceil(area.y + area.height);
+    auto left = rstd::f64(area.x).floor().to_primitive(), top = rstd::f64(area.y).floor().to_primitive();
+    auto right = rstd::f64(area.x + area.width).ceil().to_primitive(), bottom = rstd::f64(area.y + area.height).ceil().to_primitive();
     auto valid = [](Scalar value) {
         return finite(value) && value >= -2147483648.0 && value <= 2147483647.0;
     };

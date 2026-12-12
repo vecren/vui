@@ -586,7 +586,7 @@ class LazyRuntime {
                 horizontal ? Point { sign * inverse->a, sign * inverse->b } : Point { sign * inverse->c, sign * inverse->d };
             const auto main = axis(local);
             const auto cross = horizontal_ ? local.y : local.x;
-            if (main == 0 || __builtin_fabs(main) < __builtin_fabs(cross))
+            if (main == 0 || rstd::f64(main).abs().to_primitive() < rstd::f64(cross).abs().to_primitive())
                 return false;
             backwards = (main < 0) != options_.reverse_layout;
             if (masonry_) {
@@ -1348,7 +1348,7 @@ class LazyRuntime {
             else if ((request.alignment == ScrollSnapAlignment::End) != options_.reverse_layout)
                 target -= free;
             target = smaller(larger(0, target), maximum);
-            const auto gap = __builtin_fabs(target - proposed);
+            const auto gap = rstd::f64(target - proposed).abs().to_primitive();
             if (gap > viewport)
                 continue;
             if (!nearest || gap < distance || (gap == distance && (target - *nearest) * velocity > 0)) {
@@ -1489,7 +1489,7 @@ class LazyRuntime {
         }
         if (!step.measure) {
             const auto remaining = scroll_delta_->remaining;
-            const bool boundary = __builtin_fabs(remaining) > 1e-6;
+            const bool boundary = rstd::f64(remaining).abs().to_primitive() > 1e-6;
             if (scroll_delta_->lease) {
                 metrics.offset = physical_offset(logical, axis(metrics.maximum));
                 rstd_try(scroll_delta_->lease->reached_boundary(point(oriented(remaining)), metrics));
@@ -1576,7 +1576,7 @@ class LazyRuntime {
                 }
             } else if (target != logical) {
                 const auto approach = viewport * 4;
-                if (__builtin_fabs(target - logical) > approach) {
+                if (rstd::f64(target - logical).abs().to_primitive() > approach) {
                     logical = target + (target > logical ? -approach : approach);
                     rstd_try(ScrollView::set_offset(*document_, scroll_, physical_offset(logical, maximum)));
                 }
@@ -1738,7 +1738,7 @@ class LazyRuntime {
             anchor_ = None();
             masonry_lane_anchors_.clear();
         } else if (!anchor_ || requested || rebased_index || !last_logical_offset_ ||
-                   __builtin_fabs(logical - *last_logical_offset_) > 1e-6) {
+                   rstd::f64(logical - *last_logical_offset_).abs().to_primitive() > 1e-6) {
             anchor_ = Some(LazyAnchor { position.index, content_.describe(position.index).key, masonry_ ? offset : position.offset });
         }
         if (masonry_ && !rebase_ && content_.count() &&

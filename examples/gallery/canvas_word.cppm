@@ -40,7 +40,7 @@ auto area(const Vec<Point> &contour) -> Scalar {
         const auto &a = contour[i], &b = contour[(i + usize(1)) % contour.len()];
         cross += a.x * b.y - a.y * b.x;
     }
-    return __builtin_fabs(cross);
+    return rstd::f64(cross).abs().to_primitive();
 }
 
 auto flatten_glyph(const vectext::GlyphOutline &glyph, vectext::Point position) -> Vec<Vec<Point>> {

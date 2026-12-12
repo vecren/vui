@@ -1,4 +1,5 @@
 module vui.controls;
+import rstd;
 import :wheel_scroll_motion;
 
 namespace vui::detail {
@@ -13,8 +14,8 @@ auto bezier_tangent(Scalar distance, Scalar velocity, Serial duration) -> Point 
     if (distance == 0)
         return {};
     const auto slope = velocity * (Scalar(duration) / 1e9) / distance;
-    const auto length = __builtin_hypot(1., slope);
-    const auto normalized_slope = finite(slope) ? slope / length : __builtin_copysign(1., slope);
+    const auto length = rstd::f64(1.).hypot(rstd::f64(slope)).to_primitive();
+    const auto normalized_slope = finite(slope) ? slope / length : rstd::f64(1.).copysign(rstd::f64(slope)).to_primitive();
     return { velocity_weight / length, velocity_weight * normalized_slope };
 }
 
@@ -27,13 +28,13 @@ auto bezier_sample(Scalar start, Scalar target, Point tangent, Scalar progress, 
 }
 
 auto limited_velocity(Scalar velocity, Scalar distance, Scalar rate) -> Scalar {
-    const auto limit = __builtin_fabs(distance) * rate;
+    const auto limit = rstd::f64(distance).abs().to_primitive() * rate;
     return rstd::cmp::min(limit, rstd::cmp::max(-limit, velocity));
 }
 
 auto settled(ScalarMotion value, Scalar target) -> bool {
-    return __builtin_fabs(target - value.value) < spring_tolerance &&
-           __builtin_fabs(value.velocity) <= 2 * spring_tolerance;
+    return rstd::f64(target - value.value).abs().to_primitive() < spring_tolerance &&
+           rstd::f64(value.velocity).abs().to_primitive() <= 2 * spring_tolerance;
 }
 }
 
@@ -93,7 +94,7 @@ void WheelScrollMotion::reset_segment(Serial time, Point target, Point position,
     duration_ = duration;
     const Point distance { target_.x - start_.x, target_.y - start_.y };
     if (curve_ == ScrollWheelAnimation::MassSpringDamper) {
-        const auto rate = __builtin_sqrt(stiffness_);
+        const auto rate = rstd::f64(stiffness_).sqrt().to_primitive();
         velocity_ = { limited_velocity(velocity_.x, distance.x, rate), limited_velocity(velocity_.y, distance.y, rate) };
     } else {
         if (distance.x == 0)
@@ -112,7 +113,7 @@ auto WheelScrollMotion::sample(Serial time) const -> Sample {
     if (!elapsed)
         return { start_, velocity_, false, curve_ == ScrollWheelAnimation::Bezier ? rstd::Some(Serial(duration_)) : rstd::None<Serial>() };
     if (curve_ == ScrollWheelAnimation::MassSpringDamper) {
-        const auto damping = 2 * __builtin_sqrt(stiffness_);
+        const auto damping = 2 * rstd::f64(stiffness_).sqrt().to_primitive();
         const auto x = Spring { { start_.x, velocity_.x }, target_.x, stiffness_, damping }.sample(elapsed);
         const auto y = Spring { { start_.y, velocity_.y }, target_.y, stiffness_, damping }.sample(elapsed);
         if (settled(x, target_.x) && settled(y, target_.y))
