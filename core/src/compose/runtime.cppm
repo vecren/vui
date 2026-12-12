@@ -350,7 +350,7 @@ struct ComposeDraft {
     MemoryVector<Rc<NativePayload>> native { composition_allocator() };
     MemoryVector<Rc<ComposeDraft>> children { composition_allocator() };
     MemoryVector<Rc<ComposeInstance>> committed_children { composition_allocator() };
-    Vec<usize> recycle_seeds;
+    Option<Vec<SubcomposeSlot>> slot_seeds;
     Option<CompositionBox<SubcomposeIndex>> subcompose_index;
     Vec<ComposeRoot> roots;
     Vec<UiId> resolved_roots;
@@ -435,7 +435,7 @@ class ComposeBuild {
     auto replace_children(ComposeDraft &, const Vec<Element> &, bool force,
                           const CompositionEnvironment &, SavedScopeCursor, Vec<ComposeRoot> &, Vec<ComposeRoot> &)
         -> ComposeResult<empty>;
-    auto replace_slots(ComposeDraft &, const SlotTable::SubcomposeRequest *, const Vec<Element> *seeds, bool force,
+    auto replace_slots(ComposeDraft &, const SlotTable::SubcomposeRequest *, bool force,
                        const CompositionEnvironment &, SavedScopeCursor, Vec<ComposeRoot> &, Vec<ComposeRoot> &)
         -> ComposeResult<empty>;
     auto stage_child(ComposeDraft &, const Element &, Rc<ComposeInstance>, usize, bool force, bool subcomposed,
@@ -739,7 +739,7 @@ class PrepareContext {
     ComposeDraft &draft_;
     friend struct detail::SubcomposeSlotsAccess;
 
-    auto subcompose_slots(const Vec<usize> &recycle_seeds) -> SubcomposeSlots;
+    auto subcompose_slots() -> SubcomposeSlots;
 
   public:
     PrepareContext(ComposeBuild &build, ComposeDraft &draft) : build_(build), draft_(draft) {}
@@ -962,3 +962,19 @@ export extern template auto vui::compose::CompositionContext::state<bool>(vui::c
     -> vui::compose::ComposeResult<vui::compose::State<bool>>;
 export extern template auto vui::compose::CompositionContext::read<bool>(vui::state::Value<bool>)
     -> vui::compose::ComposeResult<vui::state::ValueSnapshot<bool>>;
+
+namespace vui::compose::detail {
+struct SubcomposeSlotsAccess {
+    template <class F>
+    static auto bind(PrepareContext &context, F seed) -> ComposeResult<SubcomposeSlots> {
+        auto &draft = context.draft_;
+        if (context.activating() || draft.instance->element.data().adapter.get() != draft.element.data().adapter.get()) {
+            auto slots = seed(!context.build_.speculative);
+            if (slots.is_err())
+                return Err(slots.unwrap_err());
+            draft.slot_seeds = Some(slots.unwrap());
+        }
+        return Ok(context.subcompose_slots());
+    }
+};
+} // namespace vui::compose::detail

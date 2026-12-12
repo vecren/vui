@@ -1554,7 +1554,7 @@ auto CompositionRuntime::measure_slot(UiSession &session, Rc<ComposeInstance> ho
             bool &active;
             ~Guard() { active = false; }
         } guard { build.layout_drafting };
-        return build.replace_slots(draft, &change, nullptr, false, environment, saved, roots, overlays);
+        return build.replace_slots(draft, &change, false, environment, saved, roots, overlays);
     }();
     auto failed = [&](ComposeError error) -> Result<Option<LayoutSubcompositionDraft>, UiError> {
         auto code = error.ui.unwrap_or(UiError::InvalidValue);
@@ -2278,13 +2278,14 @@ auto ComposeBuild::replace_children(ComposeDraft &draft, const Vec<Element> &chi
 }
 
 auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::SubcomposeRequest *request,
-                                 const Vec<Element> *seeds, bool force, const CompositionEnvironment &environment,
+                                 bool force, const CompositionEnvironment &environment,
                                  SavedScopeCursor saved, Vec<ComposeRoot> &descendants, Vec<ComposeRoot> &overlays)
     -> ComposeResult<empty> {
     const auto &instance = *draft.instance;
     const auto &committed = instance.subcompose_index;
-    const auto count = request ? request->slots.len() : seeds ? seeds->len()
-                                                              : instance.children.len();
+    auto seeds = rstd::move(draft.slot_seeds);
+    const auto *declarations = request ? &request->slots : seeds ? &*seeds : nullptr;
+    const auto count = declarations ? declarations->len() : instance.children.len();
     auto next = CompositionBox<SubcomposeIndex>::make_in(composition_allocator(),
                                                          SubcomposeIndex::with_capacity_in(count, composition_allocator()));
     draft.committed_children.reserve(count);
@@ -2323,9 +2324,9 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
                 recycle_parked(recycle_parked, *previous);
         return stage_child(draft, child, rstd::move(old), position, force || recycle, !seeds, environment, saved, descendants, overlays, trace_slot);
     };
-    if (request) {
+    if (declarations) {
         for (usize i {}; i < count; ++i) {
-            const auto &slot = request->slots[i];
+            const auto &slot = (*declarations)[i];
             if (slot.declaration && SubcomposeSlots::identity(*slot.declaration) != Some(Serial(slot.id)))
                 return Err(ComposeError(ComposeStage::Key));
 #if LITO_FEAT_COMPOSE_STATISTICS
@@ -2335,7 +2336,7 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
             if (staged.is_err())
                 return staged;
 #if LITO_FEAT_COMPOSE_STATISTICS
-            if (statistics_ && !instance.layout_subcompose_environment)
+            if (request && statistics_ && !instance.layout_subcompose_environment)
                 if (auto *row = statistics_.get()->window(instance.element.data().source, request->cause)) {
                     if (draft.children.len() != before)
                         ++row->reconciled;
@@ -2345,17 +2346,11 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
 #endif
         }
     } else {
-        usize recycle_seed {};
         for (usize i {}; i < count; ++i) {
-            const auto &element = seeds ? (*seeds)[i] : instance.children[i]->element;
-            const auto id = SubcomposeSlots::identity(element);
+            const auto id = SubcomposeSlots::identity(instance.children[i]->element);
             if (!id)
                 return Err(ComposeError(ComposeStage::Key));
-            const bool recycle = seeds && recycle_seed < draft.recycle_seeds.len() &&
-                                 draft.recycle_seeds[recycle_seed] == i;
-            if (recycle)
-                ++recycle_seed;
-            auto staged = stage(*id, seeds ? &element : nullptr, i, recycle);
+            auto staged = stage(*id, nullptr, i, false);
             if (staged.is_err())
                 return staged;
         }
@@ -2729,7 +2724,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             draft.roots_unchanged = true;
             on_subcompose_commit(previous->anchor, route->subcomposition);
             Vec<ComposeRoot> descendants, overlays;
-            auto replaced = replace_slots(draft, route->subcomposition.get(), nullptr, false, provided.unwrap(), saved, descendants, overlays);
+            auto replaced = replace_slots(draft, route->subcomposition.get(), false, provided.unwrap(), saved, descendants, overlays);
             if (replaced.is_err())
                 return Err(replaced.unwrap_err());
             auto routed = route_children(draft, rstd::move(descendants), rstd::move(overlays));
@@ -2971,20 +2966,20 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
         draft.detached_environment = Some(CompositionEnvironment(environment));
     if (draft.layout_subcompose_environment || draft.instance->layout_subcompose_environment)
         draft.layout_subcompose_environment = Some(CompositionEnvironment(environment));
-    if (data.kind == ElementKind::Custom && (!draft.subcompose_slots || !same_declaration)) {
+    if (data.kind == ElementKind::Custom && !draft.subcompose_slots) {
         for (const auto &child : data.children)
             children.push(Element(child));
     }
     if (draft.owns_children && (draft.subcompose_slots || !children.is_empty()))
         return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
     Vec<ComposeRoot> descendants, overlays;
-    const auto *request = draft.subcompose_slots && same_declaration && route ? route->subcomposition.get() : nullptr;
+    const auto *request = draft.subcompose_slots && !draft.slot_seeds && same_declaration && route
+                              ? route->subcomposition.get()
+                              : nullptr;
     if (request)
         on_subcompose_commit(draft.instance->anchor, route->subcomposition);
-    const bool preserve_layout_slots = !draft.fresh && draft.layout_subcompose_environment &&
-                                       draft.instance->layout_subcompose_environment && children.is_empty();
     auto replaced = draft.subcompose_slots
-                        ? replace_slots(draft, request, same_declaration || preserve_layout_slots ? nullptr : &children, force, environment, saved, descendants, overlays)
+                        ? replace_slots(draft, request, force, environment, saved, descendants, overlays)
                         : replace_children(draft, children, force, environment, saved, descendants, overlays);
     if (replaced.is_err())
         return Err(replaced.unwrap_err());
@@ -3172,12 +3167,8 @@ CompositionContext::CompositionContext(ComposeBuild &build, ScopeDraft &draft, r
                                        CompositionEnvironment environment, SavedScopeCursor saved)
     : build_(build), draft_(draft), source_(source), environment_(rstd::move(environment)), saved_(saved) {}
 
-auto PrepareContext::subcompose_slots(const Vec<usize> &recycle_seeds) -> SubcomposeSlots {
+auto PrepareContext::subcompose_slots() -> SubcomposeSlots {
     draft_.subcompose_slots = true;
-    // Seed operations belong to a new adapter, not later visits to the same adapter.
-    if (!recycle_seeds.is_empty() && !draft_.fresh &&
-        draft_.instance->element.data().adapter.get() != draft_.element.data().adapter.get())
-        draft_.recycle_seeds = recycle_seeds.clone();
     SubcomposeSlots slots;
     slots.runtime_ = build_.runtime;
     slots.parent_ = draft_.instance.downgrade();
@@ -3198,7 +3189,7 @@ auto PrepareContext::detached_children() -> DetachedChildren {
 
 auto PrepareContext::layout_subcompose_slots() -> SubcomposeSlots {
     draft_.layout_subcompose_environment = Some(CompositionEnvironment {});
-    return subcompose_slots({});
+    return subcompose_slots();
 }
 
 void PrepareContext::style(UiNodeRef id, NodeStyle value) {
