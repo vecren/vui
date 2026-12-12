@@ -142,6 +142,8 @@ struct DrawSegment {
     bool effects {};
     bool layers {};
     Option<VkRect2D> damage;
+    usize list {};
+    Index first {};
 };
 struct DrawSources {
     static constexpr Index none = vrento::fg::invalid_index;
@@ -369,17 +371,6 @@ struct FrameGpu {
         pool->release(rstd::move(readback), reuse);
     }
 };
-struct UiFrameData {
-    rstd::sync::Arc<FrameGpu> gpu;
-    MemoryVector<PaintItem> items;
-    PassDrawSources sources;
-    Index first {};
-    DrawOptions options;
-    Arc<Mutex<DrawStats>> stats;
-    Option<rstd::sync::Arc<ClipScissors>> scissors;
-    RasterViewport viewport {};
-    Option<VkRect2D> damage;
-};
 struct FrameFence {
     vk::DeviceSession session;
     vvk::Fence value;
@@ -525,6 +516,93 @@ struct DrawBlockUse {
     FrameDrawPlacement placement;
     bool culled;
 };
+struct FrameLayer {
+    LayerFilter filter;
+    Option<Rect> region;
+    Transform effect_transform;
+};
+struct PassSample {
+    Index target { no_clip };
+    Index version { 1 };
+};
+struct DrawLists {
+    using List = MemoryVector<PaintItem>;
+    MemoryVector<List> logical = frame_vector<List>();
+    MemoryVector<List> split = frame_vector<List>();
+
+    auto operator[](usize slot) -> List & {
+        return slot < logical.len() ? logical[slot] : split[slot - logical.len()];
+    }
+    auto operator[](usize slot) const -> const List & {
+        return slot < logical.len() ? logical[slot] : split[slot - logical.len()];
+    }
+};
+struct DrawScratch {
+    MemoryVector<FrameLayer> layers = frame_vector<FrameLayer>();
+    MemoryVector<Option<BackdropBlur>> backdrops = frame_vector<Option<BackdropBlur>>();
+    MemoryVector<FrameDraw> custom_effects = frame_vector<FrameDraw>();
+    MemoryVector<PassSample> filter_inputs = frame_vector<PassSample>();
+    MemoryVector<MemoryVector<DrawBlockUse>> retained_draws = frame_vector<MemoryVector<DrawBlockUse>>();
+    MemoryVector<FramePath> paths = frame_vector<FramePath>();
+    MemoryVector<FrameGradient> gradients = frame_vector<FrameGradient>();
+    MemoryVector<DrawSegment> segments = frame_vector<DrawSegment>();
+    MemoryVector<Index> final_versions = frame_vector<Index>();
+    MemoryVector<usize> effects = frame_vector<usize>();
+    MemoryVector<unsigned char> effect_uniforms = frame_vector<unsigned char>();
+};
+struct DrawPreparation {
+    DrawLists &lists;
+    DrawScratch &scratch;
+    usize used {};
+
+    DrawPreparation(DrawLists &lists, DrawScratch &scratch, usize passes)
+        : lists(lists), scratch(scratch) {
+        lists.logical.resize_with(passes, [] { return frame_vector<PaintItem>(); });
+        scratch.retained_draws.resize_with(passes, [] { return frame_vector<DrawBlockUse>(); });
+        for (auto &items : lists.logical)
+            items.clear();
+        for (auto &runs : scratch.retained_draws)
+            runs.clear();
+        scratch.segments.clear();
+        scratch.effect_uniforms.clear();
+    }
+    DrawPreparation(const DrawPreparation &) = delete;
+    ~DrawPreparation() {
+        scratch.paths.clear();
+        scratch.gradients.clear();
+        scratch.layers.clear();
+        scratch.backdrops.clear();
+        scratch.custom_effects.clear();
+    }
+
+    void reserve_backdrop(usize targets) {
+        // Keep the prefix, one draw per target and the continuation.
+        scratch.segments.reserve(targets + usize(2));
+        const auto available = lists.split.len() - used;
+        lists.split.reserve((targets + usize(1)).saturating_sub(available));
+    }
+
+    // Logical passes stay stable while effect chains append more lists.
+    auto next_list() -> usize {
+        if (used == lists.split.len())
+            lists.split.push(frame_vector<PaintItem>());
+        else
+            lists.split[used].clear();
+        return lists.logical.len() + used++;
+    }
+};
+struct UiFrameData {
+    rstd::sync::Arc<FrameGpu> gpu;
+    Arc<DrawLists> lists;
+    usize list;
+    PassDrawSources sources;
+    Index first {};
+    DrawOptions options;
+    Arc<Mutex<DrawStats>> stats;
+    Option<rstd::sync::Arc<ClipScissors>> scissors;
+    RasterViewport viewport {};
+    Option<VkRect2D> damage;
+};
 } // namespace
 } // namespace vui::gpu
 
@@ -591,11 +669,6 @@ class DrawBlockCache {
         blocks_.insert(id, rstd::move(block));
     }
 };
-struct FrameLayer {
-    LayerFilter filter;
-    Option<Rect> region;
-    Transform effect_transform;
-};
 struct ResidentImageRequest {
     ImageResidentRef image;
     Serial ticket;
@@ -649,17 +722,12 @@ struct OwnedFrame {
         Option<tex::Submission> owned_submission;
         Option<vk::PreparedGraphProgram> program;
     } execution;
-    MemoryVector<MemoryVector<PaintItem>> items = frame_vector<MemoryVector<PaintItem>>();
-    MemoryVector<MemoryVector<DrawBlockUse>> retained_draws = frame_vector<MemoryVector<DrawBlockUse>>();
-    MemoryVector<DrawSegment> segments = frame_vector<DrawSegment>();
     MemoryVector<LayerUse> retained_layers = frame_vector<LayerUse>();
     bool retain_layer_pixels {};
     struct PathAttachments {
         Index stencil { no_clip }, multisample { no_clip };
     };
     MemoryVector<PathAttachments> path_attachments = frame_vector<PathAttachments>();
-    MemoryVector<Option<BackdropBlur>> backdrops = frame_vector<Option<BackdropBlur>>();
-    MemoryVector<Index> item_offsets = frame_vector<Index>();
     DrawOptions options;
     DrawStats stats;
     Option<Arc<Mutex<DrawStats>>> pass_stats;
@@ -694,13 +762,8 @@ struct OwnedFrame {
     }
     MemoryVector<SampleBinding> samples = frame_vector<SampleBinding>();
     MemoryVector<ExternalBinding> externals = frame_vector<ExternalBinding>();
-    MemoryVector<FramePath> paths = frame_vector<FramePath>();
-    MemoryVector<FrameGradient> gradients = frame_vector<FrameGradient>();
-    MemoryVector<FrameLayer> layers = frame_vector<FrameLayer>();
-    MemoryVector<FrameDraw> custom_effects = frame_vector<FrameDraw>();
     ImageVector<ResidentImageRequest> resident_requests { image_allocator(ImageMemoryKind::Control) };
     ImageVector<ImageResidentResult> resident_results { image_allocator(ImageMemoryKind::Control) };
-    MemoryVector<unsigned char> effect_uniforms = frame_vector<unsigned char>();
     MemoryVector<rg::ResourceId> textures = frame_vector<rg::ResourceId>();
     bool has_images {};
     FrameOutput output;
@@ -714,6 +777,10 @@ struct OwnedFrame {
             page.uploads.clear();
     }
     auto gpu_mut() -> FrameGpu & { return *gpu.get_mut().unwrap(); }
+    void reserve_targets(usize count) {
+        gpu_mut().targets.reserve(count);
+        textures.reserve(count);
+    }
     auto statistics() const -> DrawStats { return pass_stats ? *(*pass_stats)->lock().unwrap() : stats; }
     ~OwnedFrame() { gpu->recyclable.store(recyclable, rstd::sync::atomic::Ordering::Relaxed); }
 };
@@ -957,8 +1024,9 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
     const auto view = [&](Index index) -> VkImageView {
         return index == DrawSources::none ? VK_NULL_HANDLE : views[usize(sampled_slots[usize(index)])];
     };
-    for (usize index {}; index < frame.items.len();) {
-        const auto &paint = frame.items[index];
+    const auto &items = (*frame.lists)[frame.list];
+    for (usize index {}; index < items.len();) {
+        const auto &paint = items[index];
         PreparedDraw item { {}, paint.kind, instance, paint.batch_count, paint.blend };
         item.mesh = paint.mesh;
         item.mesh_mode = paint.mesh_mode;
@@ -1445,19 +1513,19 @@ auto copy_frame_path(const FramePath &path) -> FramePath {
     return { Path(path.path), path.stroke ? Some(path.stroke->clone()) : None<PathStroke>() };
 }
 
-void replay_resolved_block(OwnedFrame &frame, MemoryVector<PaintItem> &items, const RetainedDrawBlock &block,
+void replay_resolved_block(OwnedFrame &frame, DrawScratch &scratch, MemoryVector<PaintItem> &items, const RetainedDrawBlock &block,
                            const FrameDrawPlacement &placement, Scalar scale_x, Scalar scale_y, bool culled) {
     const auto first = items.len();
-    auto path_base = Index(frame.paths.len().to_primitive());
-    auto gradient_base = float(frame.gradients.len().to_primitive());
+    auto path_base = Index(scratch.paths.len().to_primitive());
+    auto gradient_base = float(scratch.gradients.len().to_primitive());
     if (!block.paths.is_empty())
-        frame.paths.reserve(block.paths.len());
+        scratch.paths.reserve(block.paths.len());
     if (!block.gradients.is_empty())
-        frame.gradients.reserve(block.gradients.len());
+        scratch.gradients.reserve(block.gradients.len());
     for (const auto &path : block.paths)
-        frame.paths.push(copy_frame_path(path));
+        scratch.paths.push(copy_frame_path(path));
     for (const auto &gradient : block.gradients)
-        frame.gradients.push({ Gradient(gradient.gradient), placement.map_transform(gradient.draw) * gradient.paint });
+        scratch.gradients.push({ Gradient(gradient.gradient), placement.map_transform(gradient.draw) * gradient.paint });
     const bool translated = placement.translation != Point {};
     usize run {}, placed_until {}, snap {};
     float tx {}, ty {};
@@ -1573,7 +1641,7 @@ struct DrawTrace {
                 rstd::swap(rank, block);
     }
 
-    void log(const OwnedFrame &frame) const {
+    void log(const OwnedFrame &frame, usize passes) const {
         const auto &stats = frame.stats;
         const auto id = stats.frame.id;
         const auto kept = stats.resolved_items - stats.surface_culled - stats.clip_culled;
@@ -1585,7 +1653,7 @@ struct DrawTrace {
                            stats.frame.ui_revision,
                            frame.extent.width,
                            frame.extent.height,
-                           frame.items.len(),
+                           passes,
                            blocks,
                            retained_blocks,
                            draws,
@@ -1642,7 +1710,7 @@ void set_luminance_coverage(DrawData &data, Color ink) {
     data.radial[2] = static_cast<float>((foreground - backdrop).to_primitive());
 }
 
-auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cache, GlyphCache &color_cache,
+auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &retained, GlyphCache &cache, GlyphCache &color_cache,
                    Index max_extent,
                    const vk::DeviceSession &session, float raster_x, float raster_y, Index first_pass, DrawTrace *trace)
     -> Result<empty, Error> {
@@ -1655,13 +1723,11 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
     auto coverage_scale = rstd::cmp::min(scale_x, scale_y);
     const bool luminance_adaptive = frame.options.glyph_coverage == GlyphCoverageMode::LuminanceAdaptive;
     for (auto pass = usize(first_pass); pass < frame.plan.pass_count(); ++pass) {
-        auto items = frame_vector<PaintItem>();
-        auto runs = frame_vector<DrawBlockUse>();
-        if (frame.retained_layers[pass - usize(first_pass)].hit) {
-            frame.items.push(rstd::move(items));
-            frame.retained_draws.push(rstd::move(runs));
+        const auto index = pass - usize(first_pass);
+        if (frame.retained_layers[index].hit)
             continue;
-        }
+        auto &items = prep.lists.logical[index];
+        auto &runs = prep.scratch.retained_draws[index];
         struct LocalDraw {
             RetainedDrawBlock &block;
             Transform transform;
@@ -1687,8 +1753,8 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                     item.data.uv[3] = float(gradients.len().to_primitive() + 1);
                     gradients.push({ Gradient(paint.gradient), to_world, paint.transform });
                 } else {
-                    item.data.uv[3] = float(frame.gradients.len().to_primitive() + 1);
-                    frame.gradients.push({ Gradient(paint.gradient), to_world * paint.transform });
+                    item.data.uv[3] = float(prep.scratch.gradients.len().to_primitive() + 1);
+                    prep.scratch.gradients.push({ Gradient(paint.gradient), to_world * paint.transform });
                 }
                 color(paint.modulation);
             };
@@ -1765,7 +1831,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 if (!bounds.valid() || bounds.width == 0 || bounds.height == 0 || transform.inverse().is_none())
                     return Ok(empty {});
                 item.kind = DrawKind::Path;
-                auto &paths = local ? local->block.paths : frame.paths;
+                auto &paths = local ? local->block.paths : prep.scratch.paths;
                 item.resource_index = static_cast<Index>(paths.len().to_primitive());
                 paths.push(
                     FramePath { Path(value.path), value.stroke ? Some(value.stroke->clone()) : Option<PathStroke> {} });
@@ -1801,11 +1867,11 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 if (value.mask.empty() || !transform.is_invertible())
                     return Ok(empty {});
                 item.kind = DrawKind::Effect;
-                item.resource_index = Index(frame.custom_effects.len().to_primitive());
+                item.resource_index = Index(prep.scratch.custom_effects.len().to_primitive());
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.mask);
                 transform_values(item.data, transform);
                 item.clip = placement.map_clip(value.clip);
-                frame.custom_effects.push(
+                prep.scratch.custom_effects.push(
                     FrameDraw::BackdropEffect(value.mask, value.effect, transform, item.clip, value.node));
             } else if (draw.is_Effect()) {
                 const auto &value = draw.as_Effect();
@@ -1813,14 +1879,14 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 if (value.shape.empty() || !transform.is_invertible())
                     return Ok(empty {});
                 item.kind = DrawKind::Effect;
-                item.resource_index = Index(frame.custom_effects.len().to_primitive());
+                item.resource_index = Index(prep.scratch.custom_effects.len().to_primitive());
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.shape);
                 transform_values(item.data, transform);
                 item.clip = placement.map_clip(value.clip);
                 auto inputs = Vec<ResolvedEffectTexture>::with_capacity(value.inputs.len());
                 for (const auto &input : value.inputs)
                     inputs.push(ResolvedEffectTexture(input));
-                frame.custom_effects.push(FrameDraw::Effect(value.program, value.params, value.shape, transform, item.clip, value.node, value.backdrop, rstd::move(inputs)));
+                prep.scratch.custom_effects.push(FrameDraw::Effect(value.program, value.params, value.shape, transform, item.clip, value.node, value.backdrop, rstd::move(inputs)));
             } else if (draw.is_Composite()) {
                 const auto &value = draw.as_Composite();
                 item.kind = value.blend != LayerBlend::Normal ? DrawKind::LayerBlend
@@ -1830,8 +1896,8 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 if (value.mask_pass != no_clip)
                     item.mask_target = value.mask_pass - first_pass;
                 if (value.filter) {
-                    item.resource_index = static_cast<Index>(frame.layers.len().to_primitive() + 1);
-                    frame.layers.push({ LayerFilter(*value.filter), value.region, value.effect_transform });
+                    item.resource_index = static_cast<Index>(prep.scratch.layers.len().to_primitive() + 1);
+                    prep.scratch.layers.push({ LayerFilter(*value.filter), value.region, value.effect_transform });
                 }
                 item.data.params[3] = 1;
                 item.data.params[1] = static_cast<float>(value.opacity);
@@ -2023,6 +2089,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
         };
         auto resolve_block = [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement, Serial id, slice<ClipInstance> local_clips) -> Result<empty, Error> {
             auto resolve = [&](const FrameDrawPlacement &world) -> Result<empty, Error> {
+                items.reserve(draws.len());
                 for (const auto &draw : draws)
                     rstd_try(resolve_draw(draw, world));
                 return Ok(empty {});
@@ -2064,7 +2131,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                     frame.stats.surface_culled += block->cull->surface_culled;
                     frame.stats.clip_culled += block->cull->clip_culled;
                 }
-                replay_resolved_block(frame, items, *block, placement, scale_x, scale_y, cull_hit);
+                replay_resolved_block(frame, prep.scratch, items, *block, placement, scale_x, scale_y, cull_hit);
                 retained.touch(*block);
                 // A second placement can replay the items but cannot replace the first cull snapshot.
                 if (first_use || cull_hit)
@@ -2077,6 +2144,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                     draw.is_External() || draw.is_ResidentImage())
                     return resolve(placement);
             RetainedDrawBlock prepared;
+            prepared.items.reserve(draws.len());
             prepared.text_placement = placement.translation;
             prepared.local_text_raster = placement.local_text_raster;
             prepared.shape_clips = true;
@@ -2103,7 +2171,7 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                 else
                     prepared.placements.push({ end, origin });
             }
-            replay_resolved_block(frame, items, prepared, placement, scale_x, scale_y, false);
+            replay_resolved_block(frame, prep.scratch, items, prepared, placement, scale_x, scale_y, false);
             retained.insert(id, rstd::move(prepared));
             runs.push({ begin, items.len(), id, placement, false });
             return Ok(empty {});
@@ -2120,16 +2188,14 @@ auto resolve_items(OwnedFrame &frame, DrawBlockCache &retained, GlyphCache &cach
                                                     trace->record(pass, id, draws, (items.len() - begin).to_primitive() + skipped);
                                                     return Ok(empty {});
                                                 }));
-        frame.items.push(rstd::move(items));
-        frame.retained_draws.push(rstd::move(runs));
     }
     return Ok(empty {});
 }
-auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clips,
+auto cull_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &retained, slice<GpuClip> clips,
                 slice<visibility::ClipCoverage> coverage, float raster_x, float raster_y) -> Result<empty, Error> {
     RasterBounds surface { 0, 0, double(frame.extent.width), double(frame.extent.height) };
-    for (usize pass {}; pass < frame.items.len(); ++pass) {
-        auto &items = frame.items[pass];
+    for (usize pass {}; pass < prep.lists.logical.len(); ++pass) {
+        auto &items = prep.lists.logical[pass];
         Option<visibility::QuadMapping> mapping;
         usize kept {};
         auto keep_item = [&](const PaintItem &item) -> Result<bool, Error> {
@@ -2178,7 +2244,7 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
             return Ok(empty {});
         };
         usize cursor {};
-        for (const auto &run : frame.retained_draws[pass]) {
+        for (const auto &run : prep.scratch.retained_draws[pass]) {
             rstd_try(scan(cursor, run.begin, nullptr));
             cursor = run.end;
             if (run.culled) {
@@ -2212,7 +2278,6 @@ auto cull_items(OwnedFrame &frame, DrawBlockCache &retained, slice<GpuClip> clip
         rstd_try(scan(cursor, items.len(), nullptr));
         items.truncate(kept);
     }
-    frame.retained_draws.clear();
     return Ok(empty {});
 }
 
@@ -2225,7 +2290,7 @@ auto append_mesh(MemoryVector<PathVertex> &vertices, const PathMesh &mesh, usize
     return Ok(span);
 }
 
-auto prepare_path_clips(OwnedFrame &frame, MemoryVector<GpuClip> &clips, MemoryVector<PathVertex> &vertices,
+auto prepare_path_clips(OwnedFrame &frame, DrawLists &lists, MemoryVector<GpuClip> &clips, MemoryVector<PathVertex> &vertices,
                         float scale_x, float scale_y, usize limit) -> Result<empty, Error> {
     const auto sources = frame.plan.clips();
     bool has_paths = false;
@@ -2244,7 +2309,7 @@ auto prepare_path_clips(OwnedFrame &frame, MemoryVector<GpuClip> &clips, MemoryV
     });
     auto used = frame_vector<bool>();
     used.resize(sources.len(), false);
-    for (auto &items : frame.items)
+    for (auto &items : lists.logical)
         for (auto &item : items)
             for (auto clip = item.clip; clip != no_clip; clip = sources[usize(clip)].parent)
                 if (sources[usize(clip)].path) {
@@ -2309,12 +2374,12 @@ struct PathMeshCache {
     }
 };
 
-auto prepare_paths(OwnedFrame &frame, PathMeshCache &cache, MemoryVector<PathVertex> &vertices,
+auto prepare_paths(OwnedFrame &frame, DrawPreparation &prep, PathMeshCache &cache, MemoryVector<PathVertex> &vertices,
                    float scale_x, float scale_y, usize limit) -> Result<empty, Error> {
     cache.begin_frame();
-    if (frame.paths.is_empty())
+    if (prep.scratch.paths.is_empty())
         return Ok(empty {});
-    for (auto &items : frame.items) {
+    for (auto &items : prep.lists.logical) {
         usize kept {};
         auto keep = [&](usize index) {
             if (kept != index)
@@ -2329,7 +2394,7 @@ auto prepare_paths(OwnedFrame &frame, PathMeshCache &cache, MemoryVector<PathVer
             }
             auto &data = item.data;
             const Transform linear { Scalar(data.row0[0]) * scale_x, Scalar(data.row1[0]) * scale_y, Scalar(data.row0[1]) * scale_x, Scalar(data.row1[1]) * scale_y };
-            const auto &path = frame.paths[usize(item.resource_index)];
+            const auto &path = prep.scratch.paths[usize(item.resource_index)];
             const auto key = path.path.commands().as_raw_ptr();
             Option<PathMesh> scratch;
             auto existing = cache.entries.get_mut(key);
@@ -2375,51 +2440,52 @@ auto prepare_paths(OwnedFrame &frame, PathMeshCache &cache, MemoryVector<PathVer
         }
         items.truncate(kept);
     }
-    frame.paths.clear();
     return Ok(empty {});
 }
 
-auto prepare_gradients(OwnedFrame &frame, MemoryVector<GradientWord> &words, usize max_words) -> Result<empty, Error> {
+auto prepare_gradients(DrawPreparation &prep, MemoryVector<GradientWord> &words, usize max_words) -> Result<empty, Error> {
     words.clear();
-    if (frame.gradients.is_empty())
+    if (prep.scratch.gradients.is_empty())
         return Ok(empty {});
-    for (auto &items : frame.items)
+    for (auto &items : prep.lists.logical)
         for (auto &item : items) {
             if (!paints_geometry(item.kind) || item.data.uv[3] == 0 ||
                 (item.kind == DrawKind::Shape && item.data.params[1] != -1))
                 continue;
-            const auto &paint = frame.gradients[usize(static_cast<unsigned>(item.data.uv[3]) - 1)];
+            const auto &paint = prep.scratch.gradients[usize(static_cast<unsigned>(item.data.uv[3]) - 1)];
             item.data.uv[3] = rstd_try(append_gradient(words, paint.gradient, paint.to_world, max_words));
             if (item.data.uv[3] == 0)
                 for (auto &component : item.data.color)
                     component = 0;
         }
-    frame.gradients.clear();
     return Ok(empty {});
 }
 
-void append_segment(OwnedFrame &frame, DrawSegment segment, MemoryVector<PaintItem> items) {
+void append_segment(DrawPreparation &prep, DrawSegment segment, usize list) {
+    const auto &items = prep.lists[list];
+    segment.list = list;
     for (usize draw {}; draw < items.len();) {
         const auto &paint = items[draw];
         draw += usize(paint.batch_count);
         segment.effects |= paint.kind == DrawKind::BackdropFilter || paint.kind == DrawKind::BackdropComposite;
         segment.layers |= layer_composite(paint.kind) || paint.kind == DrawKind::LayerFilter;
     }
-    frame.segments.push(rstd::move(segment));
-    frame.items.push(rstd::move(items));
+    prep.scratch.segments.push(rstd::move(segment));
 }
 
-struct PassSample {
-    Index target { no_clip };
-    Index version { 1 };
-};
+void append_single(DrawPreparation &prep, Index target, PaintItem paint) {
+    const auto list = prep.next_list();
+    prep.lists[list].push(rstd::move(paint));
+    append_segment(prep, { target, 1, rg::AttachmentLoad::Clear }, list);
+}
+
 
 auto add_effect_target(OwnedFrame &, Target) -> Index;
 auto effect_roi(RasterBounds, VkExtent2D) -> Rect;
 auto raster_bounds(VkRect2D) -> RasterBounds;
 auto raster_area(Rect) -> VkRect2D;
 
-void append_effect(OwnedFrame &frame, DrawKind kind, DrawData data, Index target, PassSample source,
+void append_effect(DrawPreparation &prep, DrawKind kind, DrawData data, Index target, PassSample source,
                    PassSample second = {}) {
     PaintItem paint;
     paint.data = data;
@@ -2428,9 +2494,7 @@ void append_effect(OwnedFrame &frame, DrawKind kind, DrawData data, Index target
     paint.source_version = source.version;
     paint.original_target = second.target;
     paint.original_version = second.version;
-    auto items = frame_vector<PaintItem>();
-    items.push(rstd::move(paint));
-    append_segment(frame, { target, 1, rg::AttachmentLoad::Clear }, rstd::move(items));
+    append_single(prep, target, rstd::move(paint));
 }
 
 auto effect_quad(const OwnedFrame &frame, const Option<Rect> &region = {}, Transform transform = {}) -> DrawData {
@@ -2447,10 +2511,12 @@ auto effect_quad(const OwnedFrame &frame, const Option<Rect> &region = {}, Trans
     return data;
 }
 
-auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLayer &layer, PassSample source,
+auto layer_filter(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &textures, const FrameLayer &layer, PassSample source,
                   MemoryVector<GradientWord> &constants, usize max_words) -> Result<PassSample, Error> {
     const auto steps = layer.filter.steps();
-    auto inputs = frame_vector<PassSample>();
+    auto &inputs = prep.scratch.filter_inputs;
+    inputs.clear();
+    inputs.reserve(steps.len() + usize(2));
     inputs.push(PassSample(source));
     inputs.push(PassSample {});
     auto prepare = [&](DrawData data, PassSample a, PassSample b = {}, bool generates_pixels = false)
@@ -2488,7 +2554,7 @@ auto layer_filter(OwnedFrame &frame, vk::TextureContext &textures, const FrameLa
         target.origin = area.offset;
         target.surface_coordinates = local;
         const auto destination = add_effect_target(frame, rstd::move(target));
-        append_effect(frame, DrawKind::LayerFilter, data, destination, a, b);
+        append_effect(prep, DrawKind::LayerFilter, data, destination, a, b);
         return Ok(PassSample { destination, 1 });
     };
     auto input = [&](Index index) -> Result<PassSample, Error> {
@@ -2751,14 +2817,13 @@ auto layer_damage(slice<LayerShape> before, slice<LayerShape> after, VkRect2D ar
     return Some(VkRect2D(changed));
 }
 
-auto prepare_retained_layer(OwnedFrame &frame, usize index, Index first_pass, VkRect2D area,
+auto prepare_retained_layer(OwnedFrame &frame, slice<PaintItem> items, usize index, Index first_pass, VkRect2D area,
                             slice<RetainedLayer> cache, vk::TextureContext &textures, Serial &budget)
     -> Result<empty, Error> {
     auto &use = frame.retained_layers[index];
     if (use.hit || !frame.retain_layer_pixels)
         return Ok(empty {});
     const auto source = frame.plan.retained_layer(first_pass + Index(index.to_primitive()));
-    const auto items = frame.items[index].as_slice();
     if (!source || items.is_empty())
         return Ok(empty {});
     for (const auto &paint : items)
@@ -2799,19 +2864,19 @@ auto prepare_retained_layer(OwnedFrame &frame, usize index, Index first_pass, Vk
     return Ok(empty {});
 }
 
-auto layer_areas(OwnedFrame &frame, usize scene_target, slice<GpuClip> clips,
+auto layer_areas(OwnedFrame &frame, DrawPreparation &prep, usize scene_target, slice<GpuClip> clips,
                  slice<visibility::ClipCoverage> coverage) -> MemoryVector<VkRect2D> {
     const VkRect2D full { {}, frame.extent };
     const auto surface = raster_bounds(full);
     auto result = frame_vector<VkRect2D>();
-    result.resize(frame.items.len(), full);
-    for (auto &items : frame.items)
+    result.resize(prep.lists.logical.len(), full);
+    for (auto &items : prep.lists.logical)
         for (auto &paint : items)
             if (paint.kind == DrawKind::BackdropComposite) {
-                paint.resource_index = Index(frame.backdrops.len().to_primitive());
-                frame.backdrops.push(BackdropBlur::plan(paint.data, paint.sigma, frame.plan.surface().logical_size, frame.extent, clips, coverage, paint.clip));
+                paint.resource_index = Index(prep.scratch.backdrops.len().to_primitive());
+                prep.scratch.backdrops.push(BackdropBlur::plan(paint.data, paint.sigma, frame.plan.surface().logical_size, frame.extent, clips, coverage, paint.clip));
             }
-    for (auto i = frame.items.len(); i > usize(1); --i) {
+    for (auto i = prep.lists.logical.len(); i > usize(1); --i) {
         const auto index = i - usize(1);
         if (index == scene_target)
             continue;
@@ -2822,7 +2887,7 @@ auto layer_areas(OwnedFrame &frame, usize scene_target, slice<GpuClip> clips,
             continue;
         }
         VkRect2D area {};
-        for (const auto &paint : frame.items[index]) {
+        for (const auto &paint : prep.lists.logical[index]) {
             if (paint.kind == DrawKind::Effect) {
                 area = full;
                 break;
@@ -2840,7 +2905,7 @@ auto layer_areas(OwnedFrame &frame, usize scene_target, slice<GpuClip> clips,
                 bounds = visibility::intersect(bounds, clip.outer);
             }
             if (paint.kind == DrawKind::BackdropComposite) {
-                const auto &capture = frame.backdrops[usize(paint.resource_index)];
+                const auto &capture = prep.scratch.backdrops[usize(paint.resource_index)];
                 if (!capture)
                     continue;
                 bounds = raster_bounds({ { int(capture->x), int(capture->y) }, capture->capture });
@@ -2918,37 +2983,39 @@ auto target_signature(const OwnedFrame &frame, Index target) -> vk::RenderPassRe
     return signature;
 }
 
-auto append_custom_pass(OwnedFrame &frame, UiAssets &assets, Index target, EffectPacket packet,
+auto append_custom_pass(OwnedFrame &frame, DrawPreparation &prep, UiAssets &assets, Index target, EffectPacket packet,
                         const EffectGeometry &geometry, const EffectProgram &program, const EffectParams &params)
     -> Index {
     const auto alignment =
         rstd::cmp::max(Serial(16), Serial(assets.session.device().limits().minUniformBufferOffsetAlignment));
-    auto uniform = [&](const void *data, usize bytes) {
-        const auto offset = (frame.effect_uniforms.len().to_primitive() + alignment - 1) / alignment * alignment;
-        frame.effect_uniforms.resize(usize(offset) + bytes, 0);
-        rstd::mem::memcpy(frame.effect_uniforms.as_mut_slice().as_raw_ptr() + offset, data, bytes);
-        return offset;
-    };
+    const auto aligned = [alignment](Serial offset) { return (offset + alignment - 1) / alignment * alignment; };
+    auto &uniforms = prep.scratch.effect_uniforms;
     packet.geometry_size = EffectGeometry::size(program.layout());
-    packet.geometry_offset = uniform(&geometry, usize(packet.geometry_size));
+    packet.geometry_offset = aligned(uniforms.len().to_primitive());
     const auto bytes = params.bytes();
     packet.params_size = Index(bytes.len().to_primitive());
+    auto end = packet.geometry_offset + packet.geometry_size;
+    if (packet.params_size) {
+        packet.params_offset = aligned(end);
+        end = packet.params_offset + packet.params_size;
+    }
+    uniforms.resize(usize(end), 0);
+    auto *data = uniforms.as_mut_slice().as_raw_ptr();
+    rstd::mem::memcpy(data + packet.geometry_offset, &geometry, usize(packet.geometry_size));
     if (packet.params_size)
-        packet.params_offset = uniform(bytes.as_raw_ptr(), bytes.len());
+        rstd::mem::memcpy(data + packet.params_offset, bytes.as_raw_ptr(), bytes.len());
     PaintItem filter;
     filter.kind = DrawKind::Effect;
     const auto index = filter.resource_index = Index(frame.gpu->effects.len().to_primitive());
     frame.gpu_mut().effects.push(rstd::move(packet));
-    auto commands = frame_vector<PaintItem>();
-    commands.push(rstd::move(filter));
-    append_segment(frame, { target, 1, rg::AttachmentLoad::Clear }, rstd::move(commands));
+    append_single(prep, target, rstd::move(filter));
     return index;
 }
 
-auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &assets,
-                          DrawSegment &segment, MemoryVector<PaintItem> &items, PaintItem paint,
+auto append_custom_effect(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &textures, UiAssets &assets,
+                          DrawSegment &segment, usize &list, PaintItem paint,
                           slice<visibility::ClipCoverage> clips) -> Result<empty, Error> {
-    const auto &effect = frame.custom_effects[usize(paint.resource_index)].as_Effect();
+    const auto &effect = prep.scratch.custom_effects[usize(paint.resource_index)].as_Effect();
     const bool backdrop = bool(effect.backdrop);
     const auto &data = paint.data;
     if (backdrop && !effect_sampleable(frame.gpu->targets[usize(segment.target)])) {
@@ -3058,20 +3125,24 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAss
         ++frame.stats.effect_budget_skips;
         return Ok(empty {});
     }
+    if (snapshot) {
+        frame.reserve_targets(usize(2));
+        prep.reserve_backdrop(usize(2));
+    }
     const auto filtered_target = add_effect_target(frame, result.unwrap());
     Index original = no_clip;
     if (snapshot) {
         original = add_effect_target(frame, snapshot.take().unwrap());
-        append_segment(frame, segment, rstd::move(items));
-        items = frame_vector<PaintItem>();
+        append_segment(prep, segment, list);
+        list = prep.next_list();
         auto copy = backdrop_snapshot(extent(capture), Index(capture.x), Index(capture.y));
-        append_effect(frame, DrawKind::BackdropFilter, copy, original, { segment.target, segment.version });
+        append_effect(prep, DrawKind::BackdropFilter, copy, original, { segment.target, segment.version });
         ++segment.version;
         segment.load = rg::AttachmentLoad::Load;
         packet.inputs[0] = { DrawKind::BackdropFilter, original, 1, ImageSampling::Linear };
     }
     paint.resource_index =
-        append_custom_pass(frame, assets, filtered_target, rstd::move(packet), geometry, effect.program, effect.params);
+        append_custom_pass(frame, prep, assets, filtered_target, rstd::move(packet), geometry, effect.program, effect.params);
     paint.kind = backdrop ? DrawKind::EffectReplace : DrawKind::EffectOver;
     paint.data.params[1] = backdrop;
     rectangle_values(paint.data.uv, output);
@@ -3080,16 +3151,16 @@ auto append_custom_effect(OwnedFrame &frame, vk::TextureContext &textures, UiAss
     paint.source_target = filtered_target;
     paint.source_version = 1;
     paint.original_target = original;
-    items.push(rstd::move(paint));
+    prep.lists[list].push(rstd::move(paint));
     frame.stats.effect_capture_pixels += capture_pixels;
     frame.stats.effect_filter_pixels += filter_pixels;
     ++frame.stats.effect_passes;
     return Ok(empty {});
 }
 
-auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &assets, DrawSegment &segment,
-                           MemoryVector<PaintItem> &items, PaintItem paint, slice<visibility::ClipCoverage> clips) -> Result<empty, Error> {
-    const auto &draw = frame.custom_effects[usize(paint.resource_index)].as_BackdropEffect();
+auto append_backdrop_chain(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &textures, UiAssets &assets, DrawSegment &segment,
+                           usize &list, PaintItem paint, slice<visibility::ClipCoverage> clips) -> Result<empty, Error> {
+    const auto &draw = prep.scratch.custom_effects[usize(paint.resource_index)].as_BackdropEffect();
     const auto &attachment = frame.gpu->targets[usize(segment.target)];
     if (!effect_sampleable(attachment)) {
         ++frame.stats.effect_unavailable;
@@ -3168,7 +3239,7 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
         (output.x - domain.x) / domain.width,
         (output.y - domain.y) / domain.height
     };
-    auto packets = MemoryVector<EffectPacket>::with_capacity_in(passes.len(), memory_allocator(MemoryKind::RenderFrame));
+    rstd::vec::SmallVec<EffectPacket, max_backdrop_passes> packets;
     for (usize i {}; i < passes.len(); ++i) {
         const auto &pass = passes[i];
         auto pipeline = assets.custom_pipeline(pass.program);
@@ -3185,7 +3256,7 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
     }
 
     // Acquire the whole chain before modifying the attachment or emitting any passes.
-    auto targets = MemoryVector<Target>::with_capacity_in(passes.len() + usize(2), memory_allocator(MemoryKind::RenderFrame));
+    rstd::vec::SmallVec<Target, max_backdrop_passes + 2> targets;
     for (usize i {}; i < passes.len() + usize(2); ++i) {
         auto target = i == usize() ? frame.gpu->resources->lock().unwrap()->target(textures, visible, format)
                                    : frame.gpu->resources->lock().unwrap()->target(textures, extents[(i - usize(1)).to_primitive()]);
@@ -3201,22 +3272,25 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
         targets.push(target.unwrap());
     }
     const auto original = Index(frame.gpu->targets.len().to_primitive());
+    frame.gpu_mut().effects.reserve(passes.len());
+    frame.reserve_targets(targets.len());
+    prep.reserve_backdrop(targets.len());
     for (auto &target : targets)
         add_effect_target(frame, rstd::move(target));
     const auto captured = original + 1;
     const PassSample prefix { segment.target, segment.version };
-    append_segment(frame, segment, rstd::move(items));
-    items = frame_vector<PaintItem>();
+    append_segment(prep, segment, list);
+    list = prep.next_list();
     ++segment.version;
     segment.load = rg::AttachmentLoad::Load;
-    append_effect(frame, DrawKind::BackdropFilter, backdrop_snapshot(visible, Index(output.x), Index(output.y)), original, prefix);
+    append_effect(prep, DrawKind::BackdropFilter, backdrop_snapshot(visible, Index(output.x), Index(output.y)), original, prefix);
     auto sample = backdrop_snapshot(extents[0]);
     sample.params[1] = 2;
     sample.uv[0] = float(domain.x);
     sample.uv[1] = float(domain.y);
     sample.uv[2] = float(domain.width / extents[0].width);
     sample.uv[3] = float(domain.height / extents[0].height);
-    append_effect(frame, DrawKind::BackdropFilter, sample, captured, prefix);
+    append_effect(prep, DrawKind::BackdropFilter, sample, captured, prefix);
 
     for (usize i {}; i < passes.len(); ++i) {
         const auto &pass = passes[i];
@@ -3239,7 +3313,7 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
         }
         const auto destination = captured + Index(i.to_primitive()) + 1;
         const auto index =
-            append_custom_pass(frame, assets, destination, rstd::move(packet), geometry, pass.program, pass.params);
+            append_custom_pass(frame, prep, assets, destination, rstd::move(packet), geometry, pass.program, pass.params);
         if (final) {
             paint.resource_index = index;
             paint.source_target = destination;
@@ -3252,22 +3326,23 @@ auto append_backdrop_chain(OwnedFrame &frame, vk::TextureContext &textures, UiAs
     paint.data.color[1] = float(output.y);
     paint.source_version = 1;
     paint.original_target = original;
-    items.push(rstd::move(paint));
+    prep.lists[list].push(rstd::move(paint));
     frame.stats.effect_capture_pixels += capture_pixels;
     frame.stats.effect_filter_pixels += filtered_pixels;
     frame.stats.effect_passes += passes.len().to_primitive();
     return Ok(empty {});
 }
 
-auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &assets,
-                   slice<GpuClip> clips, slice<visibility::ClipCoverage> coverage, rg::AttachmentLoad root_load,
+auto segment_draws(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &textures, UiAssets &assets,
+                   slice<visibility::ClipCoverage> coverage, rg::AttachmentLoad root_load,
                    MemoryVector<GradientWord> &constants, usize max_words) -> Result<empty, Error> {
-    auto logical_items = rstd::exchange(frame.items, frame_vector<MemoryVector<PaintItem>>());
-    auto final_versions = frame_vector<Index>();
-    for (usize i {}; i < logical_items.len(); ++i)
-        final_versions.push(0u);
+    auto &logical_items = prep.lists.logical;
+    auto &final_versions = prep.scratch.final_versions;
+    final_versions.clear();
+    final_versions.resize(logical_items.len(), 0u);
+    prep.scratch.segments.reserve(logical_items.len());
     auto emit_filter = [&](DrawData data, Index target, Index source, Index version) {
-        append_effect(frame, DrawKind::BackdropFilter, data, target, { source, version });
+        append_effect(prep, DrawKind::BackdropFilter, data, target, { source, version });
     };
     for (auto i = logical_items.len(); i > usize(); --i) {
         auto index = i - usize(1);
@@ -3288,7 +3363,8 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
             segment.damage = retained.damage;
         }
         auto &commands = logical_items[index];
-        auto effects = frame_vector<usize>();
+        auto &effects = prep.scratch.effects;
+        effects.clear();
         for (usize draw {}; draw < commands.len();) {
             auto &paint = commands[draw];
             const auto composite = paint.kind == DrawKind::Composite || layer_composite(paint.kind);
@@ -3306,27 +3382,27 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
         }
         if (effects.is_empty()) {
             final_versions[index] = segment.version;
-            append_segment(frame, segment, rstd::move(commands));
+            append_segment(prep, segment, index);
             continue;
         }
-        auto items = frame_vector<PaintItem>();
+        auto list = prep.next_list();
         usize first {};
         for (auto effect : effects) {
-            items.extend_from_slice(commands.as_slice().subslice(first, effect - first));
+            prep.lists[list].extend_from_slice(commands.as_slice().subslice(first, effect - first));
             first = effect + usize(1);
             auto &paint = commands[effect];
             if (paint.kind == DrawKind::Effect) {
-                if (frame.custom_effects[usize(paint.resource_index)].is_BackdropEffect()) {
-                    rstd_try(append_backdrop_chain(frame, textures, assets, segment, items, rstd::move(paint), coverage));
+                if (prep.scratch.custom_effects[usize(paint.resource_index)].is_BackdropEffect()) {
+                    rstd_try(append_backdrop_chain(frame, prep, textures, assets, segment, list, rstd::move(paint), coverage));
                 } else {
-                    rstd_try(append_custom_effect(frame, textures, assets, segment, items, rstd::move(paint), coverage));
+                    rstd_try(append_custom_effect(frame, prep, textures, assets, segment, list, rstd::move(paint), coverage));
                 }
                 continue;
             }
             if ((paint.kind == DrawKind::Composite || layer_composite(paint.kind)) && paint.resource_index) {
-                const auto &layer = frame.layers[usize(paint.resource_index - 1)];
+                const auto &layer = prep.scratch.layers[usize(paint.resource_index - 1)];
                 const auto source =
-                    rstd_try(layer_filter(frame, textures, layer, { paint.source_target, paint.source_version }, constants, max_words));
+                    rstd_try(layer_filter(frame, prep, textures, layer, { paint.source_target, paint.source_version }, constants, max_words));
                 paint.source_target = source.target;
                 paint.source_version = source.version;
                 composite_area(frame, paint);
@@ -3345,8 +3421,8 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
                 const auto backdrop = add_effect_target(
                     frame,
                     rstd_try(frame.gpu->resources->lock().unwrap()->target(textures, visible.extent, desc.format, TargetUse::Layer)));
-                append_segment(frame, segment, rstd::move(items));
-                items = frame_vector<PaintItem>();
+                append_segment(prep, segment, list);
+                list = prep.next_list();
                 const auto snapshot = backdrop_snapshot(visible.extent, Index(visible.offset.x - origin.x), Index(visible.offset.y - origin.y));
                 emit_filter(snapshot, backdrop, target, segment.version);
                 ++segment.version;
@@ -3356,17 +3432,17 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
                 paint.data.color[1] = float(visible.offset.y);
             }
             if (paint.kind != DrawKind::BackdropComposite) {
-                items.push(rstd::move(paint));
+                prep.lists[list].push(rstd::move(paint));
                 continue;
             }
             if (!sampled) {
                 ++frame.stats.backdrop_unavailable;
                 continue;
             }
-            const auto &blur = frame.backdrops[usize(paint.resource_index)];
+            const auto &blur = prep.scratch.backdrops[usize(paint.resource_index)];
             if (!blur)
                 continue;
-            auto allocated = frame_vector<Target>();
+            rstd::vec::SmallVec<Target, 3> allocated;
             VkExtent2D extents[] { blur->capture, blur->filtered, blur->filtered };
             for (auto extent : extents) {
                 auto scratch = frame.gpu->resources->lock().unwrap()->target(textures, extent, desc.format);
@@ -3385,12 +3461,12 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
             if (allocated.is_empty())
                 continue;
             auto original = static_cast<Index>(frame.gpu->targets.len().to_primitive());
-            for (auto &entry : allocated) {
-                frame.gpu_mut().targets.push(rstd::move(entry));
-                frame.textures.push(rg::ResourceId {});
-            }
-            append_segment(frame, segment, rstd::move(items));
-            items = frame_vector<PaintItem>();
+            frame.reserve_targets(allocated.len());
+            prep.reserve_backdrop(allocated.len());
+            for (auto &entry : allocated)
+                add_effect_target(frame, rstd::move(entry));
+            append_segment(prep, segment, list);
+            list = prep.next_list();
             auto snapshot = backdrop_snapshot(blur->capture, blur->x - Index(origin.x), blur->y - Index(origin.y));
             DrawData horizontal {}, vertical {};
             blur->filter(horizontal, false);
@@ -3404,7 +3480,7 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
             paint.original_target = original;
             paint.source_target = original + 2;
             paint.source_version = 1;
-            items.push(rstd::move(paint));
+            prep.lists[list].push(rstd::move(paint));
             ++frame.stats.backdrop_captures;
             frame.stats.backdrop_capture_pixels += Serial(blur->capture.width) * blur->capture.height;
             frame.stats.backdrop_filter_pixels += Serial(blur->filtered.width) * blur->filtered.height * 2;
@@ -3412,23 +3488,21 @@ auto segment_draws(OwnedFrame &frame, vk::TextureContext &textures, UiAssets &as
             if (blur->filtered.width != blur->capture.width || blur->filtered.height != blur->capture.height)
                 ++frame.stats.backdrop_downsampled;
         }
-        items.extend_from_slice(commands.as_slice().subslice(first, commands.len() - first));
+        prep.lists[list].extend_from_slice(commands.as_slice().subslice(first, commands.len() - first));
         final_versions[index] = segment.version;
-        append_segment(frame, segment, rstd::move(items));
+        append_segment(prep, segment, list);
     }
-    frame.layers.clear();
-    frame.backdrops.clear();
-    frame.custom_effects.clear();
+    prep.lists.split.truncate(prep.used);
     return Ok(empty {});
 }
-auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color, vk::TextureContext &textures)
+auto prepare_atlases(OwnedFrame &frame, const DrawLists &lists, GlyphCache &coverage, GlyphCache &color, vk::TextureContext &textures)
     -> Result<empty, Error> {
     if (coverage.pages.is_empty() && color.pages.is_empty())
         return Ok(empty {});
     using AtlasSampleMask = SampleMask<rstd::alloc::SharedAllocator>;
     AtlasSampleMask used_coverage(coverage.pages.len(), memory_allocator(MemoryKind::RenderFrame));
     Option<AtlasSampleMask> used_color;
-    for (const auto &items : frame.items) {
+    for (const auto &items : lists.logical) {
         for (usize draw {}; draw < items.len();) {
             const auto &item = items[draw];
             draw += usize(item.batch_count);
@@ -3461,7 +3535,7 @@ auto prepare_atlases(OwnedFrame &frame, GlyphCache &coverage, GlyphCache &color,
         rstd_try(prepare(color, *used_color, DrawKind::ColorGlyph));
     return Ok(empty {});
 }
-auto prepare_images(OwnedFrame &frame, ImageRegistry &images, vk::TextureContext &textures) -> Result<empty, Error> {
+auto prepare_images(OwnedFrame &frame, DrawPreparation &prep, ImageRegistry &images, vk::TextureContext &textures) -> Result<empty, Error> {
     if (!frame.has_images && frame.gpu->effects.is_empty())
         return Ok(empty {});
     auto allocator = image_allocator(ImageMemoryKind::Control);
@@ -3512,7 +3586,8 @@ auto prepare_images(OwnedFrame &frame, ImageRegistry &images, vk::TextureContext
                 input.index = rstd_try(prepare(input.image_id, input.retain_image)).unwrap();
         }
     Serial visits {};
-    for (auto &items : frame.items) {
+    for (const auto &segment : prep.scratch.segments) {
+        auto &items = prep.lists[segment.list];
         usize count {};
         for (usize draw {}; draw < items.len();) {
             auto &item = items[draw];
@@ -4073,6 +4148,22 @@ struct Renderer::Impl {
         }
     }
     struct Scratch {
+        // A completed frame can still own its pass inputs until the next prepare succeeds.
+        Option<Arc<DrawLists>> draws, previous;
+        DrawScratch draw_buffers;
+
+        auto acquire_draws() -> Arc<DrawLists> {
+            if (draws && Arc<DrawLists>::is_unique(*draws))
+                return draws.take().unwrap();
+            if (previous && Arc<DrawLists>::is_unique(*previous))
+                return previous.take().unwrap();
+            return Arc<DrawLists>::make_in(memory_allocator(MemoryKind::RenderFrame));
+        }
+        void retain_draws(Arc<DrawLists> lists) {
+            previous = draws.take();
+            draws = Some(rstd::move(lists));
+        }
+
         MemoryVector<GpuClip> clips = frame_vector<GpuClip>();
         MemoryVector<PathVertex> paths = frame_vector<PathVertex>();
         MemoryVector<visibility::ClipCoverage> coverage = frame_vector<visibility::ClipCoverage>();
@@ -4782,11 +4873,14 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         trace = Some(DrawTrace {});
     frame.retain_layer_pixels = !target_override && !external_work && !trace;
     select_layer_hits(frame, self.retained_layers.as_slice(), first_pass);
-    rstd_try(resolve_items(frame, self.draw_blocks, self.glyph_cache, self.color_glyph_cache, self.device().limits().maxImageDimension2D, *self.session, raster_x, raster_y, first_pass, trace ? &*trace : nullptr));
+    auto draw_lists = self.scratch.acquire_draws();
+    DrawPreparation prep(*draw_lists.get_mut().unwrap(), self.scratch.draw_buffers, frame.plan.pass_count() - usize(first_pass));
+    rstd_try(resolve_items(frame, prep, self.draw_blocks, self.glyph_cache, self.color_glyph_cache,
+                           self.device().limits().maxImageDimension2D, *self.session, raster_x, raster_y, first_pass, trace ? &*trace : nullptr));
     auto &path_vertices = self.scratch.paths;
     path_vertices.clear();
     const auto max_path_vertices = usize(max_storage_bytes / sizeof(PathVertex));
-    rstd_try(prepare_path_clips(frame, clip_data, path_vertices, raster_x, raster_y, max_path_vertices));
+    rstd_try(prepare_path_clips(frame, prep.lists, clip_data, path_vertices, raster_x, raster_y, max_path_vertices));
     resolve.pause();
     CpuSample visibility(frame.metric(&FrameTimings::visibility));
     const RasterBounds raster { 0, 0, double(frame.extent.width), double(frame.extent.height) };
@@ -4794,14 +4888,14 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     coverage.clear();
     if (options.culling || options.scissor || options.clip_elision)
         visibility::prepare_clips(coverage, clip_data.as_slice(), frame.plan.clips(), raster, raster_x, raster_y, options.clip_elision);
-    auto culled = cull_items(frame, self.draw_blocks, clip_data.as_slice(), coverage.as_slice(), raster_x, raster_y);
+    auto culled = cull_items(frame, prep, self.draw_blocks, clip_data.as_slice(), coverage.as_slice(), raster_x, raster_y);
     visibility.pause();
     rstd_try(culled);
     if (trace)
-        trace->log(frame);
+        trace->log(frame, prep.lists.logical.len());
     resolve.resume();
     CpuSample path_prepare(frame.metric(&FrameTimings::path_prepare));
-    rstd_try(prepare_paths(frame, self.path_cache, path_vertices, raster_x, raster_y, max_path_vertices));
+    rstd_try(prepare_paths(frame, prep, self.path_cache, path_vertices, raster_x, raster_y, max_path_vertices));
     path_prepare.pause();
     frame.stats.path_mesh_vertices = path_vertices.len().to_primitive();
     frame.stats.path_mesh_cache_bytes = self.path_cache.bytes.to_primitive();
@@ -4809,9 +4903,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     const auto max_words =
         rstd::cmp::min(usize(max_storage_bytes / sizeof(GradientWord)), usize(1 << 24));
     auto &gradients = self.scratch.gradients;
-    rstd_try(prepare_gradients(frame, gradients, max_words));
+    rstd_try(prepare_gradients(prep, gradients, max_words));
     resolve.pause();
-    rstd_try(prepare_atlases(frame, self.glyph_cache, self.color_glyph_cache, *self.textures));
+    rstd_try(prepare_atlases(frame, prep.lists, self.glyph_cache, self.color_glyph_cache, *self.textures));
     if (target_override) {
         const auto &view = *target_override;
         if (!view.valid())
@@ -4823,9 +4917,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             desc.samples != 1)
             return Err(Error { Stage::Unsupported });
     }
-    const auto logical_passes = frame.items.len();
+    const auto logical_passes = prep.lists.logical.len();
+    frame.reserve_targets(logical_passes);
     const auto scene_target = usize(scene_pass - first_pass);
-    const auto areas = layer_areas(frame, scene_target, clip_data.as_slice(), coverage.as_slice());
+    const auto areas = layer_areas(frame, prep, scene_target, clip_data.as_slice(), coverage.as_slice());
     const auto target_use = self.windowed ? TargetUse::WindowSized : TargetUse::Independent;
     const auto target_purpose = [scene_target](usize target) {
         return target == usize() || target == scene_target ? tex::TextureMemoryPurpose::MainRenderTarget
@@ -4850,7 +4945,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         if (i != usize() && i != scene_target) {
             auto &retained = frame.retained_layers[i];
             if (layer_slots && !retained.hit) {
-                rstd_try(prepare_retained_layer(frame, i, first_pass, area, self.retained_layers.as_slice(), *self.textures, layer_budget));
+                rstd_try(prepare_retained_layer(frame, prep.lists.logical[i].as_slice(), i, first_pass, area,
+                                                self.retained_layers.as_slice(), *self.textures, layer_budget));
                 if (retained.entry)
                     --layer_slots;
             }
@@ -4874,7 +4970,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         });
         for (usize i {}; i < logical_passes; ++i) {
             bool needed = false;
-            for (const auto &item : frame.items[i])
+            for (const auto &item : prep.lists.logical[i])
                 needed |= item.kind == DrawKind::Path || item.path_clip != no_clip;
             if (!needed)
                 continue;
@@ -4890,10 +4986,14 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             }
         }
     }
-    rstd_try(segment_draws(frame, *self.textures, *(*self.assets)->lock().unwrap(), clip_data.as_slice(), coverage.as_slice(), target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
-    rstd_try(prepare_images(frame, self.images, *self.textures));
+    rstd_try(segment_draws(frame, prep, *self.textures, *(*self.assets)->lock().unwrap(), coverage.as_slice(),
+                           target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
+    rstd_try(prepare_images(frame, prep, self.images, *self.textures));
+    auto &segments = prep.scratch.segments;
     bool backdrop {}, layers {};
-    for (const auto &segment : frame.segments) {
+    usize item_count {};
+    for (const auto &segment : segments) {
+        item_count += prep.lists[segment.list].len();
         backdrop |= segment.effects;
         layers |= segment.layers;
     }
@@ -4921,10 +5021,11 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     CpuSample pack_instances(frame.metric(&FrameTimings::instance_data));
     auto &instance_data = self.scratch.instances;
     instance_data.clear();
-    for (usize pass {}; pass < frame.items.len(); ++pass) {
-        frame.item_offsets.push(static_cast<Index>(instance_data.len().to_primitive()));
-        const auto elide = options.clip_elision && usize(frame.segments[pass].target) < logical_passes;
-        for (const auto &paint : frame.items[pass]) {
+    instance_data.reserve(item_count);
+    for (auto &segment : segments) {
+        segment.first = static_cast<Index>(instance_data.len().to_primitive());
+        const auto elide = options.clip_elision && usize(segment.target) < logical_passes;
+        for (const auto &paint : prep.lists[segment.list]) {
             auto data = paint.data;
             auto shader_clip = paint.clip;
             if (elide && shader_clip != no_clip) {
@@ -5008,13 +5109,14 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         rstd::mem::memcpy(mapping.data(), gradients.as_slice().as_raw_ptr(), usize(buffer_bytes));
         rstd_try(memory.flush(), Err(Error { Stage::Allocation, _e.api_result }));
     }
-    if (!frame.effect_uniforms.is_empty()) {
-        buffer_bytes = frame.effect_uniforms.len().to_primitive();
+    const auto &uniforms = prep.scratch.effect_uniforms;
+    if (!uniforms.is_empty()) {
+        buffer_bytes = uniforms.len().to_primitive();
         frame.gpu_mut().effect_uniforms =
             rstd_try(self.frame_resources->lock().unwrap()->buffer(self.device(), buffer_bytes, FrameBufferKind::Uniform));
         auto memory = frame.gpu->effect_uniforms.allocation();
         auto mapping = rstd_try(memory.map(), Err(Error { Stage::Allocation, _e.api_result }));
-        rstd::mem::memcpy(mapping.data(), frame.effect_uniforms.as_slice().as_raw_ptr(), usize(buffer_bytes));
+        rstd::mem::memcpy(mapping.data(), uniforms.as_slice().as_raw_ptr(), usize(buffer_bytes));
         rstd_try(memory.flush(), Err(Error { Stage::Allocation, _e.api_result }));
     }
     if (self.readback_enabled) {
@@ -5022,9 +5124,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         frame.gpu_mut().readback =
             rstd_try(self.frame_resources->lock().unwrap()->buffer(self.device(), buffer_bytes, FrameBufferKind::Readback));
     }
-    unsigned count {};
-    for (const auto &items : frame.items)
-        count += static_cast<unsigned>(items.len().to_primitive());
+    auto count = static_cast<unsigned>(item_count.to_primitive());
     count += bool(frame.output.presentation_pipeline);
     if (!count)
         count = 1;
@@ -5131,14 +5231,14 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         return cache < indices.len() ? indices[cache] : DrawSources::none;
     };
     GraphScratchVector<PassDrawSources> draw_sources(scratch);
-    draw_sources.reserve(frame.segments.len());
+    draw_sources.reserve(segments.len());
     SampleMask sampled_pages(frame.samples.len(), scratch), sampled_externals(frame.externals.len(), scratch);
     GraphScratchVector<GraphScratchVector<SampleUse>> target_reads(scratch);
     target_reads.resize_with(frame.textures.len(), [&] {
         return GraphScratchVector<SampleUse>(scratch);
     });
-    for (usize index {}; index < frame.segments.len(); ++index) {
-        const auto &segment = frame.segments[index];
+    for (usize index {}; index < segments.len(); ++index) {
+        const auto &segment = segments[index];
         auto target = frame.textures[usize(segment.target)];
         const auto attachments = usize(segment.target) < frame.path_attachments.len()
                                      ? frame.path_attachments[usize(segment.target)]
@@ -5174,7 +5274,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         sampled_externals.clear();
         bool needs_gradient = false, needs_effect_uniforms = false;
         const bool has_gradients = gradient_data.valid();
-        auto items = frame.items[index].as_slice();
+        auto items = prep.lists[segment.list].as_slice();
         for (usize draw {}; draw < items.len();) {
             const auto &item = items[draw];
             draw += usize(item.batch_count);
@@ -5241,7 +5341,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             external.ordinal = rstd_try(sample(external.texture, 0));
             return Ok(empty {});
         }));
-        sources.draws.reserve(frame.items[index].len());
+        sources.draws.reserve(items.len());
         for (usize draw_index {}; draw_index < items.len();) {
             const auto &item = items[draw_index];
             draw_index += usize(item.batch_count);
@@ -5390,25 +5490,27 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                  Err(Error::graph(rstd::move(_e))));
     }
     GraphScratchVector<vk::PassFrameBinding> inputs(scratch);
-    inputs.reserve(frame.segments.len());
+    inputs.reserve(segments.len());
     Option<rstd::sync::Arc<ClipScissors>> scissors;
     if (options.scissor && !coverage.is_empty())
         scissors = Some(rstd::sync::Arc<ClipScissors>::make_in(memory_allocator(MemoryKind::RenderFrame),
                                                                build_clip_scissors(coverage.as_slice(), frame.extent)));
     frame.pass_stats = Some(Arc<Mutex<DrawStats>>::make_in(memory_allocator(MemoryKind::RenderFrame), frame.stats));
-    for (usize index {}; index < frame.segments.len(); ++index) {
+    for (usize index {}; index < segments.len(); ++index) {
+        const auto &segment = segments[index];
         UiFrameData data { frame.gpu.clone(),
-                           rstd::move(frame.items[index]),
+                           draw_lists.clone(),
+                           segment.list,
                            rstd::move(draw_sources[index]),
-                           frame.item_offsets[index],
+                           segment.first,
                            frame.options,
                            frame.pass_stats->clone() };
-        if (usize(frame.segments[index].target) < logical_passes)
+        if (usize(segment.target) < logical_passes)
             data.scissors = scissors.clone();
-        const auto &target = frame.gpu->targets[usize(frame.segments[index].target)];
+        const auto &target = frame.gpu->targets[usize(segment.target)];
         if (target.surface_coordinates)
             data.viewport = { float(target.origin.x), float(target.origin.y), float(target.extent.width), float(target.extent.height) };
-        data.damage = frame.segments[index].damage;
+        data.damage = segment.damage;
         inputs.push(rstd_try(compiled.frame<UiDrawPass>({ index.to_primitive() + 2 }, 1, rstd::move(data)),
                              Err(Error::graph(rstd::move(_e)))));
     }
@@ -5463,6 +5565,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         frame.timings.descriptor_prepare = preparation->descriptor_prepare;
     }
     frame.execution.program = Some(program.take_ready());
+    self.scratch.retain_draws(rstd::move(draw_lists));
     self.frame = Some(rstd::move(candidate));
     self.recorded_stats = None();
     if (prepare_start.is_some())
