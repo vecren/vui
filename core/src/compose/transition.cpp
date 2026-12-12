@@ -1,6 +1,7 @@
 module vui.compose;
 import :transition;
 import :compiler;
+import :lifecycle;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::rc::Rc;
@@ -692,37 +693,25 @@ struct TransitionHost {
 };
 
 namespace {
-struct TransitionTag {};
-auto describe(const Key &target, Content content, const AnimatedContentOptions &options,
-              Option<TransitionPreview> preview, Rc<TransitionPlayback> playback, Vec<ParkedTransitionLayer> parked,
-              Option<TransitionLayerResolver> resolve, bool allow_preview_handoff, CallSite site) -> Element {
-    if (!site.id)
-        site.id = (Serial(site.source.line()) << 32) | Serial(site.source.column());
-    return component<TransitionTag>(
-        compiler::identity(site),
-        [target = Key(target), content = rstd::move(content), options = options.clone(), preview = rstd::move(preview), playback = rstd::move(playback), parked = rstd::move(parked), resolve = rstd::move(resolve), allow_preview_handoff, source = site.source](CompositionContext &context) mutable -> Element {
-            if (!playback) {
-                auto memory = require(
-                    context.remember<Rc<TransitionPlayback>>(Key { 1 },
-                                                             []() -> ComposeResult<Rc<TransitionPlayback>> {
-                                                                 return Ok(rstd::rc::make_rc<TransitionPlayback>());
-                                                             }),
-                    source);
-                // Keep speculative descriptions from modifying the mounted playback.
-                auto local = require(memory.get(), source)->clone();
-                return TransitionHost::compose(context, target, content, options, preview, local, parked, resolve, allow_preview_handoff, source);
-            }
-            return TransitionHost::compose(context, target, content, options, preview, playback, parked, resolve, allow_preview_handoff, source);
-        },
-        site.source);
+auto describe(CompositionContext &context, const Key &target, const Content &content,
+              const AnimatedContentOptions &options, const Option<TransitionPreview> &preview,
+              Rc<TransitionPlayback> playback, const Vec<ParkedTransitionLayer> &parked,
+              const Option<TransitionLayerResolver> &resolve, bool allow_preview_handoff) -> Element {
+    if (!playback) {
+        auto memory = remember<Rc<TransitionPlayback>>([] { return rstd::rc::make_rc<TransitionPlayback>(); });
+        playback = require(memory.get())->clone();
+    }
+    return TransitionHost::compose(context, target, content, options, preview, playback, parked, resolve,
+                                   allow_preview_handoff, context.source());
 }
 } // namespace
 
 auto transition_content(const Key &target, Content content, const AnimatedContentOptions &options,
                         Option<TransitionPreview> preview, Rc<TransitionPlayback> playback,
                         Vec<ParkedTransitionLayer> parked, Option<TransitionLayerResolver> resolve,
-                        bool allow_preview_handoff, CallSite site) -> Element {
-    return describe(target, rstd::move(content), options, rstd::move(preview), rstd::move(playback), rstd::move(parked), rstd::move(resolve), allow_preview_handoff, site);
+                        bool allow_preview_handoff) -> Element {
+    return describe(*compiler::context(), target, content, options, preview, rstd::move(playback), parked, resolve,
+                    allow_preview_handoff);
 }
 } // namespace vui::compose::detail
 
@@ -735,8 +724,7 @@ auto AnimatedContentOptions::clone() const -> AnimatedContentOptions {
     return { detail::copy_some(transition), detail::copy_some(on_end) };
 }
 
-auto animated_content(const Key &target, Content content, const AnimatedContentOptions &options, CallSite site)
-    -> Element {
-    return detail::transition_content(target, rstd::move(content), options, {}, {}, {}, {}, true, site);
+auto animated_content(const Key &target, Content content, const AnimatedContentOptions &options) -> Element {
+    return detail::describe(*compiler::context(), target, content, options, {}, {}, {}, {}, true);
 }
 } // namespace vui::compose

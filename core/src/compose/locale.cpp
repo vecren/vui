@@ -1,5 +1,6 @@
 module vui.compose;
 import :locale;
+import :compiler;
 import :environment;
 import :inputs;
 import :lifecycle;
@@ -13,10 +14,8 @@ auto locale_local() -> const CompositionLocal<StableValue<LocaleContext>> & {
 }
 }
 
-auto current_locale() -> ComposeResult<LocaleContext> try {
-    return Ok(read(locale_local()).value().value.clone());
-} catch (ComposeError &error) {
-    return Err(rstd::move(error));
+auto current_locale() -> LocaleContext {
+    return read(locale_local()).value().value.clone();
 }
 
 auto with_locale(LocaleContext locale, Element content) -> Element {

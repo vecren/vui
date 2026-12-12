@@ -64,8 +64,8 @@ class FocusRequester {
     }
 };
 
-[[clang::annotate("vui.compose.hook.v2")]]
-auto remember_focus_requester(CallSite site = {}) -> Remembered<FocusRequester>;
+[[vui::compose]]
+auto remember_focus_requester() -> Remembered<FocusRequester>;
 auto focusable(Element element, Focusability mode = Focusability::Always) -> Element;
 auto focus_group(Element element) -> Element;
 auto focus_properties(Element element, FocusProperties properties) -> Element;

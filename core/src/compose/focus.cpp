@@ -1,6 +1,7 @@
 module vui.compose;
 import :focus;
 import :element;
+import :compiler;
 import :lifecycle;
 
 using namespace rstd::prelude;
@@ -153,11 +154,8 @@ struct FocusRequesterBehavior {
 
 FocusRequester::FocusRequester() : targets_(rstd::rc::make_rc<Targets>()) {}
 
-auto remember_focus_requester(CallSite site) -> Remembered<FocusRequester> {
-    return remember<FocusRequester>([] {
-        return FocusRequester {};
-    },
-                                    site);
+auto remember_focus_requester() -> Remembered<FocusRequester> {
+    return remember<FocusRequester>([] { return FocusRequester {}; });
 }
 
 auto FocusRequester::Attachment::active() const -> bool {

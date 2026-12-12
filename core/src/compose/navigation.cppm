@@ -82,12 +82,12 @@ struct PageScope {
     }
 };
 
-[[clang::annotate("vui.compose.hook.v2")]]
-auto current_page(CallSite site = {}) -> Option<PageScope>;
+[[vui::compose]]
+auto current_page() -> Option<PageScope>;
 
 using ActivePageEffect = Action<ComposeResult<EffectLease>(CommittedContext &)>;
-[[clang::annotate("vui.compose.hook.v2")]]
-auto on_page_active(EffectKeys keys, ActivePageEffect start, CallSite site = {}) -> void;
+[[vui::compose]]
+auto on_page_active(EffectKeys keys, ActivePageEffect start) -> void;
 
 struct PageDecorator {
     ContentFor<const PageScope &, Content> wrap;
@@ -102,9 +102,9 @@ struct NavDisplayOptions {
     auto clone() const -> NavDisplayOptions { return { transitions.clone(), saved_state_capacity, decorators }; }
 };
 
-[[clang::annotate("vui.compose.hook.v2")]]
-auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const NavDisplayOptions &options = {},
-                 CallSite site = { 0, rstd::source_location::current() }) -> Element;
+[[vui::compose]]
+auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const NavDisplayOptions &options = {})
+    -> Element;
 }
 
 export template <>

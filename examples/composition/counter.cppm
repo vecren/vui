@@ -18,16 +18,21 @@ auto Title(String value) -> cx::Element {
     return theme::label(value, 28, theme::ink, true);
 }
 
+[[vui::compose]]
+auto current_accent() -> Color {
+    return cx::read(theme::local_accent).value();
+}
+
 auto MakeMovingBadge() -> cx::MovableContent {
     return cx::MovableContent([] [[vui::compose]] () -> cx::Element {
         auto count = cx::state(0);
         auto value = cx::read(count);
-        auto accent = cx::read(theme::local_accent);
+        auto accent = current_accent();
         auto title = rstd::format("Count {}", value.value());
         return cx::button(
                    theme::button_label(title.as_str(), theme::surface, 12),
                    [count] { return count.update([](int value) { return value + 1; }); },
-                   ButtonStyleBuilder{theme::button_style(true)}.normal(accent.value()).build())
+                   ButtonStyleBuilder{theme::button_style(true)}.normal(accent).build())
             .width(112).height(36).align_x(Alignment::Center);
     });
 }
@@ -39,10 +44,7 @@ auto MakeIncrement(cx::State<int> count) -> cx::Action<cx::ComposeResult<empty>(
 }
 
 [[vui::compose]]
-auto Counter(int id, cx::NodeRef target) -> cx::Element {
-    auto accent = cx::read(theme::local_accent);
-    auto count = cx::state(0);
-    auto value = cx::read(count);
+void log_counter_lifetime(int id, cx::NodeRef target) {
     cx::effect({}, [id, target](cx::CommittedContext &context) -> cx::ComposeResult<cx::EffectLease> {
         auto resolved = context.resolve(target);
         if (resolved.is_err())
@@ -59,6 +61,14 @@ auto Counter(int id, cx::NodeRef target) -> cx::Element {
             rstd::io::eprintln("composition released id={} slot={} generation={}", id, node.slot, node.generation);
         }));
     });
+}
+
+[[vui::compose]]
+auto Counter(int id, cx::NodeRef target) -> cx::Element {
+    auto accent = current_accent();
+    auto count = cx::state(0);
+    auto value = cx::read(count);
+    log_counter_lifetime(id, target);
     auto title = rstd::format("Counter {:02}", id);
     auto number = rstd::format("{}", value.value());
     auto minus = cx::button(theme::button_label("-"_str, theme::ink, 20), [count] {
@@ -67,7 +77,7 @@ auto Counter(int id, cx::NodeRef target) -> cx::Element {
     auto plus_label = cx::with_semantics(theme::button_label("+"_str, theme::surface, 20),
                                         {.role = SemanticsRole::Text, .label = rstd::format("Increase counter {:02}", id)});
     auto plus = cx::button(rstd::move(plus_label), MakeIncrement(count),
-                           ButtonStyleBuilder{theme::button_style(true)}.normal(accent.value()).build())
+                           ButtonStyleBuilder{theme::button_style(true)}.normal(accent).build())
                     .width(80).height(34);
     auto panel = cx::Column{
         label(title.as_str(), 12, theme::muted),

@@ -51,9 +51,8 @@ struct AnimatedContentOptions {
     auto clone() const -> AnimatedContentOptions;
 };
 
-[[clang::annotate("vui.compose.hook.v2")]]
-auto animated_content(const Key &target, Content content, const AnimatedContentOptions &options = {},
-                      CallSite site = { 0, rstd::source_location::current() }) -> Element;
+[[vui::compose]]
+auto animated_content(const Key &target, Content content, const AnimatedContentOptions &options = {}) -> Element;
 
 namespace detail {
 enum class TransitionLayerRole { Current,
@@ -97,12 +96,11 @@ class TransitionPlayback {
     auto presents_outgoing(const Key &key) const -> bool;
 };
 
-[[clang::annotate("vui.compose.hook.v2")]]
+[[vui::compose]]
 auto transition_content(const Key &target, Content content, const AnimatedContentOptions &options,
                         Option<TransitionPreview> preview, Rc<TransitionPlayback> playback,
                         Vec<ParkedTransitionLayer> parked = {}, Option<TransitionLayerResolver> resolve = {},
-                        bool allow_preview_handoff = true, CallSite site = { 0, rstd::source_location::current() })
-    -> Element;
+                        bool allow_preview_handoff = true) -> Element;
 } // namespace detail
 } // namespace vui::compose
 

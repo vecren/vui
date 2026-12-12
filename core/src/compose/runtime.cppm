@@ -157,6 +157,7 @@ struct ScopeState {
     MemoryVector<Rc<DependencyWatch>> reads { composition_allocator() };
     MemoryVector<LocalRead> local_reads { composition_allocator() };
     MemoryVector<ScopeCall> calls { composition_allocator() };
+    MemoryVector<Element> observers { composition_allocator() };
     rstd::rc::Weak<ComposeInstance> instance;
     Rc<ViewFunction> restart;
     MemoryVector<Rc<CommitAction>> deferred_actions { composition_allocator() };
@@ -169,6 +170,7 @@ struct ScopeDraft {
     MemoryVector<Rc<DependencyWatch>> reads { composition_allocator() };
     MemoryVector<LocalRead> local_reads { composition_allocator() };
     MemoryVector<ScopeCall> calls { composition_allocator() };
+    MemoryVector<Element> observers { composition_allocator() };
     Rc<ViewFunction> restart;
     Vec<CommitAction> actions;
     MemoryVector<Rc<CommitAction>> deferred_actions { composition_allocator() };
@@ -502,6 +504,7 @@ class ComposeBuild {
 class CompositionContext {
     ComposeBuild &build_;
     ScopeDraft &draft_;
+    rstd::source_location source_;
     CompositionEnvironment environment_;
     SavedScopeCursor saved_;
     Vec<Key> groups_;
@@ -605,9 +608,10 @@ class CompositionContext {
                 context_->groups_.truncate(depth_);
         }
     };
-    CompositionContext(ComposeBuild &build, ScopeDraft &draft, CompositionEnvironment environment = {},
-                       SavedScopeCursor saved = {});
+    CompositionContext(ComposeBuild &build, ScopeDraft &draft, rstd::source_location source,
+                       CompositionEnvironment environment = {}, SavedScopeCursor saved = {});
     CompositionContext(const CompositionContext &) = delete;
+    auto source() const -> rstd::source_location { return source_; }
     auto session() -> UiSession & { return build_.session; }
     template <class F>
     void on_commit(F action) {
@@ -623,6 +627,8 @@ class CompositionContext {
     auto synchronous() const -> bool { return !draft_.precompose; }
     auto invoke(CallIdentity identity, rstd::any::TypeId type, rstd::source_location source, Invocation invocation)
         -> Element;
+    void observe(Element declaration);
+    auto value_group(Serial site) -> GroupGuard;
     auto identity(Serial site) -> CallIdentity;
     auto slot(Serial site) -> Key { return identity(site).memory_key(); }
     auto slot(Key key) -> Key;

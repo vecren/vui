@@ -702,6 +702,23 @@ auto CompositionContext::identity(Serial site) -> CallIdentity {
     return value;
 }
 
+auto CompositionContext::value_group(Serial site) -> GroupGuard {
+    auto depth = groups_.len();
+    auto occurrence = identity(site).occurrence;
+    groups_.push(Key { site });
+    groups_.push(Key { occurrence });
+    return GroupGuard(*this, depth);
+}
+
+void CompositionContext::observe(Element declaration) {
+    const auto &data = declaration.data();
+    require(data.kind == ElementKind::Component && data.view && data.view->observer,
+            "expected a nonvisual compose invocation"_str, data.source);
+    if (draft_.observers.len() >= usize(65536))
+        fail(ComposeError(ComposeStage::Limit), data.source);
+    draft_.observers.push(rstd::move(declaration));
+}
+
 auto CompositionContext::slot(Key key) -> Key {
     auto value = CallIdentity();
     for (const auto &group : groups_)
@@ -820,7 +837,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     auto saved = saved_;
     if (saved.item)
         saved.path = &frame;
-    CompositionContext context(build_, *staged, environment_, saved);
+    CompositionContext context(build_, *staged, source, environment_, saved);
     compiler::Activation activation(context);
     ++build_.evaluations;
     build_.trace_scope(*scope.get(), source, RecomposeActivity::Evaluated, reason, false, data.get());
@@ -868,6 +885,7 @@ void CompositionRuntime::cleanup(const Rc<ComposeInstance> &instance, const Comp
         scope.saved_slots.clear();
         scope.memories.clear();
         scope.calls.clear();
+        scope.observers.clear();
         scope.restart.reset();
     }
     for (usize i = value->mounts.len(); i > usize(); --i)
@@ -1084,6 +1102,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, MemoryVector<OldScope> &old
                 cause = 0;
         scope.get()->local_reads = rstd::move((**draft.scope).local_reads);
         scope.get()->calls = rstd::move((**draft.scope).calls);
+        scope.get()->observers = rstd::move((**draft.scope).observers);
         scope.get()->instance = draft.instance.downgrade();
         scope.get()->restart = rstd::move((**draft.scope).restart);
         scope.get()->deferred_actions = rstd::move((**draft.scope).deferred_actions);
@@ -2777,10 +2796,10 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             ++evaluations;
             draft.scope = Some(CompositionBox<ScopeDraft>::make_in(composition_allocator(), scope));
             (**draft.scope).precompose = data.precompose || speculative;
-            CompositionContext context(*this, **draft.scope, environment, saved);
+            CompositionContext context(*this, **draft.scope, data.source, environment, saved);
             const auto trace_len = trace_.entries.len();
             const auto trace_omitted = trace_.omitted;
-            auto evaluated = [&]() -> ComposeResult<Element> {
+            auto evaluated = [&]() -> ComposeResult<Option<Element>> {
                 compiler::Activation active_context(context);
                 auto read = acquire_read();
                 if (read.is_err())
@@ -2816,7 +2835,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                 draft.precompose_failed = true;
                 draft.scope = None();
             } else {
-                draft.output = Some(evaluated.unwrap());
+                draft.output = evaluated.unwrap();
                 if (data.evaluation && (!(**draft.scope).reads.is_empty() || !(**draft.scope).local_reads.is_empty()))
                     (**draft.scope).restart = rstd::move(evaluate);
                 force = true;
@@ -2825,7 +2844,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
             draft.output = Some(Element(*draft.instance->output));
         else if (data.evaluation && !data.children.is_empty())
             draft.output = Some(Element(data.children[usize()]));
-        else if (!data.precompose)
+        else if (!data.precompose && !(evaluate && evaluate->observer))
             return Err(ComposeError(ComposeStage::Type));
         if (!evaluated && !needs_evaluation)
             trace_scope(*scope.get(), data.source, parameters_equal ? RecomposeActivity::Skipped : RecomposeActivity::Visited, activation, data.precompose, &data);
@@ -2847,10 +2866,16 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
                     actions.push(CommitAction::make([action = action.clone()](CommittedContext &context) mutable {
                         return (*action.get())->operator()(context);
                     }));
-            auto modified = apply_modifiers(Element(*draft.output), data.modifiers.as_slice());
-            if (modified.is_err())
-                return Err(modified.unwrap_err());
-            children.push(modified.unwrap());
+            if (draft.output) {
+                auto modified = apply_modifiers(Element(*draft.output), data.modifiers.as_slice());
+                if (modified.is_err())
+                    return Err(modified.unwrap_err());
+                children.push(modified.unwrap());
+            }
+            const auto &retained = draft.transferred_scope ? draft.transferred_scope : scope;
+            const auto &observers = draft.scope ? (**draft.scope).observers : retained->observers;
+            for (const auto &observer : observers)
+                children.push(Element(observer));
         }
         if (refresh_modifiers && (!data.modifiers.is_empty() || !draft.instance->element.data().modifiers.is_empty()))
             force = true;
@@ -3116,9 +3141,9 @@ void ComposeBuild::committed_roots(const ComposeInstance &instance, Vec<ComposeR
             roots.push({ {}, Some(id) });
 }
 
-CompositionContext::CompositionContext(ComposeBuild &build, ScopeDraft &draft, CompositionEnvironment environment,
-                                       SavedScopeCursor saved)
-    : build_(build), draft_(draft), environment_(rstd::move(environment)), saved_(saved) {}
+CompositionContext::CompositionContext(ComposeBuild &build, ScopeDraft &draft, rstd::source_location source,
+                                       CompositionEnvironment environment, SavedScopeCursor saved)
+    : build_(build), draft_(draft), source_(source), environment_(rstd::move(environment)), saved_(saved) {}
 
 auto PrepareContext::subcompose_slots(const Vec<usize> &recycle_seeds) -> SubcomposeSlots {
     draft_.subcompose_slots = true;

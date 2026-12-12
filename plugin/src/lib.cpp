@@ -15,7 +15,7 @@ module vui.compose.plugin;
 import std;
 
 namespace vui_compose {
-constexpr llvm::StringLiteral compose_marker = "vui.compose.v2";
+constexpr llvm::StringLiteral compose_marker = "vui.compose.v3";
 constexpr llvm::StringLiteral content_marker = "vui.compose.content.v2";
 constexpr llvm::StringLiteral deferred_marker = "vui.compose.deferred.v2";
 constexpr llvm::StringLiteral remount_marker = "vui.compose.remount.v1";
@@ -23,24 +23,24 @@ constexpr llvm::StringLiteral remount_data_marker = "vui.compose.remount.data.v1
 constexpr llvm::StringLiteral remount_type = "vui.compose.remount.type.v1";
 constexpr llvm::StringLiteral synchronous_marker = "vui.compose.synchronous.v1";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
-constexpr llvm::StringLiteral read_local_marker = "vui.compose.read-local.v2";
-constexpr llvm::StringLiteral call_marker = "vui.compose.call.v4";
+constexpr llvm::StringLiteral call_marker = "vui.compose.call.v5";
+constexpr llvm::StringLiteral invoke_marker = "vui.compose.invoke.v4";
 constexpr llvm::StringLiteral memo_action_marker = "vui.compose.memo-action.v1";
 
-auto annotation(const clang::Decl &declaration, llvm::StringRef name) -> bool {
+auto annotation(const clang::Decl &declaration, llvm::StringRef name) -> const clang::AnnotateAttr * {
     for (const auto *attribute : declaration.specific_attrs<clang::AnnotateAttr>())
         if (attribute->getAnnotation() == name)
-            return true;
-    return false;
+            return attribute;
+    return nullptr;
 }
-auto marked(const clang::FunctionDecl &function, llvm::StringRef name) -> bool {
+auto marked(const clang::FunctionDecl &function, llvm::StringRef name) -> const clang::AnnotateAttr * {
     for (const auto *declaration : function.redecls())
-        if (annotation(*declaration, name))
-            return true;
+        if (auto *attribute = annotation(*declaration, name))
+            return attribute;
     if (auto *pattern = function.getTemplateInstantiationPattern())
         if (pattern != &function)
             return marked(*pattern, name);
-    return false;
+    return nullptr;
 }
 auto parameter_redecl_annotation(const clang::FunctionDecl &function, unsigned index, llvm::StringRef marker) -> bool {
     for (const auto *declaration : function.redecls())
@@ -174,6 +174,7 @@ auto hash(llvm::StringRef text, std::uint64_t value = 14695981039346656037ull) -
 class Consumer final : public clang::ASTConsumer {
     clang::CompilerInstance &compiler_;
     std::set<const clang::FunctionDecl *> processed_;
+    std::set<const clang::FunctionDecl *> rejected_;
     std::set<std::pair<clang::SourceLocation, clang::SourceLocation>> warned_captures_;
     std::set<clang::SourceLocation> remount_diagnostics_;
     clang::FunctionTemplateDecl *call_ {};
@@ -185,7 +186,7 @@ class Consumer final : public clang::ASTConsumer {
     struct Region {
         std::uint64_t identity;
         unsigned next {};
-        bool compose {}, context {};
+        bool allow_element {}, context {};
     };
     std::map<const clang::FunctionDecl *, Region> synchronous_regions_;
     enum class LambdaRole { Ordinary,
@@ -236,6 +237,33 @@ class Consumer final : public clang::ASTConsumer {
         }
         if (auto *pattern = function.getTemplateInstantiationPattern(); pattern && pattern != &function)
             return compatible(*pattern);
+        return true;
+    }
+    void mark_content_body(clang::FunctionDecl &function) {
+        // Content slots may supply a context reference themselves, outside the replayed arguments.
+        function.addAttr(clang::AnnotateAttr::CreateImplicit(
+            compiler_.getASTContext(), compose_marker, nullptr, 0, function.getSourceRange()));
+    }
+    auto valid_signature(const clang::FunctionDecl &function) -> bool {
+        auto result = function.getReturnType();
+        if (result->isDependentType() || result->isUndeducedType())
+            return true;
+        auto reject = [&](clang::SourceLocation location, llvm::StringRef message) {
+            if (rejected_.insert(function.getCanonicalDecl()).second)
+                diagnose(compiler_, location, message);
+            return false;
+        };
+        if (result->isReferenceType())
+            return reject(function.getLocation(), "vui::compose cannot return a reference");
+        if (result->isVoidType() || element_result(result))
+            for (const auto *parameter : function.parameters()) {
+                auto type = parameter->getType();
+                if (type->isDependentType())
+                    continue;
+                if (type->isRValueReferenceType() ||
+                    (type->isLValueReferenceType() && !type.getNonReferenceType().isConstQualified()))
+                    return reject(parameter->getLocation(), "vui::compose parameters must be replayable values or const references");
+            }
         return true;
     }
     auto intrinsic(llvm::StringRef name, llvm::StringRef marker) -> clang::NamedDecl * {
@@ -354,7 +382,7 @@ class Consumer final : public clang::ASTConsumer {
             return lambda(value->getArg(0));
         return nullptr;
     }
-    auto retained_lambda(const clang::Expr *argument, bool remount = false, unsigned depth = 0)
+    auto retained_lambda(const clang::Expr *argument, bool follow_nonconst = false, unsigned depth = 0)
         -> const clang::LambdaExpr * {
         if (!argument || depth >= 8)
             return nullptr;
@@ -365,13 +393,13 @@ class Consumer final : public clang::ASTConsumer {
             return expression;
         auto *value = forwarded_value(argument);
         if (value != argument)
-            return retained_lambda(value, remount, depth + 1);
+            return retained_lambda(value, follow_nonconst, depth + 1);
         auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(value);
         auto *variable = reference ? llvm::dyn_cast<clang::VarDecl>(reference->getDecl()) : nullptr;
-        if (!variable || (!remount && !variable->getType().isConstQualified()) || variable->getType()->isReferenceType() ||
+        if (!variable || (!follow_nonconst && !variable->getType().isConstQualified()) || variable->getType()->isReferenceType() ||
             !variable->hasLocalStorage() || variable->getDeclContext() != compiler_.getSema().CurContext)
             return nullptr;
-        return retained_lambda(variable->getInit(), remount, depth + 1);
+        return retained_lambda(variable->getInit(), follow_nonconst, depth + 1);
     }
     auto referenced_variable(const clang::Expr *value) -> const clang::VarDecl * {
         auto *reference = value ? llvm::dyn_cast<clang::DeclRefExpr>(value->IgnoreParenImpCasts()) : nullptr;
@@ -394,8 +422,8 @@ class Consumer final : public clang::ASTConsumer {
         }
         return nullptr;
     }
-    void warn_retained_capture(clang::Expr &argument) {
-        auto *expression = retained_lambda(&argument);
+    void warn_retained_capture(clang::Expr &argument, bool follow_nonconst = false) {
+        auto *expression = retained_lambda(&argument, follow_nonconst);
         if (!expression)
             return;
         auto &diagnostics = compiler_.getDiagnostics();
@@ -527,13 +555,15 @@ class Consumer final : public clang::ASTConsumer {
     void lambda_body(clang::LambdaExpr &expression, Region &parent, LambdaRole role) {
         auto *function = expression.getCallOperator();
         bool content = role == LambdaRole::Content;
-        bool declared_composable = content || marked(*function, compose_marker);
-        if (content && !marked(*function, compose_marker))
-            function->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr, 0, function->getSourceRange()));
-        bool composed = declared_composable || explicit_compose_context(*function);
+        auto *compose = marked(*function, compose_marker);
+        if (content && !compose)
+            mark_content_body(*function);
+        if (compose && !compose->isImplicit() && !valid_signature(*function))
+            return;
+        bool composed = content || compose || explicit_compose_context(*function);
         Region nested { site(parent), 0, composed, composed };
         if (role == LambdaRole::Synchronous) {
-            nested.compose = parent.compose;
+            nested.allow_element = parent.allow_element;
             nested.context = parent.context;
             synchronous_regions_.try_emplace(function->getCanonicalDecl(), nested);
         }
@@ -556,11 +586,14 @@ class Consumer final : public clang::ASTConsumer {
     }
     auto lower(clang::CallExpr &original, clang::FunctionDecl &function, Region &region) -> clang::Expr * {
         auto location = original.getExprLoc();
-        if (!element_result(function.getReturnType())) {
-            diagnose(compiler_, location, "compose function must return Element");
+        if (!valid_signature(function))
+            return &original;
+        const bool element = element_result(function.getReturnType());
+        if (!element && !region.context) {
+            diagnose(compiler_, location, "value and void compose calls require an active composition context");
             return &original;
         }
-        if (!region.compose) {
+        if (element && !region.allow_element) {
             diagnose(compiler_, location, "compose call in an ordinary lambda requires a content parameter or [[vui::compose]]");
             return &original;
         }
@@ -582,9 +615,12 @@ class Consumer final : public clang::ASTConsumer {
                 return &original;
             }
         }
+        if (element || function.getReturnType()->isVoidType())
+            for (auto *argument : original.arguments())
+                warn_retained_capture(*argument, true);
         auto *&helper = closure ? invoke_ : call_;
         if (!helper)
-            helper = bridge(closure ? "invoke" : "call", closure ? "vui.compose.invoke.v3" : call_marker);
+            helper = bridge(closure ? "invoke" : "call", closure ? invoke_marker : call_marker);
         if (!helper) {
             diagnose(compiler_, location, "compose call requires the compatible vui.compose compiler bridge; import vui.compose");
             return &original;
@@ -705,7 +741,7 @@ class Consumer final : public clang::ASTConsumer {
             const bool hook = marked(*callee, hook_marker);
             if (marked(*callee, memo_action_marker)) {
                 memoize_action(*call, region);
-            } else if (hook || content_call || marked(*callee, read_local_marker)) {
+            } else if (hook || content_call) {
                 if (hook && !region.context) {
                     diagnose(compiler_, call->getExprLoc(), "compose hooks require a compose function or content lambda");
                     return statement;
@@ -728,25 +764,28 @@ class Consumer final : public clang::ASTConsumer {
         return statement;
     }
     void process(clang::FunctionDecl &function) {
-        if (!function.doesThisDeclarationHaveABody() || function.isDependentContext())
+        if (!function.doesThisDeclarationHaveABody() || function.isDependentContext()) {
+            if (auto *compose = annotation(function, compose_marker); compose && !compose->isImplicit())
+                valid_signature(function);
             return;
+        }
         if (!processed_.insert(&function).second)
             return;
         if (runtime_owner(function))
             return;
-        if (marked(function, call_marker) || marked(function, "vui.compose.invoke.v3") ||
-            marked(function, hook_marker) || marked(function, read_local_marker) ||
+        if (marked(function, call_marker) || marked(function, invoke_marker) ||
+            marked(function, hook_marker) ||
             marked(function, "vui.compose.content.call.v2"))
             return;
         if (compiler_.getSourceManager().isInSystemHeader(function.getLocation()))
             return;
-        bool compose = marked(function, compose_marker);
+        auto *compose = marked(function, compose_marker);
         bool content = false;
         for (unsigned index = 0; index < function.getNumParams(); ++index)
             content |= content_parameter(function, index);
         if (function.isFromASTFile() && (!function.isTemplateInstantiation() || (!compose && !content)))
             return;
-        if (!compatible(function))
+        if (!compatible(function) || (compose && !compose->isImplicit() && !valid_signature(function)))
             return;
         for (unsigned index = 0; index < function.getNumParams(); ++index)
             if (content_parameter(function, index)) {
@@ -760,7 +799,7 @@ class Consumer final : public clang::ASTConsumer {
                 }
                 auto *operation = closure->getLambdaCallOperator();
                 if (!marked(*operation, compose_marker))
-                    operation->addAttr(clang::AnnotateAttr::Create(compiler_.getASTContext(), compose_marker, nullptr, 0, operation->getSourceRange()));
+                    mark_content_body(*operation);
                 process(*operation);
             }
         auto mangler = std::unique_ptr<clang::MangleContext>(compiler_.getASTContext().createMangleContext());
@@ -784,17 +823,12 @@ class Consumer final : public clang::ASTConsumer {
                 symbol << ':'
                        << std::filesystem::path(file.getFilename()).lexically_relative(*directory).generic_string();
         }
-        if (compose && !function.getReturnType()->isDependentType() && !function.getReturnType()->isUndeducedType() &&
-            !element_result(function.getReturnType())) {
-            diagnose(compiler_, function.getLocation(), "compose function must return Element");
-            return;
-        }
         auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(&function);
         bool closure = method && method->getParent()->isLambda();
         bool context = compose || explicit_compose_context(function);
         Region region { hash(identity), 0, !closure || context, context };
         if (const auto *synchronous = synchronous_region(function))
-            region = { hash(identity, synchronous->identity), 0, synchronous->compose, synchronous->context };
+            region = { hash(identity, synchronous->identity), 0, synchronous->allow_element, synchronous->context };
         clang::Sema::ContextRAII scope(compiler_.getSema(), &function);
         function.setBody(transform(function.getBody(), region));
     }

@@ -5,20 +5,36 @@ import :types;
 import vui;
 export import :inputs;
 using namespace rstd::prelude;
+using namespace rstd::literals;
 using vui::compose::detail::make_composition_rc;
 using rstd::rc::Rc;
 
 namespace vui::compose::compiler {
 auto compose_invocation(CallSite site, rstd::any::TypeId component_type, CompositionContext::Invocation invocation)
     -> Element;
+void compose_observer(CallSite site, rstd::any::TypeId component_type, Rc<ComponentParameters> parameters,
+                      Rc<ViewFunction> view);
 }
 
 export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
+inline auto context(rstd::source_location source = rstd::source_location::current()) -> CompositionContext * {
+    auto *scope = current();
+    require(scope != nullptr, "compose hook requires active evaluation"_str, source);
+    return scope;
+}
+inline auto context(CallSite site) -> CompositionContext * {
+    require(site.id != 0, "compose hook requires compiler site"_str, site.source);
+    return context(site.source);
+}
 template <auto Function>
-struct FunctionTag {};
+struct FunctionTag {
+    static constexpr bool comparable = true;
+};
 template <class Callable>
-struct CallableTag {};
+struct CallableTag {
+    static constexpr bool comparable = __is_empty(Callable);
+};
 template <class T>
 struct TypeIdentity {
     using type = T;
@@ -26,31 +42,39 @@ struct TypeIdentity {
 template <class P>
 using ParameterValue = rstd::mtp::rm_cvf<P>;
 template <class P>
-auto replay_parameter(const ParameterValue<P> &value) -> decltype(auto) {
+using StoredParameter = typename InputTraits<P>::Stored;
+template <class P>
+using ReplayedParameter = decltype(InputTraits<P>::replay(rstd::mtp::declval<const StoredParameter<P> &>()));
+template <class P>
+auto replay_parameter(const StoredParameter<P> &value) -> decltype(auto) {
     if constexpr (rstd::mtp::is_ref_lv<P>)
-        return value;
-    else if constexpr (rstd::mtp::init<P, const ParameterValue<P> &>)
-        return ParameterValue<P>(value);
+        return InputTraits<P>::replay(value);
     else
-        return rstd::as<rstd::clone::Clone>(value).clone();
+        return compiler::retain<ParameterValue<P>>(InputTraits<P>::replay(value));
 }
-template <class T>
-struct Signature;
-template <class R, class... P>
-struct Signature<R (*)(P...)> {
+template <class R>
+inline constexpr bool restartable = rstd::mtp::same_as<rstd::mtp::rm_cv<R>, Element> ||
+                                    rstd::mtp::same_as<rstd::mtp::rm_cv<R>, void>;
+template <bool Restartable, class R, class... P>
+struct FunctionSignature {
     using Result = R;
-    using Parameters = rstd::tuple<ParameterValue<P>...>;
+};
+template <class R, class... P>
+struct FunctionSignature<true, R, P...> {
+    using Result = R;
+    static constexpr bool observer = rstd::mtp::same_as<rstd::mtp::rm_cv<R>, void>;
+    using Parameters = rstd::tuple<StoredParameter<P>...>;
     static constexpr bool replayable =
         ((!rstd::mtp::is_ref_rv<P> &&
           (rstd::mtp::is_ref_lv<P> ? rstd::mtp::is_const<rstd::mtp::rm_ref<P>>
-                                   : rstd::mtp::init<P, const ParameterValue<P> &> ||
+                                   : rstd::mtp::init<P, ReplayedParameter<P>> ||
                                          rstd::Impled<ParameterValue<P>, rstd::clone::Clone>)) &&
          ...);
-    static constexpr bool comparable = (ParameterEquality<ParameterValue<P>>::comparable && ...);
+    static constexpr bool comparable = (ParameterEquality<StoredParameter<P>>::comparable && ...);
 
     template <class... A>
     static auto capture(A &&...args) -> Parameters {
-        return Parameters(compiler::retain<ParameterValue<P>>(rstd::forward<A>(args))...);
+        return Parameters(InputTraits<P>::capture(rstd::forward<A>(args))...);
     }
     template <class F, rstd::size_t... I>
     static auto evaluate(F &callable, const Parameters &parameters, rstd::mtp::index_sequence<I...>) -> R {
@@ -62,7 +86,7 @@ struct Signature<R (*)(P...)> {
     }
     template <rstd::size_t... I>
     static auto equal(const Parameters &a, const Parameters &b, rstd::mtp::index_sequence<I...>) -> bool {
-        return (ParameterEquality<ParameterValue<P>>::equal(a.template get<I>(), b.template get<I>()) && ...);
+        return (ParameterEquality<StoredParameter<P>>::equal(a.template get<I>(), b.template get<I>()) && ...);
     }
     static auto equal(const Parameters &a, const Parameters &b) -> bool {
         if constexpr (comparable)
@@ -71,6 +95,10 @@ struct Signature<R (*)(P...)> {
             return false;
     }
 };
+template <class T>
+struct Signature;
+template <class R, class... P>
+struct Signature<R (*)(P...)> : FunctionSignature<restartable<R>, R, P...> {};
 template <class R, class... P>
 struct Signature<R (*)(P...) noexcept> : Signature<R (*)(P...)> {};
 template <class R, class C, class... P>
@@ -96,9 +124,10 @@ struct Arguments final : ComponentParameters {
     typename Signature::Parameters values;
     explicit Arguments(typename Signature::Parameters snapshot) : values(rstd::move(snapshot)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<Arguments>(); }
-    auto comparable() const -> bool override { return Signature::comparable; }
+    auto comparable() const -> bool override { return Tag::comparable && Signature::comparable; }
     auto equal(const ComponentParameters &other) const -> bool override {
-        return other.type() == type() && Signature::equal(values, static_cast<const Arguments &>(other).values);
+        return comparable() && other.type() == type() &&
+               Signature::equal(values, static_cast<const Arguments &>(other).values);
     }
 };
 [[clang::annotate("vui.compose.source.v2")]]
@@ -146,41 +175,61 @@ struct Invocation {
     }
     static auto restart(void *address, Rc<ComponentParameters> parameters) -> Rc<ViewFunction> {
         auto &call = *static_cast<Invocation *>(address);
-        return make_composition_rc<ViewFunction>(
-            [function = rstd::move(call.function),
-             parameters = rstd::move(parameters)](CompositionContext &) mutable -> Element {
-                const auto &values = static_cast<const Storage &>(*parameters.get()).values;
-                return Signature::evaluate(function, values);
-            });
+        auto callback = [function = rstd::move(call.function),
+                         parameters = rstd::move(parameters)](CompositionContext &) mutable -> typename Signature::Result {
+            const auto &values = static_cast<const Storage &>(*parameters.get()).values;
+            return Signature::evaluate(function, values);
+        };
+        if constexpr (Signature::observer)
+            return make_composition_rc<ViewFunction>(ViewFunction::Observer {}, rstd::move(callback));
+        else
+            return make_composition_rc<ViewFunction>(rstd::move(callback));
     }
-    auto compose(CallSite site) -> Element {
-        return compose_invocation(site, rstd::any::TypeId::of<Tag>(), { this, evaluate, retain, restart, Signature::comparable });
+    auto compose(CallSite site) -> typename Signature::Result {
+        auto type = rstd::any::TypeId::of<Tag>();
+        if constexpr (Signature::observer) {
+            auto parameters = retain(this);
+            auto view = restart(this, parameters.clone());
+            compose_observer(site, type, rstd::move(parameters), rstd::move(view));
+        } else {
+            return compose_invocation(site, type,
+                                      { this, evaluate, retain, restart, Tag::comparable && Signature::comparable });
+        }
     }
 };
 
+template <class Tag, class Sig, class F, class... A>
+auto dispatch(CallSite site, F &&function, A &&...args) -> typename Sig::Result {
+    if constexpr (restartable<typename Sig::Result>) {
+        static_assert(Sig::replayable, "compose parameters must support replay");
+        return Invocation<Tag, Sig, rstd::mtp::decay<F>> {
+            rstd::forward<F>(function), Sig::capture(rstd::forward<A>(args)...), {}
+        }.compose(site);
+    } else {
+        auto guard = context(site)->value_group(site.id);
+        try {
+            return rstd::forward<F>(function)(rstd::forward<A>(args)...);
+        } catch (ComposeError &error) {
+            if (!error.source.line())
+                error.source = site.source;
+            throw;
+        }
+    }
+}
+
 template <auto Function, class... A>
-[[clang::annotate("vui.compose.call.v4")]]
+[[clang::annotate("vui.compose.call.v5")]]
 auto call(CallSite site, typename TypeIdentity<A>::type... args)
     -> typename Signature<decltype(Function)>::Result {
-    using FunctionSignature = Signature<decltype(Function)>;
-    static_assert(FunctionSignature::replayable, "compose function parameters must support replay");
-    return Invocation<FunctionTag<Function>, FunctionSignature, decltype(Function)> {
-        Function,
-        FunctionSignature::capture(rstd::forward<A>(args)...),
-        {}
-    }.compose(site);
+    return dispatch<FunctionTag<Function>, Signature<decltype(Function)>>(site, Function, rstd::forward<A>(args)...);
 }
 
 template <class F, class... A>
-[[clang::annotate("vui.compose.invoke.v3")]]
-auto invoke(CallSite site, F callable, A &&...args) -> typename CallableSignature<F, A...>::Result {
-    using FunctionSignature = CallableSignature<F, A...>;
-    static_assert(FunctionSignature::replayable, "compose callable parameters must support replay");
-    return Invocation<CallableTag<F>, FunctionSignature, F> {
-        rstd::move(callable),
-        FunctionSignature::capture(rstd::forward<A>(args)...),
-        {}
-    }.compose(site);
+[[clang::annotate("vui.compose.invoke.v4")]]
+auto invoke(CallSite site, F &&callable, A &&...args) -> typename CallableSignature<rstd::mtp::decay<F>, A...>::Result {
+    using Callable = rstd::mtp::decay<F>;
+    return dispatch<CallableTag<Callable>, CallableSignature<Callable, A...>>(
+        site, rstd::forward<F>(callable), rstd::forward<A>(args)...);
 }
 }
 }

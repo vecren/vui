@@ -7,12 +7,6 @@ using namespace rstd::literals;
 
 export namespace vui::compose {
 namespace [[clang::annotate("vui.compose.runtime.v1")]] compiler {
-inline auto context(CallSite site, bool requires_site = true) -> CompositionContext * {
-    require(!requires_site || site.id != 0, "compose hook requires compiler site"_str, site.source);
-    auto *scope = current();
-    require(scope != nullptr, "compose hook requires active evaluation"_str, site.source);
-    return scope;
-}
 template <class T, class F>
 auto initializer(F make) {
     return [make = rstd::move(make)]() mutable -> ComposeResult<T> {
@@ -82,9 +76,9 @@ auto read(const State<T> &state, CallSite site = {}) -> vui::state::ValueSnapsho
     return read(state.value(), site);
 }
 template <class T>
-[[clang::annotate("vui.compose.read-local.v2")]]
+[[clang::annotate("vui.compose.hook.v2")]]
 auto read(const CompositionLocal<T> &local, CallSite site = {}) -> LocalSnapshot<T> {
-    return require(compiler::context(site, false)->read(local), site.source);
+    return require(compiler::context(site)->read(local), site.source);
 }
 [[clang::annotate("vui.compose.hook.v2")]]
 inline auto node(CallSite site = {}) -> NodeRef {

@@ -84,6 +84,21 @@ struct InputTraits {
 template <class T>
 struct InputTraits<const T &> : InputTraits<T> {};
 
+template <class T>
+struct InputTraits<initializer_list<T>> {
+    using Stored = initializer_list<T>;
+    static auto capture(Stored) -> Stored {
+        static_assert(false, "compose cannot retain an initializer_list for replay. Pass an owning value");
+        return {};
+    }
+    static auto replay(const Stored &value) -> const Stored & { return value; }
+};
+template <>
+struct InputTraits<ref<str>> {
+    using Stored = String;
+    static auto capture(ref<str> value) -> Stored { return String::make(value); }
+    static auto replay(const Stored &value) -> ref<str> { return value.as_str(); }
+};
 template <>
 struct InputTraits<String> {
     using Stored = String;
@@ -99,14 +114,41 @@ struct InputTraits<const String &> : InputTraits<String> {
 };
 template <class T>
 struct InputTraits<Vec<T>> {
-    using Stored = Vec<T>;
-    static auto capture(Stored &&value) -> Stored { return rstd::move(value); }
-    static auto capture(const Stored &value) -> Stored { return value.clone(); }
-    static auto replay(const Stored &value) -> Stored { return value.clone(); }
+    using Value = InputTraits<T>;
+    using Stored = Vec<typename Value::Stored>;
+    template <class A>
+    static auto capture(A &&values) -> Stored {
+        if constexpr (rstd::mtp::same_as<Stored, Vec<T>>) {
+            return compiler::retain<Stored>(rstd::forward<A>(values));
+        } else {
+            Stored stored;
+            stored.reserve(values.len());
+            for (auto &value : values)
+                stored.push(Value::capture(value));
+            return stored;
+        }
+    }
+    static auto replay(const Stored &stored) -> Vec<T> {
+        if constexpr (rstd::mtp::same_as<Stored, Vec<T>>) {
+            return stored.clone();
+        } else {
+            Vec<T> values;
+            values.reserve(stored.len());
+            for (const auto &value : stored)
+                values.push(compiler::retain<T>(Value::replay(value)));
+            return values;
+        }
+    }
 };
 template <class T>
 struct InputTraits<const Vec<T> &> : InputTraits<Vec<T>> {
-    static auto replay(const Vec<T> &value) -> const Vec<T> & { return value; }
+    using Stored = typename InputTraits<Vec<T>>::Stored;
+    static auto replay(const Stored &value) -> decltype(auto) {
+        if constexpr (rstd::mtp::same_as<Stored, Vec<T>>)
+            return value;
+        else
+            return InputTraits<Vec<T>>::replay(value);
+    }
 };
 template <class T>
 struct InputTraits<Option<T>> {
@@ -119,7 +161,7 @@ struct InputTraits<Option<T>> {
         return value ? Some(Value::capture(*value)) : None();
     }
     static auto replay(const Stored &value) -> Option<T> {
-        return value ? Some(T(Value::replay(*value))) : None();
+        return value ? Some(compiler::retain<T>(Value::replay(*value))) : None();
     }
 };
 template <>

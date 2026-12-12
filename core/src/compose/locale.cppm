@@ -22,7 +22,8 @@ struct LocaleContext {
     }
 };
 
-auto current_locale() -> ComposeResult<LocaleContext>;
+[[vui::compose]]
+auto current_locale() -> LocaleContext;
 auto with_locale(LocaleContext locale, Element content) -> Element;
 auto with_locale(LocaleContext locale, Content content) -> Element;
 }

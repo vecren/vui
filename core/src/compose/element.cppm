@@ -13,20 +13,6 @@ using namespace rstd::literals;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
-struct ViewFunction {
-    CompositionBox<rstd::dyn<rstd::FnMut<Element(CompositionContext &)>>> invoke;
-    template <class F>
-    explicit ViewFunction(F callback)
-        : invoke(decltype(invoke)::make_in(composition_allocator(), rstd::move(callback))) {}
-};
-struct MovableIdentity {
-    Serial identity { new_session() };
-    Rc<ViewFunction> view;
-    rstd::rc::Weak<ComposeSignal> owner;
-    rstd::source_location source;
-    MovableIdentity(Rc<ViewFunction> content, rstd::source_location location)
-        : view(rstd::move(content)), source(location) {}
-};
 struct ComponentParameters {
     virtual ~ComponentParameters() = default;
     virtual auto type() const -> rstd::any::TypeId = 0;
@@ -208,6 +194,32 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto behavior(T value) && -> Element {
         return rstd::move(*this).behavior(BehaviorDeclaration(rstd::move(value)));
     }
+};
+struct ViewFunction {
+    struct Observer {};
+    CompositionBox<rstd::dyn<rstd::FnMut<Option<Element>(CompositionContext &)>>> invoke;
+    bool observer {};
+    template <class F>
+    explicit ViewFunction(F callback)
+        : invoke(decltype(invoke)::make_in(composition_allocator(),
+              [callback = rstd::move(callback)](CompositionContext &context) mutable -> Option<Element> {
+                  return Some(Element(callback(context)));
+              })) {}
+    template <class F>
+    ViewFunction(Observer, F callback)
+        : invoke(decltype(invoke)::make_in(composition_allocator(),
+              [callback = rstd::move(callback)](CompositionContext &context) mutable -> Option<Element> {
+                  callback(context);
+                  return None();
+              })), observer(true) {}
+};
+struct MovableIdentity {
+    Serial identity { new_session() };
+    Rc<ViewFunction> view;
+    rstd::rc::Weak<ComposeSignal> owner;
+    rstd::source_location source;
+    MovableIdentity(Rc<ViewFunction> content, rstd::source_location location)
+        : view(rstd::move(content)), source(location) {}
 };
 struct ElementData {
     ElementKind kind { ElementKind::Fragment };

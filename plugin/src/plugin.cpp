@@ -38,16 +38,10 @@ class Attribute final : public clang::ParsedAttrInfo {
                 return fail("vui::compose requires a free function, static method or lambda");
             if (function->isConstexpr() || function->isConsteval() || function->isVariadic())
                 return fail("vui::compose does not support constexpr, consteval or variadic functions");
-            for (auto *parameter : function->parameters()) {
-                auto type = parameter->getType();
-                if (type->isRValueReferenceType() ||
-                    (type->isLValueReferenceType() && !type.getNonReferenceType().isConstQualified()))
-                    return fail("vui::compose parameters must be replayable values or const references");
-            }
         }
         declaration->addAttr(clang::AnnotateAttr::Create(
             sema.Context,
-            Content ? "vui.compose.content.v2" : "vui.compose.v2",
+            Content ? "vui.compose.content.v2" : "vui.compose.v3",
             nullptr,
             0,
             attribute.getRange()));

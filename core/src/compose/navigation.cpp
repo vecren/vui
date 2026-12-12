@@ -138,24 +138,15 @@ auto BackGesture::cancel(Scalar progress_per_second) -> Result<empty, BackInputE
     return (*driver)(progress_per_second, Some(false));
 }
 
-auto current_page(CallSite site) -> Option<PageScope> {
-    return require(compiler::context(site, false)->read(page_local()), site.source).value();
+auto current_page() -> Option<PageScope> {
+    return read(page_local()).value();
 }
 
-void on_page_active(EffectKeys keys, ActivePageEffect start, CallSite site) {
-    auto *context = compiler::context(site);
-    const auto page = current_page(site);
-    require(bool(page), "on_page_active requires a nav_display entry"_str, site.source);
-    if (page->phase == PagePhase::Current) {
-        require(context->effect(
-                    context->slot(site.id),
-                    rstd::move(keys),
-                    [start = rstd::move(start)](CommittedContext &committed) {
-                        return start(committed);
-                    },
-                    site.source),
-                site.source);
-    }
+void on_page_active(EffectKeys keys, ActivePageEffect start) {
+    const auto page = current_page();
+    require(bool(page), "on_page_active requires a nav_display entry"_str);
+    if (page->phase == PagePhase::Current)
+        effect(rstd::move(keys), rstd::move(start));
 }
 
 struct NavDisplayState {
@@ -498,16 +489,14 @@ auto empty_page() -> Content {
     return content;
 }
 
-struct NavDisplayTag {};
+}
 
-auto describe_display(CompositionContext &context, const NavSnapshot &snapshot, PopAction on_pop_request,
-                      const NavDisplayOptions &options) -> Element {
-    const auto watch = require(context.state(Key { 1 }, Serial {}));
-    (void)require(context.read(watch.value()));
-    const auto remembered =
-        require(context.remember<Rc<NavDisplayState>>(Key { 2 }, [&]() -> ComposeResult<Rc<NavDisplayState>> {
-            return Ok(make_rc<NavDisplayState>(options.saved_state_capacity, watch, options.decorators));
-        }));
+auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const NavDisplayOptions &options) -> Element {
+    const auto watch = state(Serial {});
+    (void)read(watch);
+    const auto remembered = remember<Rc<NavDisplayState>>([&] {
+        return make_rc<NavDisplayState>(options.saved_state_capacity, watch, options.decorators);
+    });
     auto owner = *require(remembered.get());
     owner.get()->validate(snapshot);
     const auto current = pages(snapshot);
@@ -521,8 +510,8 @@ auto describe_display(CompositionContext &context, const NavSnapshot &snapshot, 
                                  !contains(current, top(previous))
                              ? Some(top(previous))
                              : None<PageId>();
-    const auto root = require(context.node(Key { 3 }));
-    context.on_commit([owner, snapshot, on_pop_request, predictive = copy_option(options.transitions.predictive_pop), leaving, handoff](CommittedContext &context) mutable -> ComposeResult<empty> {
+    const auto root = node();
+    on_commit([owner, snapshot, on_pop_request, predictive = copy_option(options.transitions.predictive_pop), leaving, handoff](CommittedContext &context) mutable -> ComposeResult<empty> {
         auto *host = owner.get();
         if (handoff && host->back)
             host->back->status = BackStatus::Settling;
@@ -538,7 +527,7 @@ auto describe_display(CompositionContext &context, const NavSnapshot &snapshot, 
         }
         return Ok(empty {});
     });
-    require(context.effect(Key { 4 }, {}, [owner, root](CommittedContext &context) mutable -> ComposeResult<EffectLease> {
+    effect({}, [owner, root](CommittedContext &context) mutable -> ComposeResult<EffectLease> {
         auto resolved = context.resolve(root);
         if (!resolved)
             return Err(resolved.unwrap_err());
@@ -576,7 +565,7 @@ auto describe_display(CompositionContext &context, const NavSnapshot &snapshot, 
                 return false;
             });
         }));
-    }));
+    });
 
     Option<detail::TransitionPreview> preview;
     const auto same = current.len() == previous.len() && prefix(current, previous, current.len());
@@ -620,18 +609,10 @@ auto describe_display(CompositionContext &context, const NavSnapshot &snapshot, 
     };
     auto content =
         current.is_empty() ? empty_page() : page_content(owner, current[current.len() - usize(1)], PagePhase::Current);
-    auto host = detail::transition_content(Key { active.value }, rstd::move(content), { copy_option(target_change), Some(rstd::move(on_end)) }, rstd::move(preview), owner->motion, rstd::move(parked), Some(rstd::move(resolver)), handoff, { 1, rstd::source_location::current() });
+    auto host = detail::transition_content(Key { active.value }, rstd::move(content),
+                                           { copy_option(target_change), Some(rstd::move(on_end)) },
+                                           rstd::move(preview), owner->motion, rstd::move(parked),
+                                           Some(rstd::move(resolver)), handoff);
     return stack({ rstd::move(host) }).style(NodeStyleBuilder {}.hit_self(false).build()).reference(root);
-}
-}
-
-auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const NavDisplayOptions &options, CallSite site)
-    -> Element {
-    return component<NavDisplayTag>(
-        compiler::identity(site),
-        [snapshot, on_pop_request, options = options.clone()](CompositionContext &context) {
-            return describe_display(context, snapshot, on_pop_request, options);
-        },
-        site.source);
 }
 }

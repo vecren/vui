@@ -1,4 +1,5 @@
 export module vui.compose:latest;
+import :compiler;
 import :lifecycle;
 import :inputs;
 import :callables;
@@ -71,35 +72,31 @@ auto latest_value(CompositionContext &scope, Key key, T value) -> ComposeResult<
 }
 template <class T>
 [[clang::annotate("vui.compose.hook.v2")]]
-auto latest([[clang::annotate("vui.compose.deferred.v2")]] T value, CallSite site = {}) -> Latest<T> {
-    auto *scope = compiler::context(site);
-    return require(compiler::latest_value(*scope, scope->slot(site.id), rstd::move(value)), site.source);
-}
-template <class T>
-[[clang::annotate("vui.compose.hook.v2")]]
 auto latest(Key key, [[clang::annotate("vui.compose.deferred.v2")]] T value, CallSite site = {}) -> Latest<T> {
     auto *scope = compiler::context(site);
     return require(compiler::latest_value(*scope, scope->slot(rstd::move(key)), rstd::move(value)), site.source);
+}
+template <class T>
+[[vui::compose]]
+auto latest([[clang::annotate("vui.compose.deferred.v2")]] T value) -> Latest<T> {
+    return latest(Key { 0 }, rstd::move(value));
 }
 template <class T>
 struct ParameterEquality<Latest<T>> : compiler::InstanceEquality<Latest<T>> {};
 
 // Preserves the action's identity while dispatching the last committed callback.
 template <class... A>
-[[clang::annotate("vui.compose.hook.v2")]]
-auto remember_action([[clang::annotate("vui.compose.deferred.v2")]] Action<void(A...)> callback,
-                     CallSite site = {}) -> Action<void(A...)> {
+[[vui::compose]]
+auto remember_action([[clang::annotate("vui.compose.deferred.v2")]] Action<void(A...)> callback)
+    -> Action<void(A...)> {
     using Callback = Action<void(A...)>;
-    auto *scope = compiler::context(site);
-    auto group = scope->group(scope->slot(site.id), site.id, site.source);
-    auto target = require(compiler::latest_value(*scope, scope->slot(Key { 0 }), rstd::move(callback)), site.source);
-    auto action = require(scope->template remember<Callback>(scope->slot(Key { 1 }), [target]() -> ComposeResult<Callback> {
-        return Ok(Callback { [target](A... args) {
+    auto target = latest(rstd::move(callback));
+    auto action = remember<Callback>([target] {
+        return Callback { [target](A... args) {
             if (auto current = target.get())
                 current->value()(rstd::forward<A>(args)...);
-        } });
-    }),
-                          site.source);
-    return *require(action.get(), site.source);
+        } };
+    });
+    return *require(action.get());
 }
 } // namespace vui::compose
