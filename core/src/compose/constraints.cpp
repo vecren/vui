@@ -50,8 +50,12 @@ struct ConstraintBoundary {
         return slots->submit(rstd::move(children), rstd::move(committed));
     }
 
+    auto pending() const -> Option<SubcompositionRequest> {
+        return lease ? lease->request() : None<SubcompositionRequest>();
+    }
+
     auto refresh_content() const -> ComposeResult<empty> {
-        if (!slots || !lease || !completed || lease->request())
+        if (!slots || !lease || !completed || pending())
             return Ok(empty {});
         return submit(*completed, CommitAction::make([](CommittedContext &) -> ComposeResult<empty> {
             return Ok(empty {});
@@ -78,6 +82,10 @@ auto complete_constraint(rstd::rc::Weak<ConstraintBoundary> owner, Subcompositio
     });
 }
 
+auto submit_constraint(const Rc<ConstraintBoundary> &owner, SubcompositionRequest request) -> ComposeResult<empty> {
+    return owner->submit(request.constraints, complete_constraint(owner.downgrade(), request, owner->body.clone()));
+}
+
 struct ConstraintBoundaryElement {
     Rc<ConstraintBoundary> owner;
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
@@ -101,8 +109,7 @@ struct ConstraintBoundaryElement {
                         auto live = weak.upgrade();
                         if (!live || !live->get()->slots)
                             return Err(UiError::Cancelled);
-                        auto submitted = (*live)->submit(request.constraints,
-                                                         complete_constraint(weak, request, live->get()->body.clone()));
+                        auto submitted = submit_constraint(*live, request);
                         if (submitted.is_err()) {
                             auto error = submitted.unwrap_err();
                             return Err(error.ui.unwrap_or(error.stage == ComposeStage::Closed ? UiError::Cancelled
@@ -142,10 +149,13 @@ auto constraint_element(Key key, Rc<ConstraintBody> body, rstd::source_location 
                     return Ok(rstd::rc::make_rc<ConstraintBoundary>(ConstraintBoundary { body.clone(), source, {}, {}, {} }));
                 }));
             auto owner = require(boundary.get())->clone();
-            if (owner->body.get() != body.get()) {
+            if (owner->body.get() != body.get() || owner->pending()) {
                 context.on_commit([owner, body, source](CommittedContext &) mutable -> ComposeResult<empty> {
                     owner.get()->body = body.clone();
                     owner.get()->source = source;
+                    // Replacing the declaration discards its queued slots but keeps the document request.
+                    if (auto request = owner->pending())
+                        return submit_constraint(owner, *request);
                     return owner->refresh_content();
                 });
             }
