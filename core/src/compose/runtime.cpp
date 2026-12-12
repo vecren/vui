@@ -917,7 +917,7 @@ void CompositionRuntime::invalidate_links(const Rc<ComposeInstance> &instance, c
             invalidate_links(child, retained);
 }
 
-auto CompositionRuntime::Resolution::validate(const ComposeBuild &build) const -> ComposeResult<empty> {
+auto CompositionRuntime::Resolution::validate() const -> ComposeResult<empty> {
     auto iter = references.iter();
     while (auto entry = iter.next()) {
         auto key = *entry->template get<0>();
@@ -957,12 +957,17 @@ auto CompositionRuntime::resolve(ComposeDraft &draft, const UiDocument::Prepared
         resolution.released.insert(SlotTable::reference_key(old->link().get()), draft.instance.get());
     if (!draft.sparse && next) {
         auto link = draft.element.data().reference->link();
-        if (resolution.references.insert(SlotTable::reference_key(link.get()), draft.instance->anchor).is_some())
+        const auto key = SlotTable::reference_key(link.get());
+        if (resolution.references.insert(key, draft.instance->anchor).is_some())
             return Err(ComposeError(ComposeStage::Key));
         bool relocating = false;
-        if (link->active && draft.instance->id != Some(link->id))
+        if (link->active && draft.instance->id != Some(link->id)) {
+            // Discarded composition roots are destroyed after publication, outside the document edit.
+            const auto *owner = resolution.build.slots->reference(key);
+            relocating = owner && owner->id == Some(link->id) && resolution.build.discards(*owner);
             for (auto id : prepared.retired())
                 relocating |= id == link->id;
+        }
         if (!link->alive || (link->active && draft.instance->id != Some(link->id) && !relocating)) {
             auto error = ComposeError(ComposeStage::Closed);
             error.operation = String::make(link->alive ? "node_ref_already_mounted"_str : "node_ref_closed"_str);
@@ -1313,8 +1318,8 @@ auto CompositionRuntime::publish_detached(ComposeBuild &build, ComposeDraft &tre
         if ((*prepare)(*prepared).is_err())
             return false;
     }
-    Resolution resolution;
-    if (resolve(tree, *prepared, resolution).is_err() || resolution.validate(build).is_err())
+    Resolution resolution { build };
+    if (resolve(tree, *prepared, resolution).is_err() || resolution.validate().is_err())
         return false;
     for (auto &observation : build.observations) {
         if (observation.batch.ready().is_err())
@@ -1872,11 +1877,11 @@ auto CompositionRuntime::perform(UiSession &session, ComposeBuild &build) -> Com
         if (result.is_err())
             return Err(result.unwrap_err());
     }
-    Resolution resolution;
+    Resolution resolution { build };
     auto resolved = resolve(*draft.get(), prepared, resolution);
     if (resolved.is_err())
         return Err(resolved.unwrap_err());
-    auto references = resolution.validate(build);
+    auto references = resolution.validate();
     if (references.is_err())
         return Err(references.unwrap_err());
     EventRouter::BehaviorEdit behaviors;

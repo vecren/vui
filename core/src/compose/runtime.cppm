@@ -856,11 +856,12 @@ class CompositionRuntime {
         MemoryVector<Rc<DependencyWatch>> reads { composition_allocator() };
     };
     struct Resolution {
+        const ComposeBuild &build;
         Vec<Element> old_elements;
         rstd::collections::HashMap<Serial, Serial> references;
         rstd::collections::HashMap<Serial, const ComposeInstance *> released;
         usize scopes {};
-        auto validate(const ComposeBuild &build) const -> ComposeResult<empty>;
+        auto validate() const -> ComposeResult<empty>;
         void release(SlotTable &slots) const;
     };
     static auto resolve(ComposeDraft &draft, const UiDocument::PreparedEdit &prepared, Resolution &resolution)
