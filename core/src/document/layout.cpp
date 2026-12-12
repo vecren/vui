@@ -121,15 +121,14 @@ auto UiDocument::layout_failure(LayoutDiagnostic diagnostic, UiError error) -> O
     return Some(error);
 }
 
-struct UiDocument::MeasureContext final : LayoutMeasureContext {
+struct UiDocument::MeasureContext final : DocumentMeasureContext<LayoutMeasureContext> {
     UiDocument &document;
     Node &node;
     UiId id;
     bool intrinsic;
     detail::DocumentVector<bool> visited { detail::document_allocator() };
-    Option<UiError> error;
     MeasureContext(UiDocument &d, Node &n, UiId i, bool probe)
-        : document(d), node(n), id(i), intrinsic(probe) {
+        : DocumentMeasureContext(d.measure_padding_), document(d), node(n), id(i), intrinsic(probe) {
         for (usize j {}; j < node.children.len(); ++j)
             visited.push(false);
     }
@@ -163,6 +162,15 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
     }
     auto child_parent_data(usize index) const -> const ParentData * override {
         return index < node.children.len() ? &document.resolve(node.children[index])->parent_data : nullptr;
+    }
+    auto measure_child_with_padding(usize index, LayoutConstraints constraints, const PaddingValues &key, Insets value)
+        -> Result<Size, UiError> override {
+        if (!key.is_measured() || !value.valid_padding()) {
+            error = Some(UiError::InvalidValue);
+            return Err(*error);
+        }
+        DocumentPaddingScope scope(padding, padding.extend(Some(PaddingValues(key)), value));
+        return measure_child(index, constraints);
     }
     auto measure_child(usize index, LayoutConstraints constraints) -> Result<Size, UiError> override {
         if (error.is_some() && *error != UiError::LayoutPending)
@@ -201,6 +209,7 @@ struct UiDocument::MeasureContext final : LayoutMeasureContext {
     auto measure_intrinsic_child(usize index, LayoutConstraints constraints) -> Result<Size, UiError> override {
         if (index >= child_count() || !constraints.valid())
             return Err(UiError::InvalidValue);
+        reads_padding = true;
         return document.measure_intrinsic(node.children[index], constraints);
     }
     auto subcompose_measurements(LayoutMeasurements measurements) -> Result<empty, UiError> override {
@@ -336,6 +345,7 @@ struct UiDocument::ArrangeContext final : LayoutArrangeContext {
         placement.slot.x += padding;
         placement.slot.y += padding;
         auto child = node.children[index];
+        DocumentPaddingScope scope(document.measure_padding_, document.resolve(child)->measure_padding);
         error = document.measure(child,
                                  { Some(placement.local_size.width), Some(placement.local_size.height), placement.local_size.width, placement.local_size.height });
         if (error.is_none())
@@ -404,17 +414,17 @@ struct UiDocument::MeasureDraft {
         return staged && staged->modifiers ? staged->modifiers->len() : node ? node->modifiers.len()
                                                                              : usize();
     }
-    struct ModifierContext final : ModifierMeasureContext {
+    struct ModifierContext final : DocumentModifierMeasure {
         MeasureDraft &draft;
         UiId id;
         usize next;
         NodeStateKey key;
         bool called {};
-        Option<UiError> error;
         ModifierContext(MeasureDraft &owner, UiId node, usize index, NodeStateKey role)
-            : draft(owner), id(node), next(index), key(role) {}
+            : DocumentModifierMeasure(owner.document.measure_padding_), draft(owner), id(node), next(index), key(role) {}
         auto node_id() const -> UiId override { return id; }
         auto role() const -> NodeStateKey override { return key; }
+        auto measuring_intrinsics() const -> bool override { return true; }
         auto measure_content(LayoutConstraints limits) -> Result<Size, UiError> override {
             if (called || !limits.valid()) {
                 error = Some(UiError::InvalidValue);
@@ -678,6 +688,8 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
             return fail(LayoutIssue::Strategy, "missing_strategy"_str);
         MeasureContext context(*this, *node, id, intrinsic);
         auto result = (*node->layout_strategy)->measure(context, inner);
+        if (!intrinsic)
+            node->subtree_reads_padding |= context.reads_padding;
         if (context.error.is_some())
             return Err(*context.error);
         if (result.is_err())
@@ -834,22 +846,36 @@ auto UiDocument::measure(UiId id, LayoutConstraints available) -> Option<UiError
     if (++layout_work_ > 1'000'000)
         return layout_failure({ id, LayoutIssue::Limit, "measure"_str, "work_limit"_str }, UiError::Limit);
     auto &node = *resolve(id);
-    if (!node.measure_dirty && node.measure_constraints == Some(available)) {
+    if (!node.measure_dirty && node.measure_constraints == Some(available) &&
+        (!node.subtree_reads_padding || node.measure_padding == measure_padding_)) {
         ++stats_.measure_cache_hits;
-        return None();
+    } else {
+        node.measure_dirty = true;
+        node.arrange_dirty = true;
+        node.subtree_reads_padding = false;
+        auto observation = observe_phase(id, UiPhase::Measure);
+        ++stats_.measurements;
+        auto measured = measure_node(id, available, false);
+        if (measured.is_err())
+            return Some(measured.unwrap_err());
+        if (auto error = observation.finish())
+            return error;
+        node.desired = measured.unwrap();
+        node.measure_constraints = Some(available);
+        node.measure_dirty = false;
     }
-    node.measure_dirty = true;
-    node.arrange_dirty = true;
-    auto observation = observe_phase(id, UiPhase::Measure);
-    ++stats_.measurements;
-    auto measured = measure_node(id, available, false);
-    if (measured.is_err())
-        return Some(measured.unwrap_err());
-    if (auto error = observation.finish())
-        return error;
-    node.desired = measured.unwrap();
-    node.measure_constraints = Some(available);
-    node.measure_dirty = false;
+    node.measure_padding = measure_padding_;
+    // A cache hit can contribute a dependency to a newly measured or reparented ancestor.
+    if (node.subtree_reads_padding) {
+        auto parent = node.parent;
+        while (parent) {
+            auto &ancestor = *resolve(*parent);
+            if (ancestor.subtree_reads_padding)
+                break;
+            ancestor.subtree_reads_padding = true;
+            parent = ancestor.parent;
+        }
+    }
     return None();
 }
 
@@ -857,7 +883,8 @@ auto UiDocument::measure_intrinsic(UiId id, LayoutConstraints available) -> Resu
     if (++layout_work_ > 1'000'000)
         return Err(UiError::Limit);
     auto &node = *resolve(id);
-    if (node.intrinsic_size && (*node.intrinsic_size)->constraints == available) {
+    if (node.intrinsic_size && (*node.intrinsic_size)->constraints == available &&
+        (*node.intrinsic_size)->padding == measure_padding_) {
         ++stats_.measure_cache_hits;
         return Ok(Size((*node.intrinsic_size)->size));
     }
@@ -868,10 +895,11 @@ auto UiDocument::measure_intrinsic(UiId id, LayoutConstraints available) -> Resu
         return measured;
     if (auto error = observation.finish())
         return Err(*error);
+    DocumentIntrinsicSize cache { available, *measured, measure_padding_ };
     if (node.intrinsic_size)
-        **node.intrinsic_size = { available, *measured };
+        **node.intrinsic_size = rstd::move(cache);
     else
-        node.intrinsic_size = Some(detail::document_box<DocumentIntrinsicSize>(DocumentIntrinsicSize { available, *measured }));
+        node.intrinsic_size = Some(detail::document_box<DocumentIntrinsicSize>(rstd::move(cache)));
     return measured;
 }
 
@@ -1098,6 +1126,7 @@ auto UiDocument::arrange(UiId id, Rect slot, Option<LayoutPlacement> mapped,
     auto height = bounded(vertical_stretch ? slot.height : node.desired.height, min_height, max_height);
     if (node.desired.width > width || node.desired.height > height ||
         (horizontal_stretch && node.desired.width != width) || (vertical_stretch && node.desired.height != height)) {
+        DocumentPaddingScope scope(measure_padding_, node.measure_padding);
         auto error = measure(id,
                              { Some(width), max_height, constrain(previous.min_width, Some(width)), constrain(previous.min_height, max_height) });
         if (error.is_some())

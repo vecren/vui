@@ -1,5 +1,6 @@
 export module vui:layout.protocol;
 import :layout.types;
+export import :layout.padding;
 import :layout.parent_data;
 import :text.types;
 import :text.links;
@@ -12,7 +13,7 @@ struct LayoutPlacement {
     Transform local_to_slot;
     auto valid() const -> bool { return slot.valid() && local_size.valid() && local_to_slot.valid(); }
 };
-class LayoutMeasureContext {
+class LayoutMeasureContext : public PaddingContext {
   public:
     virtual ~LayoutMeasureContext() = default;
     virtual auto node_id() const -> UiId = 0;
@@ -29,6 +30,10 @@ class LayoutMeasureContext {
         return data ? data->get(key) : nullptr;
     }
     virtual auto measure_child(usize, LayoutConstraints) -> Result<Size, UiError> = 0;
+    virtual auto measure_child_with_padding(usize, LayoutConstraints, const PaddingValues &, Insets)
+        -> Result<Size, UiError> {
+        return Err(UiError::InvalidValue);
+    }
     // Retain a hidden child without measuring its subtree.
     virtual auto skip_hidden_child(usize) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual auto measuring_intrinsics() const -> bool { return false; }

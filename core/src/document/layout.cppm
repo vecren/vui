@@ -1,5 +1,7 @@
 export module vui:document.layout;
 import :document.memory;
+import :layout.protocol;
+import :modifier.protocol;
 import :node.types;
 import :layout.types;
 import :document.snapshot;
@@ -10,6 +12,88 @@ using namespace rstd::literals;
 using rstd::rc::Rc;
 
 namespace vui {
+class DocumentPadding {
+    struct Entry {
+        Rc<Entry> parent;
+        Option<PaddingValues> key;
+        Insets value;
+        Entry(const Rc<Entry> &ancestor, Option<PaddingValues> source, Insets padding)
+            : parent(ancestor), key(rstd::move(source)), value(padding) {}
+        Entry(const Entry &) = delete;
+        auto operator=(const Entry &) -> Entry & = delete;
+    };
+    Rc<Entry> head_;
+
+  public:
+    auto consumed() const -> Insets {
+        for (auto entry = head_.get(); entry; entry = entry->parent.get())
+            if (!entry->key)
+                return entry->value;
+        return {};
+    }
+    auto measured(const PaddingValues &key) const -> Option<Insets> {
+        for (auto entry = head_.get(); entry; entry = entry->parent.get())
+            if (entry->key && *entry->key == key)
+                return Some(Insets(entry->value));
+        return None();
+    }
+    auto extend(Option<PaddingValues> key, Insets value) const -> DocumentPadding {
+        DocumentPadding result;
+        result.head_ = rstd::rc::make_rc_in<Entry>(detail::document_allocator(), head_, rstd::move(key), value);
+        return result;
+    }
+    auto operator==(const DocumentPadding &other) const -> bool {
+        auto a = head_.get(), b = other.head_.get();
+        while (a != b) {
+            if (!a || !b || a->key != b->key || a->value != b->value)
+                return false;
+            a = a->parent.get();
+            b = b->parent.get();
+        }
+        return true;
+    }
+};
+
+struct DocumentPaddingScope {
+    DocumentPadding &current;
+    DocumentPadding saved;
+    DocumentPaddingScope(DocumentPadding &environment, DocumentPadding next)
+        : current(environment), saved(rstd::exchange(environment, rstd::move(next))) {}
+    ~DocumentPaddingScope() { current = rstd::move(saved); }
+};
+
+template <class Base>
+struct DocumentMeasureContext : Base {
+    DocumentPadding &padding;
+    Option<UiError> error;
+    mutable bool reads_padding {};
+    explicit DocumentMeasureContext(DocumentPadding &environment) : padding(environment) {}
+    auto consumed_window_insets() const -> Insets override {
+        reads_padding = true;
+        return padding.consumed();
+    }
+    auto measured_padding(const PaddingValues &key) const -> Option<Insets> override {
+        reads_padding = true;
+        return padding.measured(key);
+    }
+};
+
+struct DocumentModifierMeasure : DocumentMeasureContext<ModifierMeasureContext> {
+    using DocumentMeasureContext::DocumentMeasureContext;
+    auto measure_content_consuming(LayoutConstraints limits, Insets value) -> Result<Size, UiError> override {
+        const auto prior = consumed_window_insets();
+        const auto total = prior + value;
+        if (!value.valid_padding() || !total.valid_padding()) {
+            error = Some(UiError::InvalidValue);
+            return Err(*error);
+        }
+        if (total == prior)
+            return measure_content(limits);
+        DocumentPaddingScope scope(padding, padding.extend(None(), total));
+        return measure_content(limits);
+    }
+};
+
 struct DocumentCrossAlignment {
     Alignment value;
     bool horizontal;

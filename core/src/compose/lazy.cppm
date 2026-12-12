@@ -23,6 +23,8 @@ struct LazyCacheWindow {
 struct LazyOptions {
     OptionalLazyState state;
     Insets padding;
+    // Resolved at measure time and added to padding without shrinking the scroll viewport.
+    PaddingValues content_padding;
     Scalar spacing {}, cross_spacing {};
     bool reverse_layout {}, user_scroll_enabled { true };
     ScrollMotionOptions motion { .enabled = true };

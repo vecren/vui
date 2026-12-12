@@ -38,6 +38,24 @@ enum class UiError {
 
 inline auto finite(Scalar value) -> bool { return rstd::f64(value).is_finite(); }
 
+struct Insets {
+    Scalar left {}, top {}, right {}, bottom {};
+    friend auto operator==(Insets, Insets) -> bool = default;
+    auto valid() const -> bool {
+        return finite(left) && finite(top) && finite(right) && finite(bottom) && left >= 0 && top >= 0 && right >= 0 &&
+               bottom >= 0;
+    }
+    auto valid_padding() const -> bool { return valid() && finite(left + right) && finite(top + bottom); }
+    friend auto operator+(Insets a, Insets b) -> Insets {
+        return { a.left + b.left, a.top + b.top, a.right + b.right, a.bottom + b.bottom };
+    }
+    auto exclude(Insets consumed) const -> Insets {
+        const auto remaining = [](Scalar amount, Scalar used) { return amount > used ? amount - used : Scalar(0); };
+        return { remaining(left, consumed.left), remaining(top, consumed.top),
+                 remaining(right, consumed.right), remaining(bottom, consumed.bottom) };
+    }
+};
+
 struct Point {
     Scalar x {}, y {};
     friend auto operator==(const Point &, const Point &) -> bool = default;

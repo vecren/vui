@@ -96,6 +96,7 @@ class UiDocument {
     detail::DocumentVector<UiId> pending_layout_;
     Option<UiId> layout_requester_;
     Serial layout_work_ {};
+    DocumentPadding measure_padding_;
     DocumentLayoutDiagnostics layout_diagnostics_;
     Size viewport_;
     Option<Box<TextService>> text_service_;

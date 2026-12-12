@@ -33,6 +33,8 @@ inline constexpr bool input_stable<Rect> = true;
 template <>
 inline constexpr bool input_stable<Insets> = true;
 template <>
+inline constexpr bool input_stable<PaddingValues> = true;
+template <>
 inline constexpr bool input_stable<Shape> = true;
 template <>
 inline constexpr bool input_stable<Transform> = true;

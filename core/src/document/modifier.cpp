@@ -4,15 +4,14 @@ import :document.memory;
 using namespace rstd::prelude;
 
 namespace vui {
-struct UiDocument::ModifierMeasure final : ModifierMeasureContext {
+struct UiDocument::ModifierMeasure final : DocumentModifierMeasure {
     UiDocument &document;
     UiId id;
     usize index;
     bool intrinsic;
     bool called {};
-    Option<UiError> error;
     ModifierMeasure(UiDocument &owner, UiId target, usize position, bool probe)
-        : document(owner), id(target), index(position), intrinsic(probe) {}
+        : DocumentModifierMeasure(owner.measure_padding_), document(owner), id(target), index(position), intrinsic(probe) {}
     auto node_id() const -> UiId override { return id; }
     auto role() const -> NodeStateKey override { return document.resolve(id)->modifiers[index].role; }
     auto measuring_intrinsics() const -> bool override { return intrinsic; }
@@ -48,8 +47,10 @@ auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constr
     if (result.is_err())
         return result;
     auto size = result.unwrap();
-    if (!intrinsic)
+    if (!intrinsic) {
+        node.subtree_reads_padding |= context.reads_padding;
         entry.desired = size;
+    }
     return result;
 }
 

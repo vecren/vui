@@ -23,6 +23,7 @@ namespace vui {
 struct DocumentIntrinsicSize {
     LayoutConstraints constraints;
     Size size;
+    DocumentPadding padding;
 };
 struct DocumentLayoutTextLinks {
     TextLinkProjection projection;
@@ -37,9 +38,10 @@ struct DocumentNode {
     detail::DocumentVector<UiId> children { detail::document_allocator() };
     Size measured, desired;
     Option<LayoutConstraints> measure_constraints;
+    DocumentPadding measure_padding;
     Option<detail::DocumentBox<DocumentIntrinsicSize>> intrinsic_size;
     bool measure_dirty { true }, arrange_dirty { true }, subtree_arrange_dirty { true };
-    bool pending_layout {}, constraint_conflict {};
+    bool pending_layout {}, constraint_conflict {}, subtree_reads_padding {};
     Option<Rect> arranged_slot;
     Option<DocumentCrossAlignment> arranged_cross_alignment;
     Option<detail::DocumentBox<rstd::dyn<Layout>>> layout_strategy;

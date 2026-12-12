@@ -271,6 +271,8 @@ const CompositionLocal<StableValue<Option<LazyPinTarget>>> lazy_parent_pin { Sta
 class LazyRuntime {
     LazyContent content_;
     LazyOptions options_;
+    Insets padding_;
+    bool has_main_axis_fill_ {};
     bool horizontal_ {};
     bool masonry_ {};
     Option<GridCells> grid_;
@@ -384,21 +386,19 @@ class LazyRuntime {
     }
     auto oriented(Scalar value) const -> Scalar { return options_.reverse_layout ? -value : value; }
     auto start_padding() const -> Scalar {
-        auto padding = options_.padding;
-        return options_.reverse_layout ? (horizontal_ ? padding.right : padding.bottom)
-                                       : (horizontal_ ? padding.left : padding.top);
+        return options_.reverse_layout ? (horizontal_ ? padding_.right : padding_.bottom)
+                                       : (horizontal_ ? padding_.left : padding_.top);
     }
     auto end_padding() const -> Scalar {
-        auto padding = options_.padding;
-        return options_.reverse_layout ? (horizontal_ ? padding.left : padding.top)
-                                       : (horizontal_ ? padding.right : padding.bottom);
+        return options_.reverse_layout ? (horizontal_ ? padding_.left : padding_.top)
+                                       : (horizontal_ ? padding_.right : padding_.bottom);
     }
     auto centered_line_start(Scalar viewport, Scalar extent) const -> Scalar {
         const auto before = options_.reverse_layout ? end_padding() : start_padding();
         return before + (viewport - start_padding() - end_padding() - extent) * .5;
     }
-    auto cross_start() const -> Scalar { return horizontal_ ? options_.padding.top : options_.padding.left; }
-    auto cross_end() const -> Scalar { return horizontal_ ? options_.padding.bottom : options_.padding.right; }
+    auto cross_start() const -> Scalar { return horizontal_ ? padding_.top : padding_.left; }
+    auto cross_end() const -> Scalar { return horizontal_ ? padding_.bottom : padding_.right; }
     auto size(Scalar along, Scalar across) const -> Size {
         return horizontal_ ? Size { along, across } : Size { across, along };
     }
@@ -2488,7 +2488,7 @@ class LazyRuntime {
         }
     }
 
-    auto item_constraints(Index index, Cell cell) const -> Result<LayoutConstraints, UiError> {
+    auto item_constraints(Index index, Cell cell) -> Result<LayoutConstraints, UiError> {
         const auto span_size = grid_            ? Some(slots_.extent(cell.lane, cell.span))
                                : cross_bounded_ ? Some(Scalar(cross_))
                                                 : None<Scalar>();
@@ -2511,9 +2511,10 @@ class LazyRuntime {
         };
         const auto width = parent_bounds_ ? parent_bounds_->max_width : None<Scalar>();
         const auto height = parent_bounds_ ? parent_bounds_->max_height : None<Scalar>();
-        if (!fill(metadata.fill_parent_max_width, width, options_.padding.left + options_.padding.right, constraints.min_width, constraints.max_width) ||
-            !fill(metadata.fill_parent_max_height, height, options_.padding.top + options_.padding.bottom, constraints.min_height, constraints.max_height))
+        if (!fill(metadata.fill_parent_max_width, width, padding_.left + padding_.right, constraints.min_width, constraints.max_width) ||
+            !fill(metadata.fill_parent_max_height, height, padding_.top + padding_.bottom, constraints.min_height, constraints.max_height))
             return Err(UiError::InvalidValue);
+        has_main_axis_fill_ |= horizontal_ ? metadata.fill_parent_max_width.is_some() : metadata.fill_parent_max_height.is_some();
         return Ok(constraints);
     }
 
@@ -2535,13 +2536,21 @@ class LazyRuntime {
     }
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
+        const auto padding = options_.padding + rstd_try(context.resolve_padding(options_.content_padding));
+        if (!padding.valid_padding())
+            return Err(UiError::InvalidValue);
+        const auto previous_main_padding = start_padding() + end_padding();
+        rebase_ |= padding_ != padding;
+        padding_ = padding;
         const auto cross_limit = horizontal_ ? limits.max_height : limits.max_width;
         const auto minimum = horizontal_ ? limits.min_height : limits.min_width;
         const auto requested_cross = cross_limit ? *cross_limit : minimum;
         const auto available = larger(0, requested_cross - cross_start() - cross_end());
         const auto parent_bounds = grid_ ? None<LayoutConstraints>() : context.parent_viewport_constraints();
         if (!geometry_ready_ || cross_ != available || cross_bounded_ != cross_limit.is_some() ||
-            parent_bounds_ != parent_bounds) {
+            parent_bounds_ != parent_bounds ||
+            (has_main_axis_fill_ && previous_main_padding != start_padding() + end_padding())) {
+            has_main_axis_fill_ = false;
             prefetch_constraints_changed_ = geometry_ready_;
             if (grid_) {
                 if (!cross_limit)
@@ -2796,7 +2805,7 @@ static auto make_lazy_layout(LazyOptions options, LazyContent content, bool hori
     auto &context = *compiler::context();
     const auto source = context.source();
     auto supplied = LazyStateAccess::take(options.state);
-    if (!options.padding.valid() || (options.cache_window && !options.cache_window->valid()) ||
+    if (!options.padding.valid_padding() || (options.cache_window && !options.cache_window->valid()) ||
         !finite(options.spacing) || !finite(options.cross_spacing) || !finite(options.estimated_extent) ||
         options.estimated_extent <= 0 || !options.max_materialized ||
         !valid_alignment(options.cross_alignment) || !valid_arrangement(options.main_arrangement) ||

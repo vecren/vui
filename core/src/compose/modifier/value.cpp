@@ -12,25 +12,31 @@ namespace vui::compose {
 namespace {
 struct Padding {
     using Node = Padding;
+    PaddingValues values;
     Insets insets;
 
     auto extent() const -> Size { return { insets.left + insets.right, insets.top + insets.bottom }; }
-    auto eq(const Padding &other) const noexcept -> bool { return insets == other.insets; }
+    auto eq(const Padding &other) const noexcept -> bool { return values == other.values; }
     auto ne(const Padding &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
-        node.insets = insets;
+        node.values = values;
         return Ok(empty {});
     }
 
     auto measure(ModifierMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
-        const auto total = extent();
+        auto resolved = context.resolve_padding(values);
+        if (resolved.is_err())
+            return Err(resolved.unwrap_err());
+        const auto total = Size { resolved->left + resolved->right, resolved->top + resolved->bottom };
         auto width = [total](Scalar length) { return max(Scalar(0), length - total.width); };
         auto height = [total](Scalar length) { return max(Scalar(0), length - total.height); };
         auto inner = context.measure_content({ limits.max_width.map(width), limits.max_height.map(height),
                                                width(limits.min_width), height(limits.min_height) });
         if (inner.is_err())
             return inner;
+        if (!context.measuring_intrinsics())
+            insets = *resolved;
         auto fit = [](Scalar outer, Scalar minimum, Option<Scalar> maximum) {
             outer = max(outer, minimum);
             return min(outer, maximum.unwrap_or(outer));
@@ -48,6 +54,32 @@ struct Padding {
         const auto y = offset(insets.top, total.height, size.height);
         const Size content { max(Scalar(0), size.width - total.width), max(Scalar(0), size.height - total.height) };
         return context.place_content({ { x, y, content.width, content.height }, content, {} });
+    }
+};
+
+struct ConsumeInsets {
+    using Node = ConsumeInsets;
+    PaddingValues values;
+    bool window;
+
+    auto eq(const ConsumeInsets &other) const noexcept -> bool { return window == other.window && values == other.values; }
+    auto ne(const ConsumeInsets &other) const noexcept -> bool { return !eq(other); }
+    auto create() const -> ComposeResult<Node> { return Ok(*this); }
+    auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
+        node = *this;
+        return Ok(empty {});
+    }
+
+    auto measure(ModifierMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
+        auto resolved = context.resolve_padding(values);
+        if (resolved.is_err())
+            return Err(resolved.unwrap_err());
+        const auto padding = window ? resolved->exclude(context.consumed_window_insets()) : *resolved;
+        return context.measure_content_consuming(limits, padding);
+    }
+
+    auto arrange(ModifierArrangeContext &context, Size size) -> Result<empty, UiError> {
+        return context.place_content({ { 0, 0, size.width, size.height }, size, {} });
     }
 };
 
@@ -151,10 +183,28 @@ auto Modifier::padding(Scalar amount) && -> Modifier {
 
 auto Modifier::padding(Insets insets) const & -> Modifier { return clone().padding(insets); }
 auto Modifier::padding(Insets insets) && -> Modifier {
-    const auto padding = Padding { insets };
-    if (!insets.valid() || !padding.extent().valid())
+    if (!insets.valid_padding())
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(padding);
+    return rstd::move(*this).padding(PaddingValues(insets));
+}
+
+auto Modifier::padding(PaddingValues values) const & -> Modifier { return clone().padding(rstd::move(values)); }
+auto Modifier::padding(PaddingValues values) && -> Modifier {
+    return rstd::move(*this).then(Padding { rstd::move(values), {} });
+}
+
+auto Modifier::consume_window_insets(Insets insets) const & -> Modifier { return clone().consume_window_insets(insets); }
+auto Modifier::consume_window_insets(Insets insets) && -> Modifier {
+    if (!insets.valid_padding())
+        fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
+    return rstd::move(*this).then(ConsumeInsets { PaddingValues(insets), true });
+}
+
+auto Modifier::consume_window_insets(PaddingValues padding) const & -> Modifier {
+    return clone().consume_window_insets(rstd::move(padding));
+}
+auto Modifier::consume_window_insets(PaddingValues padding) && -> Modifier {
+    return rstd::move(*this).then(ConsumeInsets { rstd::move(padding), false });
 }
 
 auto Modifier::background(Color color, Scalar radius) const & -> Modifier { return clone().background(color, radius); }

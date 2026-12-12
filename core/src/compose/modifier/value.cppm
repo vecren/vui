@@ -38,6 +38,13 @@ class Modifier {
     auto padding(Scalar amount) && -> Modifier;
     auto padding(Insets insets) const & -> Modifier;
     auto padding(Insets insets) && -> Modifier;
+    auto padding(PaddingValues values) const & -> Modifier;
+    auto padding(PaddingValues values) && -> Modifier;
+    // Window edges overlap. Applied padding advances the consumed distance.
+    auto consume_window_insets(Insets insets) const & -> Modifier;
+    auto consume_window_insets(Insets insets) && -> Modifier;
+    auto consume_window_insets(PaddingValues padding) const & -> Modifier;
+    auto consume_window_insets(PaddingValues padding) && -> Modifier;
     auto background(Color color, Scalar radius = 0) const & -> Modifier;
     auto background(Color color, Scalar radius = 0) && -> Modifier;
     auto clip(Scalar radius = 0) const & -> Modifier;
