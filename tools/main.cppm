@@ -428,11 +428,11 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         output.push_str(rstd::format("    {},\n", cxx_literal(bundle.locale.as_str())).as_str());
     output.push_str(
         "  };\n  return slice<ref<str>>::from_array(values);\n}\n"
-        "namespace local_detail {\n"
-        "inline auto selected_locale() -> usize {\n"
-        "  auto locale = vui::compose::current_locale();\n"
-        "  return locale ? vui::l10n::message_locale_index(supported_locales(), locale->message_locale.as_str()) : usize{};\n"
-        "}\n}\n"_str);
+        "export class Messages {\n"
+        "  usize index_;\n"
+        "public:\n"
+        "  explicit Messages(ref<str> locale) : index_(vui::l10n::message_locale_index(supported_locales(), locale)) {}\n"_str);
+    String accessors;
 
     Vec<Option<ref<str>>> integer_messages;
     integer_messages.resize(bundles.len(), {});
@@ -441,7 +441,8 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         if (id->starts_with("@"_str))
             continue;
         const auto message = value->as_str();
-        if (!name_valid(id, true) || id == "supported_locales"_str || id == "local_detail"_str || !message)
+        if (!name_valid(id, true) || id == "supported_locales"_str || id == "messages"_str ||
+            id == "Messages"_str || id == "index_"_str || !message)
             return Err(report_error(base, id, "expected a resource ID and a message string"_Str));
         auto parsed = parse_message(*message);
         if (!parsed)
@@ -454,19 +455,26 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         if (!base_code)
             return Err(report_error(base, id, base_code.unwrap_err()));
 
-        output.push_str(rstd::format("export inline auto {}(", id).as_str());
+        auto signature = rstd::format("auto {}(", id);
+        String arguments;
         bool has_integer = false;
         for (usize i {}; i < fields.len(); ++i) {
             const bool integer = fields[i].kind == ArgumentKind::Integer;
             has_integer |= integer;
-            output.push_str(rstd::format("{}{} value{}", i == usize() ? ""_str : ", "_str, integer ? "i64"_str : "ref<str>"_str, i).as_str());
+            const auto separator = i == usize() ? ""_str : ", "_str;
+            signature.push_str(rstd::format("{}{} value{}", separator, integer ? "i64"_str : "ref<str>"_str, i).as_str());
+            arguments.push_str(rstd::format("{}value{}", separator, i).as_str());
         }
-        output.push_str(") -> String {\n"_str);
+        output.push_str(signature.as_str());
+        output.push_str(") const -> String {\n"_str);
+        accessors.push_str(rstd::format("export [[vui::compose]] inline {}) -> String {{\n"
+                                        "  return messages().{}({});\n}}\n",
+                                        signature.as_str(), id, arguments.as_str()).as_str());
         const auto literal = fields.is_empty();
         if (literal)
             output.push_str("  static constexpr ref<str> messages[]{\n"_str);
         else
-            output.push_str("  String output;\n  switch (local_detail::selected_locale().to_primitive()) {\n"_str);
+            output.push_str("  String output;\n  switch (index_.to_primitive()) {\n"_str);
         const auto emit = [&](usize index, ref<str> code) {
             if (has_integer && !integer_messages[index])
                 integer_messages[index] = Some(ref<str>(id));
@@ -499,10 +507,15 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
             emit(i, code->as_str());
         }
         if (literal)
-            output.push_str("  };\n  return String::make(messages[local_detail::selected_locale().to_primitive()]);\n}\n"_str);
+            output.push_str("  };\n  return String::make(messages[index_.to_primitive()]);\n}\n"_str);
         else
             output.push_str("  }\n  return output;\n}\n"_str);
     }
+    output.push_str("};\nexport inline auto messages(ref<str> locale) -> Messages { return Messages(locale); }\n"
+                    "export [[vui::compose]] inline auto messages() -> Messages {\n"
+                    "  auto locale = vui::compose::current_locale();\n"
+                    "  return messages(locale.message_locale.as_str());\n}\n"_str);
+    output.push_str(accessors.as_str());
     for (usize i {}; i < bundles.len(); ++i) {
         if (auto id = integer_messages[i]) {
             const auto &bundle = bundles[i];

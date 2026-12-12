@@ -95,6 +95,7 @@ struct Color {
     static auto from_srgba(float r, float g, float b, float a = 1) -> rstd::Result<Color, UiError>;
     static auto from_srgba8(Index r, Index g, Index b, Index a = 255) -> rstd::Result<Color, UiError>;
     auto modulate(Color other) const -> Color { return { r * other.r, g * other.g, b * other.b, a * other.a }; }
+    auto opacity(float factor) const -> Color { return modulate({ factor, factor, factor, factor }); }
     friend auto operator==(const Color &, const Color &) -> bool = default;
 };
 enum class ShapeKind { Rectangle,
