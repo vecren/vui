@@ -923,6 +923,9 @@ class Composition {
     ~Composition();
     void close();
     template <class F>
+        requires requires(F &view, CompositionContext &context) {
+            { view(context) } -> rstd::mtp::convertible_to<Element>;
+        }
     auto set_content(F evaluate, rstd::source_location source = rstd::source_location::current())
         -> ComposeResult<empty> {
         if (!runtime_ || runtime_->signal->closed)

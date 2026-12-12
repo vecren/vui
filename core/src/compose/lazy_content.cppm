@@ -47,7 +47,70 @@ struct LazyGridSpanScope {
     Index max_current_line_span { 1 };
 };
 
+class LazyListScope;
+
+template <class F>
+concept LazyListDeclaration = requires(F &body, LazyListScope &scope) {
+    { body(scope) } -> rstd::mtp::same_as<void>;
+};
+
+struct LazyItemOptions {
+    Option<Key> key, content_type;
+    Index span { 1 };
+    Option<LazyItemAnimationOptions> animation;
+    Option<Scalar> fill_parent_max_width, fill_parent_max_height;
+    Option<Serial> measurement_revision;
+};
+
+template <class A>
+struct LazyItemsOptions {
+    OptionalAction<Key(A)> key, content_type;
+    OptionalAction<Index(A, LazyGridSpanScope)> span;
+    Option<LazyItemAnimationOptions> animation;
+    Option<Scalar> fill_parent_max_width, fill_parent_max_height;
+    OptionalAction<Serial(A)> measurement_revision;
+
+    auto has_metadata() const -> bool {
+        return key || content_type || animation || fill_parent_max_width || fill_parent_max_height || measurement_revision;
+    }
+
+    auto operator()(A value) const -> LazyItemInfo {
+        return { key ? Some((*key)(value)) : None<Key>(),
+                 content_type ? Some((*content_type)(value)) : None<Key>(),
+                 animation, fill_parent_max_width, fill_parent_max_height,
+                 measurement_revision ? Some((*measurement_revision)(value)) : None<Serial>() };
+    }
+};
+
+namespace detail {
+template <class F, class... A>
+concept LazyFactory = compiler::RemountBody<F, A...> || rstd::mtp::same_as<F, RemountContentFor<A...>>;
+
+template <class T, class A>
+auto lazy_sequence(const state::ValueSnapshot<Vec<T, A>> &data) -> const Vec<T, A> & {
+    return data.value();
+}
+
+template <class Sequence>
+auto lazy_sequence(const Rc<const Sequence> &data) -> const Sequence & {
+    return *data;
+}
+
+template <class D>
+using LazyValue = decltype(lazy_sequence(rstd::mtp::declval<const D &>())[usize()]);
+
+template <class D>
+concept LazyData = requires(const D &data) {
+    { lazy_sequence(data).len() } -> rstd::mtp::same_as<usize>;
+    requires rstd::mtp::is_ref_lv<LazyValue<D>> && rstd::mtp::is_const<rstd::mtp::rm_ref<LazyValue<D>>>;
+};
+
+template <class F, class D>
+concept LazyDataFactory = LazyData<D> && (LazyFactory<F, LazyValue<D>> || LazyFactory<F, Index, LazyValue<D>>);
+}
+
 class LazyContent {
+    friend class LazyListScope;
     using Builder = RemountContentFor<Index>;
     using Metadata = rstd::dyn<rstd::FnMut<LazyItemInfo(Index)>>;
     using Span = rstd::dyn<rstd::FnMut<Index(Index, LazyGridSpanScope)>>;
@@ -60,8 +123,7 @@ class LazyContent {
     auto writable_data() -> Data &;
     auto append(Index count, Builder, Option<Box<Metadata>>, Option<Box<Span>> = {}, bool sticky = false)
         -> ComposeResult<empty>;
-    auto append_item(Builder, Option<Key>, Option<Key>, Index span, bool sticky, Option<LazyItemAnimationOptions>)
-        -> ComposeResult<empty>;
+    auto append_item(Builder, LazyItemInfo, Index span, bool sticky) -> ComposeResult<empty>;
     auto insert_range(usize position, LazyRangeSpec spec) -> ComposeResult<empty>;
     auto interval(Index index) const -> const Interval *;
 
@@ -83,19 +145,69 @@ class LazyContent {
         });
     }
 
-    template <class T, class F>
-    static auto snapshot_builder(state::ValueSnapshot<Vec<T>> data, F body) -> Builder {
-        return Builder::from_checked([data, body = rstd::move(body)](CompositionContext &context, Index index) mutable {
-            return build_content(body, context, data.value()[usize(index)]);
-        });
+    template <class D, class F>
+    static auto items_builder(D data, F body) -> Builder {
+        if constexpr (rstd::mtp::same_as<D, Index>) {
+            if constexpr (rstd::mtp::same_as<F, Builder>)
+                return body;
+            else
+                return Builder::from_checked(rstd::move(body));
+        } else {
+            return Builder::from_checked([data = rstd::move(data), body = rstd::move(body)](
+                                             CompositionContext &context, Index index) mutable {
+                const auto &item = item_at(data, index);
+                if constexpr (detail::LazyFactory<F, Index, detail::LazyValue<D>>)
+                    return build_content(body, context, Index(index), item);
+                else
+                    return build_content(body, context, item);
+            });
+        }
     }
 
-    static auto indexed_builder(Builder body) -> Builder { return body; }
-    template <class F>
-    static auto indexed_builder(F body) -> Builder { return Builder::from_checked(rstd::move(body)); }
+    template <class D>
+    static auto item_at(const D &data, Index index) -> decltype(auto) {
+        if constexpr (rstd::mtp::same_as<D, Index>)
+            return index;
+        else
+            return detail::lazy_sequence(data)[usize(index)];
+    }
+
+    template <class D, class F, class M = empty, class S = empty>
+    auto append_items(D data, F body, M metadata = {}, S span = {}) -> ComposeResult<empty> {
+        Index count;
+        if constexpr (rstd::mtp::same_as<D, Index>) {
+            count = data;
+        } else {
+            if constexpr (requires { bool(data); })
+                if (!data)
+                    return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+            const auto length = detail::lazy_sequence(data).len();
+            if (length > usize(~Index {}))
+                return Err(ComposeError(ComposeStage::Limit));
+            count = Index(length.to_primitive());
+        }
+        if (!count)
+            return Ok(empty {});
+
+        Option<Box<Metadata>> describe;
+        Option<Box<Span>> measure;
+        if constexpr (!rstd::mtp::same_as<M, empty>)
+            describe = Some(Box<Metadata>::make([data, metadata = rstd::move(metadata)](Index index) mutable -> LazyItemInfo {
+                return metadata(item_at(data, index));
+            }));
+        if constexpr (!rstd::mtp::same_as<S, empty>)
+            measure = Some(Box<Span>::make([data, span = rstd::move(span)](Index index, LazyGridSpanScope scope) mutable -> Index {
+                return span(item_at(data, index), scope);
+            }));
+        return append(count, items_builder(rstd::move(data), rstd::move(body)),
+                      rstd::move(describe), rstd::move(measure));
+    }
 
   public:
     LazyContent();
+    template <LazyListDeclaration F>
+    LazyContent([[clang::annotate("vui.compose.declaration.v1")]] F &&body,
+                rstd::source_location source = rstd::source_location::current());
     LazyContent(const LazyContent &);
     LazyContent(LazyContent &&) noexcept;
     auto operator=(const LazyContent &) -> LazyContent &;
@@ -121,7 +233,8 @@ class LazyContent {
                        Option<LazyItemAnimationOptions> animation = {}) -> ComposeResult<empty>;
 
     template <class F>
-    auto range(Key key, F build, Option<LazyRangeDecoration> decoration = {}) -> ComposeResult<empty> {
+    auto range(Key key, [[clang::annotate("vui.compose.declaration.v1")]] F build,
+               Option<LazyRangeDecoration> decoration = {}) -> ComposeResult<empty> {
         if (decoration && (!decoration->color.valid() || !decoration->radii.valid() ||
                            !finite(decoration->trailing_outset) || decoration->trailing_outset < 0))
             return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
@@ -134,96 +247,185 @@ class LazyContent {
     }
 
     template <class F>
-        requires compiler::RemountBody<F>
-    auto item([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, Option<Key> key = {},
+        requires detail::LazyFactory<F>
+    auto item([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                clang::annotate("vui.compose.remount.v1")]] F content, Option<Key> key = {},
               Option<Key> content_type = {}, Index span = 1, Option<LazyItemAnimationOptions> animation = {})
         -> ComposeResult<empty> {
-        return append_item(single_builder(rstd::move(content), count()), rstd::move(key), rstd::move(content_type), span, false, animation);
+        return append_item(single_builder(rstd::move(content), count()),
+                           { rstd::move(key), rstd::move(content_type), animation }, span, false);
     }
 
     template <class F>
-        requires(compiler::RemountBody<F, Index> || compiler::RemountBody<F> || rstd::mtp::same_as<F, Builder>)
-    auto sticky_header([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, Option<Key> key = {},
-                       Option<Key> content_type = {}, Option<LazyItemAnimationOptions> animation = {})
+        requires(detail::LazyFactory<F, Index> || detail::LazyFactory<F>)
+    auto sticky_header([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                         clang::annotate("vui.compose.remount.v1")]] F content,
+                       Option<Key> key = {}, Option<Key> content_type = {}, Option<LazyItemAnimationOptions> animation = {})
         -> ComposeResult<empty> {
-        return append_item(single_builder(rstd::move(content), count()), rstd::move(key), rstd::move(content_type), 0, true, animation);
+        return append_item(single_builder(rstd::move(content), count()),
+                           { rstd::move(key), rstd::move(content_type), animation }, 0, true);
     }
 
-    template <class F>
-        requires(compiler::RemountBody<F, Index> || rstd::mtp::same_as<F, Builder>)
-    auto items(Index count, [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content) -> ComposeResult<empty> {
-        if (!count)
-            return Ok(empty {});
-        return append(count, indexed_builder(rstd::move(content)), {});
-    }
-
-    template <class F, class M>
-        requires(compiler::RemountBody<F, Index> || rstd::mtp::same_as<F, Builder>)
-    auto items(Index count, [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, M metadata)
+    template <class F, class M = empty, class S = empty>
+        requires detail::LazyFactory<F, Index>
+    auto items(Index count,
+               [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                 clang::annotate("vui.compose.remount.v1")]] F content,
+               [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] M metadata = {},
+               [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] S span = {})
         -> ComposeResult<empty> {
-        if (!count)
-            return Ok(empty {});
-        return append(count, indexed_builder(rstd::move(content)), Some(Box<Metadata>::make(rstd::move(metadata))));
+        return append_items(count, rstd::move(content), rstd::move(metadata), rstd::move(span));
     }
 
-    template <class F, class M, class S>
-        requires(compiler::RemountBody<F, Index> || rstd::mtp::same_as<F, Builder>)
-    auto items(Index count, [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, M metadata, S span)
+    template <class D, class F, class M = empty, class S = empty>
+        requires detail::LazyDataFactory<F, D>
+    auto items([[clang::annotate("vui.compose.remount.data.v1")]] D data,
+               [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                 clang::annotate("vui.compose.remount.v1")]] F content,
+               [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] M metadata = {},
+               [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] S span = {})
         -> ComposeResult<empty> {
-        if (!count)
-            return Ok(empty {});
-        return append(count, indexed_builder(rstd::move(content)), Some(Box<Metadata>::make(rstd::move(metadata))), Some(Box<Span>::make(rstd::move(span))));
-    }
-
-    template <class T, class F, class M>
-        requires(compiler::RemountBody<F, const T &> || rstd::mtp::same_as<F, RemountContentFor<const T &>>)
-    auto items([[clang::annotate("vui.compose.remount.data.v1")]] state::ValueSnapshot<Vec<T>> data,
-               [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, M metadata)
-        -> ComposeResult<empty> {
-        const auto size = data.value().len();
-        if (size > usize(~Index {}))
-            return Err(ComposeError(ComposeStage::Limit));
-        if (size == usize())
-            return Ok(empty {});
-        auto describe = Box<Metadata>::make([data, metadata = rstd::move(metadata)](Index index) mutable {
-            return metadata(data.value()[usize(index)]);
-        });
-        return append(Index(size.to_primitive()), snapshot_builder(data, rstd::move(content)), Some(rstd::move(describe)));
-    }
-
-    template <class T, class F, class M, class S>
-        requires(compiler::RemountBody<F, const T &> || rstd::mtp::same_as<F, RemountContentFor<const T &>>)
-    auto items([[clang::annotate("vui.compose.remount.data.v1")]] state::ValueSnapshot<Vec<T>> data,
-               [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content, M metadata,
-               S span) -> ComposeResult<empty> {
-        const auto size = data.value().len();
-        if (size > usize(~Index {}))
-            return Err(ComposeError(ComposeStage::Limit));
-        if (size == usize())
-            return Ok(empty {});
-        auto describe = Box<Metadata>::make([data, metadata = rstd::move(metadata)](Index index) mutable {
-            return metadata(data.value()[usize(index)]);
-        });
-        auto measure_span =
-            Box<Span>::make([data, span = rstd::move(span)](Index index, LazyGridSpanScope scope) mutable {
-                return span(data.value()[usize(index)], scope);
-            });
-        return append(Index(size.to_primitive()), snapshot_builder(data, rstd::move(content)), Some(rstd::move(describe)), Some(rstd::move(measure_span)));
-    }
-
-    template <class T, class F>
-        requires(compiler::RemountBody<F, const T &> || rstd::mtp::same_as<F, RemountContentFor<const T &>>)
-    auto items([[clang::annotate("vui.compose.remount.data.v1")]] state::ValueSnapshot<Vec<T>> data,
-               [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.remount.v1")]] F content)
-        -> ComposeResult<empty> {
-        const auto size = data.value().len();
-        if (size > usize(~Index {}))
-            return Err(ComposeError(ComposeStage::Limit));
-        if (size == usize())
-            return Ok(empty {});
-        return append(Index(size.to_primitive()), snapshot_builder(data, rstd::move(content)), {});
+        return append_items(rstd::move(data), rstd::move(content), rstd::move(metadata), rstd::move(span));
     }
 };
+
+class LazyListScope {
+    friend class LazyContent;
+    LazyContent &content_;
+    explicit LazyListScope(LazyContent &content) : content_(content) {}
+
+    template <class F>
+    void add_item(F content, LazyItemInfo info, Index span, bool sticky, rstd::source_location source) {
+        auto builder = LazyContent::single_builder(rstd::move(content), count());
+        require(content_.append_item(rstd::move(builder), rstd::move(info), span, sticky), source);
+    }
+
+    template <class D, class A, class F>
+    void add_items(D data, LazyItemsOptions<A> options, F content, rstd::source_location source) {
+        if (options.animation && !options.animation->valid())
+            fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
+        auto span = rstd::move(options.span).into_option();
+        auto add = [&](auto metadata) {
+            if (span)
+                return content_.append_items(rstd::move(data), rstd::move(content),
+                                             rstd::move(metadata), rstd::move(*span));
+            return content_.append_items(rstd::move(data), rstd::move(content), rstd::move(metadata));
+        };
+        require(options.has_metadata() ? add(rstd::move(options)) : add(empty {}), source);
+    }
+
+    template <class F>
+    void add_range(Key key, Option<LazyRangeDecoration> decoration, F &body, rstd::source_location source) {
+        require(content_.range(rstd::move(key), [&](LazyContent &) -> ComposeResult<empty> {
+            body(*this);
+            return Ok(empty {});
+        }, rstd::move(decoration)), source);
+    }
+
+  public:
+    LazyListScope(const LazyListScope &) = delete;
+    auto operator=(const LazyListScope &) -> LazyListScope & = delete;
+
+    auto count() const -> Index { return content_.count(); }
+
+    template <class F>
+        requires detail::LazyFactory<F>
+    void item([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                clang::annotate("vui.compose.remount.v1")]] F content,
+              rstd::source_location source = rstd::source_location::current()) {
+        add_item(rstd::move(content), {}, 1, false, source);
+    }
+    template <class F>
+        requires detail::LazyFactory<F>
+    void item(LazyItemOptions options,
+              [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                clang::annotate("vui.compose.remount.v1")]] F content,
+              rstd::source_location source = rstd::source_location::current()) {
+        add_item(rstd::move(content),
+                 { rstd::move(options.key), rstd::move(options.content_type), options.animation,
+                   options.fill_parent_max_width, options.fill_parent_max_height, options.measurement_revision },
+                 options.span, false, source);
+    }
+
+    template <class F>
+        requires(detail::LazyFactory<F, Index> || detail::LazyFactory<F>)
+    void sticky_header([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                         clang::annotate("vui.compose.remount.v1")]] F content,
+                       rstd::source_location source = rstd::source_location::current()) {
+        add_item(rstd::move(content), {}, 0, true, source);
+    }
+    template <class F>
+        requires(detail::LazyFactory<F, Index> || detail::LazyFactory<F>)
+    void sticky_header(LazyItemInfo options,
+                       [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                         clang::annotate("vui.compose.remount.v1")]] F content,
+                       rstd::source_location source = rstd::source_location::current()) {
+        add_item(rstd::move(content), rstd::move(options), 0, true, source);
+    }
+
+    template <class F>
+        requires detail::LazyFactory<F, Index>
+    void items(Index count,
+               [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                 clang::annotate("vui.compose.remount.v1")]] F content,
+               rstd::source_location source = rstd::source_location::current()) {
+        require(content_.append_items(count, rstd::move(content)), source);
+    }
+    template <class F>
+        requires detail::LazyFactory<F, Index>
+    void items(Index count, LazyItemsOptions<Index> options,
+               [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                 clang::annotate("vui.compose.remount.v1")]] F content,
+               rstd::source_location source = rstd::source_location::current()) {
+        add_items(count, rstd::move(options), rstd::move(content), source);
+    }
+
+    template <class D, class F>
+        requires detail::LazyDataFactory<F, D>
+    void items([[clang::annotate("vui.compose.remount.data.v1")]] D data,
+               [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                 clang::annotate("vui.compose.remount.v1")]] F content,
+               rstd::source_location source = rstd::source_location::current()) {
+        require(content_.append_items(rstd::move(data), rstd::move(content)), source);
+    }
+    template <class D, class F>
+        requires detail::LazyDataFactory<F, D>
+    void items([[clang::annotate("vui.compose.remount.data.v1")]] D data,
+               LazyItemsOptions<detail::LazyValue<D>> options,
+               [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
+                 clang::annotate("vui.compose.remount.v1")]] F content,
+               rstd::source_location source = rstd::source_location::current()) {
+        add_items(rstd::move(data), rstd::move(options), rstd::move(content), source);
+    }
+
+    template <LazyListDeclaration F>
+    void range(Key key, [[clang::annotate("vui.compose.declaration.v1")]] F &&body,
+               rstd::source_location source = rstd::source_location::current()) {
+        add_range(rstd::move(key), {}, body, source);
+    }
+    template <LazyListDeclaration F>
+    void range(Key key, Option<LazyRangeDecoration> decoration,
+               [[clang::annotate("vui.compose.declaration.v1")]] F &&body,
+               rstd::source_location source = rstd::source_location::current()) {
+        add_range(rstd::move(key), rstd::move(decoration), body, source);
+    }
+};
+
+template <LazyListDeclaration F>
+LazyContent::LazyContent(F &&body, rstd::source_location source) : LazyContent() {
+    LazyListScope scope(*this);
+    try {
+        body(scope);
+    } catch (ComposeError &error) {
+        fail(rstd::move(error), source);
+    }
+}
+
+template <LazyListDeclaration F>
+auto lazy_content([[clang::annotate("vui.compose.declaration.v1")]] F &&body,
+                  rstd::source_location source = rstd::source_location::current()) -> LazyContent {
+    return LazyContent(rstd::forward<F>(body), source);
+}
 
 } // namespace vui::compose
 

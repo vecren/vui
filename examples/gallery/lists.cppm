@@ -115,12 +115,16 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
                             .style(NodeStyleBuilder{}.vertical(Alignment::Center).hit_test_visible(false).build())
                             .gap(2);
             auto check = label(active ? "✓"_str : ""_str, 15, foreground, true).style(label_style().width(15).build());
-            auto heading = cx::Row{rstd::move(check), rstd::move(title)}.gap(5).style(
-                NodeStyleBuilder{}.vertical(Alignment::Center).hit_test_visible(false).build());
+            auto heading = cx::Row{rstd::move(check), rstd::move(title)}
+                               .gap(5)
+                               .align_y(Alignment::Center)
+                               .hit_test_visible(false);
             auto select = finished_button(
                               rstd::move(heading), [rows, id = level.id] { rows->selected.set(id).unwrap(); },
                               ButtonStyleBuilder{button_style()}.normal(white(0)).focused(white(0)).build(), false)
-                              .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).min_height(42).padding(6).build())
+                              .align_x(Alignment::Stretch)
+                              .min_height(42)
+                              .padding(6)
                               .weight(1);
             auto semantics = Button::default_semantics();
             semantics.label = rstd::move(name);
@@ -133,15 +137,12 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
             return cx::Row{cx::with_semantics(rstd::move(select), rstd::move(semantics)),
                            detail_button(expanded, open, level.id),
                            action_menu(cx::Key{level.id}, "Level actions"_str, rstd::move(actions))}
+                .style(NodeStyleBuilder{}.background(active ? selected_surface : white(.014f)).radius(8).build())
+                .align_x(Alignment::Stretch)
+                .min_height(44)
+                .padding(3)
                 .gap(3)
-                .style(NodeStyleBuilder{}
-                           .horizontal(Alignment::Stretch)
-                           .min_height(44)
-                           .padding(3)
-                           .background(active ? selected_surface : white(.014f))
-                           .radius(8)
-                           .hit_self(false)
-                           .build());
+                .hit_self(false);
         });
 }
 
@@ -151,60 +152,59 @@ struct LevelMatch {
 
 struct LevelContent {
     cx::LazyContent lazy;
-    Rc<Vec<LevelMatch>> matches{rstd::rc::make_rc<Vec<LevelMatch>>()};
+    Rc<const Vec<LevelMatch>> matches;
 };
 
 auto level_content(cx::Borrowed<LevelRows> rows, state::ValueSnapshot<Vec<Level>> levels, ref<str> filter)
     -> LevelContent {
-    LevelContent content;
     const auto data = levels.value().as_slice();
     const auto count = Index(data.len().to_primitive());
-    for (Index section{}; section < count; section += levels_per_section) {
-        const auto end = rstd::min(section + levels_per_section, count);
-        const auto first_match = content.matches->len();
-        const auto first_item = content.lazy.count() + 1;
-        for (Index index = section; index < end; ++index) {
-            if (matches_level(data[usize(index)].id, filter)) {
-                const auto local = Index((content.matches->len() - first_match).to_primitive());
-                content.matches.get()->push({index, first_item + local});
+    auto visible = rstd::rc::make_rc<Vec<LevelMatch>>();
+    auto content = cx::lazy_content([&](cx::LazyListScope &list) {
+        for (Index section{}; section < count; section += levels_per_section) {
+            const auto end = rstd::min(section + levels_per_section, count);
+            const auto first_match = visible->len();
+            const auto first_item = list.count() + 1;
+            for (Index index = section; index < end; ++index) {
+                if (matches_level(data[usize(index)].id, filter)) {
+                    const auto local = Index((visible->len() - first_match).to_primitive());
+                    visible.get()->push({index, first_item + local});
+                }
             }
-        }
-        const auto matches = Index((content.matches->len() - first_match).to_primitive());
-        if (!matches)
-            continue;
+            const auto matches = Index((visible->len() - first_match).to_primitive());
+            if (!matches)
+                continue;
 
-        auto title = rstd::format("Levels {:04}-{:04}", section + 1, end);
-        auto key = cx::Key{title.as_str()};
-        cx::require(content.lazy.sticky_header([title = rstd::move(title)] {
-                                                   return cx::Stack{label(title.as_str(), 13, foreground, true)}.style(
-                                                       NodeStyleBuilder{}
-                                                           .horizontal(Alignment::Stretch)
-                                                           .height(section_header_height)
-                                                           .padding(8)
-                                                           .background(field_surface)
-                                                           .radius(6)
-                                                           .build());
-                                               },
-                                               Some(rstd::move(key))));
-        auto level_at = [levels, visible = content.matches, first_match](Index index) {
-            return levels.value()[usize((*visible)[first_match + usize(index)].model)];
-        };
-        cx::require(content.lazy.items(
-            matches,
-            [rows, level_at, matches](Index index) {
-                const auto previous = index ? Some(level_at(index - 1).id) : None<Serial>();
-                const auto next = index + 1 < matches ? Some(level_at(index + 1).id) : None<Serial>();
-                return level_item(rows, level_at(index), previous, next);
-            },
-            [level_at](Index index) {
-                const auto level = level_at(index);
-                return cx::LazyItemInfo{.key = Some(cx::Key{level.id}),
-                                        .content_type = Some(cx::Key{Serial(level.bonus)}),
-                                        .animation = Some(cx::LazyItemAnimationOptions{})};
-            },
-            [](Index index, cx::LazyGridSpanScope span) { return index == 0 ? span.max_line_span : Index(1); }));
-    }
-    return content;
+            auto title = rstd::format("Levels {:04}-{:04}", section + 1, end);
+            auto key = cx::Key{title.as_str()};
+            list.sticky_header({.key = Some(rstd::move(key))}, [title = rstd::move(title)] {
+                return cx::Stack{label(title.as_str(), 13, foreground, true)}
+                    .style(NodeStyleBuilder{}.background(field_surface).radius(6).build())
+                    .align_x(Alignment::Stretch)
+                    .height(section_header_height)
+                    .padding(8);
+            });
+            auto level_at = [levels, items = visible.to_const(), first_match](Index index) {
+                return levels.value()[usize((*items)[first_match + usize(index)].model)];
+            };
+            list.items(
+                matches,
+                {
+                    .key = [level_at](Index index) { return cx::Key{level_at(index).id}; },
+                    .content_type = [level_at](Index index) { return cx::Key{Serial(level_at(index).bonus)}; },
+                    .span = [](Index index, cx::LazyGridSpanScope span) {
+                        return index == 0 ? span.max_line_span : Index(1);
+                    },
+                    .animation = Some(cx::LazyItemAnimationOptions{}),
+                },
+                [rows, level_at, matches](Index index) {
+                    const auto previous = index ? Some(level_at(index - 1).id) : None<Serial>();
+                    const auto next = index + 1 < matches ? Some(level_at(index + 1).id) : None<Serial>();
+                    return level_item(rows, level_at(index), previous, next);
+                });
+        }
+    });
+    return {rstd::move(content), visible.to_const()};
 }
 
 void jump_levels(cx::LazyState &state, const cx::LazyContent &content, slice<LevelMatch> matches) {
@@ -297,7 +297,9 @@ auto level_search(const TextEdit &model) -> cx::Element {
 auto level_view(cx::Borrowed<LevelRows> rows, String filter) -> cx::Element {
     const auto mode = cx::read(rows->mode.value());
     auto levels = cx::snapshot(rows->levels.value());
-    auto content = level_content(rows, levels, filter.as_str());
+    auto content = cx::remember({cx::by_identity(levels), filter.as_str()}, [&] {
+        return level_content(rows, levels, filter.as_str());
+    });
     auto view = cx::node(cx::Key{Serial(mode)});
     auto rail = cx::node();
     cx::effect({view, rail},
@@ -329,10 +331,10 @@ auto level_view(cx::Borrowed<LevelRows> rows, String filter) -> cx::Element {
                        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build())
                        .gap(4);
 
-    const cx::LazyOptions options{.spacing = 4, .cross_spacing = 6, .estimated_extent = 48};
+    const cx::LazyOptions options{.state = state, .spacing = 4, .cross_spacing = 6, .estimated_extent = 48};
     auto viewport = mode == LevelMode::Grid
-                        ? cx::lazy_vertical_grid(cx::GridCells::adaptive(190), rstd::move(content.lazy), options, state)
-                        : cx::lazy_column(rstd::move(content.lazy), options, state);
+                        ? cx::lazy_vertical_grid(cx::GridCells::adaptive(190), options, rstd::move(content.lazy))
+                        : cx::lazy_column(options, rstd::move(content.lazy));
     viewport = rstd::move(viewport).style(fill().build()).reference(view).weight(1);
 
     auto thumb_surface = cx::native(LayoutKind::Leaf)
@@ -351,7 +353,7 @@ auto level_view(cx::Borrowed<LevelRows> rows, String filter) -> cx::Element {
                        .build())
             .reference(rail),
         false);
-    auto body = cx::Row{rstd::move(viewport), rstd::move(scrollbar)}.gap(4).style(fill().hit_self(false).build());
+    auto body = cx::Row{rstd::move(viewport), rstd::move(scrollbar)}.style(fill().hit_self(false).build()).gap(4);
     auto empty = label("No matching levels"_str, 14, muted)
                      .style(label_style().horizontal(Alignment::Center).visible(!has_matches).build());
     auto list_panel = glass(LayoutKind::Stack, cx::elements({rstd::move(body), rstd::move(empty)}), {.opacity = .74f})

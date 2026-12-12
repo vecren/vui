@@ -22,6 +22,7 @@ constexpr llvm::StringLiteral event_marker = "vui.compose.event.v1";
 constexpr llvm::StringLiteral remount_marker = "vui.compose.remount.v1";
 constexpr llvm::StringLiteral remount_data_marker = "vui.compose.remount.data.v1";
 constexpr llvm::StringLiteral remount_type = "vui.compose.remount.type.v1";
+constexpr llvm::StringLiteral declaration_marker = "vui.compose.declaration.v1";
 constexpr llvm::StringLiteral synchronous_marker = "vui.compose.synchronous.v1";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
 constexpr llvm::StringLiteral call_marker = "vui.compose.call.v5";
@@ -192,7 +193,8 @@ class Consumer final : public clang::ASTConsumer {
     std::map<const clang::FunctionDecl *, Region> synchronous_regions_;
     enum class LambdaRole { Ordinary,
                             Content,
-                            Synchronous };
+                            Synchronous,
+                            Declaration };
     auto synchronous_region(const clang::FunctionDecl &function) const -> const Region * {
         auto found = synchronous_regions_.find(function.getCanonicalDecl());
         if (found != synchronous_regions_.end())
@@ -228,6 +230,10 @@ class Consumer final : public clang::ASTConsumer {
                     }
                     if (value.starts_with("vui.compose.deferred.v") && value != deferred_marker) {
                         diagnose(compiler_, parameter->getLocation(), "incompatible deferred callback protocol; rebuild its producer with this plugin");
+                        return false;
+                    }
+                    if (value.starts_with("vui.compose.declaration.v") && value != declaration_marker) {
+                        diagnose(compiler_, parameter->getLocation(), "incompatible declaration callback protocol; rebuild its producer with this plugin");
                         return false;
                     }
                     if (value.starts_with("vui.compose.synchronous.v") && value != synchronous_marker) {
@@ -563,9 +569,10 @@ class Consumer final : public clang::ASTConsumer {
             return;
         bool composed = content || compose || explicit_compose_context(*function);
         Region nested { site(parent), 0, composed, composed };
-        if (role == LambdaRole::Synchronous) {
-            nested.allow_element = parent.allow_element;
-            nested.context = parent.context;
+        if (role == LambdaRole::Synchronous || role == LambdaRole::Declaration) {
+            // Both run inline, but a declaration only registers factories for later composition.
+            nested.allow_element = role == LambdaRole::Synchronous && parent.allow_element;
+            nested.context = role == LambdaRole::Synchronous && parent.context;
             synchronous_regions_.try_emplace(function->getCanonicalDecl(), nested);
         }
         if (!function->isDependentContext() && processed_.insert(function).second) {
@@ -586,6 +593,12 @@ class Consumer final : public clang::ASTConsumer {
         } else if (content_parameter(callee, index)) {
             if (auto *expression = lambda(argument))
                 lambda_body(*expression, region, LambdaRole::Content);
+        } else if (parameter_annotation(callee, index, declaration_marker)) {
+            if (auto *expression = lambda(argument)) {
+                if (marked(*expression->getCallOperator(), compose_marker))
+                    diagnose(compiler_, argument->getExprLoc(), "lazy declarations cannot be compose functions");
+                lambda_body(*expression, region, LambdaRole::Declaration);
+            }
         } else if (parameter_annotation(callee, index, synchronous_marker)) {
             if (auto *expression = lambda(argument))
                 lambda_body(*expression, region, LambdaRole::Synchronous);

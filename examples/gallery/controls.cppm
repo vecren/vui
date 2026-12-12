@@ -396,7 +396,7 @@ auto order_preview(ref<str> name, const cx::Modifier &frame, bool padding_first)
         .then(cx::clickable([clicks] {
             clicks.update([](unsigned count) { return count + 1; }).unwrap();
         }));
-    const auto padding = cx::Modifier {}.padding(12);
+    const auto padding = cx::Modifier {}.padding(Insets { 16, 12, 16, 12 });
     const auto chain = frame.then(padding_first ? padding.then(fill_and_click) : fill_and_click.then(padding));
     auto target = cx::Stack { button_label(caption.as_str()).align_y(Alignment::Center) }
                       .style(NodeStyleBuilder {}.height(64).horizontal(Alignment::Stretch).hit_self(false).build())

@@ -68,9 +68,14 @@ enum class ModifierKind {
     OuterChain,
     Focus,
     LinearLayout,
+    Arrangement,
+    CrossAxisAlignment,
     Weight,
     Width,
     Height,
+    MinWidth,
+    MinHeight,
+    MaxWidth,
     MaxHeight,
     AlignX,
     AlignY,
@@ -79,7 +84,6 @@ enum class ModifierKind {
 struct ElementModifier {
     ModifierKind kind;
     NodeStyle style;
-    Scalar scalar {};
     Option<UiTextValue> text;
     Color color;
     Option<NodeRef> reference;
@@ -88,7 +92,7 @@ struct ElementModifier {
     Rc<ElementFocus> focus;
     explicit ElementModifier(ModifierKind value) : kind(value) {}
     ElementModifier(const ElementModifier &other)
-        : kind(other.kind), style(other.style), scalar(other.scalar),
+        : kind(other.kind), style(other.style),
           text(other.text.is_some() ? Some(UiTextValue(*other.text)) : None<UiTextValue>()), color(other.color),
           reference(other.reference.is_some() ? Some(NodeRef(*other.reference)) : None<NodeRef>()),
           behavior(other.behavior.is_some() ? Some(BehaviorDeclaration(*other.behavior))
@@ -98,7 +102,6 @@ struct ElementModifier {
     auto operator=(ElementModifier other) -> ElementModifier & {
         kind = other.kind;
         style = other.style;
-        scalar = other.scalar;
         text = rstd::move(other.text);
         color = other.color;
         reference = rstd::move(other.reference);
@@ -140,6 +143,12 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto layout(LayoutStyle) && -> Element;
     auto linear_layout(LinearLayoutOptions) const & -> Element;
     auto linear_layout(LinearLayoutOptions) && -> Element;
+    auto arrangement(MainAxisArrangement) const & -> Element;
+    auto arrangement(MainAxisArrangement) && -> Element;
+    auto cross_axis_alignment(Option<Alignment>) const & -> Element;
+    auto cross_axis_alignment(Option<Alignment>) && -> Element;
+    auto cross_axis_alignment(Alignment) const & -> Element;
+    auto cross_axis_alignment(Alignment) && -> Element;
     auto weight(Scalar) const & -> Element;
     auto weight(Scalar) && -> Element;
     auto width(Option<Scalar>) const & -> Element;
@@ -150,6 +159,14 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto height(Option<Scalar>) && -> Element;
     auto height(Scalar) const & -> Element;
     auto height(Scalar) && -> Element;
+    auto min_width(Scalar) const & -> Element;
+    auto min_width(Scalar) && -> Element;
+    auto min_height(Scalar) const & -> Element;
+    auto min_height(Scalar) && -> Element;
+    auto max_width(Option<Scalar>) const & -> Element;
+    auto max_width(Option<Scalar>) && -> Element;
+    auto max_width(Scalar) const & -> Element;
+    auto max_width(Scalar) && -> Element;
     auto max_height(Option<Scalar>) const & -> Element;
     auto max_height(Option<Scalar>) && -> Element;
     auto max_height(Scalar) const & -> Element;
@@ -276,6 +293,16 @@ inline auto Element::owned() && -> Element { return data_.is_unique() ? rstd::mo
 inline auto Element::style(NodeStyle value) const & -> Element { return copy().style(value); }
 inline auto Element::layout(LayoutStyle value) const & -> Element { return copy().layout(value); }
 inline auto Element::linear_layout(LinearLayoutOptions value) const & -> Element { return copy().linear_layout(value); }
+inline auto Element::arrangement(MainAxisArrangement value) const & -> Element { return copy().arrangement(value); }
+inline auto Element::cross_axis_alignment(Option<Alignment> value) const & -> Element {
+    return copy().cross_axis_alignment(value);
+}
+inline auto Element::cross_axis_alignment(Alignment value) const & -> Element {
+    return cross_axis_alignment(Some(value));
+}
+inline auto Element::cross_axis_alignment(Alignment value) && -> Element {
+    return rstd::move(*this).cross_axis_alignment(Some(value));
+}
 inline auto Element::weight(Scalar value) const & -> Element { return copy().weight(value); }
 inline auto Element::width(Option<Scalar> value) const & -> Element { return copy().width(value); }
 inline auto Element::width(Scalar value) const & -> Element { return width(Some(value)); }
@@ -283,6 +310,11 @@ inline auto Element::width(Scalar value) && -> Element { return rstd::move(*this
 inline auto Element::height(Option<Scalar> value) const & -> Element { return copy().height(value); }
 inline auto Element::height(Scalar value) const & -> Element { return height(Some(value)); }
 inline auto Element::height(Scalar value) && -> Element { return rstd::move(*this).height(Some(value)); }
+inline auto Element::min_width(Scalar value) const & -> Element { return copy().min_width(value); }
+inline auto Element::min_height(Scalar value) const & -> Element { return copy().min_height(value); }
+inline auto Element::max_width(Option<Scalar> value) const & -> Element { return copy().max_width(value); }
+inline auto Element::max_width(Scalar value) const & -> Element { return max_width(Some(value)); }
+inline auto Element::max_width(Scalar value) && -> Element { return rstd::move(*this).max_width(Some(value)); }
 inline auto Element::max_height(Option<Scalar> value) const & -> Element { return copy().max_height(value); }
 inline auto Element::max_height(Scalar value) const & -> Element { return max_height(Some(value)); }
 inline auto Element::max_height(Scalar value) && -> Element { return rstd::move(*this).max_height(Some(value)); }

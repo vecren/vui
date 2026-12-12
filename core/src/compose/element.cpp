@@ -102,7 +102,9 @@ template <ModifierKind Kind, class T, class Style>
 auto Element::with_style_field(T Style::*field, T value) && -> Element {
     auto next = rstd::move(*this).owned();
     auto set = [&](NodeStyle &style) {
-        if constexpr (rstd::mtp::same_as<Style, LayoutStyle>)
+        if constexpr (rstd::mtp::same_as<Style, LinearLayoutOptions>)
+            style.layout.linear.*field = rstd::move(value);
+        else if constexpr (rstd::mtp::same_as<Style, LayoutStyle>)
             style.layout.*field = rstd::move(value);
         else
             style.*field = rstd::move(value);
@@ -125,6 +127,15 @@ auto Element::linear_layout(LinearLayoutOptions value) && -> Element {
     return rstd::move(*this).with_style_field<ModifierKind::LinearLayout>(&LayoutStyle::linear, rstd::move(value));
 }
 
+auto Element::arrangement(MainAxisArrangement value) && -> Element {
+    return rstd::move(*this).with_style_field<ModifierKind::Arrangement>(&LinearLayoutOptions::arrangement, value);
+}
+
+auto Element::cross_axis_alignment(Option<Alignment> value) && -> Element {
+    return rstd::move(*this).with_style_field<ModifierKind::CrossAxisAlignment>(
+        &LinearLayoutOptions::cross_axis_alignment, value);
+}
+
 auto Element::weight(Scalar value) && -> Element {
     return rstd::move(*this).with_style_field<ModifierKind::Weight>(&LayoutStyle::weight, value);
 }
@@ -135,6 +146,18 @@ auto Element::width(Option<Scalar> value) && -> Element {
 
 auto Element::height(Option<Scalar> value) && -> Element {
     return rstd::move(*this).with_style_field<ModifierKind::Height>(&LayoutStyle::height, value);
+}
+
+auto Element::min_width(Scalar value) && -> Element {
+    return rstd::move(*this).with_style_field<ModifierKind::MinWidth>(&LayoutStyle::min_width, value);
+}
+
+auto Element::min_height(Scalar value) && -> Element {
+    return rstd::move(*this).with_style_field<ModifierKind::MinHeight>(&LayoutStyle::min_height, value);
+}
+
+auto Element::max_width(Option<Scalar> value) && -> Element {
+    return rstd::move(*this).with_style_field<ModifierKind::MaxWidth>(&LayoutStyle::max_width, value);
 }
 
 auto Element::max_height(Option<Scalar> value) && -> Element {
@@ -162,25 +185,11 @@ auto Element::hit_test_visible(bool value) && -> Element {
 }
 
 auto Element::gap(Scalar value) && -> Element {
-    auto next = rstd::move(*this).owned();
-    if (forwards_modifiers(next.data_->kind)) {
-        auto modifier = ElementModifier(ModifierKind::Gap);
-        modifier.scalar = value;
-        next.data_.get()->modifiers.push(rstd::move(modifier));
-    } else
-        next.data_.get()->style.layout.gap = value;
-    return next;
+    return rstd::move(*this).with_style_field<ModifierKind::Gap>(&LayoutStyle::gap, value);
 }
 
 auto Element::padding(Scalar value) && -> Element {
-    auto next = rstd::move(*this).owned();
-    if (forwards_modifiers(next.data_->kind)) {
-        auto modifier = ElementModifier(ModifierKind::Padding);
-        modifier.scalar = value;
-        next.data_.get()->modifiers.push(rstd::move(modifier));
-    } else
-        next.data_.get()->style.layout.padding = value;
-    return next;
+    return rstd::move(*this).with_style_field<ModifierKind::Padding>(&LayoutStyle::padding, value);
 }
 
 auto Element::format(TextFormat value) && -> Element {
@@ -422,6 +431,12 @@ auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> Compose
         case ModifierKind::LinearLayout:
             value = rstd::move(value).linear_layout(modifier.style.layout.linear);
             break;
+        case ModifierKind::Arrangement:
+            value = rstd::move(value).arrangement(modifier.style.layout.linear.arrangement);
+            break;
+        case ModifierKind::CrossAxisAlignment:
+            value = rstd::move(value).cross_axis_alignment(modifier.style.layout.linear.cross_axis_alignment);
+            break;
         case ModifierKind::Weight:
             value = rstd::move(value).weight(modifier.style.layout.weight);
             break;
@@ -430,6 +445,15 @@ auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> Compose
             break;
         case ModifierKind::Height:
             value = rstd::move(value).height(modifier.style.layout.height);
+            break;
+        case ModifierKind::MinWidth:
+            value = rstd::move(value).min_width(modifier.style.layout.min_width);
+            break;
+        case ModifierKind::MinHeight:
+            value = rstd::move(value).min_height(modifier.style.layout.min_height);
+            break;
+        case ModifierKind::MaxWidth:
+            value = rstd::move(value).max_width(modifier.style.layout.max_width);
             break;
         case ModifierKind::MaxHeight:
             value = rstd::move(value).max_height(modifier.style.layout.max_height);
@@ -450,10 +474,10 @@ auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> Compose
             value = rstd::move(value).hit_test_visible(modifier.style.hit_test_visible);
             break;
         case ModifierKind::Gap:
-            value = rstd::move(value).gap(modifier.scalar);
+            value = rstd::move(value).gap(modifier.style.layout.gap);
             break;
         case ModifierKind::Padding:
-            value = rstd::move(value).padding(modifier.scalar);
+            value = rstd::move(value).padding(modifier.style.layout.padding);
             break;
         case ModifierKind::Format:
             value = rstd::move(value).format(modifier.text->format());

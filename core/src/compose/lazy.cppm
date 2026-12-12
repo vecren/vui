@@ -2,6 +2,8 @@ export module vui.compose:lazy;
 export import :lazy_content;
 export import :lazy_state;
 import :controls;
+import :inputs;
+import :lifecycle;
 export import :lazy_grid;
 
 export namespace vui::compose {
@@ -15,6 +17,7 @@ struct LazyCacheWindow {
 };
 
 struct LazyOptions {
+    OptionalLazyState state;
     Insets padding;
     Scalar spacing {}, cross_spacing {};
     bool reverse_layout {}, user_scroll_enabled { true };
@@ -32,35 +35,48 @@ struct LazyOptions {
     friend auto operator==(const LazyOptions &, const LazyOptions &) -> bool = default;
 };
 
-auto lazy_column(LazyContent content, LazyOptions options, LazyState state,
-                 rstd::source_location source = rstd::source_location::current()) -> Element;
+template <>
+struct ParameterEquality<LazyState> : compiler::InstanceEquality<LazyState> {};
+template <>
+struct ParameterEquality<LazyContent> {
+    static constexpr bool comparable = true;
+    static auto equal(const LazyContent &a, const LazyContent &b) -> bool {
+        return a.identity() == b.identity();
+    }
+};
 
-auto lazy_column(LazyContent content, LazyOptions options = {},
-                 rstd::source_location source = rstd::source_location::current()) -> Element;
+[[vui::compose]]
+inline auto remember_lazy_state() -> LazyState {
+    return remember([] { return LazyState {}; });
+}
 
-auto lazy_row(LazyContent content, LazyOptions options, LazyState state,
-              rstd::source_location source = rstd::source_location::current()) -> Element;
+template <LazyListDeclaration F>
+[[vui::compose]]
+auto remember_lazy_content(EffectKeys dependencies,
+                           [[clang::annotate("vui.compose.declaration.v1")]] F declare,
+                           rstd::source_location source = rstd::source_location::current()) -> LazyContent {
+    return remember(rstd::move(dependencies), [&] { return lazy_content(rstd::move(declare), source); });
+}
 
-auto lazy_row(LazyContent content, LazyOptions options = {},
-              rstd::source_location source = rstd::source_location::current()) -> Element;
+template <>
+inline constexpr bool compiler::input_stable<LazyOptions> = true;
+template <>
+inline constexpr bool compiler::input_stable<GridCells> = true;
 
-auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
-                        rstd::source_location source = rstd::source_location::current()) -> Element;
+[[vui::compose]]
+auto lazy_column(LazyOptions options, LazyContent content) -> Element;
 
-auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions options = {},
-                        rstd::source_location source = rstd::source_location::current()) -> Element;
+[[vui::compose]]
+auto lazy_row(LazyOptions options, LazyContent content) -> Element;
+
+[[vui::compose]]
+auto lazy_vertical_grid(GridCells cells, LazyOptions options, LazyContent content) -> Element;
+
+[[vui::compose]]
+auto lazy_horizontal_grid(GridCells cells, LazyOptions options, LazyContent content) -> Element;
 
 // Grid-sized lanes with independently measured heights and one virtual viewport.
 // Custom spans, sticky items and range decorations are not supported.
-auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
-                                rstd::source_location source = rstd::source_location::current()) -> Element;
-
-auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options = {},
-                                rstd::source_location source = rstd::source_location::current()) -> Element;
-
-auto lazy_horizontal_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
-                          rstd::source_location source = rstd::source_location::current()) -> Element;
-
-auto lazy_horizontal_grid(GridCells cells, LazyContent content, LazyOptions options = {},
-                          rstd::source_location source = rstd::source_location::current()) -> Element;
+[[vui::compose]]
+auto lazy_vertical_masonry_grid(GridCells cells, LazyOptions options, LazyContent content) -> Element;
 } // namespace vui::compose

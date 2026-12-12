@@ -143,10 +143,12 @@ class LazyItemPin {
 };
 
 class LazyState {
+    friend class OptionalLazyState;
     friend struct LazyStateAccess;
     Rc<LazyStateData> data_ { rstd::rc::make_rc<LazyStateData>() };
 
   public:
+    auto same_instance(const LazyState &other) const -> bool { return data_.get() == other.data_.get(); }
     auto layout_info() const -> LazyLayoutInfo { return data_->info; }
     // Unlike layout_info(), excludes geometry retained after detach or awaiting replacement.
     auto current_layout_info() const -> Option<LazyLayoutInfo> {
@@ -178,6 +180,18 @@ class LazyState {
     }
 };
 
+class OptionalLazyState {
+    friend struct LazyStateAccess;
+    Rc<LazyStateData> data_;
+
+  public:
+    OptionalLazyState() = default;
+    OptionalLazyState(const LazyState &state) : data_(state.data_.clone()) {}
+    friend auto operator==(const OptionalLazyState &a, const OptionalLazyState &b) -> bool {
+        return a.data_.get() == b.data_.get();
+    }
+};
+
 // Remembers one LazyState and saves its anchor in the enclosing saveable scope, if present.
 [[clang::annotate("vui.compose.hook.v2")]]
 auto remember_saveable_lazy_state(Key key, CallSite site = {}) -> LazyState;
@@ -187,6 +201,7 @@ auto remember_saveable_lazy_state(Key key, CallSite site = {}) -> LazyState;
 namespace vui::compose {
 struct LazyStateAccess {
     static auto share(const LazyState &state) -> Rc<LazyStateData> { return state.data_.clone(); }
+    static auto take(OptionalLazyState &state) -> Rc<LazyStateData> { return rstd::move(state.data_); }
     static auto pin(Rc<LazyPinLease> lease) -> LazyItemPin { return LazyItemPin(rstd::move(lease)); }
 };
 }

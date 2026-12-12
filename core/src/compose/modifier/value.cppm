@@ -1,5 +1,6 @@
 export module vui.compose:modifier.value;
 import :types;
+import :inputs;
 import vui;
 import :modifier.element;
 using namespace rstd::prelude;
@@ -34,9 +35,19 @@ class Modifier {
 
     auto padding(Scalar amount) const & -> Modifier;
     auto padding(Scalar amount) && -> Modifier;
+    auto padding(Insets insets) const & -> Modifier;
+    auto padding(Insets insets) && -> Modifier;
     auto background(Color color, Scalar radius = 0) const & -> Modifier;
     auto background(Color color, Scalar radius = 0) && -> Modifier;
     auto clip(Scalar radius = 0) const & -> Modifier;
     auto clip(Scalar radius = 0) && -> Modifier;
+    // Explicit shapes use this modifier's local coordinates.
+    auto clip(Shape shape) const & -> Modifier;
+    auto clip(Shape shape) && -> Modifier;
+};
+template <>
+struct ParameterEquality<Modifier> {
+    static constexpr bool comparable = true;
+    static auto equal(const Modifier &a, const Modifier &b) -> bool { return a.eq(b); }
 };
 } // namespace vui::compose

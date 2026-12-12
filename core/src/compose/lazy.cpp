@@ -3,6 +3,7 @@ module;
 
 module vui.compose;
 import :lazy;
+import :compiler;
 import :types;
 import :lazy_item_motion;
 import :lazy_masonry_geometry;
@@ -53,7 +54,6 @@ auto larger(Scalar a, Scalar b) -> Scalar { return a > b ? a : b; }
 
 auto copy_key(const Option<Key> &key) -> Option<Key> { return key ? Some(Key(*key)) : None<Key>(); }
 
-struct LazyRootTag {};
 struct LazyItemTag {};
 
 struct LazyItemParameters final : ComponentParameters {
@@ -2770,150 +2770,112 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
 }
 } // namespace
 
-static auto make_lazy_layout(LazyContent content, LazyOptions options, bool horizontal, Option<GridCells> grid,
-                             Option<LazyState> state, rstd::source_location source, bool masonry = false) -> Element {
-    auto name = rstd::ffi::CStr::from_ptr(source.file_name()).to_str().unwrap();
-    auto site = rstd::format("lazy:{}:{}:{}", name, source.line(), source.column());
-    auto root = component<LazyRootTag>(
-        Key(site.as_str()),
-        [content = rstd::move(content), options, horizontal, grid, masonry, supplied = state ? LazyStateAccess::share(*state) : Rc<LazyStateData> {}, source](CompositionContext &context) -> Element {
-            if (!options.padding.valid() || (options.cache_window && !options.cache_window->valid()) ||
-                !finite(options.spacing) || !finite(options.cross_spacing) || !finite(options.estimated_extent) ||
-                options.estimated_extent <= 0 || !options.max_materialized ||
-                !valid_alignment(options.cross_alignment) || !valid_arrangement(options.main_arrangement) ||
-                !valid_arrangement(options.cross_arrangement))
+static auto make_lazy_layout(LazyOptions options, LazyContent content, bool horizontal, Option<GridCells> grid,
+                             bool masonry = false) -> Element {
+    auto &context = *compiler::context();
+    const auto source = context.source();
+    auto supplied = LazyStateAccess::take(options.state);
+    if (!options.padding.valid() || (options.cache_window && !options.cache_window->valid()) ||
+        !finite(options.spacing) || !finite(options.cross_spacing) || !finite(options.estimated_extent) ||
+        options.estimated_extent <= 0 || !options.max_materialized ||
+        !valid_alignment(options.cross_alignment) || !valid_arrangement(options.main_arrangement) ||
+        !valid_arrangement(options.cross_arrangement))
+        fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
+    if (options.masonry_estimate_aspect_ratio &&
+        (!masonry || !finite(*options.masonry_estimate_aspect_ratio) ||
+         *options.masonry_estimate_aspect_ratio <= 0))
+        fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
+    if (masonry) {
+        if (options.spacing < 0 || options.cross_spacing < 0 || content.has_spans() ||
+            options.main_arrangement >= LazyArrangement::SpaceBetween)
+            fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
+        for (const auto &range : content.ranges())
+            if (range.decoration)
                 fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
-            if (options.masonry_estimate_aspect_ratio &&
-                (!masonry || !finite(*options.masonry_estimate_aspect_ratio) ||
-                 *options.masonry_estimate_aspect_ratio <= 0))
-                fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
-            if (masonry) {
-                if (options.spacing < 0 || options.cross_spacing < 0 || content.has_spans() ||
-                    options.main_arrangement >= LazyArrangement::SpaceBetween)
-                    fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
-                for (const auto &range : content.ranges())
-                    if (range.decoration)
-                        fail(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)), source);
-            }
-            auto remembered = require(context.remember<Rc<LazyRuntime>>(
-                Key { 1 },
-                []() -> ComposeResult<Rc<LazyRuntime>> {
-                    return Ok(make_composition_rc<LazyRuntime>());
-                }));
-            auto runtime = require(remembered.get())->clone();
-            auto enclosing_pin = require(context.read(lazy_parent_pin));
-            const auto &pin_target = enclosing_pin.value().value;
-            auto parent_pin = pin_target ? Some(LazyPinTarget(*pin_target)) : None<LazyPinTarget>();
-            const bool nested = parent_pin.is_some();
-            auto state = runtime.get()->state_for(supplied);
-            const bool cache_wrappers = context.synchronous() && runtime->can_cache_wrappers();
-            const bool reuse_wrappers =
-                cache_wrappers && runtime->matches_wrapper_configuration(
-                                      context.session(),
-                                      content,
-                                      options,
-                                      horizontal,
-                                      grid,
-                                      masonry,
-                                      state,
-                                      parent_pin,
-                                      source);
-            auto window = require(runtime.get()->build_window(runtime, content, options, nested, cache_wrappers, reuse_wrappers, source));
-            auto ghosts = runtime->capture_item_changes(context.session().document(), content, window.slots);
-            context.on_commit(
-                [runtime, content, options, horizontal, grid, masonry, state = rstd::move(state), slot_revision = runtime->window_revision(), parent_pin = rstd::move(parent_pin), slots = rstd::move(window.slots), ghosts = rstd::move(ghosts), wrappers = rstd::move(window.wrappers), source](CommittedContext &) mutable
-                    -> ComposeResult<empty> {
-                    rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, masonry, rstd::move(state), slot_revision, rstd::move(slots)),
-                             Err(ComposeError(ComposeStage::Action, Some(_e))));
-                    rstd_try(runtime.get()->set_parent_pin_target(rstd::move(parent_pin)),
-                             Err(ComposeError(ComposeStage::Action, Some(_e))));
-                    if (ghosts)
-                        runtime.get()->stage_item_changes(ghosts.unwrap());
-                    runtime.get()->commit_wrappers(rstd::move(wrappers), source);
-                    return Ok(empty {});
-                });
-            auto motion = options.motion;
-            ScrollStyle scroll { .axes = { horizontal, !horizontal },
-                                 .motion = motion,
-                                 .user_scroll_enabled = options.user_scroll_enabled,
-                                 .reverse_semantics = options.reverse_layout };
-            auto body = element(LazyElement { runtime, rstd::move(window.recycle_seeds) }, rstd::move(window.children), source);
-            auto style = NodeStyleBuilder {};
-            if (horizontal)
-                style.horizontal(Alignment::Stretch);
-            else
-                style.vertical(Alignment::Stretch);
-            auto body_style = style.build();
-            body_style.retain_draw_children = true;
-            auto actions = semantics_action_mask(SemanticsAction::Focus);
-            if (options.user_scroll_enabled)
-                actions |= semantics_action_mask(SemanticsAction::ScrollForward) |
-                           semantics_action_mask(SemanticsAction::ScrollBackward) |
-                           semantics_action_mask(SemanticsAction::ScrollToPosition);
-            auto collection = SemanticsCollection { .horizontal = horizontal };
-            if (!grid) {
-                collection.rows = Some(horizontal ? Index(1) : content.count());
-                collection.columns = Some(horizontal ? content.count() : Index(1));
-            }
-            return with_semantics(
-                scroll_view(rstd::move(body).style(body_style), scroll, source),
-                { .role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection) });
-        },
-        source);
-#if LITO_FEAT_COMPOSE_STATISTICS
-    return rstd::move(root).diagnostic_name("LazyRoot");
-#else
-    return root;
-#endif
-}
-auto lazy_column(LazyContent content, LazyOptions options, LazyState state,
-                 rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, {}, Some(rstd::move(state)), source);
+    }
+    auto remembered = require(context.remember<Rc<LazyRuntime>>(
+        Key { 1 },
+        []() -> ComposeResult<Rc<LazyRuntime>> {
+            return Ok(make_composition_rc<LazyRuntime>());
+        }));
+    auto runtime = require(remembered.get())->clone();
+    auto enclosing_pin = require(context.read(lazy_parent_pin));
+    const auto &pin_target = enclosing_pin.value().value;
+    auto parent_pin = pin_target ? Some(LazyPinTarget(*pin_target)) : None<LazyPinTarget>();
+    const bool nested = parent_pin.is_some();
+    auto state = runtime.get()->state_for(supplied);
+    const bool cache_wrappers = context.synchronous() && runtime->can_cache_wrappers();
+    const bool reuse_wrappers =
+        cache_wrappers && runtime->matches_wrapper_configuration(
+                              context.session(),
+                              content,
+                              options,
+                              horizontal,
+                              grid,
+                              masonry,
+                              state,
+                              parent_pin,
+                              source);
+    auto window = require(runtime.get()->build_window(runtime, content, options, nested, cache_wrappers, reuse_wrappers, source));
+    auto ghosts = runtime->capture_item_changes(context.session().document(), content, window.slots);
+    context.on_commit(
+        [runtime, content, options, horizontal, grid, masonry, state = rstd::move(state), slot_revision = runtime->window_revision(), parent_pin = rstd::move(parent_pin), slots = rstd::move(window.slots), ghosts = rstd::move(ghosts), wrappers = rstd::move(window.wrappers), source](CommittedContext &) mutable
+            -> ComposeResult<empty> {
+            rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, masonry, rstd::move(state), slot_revision, rstd::move(slots)),
+                     Err(ComposeError(ComposeStage::Action, Some(_e))));
+            rstd_try(runtime.get()->set_parent_pin_target(rstd::move(parent_pin)),
+                     Err(ComposeError(ComposeStage::Action, Some(_e))));
+            if (ghosts)
+                runtime.get()->stage_item_changes(ghosts.unwrap());
+            runtime.get()->commit_wrappers(rstd::move(wrappers), source);
+            return Ok(empty {});
+        });
+    auto motion = options.motion;
+    ScrollStyle scroll { .axes = { horizontal, !horizontal },
+                         .motion = motion,
+                         .user_scroll_enabled = options.user_scroll_enabled,
+                         .reverse_semantics = options.reverse_layout };
+    auto body = element(LazyElement { runtime, rstd::move(window.recycle_seeds) }, rstd::move(window.children), source);
+    auto style = NodeStyleBuilder {};
+    if (horizontal)
+        style.horizontal(Alignment::Stretch);
+    else
+        style.vertical(Alignment::Stretch);
+    auto body_style = style.build();
+    body_style.retain_draw_children = true;
+    auto actions = semantics_action_mask(SemanticsAction::Focus);
+    if (options.user_scroll_enabled)
+        actions |= semantics_action_mask(SemanticsAction::ScrollForward) |
+                   semantics_action_mask(SemanticsAction::ScrollBackward) |
+                   semantics_action_mask(SemanticsAction::ScrollToPosition);
+    auto collection = SemanticsCollection { .horizontal = horizontal };
+    if (!grid) {
+        collection.rows = Some(horizontal ? Index(1) : content.count());
+        collection.columns = Some(horizontal ? content.count() : Index(1));
+    }
+    return with_semantics(
+        scroll_view(rstd::move(body).style(body_style), scroll, source),
+        { .role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection) });
 }
 
-auto lazy_column(LazyContent content, LazyOptions options,
-                 rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, {}, {}, source);
+auto lazy_column(LazyOptions options, LazyContent content) -> Element {
+    return make_lazy_layout(rstd::move(options), rstd::move(content), false, {});
 }
 
-auto lazy_row(LazyContent content, LazyOptions options, LazyState state,
-              rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, true, {}, Some(rstd::move(state)), source);
+auto lazy_row(LazyOptions options, LazyContent content) -> Element {
+    return make_lazy_layout(rstd::move(options), rstd::move(content), true, {});
 }
 
-auto lazy_row(LazyContent content, LazyOptions options,
-              rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, true, {}, {}, source);
+auto lazy_vertical_grid(GridCells cells, LazyOptions options, LazyContent content) -> Element {
+    return make_lazy_layout(rstd::move(options), rstd::move(content), false, Some(cells));
 }
 
-auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
-                        rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, Some(cells), Some(rstd::move(state)), source);
+auto lazy_horizontal_grid(GridCells cells, LazyOptions options, LazyContent content) -> Element {
+    return make_lazy_layout(rstd::move(options), rstd::move(content), true, Some(cells));
 }
 
-auto lazy_vertical_grid(GridCells cells, LazyContent content, LazyOptions options,
-                        rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, Some(cells), {}, source);
-}
-
-auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
-                                rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, Some(cells), Some(rstd::move(state)), source, true);
-}
-
-auto lazy_vertical_masonry_grid(GridCells cells, LazyContent content, LazyOptions options,
-                                rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, false, Some(cells), {}, source, true);
-}
-
-auto lazy_horizontal_grid(GridCells cells, LazyContent content, LazyOptions options, LazyState state,
-                          rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, true, Some(cells), Some(rstd::move(state)), source);
-}
-
-auto lazy_horizontal_grid(GridCells cells, LazyContent content, LazyOptions options,
-                          rstd::source_location source) -> Element {
-    return make_lazy_layout(rstd::move(content), options, true, Some(cells), {}, source);
+auto lazy_vertical_masonry_grid(GridCells cells, LazyOptions options, LazyContent content) -> Element {
+    return make_lazy_layout(rstd::move(options), rstd::move(content), false, Some(cells), true);
 }
 
 } // namespace vui::compose

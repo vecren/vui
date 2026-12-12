@@ -12,36 +12,41 @@ namespace vui::compose {
 namespace {
 struct Padding {
     using Node = Padding;
-    Scalar amount;
+    Insets insets;
 
-    auto eq(const Padding &other) const noexcept -> bool { return amount == other.amount; }
+    auto extent() const -> Size { return { insets.left + insets.right, insets.top + insets.bottom }; }
+    auto eq(const Padding &other) const noexcept -> bool { return insets == other.insets; }
     auto ne(const Padding &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
-        node.amount = amount;
+        node.insets = insets;
         return Ok(empty {});
     }
 
     auto measure(ModifierMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
-        const auto total = 2 * amount;
-        auto subtract = [total](Scalar length) {
-            return max(Scalar(0), length - total);
-        };
-        auto inner = context.measure_content({ limits.max_width.map(subtract), limits.max_height.map(subtract), subtract(limits.min_width), subtract(limits.min_height) });
+        const auto total = extent();
+        auto width = [total](Scalar length) { return max(Scalar(0), length - total.width); };
+        auto height = [total](Scalar length) { return max(Scalar(0), length - total.height); };
+        auto inner = context.measure_content({ limits.max_width.map(width), limits.max_height.map(height),
+                                               width(limits.min_width), height(limits.min_height) });
         if (inner.is_err())
             return inner;
-        auto fit = [total](Scalar content, Scalar minimum, Option<Scalar> maximum) {
-            const auto outer = max(content + total, minimum);
+        auto fit = [](Scalar outer, Scalar minimum, Option<Scalar> maximum) {
+            outer = max(outer, minimum);
             return min(outer, maximum.unwrap_or(outer));
         };
-        return Ok(Size { fit(inner->width, limits.min_width, limits.max_width),
-                         fit(inner->height, limits.min_height, limits.max_height) });
+        return Ok(Size { fit(inner->width + total.width, limits.min_width, limits.max_width),
+                         fit(inner->height + total.height, limits.min_height, limits.max_height) });
     }
 
     auto arrange(ModifierArrangeContext &context, Size size) -> Result<empty, UiError> {
-        const auto x = min(amount, size.width / 2);
-        const auto y = min(amount, size.height / 2);
-        const Size content { size.width - 2 * x, size.height - 2 * y };
+        const auto total = extent();
+        auto offset = [](Scalar start, Scalar sum, Scalar available) {
+            return sum > available ? (start / sum) * available : start;
+        };
+        const auto x = offset(insets.left, total.width, size.width);
+        const auto y = offset(insets.top, total.height, size.height);
+        const Size content { max(Scalar(0), size.width - total.width), max(Scalar(0), size.height - total.height) };
         return context.place_content({ { x, y, content.width, content.height }, content, {} });
     }
 };
@@ -70,13 +75,16 @@ struct Background {
 struct ClipShape {
     using Node = ClipShape;
     static constexpr bool auto_invalidate = false;
-    Scalar radius;
+    Shape shape;
+    bool fill_bounds {};
 
-    auto eq(const ClipShape &other) const noexcept -> bool { return radius == other.radius; }
+    auto eq(const ClipShape &other) const noexcept -> bool {
+        return fill_bounds == other.fill_bounds && shape == other.shape;
+    }
     auto ne(const ClipShape &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &context) const -> ComposeResult<empty> {
-        node.radius = radius;
+        node = *this;
         context.invalidate_placement();
         return Ok(empty {});
     }
@@ -87,7 +95,10 @@ struct ClipShape {
 
     auto arrange(ModifierArrangeContext &context, Size size) -> Result<empty, UiError> {
         const Rect bounds { 0, 0, size.width, size.height };
-        auto clipped = context.clip_content({ true, bounds, radius });
+        auto clip = shape;
+        if (fill_bounds)
+            clip.bounds = bounds;
+        auto clipped = context.clip_content({ true, clip });
         if (clipped.is_err())
             return clipped;
         return context.place_content({ bounds, size, {} });
@@ -135,9 +146,15 @@ auto Modifier::then(BehaviorDeclaration value) && -> Modifier {
 
 auto Modifier::padding(Scalar amount) const & -> Modifier { return clone().padding(amount); }
 auto Modifier::padding(Scalar amount) && -> Modifier {
-    if (!finite(2 * amount) || amount < 0)
+    return rstd::move(*this).padding(Insets { amount, amount, amount, amount });
+}
+
+auto Modifier::padding(Insets insets) const & -> Modifier { return clone().padding(insets); }
+auto Modifier::padding(Insets insets) && -> Modifier {
+    const auto padding = Padding { insets };
+    if (!insets.valid() || !padding.extent().valid())
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(Padding { amount });
+    return rstd::move(*this).then(padding);
 }
 
 auto Modifier::background(Color color, Scalar radius) const & -> Modifier { return clone().background(color, radius); }
@@ -151,6 +168,13 @@ auto Modifier::clip(Scalar radius) const & -> Modifier { return clone().clip(rad
 auto Modifier::clip(Scalar radius) && -> Modifier {
     if (!finite(radius) || radius < 0)
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(ClipShape { radius });
+    return rstd::move(*this).then(ClipShape { Shape::rounded_rect({}, radius), true });
+}
+
+auto Modifier::clip(Shape shape) const & -> Modifier { return clone().clip(shape); }
+auto Modifier::clip(Shape shape) && -> Modifier {
+    if (!shape.valid())
+        fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
+    return rstd::move(*this).then(ClipShape { shape });
 }
 } // namespace vui::compose

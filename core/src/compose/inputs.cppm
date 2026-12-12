@@ -31,6 +31,10 @@ inline constexpr bool input_stable<Size> = true;
 template <>
 inline constexpr bool input_stable<Rect> = true;
 template <>
+inline constexpr bool input_stable<Insets> = true;
+template <>
+inline constexpr bool input_stable<Shape> = true;
+template <>
 inline constexpr bool input_stable<Transform> = true;
 template <>
 inline constexpr bool input_stable<Color> = true;
@@ -66,6 +70,34 @@ struct ParameterEquality {
             return a == b;
     }
 };
+// Keep the backing storage alive for as long as its identity is a dependency.
+namespace compiler {
+template <class T>
+class IdentityInput {
+    T owner_;
+
+  public:
+    explicit IdentityInput(T owner) : owner_(rstd::move(owner)) {}
+    auto same_instance(const IdentityInput &other) const -> bool {
+        if constexpr (requires { T::ptr_eq(owner_, other.owner_); })
+            return T::ptr_eq(owner_, other.owner_);
+        else
+            return owner_.shares_value(other.owner_);
+    }
+};
+}
+template <class T>
+struct ParameterEquality<compiler::IdentityInput<T>> : compiler::InstanceEquality<compiler::IdentityInput<T>> {};
+
+template <class T>
+auto by_identity(rstd::rc::Rc<const T> data) {
+    return compiler::IdentityInput(rstd::move(data));
+}
+template <class T>
+auto by_identity(vui::state::ValueSnapshot<T> data) {
+    return compiler::IdentityInput(rstd::move(data));
+}
+
 template <>
 struct ParameterEquality<NodeRef> : compiler::InstanceEquality<NodeRef> {};
 template <class T>

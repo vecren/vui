@@ -156,14 +156,14 @@ auto LazyContent::header_before(Index index) const -> Option<Index> {
     return first != usize() ? Some(Index(headers[first - usize(1)])) : None<Index>();
 }
 
-auto LazyContent::append_item(Builder build, Option<Key> key, Option<Key> content_type, Index span, bool sticky,
-                              Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
-    if (animation && !animation->valid())
+auto LazyContent::append_item(Builder build, LazyItemInfo info, Index span, bool sticky) -> ComposeResult<empty> {
+    if (info.animation && !info.animation->valid())
         return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
-    auto describe =
-        Box<Metadata>::make([key = rstd::move(key), type = rstd::move(content_type), animation](Index) -> LazyItemInfo {
-            return { key ? Some(Key(*key)) : None<Key>(), type ? Some(Key(*type)) : None<Key>(), animation };
-        });
+    auto describe = Box<Metadata>::make([info = rstd::move(info)](Index) -> LazyItemInfo {
+        return { info.key ? Some(Key(*info.key)) : None<Key>(),
+                 info.content_type ? Some(Key(*info.content_type)) : None<Key>(),
+                 info.animation, info.fill_parent_max_width, info.fill_parent_max_height, info.measurement_revision };
+    });
     Option<Box<Span>> grid_span;
     if (span != 1)
         grid_span = Some(Box<Span>::make([span](Index, LazyGridSpanScope) {
@@ -174,11 +174,13 @@ auto LazyContent::append_item(Builder build, Option<Key> key, Option<Key> conten
 
 auto LazyContent::item(RemountContent content, Option<Key> key, Option<Key> content_type, Index span,
                        Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
-    return append_item(single_builder(rstd::move(content), count()), rstd::move(key), rstd::move(content_type), span, false, animation);
+    return append_item(single_builder(rstd::move(content), count()),
+                       { rstd::move(key), rstd::move(content_type), animation }, span, false);
 }
 
 auto LazyContent::sticky_header(RemountContent content, Option<Key> key, Option<Key> content_type,
                                 Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
-    return append_item(single_builder(rstd::move(content), count()), rstd::move(key), rstd::move(content_type), 0, true, animation);
+    return append_item(single_builder(rstd::move(content), count()),
+                       { rstd::move(key), rstd::move(content_type), animation }, 0, true);
 }
 } // namespace vui::compose

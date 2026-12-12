@@ -69,6 +69,7 @@ class ValueSnapshot {
     auto value() const -> const T & { return *rstd::any::downcast_ref<T>(value_.deref()).unwrap(); }
     auto operator->() const & -> const T * { return &value(); }
     auto operator->() const && -> const T * = delete;
+    auto shares_value(const ValueSnapshot &other) const -> bool { return SharedValue::ptr_eq(value_, other.value_); }
     auto version() const -> Version { return version_; }
     auto epoch() const -> Version { return epoch_; }
 };
