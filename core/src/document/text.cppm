@@ -27,6 +27,7 @@ struct DocumentTextContent {
     TextLineBreaks line_breaks;
     TextWhitespace whitespace { TextWhitespace::Preserve };
     Option<Scalar> tab_stop_distance;
+    Option<unsigned> weight;
     bool bold {}, italic {}, dirty { true };
     Color color { 0, 0, 0, 1 };
     TextColors colors;

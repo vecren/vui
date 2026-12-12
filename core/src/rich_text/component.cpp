@@ -112,10 +112,12 @@ struct TextAdapter {
             const TextRange range { span.range.begin, span.range.end };
             const auto &style = span.style;
             const auto color = canvas_color(style.color);
-            const auto bold = style.font_weight >= 600;
-            if (bold != (request.style.font_weight >= 600) || style.italic != request.style.italic ||
+            if (style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
                 style.font_size != request.style.font_size) {
-                fonts.push({ range, Some(bool(bold)), Some(bool(style.italic)), Some(Scalar(style.font_size)) });
+                fonts.push({ .range = range,
+                             .italic = Some(bool(style.italic)),
+                             .size = Some(Scalar(style.font_size)),
+                             .weight = Some(unsigned(style.font_weight)) });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
@@ -145,12 +147,12 @@ struct TextAdapter {
             .width = Some(Scalar(request.width)),
             .direction = text_direction(request.direction),
             .wrap = unwrapped ? TextWrap::None : TextWrap::WordOrCharacter,
-            .bold = request.style.font_weight >= 600,
             .italic = request.style.italic,
             .alignment = text_alignment(request.alignment),
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
+            .weight = Some(unsigned(request.style.font_weight)),
         });
         if (!laid_out)
             return Err(veccss::Error::Backend);

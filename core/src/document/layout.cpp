@@ -623,6 +623,7 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
             request.line_breaks = text.line_breaks;
             request.whitespace = text.whitespace;
             request.tab_stop_distance = text.tab_stop_distance;
+            request.weight = text.weight;
             if (text.boundaries.present())
                 request.boundaries = &text.boundaries;
             else if (text.layout.is_some() && text.layout->text() == text.value.as_str())

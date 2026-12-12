@@ -7,7 +7,8 @@ namespace vui {
 auto UiDocument::format_changed(const TextContent &text, TextFormat format) -> bool {
     return text.family.as_str() != format.family || text.language.as_str() != format.language ||
            text.size != format.size || text.direction != format.direction || text.wrap != format.wrap ||
-           text.bold != format.bold || text.italic != format.italic || text.alignment != format.alignment ||
+           text.weight != format.weight || text.bold != format.bold || text.italic != format.italic ||
+           text.alignment != format.alignment ||
            text.line_spacing != format.line_spacing || text.line_height != format.line_height ||
            text.line_advance != format.line_advance ||
            text.line_height_alignment != format.line_height_alignment || text.hinting != format.hinting ||
@@ -24,6 +25,7 @@ void UiDocument::assign_format(TextContent &text, TextFormat format) {
     text.size = format.size;
     text.direction = format.direction;
     text.wrap = format.wrap;
+    text.weight = format.weight;
     text.bold = format.bold;
     text.italic = format.italic;
     text.alignment = format.alignment;
@@ -50,6 +52,7 @@ auto UiDocument::text_format(const TextContent &text) -> TextFormat {
     result.size = text.size;
     result.direction = text.direction;
     result.wrap = text.wrap;
+    result.weight = text.weight;
     result.bold = text.bold;
     result.italic = text.italic;
     result.alignment = text.alignment;
@@ -81,8 +84,10 @@ auto UiDocument::merge_format(TextFormat current, TextFormat before, TextFormat 
         current.direction = value.direction;
     if (before.wrap != value.wrap)
         current.wrap = value.wrap;
-    if (before.bold != value.bold)
+    if (before.weight != value.weight || before.bold != value.bold) {
+        current.weight = value.weight;
         current.bold = value.bold;
+    }
     if (before.italic != value.italic)
         current.italic = value.italic;
     if (before.alignment != value.alignment)
