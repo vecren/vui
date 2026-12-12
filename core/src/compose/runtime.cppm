@@ -425,6 +425,7 @@ class ComposeBuild {
     Serial trace_generation_ {};
 #if LITO_FEAT_COMPOSE_STATISTICS
     Rc<detail::StatisticsState> statistics_;
+    friend class CompositionContext;
 #endif
     friend class CompositionRuntime;
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
@@ -641,6 +642,12 @@ class CompositionContext {
         bool comparable {};
     };
     auto synchronous() const -> bool { return !draft_.precompose; }
+#if LITO_FEAT_COMPOSE_STATISTICS
+    void trace_lazy_content(rstd::source_location source, bool created) {
+        if (build_.statistics_)
+            build_.statistics_.get()->provider(source, build_.speculative || draft_.precompose, created);
+    }
+#endif
     auto invoke(CallIdentity identity, rstd::any::TypeId type, rstd::source_location source, Invocation invocation)
         -> Element;
     void observe(Element declaration);

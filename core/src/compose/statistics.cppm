@@ -25,6 +25,12 @@ struct LazyStatistics {
     Serial requested {}, replaced {}, committed {}, reconciled {}, skipped {};
 };
 
+struct LazyContentStatistics {
+    rstd::source_location source;
+    bool speculative {};
+    Serial created {}, reused {};
+};
+
 struct TransactionStatistics {
     Serial started {}, committed {}, failed {};
 };
@@ -32,6 +38,7 @@ struct TransactionStatistics {
 struct StatisticsSnapshot {
     Vec<ScopeStatistics> scopes;
     Vec<LazyStatistics> lazy;
+    Vec<LazyContentStatistics> lazy_content;
     TransactionStatistics transactions;
     Serial omitted_sites {};
 };
@@ -62,6 +69,7 @@ struct StatisticsState {
     };
     rstd::collections::BTreeMap<Site, ScopeStatistics> scopes;
     rstd::collections::BTreeMap<Site, LazyStatistics> lazy;
+    rstd::collections::BTreeMap<Site, LazyContentStatistics> lazy_content;
     TransactionStatistics transactions;
     usize max_sites;
     Serial omitted_sites {};
@@ -75,7 +83,7 @@ struct StatisticsState {
             return nullptr;
         if (auto found = map.get_mut(site))
             return &**found;
-        if (scopes.len() + lazy.len() >= max_sites) {
+        if (scopes.len() + lazy.len() + lazy_content.len() >= max_sites) {
             ++omitted_sites;
             return nullptr;
         }
@@ -85,6 +93,16 @@ struct StatisticsState {
 
     auto window(rstd::source_location source, LazyWindowCause cause) -> LazyStatistics * {
         return row(lazy, Site(source, nullptr, unsigned(cause)), LazyStatistics { source, cause });
+    }
+
+    void provider(rstd::source_location source, bool speculative, bool created) {
+        if (auto *entry = row(lazy_content, Site(source, nullptr, unsigned(speculative)),
+                              LazyContentStatistics { source, speculative })) {
+            if (created)
+                ++entry->created;
+            else
+                ++entry->reused;
+        }
     }
 
     void scope(rstd::source_location source, const char *name, RecomposeActivity activity, bool speculative) {
@@ -130,6 +148,9 @@ class StatisticsSession {
         auto lazy = state_->lazy.values();
         while (auto window = lazy.next())
             result.lazy.push(LazyStatistics(**window));
+        auto providers = state_->lazy_content.values();
+        while (auto provider = providers.next())
+            result.lazy_content.push(LazyContentStatistics(**provider));
         result.transactions = state_->transactions;
         result.omitted_sites = state_->omitted_sites;
         return result;
@@ -139,6 +160,7 @@ class StatisticsSession {
             return;
         state_.get()->scopes.clear();
         state_.get()->lazy.clear();
+        state_.get()->lazy_content.clear();
         state_.get()->transactions = {};
         state_.get()->omitted_sites = 0;
     }

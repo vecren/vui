@@ -4,6 +4,10 @@ export import :lazy_state;
 import :controls;
 import :inputs;
 import :lifecycle;
+#if LITO_FEAT_COMPOSE_STATISTICS
+import :compiler;
+import :runtime;
+#endif
 export import :lazy_grid;
 
 export namespace vui::compose {
@@ -55,7 +59,19 @@ template <LazyListDeclaration F>
 auto remember_lazy_content(EffectKeys dependencies,
                            [[clang::annotate("vui.compose.declaration.v1")]] F declare,
                            rstd::source_location source = rstd::source_location::current()) -> LazyContent {
-    return remember(rstd::move(dependencies), [&] { return lazy_content(rstd::move(declare), source); });
+#if LITO_FEAT_COMPOSE_STATISTICS
+    bool created = false;
+#endif
+    auto content = remember(rstd::move(dependencies), [&] {
+#if LITO_FEAT_COMPOSE_STATISTICS
+        created = true;
+#endif
+        return lazy_content(rstd::move(declare), source);
+    });
+#if LITO_FEAT_COMPOSE_STATISTICS
+    compiler::context(source)->trace_lazy_content(source, created);
+#endif
+    return content;
 }
 
 template <>
