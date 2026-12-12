@@ -85,7 +85,16 @@ class AsyncImageCancellation {
     void on_cancel(Box<rstd::dyn<Fn<void()>>> action) const;
 };
 
+struct AsyncImageCacheLookup {
+    using Store = rstd::dyn<Fn<void(const DecodedImage &)>>;
+    // A hit must match the requested decode and include the original intrinsic size.
+    Option<DecodedImage> hit;
+    // Called only for a validated decode of the original input on a miss.
+    Option<Box<Store>> store;
+};
+
 struct AsyncImageSource {
+    using Lookup = rstd::dyn<Fn<AsyncImageCacheLookup(const ImageDecodeSpec &, rstd::alloc::SharedAllocator)>>;
     Box<rstd::dyn<Fn<coro<Result<AsyncImageInput, ImageReadError>>(AsyncImageCancellation)>>> open;
     ImageReadOptions options;
     bool allow_gif_first_frame {};
@@ -93,6 +102,8 @@ struct AsyncImageSource {
     bool retain_gpu { true };
     // Runs on the blocking worker after decoding, before publishing pixels.
     Option<Box<rstd::dyn<Fn<Result<empty, ImageReadError>()>>>> validate;
+    // Both cache callbacks run on the decode worker. An empty result falls back to the input.
+    Option<Box<Lookup>> lookup;
 };
 
 struct AsyncImageLoaderOptions {

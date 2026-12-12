@@ -270,17 +270,30 @@ auto decode_image(Arc<Inbox> inbox, RuntimeHandle runtime, ImageKey key, Serial 
             [[maybe_unused]] auto occupied = permit.take();
             if (cancel.cancelled())
                 return Err(ImageReadStage::Cancelled);
-            auto result = input->decode(spec, rstd::move(working));
-            if (cancel.cancelled())
-                return Err(ImageReadStage::Cancelled);
-            if (result.is_err())
-                return Err(result.unwrap_err().stage);
+            AsyncImageCacheLookup cached;
+            if (source->lookup) {
+                cached = (**source->lookup)(spec, working.clone());
+                if (cancel.cancelled())
+                    return Err(ImageReadStage::Cancelled);
+            }
+            auto decoded = cached.hit.take();
+            const bool miss = !decoded;
+            if (miss) {
+                auto result = input->decode(spec, rstd::move(working));
+                if (cancel.cancelled())
+                    return Err(ImageReadStage::Cancelled);
+                if (result.is_err())
+                    return Err(result.unwrap_err().stage);
+                decoded = Some(rstd::move(result).unwrap());
+            }
             if (source->validate) {
                 auto checked = (**source->validate)();
                 if (checked.is_err())
                     return Err(checked.unwrap_err().stage);
             }
-            return Ok(rstd::move(result).unwrap());
+            if (miss && cached.store && !cancel.cancelled())
+                (**cached.store)(*decoded);
+            return Ok(decoded.take().unwrap());
         });
         if (pending.is_ok()) {
             auto result = co_await rstd::move(pending).unwrap();
