@@ -50,6 +50,7 @@ auto pool_options(MemoryKind kind, usize page_size) -> PoolOptions {
     if (compact_slabs) {
         options.min_slab_bytes = page_size;
         options.target_blocks_per_slab = usize(16);
+        options.initial_blocks_per_slab = usize(2);
         options.slab_bytes = (usize(96 * 1024) / page_size).max(usize(1)) * page_size;
     }
     if (prefer_fuller_slabs)
@@ -148,7 +149,7 @@ auto try_memory_heap() -> Result<SharedHeap, AllocError> {
     const auto &slot = memory_heap_slot();
     if (const auto existing = slot.get())
         return Ok((*existing)->clone());
-    auto heap = SharedHeap::try_make();
+    auto heap = SharedHeap::try_make({ .mapping_selection = PageMappingSelection::LongestFreeRange });
     if (heap.is_ok())
         (void)slot.set(heap.unwrap_unchecked());
     if (const auto existing = slot.get())
