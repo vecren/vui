@@ -21,11 +21,11 @@ auto popup_scope_options(const PopupOptions &options) -> InputScopeOptions {
     const auto pointer = options.input.pointer_boundary(options.modal);
     return { focus, pointer, options.parent_scope, pointer == PointerBoundary::BlockOutside && options.outside_press == OutsidePressPolicy::RequestClose, focus == FocusBoundary::Contained && options.restore_focus == RestoreFocus::Previous };
 }
-auto popup_style(UiDocument &ui, UiId root, const PopupOptions &options) -> Result<empty, UiError> {
+auto popup_style(const PopupOptions &options) -> NodeStyle {
     NodeStyle style;
     style.background = options.backdrop;
     style.hit_self = options.input.pointer_boundary(options.modal) == PointerBoundary::BlockOutside;
-    return ui.patch_style(root, NodeStylePatch::select(style, { NodeStyleField::Background, NodeStyleField::HitSelf }));
+    return style;
 }
 auto popup_focus(UiSession &session, UiId root, Option<UiId> target, const InputScopeRegistration &scope,
                  BindingGuard owner, Binding &lifetime) -> Result<empty, ControlError> {
@@ -239,7 +239,8 @@ auto Popup::initialize(UiSession &session, UiId root, UiId content, PopupOptions
     auto connected = state.get()->connect();
     if (connected.is_err())
         return Err(connected.unwrap_err());
-    auto background = popup_style(ui, root, options);
+    auto background = ui.patch_style(
+        root, NodeStylePatch::select(popup_style(options), { NodeStyleField::Background, NodeStyleField::HitSelf }));
     if (background.is_err())
         return Err(ControlError { Some(background.unwrap_err()), {} });
     auto hidden = ui.set_visible(root, false);
@@ -354,7 +355,9 @@ auto Popup::State::configure(PopupOptions value) -> Result<empty, ControlError> 
         if (changed.is_err())
             return Err(ControlError { {}, Some(changed.unwrap_err()) });
     }
-    auto background = popup_style(session.document(), root, value);
+    // A dialog animation may own the backdrop while the input boundary changes.
+    auto background = session.document().patch_style(
+        root, NodeStylePatch::difference(popup_style(options), popup_style(value)));
     if (background.is_err()) {
         if (active)
             session.input().set_scope_options(scope, popup_scope_options(options));
