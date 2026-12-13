@@ -64,6 +64,15 @@ class State {
     auto value() const -> vui::state::Value<T> { return value_; }
     [[clang::annotate("vui.compose.hook.v2")]]
     auto get(CallSite site = {}) const -> typename InputTraits<T>::Stored;
+    auto committed() const -> ComposeResult<vui::state::ValueSnapshot<T>> {
+        auto opened = cell();
+        if (opened.is_err())
+            return Err(opened.unwrap_err());
+        auto snapshot = vui::state::read(value_);
+        if (snapshot.is_err())
+            return Err(state_error(snapshot.unwrap_err()));
+        return Ok(snapshot.unwrap());
+    }
     auto set(T value) const -> ComposeResult<empty> {
         auto opened = cell();
         if (opened.is_err())
@@ -127,7 +136,7 @@ struct SavedPathFrame {
     usize position;
 };
 struct SavedScopeCursor {
-    const SavedItemSource *item {};
+    const ElementData *item {};
     const SavedItemValues *restore {};
     const SavedPathFrame *path {};
     bool read_only {};

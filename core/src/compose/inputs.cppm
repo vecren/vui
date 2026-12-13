@@ -232,9 +232,8 @@ struct InputPack {
             return false;
     }
 };
-}
 
-class EffectKeys {
+class InputSnapshot {
     struct Values {
         virtual ~Values() = default;
         virtual auto type() const -> rstd::any::TypeId = 0;
@@ -255,17 +254,43 @@ class EffectKeys {
     rstd::rc::Rc<Values> values_;
 
   public:
+    InputSnapshot() = default;
+    template <class... A>
+        requires(sizeof...(A) > 0 && (!rstd::mtp::same_as<rstd::mtp::rm_cvf<A>, InputSnapshot> && ...) &&
+                 compiler::InputPack<rstd::mtp::rm_cvf<A>...>::comparable)
+    explicit InputSnapshot(A &&...args)
+        : values_(rstd::rc::make_rc_as_in<Values, Snapshot<rstd::mtp::rm_cvf<A>...>>(
+              detail::composition_allocator(), rstd::forward<A>(args)...)) {}
+    friend auto operator==(const InputSnapshot &a, const InputSnapshot &b) -> bool {
+        return a.values_ ? b.values_ && a.values_->equal(*b.values_) : !b.values_;
+    }
+};
+}
+
+class EffectKeys {
+    compiler::InputSnapshot values_;
+
+  public:
     EffectKeys() = default;
     template <class... A>
         requires(sizeof...(A) > 0 && (!rstd::mtp::same_as<rstd::mtp::rm_cvf<A>, EffectKeys> && ...) &&
                  compiler::InputPack<rstd::mtp::rm_cvf<A>...>::comparable)
-    EffectKeys(A &&...args)
-        : values_(rstd::rc::make_rc_as_in<Values, Snapshot<rstd::mtp::rm_cvf<A>...>>(
-              detail::composition_allocator(), rstd::forward<A>(args)...)) {}
-    friend auto operator==(const EffectKeys &a, const EffectKeys &b) -> bool {
-        return a.values_ ? b.values_ && a.values_->equal(*b.values_) : !b.values_;
-    }
+    EffectKeys(A &&...args) : values_(rstd::forward<A>(args)...) {}
+    friend auto operator==(const EffectKeys &, const EffectKeys &) -> bool = default;
 };
 template <>
 inline constexpr bool compiler::input_stable<EffectKeys> = true;
+
+class DynamicComponentType {
+    compiler::InputSnapshot identity_;
+    friend struct ElementData;
+    friend struct SavedPathSegment;
+    DynamicComponentType() = default;
+
+  public:
+    template <class T>
+        requires(!rstd::mtp::same_as<T, DynamicComponentType> && compiler::input_stable<StableValue<T>>)
+    explicit DynamicComponentType(T identity) : identity_(StableValue<T> { rstd::move(identity) }) {}
+    friend auto operator==(const DynamicComponentType &, const DynamicComponentType &) -> bool = default;
+};
 }

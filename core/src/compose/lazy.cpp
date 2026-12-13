@@ -2750,7 +2750,7 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
     Vec<Element> contents;
     if (slot.kind == LazySlot::Kind::Spare) {
         auto data = detail::component_data<LazyItemTag>(
-            Key(slot.key),
+            Some(Key(slot.key)),
             [](CompositionContext &) -> Element {
                 return Element {};
             },
@@ -2762,7 +2762,7 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
     } else {
         const auto index = slot.index;
         auto data = detail::component_data<LazyItemTag>(
-            Key(slot.key),
+            Some(Key(slot.key)),
             [content, index](CompositionContext &context) {
                 return content.build(index, context);
             },

@@ -1,5 +1,6 @@
 export module vui.compose:element;
 import :types;
+import :inputs;
 import vui;
 export import :modifier.element;
 import :modifier.value;
@@ -252,6 +253,7 @@ struct ElementData {
     Option<UiImageValue> image;
     MemoryVector<Element> children { composition_allocator() };
     rstd::any::TypeId component_type { rstd::any::TypeId::of<void>() };
+    DynamicComponentType dynamic_type;
     Rc<ViewFunction> view;
     Rc<MovableIdentity> movable;
     Rc<ComponentParameters> parameters;
@@ -483,11 +485,11 @@ auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit = ImageF
                     rstd::source_location source = rstd::source_location::current()) -> Element;
 namespace detail {
 template <class Tag, class F>
-auto component_data(Key key, F &&evaluate, rstd::source_location source, Rc<ComponentParameters> parameters,
+auto component_data(Option<Key> key, F &&evaluate, rstd::source_location source, Rc<ComponentParameters> parameters,
                     bool precompose) -> Rc<ElementData> {
     auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Component;
-    data.get()->key = Some(rstd::move(key));
+    data.get()->key = rstd::move(key);
     data.get()->component_type = rstd::any::TypeId::of<Tag>();
     data.get()->source = source;
     data.get()->view = make_composition_rc<ViewFunction>(rstd::forward<F>(evaluate));
@@ -499,12 +501,26 @@ auto component_data(Key key, F &&evaluate, rstd::source_location source, Rc<Comp
 template <class Tag, class F>
 auto component(Key key, F evaluate, rstd::source_location source = rstd::source_location::current(),
                Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {
-    return Element(detail::component_data<Tag>(rstd::move(key), rstd::move(evaluate), source, rstd::move(parameters), precompose));
+    return Element(detail::component_data<Tag>(Some(rstd::move(key)), rstd::move(evaluate), source, rstd::move(parameters), precompose));
 }
 template <class Tag, class F>
 auto component(CallIdentity identity, F evaluate, rstd::source_location source = rstd::source_location::current(),
                Rc<ComponentParameters> parameters = {}) -> Element {
-    return component<Tag>(Key { Serial {} }, rstd::move(evaluate), source, rstd::move(parameters))
+    return Element(detail::component_data<Tag>({}, rstd::move(evaluate), source, rstd::move(parameters), false))
+        .identity(rstd::move(identity));
+}
+template <class F>
+auto component(DynamicComponentType type, Option<Key> key, F evaluate,
+               rstd::source_location source = rstd::source_location::current(), Rc<ComponentParameters> parameters = {}) -> Element {
+    auto data = detail::component_data<DynamicComponentType>(
+        rstd::move(key), rstd::move(evaluate), source, rstd::move(parameters), false);
+    data.get()->dynamic_type = rstd::move(type);
+    return Element(rstd::move(data));
+}
+template <class F>
+auto component(DynamicComponentType type, CallIdentity identity, F evaluate,
+               rstd::source_location source = rstd::source_location::current(), Rc<ComponentParameters> parameters = {}) -> Element {
+    return component(rstd::move(type), None<Key>(), rstd::move(evaluate), source, rstd::move(parameters))
         .identity(rstd::move(identity));
 }
 template <class T>

@@ -93,6 +93,9 @@ void CompositionRuntime::publish_trace(ComposeBuild &build, Serial revision) {
 
 auto SavedScopeCursor::address(Key key) const -> SavedAddress {
     SavedAddress address(rstd::move(key));
+    if (item && item->component_type == rstd::any::TypeId::of<DynamicComponentType>())
+        address.path.push({ Key { Serial {} }, static_cast<Index>(item->kind), static_cast<Index>(item->layout),
+                            item->component_type, item->dynamic_type });
     auto append = [&](auto &&self, const SavedPathFrame *frame) -> void {
         if (!frame)
             return;
@@ -108,7 +111,7 @@ auto SavedScopeCursor::address(Key key) const -> SavedAddress {
             return Key(Serial(frame->position.to_primitive()));
         };
         const auto type = data.kind == ElementKind::Custom ? data.adapter->type : data.component_type;
-        address.path.push({ position(), static_cast<Index>(data.kind), static_cast<Index>(data.layout), type });
+        address.path.push({ position(), static_cast<Index>(data.kind), static_cast<Index>(data.layout), type, data.dynamic_type });
     };
     append(append, path);
     return address;
@@ -1295,7 +1298,7 @@ void CompositionRuntime::prepare_native(ComposeDraft &draft, UiSession &session,
                 return;
             auto content = output.unwrap();
             const SavedPathFrame path { nullptr, &content.data(), usize() };
-            const SavedScopeCursor saved { data.saved_item ? &*data.saved_item : nullptr, draft.saved_preview.get(), &path, draft.saveable_read_only };
+            const SavedScopeCursor saved { data.saved_item ? &data : nullptr, draft.saved_preview.get(), &path, draft.saveable_read_only };
             auto staged = build.reconcile(Element(content), {}, true, draft.precompose_environment, saved);
             if (staged.is_err())
                 return;
@@ -1523,7 +1526,7 @@ auto CompositionRuntime::measure_slot(UiSession &session, Rc<ComposeInstance> ho
     saved.read_only = host->saveable_read_only;
     Vec<SavedPathFrame> frames;
     if (saved_owner) {
-        saved.item = &*saved_owner->element.data().saved_item;
+        saved.item = &saved_owner->element.data();
         saved.restore = saved_owner->saved_preview.get();
         frames.reserve(path.len());
         while (auto next = path.pop()) {
@@ -2170,7 +2173,7 @@ auto compatible(const ElementData &a, const ElementData &b) -> bool {
     if (a.kind == ElementKind::Native)
         return a.layout == b.layout;
     if (a.kind == ElementKind::Component)
-        return a.component_type == b.component_type;
+        return a.component_type == b.component_type && a.dynamic_type == b.dynamic_type;
     if (a.kind == ElementKind::Custom)
         return a.adapter->type == b.adapter->type;
     if (a.kind == ElementKind::Movable)
@@ -2674,7 +2677,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> previous, bool f
     draft.invalidation = slots->stamp(draft.instance->anchor);
     if (data.saved_item) {
         draft.saved_preview = rstd::move(saved_preview);
-        saved = { &*data.saved_item, draft.saved_preview.get(), nullptr, read_only };
+        saved = { &data, draft.saved_preview.get(), nullptr, read_only };
     }
     Option<usize> movable_claim;
     if (data.kind == ElementKind::Movable) {

@@ -1,5 +1,6 @@
 export module vui.compose:saveable;
 import :types;
+import :inputs;
 import vui;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
@@ -33,6 +34,7 @@ struct SavedPathSegment {
     Index kind;
     Index layout;
     rstd::any::TypeId type;
+    DynamicComponentType dynamic_type {};
     friend auto operator==(const SavedPathSegment &, const SavedPathSegment &) -> bool = default;
 };
 
