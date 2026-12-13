@@ -27,6 +27,10 @@ struct ImageReadOptions {
     Serial max_encoded_bytes { 32 * 1024 * 1024 };
     Serial max_decoded_bytes { 64 * 1024 * 1024 };
     Serial max_working_bytes { 128 * 1024 * 1024 };
+    // Zero leaves the source pixel count unbounded before resizing.
+    Serial max_source_pixels {};
+    // Total inflated scanline bytes, including filter bytes. Zero uses max_working_bytes.
+    Serial max_png_image_bytes {};
 };
 struct ImageCoverTarget {
     Index width {}, height {};
