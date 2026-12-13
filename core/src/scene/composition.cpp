@@ -144,6 +144,8 @@ auto RenderScene::missing_children_op(const RenderNode &node, const DisplayList 
 
 auto RenderScene::same_layer_pixels(const RenderProperties &before, const RenderProperties &after) -> bool {
     auto content = after;
+    // The pass key tracks its raster transform separately from the placement in the parent.
+    content.transform = before.transform;
     content.opacity = before.opacity;
     content.clip = before.clip;
     content.layout_clip = before.layout_clip;

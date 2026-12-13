@@ -168,7 +168,7 @@ class FrameDraw {
                            Index mask_pass{no_clip}; Option<LayerFilter> filter{};
                            Option<Rect> region{}; Transform effect_transform{};
                            LayerColorSpace blend_space{LayerColorSpace::LinearRgb};
-                           LayerColorSpace mask_space{LayerColorSpace::Srgb};)),
+                           LayerColorSpace mask_space{LayerColorSpace::Srgb}; Transform source_to_parent{};)),
               (Path, (vui::Path path; Color color; PathFillRule rule; Transform transform;
                       Index clip; RenderId node; Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)),
               (LinearWave, (LinearWaveStroke stroke; Color color; Transform transform; Index clip; RenderId node;)))
@@ -461,6 +461,8 @@ class FramePlanner {
     void finish_clips();
     auto place_children(Placement parent, const RenderProperties &properties) const -> Placement;
 
+    auto layer_raster_transform(const RenderScene &, RenderScene::NodeView, Index depth, bool animated) const
+        -> Option<Transform>;
     auto push_pass() -> Index;
 
     auto select(const ContentSource &source) -> const ContentSelection &;

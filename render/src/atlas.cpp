@@ -79,15 +79,131 @@ auto GlyphKey::hash() const noexcept -> u64 {
     return u64(h ^ (h >> 32));
 }
 
-void GlyphCache::clear() {
-    pages.clear();
-    entries.clear();
+void GlyphCache::reset() {
+    pages = cache_vector<AtlasPage>();
+    entries = RenderTable<GlyphEntry>::make_in(memory_allocator(MemoryKind::RenderCache));
     outline_neighbors_ = cache_vector<Neighbor>();
     outline_pixels_ = cache_vector<unsigned char>();
     stats.cpu_bytes = stats.gpu_bytes = 0;
     stats.pages = stats.entries = 0;
-    ++stats.clears;
+    frame_ = 1;
+    oldest_empty_ = 0;
     index_epoch_ = new_session();
+}
+
+void GlyphCache::clear() {
+    reset();
+    ++stats.clears;
+}
+
+void GlyphCache::begin_frame(Serial default_bytes) {
+    if (entries.is_empty())
+        return;
+    if (!limits.max_idle_frames || frame_ == ~Serial {}) {
+        stats.evictions += stats.entries;
+        stats.evicted_pages += stats.pages;
+        reset();
+        return;
+    }
+    const auto previous = frame_++;
+    // Empty glyphs occupy only the index. Recheck their oldest timestamp lazily.
+    const bool pressure = stats.entries > limits.retention_entries;
+    if (oldest_empty_ && (previous - oldest_empty_ >= limits.max_idle_frames ||
+                          (pressure && oldest_empty_ != previous))) {
+        oldest_empty_ = 0;
+        entries.retain([&](const GlyphEntry &entry) {
+            if (entry.page != ~Index {})
+                return true;
+            if ((pressure && entry.empty_last_used != previous) ||
+                previous - entry.empty_last_used >= limits.max_idle_frames)
+                return false;
+            if (!oldest_empty_ || entry.empty_last_used < oldest_empty_)
+                oldest_empty_ = entry.empty_last_used;
+            return true;
+        });
+    }
+
+    evict_pages(limits.retention_bytes ? limits.retention_bytes : default_bytes, previous);
+    const auto retained = Index(entries.len().to_primitive());
+    if (retained < stats.entries) {
+        stats.evictions += stats.entries - retained;
+        stats.entries = retained;
+        if (entries.len() <= entries.capacity() / usize(4))
+            (void)entries.try_shrink_to(entries.len(), [](const GlyphEntry &entry) { return entry.key.hash(); });
+    }
+}
+
+void GlyphCache::evict_pages(Serial budget, Serial previous) {
+    auto remaining = Index(entries.len().to_primitive());
+    const auto over_budget = [&] {
+        return stats.cpu_bytes > budget || remaining > limits.retention_entries;
+    };
+    auto cold = frame_vector<Index>();
+    for (Index i {}; i < stats.pages; ++i) {
+        const auto used = pages[usize(i)].last_used;
+        // Keep a working set larger than the soft budget if every frame needs it.
+        if (used != previous && (over_budget() || previous - used >= limits.max_idle_frames))
+            cold.push(Index(i));
+    }
+    if (cold.is_empty())
+        return;
+    rstd::slice_::sort_unstable_by(cold.as_mut_slice().as_mut_ref(), [&](Index a, Index b) {
+        const auto x = pages[usize(a)].last_used;
+        const auto y = pages[usize(b)].last_used;
+        return x == y ? a > b : x < y;
+    });
+    auto remap = frame_vector<Index>();
+    remap.resize(pages.len(), Index {});
+    for (Index i : cold) {
+        const auto &page = pages[usize(i)];
+        if (!over_budget() && previous - page.last_used < limits.max_idle_frames)
+            break;
+        remap[usize(i)] = ~Index {};
+        stats.cpu_bytes -= page.byte_size();
+        if (page.gpu)
+            stats.gpu_bytes -= page.byte_size();
+        remaining -= page.entries;
+    }
+
+    // The next draw-block lookup must discard UVs from the old page numbering.
+    usize old {};
+    Index next {};
+    pages.retain([&](const AtlasPage &) {
+        auto &index = remap[old++];
+        if (index == ~Index {})
+            return false;
+        index = next++;
+        return true;
+    });
+    entries.retain([&](GlyphEntry &entry) {
+        if (entry.page == ~Index {})
+            return true;
+        entry.page = remap[usize(entry.page)];
+        return entry.page != ~Index {};
+    });
+    stats.evicted_pages += stats.pages - next;
+    stats.pages = next;
+    index_epoch_ = new_session();
+    if (!next) {
+        pages = cache_vector<AtlasPage>();
+        outline_neighbors_ = cache_vector<Neighbor>();
+        outline_pixels_ = cache_vector<unsigned char>();
+    }
+}
+
+auto GlyphCache::find(const GlyphKey &key) -> Option<GlyphEntry> {
+    auto hit = entries.find_mut(key.hash(), [&](const GlyphEntry &entry) { return entry.key == key; });
+    if (!hit) {
+        ++stats.misses;
+        return None();
+    }
+    ++stats.hits;
+    auto &entry = **hit;
+    if (entry.page == ~Index {})
+        entry.empty_last_used = frame_;
+    else
+        touch(entry.page);
+    return Some(GlyphEntry(entry));
 }
 
 void GlyphCache::set_coverage_mode(GlyphCoverageMode mode) {
@@ -106,15 +222,8 @@ auto GlyphCache::resolve(const FontFace &font, Index glyph, Scalar scale, Index 
     if (format_ != AtlasFormat::Coverage)
         return Err(Error { Stage::Unsupported });
     const GlyphKey key { font.id(), glyph, scale, outline, options };
-    const auto hash = key.hash();
-    auto matches = [&](const GlyphEntry &entry) {
-        return entry.key == key;
-    };
-    if (auto hit = entries.find(hash, matches)) {
-        ++stats.hits;
-        return Ok(GlyphEntry(**hit));
-    }
-    ++stats.misses;
+    if (auto hit = find(key))
+        return Ok(rstd::move(*hit));
     if (entries.len() >= usize(limits.max_entries))
         return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_entries"_str, entries.len() + usize(1), limits.max_entries));
     if (outline > 0) {
@@ -183,13 +292,8 @@ auto GlyphCache::resolve_color(const FontFace &font, Index glyph, Scalar scale, 
         foreground = { channel(ink.r), channel(ink.g), channel(ink.b) };
     }
     const GlyphKey key { font.id(), glyph, scale, 0, options, foreground };
-    if (auto hit = entries.find(key.hash(), [&](const GlyphEntry &entry) {
-            return entry.key == key;
-        })) {
-        ++stats.hits;
-        return Ok(Some(GlyphEntry(**hit)));
-    }
-    ++stats.misses;
+    if (auto hit = find(key))
+        return Ok(rstd::move(hit));
     if (entries.len() >= usize(limits.max_entries))
         return Err(Error::limit_exceeded(Stage::TextCacheLimit, "glyph_cache_entries"_str, entries.len() + usize(1), limits.max_entries));
     ++stats.rasterizations;
@@ -263,6 +367,12 @@ auto GlyphCache::insert(GlyphEntry entry, slice<unsigned char> pixels, Index max
         entry.page = page_index;
         entry.x = x;
         entry.y = y;
+        ++page.entries;
+        touch(page_index);
+    } else {
+        entry.empty_last_used = frame_;
+        if (!oldest_empty_)
+            oldest_empty_ = frame_;
     }
     auto slot = entries.entry(entry.key.hash(), [&](const GlyphEntry &value) {
         return value.key == entry.key;

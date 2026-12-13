@@ -477,7 +477,7 @@ void DisplayListRecorder::children(Transform parent_coordinates) {
         return;
     }
     children_ = true;
-    operations_.push(DrawOp::Children(parent_coordinates));
+    operations_.push(DrawOp::Children(parent_coordinates, coordinates_ * parent_coordinates));
 }
 
 void DisplayListRecorder::suppress_children() {

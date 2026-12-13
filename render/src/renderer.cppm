@@ -149,11 +149,16 @@ struct TextCacheLimits {
     // Coverage and color atlases each have their own budget.
     Index page_extent { 1024 }, max_pages { ~Index {} }, max_entries { ~Index {} };
     Serial max_bytes { ~Serial {} };
+    // Soft per-format retention. Zero bytes selects the surface-based budget.
+    // The most recent frame can exceed it. Zero idle frames disables reuse across frames.
+    Serial retention_bytes {};
+    Index retention_entries { 65536 }, max_idle_frames { 128 };
 };
 struct TextCacheStats {
     Serial hits {}, misses {}, rasterizations {}, uploaded_bytes {}, uploads {}, clears {};
     Index pages {}, entries {}, color_pages {};
     Serial cpu_bytes {}, gpu_bytes {}, retained_gpu_bytes {}, staging_bytes {};
+    Serial evictions {}, evicted_pages {};
 };
 struct ImageCacheStats {
     Serial hits {}, misses {}, uploads {}, uploaded_bytes {}, clears {};

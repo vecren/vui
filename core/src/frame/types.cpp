@@ -196,7 +196,7 @@ auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDr
         return FrameDraw::External(TextureFrame(v.frame), v.source_id, v.destination, v.source, v.sampling, v.transform, v.clip, v.node, v.tint, v.blend);
     }
     const auto &v = draw.as_Composite();
-    return FrameDraw::Composite(v.source_pass, v.opacity, v.clip, v.node, v.blend, v.mask, v.mask_pass, v.filter ? Some(LayerFilter(*v.filter)) : None<LayerFilter>(), v.region, v.effect_transform, v.blend_space, v.mask_space);
+    return FrameDraw::Composite(v.source_pass, v.opacity, v.clip, v.node, v.blend, v.mask, v.mask_pass, v.filter ? Some(LayerFilter(*v.filter)) : None<LayerFilter>(), v.region, v.effect_transform, v.blend_space, v.mask_space, v.source_to_parent);
 }
 } // namespace
 
@@ -660,7 +660,8 @@ auto surface_mask_wrapper(const FramePlan &plan) -> bool {
     const auto [w, h] = surface.logical_size;
     return draw.source_pass == 1 && draw.opacity == 1 && draw.clip == clip && draw.blend == LayerBlend::Normal &&
            draw.mask == MaskMode::None && draw.mask_pass == no_clip && !draw.filter && !draw.region &&
-           draw.effect_transform == Transform {} && draw.blend_space == LayerColorSpace::LinearRgb &&
+           draw.effect_transform == Transform {} && draw.source_to_parent == Transform {} &&
+           draw.blend_space == LayerColorSpace::LinearRgb &&
            draw.mask_space == LayerColorSpace::Srgb && !mask.path && mask.parent == no_clip &&
            mask.transform == Transform {} && mask.shape == Shape::rounded_rect({ 0, 0, w, h }, surface.corners).normalized();
 }
@@ -702,7 +703,7 @@ struct RasterEnvelope {
     Bounds surface;
     Scalar pixel;
 
-    auto project(Rect rect, Transform t) const -> Result<Bounds, Reason> {
+    auto project(Rect rect, Transform t, bool clamp = true) const -> Result<Bounds, Reason> {
         if (!rect.valid() || !t.valid())
             return Err(Reason::UncertainBounds);
         if (!axis_aligned(t))
@@ -719,7 +720,9 @@ struct RasterEnvelope {
         // Extra pixels cover rasterization and final sampling; the magnitude term budgets float conversion and math.
         const auto slop = (surface.right + surface.bottom + local * scale + translation + pixel) * 0x1p-16;
         const auto pad = 4 * pixel + 0.0001 * scale + slop;
-        return Ok(intersect(surface, { t.a * rect.x + t.tx - pad, t.d * rect.y + t.ty - pad, t.a * (rect.x + rect.width) + t.tx + pad, t.d * (rect.y + rect.height) + t.ty + pad }));
+        const Bounds result { t.a * rect.x + t.tx - pad, t.d * rect.y + t.ty - pad,
+                              t.a * (rect.x + rect.width) + t.tx + pad, t.d * (rect.y + rect.height) + t.ty + pad };
+        return Ok(clamp ? intersect(surface, result) : Bounds(result));
     }
 };
 
@@ -944,6 +947,70 @@ auto FramePlan::content(RenderId node, Serial source_id) const -> Result<Option<
     return Ok(rstd::move(result));
 }
 
+auto FramePlanner::layer_raster_transform(const RenderScene &scene, RenderScene::NodeView root, Index depth,
+                                          bool animated) const -> Option<Transform> {
+    if (root.has_frame_queries() || pixel_scale_.x <= 0 || pixel_scale_.y <= 0)
+        return None();
+    const auto size = output_.surface.logical_size;
+    const RasterEnvelope raster { { 0, 0, size.width, size.height }, max(1 / pixel_scale_.x, 1 / pixel_scale_.y) };
+    Bounds bounds {};
+    // The root clip is applied at composition. Keep all ink, including child shadows outside layout bounds.
+    const auto visit = [&](auto &self, RenderScene::NodeView view, Placement at, Index level, Option<Bounds> clip) -> bool {
+        if (!view || (depth_limit_ && level >= *depth_limit_))
+            return false;
+        const auto &node = view.node();
+        if (!node.properties.visible || !node.properties.opacity)
+            return true;
+        if (!node.content.local_replay())
+            return false;
+        if (level != depth) {
+            at.transform = at.transform * node.properties.transform;
+            at.animated |= node.properties.animated_transform;
+            const auto restrict = [&](const Clip &mask, Transform transform) {
+                if (!mask.enabled)
+                    return true;
+                auto outer = raster.project(mask.shape.bounds, at.transform * transform, false);
+                if (outer.is_err())
+                    return false;
+                clip = Some(clip ? intersect(*clip, *outer) : Bounds(*outer));
+                return true;
+            };
+            if (!restrict(node.properties.clip, node.properties.clip_transform) ||
+                !restrict(node.properties.layout_clip, node.properties.layout_clip_transform))
+                return false;
+        }
+        if (const auto extent = node.content.bounds()) {
+            auto ink = raster.project(*extent, at.transform, false);
+            if (ink.is_err())
+                return false;
+            bounds = enclose(bounds, clip ? intersect(*ink, *clip) : *ink);
+        }
+        if (!node.children.values().is_empty())
+            for (const auto &op : view.operations()) {
+                if (!op.is_Children())
+                    continue;
+                at.transform = at.transform * op.as_Children().local_to_node;
+                const auto child_space = place_children(at, node.properties);
+                for (auto child : node.children.values())
+                    if (!self(self, scene.read_node(child), child_space, level + 1, clip))
+                        return false;
+                break;
+            }
+        return true;
+    };
+    if (!visit(visit, root, { {}, {}, animated }, depth, {}) || empty_bounds(bounds))
+        return None();
+    // Layer targets share the surface raster envelope. Shift by whole pixels, or fall back to world space.
+    const auto offset = [](Scalar start, Scalar scale) {
+        return rstd::f64(-start * scale).ceil().to_primitive() / scale;
+    };
+    const auto x = bounds.left >= 0 && bounds.right <= size.width ? 0 : offset(bounds.left, pixel_scale_.x);
+    const auto y = bounds.top >= 0 && bounds.bottom <= size.height ? 0 : offset(bounds.top, pixel_scale_.y);
+    if (bounds.right + x > size.width || bounds.bottom + y > size.height)
+        return None();
+    return Some(Transform { 1, 0, 0, 1, x, y });
+}
+
 auto FramePlanner::append(const RenderScene &scene, RenderScene::NodeView read, Placement parent, Index inherited_clip,
                           FrameClipCoverage scope, Index destination, Index depth) -> Option<FrameError> {
     auto stack = SaveStack::make_in(memory_allocator(MemoryKind::FramePlanner));
@@ -986,8 +1053,17 @@ auto FramePlanner::append_node(SaveStack &stack, const RenderScene &scene, Rende
     const bool modulate_opacity = opacity < 1 && inherited_clip == no_clip &&
                                   node->children.values().is_empty() && can_modulate_opacity(read.operations());
     const bool isolated = opacity < 1 && !modulate_opacity;
-    if (isolated)
+    Transform source_to_parent;
+    if (isolated) {
         target = push_pass();
+        if (axis_aligned(world) && (world.a != 1 || world.d != 1)) {
+            if (auto local = layer_raster_transform(scene, read, depth, animated)) {
+                source_to_parent = world * local->inverse().unwrap();
+                world = *local;
+                parent.scroll = {};
+            }
+        }
+    }
     // An isolated group applies its inherited mask once at composition.
     auto base_clip = isolated ? no_clip : node_clip;
     if (isolated)
@@ -1224,9 +1300,14 @@ auto FramePlanner::append_node(SaveStack &stack, const RenderScene &scene, Rende
             const auto child_space = place_children(
                 { state.transform * op.as_Children().parent_coordinates, parent.scroll, animated },
                 node->properties);
+            // Editing a leaf can move the origin of a scaled group's entire raster.
+            const bool patch_children = record_patch_sites_ && source_to_parent == Transform {};
             for (auto child : node->children.values()) {
+                const auto previous = record_patch_sites_;
+                record_patch_sites_ = patch_children;
                 auto error = append_node(stack, scene, scene.read_node(child), child_space, state.clip, scope, target,
                                          depth + 1, retain || (retain_local_subtrees_ && node->properties.retain_children));
+                record_patch_sites_ = previous;
                 if (error.is_some())
                     return error;
             }
@@ -1234,7 +1315,9 @@ auto FramePlanner::append_node(SaveStack &stack, const RenderScene &scene, Rende
     }
     if (isolated) {
         output_.passes[usize(destination)].draws.push(
-            FrameDraw::Composite(target, opacity, node_clip, id));
+            FrameDraw::Composite(target, opacity, node_clip, id, LayerBlend::Normal, MaskMode::None, no_clip,
+                                 None<LayerFilter>(), None<Rect>(), Transform {}, LayerColorSpace::LinearRgb,
+                                 LayerColorSpace::Srgb, source_to_parent));
         if (!read.has_frame_queries() && usize(target) + usize(1) == output_.passes.len())
             output_.passes[usize(target)].retained_layer =
                 Some(RetainedLayerSource { id, scene.replay_identity(), read.layer_revision(), world, parent.scroll, animated });

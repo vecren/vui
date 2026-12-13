@@ -61,7 +61,7 @@ class DrawOp {
               (External, (ContentSource source; Rect destination; ImageFit fit;
                           ImageSampling sampling; Color placeholder;
                           ImageBlend blend{ImageBlend::SourceOver};)),
-              (Children, (Transform parent_coordinates{};)),
+              (Children, (Transform parent_coordinates{}; Transform local_to_node{};)),
               (Path, (vui::Path path; Color color; PathFillRule rule; DrawColorSource color_source;
                       Option<PathStroke> stroke{}; Option<GradientPaint> gradient{};)),
               (LinearWave, (LinearWaveStroke stroke; Color color;)))

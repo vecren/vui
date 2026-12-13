@@ -1082,7 +1082,8 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
             original_view = source_view;
         if (effect_composite(item.kind))
             item.effect = paint.resource_index;
-        auto sampler = paint.kind == DrawKind::BackdropFilter || paint.kind == DrawKind::BackdropComposite ||
+        auto sampler = (paint.kind == DrawKind::Composite && paint.data.color[2] != 0) ||
+                               paint.kind == DrawKind::BackdropFilter || paint.kind == DrawKind::BackdropComposite ||
                                effect_composite(paint.kind) || paint.kind == DrawKind::LayerFilter ||
                                ((is_glyph(paint.kind) || paint.kind == DrawKind::Image ||
                                  paint.kind == DrawKind::External) &&
@@ -1906,7 +1907,8 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 item.data.uv[1] = value.mask_space == LayerColorSpace::Srgb;
                 item.data.uv[2] = value.blend_space == LayerColorSpace::Srgb;
                 rectangle_values(item.data.rect, { 0, 0, surface.logical_size.width, surface.logical_size.height });
-                transform_values(item.data, {});
+                item.data.color[2] = value.source_to_parent != Transform {};
+                transform_values(item.data, value.source_to_parent);
                 item.clip = value.clip;
             } else if (draw.is_Image()) {
                 const auto &value = draw.as_Image();
@@ -1983,11 +1985,16 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 if (!inverse)
                     return Ok(empty {});
                 Option<Scalar> legacy_scale;
-                const auto device_scale = transform.a * raster_scale;
+                auto device_scale = transform.a * raster_scale;
                 const bool axis_aligned = transform.b == 0 && transform.c == 0 &&
                                           transform.a == transform.d && device_scale > 0 && device_scale <= 64;
                 const bool local_raster = value.local_raster || placement.local_text_raster ||
                                           (local && local->block.local_text_raster);
+                if (axis_aligned && !local_raster) {
+                    // Only the glyph bitmap is quantized. Anchors and phases use the exact device transform.
+                    constexpr Scalar steps = 1024;
+                    device_scale = rstd::cmp::max(1.0, rstd::f64(device_scale * steps).round().to_primitive()) / steps;
+                }
                 item.kind = DrawKind::Glyph;
                 item.clip = placement.map_clip(value.clip);
                 transform_values(item.data, transform);
@@ -2895,6 +2902,13 @@ auto layer_areas(OwnedFrame &frame, DrawPreparation &prep, usize scene_target, s
             auto bounds = visibility::QuadMapping(paint.data).quad(paint.data, frame.extent).unwrap_or(surface);
             if (paint.kind == DrawKind::Composite || layer_composite(paint.kind)) {
                 bounds = paint.resource_index ? surface : raster_bounds(result[usize(paint.source_target)]);
+                if (paint.kind == DrawKind::Composite && paint.data.color[2] != 0) {
+                    auto mapped = paint.data;
+                    rectangle_values(mapped.rect, { bounds.left / mapped.row0[3], bounds.top / mapped.row1[3],
+                                                    (bounds.right - bounds.left) / mapped.row0[3],
+                                                    (bounds.bottom - bounds.top) / mapped.row1[3] });
+                    bounds = visibility::QuadMapping(mapped).quad(mapped, frame.extent).unwrap_or(surface);
+                }
                 if (paint.mask_target != no_clip)
                     bounds = visibility::intersect(bounds, raster_bounds(result[usize(paint.mask_target)]));
             }
@@ -3495,6 +3509,15 @@ auto segment_draws(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext 
     prep.lists.split.truncate(prep.used);
     return Ok(empty {});
 }
+auto glyph_retention_budget(VkExtent2D extent) -> Serial {
+    constexpr Serial mib = 1024 * 1024;
+    const auto area = Serial(extent.width) * extent.height;
+    Serial page = mib;
+    while (page < area && page < 8 * mib)
+        page *= 2;
+    return 4 * page;
+}
+
 auto prepare_atlases(OwnedFrame &frame, const DrawLists &lists, GlyphCache &coverage, GlyphCache &color, vk::TextureContext &textures)
     -> Result<empty, Error> {
     if (coverage.pages.is_empty() && color.pages.is_empty())
@@ -3517,6 +3540,8 @@ auto prepare_atlases(OwnedFrame &frame, const DrawLists &lists, GlyphCache &cove
     }
     auto prepare = [&](GlyphCache &cache, const AtlasSampleMask &used, DrawKind kind) -> Result<empty, Error> {
         return used.visit([&](Index index) -> Result<empty, Error> {
+            // Retained draw blocks can sample a page without resolving its glyphs again.
+            cache.touch(index);
             auto &page = cache.pages[usize(index)];
             if (!page.gpu) {
                 page.gpu = Some(rstd_try(make_sampled(textures, { page.width, page.height }, page.texture_format(), tex::TextureMemoryPurpose::GlyphAtlas)));
@@ -4116,6 +4141,7 @@ struct Renderer::Impl {
     Option<Arc<Mutex<UiAssets>>> assets;
     mutable GlyphCache glyph_cache;
     mutable GlyphCache color_glyph_cache { AtlasFormat::Color };
+    Option<FrameIdentity> glyph_preparation;
     mutable ImageRegistry images;
     mutable ImageRetention image_retention;
     ImageVector<rstd::sync::Arc<SampledImage>> presented_images { image_allocator(ImageMemoryKind::Control) };
@@ -4866,6 +4892,13 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     CpuSample resolve(frame.metric(&FrameTimings::resolve));
     const auto raster_x = frame.extent.width / static_cast<float>(surface.logical_size.width);
     const auto raster_y = frame.extent.height / static_cast<float>(surface.logical_size.height);
+    // Reclaim before validating cached UVs. A pending prepare may retry this same frame.
+    if (!self.glyph_preparation || *self.glyph_preparation != frame.stats.frame) {
+        const auto budget = glyph_retention_budget(frame.extent);
+        self.glyph_cache.begin_frame(budget);
+        self.color_glyph_cache.begin_frame(budget);
+        self.glyph_preparation = Some(frame.plan.identity());
+    }
     self.glyph_cache.set_coverage_mode(options.glyph_coverage);
     self.draw_blocks.begin(surface, frame.extent, self.glyph_cache.index_epoch(), self.color_glyph_cache.index_epoch(), options);
     Option<DrawTrace> trace;
@@ -5571,6 +5604,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (prepare_start.is_some())
         frame.timings.prepare = { 1, elapsed_nanoseconds(*prepare_start) };
     self.state = Impl::State::Prepared;
+    self.glyph_preparation = None();
     self.reported = false;
     return Ok(empty {});
 }
@@ -6399,6 +6433,8 @@ auto Renderer::text_cache_stats() const -> TextCacheStats {
     stats.hits += color.hits;
     stats.misses += color.misses;
     stats.rasterizations += color.rasterizations;
+    stats.evictions += color.evictions;
+    stats.evicted_pages += color.evicted_pages;
     stats.uploaded_bytes += color.uploaded_bytes;
     stats.uploads += color.uploads;
     stats.pages += color.pages;
@@ -6436,6 +6472,7 @@ auto Renderer::clear_text_cache_impl() -> Result<empty, Error> {
         return Err(Error { Stage::State });
     self.glyph_cache.clear();
     self.color_glyph_cache.clear();
+    self.glyph_preparation = None();
     return Ok(empty {});
 }
 auto Renderer::set_text_cache_limits(TextCacheLimits limits) -> Result<empty, Error> {

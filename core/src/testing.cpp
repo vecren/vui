@@ -176,7 +176,8 @@ auto same_draw(const FrameDraw &a, const FrameDraw &b) -> bool {
     }
     if (a.is_Composite() && b.is_Composite()) {
         const auto &x = a.as_Composite(), &y = b.as_Composite();
-        return x.source_pass == y.source_pass && x.opacity == y.opacity && x.clip == y.clip;
+        return x.source_pass == y.source_pass && x.opacity == y.opacity && x.clip == y.clip &&
+               x.source_to_parent == y.source_to_parent;
     }
     return false;
 }
