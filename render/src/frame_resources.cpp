@@ -20,8 +20,8 @@ auto FrameResources::can_cache(Serial bytes) const -> bool {
 }
 
 auto FrameResources::can_cache_target(const Target &target) const -> bool {
-    if (target.use == TargetUse::Layer)
-        return layer_frame - target.layer_frame <= 2;
+    if (target.use == TargetUse::Transient)
+        return frame_index - target.last_used_frame <= 2;
     return target.use != TargetUse::WindowSized ||
            (target.extent.width == window_extent.width && target.extent.height == window_extent.height);
 }
@@ -51,10 +51,10 @@ void FrameResources::set_window_extent(VkExtent2D extent) {
     });
 }
 
-void FrameResources::begin_layer_frame() {
-    ++layer_frame;
+void FrameResources::begin_frame() {
+    ++frame_index;
     targets.retain([&](const Target &target) {
-        if (target.use != TargetUse::Layer || can_cache_target(target))
+        if (target.use != TargetUse::Transient || can_cache_target(target))
             return true;
         evict_cached_target(target);
         return false;
@@ -116,8 +116,8 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
         auto result = take(targets, i);
         result.origin = {};
         result.surface_coordinates = false;
-        if (result.use == TargetUse::Layer)
-            result.layer_frame = layer_frame;
+        if (result.use == TargetUse::Transient)
+            result.last_used_frame = frame_index;
         stats.cached_target_bytes -= result.bytes();
         --stats.cached_entries;
         ++stats.target_hits;
@@ -131,8 +131,8 @@ auto FrameResources::target(vk::TextureContext &textures, VkExtent2D extent, vre
     Target result;
     result.extent = extent;
     result.use = use;
-    if (use == TargetUse::Layer)
-        result.layer_frame = layer_frame;
+    if (use == TargetUse::Transient)
+        result.last_used_frame = frame_index;
     result.memory_purpose = purpose;
     vrento::texture::TextureDesc image;
     image.extent = { extent.width, extent.height, 1 };

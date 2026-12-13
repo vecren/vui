@@ -2557,7 +2557,7 @@ auto layer_filter(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &
         if (!area.extent.width || !area.extent.height)
             area = { {}, { 1, 1 } };
         const bool local = !same_rect(area, { {}, frame.extent });
-        auto target = rstd_try(frame.gpu->resources->lock().unwrap()->target(textures, area.extent, vrento::TextureFormat::RGBA8_SRGB, TargetUse::Layer));
+        auto target = rstd_try(frame.gpu->resources->lock().unwrap()->transient_target(textures, area.extent));
         target.origin = area.offset;
         target.surface_coordinates = local;
         const auto destination = add_effect_target(frame, rstd::move(target));
@@ -2854,7 +2854,7 @@ auto prepare_retained_layer(OwnedFrame &frame, slice<PaintItem> items, usize ind
         }
     }
     if (!backing) {
-        auto target = rstd_try(frame.gpu->resources->lock().unwrap()->target(textures, area.extent, vrento::TextureFormat::RGBA8_SRGB, TargetUse::Layer));
+        auto target = rstd_try(frame.gpu->resources->lock().unwrap()->transient_target(textures, area.extent));
         target.origin = area.offset;
         target.surface_coordinates = local;
         backing = Some(rstd::sync::Arc<RetainedLayerTarget>::make_in(memory_allocator(MemoryKind::RenderCache),
@@ -3116,7 +3116,7 @@ auto append_custom_effect(OwnedFrame &frame, DrawPreparation &prep, vk::TextureC
     }
     Option<Target> snapshot;
     if (backdrop) {
-        auto target = frame.gpu->resources->lock().unwrap()->target(
+        auto target = frame.gpu->resources->lock().unwrap()->transient_target(
             textures,
             extent(capture),
             frame.gpu->targets[usize(segment.target)].image.description().format);
@@ -3129,7 +3129,7 @@ auto append_custom_effect(OwnedFrame &frame, DrawPreparation &prep, vk::TextureC
         }
         snapshot = Some(target.unwrap());
     }
-    auto result = frame.gpu->resources->lock().unwrap()->target(textures, filtered);
+    auto result = frame.gpu->resources->lock().unwrap()->transient_target(textures, filtered);
     if (result.is_err()) {
         if (snapshot)
             frame.gpu->resources->lock().unwrap()->release(snapshot.take().unwrap(), true);
@@ -3272,8 +3272,8 @@ auto append_backdrop_chain(OwnedFrame &frame, DrawPreparation &prep, vk::Texture
     // Acquire the whole chain before modifying the attachment or emitting any passes.
     rstd::vec::SmallVec<Target, max_backdrop_passes + 2> targets;
     for (usize i {}; i < passes.len() + usize(2); ++i) {
-        auto target = i == usize() ? frame.gpu->resources->lock().unwrap()->target(textures, visible, format)
-                                   : frame.gpu->resources->lock().unwrap()->target(textures, extents[(i - usize(1)).to_primitive()]);
+        auto target = i == usize() ? frame.gpu->resources->lock().unwrap()->transient_target(textures, visible, format)
+                                   : frame.gpu->resources->lock().unwrap()->transient_target(textures, extents[(i - usize(1)).to_primitive()]);
         if (target.is_err()) {
             while (!targets.is_empty())
                 frame.gpu->resources->lock().unwrap()->release(targets.pop().unwrap(), true);
@@ -3434,7 +3434,7 @@ auto segment_draws(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext 
                     continue;
                 const auto backdrop = add_effect_target(
                     frame,
-                    rstd_try(frame.gpu->resources->lock().unwrap()->target(textures, visible.extent, desc.format, TargetUse::Layer)));
+                    rstd_try(frame.gpu->resources->lock().unwrap()->transient_target(textures, visible.extent, desc.format)));
                 append_segment(prep, segment, list);
                 list = prep.next_list();
                 const auto snapshot = backdrop_snapshot(visible.extent, Index(visible.offset.x - origin.x), Index(visible.offset.y - origin.y));
@@ -3459,7 +3459,7 @@ auto segment_draws(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext 
             rstd::vec::SmallVec<Target, 3> allocated;
             VkExtent2D extents[] { blur->capture, blur->filtered, blur->filtered };
             for (auto extent : extents) {
-                auto scratch = frame.gpu->resources->lock().unwrap()->target(textures, extent, desc.format);
+                auto scratch = frame.gpu->resources->lock().unwrap()->transient_target(textures, extent, desc.format);
                 if (scratch.is_err()) {
                     auto error = scratch.unwrap_err();
                     for (auto &entry : allocated)
@@ -4837,7 +4837,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         auto resources = self.frame_resources->lock().unwrap();
         if (self.windowed)
             resources->set_window_extent(raster_extent);
-        resources->begin_layer_frame();
+        resources->begin_frame();
     }
     self.scopes.collect();
     if (self.assets)
@@ -4990,7 +4990,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             }
         }
         const bool local = !same_rect(area, { {}, frame.extent });
-        const auto use = i == usize() || i == scene_target ? target_use : TargetUse::Layer;
+        const auto use = i == usize() || i == scene_target ? target_use : TargetUse::Transient;
         auto target = rstd_try(self.frame_resources->lock().unwrap()->target(*self.textures, area.extent, vrento::TextureFormat::RGBA8_SRGB, use, 1, target_purpose(i)));
         target.origin = area.offset;
         target.surface_coordinates = local;

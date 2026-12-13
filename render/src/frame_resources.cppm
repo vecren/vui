@@ -6,7 +6,7 @@ namespace vui::gpu::detail {
 namespace vk = ::vrento::vulkan;
 enum class TargetUse { Independent,
                        WindowSized,
-                       Layer };
+                       Transient };
 inline auto target_bytes(VkExtent2D extent, vrento::TextureFormat format, Index samples) -> Serial {
     const auto pixel_bytes = format == vrento::TextureFormat::D32FS8 ? 8u : vrento::texture::format_layout(format).block_bytes;
     return Serial(extent.width) * extent.height * samples * pixel_bytes;
@@ -21,7 +21,7 @@ struct Target {
     vrento::texture::TextureMemoryPurpose memory_purpose { vrento::texture::TextureMemoryPurpose::RenderTarget };
     VkOffset2D origin {};
     bool surface_coordinates {};
-    Serial layer_frame {};
+    Serial last_used_frame {};
     auto bytes() const -> Serial {
         const auto &desc = image.description();
         return target_bytes(extent, desc.format, desc.samples);
@@ -45,7 +45,7 @@ struct FrameResources {
     MemoryVector<Target> targets = cache_vector<Target>();
     MemoryVector<FrameBuffer> buffers = cache_vector<FrameBuffer>();
     VkExtent2D window_extent {};
-    Serial layer_frame {};
+    Serial frame_index {};
 
     template <class T>
     static auto take(MemoryVector<T> &values, usize index) -> T {
@@ -64,7 +64,7 @@ struct FrameResources {
     void clear_targets();
     void clear_buffers();
     void set_window_extent(VkExtent2D);
-    void begin_layer_frame();
+    void begin_frame();
     void clear() {
         clear_targets();
         clear_buffers();
@@ -79,11 +79,14 @@ struct FrameResources {
         ++stats.allocation_failures;
         return Error { Stage::Allocation, result };
     }
-    auto target(vk::TextureContext &textures, VkExtent2D extent,
-                vrento::TextureFormat format = vrento::TextureFormat::RGBA8_SRGB,
-                TargetUse use = TargetUse::Independent, Index samples = 1,
+    auto target(vk::TextureContext &textures, VkExtent2D extent, vrento::TextureFormat format,
+                TargetUse use, Index samples = 1,
                 vrento::texture::TextureMemoryPurpose purpose = vrento::texture::TextureMemoryPurpose::RenderTarget)
         -> Result<Target, Error>;
+    auto transient_target(vk::TextureContext &textures, VkExtent2D extent,
+                          vrento::TextureFormat format = vrento::TextureFormat::RGBA8_SRGB) -> Result<Target, Error> {
+        return target(textures, extent, format, TargetUse::Transient);
+    }
     auto buffer(const vk::Device &device, Serial bytes, FrameBufferKind kind) -> Result<FrameBuffer, Error>;
 };
 
