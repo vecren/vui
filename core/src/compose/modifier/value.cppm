@@ -7,6 +7,8 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::compose {
+struct ContentSizeAnimation;
+
 // An outer-to-inner chain of declarations. Each host creates its own nodes.
 class Modifier {
     Rc<MemoryVector<BehaviorDeclaration>> declarations_;
@@ -45,6 +47,10 @@ class Modifier {
     auto consume_window_insets(Insets insets) && -> Modifier;
     auto consume_window_insets(PaddingValues padding) const & -> Modifier;
     auto consume_window_insets(PaddingValues padding) && -> Modifier;
+    auto animate_content_size(ContentSizeAnimation animation) const & -> Modifier;
+    auto animate_content_size(ContentSizeAnimation animation) && -> Modifier;
+    auto animate_content_size() const & -> Modifier;
+    auto animate_content_size() && -> Modifier;
     auto background(Color color, Scalar radius = 0) const & -> Modifier;
     auto background(Color color, Scalar radius = 0) && -> Modifier;
     auto clip(Scalar radius = 0) const & -> Modifier;

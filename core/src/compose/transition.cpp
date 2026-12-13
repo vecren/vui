@@ -37,9 +37,11 @@ struct Segment {
     Option<Serial> preview;
     SpringSpec settle;
     Rc<GhostPaint> ghost;
+    SizeTransform size_transform;
+    Option<Size> initial_size;
 
     auto clone() const -> Segment {
-        return { id, from, to, visual, on_end, duration, preview, settle, ghost };
+        return { id, from, to, visual, on_end, duration, preview, settle, ghost, size_transform, initial_size };
     }
 };
 
@@ -75,37 +77,6 @@ auto valid(const TransitionFrame &frame) -> bool {
     return frame.incoming.transform.valid() && frame.outgoing.transform.valid() && finite(frame.incoming.opacity) &&
            finite(frame.outgoing.opacity);
 }
-
-struct TransitionLayout {
-    usize visible;
-
-    auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
-        auto primary = context.measure_child(usize(), constraints);
-        if (primary.is_err())
-            return Err(primary.unwrap_err());
-        for (usize i(1); i < visible; ++i) {
-            auto other = context.measure_child(i, constraints);
-            if (other.is_err())
-                return Err(other.unwrap_err());
-        }
-        for (auto i = visible; i < context.child_count(); ++i) {
-            auto skipped = context.skip_hidden_child(i);
-            if (skipped.is_err())
-                return Err(skipped.unwrap_err());
-        }
-        return primary;
-    }
-
-    auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
-        for (usize i {}; i < context.child_count(); ++i) {
-            auto placed =
-                i < visible ? context.arrange_child(i, { 0, 0, size.width, size.height }) : context.skip_hidden_child(i);
-            if (placed.is_err())
-                return placed;
-        }
-        return Ok(empty {});
-    }
-};
 
 struct TransitionLayerLayout {
     auto operator==(const TransitionLayerLayout &) const -> bool = default;
@@ -214,6 +185,15 @@ struct TransitionPlayback::State {
     Scalar progress {}, sampled_progress {}, velocity {};
     Option<LayerPose> resume_from, resume_to;
     Option<TransitionFrame> first, presented;
+    Option<Size> presented_size;
+    struct LayerSizes {
+        Size incoming, outgoing;
+    };
+    Option<LayerSizes> layers;
+
+    auto primary_incoming() const -> bool {
+        return phase == PlaybackPhase::Timed || phase == PlaybackPhase::Committing;
+    }
 
     void wake() {
         if (session && driver)
@@ -257,6 +237,8 @@ struct TransitionPlayback::State {
         current = None();
         pending = None();
         served_preview = None();
+        presented_size = None();
+        layers = None();
         session = nullptr;
         progress = 0;
         sampled_progress = 0;
@@ -279,17 +261,14 @@ struct TransitionPlayback::State {
         // Even an idle seek is frame-driven, and is only resampled by the next explicit request.
         (void)context.request_frame();
         auto &document = session->document();
-        auto in_slot = document.layout_slot(incoming);
-        auto out_slot = document.layout_slot(outgoing);
-        if (in_slot.is_err() || out_slot.is_err())
+        if (!document.valid(incoming) || !document.valid(outgoing))
             return stop(AnimationEndReason::TargetDetached);
-        auto in = in_slot.unwrap(), out = out_slot.unwrap();
         if (run->ghost && !run->ghost->mounted)
             return stop(AnimationEndReason::Cancelled);
-        if (!in || !out)
+        // Another driver can invalidate document layout earlier in this same frame.
+        if (!layers)
             return Ok(MotionStatus::Running);
-        const Size in_size { in->width, in->height }, out_size { out->width, out->height };
-        if (run->ghost && run->ghost->size != out_size)
+        if (run->ghost && run->ghost->size != layers->outgoing)
             return stop(AnimationEndReason::Finished);
         const auto now = timing.sample_time_ns();
         if (!start)
@@ -322,7 +301,7 @@ struct TransitionPlayback::State {
                 return stop(AnimationEndReason::Cancelled);
             lease = acquired.unwrap();
         }
-        auto frame = run->visual.sample({ unit(position), in_size, out_size });
+        auto frame = run->visual.sample({ unit(position), layers->incoming, layers->outgoing });
         if (resume_from || resume_to) {
             if (!first)
                 first = Some(TransitionFrame(frame));
@@ -342,7 +321,10 @@ struct TransitionPlayback::State {
         if (context.write(lease, batch).is_err())
             return stop(AnimationEndReason::TargetDetached);
         presented = Some(frame);
+        const auto last = sampled_progress;
         sampled_progress = unit(position);
+        if (run->size_transform.sample && last != sampled_progress && document.invalidate_layout(owner).is_err())
+            return stop(AnimationEndReason::TargetDetached);
         if (done) {
             return stop(phase == PlaybackPhase::Cancelling ? AnimationEndReason::Cancelled
                                                            : AnimationEndReason::Finished);
@@ -455,8 +437,87 @@ struct TransitionHost {
     SegmentPlan plan;
     compose::State<Serial> invalidation;
 
+    struct TransitionLayout {
+        usize visible;
+        Rc<State> state;
+
+        auto resizing() const -> bool {
+            return visible == usize(2) && state->run && state->run->size_transform.sample;
+        }
+
+        auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
+            auto primary = context.measure_child(usize(), constraints);
+            if (primary.is_err())
+                return Err(primary.unwrap_err());
+            Size peer {};
+            if (visible == usize(2)) {
+                auto desired = context.measure_child(usize(1), constraints);
+                if (desired.is_err())
+                    return Err(desired.unwrap_err());
+                peer = *desired;
+            }
+            for (auto i = visible; i < context.child_count(); ++i) {
+                auto skipped = context.skip_hidden_child(i);
+                if (skipped.is_err())
+                    return Err(skipped.unwrap_err());
+            }
+            if (context.measuring_intrinsics() || !resizing())
+                return primary;
+            const auto &run = *state->run;
+            const auto incoming = state->primary_incoming() ? *primary : peer;
+            const auto outgoing = state->primary_incoming() ? peer : *primary;
+            const auto initial = run.initial_size ? *run.initial_size : outgoing;
+            auto size =
+                (*run.size_transform.sample)({ state->sampled_progress, initial, incoming, run.preview.is_some() });
+            if (!size.valid())
+                return Err(UiError::InvalidValue);
+            size.width = rstd::cmp::max(constraints.min_width,
+                                       rstd::cmp::min(size.width, constraints.max_width.unwrap_or(size.width)));
+            size.height = rstd::cmp::max(constraints.min_height,
+                                        rstd::cmp::min(size.height, constraints.max_height.unwrap_or(size.height)));
+            return Ok(size);
+        }
+
+        auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+            const auto transform_size = resizing();
+            if (transform_size && state->run->size_transform.clip) {
+                auto clipped = context.set_clip({ true, { 0, 0, size.width, size.height }, 0 });
+                if (clipped.is_err())
+                    return clipped;
+            }
+            State::LayerSizes layers;
+            const auto incoming_index = state->primary_incoming() ? usize() : usize(1);
+            for (usize i {}; i < visible; ++i) {
+                auto &extent = i == incoming_index ? layers.incoming : layers.outgoing;
+                extent = size;
+                if (transform_size) {
+                    // Keep the page at its measured size while the container reveals it.
+                    auto desired = context.desired_child(i);
+                    if (desired.is_err())
+                        return Err(desired.unwrap_err());
+                    extent = i == usize(1) && state->run->ghost ? state->run->ghost->size : *desired;
+                }
+                auto placed = context.arrange_child(i, { 0, 0, extent.width, extent.height });
+                if (placed.is_err())
+                    return placed;
+            }
+            for (auto i = visible; i < context.child_count(); ++i) {
+                auto skipped = context.skip_hidden_child(i);
+                if (skipped.is_err())
+                    return skipped;
+            }
+            state.get()->presented_size = Some(size);
+            state.get()->layers = visible == usize(2) ? Some(layers) : None<State::LayerSizes>();
+            return Ok(empty {});
+        }
+    };
+
     auto operator==(const TransitionHost &other) const -> bool {
-        return plan.pair.is_some() == other.plan.pair.is_some();
+        if (state.get() != other.state.get() || plan.pair.is_some() != other.plan.pair.is_some())
+            return false;
+        if (!plan.pair || (!plan.pair->size_transform.sample && !other.plan.pair->size_transform.sample))
+            return true;
+        return plan.pair->id == other.plan.pair->id && plan.phase == other.plan.phase;
     }
 
     static auto project(UiSession &session, const State &state, PageLayer target, const AnimatedContentOptions &options,
@@ -495,7 +556,9 @@ struct TransitionHost {
                                            transition.duration_ns,
                                            {},
                                            {},
-                                           rstd::move(ghost) });
+                                           rstd::move(ghost),
+                                           options.size_transform,
+                                           state.presented_size });
             }
             return next;
         }
@@ -512,7 +575,9 @@ struct TransitionHost {
                                        0,
                                        Some(Serial(preview->request_id)),
                                        preview->transition.settle,
-                                       {} });
+                                       {},
+                                       options.size_transform,
+                                       state.presented_size });
         } else if (running) {
             const auto old_phase = state.phase;
             const auto matched = requested && state.run->preview == Some(Serial(preview->request_id)) &&
@@ -597,7 +662,7 @@ struct TransitionHost {
             previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
         context.style(node, style);
         if (!previous || !context.same_adapter(*this))
-            context.edit().layout(node, TransitionLayout { usize(plan.pair ? 2 : 1) });
+            context.edit().layout(node, TransitionLayout { usize(plan.pair ? 2 : 1), state });
         auto target = context.target();
         auto ids = rstd::rc::make_rc<Layers>();
         context.on_prepared(
@@ -646,8 +711,7 @@ struct TransitionHost {
             value.run = rstd::move(plan.pair);
             value.phase = plan.phase;
             if (value.run) {
-                const bool primary_incoming =
-                    value.phase == PlaybackPhase::Timed || value.phase == PlaybackPhase::Committing;
+                const bool primary_incoming = value.primary_incoming();
                 value.incoming = primary_incoming ? ids->primary : ids->peer;
                 value.outgoing = primary_incoming ? ids->peer : ids->primary;
                 if (changed) {
@@ -657,7 +721,7 @@ struct TransitionHost {
                     if (value.run->preview) {
                         value.served_preview = value.run->preview;
                         if (value.pending && value.pending->id == *value.run->preview) {
-                            value.progress = value.pending->progress;
+                            value.progress = value.sampled_progress = value.pending->progress;
                             value.velocity = value.pending->velocity;
                             value.pending = None();
                         }
@@ -720,7 +784,7 @@ auto NavTransitions::clone() const -> NavTransitions {
 }
 
 auto AnimatedContentOptions::clone() const -> AnimatedContentOptions {
-    return { detail::copy_some(transition), on_end };
+    return { detail::copy_some(transition), on_end, size_transform };
 }
 
 auto animated_content(const Key &target, Content content, const AnimatedContentOptions &options) -> Element {

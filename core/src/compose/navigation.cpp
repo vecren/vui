@@ -3,6 +3,7 @@ module vui.compose;
 import rstd;
 import vui.controls;
 import :navigation;
+import :movable;
 import :transition;
 import :saveable;
 import :callables;
@@ -36,6 +37,11 @@ auto page_local() -> const CompositionLocal<Option<PageScope>> & {
     return local;
 }
 
+auto scene_content() -> const CompositionLocal<Element> & {
+    static const CompositionLocal<Element> content { Element {} };
+    return content;
+}
+
 auto pages(const NavSnapshot &value) -> slice<PageEntry> {
     return value.pages.get() ? value.pages->as_slice() : slice<PageEntry> {};
 }
@@ -56,6 +62,34 @@ auto contains(slice<PageEntry> entries, PageId id) -> bool {
         if (entry.id == id)
             return true;
     return false;
+}
+
+auto in_pane(const Option<Scene> &scene, PageId id) -> bool {
+    if (scene)
+        for (const auto pane : scene->panes.as_slice())
+            if (pane == id)
+                return true;
+    return false;
+}
+
+auto previous_page(slice<PageEntry> entries, const Option<Scene> &scene) -> PageId {
+    if (scene) {
+        for (usize i {}; i < scene->panes.len(); ++i) {
+            const auto id = scene->panes[i];
+            if (!contains(entries, id))
+                fail(ComposeError(ComposeStage::Key));
+            for (usize j {}; j < i; ++j)
+                if (scene->panes[j] == id)
+                    fail(ComposeError(ComposeStage::Key));
+        }
+        if (scene->previous) {
+            const auto id = *scene->previous;
+            if (!contains(entries, id) || id == top(entries))
+                fail(ComposeError(ComposeStage::Key));
+            return id;
+        }
+    }
+    return entries.len() > usize(1) ? entries[entries.len() - usize(2)].id : PageId {};
 }
 
 auto policy(const NavSnapshot &snapshot) -> BackDisposition {
@@ -97,6 +131,7 @@ struct EntryLifetime {
     usize references {};
     bool retired {};
     bool transitioning {};
+    Rc<MovableContent> placement;
 };
 }
 
@@ -145,14 +180,15 @@ auto current_page() -> Option<PageScope> {
 void on_page_active(EffectKeys keys, ActivePageEffect start) {
     const auto page = current_page();
     require(bool(page), "on_page_active requires a nav_display entry"_str);
-    if (page->phase == PagePhase::Current)
+    if (page->interactive())
         effect(rstd::move(keys), rstd::move(start));
 }
 
 struct NavDisplayState {
     SaveableScope saved;
     State<Serial> signal;
-    Rc<detail::TransitionPlayback> motion { make_rc<detail::TransitionPlayback>() };
+    Rc<detail::TransitionPlayback> motion;
+    PageId previous_id;
     Rc<const Vec<PageDecorator>> decorators;
     NavSnapshot committed;
     Option<PopAction> action;
@@ -200,12 +236,13 @@ struct NavDisplayState {
         }
     }
 
-    void retain(PageId id) {
+    void retain(PageId id, Rc<MovableContent> placement) {
         auto *entry = lifetime(id);
         if (!entry) {
-            entries.push({ id, {}, usize(1) });
+            entries.push({ id, {}, usize(1), false, false, rstd::move(placement) });
             return;
         }
+        entry->placement = rstd::move(placement);
         ++entry->references;
     }
 
@@ -224,7 +261,7 @@ struct NavDisplayState {
     auto matching_pop(const NavSnapshot &next) const -> bool {
         const auto old = pages(committed);
         const auto updated = pages(next);
-        return back && old.len() == updated.len() + usize(1) && top(updated) == back->request.to &&
+        return back && old.len() > updated.len() && top(updated) == back->request.to &&
                prefix(old, updated, updated.len());
     }
 
@@ -243,22 +280,28 @@ struct NavDisplayState {
     }
 
     void publish(NavSnapshot next, PopAction handler, Option<PredictiveTransition> transition, Option<PageId> leaving,
-                 UiSession &ui) {
+                 Rc<detail::TransitionPlayback> playback, PageId target, UiSession &ui) {
         session = &ui;
         predictive = rstd::move(transition);
         const auto updated = pages(next);
         const auto previous = pages(committed);
-        const auto changed = previous.len() != updated.len() || !prefix(previous, updated, updated.len());
+        const bool host_changed = motion.get() != playback.get();
+        const bool scene_changed = host_changed || previous_id != target;
+        const auto changed = scene_changed || previous.len() != updated.len() || !prefix(previous, updated, updated.len());
         if (changed)
             ++structure_revision;
-        if (back && back->status != BackStatus::Settling) {
+        if (back && (host_changed || back->status != BackStatus::Settling)) {
             if (changed || policy(next) != BackDisposition::Pop || !predictive) {
                 (void)motion.get()->cancel();
                 back = None();
             }
         }
+        previous_id = target;
+        motion = rstd::move(playback);
         for (auto &entry : entries) {
             entry.retired = !contains(updated, entry.id);
+            if (host_changed)
+                entry.transitioning = false;
             if (leaving && entry.id == *leaving && entry.retired)
                 entry.transitioning = true;
         }
@@ -287,8 +330,7 @@ struct NavDisplayState {
     auto permits(PageId id) const -> bool { return session && id.value && top(pages(committed)) == id; }
 
     auto pop_request(PageId id, BackSource source) const -> PopRequest {
-        const auto active = pages(committed);
-        return { id, active[active.len() - usize(2)].id, source };
+        return { id, previous_id, source };
     }
 
     auto request(const Weak<NavDisplayState> &owner, PageId id, BackSource source) -> bool {
@@ -430,8 +472,12 @@ struct NavDisplayState {
 };
 
 namespace {
-auto page_content(const Rc<NavDisplayState> &host, const PageEntry &entry, PagePhase phase) -> Content {
-    return Content { [owner = host.downgrade(), entry, phase](CompositionContext &context) {
+auto page_content(Rc<NavDisplayState> host, const PageEntry &entry, PagePhase phase) -> Content {
+    const auto *life = host.get()->lifetime(entry.id);
+    auto placement = life ? life->placement : Rc<MovableContent> {};
+    if (!placement)
+        placement = make_rc<MovableContent>(MovableContent { [] { return read(scene_content()); } });
+    return Content { [owner = host.downgrade(), entry, phase, placement](CompositionContext &context) {
         auto live = owner.upgrade();
         if (!live)
             return fragment();
@@ -460,8 +506,8 @@ auto page_content(const Rc<NavDisplayState> &host, const PageEntry &entry, PageP
         require(context.effect(
             Key { 2 },
             { Key { entry.id.value } },
-            [host = host.clone(), id = entry.id](CommittedContext &) mutable {
-                host.get()->retain(id);
+            [host = host.clone(), id = entry.id, placement](CommittedContext &) mutable {
+                host.get()->retain(id, placement);
                 return ComposeResult<EffectLease>(Ok(EffectLease([host, id]() mutable {
                     host.get()->release(id);
                 })));
@@ -477,8 +523,9 @@ auto page_content(const Rc<NavDisplayState> &host, const PageEntry &entry, PageP
         const auto access = phase == PagePhase::BackPreview && entry.retention != PageRetention::KeepMounted
                                 ? SaveableAccess::ReadOnly
                                 : SaveableAccess::ReadWrite;
-        return provide({ page_local().provides(Some(PageScope(*scope))) },
-                       saveable_state_scope(host->saved, Key { entry.id.value }, rstd::move(wrapped), access));
+        auto page = provide({ page_local().provides(Some(PageScope(*scope))) },
+                            saveable_state_scope(host->saved, Key { entry.id.value }, rstd::move(wrapped), access));
+        return provide({ scene_content().provides(rstd::move(page)) }, (*placement)());
     } };
 }
 
@@ -501,8 +548,22 @@ auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const Na
     const auto current = pages(snapshot);
     const auto previous = pages(owner->committed);
     const auto active = top(current);
-    const auto target_change = transition_for(previous, current, options.transitions);
-    const auto handoff = owner->back && owner->back->status == BackStatus::WaitingForOwner &&
+    auto scene = options.scene_strategy && active.value ? (*options.scene_strategy)(snapshot) : None<Scene>();
+    const auto target = previous_page(current, scene);
+    EffectKeys placement;
+    if (scene) {
+        placement = EffectKeys { scene->key };
+        for (const auto pane : scene->panes.as_slice())
+            placement = EffectKeys { StableValue { placement }, pane.value };
+    }
+    const auto playback = remember(placement, [] {
+        return make_rc<detail::TransitionPlayback>();
+    });
+    const bool same_scene = owner->motion.get() == playback.get();
+    const auto destination = in_pane(scene, active) ? PageId {} : active;
+    const auto target_change = same_scene ? transition_for(previous, current, options.transitions) : None<TimedTransition>();
+    const bool can_preview = destination.value && !in_pane(scene, target) && options.transitions.predictive_pop;
+    const auto handoff = same_scene && owner->back && owner->back->status == BackStatus::WaitingForOwner &&
                          owner->matching_pop(snapshot) && owner->motion->preview_active(owner->back->id);
     const auto leaving = target_change && target_change->duration_ns && !handoff &&
                                  target_change->visual.exit_rendering == ExitRendering::SnapshotIfPossible &&
@@ -510,11 +571,13 @@ auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const Na
                              ? Some(top(previous))
                              : None<PageId>();
     const auto root = node();
-    on_commit([owner, snapshot, on_pop_request, predictive = copy_option(options.transitions.predictive_pop), leaving, handoff](CommittedContext &context) mutable -> ComposeResult<empty> {
+    on_commit([owner, snapshot, on_pop_request, playback, target,
+               predictive = can_preview ? copy_option(options.transitions.predictive_pop) : None<PredictiveTransition>(),
+               leaving, handoff](CommittedContext &context) mutable -> ComposeResult<empty> {
         auto *host = owner.get();
         if (handoff && host->back)
             host->back->status = BackStatus::Settling;
-        host->publish(snapshot, on_pop_request, rstd::move(predictive), leaving, context.session());
+        host->publish(snapshot, on_pop_request, rstd::move(predictive), leaving, playback, target, context.session());
         if (leaving) {
             auto check = context.session().defer_idle([weak = owner.downgrade(), id = *leaving] {
                 if (auto live = weak.upgrade())
@@ -568,16 +631,17 @@ auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const Na
 
     Option<detail::TransitionPreview> preview;
     const auto same = current.len() == previous.len() && prefix(current, previous, current.len());
-    if (owner->back && active == owner->back->request.from && options.transitions.predictive_pop && same &&
-        policy(snapshot) == BackDisposition::Pop) {
-        const auto &target = current[current.len() - usize(2)];
-        preview =
-            Some(detail::TransitionPreview { Key { target.id.value }, page_content(owner, target, PagePhase::BackPreview), *options.transitions.predictive_pop, owner->back->id });
+    if (same_scene && owner->back && active == owner->back->request.from && target == owner->back->request.to &&
+        can_preview && same && policy(snapshot) == BackDisposition::Pop) {
+        for (const auto &entry : current)
+            if (entry.id == target)
+                preview = Some(detail::TransitionPreview { Key { target.value }, page_content(owner, entry, PagePhase::BackPreview),
+                                                          *options.transitions.predictive_pop, owner->back->id });
     }
 
     Vec<detail::ParkedTransitionLayer> parked;
     for (const auto &entry : current)
-        if (entry.id != active && entry.retention == PageRetention::KeepMounted)
+        if (entry.id != active && !in_pane(scene, entry.id) && entry.retention == PageRetention::KeepMounted)
             parked.push({ Key { entry.id.value }, page_content(owner, entry, PagePhase::Covered) });
     auto resolver = detail::TransitionLayerResolver {
         [owner, snapshot, old = owner->committed](const Key &key, detail::TransitionLayerRole role) -> Option<Content> {
@@ -607,11 +671,24 @@ auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const Na
         }
     };
     auto content =
-        current.is_empty() ? empty_page() : page_content(owner, current[current.len() - usize(1)], PagePhase::Current);
-    auto host = detail::transition_content(Key { active.value }, rstd::move(content),
-                                           { copy_option(target_change), rstd::move(on_end) },
-                                           rstd::move(preview), owner->motion, rstd::move(parked),
+        !destination.value ? empty_page() : page_content(owner, current[current.len() - usize(1)], PagePhase::Current);
+    auto host = detail::transition_content(Key { destination.value }, rstd::move(content),
+                                           { copy_option(target_change), rstd::move(on_end), options.size_transform },
+                                           rstd::move(preview), playback, rstd::move(parked),
                                            rstd::move(resolver), handoff);
+    if (scene) {
+        auto panes = make_rc<Vec<ScenePage>>();
+        for (const auto id : scene->panes.as_slice()) {
+            for (const auto &entry : current) {
+                if (entry.id != id)
+                    continue;
+                auto page = page_content(owner, entry, id == active ? PagePhase::Current : PagePhase::Visible);
+                panes.get()->push({ id, page.compose(Key { id.value }) });
+                break;
+            }
+        }
+        host = scene->layout.compose(Key(scene->key), SceneScope { panes.to_const(), destination, rstd::move(host) });
+    }
     return stack({ rstd::move(host) }).style(NodeStyleBuilder {}.hit_self(false).build()).reference(root);
 }
 }

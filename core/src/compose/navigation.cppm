@@ -43,6 +43,7 @@ using PopAction = Action<PopDecision(const PopRequest &)>;
 
 enum class PagePhase { Entering,
                        Current,
+                       Visible,
                        Covered,
                        Exiting,
                        BackPreview };
@@ -77,6 +78,8 @@ struct PageScope {
     Action<bool(BackSource)> request_back;
     Action<Result<BackGesture, BackInputError>(BackSource)> begin_back;
 
+    auto interactive() const -> bool { return phase == PagePhase::Current || phase == PagePhase::Visible; }
+
     auto operator==(const PageScope &other) const -> bool {
         return id == other.id && phase == other.phase && request_back.same_instance(other.request_back) &&
                begin_back.same_instance(other.begin_back);
@@ -95,12 +98,41 @@ struct PageDecorator {
     OptionalAction<void(PageId)> on_removed;
 };
 
+struct ScenePage {
+    PageId id;
+    Element content;
+};
+
+struct SceneScope {
+    Rc<const Vec<ScenePage>> panes;
+    PageId destination_id;
+    Element destination;
+};
+
+// Entries in panes stay interactive beside the transitioning destination. A pane
+// containing the top entry owns back input and leaves the destination empty.
+struct Scene {
+    Key key;
+    Vec<PageId> panes;
+    ContentFor<const SceneScope &> layout;
+    // An earlier entry to return to instead of the immediate predecessor.
+    Option<PageId> previous;
+};
+
+// Returning None delegates to the single-page display.
+using SceneStrategy = Action<Option<Scene>(const NavSnapshot &)>;
+
 struct NavDisplayOptions {
     NavTransitions transitions;
     Index saved_state_capacity { 128 };
     Rc<const Vec<PageDecorator>> decorators;
 
-    auto clone() const -> NavDisplayOptions { return { transitions.clone(), saved_state_capacity, decorators }; }
+    SizeTransform size_transform {};
+    OptionalAction<SceneStrategy::Signature> scene_strategy;
+
+    auto clone() const -> NavDisplayOptions {
+        return { transitions.clone(), saved_state_capacity, decorators, size_transform, scene_strategy };
+    }
 };
 
 [[vui::compose]]

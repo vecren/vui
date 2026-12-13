@@ -44,9 +44,20 @@ struct ContentTransitionEvent {
     Key from, to;
     AnimationEndReason reason;
 };
+struct SizeTransformSample {
+    Scalar progress;
+    Size initial_size, target_size;
+    bool predictive;
+};
+struct SizeTransform {
+    // A missing sampler keeps the primary layer's size and skips per-frame layout.
+    OptionalAction<Size(const SizeTransformSample &)> sample;
+    bool clip { true };
+};
 struct AnimatedContentOptions {
     Option<TimedTransition> transition;
     OptionalAction<void(const ContentTransitionEvent &)> on_end;
+    SizeTransform size_transform {};
 
     auto clone() const -> AnimatedContentOptions;
 };
