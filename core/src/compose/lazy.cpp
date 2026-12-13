@@ -2688,20 +2688,14 @@ struct LazyElement {
         const auto source = context.source();
         const bool cache = active && runtime->can_cache_wrappers();
         const bool reuse = cache && !context.activating() &&
-                           runtime->matches_wrapper_configuration(context.session(), content, options, horizontal,
-                                                                  grid, masonry, state, parent_pin, source);
+                           runtime->matches_wrapper_configuration(context.session(), content, options, horizontal, grid, masonry, state, parent_pin, source);
         auto window = rstd_try(runtime.get()->build_window(runtime, content, options, parent_pin.is_some(), cache, reuse, source));
         if (!active)
             return Ok(rstd::move(window.requested));
         auto ghosts = runtime->capture_item_changes(context.document(), content, window.slots);
         context.on_commit(
-            [runtime = runtime, content = content, options = options, horizontal = horizontal, grid = grid,
-             masonry = masonry, state = state, parent_pin = copy_pin_target(parent_pin),
-             slot_revision = runtime->window_revision(),
-             slots = rstd::move(window.slots), ghosts = rstd::move(ghosts), wrappers = rstd::move(window.wrappers),
-             source](CommittedContext &) mutable -> ComposeResult<empty> {
-                rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, masonry, rstd::move(state),
-                                                  slot_revision, rstd::move(slots)),
+            [runtime = runtime, content = content, options = options, horizontal = horizontal, grid = grid, masonry = masonry, state = state, parent_pin = copy_pin_target(parent_pin), slot_revision = runtime->window_revision(), slots = rstd::move(window.slots), ghosts = rstd::move(ghosts), wrappers = rstd::move(window.wrappers), source](CommittedContext &) mutable -> ComposeResult<empty> {
+                rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, masonry, rstd::move(state), slot_revision, rstd::move(slots)),
                          Err(ComposeError(ComposeStage::Action, Some(_e))));
                 rstd_try(runtime.get()->set_parent_pin_target(rstd::move(parent_pin)),
                          Err(ComposeError(ComposeStage::Action, Some(_e))));
@@ -2837,9 +2831,9 @@ static auto make_lazy_layout(LazyOptions options, LazyContent content, bool hori
                          .motion = motion,
                          .user_scroll_enabled = options.user_scroll_enabled,
                          .reverse_semantics = options.reverse_layout };
-    auto body = element(LazyElement { rstd::move(runtime), content, options, horizontal, grid, masonry,
-                                      rstd::move(state), rstd::move(parent_pin) },
-                        {}, source);
+    auto body = element(LazyElement { rstd::move(runtime), content, options, horizontal, grid, masonry, rstd::move(state), rstd::move(parent_pin) },
+                        {},
+                        source);
     auto style = NodeStyleBuilder {};
     if (horizontal)
         style.horizontal(Alignment::Stretch);

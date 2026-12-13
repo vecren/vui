@@ -15,5 +15,5 @@ rstd-std = { version = "0.1.5" }
 vui-examples = { path = "common" }
 vui-host = { path = "../host" }
 vui = { path = "../core" }
-vectext = { version = "0.1.0" }
+vectext = { version = "0.1.1" }
 rstd-nostd = { version = "0.1.5" }

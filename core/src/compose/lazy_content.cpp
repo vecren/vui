@@ -162,7 +162,10 @@ auto LazyContent::append_item(Builder build, LazyItemInfo info, Index span, bool
     auto describe = Box<Metadata>::make([info = rstd::move(info)](Index) -> LazyItemInfo {
         return { info.key ? Some(Key(*info.key)) : None<Key>(),
                  info.content_type ? Some(Key(*info.content_type)) : None<Key>(),
-                 info.animation, info.fill_parent_max_width, info.fill_parent_max_height, info.measurement_revision };
+                 info.animation,
+                 info.fill_parent_max_width,
+                 info.fill_parent_max_height,
+                 info.measurement_revision };
     });
     Option<Box<Span>> grid_span;
     if (span != 1)
@@ -175,12 +178,16 @@ auto LazyContent::append_item(Builder build, LazyItemInfo info, Index span, bool
 auto LazyContent::item(RemountContent content, Option<Key> key, Option<Key> content_type, Index span,
                        Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
     return append_item(single_builder(rstd::move(content), count()),
-                       { rstd::move(key), rstd::move(content_type), animation }, span, false);
+                       { rstd::move(key), rstd::move(content_type), animation },
+                       span,
+                       false);
 }
 
 auto LazyContent::sticky_header(RemountContent content, Option<Key> key, Option<Key> content_type,
                                 Option<LazyItemAnimationOptions> animation) -> ComposeResult<empty> {
     return append_item(single_builder(rstd::move(content), count()),
-                       { rstd::move(key), rstd::move(content_type), animation }, 0, true);
+                       { rstd::move(key), rstd::move(content_type), animation },
+                       0,
+                       true);
 }
 } // namespace vui::compose

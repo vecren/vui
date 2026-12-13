@@ -74,8 +74,7 @@ class Application {
     template <class Hooks, class Wake = detail::AdvanceOnWake, class BeforeErrorClose = detail::IgnoreRunError>
         requires rstd::Impled<Hooks, RunHooks>
     auto run(Hooks &hooks, Wake &&wake = {}, BeforeErrorClose &&before_error_close = {}) -> Result<RunStats, RunError> {
-        return run_with_hooks(dyn<RunHooks>::from_ref(hooks).as_mut_ref(), WakeCallback::from_ref(wake).as_mut_ref(),
-                              ErrorCallback::from_ref(before_error_close).as_mut_ref());
+        return run_with_hooks(dyn<RunHooks>::from_ref(hooks).as_mut_ref(), WakeCallback::from_ref(wake).as_mut_ref(), ErrorCallback::from_ref(before_error_close).as_mut_ref());
     }
 };
 } // namespace vui::host

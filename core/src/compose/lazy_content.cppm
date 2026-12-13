@@ -77,7 +77,9 @@ struct LazyItemsOptions {
     auto operator()(A value) const -> LazyItemInfo {
         return { key ? Some((*key)(value)) : None<Key>(),
                  content_type ? Some((*content_type)(value)) : None<Key>(),
-                 animation, fill_parent_max_width, fill_parent_max_height,
+                 animation,
+                 fill_parent_max_width,
+                 fill_parent_max_height,
                  measurement_revision ? Some((*measurement_revision)(value)) : None<Serial>() };
     }
 };
@@ -154,7 +156,8 @@ class LazyContent {
                 return Builder::from_checked(rstd::move(body));
         } else {
             return Builder::from_checked([data = rstd::move(data), body = rstd::move(body)](
-                                             CompositionContext &context, Index index) mutable {
+                                             CompositionContext &context,
+                                             Index index) mutable {
                 const auto &item = item_at(data, index);
                 if constexpr (detail::LazyFactory<F, Index, detail::LazyValue<D>>)
                     return build_content(body, context, Index(index), item);
@@ -199,8 +202,7 @@ class LazyContent {
             measure = Some(Box<Span>::make([data, span = rstd::move(span)](Index index, LazyGridSpanScope scope) mutable -> Index {
                 return span(item_at(data, index), scope);
             }));
-        return append(count, items_builder(rstd::move(data), rstd::move(body)),
-                      rstd::move(describe), rstd::move(measure));
+        return append(count, items_builder(rstd::move(data), rstd::move(body)), rstd::move(describe), rstd::move(measure));
     }
 
   public:
@@ -249,11 +251,14 @@ class LazyContent {
     template <class F>
         requires detail::LazyFactory<F>
     auto item([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
-                clang::annotate("vui.compose.remount.v1")]] F content, Option<Key> key = {},
+                clang::annotate("vui.compose.remount.v1")]] F content,
+              Option<Key> key = {},
               Option<Key> content_type = {}, Index span = 1, Option<LazyItemAnimationOptions> animation = {})
         -> ComposeResult<empty> {
         return append_item(single_builder(rstd::move(content), count()),
-                           { rstd::move(key), rstd::move(content_type), animation }, span, false);
+                           { rstd::move(key), rstd::move(content_type), animation },
+                           span,
+                           false);
     }
 
     template <class F>
@@ -263,7 +268,9 @@ class LazyContent {
                        Option<Key> key = {}, Option<Key> content_type = {}, Option<LazyItemAnimationOptions> animation = {})
         -> ComposeResult<empty> {
         return append_item(single_builder(rstd::move(content), count()),
-                           { rstd::move(key), rstd::move(content_type), animation }, 0, true);
+                           { rstd::move(key), rstd::move(content_type), animation },
+                           0,
+                           true);
     }
 
     template <class F, class M = empty, class S = empty>
@@ -307,8 +314,7 @@ class LazyListScope {
         auto span = rstd::move(options.span).into_option();
         auto add = [&](auto metadata) {
             if (span)
-                return content_.append_items(rstd::move(data), rstd::move(content),
-                                             rstd::move(metadata), rstd::move(*span));
+                return content_.append_items(rstd::move(data), rstd::move(content), rstd::move(metadata), rstd::move(*span));
             return content_.append_items(rstd::move(data), rstd::move(content), rstd::move(metadata));
         };
         require(options.has_metadata() ? add(rstd::move(options)) : add(empty {}), source);
@@ -319,7 +325,9 @@ class LazyListScope {
         require(content_.range(rstd::move(key), [&](LazyContent &) -> ComposeResult<empty> {
             body(*this);
             return Ok(empty {});
-        }, rstd::move(decoration)), source);
+        },
+                               rstd::move(decoration)),
+                source);
     }
 
   public:
@@ -342,9 +350,10 @@ class LazyListScope {
                 clang::annotate("vui.compose.remount.v1")]] F content,
               rstd::source_location source = rstd::source_location::current()) {
         add_item(rstd::move(content),
-                 { rstd::move(options.key), rstd::move(options.content_type), options.animation,
-                   options.fill_parent_max_width, options.fill_parent_max_height, options.measurement_revision },
-                 options.span, false, source);
+                 { rstd::move(options.key), rstd::move(options.content_type), options.animation, options.fill_parent_max_width, options.fill_parent_max_height, options.measurement_revision },
+                 options.span,
+                 false,
+                 source);
     }
 
     template <class F>

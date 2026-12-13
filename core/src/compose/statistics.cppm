@@ -96,8 +96,7 @@ struct StatisticsState {
     }
 
     void provider(rstd::source_location source, bool speculative, bool created) {
-        if (auto *entry = row(lazy_content, Site(source, nullptr, unsigned(speculative)),
-                              LazyContentStatistics { source, speculative })) {
+        if (auto *entry = row(lazy_content, Site(source, nullptr, unsigned(speculative)), LazyContentStatistics { source, speculative })) {
             if (created)
                 ++entry->created;
             else

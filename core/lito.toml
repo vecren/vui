@@ -28,7 +28,7 @@ default = false
 exceptions = true
 
 [dependencies]
-vui-compose-plugin = { path = "../plugin", version = "0.1.0" }
+vui-compose-plugin = { path = "../plugin", version = "0.1.1" }
 liimage = { version = "0.1.0", condition = "feature.image" }
 licrypto = { version = "0.2.2", condition = "feature.image-http" }
 lihttpto = { version = "0.1.2", condition = "feature.image-http" }

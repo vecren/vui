@@ -1,2 +1,20 @@
+<release version="0.1.1" date="2026-12-13">
+  <description>
+    <ul>
+      <li>Allow functions marked with [[vui::compose]] to return values or void.</li>
+      <li>Accept lambdas in Action and Content and add snapshot, remember_ref and on_change.</li>
+      <li>Add LazyListScope and restore visible items when a lazy list remounts.</li>
+      <li>Resolve PaddingValues and consume window insets during measurement.</li>
+      <li>Resubmit pending layout requests when with_constraints recomposes.</li>
+      <li>Add SceneStrategy and SizeTransform to nav_display and animate_content_size to Modifier.</li>
+      <li>Preserve numeric font weights in UiDocument and rich text spans.</li>
+      <li>Generate locale-aware messages with vui-arb.</li>
+      <li>Add decoded image cache callbacks to AsyncImageSource.</li>
+      <li>Separate ImageReader source limits from the decoding memory budget.</li>
+      <li>Reuse draw buffers and scaled opacity layers and evict unused effect targets and glyph atlas pages.</li>
+      <li>Report layout failures and node source locations before the session closes.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.0" date="2026-12-11">
 </release>

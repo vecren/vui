@@ -469,7 +469,10 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         output.push_str(") const -> String {\n"_str);
         accessors.push_str(rstd::format("export [[vui::compose]] inline {}) -> String {{\n"
                                         "  return messages().{}({});\n}}\n",
-                                        signature.as_str(), id, arguments.as_str()).as_str());
+                                        signature.as_str(),
+                                        id,
+                                        arguments.as_str())
+                               .as_str());
         const auto literal = fields.is_empty();
         if (literal)
             output.push_str("  static constexpr ref<str> messages[]{\n"_str);

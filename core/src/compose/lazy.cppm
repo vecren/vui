@@ -53,7 +53,9 @@ struct ParameterEquality<LazyContent> {
 
 [[vui::compose]]
 inline auto remember_lazy_state() -> LazyState {
-    return remember([] { return LazyState {}; });
+    return remember([] {
+        return LazyState {};
+    });
 }
 
 template <LazyListDeclaration F>

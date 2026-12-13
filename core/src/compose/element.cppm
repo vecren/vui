@@ -219,16 +219,17 @@ struct ViewFunction {
     template <class F>
     explicit ViewFunction(F callback)
         : invoke(decltype(invoke)::make_in(composition_allocator(),
-              [callback = rstd::move(callback)](CompositionContext &context) mutable -> Option<Element> {
-                  return Some(Element(callback(context)));
-              })) {}
+                                           [callback = rstd::move(callback)](CompositionContext &context) mutable -> Option<Element> {
+                                               return Some(Element(callback(context)));
+                                           })) {}
     template <class F>
     ViewFunction(Observer, F callback)
         : invoke(decltype(invoke)::make_in(composition_allocator(),
-              [callback = rstd::move(callback)](CompositionContext &context) mutable -> Option<Element> {
-                  callback(context);
-                  return None();
-              })), observer(true) {}
+                                           [callback = rstd::move(callback)](CompositionContext &context) mutable -> Option<Element> {
+                                               callback(context);
+                                               return None();
+                                           })),
+          observer(true) {}
 };
 struct MovableIdentity {
     Serial identity { new_session() };

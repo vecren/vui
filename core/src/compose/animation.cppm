@@ -14,7 +14,9 @@ inline auto animation_scope() -> Rc<AnimationScope> {
         auto activated = owner.get()->activate();
         if (activated.is_err())
             return Err(ComposeError(ComposeStage::Effect, activated.unwrap_err().ui));
-        return Ok(EffectLease([owner]() mutable { owner.get()->close(); }));
+        return Ok(EffectLease([owner]() mutable {
+            owner.get()->close();
+        }));
     });
     return owner;
 }

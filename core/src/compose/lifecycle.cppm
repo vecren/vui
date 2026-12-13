@@ -70,8 +70,7 @@ template <class T, class F>
 [[clang::annotate("vui.compose.hook.v2")]]
 auto remember_ref(EffectKeys keys, F make, CallSite site = {}) -> Remembered<T> {
     auto *scope = compiler::context(site);
-    return require(scope->template remember<T>(scope->slot(site.id), rstd::move(keys),
-                                               compiler::initializer<T>(rstd::move(make))),
+    return require(scope->template remember<T>(scope->slot(site.id), rstd::move(keys), compiler::initializer<T>(rstd::move(make))),
                    site.source);
 }
 template <class T, class F>
@@ -84,8 +83,7 @@ template <class T, class K, class F>
 [[clang::annotate("vui.compose.hook.v2")]]
 auto remember_ref(K key, EffectKeys keys, F make, CallSite site = {}) -> Remembered<T> {
     auto *scope = compiler::context(site);
-    return require(scope->template remember<T>(scope->slot(rstd::move(key)), rstd::move(keys),
-                                               compiler::initializer<T>(rstd::move(make))),
+    return require(scope->template remember<T>(scope->slot(rstd::move(key)), rstd::move(keys), compiler::initializer<T>(rstd::move(make))),
                    site.source);
 }
 template <class T, class K, class F>
@@ -204,8 +202,7 @@ void on_change(
     [[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F action,
     CallSite site = {}) {
     auto *scope = compiler::context(site);
-    require(scope->on_change(scope->slot(site.id), rstd::move(keys),
-                             compiler::commit_callback(rstd::move(action), site.source)),
+    require(scope->on_change(scope->slot(site.id), rstd::move(keys), compiler::commit_callback(rstd::move(action), site.source)),
             site.source);
 }
 template <class F>

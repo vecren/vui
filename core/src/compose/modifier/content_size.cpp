@@ -39,8 +39,8 @@ struct ContentSizeNode {
 
         const auto next = *content;
         const auto resize = constraints != limits ||
-            (animation.axis == SizeAnimationAxis::Vertical && target.width != next.width) ||
-            (animation.axis == SizeAnimationAxis::Horizontal && target.height != next.height);
+                            (animation.axis == SizeAnimationAxis::Vertical && target.width != next.width) ||
+                            (animation.axis == SizeAnimationAxis::Horizontal && target.height != next.height);
         constraints = limits;
         if (!session || !measured || !animation.enabled || !animation.duration_ns ||
             (animation.snap_on_constraints_change && resize)) {
@@ -79,8 +79,9 @@ struct ContentSizeNode {
             content.width = size.width;
         if (animation.axis == SizeAnimationAxis::Horizontal)
             content.height = size.height;
-        const auto fraction = animation.alignment == Alignment::End ? Scalar(1)
-                              : animation.alignment == Alignment::Center ? Scalar(.5) : Scalar(0);
+        const auto fraction = animation.alignment == Alignment::End      ? Scalar(1)
+                              : animation.alignment == Alignment::Center ? Scalar(.5)
+                                                                         : Scalar(0);
         const auto x = (size.width - content.width) * fraction;
         const auto y = (size.height - content.height) * fraction;
         return context.place_content({ { x, y, content.width, content.height }, content, {} });

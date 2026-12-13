@@ -173,8 +173,7 @@ struct Invocation {
             auto view = restart(this, parameters.clone());
             compose_observer(site, type, rstd::move(parameters), rstd::move(view));
         } else {
-            return compose_invocation(site, type,
-                                      { this, evaluate, retain, restart, Tag::comparable && Signature::comparable });
+            return compose_invocation(site, type, { this, evaluate, retain, restart, Tag::comparable && Signature::comparable });
         }
     }
 };
@@ -184,7 +183,9 @@ auto dispatch(CallSite site, F &&function, A &&...args) -> typename Sig::Result 
     if constexpr (restartable<typename Sig::Result>) {
         static_assert(Sig::replayable, "compose parameters must support replay");
         return Invocation<Tag, Sig, rstd::mtp::decay<F>> {
-            rstd::forward<F>(function), Sig::capture(rstd::forward<A>(args)...), {}
+            rstd::forward<F>(function),
+            Sig::capture(rstd::forward<A>(args)...),
+            {}
         }.compose(site);
     } else {
         auto guard = context(site)->value_group(site.id);
@@ -210,7 +211,9 @@ template <class F, class... A>
 auto invoke(CallSite site, F &&callable, A &&...args) -> typename CallableSignature<rstd::mtp::decay<F>, A...>::Result {
     using Callable = rstd::mtp::decay<F>;
     return dispatch<CallableTag<Callable>, CallableSignature<Callable, A...>>(
-        site, rstd::forward<F>(callable), rstd::forward<A>(args)...);
+        site,
+        rstd::forward<F>(callable),
+        rstd::forward<A>(args)...);
 }
 }
 }

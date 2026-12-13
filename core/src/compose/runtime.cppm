@@ -625,8 +625,9 @@ class CompositionContext {
     }
     template <class F>
     auto on_change(Key key, EffectKeys dependencies, F action) -> ComposeResult<empty> {
-        auto slot = draft_.memory<empty>(MemoryKind::Change, rstd::move(key),
-                                         []() -> ComposeResult<empty> { return Ok(empty {}); },
+        auto slot = draft_.memory<empty>(MemoryKind::Change, rstd::move(key), []() -> ComposeResult<empty> {
+            return Ok(empty {});
+        },
                                          rstd::move(dependencies));
         if (slot.is_err())
             return Err(slot.unwrap_err());

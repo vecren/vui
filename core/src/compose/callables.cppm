@@ -34,21 +34,19 @@ inline constexpr bool action_handle<Action<Signature>> = true;
 
 template <class F, class R, class... A>
 concept ActionBody = !ordinary_content<rstd::mtp::decay<F>> &&
-    ((rstd::mtp::same_as<R, ComposeResult<empty>> && EventCallback<F, A...>) ||
-     (!rstd::mtp::same_as<R, ComposeResult<empty>> && requires(F &callback, A &&...args) {
-         { callback(rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<R>;
-         requires !rstd::mtp::same_as<R, void> ||
-             rstd::mtp::same_as<decltype(callback(rstd::forward<A>(args)...)), void>;
-     }));
+                     ((rstd::mtp::same_as<R, ComposeResult<empty>> && EventCallback<F, A...>) ||
+                      (!rstd::mtp::same_as<R, ComposeResult<empty>> && requires(F &callback, A &&...args) {
+                          { callback(rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<R>;
+                          requires !rstd::mtp::same_as<R, void> ||
+                                       rstd::mtp::same_as<decltype(callback(rstd::forward<A>(args)...)), void>;
+                      }));
 
 template <class F, class... A>
 concept ContentBody = !action_handle<rstd::mtp::decay<F>> &&
-    !ordinary_content<rstd::mtp::decay<F>> &&
-    (requires(F &body, A &&...args) {
-        { body(rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>;
-    } || requires(F &body, CompositionContext &context, A &&...args) {
-        { body(context, rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>;
-    });
+                      !ordinary_content<rstd::mtp::decay<F>> &&
+                      (requires(F &body, A &&...args) {
+        { body(rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>; } || requires(F &body, CompositionContext &context, A &&...args) {
+        { body(context, rstd::forward<A>(args)...) } -> rstd::mtp::convertible_to<Element>; });
 
 template <class F, class... A>
 concept SlotBody = ContentBody<F, A...> || (sizeof...(A) != 0 && ContentBody<F>);

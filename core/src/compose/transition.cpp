@@ -472,9 +472,9 @@ struct TransitionHost {
             if (!size.valid())
                 return Err(UiError::InvalidValue);
             size.width = rstd::cmp::max(constraints.min_width,
-                                       rstd::cmp::min(size.width, constraints.max_width.unwrap_or(size.width)));
+                                        rstd::cmp::min(size.width, constraints.max_width.unwrap_or(size.width)));
             size.height = rstd::cmp::max(constraints.min_height,
-                                        rstd::cmp::min(size.height, constraints.max_height.unwrap_or(size.height)));
+                                         rstd::cmp::min(size.height, constraints.max_height.unwrap_or(size.height)));
             return Ok(size);
         }
 
@@ -762,10 +762,11 @@ auto describe(CompositionContext &context, const Key &target, const Content &con
               Rc<TransitionPlayback> playback, const Vec<ParkedTransitionLayer> &parked,
               const OptionalAction<TransitionLayerResolver::Signature> &resolve, bool allow_preview_handoff) -> Element {
     if (!playback) {
-        playback = remember([] { return rstd::rc::make_rc<TransitionPlayback>(); });
+        playback = remember([] {
+            return rstd::rc::make_rc<TransitionPlayback>();
+        });
     }
-    return TransitionHost::compose(context, target, content, options, preview, playback, parked, resolve,
-                                   allow_preview_handoff, context.source());
+    return TransitionHost::compose(context, target, content, options, preview, playback, parked, resolve, allow_preview_handoff, context.source());
 }
 } // namespace
 
@@ -773,8 +774,7 @@ auto transition_content(const Key &target, Content content, const AnimatedConten
                         Option<TransitionPreview> preview, Rc<TransitionPlayback> playback,
                         Vec<ParkedTransitionLayer> parked, OptionalAction<TransitionLayerResolver::Signature> resolve,
                         bool allow_preview_handoff) -> Element {
-    return describe(*compiler::context(), target, content, options, preview, rstd::move(playback), parked, resolve,
-                    allow_preview_handoff);
+    return describe(*compiler::context(), target, content, options, preview, rstd::move(playback), parked, resolve, allow_preview_handoff);
 }
 } // namespace vui::compose::detail
 

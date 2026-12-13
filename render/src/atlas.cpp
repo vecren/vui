@@ -129,7 +129,9 @@ void GlyphCache::begin_frame(Serial default_bytes) {
         stats.evictions += stats.entries - retained;
         stats.entries = retained;
         if (entries.len() <= entries.capacity() / usize(4))
-            (void)entries.try_shrink_to(entries.len(), [](const GlyphEntry &entry) { return entry.key.hash(); });
+            (void)entries.try_shrink_to(entries.len(), [](const GlyphEntry &entry) {
+                return entry.key.hash();
+            });
     }
 }
 
@@ -192,7 +194,9 @@ void GlyphCache::evict_pages(Serial budget, Serial previous) {
 }
 
 auto GlyphCache::find(const GlyphKey &key) -> Option<GlyphEntry> {
-    auto hit = entries.find_mut(key.hash(), [&](const GlyphEntry &entry) { return entry.key == key; });
+    auto hit = entries.find_mut(key.hash(), [&](const GlyphEntry &entry) {
+        return entry.key == key;
+    });
     if (!hit) {
         ++stats.misses;
         return None();

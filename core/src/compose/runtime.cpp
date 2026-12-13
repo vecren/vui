@@ -731,7 +731,8 @@ auto CompositionContext::value_group(Serial site) -> GroupGuard {
 void CompositionContext::observe(Element declaration) {
     const auto &data = declaration.data();
     require(data.kind == ElementKind::Component && data.view && data.view->observer,
-            "expected a nonvisual compose invocation"_str, data.source);
+            "expected a nonvisual compose invocation"_str,
+            data.source);
     if (draft_.observers.len() >= usize(65536))
         fail(ComposeError(ComposeStage::Limit), data.source);
     draft_.observers.push(rstd::move(declaration));
@@ -2284,7 +2285,8 @@ auto ComposeBuild::replace_slots(ComposeDraft &draft, const SlotTable::Subcompos
     const auto &instance = *draft.instance;
     const auto &committed = instance.subcompose_index;
     auto seeds = rstd::move(draft.slot_seeds);
-    const auto *declarations = request ? &request->slots : seeds ? &*seeds : nullptr;
+    const auto *declarations = request ? &request->slots : seeds ? &*seeds
+                                                                 : nullptr;
     const auto count = declarations ? declarations->len() : instance.children.len();
     auto next = CompositionBox<SubcomposeIndex>::make_in(composition_allocator(),
                                                          SubcomposeIndex::with_capacity_in(count, composition_allocator()));

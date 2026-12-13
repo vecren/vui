@@ -75,7 +75,9 @@ auto Screen() -> cx::Element {
     const auto accent = theme_choice.get() ? Color::from_srgba8(117, 76, 157).unwrap() : theme::accent;
     auto dialog_shown = cx::state(false);
     const bool is_dialog_shown = dialog_shown.get();
-    auto moving = cx::remember([] { return MakeMovingBadge(); });
+    auto moving = cx::remember([] {
+        return MakeMovingBadge();
+    });
     auto moved = cx::state(false);
     const bool is_moved = moved.get();
     auto order = cx::state(Arrangement {});

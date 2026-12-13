@@ -29,10 +29,13 @@ struct Padding {
         if (resolved.is_err())
             return Err(resolved.unwrap_err());
         const auto total = Size { resolved->left + resolved->right, resolved->top + resolved->bottom };
-        auto width = [total](Scalar length) { return max(Scalar(0), length - total.width); };
-        auto height = [total](Scalar length) { return max(Scalar(0), length - total.height); };
-        auto inner = context.measure_content({ limits.max_width.map(width), limits.max_height.map(height),
-                                               width(limits.min_width), height(limits.min_height) });
+        auto width = [total](Scalar length) {
+            return max(Scalar(0), length - total.width);
+        };
+        auto height = [total](Scalar length) {
+            return max(Scalar(0), length - total.height);
+        };
+        auto inner = context.measure_content({ limits.max_width.map(width), limits.max_height.map(height), width(limits.min_width), height(limits.min_height) });
         if (inner.is_err())
             return inner;
         if (!context.measuring_intrinsics())

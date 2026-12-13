@@ -720,8 +720,7 @@ struct RasterEnvelope {
         // Extra pixels cover rasterization and final sampling; the magnitude term budgets float conversion and math.
         const auto slop = (surface.right + surface.bottom + local * scale + translation + pixel) * 0x1p-16;
         const auto pad = 4 * pixel + 0.0001 * scale + slop;
-        const Bounds result { t.a * rect.x + t.tx - pad, t.d * rect.y + t.ty - pad,
-                              t.a * (rect.x + rect.width) + t.tx + pad, t.d * (rect.y + rect.height) + t.ty + pad };
+        const Bounds result { t.a * rect.x + t.tx - pad, t.d * rect.y + t.ty - pad, t.a * (rect.x + rect.width) + t.tx + pad, t.d * (rect.y + rect.height) + t.ty + pad };
         return Ok(clamp ? intersect(surface, result) : Bounds(result));
     }
 };
@@ -1305,8 +1304,7 @@ auto FramePlanner::append_node(SaveStack &stack, const RenderScene &scene, Rende
             for (auto child : node->children.values()) {
                 const auto previous = record_patch_sites_;
                 record_patch_sites_ = patch_children;
-                auto error = append_node(stack, scene, scene.read_node(child), child_space, state.clip, scope, target,
-                                         depth + 1, retain || (retain_local_subtrees_ && node->properties.retain_children));
+                auto error = append_node(stack, scene, scene.read_node(child), child_space, state.clip, scope, target, depth + 1, retain || (retain_local_subtrees_ && node->properties.retain_children));
                 record_patch_sites_ = previous;
                 if (error.is_some())
                     return error;
@@ -1315,9 +1313,7 @@ auto FramePlanner::append_node(SaveStack &stack, const RenderScene &scene, Rende
     }
     if (isolated) {
         output_.passes[usize(destination)].draws.push(
-            FrameDraw::Composite(target, opacity, node_clip, id, LayerBlend::Normal, MaskMode::None, no_clip,
-                                 None<LayerFilter>(), None<Rect>(), Transform {}, LayerColorSpace::LinearRgb,
-                                 LayerColorSpace::Srgb, source_to_parent));
+            FrameDraw::Composite(target, opacity, node_clip, id, LayerBlend::Normal, MaskMode::None, no_clip, None<LayerFilter>(), None<Rect>(), Transform {}, LayerColorSpace::LinearRgb, LayerColorSpace::Srgb, source_to_parent));
         if (!read.has_frame_queries() && usize(target) + usize(1) == output_.passes.len())
             output_.passes[usize(target)].retained_layer =
                 Some(RetainedLayerSource { id, scene.replay_identity(), read.layer_revision(), world, parent.scroll, animated });

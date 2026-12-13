@@ -476,7 +476,9 @@ auto page_content(Rc<NavDisplayState> host, const PageEntry &entry, PagePhase ph
     const auto *life = host.get()->lifetime(entry.id);
     auto placement = life ? life->placement : Rc<MovableContent> {};
     if (!placement)
-        placement = make_rc<MovableContent>(MovableContent { [] { return read(scene_content()); } });
+        placement = make_rc<MovableContent>(MovableContent { [] {
+            return read(scene_content());
+        } });
     return Content { [owner = host.downgrade(), entry, phase, placement](CompositionContext &context) {
         auto live = owner.upgrade();
         if (!live)
@@ -571,9 +573,7 @@ auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const Na
                              ? Some(top(previous))
                              : None<PageId>();
     const auto root = node();
-    on_commit([owner, snapshot, on_pop_request, playback, target,
-               predictive = can_preview ? copy_option(options.transitions.predictive_pop) : None<PredictiveTransition>(),
-               leaving, handoff](CommittedContext &context) mutable -> ComposeResult<empty> {
+    on_commit([owner, snapshot, on_pop_request, playback, target, predictive = can_preview ? copy_option(options.transitions.predictive_pop) : None<PredictiveTransition>(), leaving, handoff](CommittedContext &context) mutable -> ComposeResult<empty> {
         auto *host = owner.get();
         if (handoff && host->back)
             host->back->status = BackStatus::Settling;
@@ -635,8 +635,7 @@ auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const Na
         can_preview && same && policy(snapshot) == BackDisposition::Pop) {
         for (const auto &entry : current)
             if (entry.id == target)
-                preview = Some(detail::TransitionPreview { Key { target.value }, page_content(owner, entry, PagePhase::BackPreview),
-                                                          *options.transitions.predictive_pop, owner->back->id });
+                preview = Some(detail::TransitionPreview { Key { target.value }, page_content(owner, entry, PagePhase::BackPreview), *options.transitions.predictive_pop, owner->back->id });
     }
 
     Vec<detail::ParkedTransitionLayer> parked;
@@ -672,10 +671,7 @@ auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const Na
     };
     auto content =
         !destination.value ? empty_page() : page_content(owner, current[current.len() - usize(1)], PagePhase::Current);
-    auto host = detail::transition_content(Key { destination.value }, rstd::move(content),
-                                           { copy_option(target_change), rstd::move(on_end), options.size_transform },
-                                           rstd::move(preview), playback, rstd::move(parked),
-                                           rstd::move(resolver), handoff);
+    auto host = detail::transition_content(Key { destination.value }, rstd::move(content), { copy_option(target_change), rstd::move(on_end), options.size_transform }, rstd::move(preview), playback, rstd::move(parked), rstd::move(resolver), handoff);
     if (scene) {
         auto panes = make_rc<Vec<ScenePage>>();
         for (const auto id : scene->panes.as_slice()) {

@@ -200,7 +200,7 @@ auto Application::snapshot() -> RenderSnapshot {
 }
 
 auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake,
-                                  mut_ref<ErrorCallback> before_error_close) -> Result<RunStats, RunError> {
+                                 mut_ref<ErrorCallback> before_error_close) -> Result<RunStats, RunError> {
     if (!opened_ || running_ || finished_)
         return Err(RunError { RunStage::State });
     auto &execution = **execution_;
@@ -224,9 +224,14 @@ auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallb
     WindowDriver driver { window_ };
     running_ = true;
     auto result = execution.runner.run(
-        driver, callbacks,
-        [&](const HostEvents &events) { return (*wake)(events); },
-        [&](const RunError &error) { (*before_error_close)(error); });
+        driver,
+        callbacks,
+        [&](const HostEvents &events) {
+            return (*wake)(events);
+        },
+        [&](const RunError &error) {
+            (*before_error_close)(error);
+        });
     running_ = false;
     execution.frames.join();
     opened_ = false;

@@ -133,7 +133,8 @@ auto Element::arrangement(MainAxisArrangement value) && -> Element {
 
 auto Element::cross_axis_alignment(Option<Alignment> value) && -> Element {
     return rstd::move(*this).with_style_field<ModifierKind::CrossAxisAlignment>(
-        &LinearLayoutOptions::cross_axis_alignment, value);
+        &LinearLayoutOptions::cross_axis_alignment,
+        value);
 }
 
 auto Element::weight(Scalar value) && -> Element {

@@ -50,9 +50,10 @@ struct Insets {
         return { a.left + b.left, a.top + b.top, a.right + b.right, a.bottom + b.bottom };
     }
     auto exclude(Insets consumed) const -> Insets {
-        const auto remaining = [](Scalar amount, Scalar used) { return amount > used ? amount - used : Scalar(0); };
-        return { remaining(left, consumed.left), remaining(top, consumed.top),
-                 remaining(right, consumed.right), remaining(bottom, consumed.bottom) };
+        const auto remaining = [](Scalar amount, Scalar used) {
+            return amount > used ? amount - used : Scalar(0);
+        };
+        return { remaining(left, consumed.left), remaining(top, consumed.top), remaining(right, consumed.right), remaining(bottom, consumed.bottom) };
     }
 };
 

@@ -249,7 +249,11 @@ class Consumer final : public clang::ASTConsumer {
     void mark_content_body(clang::FunctionDecl &function) {
         // Content slots may supply a context reference themselves, outside the replayed arguments.
         function.addAttr(clang::AnnotateAttr::CreateImplicit(
-            compiler_.getASTContext(), compose_marker, nullptr, 0, function.getSourceRange()));
+            compiler_.getASTContext(),
+            compose_marker,
+            nullptr,
+            0,
+            function.getSourceRange()));
     }
     auto valid_signature(const clang::FunctionDecl &function) -> bool {
         auto result = function.getReturnType();

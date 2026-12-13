@@ -38,7 +38,9 @@ auto click_action([[clang::annotate("vui.compose.event.v1"), clang::annotate("vu
     if constexpr (EventCallback<F, ActionContext &, const ClickEvent &>)
         return rstd::move(callback);
     else
-        return [callback = rstd::move(callback)](ActionContext &, const ClickEvent &) mutable { return callback(); };
+        return [callback = rstd::move(callback)](ActionContext &, const ClickEvent &) mutable {
+            return callback();
+        };
 }
 
 struct ButtonClickSlot {

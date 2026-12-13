@@ -557,8 +557,12 @@ struct DrawPreparation {
 
     DrawPreparation(DrawLists &lists, DrawScratch &scratch, usize passes)
         : lists(lists), scratch(scratch) {
-        lists.logical.resize_with(passes, [] { return frame_vector<PaintItem>(); });
-        scratch.retained_draws.resize_with(passes, [] { return frame_vector<DrawBlockUse>(); });
+        lists.logical.resize_with(passes, [] {
+            return frame_vector<PaintItem>();
+        });
+        scratch.retained_draws.resize_with(passes, [] {
+            return frame_vector<DrawBlockUse>();
+        });
         for (auto &items : lists.logical)
             items.clear();
         for (auto &runs : scratch.retained_draws)
@@ -2486,7 +2490,6 @@ void append_single(DrawPreparation &prep, Index target, PaintItem paint) {
     append_segment(prep, { target, 1, rg::AttachmentLoad::Clear }, list);
 }
 
-
 auto add_effect_target(OwnedFrame &, Target) -> Index;
 auto effect_roi(RasterBounds, VkExtent2D) -> Rect;
 auto raster_bounds(VkRect2D) -> RasterBounds;
@@ -2904,9 +2907,7 @@ auto layer_areas(OwnedFrame &frame, DrawPreparation &prep, usize scene_target, s
                 bounds = paint.resource_index ? surface : raster_bounds(result[usize(paint.source_target)]);
                 if (paint.kind == DrawKind::Composite && paint.data.color[2] != 0) {
                     auto mapped = paint.data;
-                    rectangle_values(mapped.rect, { bounds.left / mapped.row0[3], bounds.top / mapped.row1[3],
-                                                    (bounds.right - bounds.left) / mapped.row0[3],
-                                                    (bounds.bottom - bounds.top) / mapped.row1[3] });
+                    rectangle_values(mapped.rect, { bounds.left / mapped.row0[3], bounds.top / mapped.row1[3], (bounds.right - bounds.left) / mapped.row0[3], (bounds.bottom - bounds.top) / mapped.row1[3] });
                     bounds = visibility::QuadMapping(mapped).quad(mapped, frame.extent).unwrap_or(surface);
                 }
                 if (paint.mask_target != no_clip)
@@ -3002,7 +3003,9 @@ auto append_custom_pass(OwnedFrame &frame, DrawPreparation &prep, UiAssets &asse
     -> Index {
     const auto alignment =
         rstd::cmp::max(Serial(16), Serial(assets.session.device().limits().minUniformBufferOffsetAlignment));
-    const auto aligned = [alignment](Serial offset) { return (offset + alignment - 1) / alignment * alignment; };
+    const auto aligned = [alignment](Serial offset) {
+        return (offset + alignment - 1) / alignment * alignment;
+    };
     auto &uniforms = prep.scratch.effect_uniforms;
     packet.geometry_size = EffectGeometry::size(program.layout());
     packet.geometry_offset = aligned(uniforms.len().to_primitive());
@@ -4908,8 +4911,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     select_layer_hits(frame, self.retained_layers.as_slice(), first_pass);
     auto draw_lists = self.scratch.acquire_draws();
     DrawPreparation prep(*draw_lists.get_mut().unwrap(), self.scratch.draw_buffers, frame.plan.pass_count() - usize(first_pass));
-    rstd_try(resolve_items(frame, prep, self.draw_blocks, self.glyph_cache, self.color_glyph_cache,
-                           self.device().limits().maxImageDimension2D, *self.session, raster_x, raster_y, first_pass, trace ? &*trace : nullptr));
+    rstd_try(resolve_items(frame, prep, self.draw_blocks, self.glyph_cache, self.color_glyph_cache, self.device().limits().maxImageDimension2D, *self.session, raster_x, raster_y, first_pass, trace ? &*trace : nullptr));
     auto &path_vertices = self.scratch.paths;
     path_vertices.clear();
     const auto max_path_vertices = usize(max_storage_bytes / sizeof(PathVertex));
@@ -4978,8 +4980,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         if (i != usize() && i != scene_target) {
             auto &retained = frame.retained_layers[i];
             if (layer_slots && !retained.hit) {
-                rstd_try(prepare_retained_layer(frame, prep.lists.logical[i].as_slice(), i, first_pass, area,
-                                                self.retained_layers.as_slice(), *self.textures, layer_budget));
+                rstd_try(prepare_retained_layer(frame, prep.lists.logical[i].as_slice(), i, first_pass, area, self.retained_layers.as_slice(), *self.textures, layer_budget));
                 if (retained.entry)
                     --layer_slots;
             }
@@ -5019,8 +5020,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
             }
         }
     }
-    rstd_try(segment_draws(frame, prep, *self.textures, *(*self.assets)->lock().unwrap(), coverage.as_slice(),
-                           target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
+    rstd_try(segment_draws(frame, prep, *self.textures, *(*self.assets)->lock().unwrap(), coverage.as_slice(), target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
     rstd_try(prepare_images(frame, prep, self.images, *self.textures));
     auto &segments = prep.scratch.segments;
     bool backdrop {}, layers {};

@@ -106,6 +106,8 @@ auto remember_action([[clang::annotate("vui.compose.event.v1"), clang::annotate(
     -> compiler::TargetAction<Signature, F> {
     using Callback = compiler::TargetAction<Signature, F>;
     auto target = latest(Callback { rstd::move(callback) });
-    return remember([target] { return compiler::bind_latest(target); });
+    return remember([target] {
+        return compiler::bind_latest(target);
+    });
 }
 } // namespace vui::compose
