@@ -6,6 +6,7 @@ module;
 #include <clang/AST/ExprConcepts.h>
 #include <clang/AST/Mangle.h>
 #include <clang/AST/StmtCXX.h>
+#include <clang/Basic/Module.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Sema/Lookup.h>
 #include <clang/Sema/Sema.h>
@@ -13,6 +14,9 @@ module;
 
 module vui.compose.plugin;
 import std;
+import lito.plugin;
+import bindgento.clang;
+import vui.compose.metadata;
 
 namespace vui_compose {
 constexpr llvm::StringLiteral compose_marker = "vui.compose.v3";
@@ -81,6 +85,53 @@ auto explicit_compose_context(const clang::FunctionDecl &function) -> bool {
            type_marker(type.getNonReferenceType(), "vui.compose.context.v2");
 }
 auto element_result(clang::QualType type) -> bool { return type_marker(type, "vui.compose.element.v1"); }
+
+auto record_name(clang::QualType type) -> std::string {
+    auto *record = type->getAsCXXRecordDecl();
+    return record ? record->getQualifiedNameAsString() : std::string {};
+}
+
+auto field_role(clang::QualType type) -> vui::metadata::Role {
+    type = type.getCanonicalType();
+    auto name = record_name(type);
+    if (auto *spec = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(type->getAsCXXRecordDecl())) {
+        auto args = spec->getTemplateArgs().asArray();
+        if (name == "vui::compose::ContentFor" && args.size() == 1 &&
+            args[0].getKind() == clang::TemplateArgument::Pack && !args[0].pack_size())
+            return vui::metadata::Role::Content;
+        if (name == "vui::compose::Action" && args.size() == 1 && args[0].getKind() == clang::TemplateArgument::Type) {
+            auto *signature = args[0].getAsType()->getAs<clang::FunctionProtoType>();
+            if (signature && !signature->getNumParams() && !signature->isVariadic()) {
+                auto *result = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+                    signature->getReturnType()->getAsCXXRecordDecl());
+                if (result && result->getQualifiedNameAsString() == "rstd::result::Result") {
+                    auto values = result->getTemplateArgs().asArray();
+                    if (values.size() == 2 && record_name(values[0].getAsType()) == "rstd::empty" &&
+                        record_name(values[1].getAsType()) == "vui::compose::ComposeError")
+                        return vui::metadata::Role::Action;
+                }
+            }
+        }
+    }
+    return vui::metadata::Role::Value;
+}
+
+auto component(const clang::FunctionDecl &function, bindgento::frontend::Collector &collector)
+    -> vui::metadata::Component {
+    vui::metadata::Component decl;
+    if (!element_result(function.getReturnType()) || function.getNumParams() != 1)
+        return decl;
+    auto type = function.getParamDecl(0)->getType().getNonReferenceType();
+    auto *record = type->getAsCXXRecordDecl();
+    auto *props = record ? record->getDefinition() : nullptr;
+    if (!props || !lito::plugin::is_field_aggregate(*props) || !props->getIdentifier() ||
+        llvm::isa<clang::ClassTemplateSpecializationDecl>(props))
+        return decl;
+    decl.props = props->getQualifiedNameAsString();
+    for (const auto *field : props->fields())
+        decl.fields.push_back({ field->getNameAsString(), collector.type(field->getType()), field->hasInClassInitializer(), field_role(field->getType()) });
+    return decl;
+}
 
 auto wrapper_payloads(const clang::ClassTemplateDecl &declaration) -> unsigned {
     auto name = declaration.getQualifiedNameAsString();
@@ -175,6 +226,7 @@ auto hash(llvm::StringRef text, std::uint64_t value = 14695981039346656037ull) -
 
 class Consumer final : public clang::ASTConsumer {
     clang::CompilerInstance &compiler_;
+    std::string output_;
     std::set<const clang::FunctionDecl *> processed_;
     std::set<const clang::FunctionDecl *> rejected_;
     std::set<std::pair<clang::SourceLocation, clang::SourceLocation>> warned_captures_;
@@ -857,9 +909,9 @@ class Consumer final : public clang::ASTConsumer {
         function.setBody(transform(function.getBody(), region));
     }
     void collect(clang::Decl *declaration) {
-        if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration))
+        if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration)) {
             process(*function);
-        else if (auto *function = llvm::dyn_cast<clang::FunctionTemplateDecl>(declaration)) {
+        } else if (auto *function = llvm::dyn_cast<clang::FunctionTemplateDecl>(declaration)) {
             process(*function->getTemplatedDecl());
             for (auto *specialization : function->specializations())
                 process(*specialization);
@@ -872,7 +924,23 @@ class Consumer final : public clang::ASTConsumer {
     }
 
   public:
-    explicit Consumer(clang::CompilerInstance &compiler) : compiler_(compiler) {}
+    Consumer(clang::CompilerInstance &compiler, std::string output)
+        : compiler_(compiler), output_(std::move(output)) {}
+    void HandleTranslationUnit(clang::ASTContext &context) override {
+        if (output_.empty() || compiler_.getDiagnostics().hasErrorOccurred())
+            return;
+        vui::metadata::Components components;
+        auto unit = bindgento::frontend::collect(
+            context,
+            [&](const std::string &module, const clang::FunctionDecl &function, bindgento::Declaration &decl, bindgento::frontend::Collector &collector) {
+                if (!marked(function, compose_marker))
+                    return;
+                decl.extension = vui::metadata::compose;
+                components.emplace(vui::metadata::Key { module, decl.identity }, component(function, collector));
+            });
+        if (!vui::metadata::write(output_, unit, components))
+            diagnose(compiler_, {}, "cannot write Vui component metadata");
+    }
     bool HandleTopLevelDecl(clang::DeclGroupRef group) override {
         for (auto *declaration : group)
             collect(declaration);
@@ -890,6 +958,6 @@ class Consumer final : public clang::ASTConsumer {
 };
 }
 
-auto vui_compose_consumer(clang::CompilerInstance &compiler) -> std::unique_ptr<clang::ASTConsumer> {
-    return std::make_unique<vui_compose::Consumer>(compiler);
+auto vui_compose_consumer(clang::CompilerInstance &compiler, std::string output) -> std::unique_ptr<clang::ASTConsumer> {
+    return std::make_unique<vui_compose::Consumer>(compiler, std::move(output));
 }

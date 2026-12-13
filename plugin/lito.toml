@@ -6,4 +6,12 @@ standard = "c++23"
 
 [plugin]
 module = "vui.compose.plugin"
+attributes = ["vui::compose", "vui::content"]
 sources = ["src/lib.cppm", "src/lib.cpp", "src/plugin.cpp"]
+
+[plugin.outputs]
+components = { extension = "vui", version = 4 }
+
+[dependencies]
+bindgento = { version = "0.1.0", features = ["clang"] }
+vui-compose-metadata = { path = "metadata" }

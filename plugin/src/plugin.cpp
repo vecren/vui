@@ -1,6 +1,7 @@
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
+#include <clang/Basic/DiagnosticFrontend.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/FrontendPluginRegistry.h>
 #include <clang/Sema/ParsedAttr.h>
@@ -49,12 +50,23 @@ class Attribute final : public clang::ParsedAttrInfo {
     }
 };
 class Action final : public clang::PluginASTAction {
+    std::string output_;
+
     auto CreateASTConsumer(clang::CompilerInstance &compiler, llvm::StringRef)
         -> std::unique_ptr<clang::ASTConsumer> override {
-        return vui_compose_consumer(compiler);
+        return vui_compose_consumer(compiler, std::move(output_));
     }
-    bool ParseArgs(const clang::CompilerInstance &, const std::vector<std::string> &arguments) override {
-        return arguments.empty();
+    bool ParseArgs(const clang::CompilerInstance &compiler, const std::vector<std::string> &arguments) override {
+        if (arguments.empty())
+            return true;
+        llvm::StringRef path(arguments.front());
+        if (arguments.size() != 1 || !path.consume_front("output=components=") || path.empty()) {
+            compiler.getDiagnostics().Report(clang::diag::err_fe_backend_plugin)
+                << "vui-compose-plugin expects output=components=<path>";
+            return false;
+        }
+        output_ = path.str();
+        return true;
     }
     auto getActionType() -> ActionType override { return AddBeforeMainAction; }
 };

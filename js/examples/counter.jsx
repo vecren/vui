@@ -1,0 +1,31 @@
+import { Column, Row, Text, Button, modifier, state } from "vui"
+
+function CountLabel({ title, count }) {
+    return <Text size={24}>{title + " · " + count.value}</Text>
+}
+
+function Counter({ title }) {
+    const count = state("count", 0)
+    const card = modifier().clip(16).background(0xffffff).padding(20)
+    return (
+        <Column width={256} gap={16} modifier={card}>
+            <CountLabel title={title} count={count} />
+            <Row gap={8}>
+                <Button width={100} height={40} onClick={() => count.value--}>{title + " −"}</Button>
+                <Button width={100} height={40} onClick={() => count.value++}>{title + " +"}</Button>
+            </Row>
+        </Column>
+    )
+}
+
+export default function App() {
+    return (
+        <Column padding={32} gap={24}>
+            <Text size={32}>Two counters</Text>
+            <Row gap={16}>
+                <Counter key="first" title="First" />
+                <Counter key="second" title="Second" />
+            </Row>
+        </Column>
+    )
+}

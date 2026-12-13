@@ -1,0 +1,11 @@
+[package]
+name = "vui-compose-metadata"
+version = "0.1.1"
+license = "MIT OR Apache-2.0"
+standard = "c++23"
+
+[lib]
+module = "vui.compose.metadata"
+
+[dependencies]
+bindgento = { version = "0.1.0", pub = true }
