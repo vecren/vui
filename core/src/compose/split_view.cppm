@@ -11,6 +11,7 @@ struct SplitViewOptions {
     Option<SpringSpec> transition;
     PointerCursors divider_cursors;
     SplitCollapseAnchors collapse_anchors;
+    SplitPaneMotion pane_motion { SplitPaneMotion::Resize };
     auto operator==(const SplitViewOptions &) const -> bool = default;
 };
 

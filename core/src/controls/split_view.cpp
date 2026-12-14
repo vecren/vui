@@ -38,6 +38,7 @@ struct SplitState {
         SpringTransition spring { 1 };
         Scalar progress { 1 };
         Option<Scalar> expanded_extent;
+        SplitPaneMotion motion { SplitPaneMotion::Resize };
         bool expanded { true }, running {}, clipped_to_zero {}, enabled { true }, report_completion {};
         Serial generation {};
         Binding completion;
@@ -104,6 +105,9 @@ struct SplitState {
     }
     auto main_extent(Size size) const -> Scalar { return horizontal() ? size.width : size.height; }
     auto host_layout_extent(usize i, Scalar viewport_extent) const -> Scalar {
+        const auto &pane = panes[i.to_primitive()];
+        if (pane.running && pane.motion == SplitPaneMotion::Slide && pane.expanded_extent)
+            return *pane.expanded_extent;
         return reveals_pane(i) ? rstd::cmp::max(viewport_extent, pane_limits(i).minimum) : viewport_extent;
     }
     auto resolved_layout() const -> SplitLayout {
@@ -274,7 +278,8 @@ struct SplitState {
         pane.completion = rstd::move(observer).unwrap();
         return Ok(empty {});
     }
-    auto set_expanded(usize i, bool expanded, Option<SpringSpec> spring, Option<Preview> from = {})
+    auto set_expanded(usize i, bool expanded, Option<SpringSpec> spring, SplitPaneMotion mode,
+                      Option<Preview> from = {})
         -> Result<empty, ControlError> {
         auto &pane = panes[i.to_primitive()];
         const auto changed = pane.expanded != expanded;
@@ -293,6 +298,7 @@ struct SplitState {
                 pane.expanded_extent = Some(Scalar(from->expanded_extent));
             } else if (pane.clipped_to_zero)
                 pane.spring.snap(0, now);
+            pane.motion = mode;
             pane.spring.retarget(expanded ? 1 : 0, now, *spring);
             pane.running = true;
             pane.progress = rstd::cmp::max(Scalar {}, pane.spring.sample(now).value);
@@ -448,7 +454,7 @@ struct SplitState {
         const auto side = drag.preview->side;
         const auto crossed = finite(delta) && preview_travel(drag, side, delta) >= collapse_anchors.threshold;
         const auto expanded = drag.grip.edge ? crossed : !crossed;
-        const auto settled = set_expanded(index(side), expanded, collapse_transition, drag.preview);
+        const auto settled = set_expanded(index(side), expanded, collapse_transition, SplitPaneMotion::Resize, drag.preview);
         if (settled && !expanded && !drag.grip.edge && drag.grip.resize)
             preferred(drag.grip.resize->side) = Some(Scalar(drag.grip.resize->initial));
     }
@@ -719,14 +725,16 @@ auto SplitView::pane_status(UiDocument &ui, UiId view, SplitSide side) -> Result
     return Ok(SplitPaneStatus { pane.expanded, state.get()->reveals_pane(i) || pane.completion.alive(), state.get()->pane_progress(i) });
 }
 
-auto SplitView::set_expanded(UiDocument &ui, UiId view, SplitSide side, bool expanded, Option<SpringSpec> spring)
+auto SplitView::set_expanded(UiDocument &ui, UiId view, SplitSide side, bool expanded, Option<SpringSpec> spring,
+                             SplitPaneMotion mode)
     -> Result<empty, ControlError> {
     auto state = state_for(ui, view);
     if (!state)
         return Err(ui_error(UiError::InvalidId));
-    if ((side != SplitSide::Leading && side != SplitSide::Trailing) || (spring && !spring->valid()))
+    if ((side != SplitSide::Leading && side != SplitSide::Trailing) || (spring && !spring->valid()) ||
+        (mode != SplitPaneMotion::Resize && mode != SplitPaneMotion::Slide))
         return Err(ui_error(UiError::InvalidValue));
-    return state.get()->set_expanded(side == SplitSide::Leading ? usize(0) : usize(1), expanded, spring);
+    return state.get()->set_expanded(SplitState::index(side), expanded, spring, mode);
 }
 
 auto SplitView::observe(UiDocument &ui, UiId view, Observer observer) -> Result<Binding, ControlError> {

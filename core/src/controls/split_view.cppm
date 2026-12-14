@@ -15,6 +15,9 @@ struct SplitViewStatus {
     auto operator==(const SplitViewStatus &) const -> bool = default;
 };
 
+enum class SplitPaneMotion { Resize,
+                             Slide };
+
 struct SplitPaneStatus {
     bool expanded { true }, transitioning {};
     Scalar progress { 1 };
@@ -47,7 +50,8 @@ class SplitView {
     static auto set_collapse_anchors(UiDocument &, UiId view, SplitCollapseAnchors, Option<SpringSpec> = {})
         -> Result<empty, ControlError>;
     static auto pane_status(UiDocument &, UiId view, SplitSide) -> Result<SplitPaneStatus, UiError>;
-    static auto set_expanded(UiDocument &, UiId view, SplitSide, bool expanded, Option<SpringSpec> = {})
+    static auto set_expanded(UiDocument &, UiId view, SplitSide, bool expanded, Option<SpringSpec> = {},
+                             SplitPaneMotion = SplitPaneMotion::Resize)
         -> Result<empty, ControlError>;
     template <class F>
     static auto on_status_changed(UiDocument &ui, UiId view, F callback) -> Result<Binding, ControlError> {

@@ -55,7 +55,7 @@ struct SplitElement {
             auto sync = [&](SplitSide side, bool expanded, bool anchor, Option<bool> &previous) -> ComposeResult<empty> {
                 if (anchor && !first && previous == Some(bool(expanded)))
                     return Ok(empty {});
-                auto changed = SplitView::set_expanded(ui, *id, side, expanded, spring);
+                auto changed = SplitView::set_expanded(ui, *id, side, expanded, spring, options.pane_motion);
                 if (!changed)
                     return Err(effect_error(changed.unwrap_err()));
                 previous = Some(bool(expanded));
