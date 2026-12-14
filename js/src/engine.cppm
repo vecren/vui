@@ -68,15 +68,18 @@ struct Engine {
 template <class F>
 auto page_callback(Engine &vm, F function) {
     return [weak = vm.weak, function = rstd::move(function)](
-        vecjs::HostContext context, Value, slice<Value> arguments, slice<Value>) -> Result<vecjs::Completion, vecjs::Diagnostic> {
+               vecjs::HostContext context,
+               Value,
+               slice<Value>
+                   arguments,
+               slice<Value>) -> Result<vecjs::Completion, vecjs::Diagnostic> {
         auto owner = weak.upgrade();
         if (!owner || (*owner)->closed)
             return Ok(context->type_error("page is closed"_str));
         try {
             return function(*owner->get(), context, arguments);
         } catch (cx::ComposeError &failure) {
-            return Ok(context->type_error(failure.operation.is_empty() ?
-                cx::compose_operation_name(failure.stage) : failure.operation.as_str()));
+            return Ok(context->type_error(failure.operation.is_empty() ? cx::compose_operation_name(failure.stage) : failure.operation.as_str()));
         } catch (...) {
             return Ok(context->type_error("native callback failed"_str));
         }
@@ -85,8 +88,7 @@ auto page_callback(Engine &vm, F function) {
 
 template <class F>
 auto host(Engine &vm, ref<str> label, unsigned length, F function) -> Root {
-    auto callback = page_callback(vm, [function = rstd::move(function)](
-        Engine &engine, vecjs::HostContext, slice<Value> args) -> Result<vecjs::Completion, vecjs::Diagnostic> {
+    auto callback = page_callback(vm, [function = rstd::move(function)](Engine &engine, vecjs::HostContext, slice<Value> args) -> Result<vecjs::Completion, vecjs::Diagnostic> {
         return Ok(vecjs::Completion::normal(function(engine, args)));
     });
     auto result = vm.runtime.make_host_function(label, length, rstd::move(callback));

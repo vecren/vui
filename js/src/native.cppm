@@ -79,6 +79,6 @@ struct NativeModule {
     constexpr NativeModule(vecjs::host::NativeModule host, slice<NativeComponent> components = {})
         : host(host), components(components) {}
     constexpr NativeModule(ref<str> name, slice<NativeComponent> components = {}, slice<NativeFunction> functions = {})
-        : host{name, functions}, components(components) {}
+        : host { name, functions }, components(components) {}
 };
 }

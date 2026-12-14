@@ -66,7 +66,9 @@ auto RichTextDocument::from_html(ref<str> source) -> Result<RichTextDocument, Ri
     if (revision == ~Serial {})
         rstd::panic("rich text document revision exhausted");
     return Ok(RichTextDocument(Arc<Data>::make_in(memory_allocator(MemoryKind::Text),
-                                                  rstd::move(parsed), styles.unwrap(), revision)));
+                                                  rstd::move(parsed),
+                                                  styles.unwrap(),
+                                                  revision)));
 }
 }
 

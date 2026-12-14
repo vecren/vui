@@ -30,7 +30,8 @@ auto state(Engine &vm, slice<Value> args) -> Value {
         cx::require(created.is_ok(), "cannot create state handle"_str);
         auto state = created.unwrap();
         cx::require(heap.define_accessor_property(state.value().as_Object().id,
-                        { name("value"_str), access.value(), access.value(), true, false }).unwrap_or(false),
+                                                  { name("value"_str), access.value(), access.value(), true, false })
+                        .unwrap_or(false),
                     "cannot bind state accessors"_str);
         return Ok(rstd::move(state));
     }));
@@ -62,35 +63,34 @@ auto dependencies(Engine &vm, slice<Value> args) -> cx::EffectKeys {
 
 auto remember(Engine &vm, slice<Value> args) -> Value {
     auto &scope = *cx::compiler::context();
-    auto saved = cx::require(scope.remember<Root>(scope.slot(Serial(2)), dependencies(vm, args),
-        [&]() -> cx::ComposeResult<Root> { return Ok(vm.call(args[usize(1)], {})); }));
+    auto saved = cx::require(scope.remember<Root>(scope.slot(Serial(2)), dependencies(vm, args), [&]() -> cx::ComposeResult<Root> {
+        return Ok(vm.call(args[usize(1)], {}));
+    }));
     return cx::require(saved.get())->value();
 }
 
 auto effect(Engine &vm, slice<Value> args) -> Value {
     auto &scope = *cx::compiler::context();
     auto keys = dependencies(vm, args);
-    cx::require(scope.effect(scope.slot(Serial(3)), rstd::move(keys),
-        [owner = vm.weak.upgrade().unwrap(), start = vm.pin(args[usize(1)])]
-        (cx::CommittedContext &) mutable -> cx::ComposeResult<cx::EffectLease> {
-            try {
-                auto stop = owner.get()->call(start.value(), {});
-                if (stop.value().is_Undefined())
-                    return Ok(cx::EffectLease {});
-                cx::require(owner.get()->callable(stop.value()), "effect must return a cleanup function or undefined"_str);
-                return Ok(cx::EffectLease([owner = owner.clone(), stop = rstd::move(stop)]() mutable {
-                    if (owner->closed)
-                        return;
-                    try {
-                        owner.get()->call(stop.value(), {});
-                    } catch (cx::ComposeError &failure) {
-                        owner.get()->cleanup_error = rstd::move(failure.operation);
-                    }
-                }));
-            } catch (cx::ComposeError &failure) {
-                return Err(rstd::move(failure));
-            }
-        }));
+    cx::require(scope.effect(scope.slot(Serial(3)), rstd::move(keys), [owner = vm.weak.upgrade().unwrap(), start = vm.pin(args[usize(1)])](cx::CommittedContext &) mutable -> cx::ComposeResult<cx::EffectLease> {
+        try {
+            auto stop = owner.get()->call(start.value(), {});
+            if (stop.value().is_Undefined())
+                return Ok(cx::EffectLease {});
+            cx::require(owner.get()->callable(stop.value()), "effect must return a cleanup function or undefined"_str);
+            return Ok(cx::EffectLease([owner = owner.clone(), stop = rstd::move(stop)]() mutable {
+                if (owner->closed)
+                    return;
+                try {
+                    owner.get()->call(stop.value(), {});
+                } catch (cx::ComposeError &failure) {
+                    owner.get()->cleanup_error = rstd::move(failure.operation);
+                }
+            }));
+        } catch (cx::ComposeError &failure) {
+            return Err(rstd::move(failure));
+        }
+    }));
     return {};
 }
 

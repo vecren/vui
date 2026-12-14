@@ -77,9 +77,7 @@ auto resume_pose(LayerPose pose, LayerPose initial, LayerPose target, LayerPose 
     const auto &i = initial.transform;
     const auto &t = target.transform;
     const auto &o = previous.transform;
-    return { { resume(p.a, i.a, t.a, o.a), resume(p.b, i.b, t.b, o.b),
-               resume(p.c, i.c, t.c, o.c), resume(p.d, i.d, t.d, o.d),
-               resume(p.tx, i.tx, t.tx, o.tx), resume(p.ty, i.ty, t.ty, o.ty) },
+    return { { resume(p.a, i.a, t.a, o.a), resume(p.b, i.b, t.b, o.b), resume(p.c, i.c, t.c, o.c), resume(p.d, i.d, t.d, o.d), resume(p.tx, i.tx, t.tx, o.tx), resume(p.ty, i.ty, t.ty, o.ty) },
              resume(pose.opacity, initial.opacity, target.opacity, previous.opacity) };
 }
 
@@ -124,11 +122,16 @@ auto capture_failure(Option<UiError> error) -> ref<str> {
     if (!error)
         return "no published frame"_str;
     switch (*error) {
-    case UiError::InvalidId: return "outgoing node missing from published frame"_str;
-    case UiError::LayoutPending: return "layout or recording incomplete"_str;
-    case UiError::InvalidValue: return "live content cannot be replayed"_str;
-    case UiError::Limit: return "invalid snapshot node count"_str;
-    default: return "snapshot capture failed"_str;
+    case UiError::InvalidId:
+        return "outgoing node missing from published frame"_str;
+    case UiError::LayoutPending:
+        return "layout or recording incomplete"_str;
+    case UiError::InvalidValue:
+        return "live content cannot be replayed"_str;
+    case UiError::Limit:
+        return "invalid snapshot node count"_str;
+    default:
+        return "snapshot capture failed"_str;
     }
 }
 
@@ -151,11 +154,9 @@ struct SnapshotElement {
                 if (result)
                     ghost.get()->root = Some(result.unwrap());
                 else
-                    rstd::log::warn(transition_log, "AnimatedContent skipping exit snapshot key={} stage=mount ui={}",
-                                    ghost->source.label().as_str(), unsigned(result.unwrap_err()));
+                    rstd::log::warn(transition_log, "AnimatedContent skipping exit snapshot key={} stage=mount ui={}", ghost->source.label().as_str(), unsigned(result.unwrap_err()));
             } else if (!ghost->root) {
-                rstd::log::warn(transition_log, "AnimatedContent skipping exit snapshot key={} stage=capture reason={}",
-                                ghost->source.label().as_str(), capture_failure(ghost->capture_error));
+                rstd::log::warn(transition_log, "AnimatedContent skipping exit snapshot key={} stage=capture reason={}", ghost->source.label().as_str(), capture_failure(ghost->capture_error));
             }
             return Ok(EffectLease {});
         });
@@ -576,8 +577,7 @@ struct TransitionHost {
                         state.run->ghost->source != next.current.key &&
                         state.presented->outgoing.opacity > state.presented->incoming.opacity) {
                         const auto &previous = *state.run->ghost;
-                        ghost = snapshot(published, *previous.root, previous.source, previous.size,
-                                         Some(LayerPose(state.presented->outgoing)));
+                        ghost = snapshot(published, *previous.root, previous.source, previous.size, Some(LayerPose(state.presented->outgoing)));
                     } else {
                         ghost = snapshot(published, state.primary, peer.key, {}, state.current_pose(peer.key));
                     }

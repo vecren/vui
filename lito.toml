@@ -1,20 +1,33 @@
 [workspace]
 name = "vui"
-members = ["core", "host", "render", "plugin", "tools"]
+members = [
+  "core",
+  "host",
+  "render",
+  "plugin",
+  "plugin/metadata",
+  "tools",
+  "js",
+  "js/bindgen",
+]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 authors = ["hypengw <hypengwip@gmail.com>"]
 license = "MIT OR Apache-2.0"
 
 [profile.base]
 exceptions = true
+host-exceptions = false
 rtti = false
 
 [workspace.dependencies]
-vui = { path = "core", version = "0.1.1" }
-vui-render = { path = "render", version = "0.1.1" }
-vui-host = { path = "host" }
+vui = "0.1.2"
+vui-compose-metadata = "0.1.2"
+vui-compose-plugin = "0.1.2"
+vui-render = "0.1.2"
+vui-host = "0.1.2"
+bindgento = "0.1.0"
 rstd-std = { version = "0.1.5" }
 rstd-log = { version = "0.1.5" }
 rstd-bench = { version = "0.1.12" }

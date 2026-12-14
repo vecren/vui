@@ -58,9 +58,12 @@ auto lazy_column(const Props &props) -> cx::Element {
     auto items = rstd::rc::make_rc<LazyItems>(props);
     const auto count = props.engine.get()->length(items->items.value());
     cx::LazyContent content;
-    cx::require(content.items(count,
-        [items](cx::CompositionContext &scope, Index index) mutable { return items.get()->build(scope, index); },
-        [items](Index index) mutable { return items.get()->describe(index); }));
+    cx::require(content.items(count, [items](cx::CompositionContext &scope, Index index) mutable {
+        return items.get()->build(scope, index);
+    },
+                              [items](Index index) mutable {
+                                  return items.get()->describe(index);
+                              }));
     cx::LazyOptions options;
     options.spacing = props.number("spacing"_str, options.spacing);
     options.estimated_extent = props.number("estimatedExtent"_str, options.estimated_extent);

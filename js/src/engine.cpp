@@ -56,7 +56,8 @@ auto Engine::key(Value value) -> cx::Key {
     cx::require(value.is_Number(), "expected a string or numeric key"_str);
     const auto number = value.as_Number().value;
     cx::require(number >= -9007199254740991. && number <= 9007199254740991. &&
-                    double(rstd::int64_t(number)) == number, "expected a safe integer key"_str);
+                    double(rstd::int64_t(number)) == number,
+                "expected a safe integer key"_str);
     return cx::Key { Serial(rstd::int64_t(number)) };
 }
 
@@ -68,7 +69,8 @@ auto Engine::local(Value id) -> cx::CompositionLocal<Option<Stored>> & {
     cx::require(id.is_Number(), "invalid composition local"_str);
     auto index = id.as_Number().value;
     cx::require(index >= 0 && index < double(locals.len().to_primitive()) &&
-                    double(Index(index)) == index, "unknown composition local"_str);
+                    double(Index(index)) == index,
+                "unknown composition local"_str);
     return locals[usize(Index(index))];
 }
 

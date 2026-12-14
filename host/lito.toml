@@ -2,6 +2,7 @@
 name = "vui-host"
 version.workspace = true
 license.workspace = true
+authors.workspace = true
 target = { os = ["linux", "windows", "macos", "android"] }
 
 [lib]

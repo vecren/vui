@@ -3,7 +3,9 @@ export import bindgento;
 import std;
 
 export namespace vui::metadata {
-enum class Role { Value, Action, Content };
+enum class Role { Value,
+                  Action,
+                  Content };
 
 struct Field {
     std::string name;
@@ -70,7 +72,7 @@ auto read(std::istream &in, Components &components) -> bindgento::Result<bindgen
                 return std::unexpected("invalid Vui field: " + bindgento::location(decl));
             field.role = Role(role);
         }
-        auto [it, inserted] = components.try_emplace(Key{unit->module, decl.identity}, std::move(component));
+        auto [it, inserted] = components.try_emplace(Key { unit->module, decl.identity }, std::move(component));
         if (!inserted && it->second != component)
             return std::unexpected("conflicting Vui component: " + bindgento::location(decl));
     }

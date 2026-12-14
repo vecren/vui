@@ -9,8 +9,7 @@ namespace vui::js {
 auto Page::load(ref<rstd::path::Path> path, rstd::initializer_list<NativeComponent> components) -> Result<Page, String> {
     if (!components.size())
         return load_with(path, {});
-    return load_with(path, { { "vui/native"_str, slice<NativeComponent>::from_raw_parts(
-        components.begin(), usize(components.size())) } });
+    return load_with(path, { { "vui/native"_str, slice<NativeComponent>::from_raw_parts(components.begin(), usize(components.size())) } });
 }
 
 auto Page::load_with(ref<rstd::path::Path> path, rstd::initializer_list<NativeModule> modules) -> Result<Page, String> {

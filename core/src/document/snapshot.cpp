@@ -744,7 +744,9 @@ auto PaintedSubtree::capture(UiId id, usize node_limit, const Read &read) -> Res
             // Image queries replay from owned data or a resident ticket. Live sources would resubscribe.
             if (entry.content.has_frame_queries()) {
                 bool live {};
-                entry.content.for_each_content_source([&](const ContentSource &) { live = true; });
+                entry.content.for_each_content_source([&](const ContentSource &) {
+                    live = true;
+                });
                 if (live)
                     return Err(UiError::InvalidValue);
             }

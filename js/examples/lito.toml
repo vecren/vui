@@ -1,6 +1,6 @@
 [package]
 name = "vui-js-example"
-version = "0.1.1"
+version = "0.1.2"
 license = "MIT OR Apache-2.0"
 
 [[bin]]
@@ -16,9 +16,9 @@ rtti = false
 options = ["-Wall", "-Wextra", "-Wno-missing-field-initializers"]
 
 [dependencies]
-vui-js = { path = ".." }
+vui-js = "0.1.2"
 vui-examples = { path = "../../examples/common" }
-vui = { path = "../../core" }
+vui = "0.1.2"
 rstd-std = { version = "0.1.5" }
 rstd-nostd = { version = "0.1.5", usage = "link", condition = 'target.os == "linux" || target.os == "windows"' }
 

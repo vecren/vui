@@ -15,19 +15,15 @@ auto Engine::component(Value function, Value props) -> cx::Element {
     if (!callable(function)) {
         auto control = controls.get(id.slot);
         cx::require(control && (**control).type == id, "unknown native component"_str);
-        return cx::component((**control).identity, None<cx::Key>(),
-            [view = (**control).render, inputs = Props { weak.upgrade().unwrap(), pin(props) }]
-            (cx::CompositionContext &scope) {
-                return view(NativeProps(inputs), scope);
-            });
-    }
-    return cx::component(cx::DynamicComponentType { id }, None<cx::Key>(),
-        [owner = weak.upgrade().unwrap(), body = pin(function), props = pin(props)]
-        (cx::CompositionContext &scope) mutable {
-            auto &vm = *owner.get();
-            auto tree = vm.call(body.value(), { props.value() });
-            return vm.render(tree.value(), scope);
+        return cx::component((**control).identity, None<cx::Key>(), [view = (**control).render, inputs = Props { weak.upgrade().unwrap(), pin(props) }](cx::CompositionContext &scope) {
+            return view(NativeProps(inputs), scope);
         });
+    }
+    return cx::component(cx::DynamicComponentType { id }, None<cx::Key>(), [owner = weak.upgrade().unwrap(), body = pin(function), props = pin(props)](cx::CompositionContext &scope) mutable {
+        auto &vm = *owner.get();
+        auto tree = vm.call(body.value(), { props.value() });
+        return vm.render(tree.value(), scope);
+    });
 }
 
 auto Props::styled(cx::Element value) const -> cx::Element {
@@ -107,9 +103,9 @@ struct Render {
         }
         if (tag == name("LazyColumn"_str))
             return cx::component<LazyColumnTag>(rstd::move(identity),
-                [props = rstd::move(props)](cx::CompositionContext &) {
-                    return props.styled(lazy_column(props));
-                });
+                                                [props = rstd::move(props)](cx::CompositionContext &) {
+                                                    return props.styled(lazy_column(props));
+                                                });
         auto build = [&]() -> cx::Element {
             if (tag == name("Text"_str))
                 return text_element(props.label(), props.number("size"_str, 14));
@@ -142,15 +138,15 @@ struct Render {
         auto user_key = vm.field(value, name("key"_str));
         auto site = vm.field(value, name("site"_str));
         cx::require(props.is_Object() && site.is_Number() && site.as_Number().value >= 0 &&
-                    site.as_Number().value <= 9007199254740991., "expected a JSX element"_str);
+                        site.as_Number().value <= 9007199254740991.,
+                    "expected a JSX element"_str);
         auto identity = scope.identity(Serial(site.as_Number().value) + 1);
         auto build = [&]() -> cx::Element {
             if (type.is_Null())
                 return cx::fragment(children(vm.field(props, name("children"_str)), depth))
                     .identity(rstd::move(identity));
             if (type.is_String())
-                return native(type.as_String().value, { vm.weak.upgrade().unwrap(), vm.pin(props) },
-                              rstd::move(identity), depth);
+                return native(type.as_String().value, { vm.weak.upgrade().unwrap(), vm.pin(props) }, rstd::move(identity), depth);
             return vm.component(type, props).identity(rstd::move(identity));
         };
         auto result = build();

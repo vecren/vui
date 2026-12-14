@@ -513,7 +513,11 @@ template <class F>
 auto component(DynamicComponentType type, Option<Key> key, F evaluate,
                rstd::source_location source = rstd::source_location::current(), Rc<ComponentParameters> parameters = {}) -> Element {
     auto data = detail::component_data<DynamicComponentType>(
-        rstd::move(key), rstd::move(evaluate), source, rstd::move(parameters), false);
+        rstd::move(key),
+        rstd::move(evaluate),
+        source,
+        rstd::move(parameters),
+        false);
     data.get()->dynamic_type = rstd::move(type);
     return Element(rstd::move(data));
 }

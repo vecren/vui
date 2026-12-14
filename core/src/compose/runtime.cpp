@@ -94,8 +94,7 @@ void CompositionRuntime::publish_trace(ComposeBuild &build, Serial revision) {
 auto SavedScopeCursor::address(Key key) const -> SavedAddress {
     SavedAddress address(rstd::move(key));
     if (item && item->component_type == rstd::any::TypeId::of<DynamicComponentType>())
-        address.path.push({ Key { Serial {} }, static_cast<Index>(item->kind), static_cast<Index>(item->layout),
-                            item->component_type, item->dynamic_type });
+        address.path.push({ Key { Serial {} }, static_cast<Index>(item->kind), static_cast<Index>(item->layout), item->component_type, item->dynamic_type });
     auto append = [&](auto &&self, const SavedPathFrame *frame) -> void {
         if (!frame)
             return;

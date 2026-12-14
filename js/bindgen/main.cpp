@@ -52,7 +52,9 @@ struct View {
             else
                 required << "        ." << field.field << " = rstd::move(" << local << "),\n";
         }
-        cpp << "    ::" << props << " props {\n" << required.str() << "    };\n" << defaults.str();
+        cpp << "    ::" << props << " props {\n"
+            << required.str() << "    };\n"
+            << defaults.str();
         cpp << "    return ::" << function << "(rstd::move(props));\n}\n";
         ts << "  }): Element\n";
     }
@@ -87,7 +89,7 @@ struct Generator {
             fields.remove_prefix(end + 1);
         }
         auto key = Key { std::string(item.module), decl.identity };
-        auto [renderer, fresh] = renderers.try_emplace({key, selected, converters.identity(alias)}, alias);
+        auto [renderer, fresh] = renderers.try_emplace({ key, selected, converters.identity(alias) }, alias);
         auto &view = views.emplace_back(View { alias, renderer->second, decl.name, props.props, {} });
         if (!fresh)
             return {};
@@ -102,7 +104,7 @@ struct Generator {
             Property property { field.name, std::move(found->second), field.initialized, field.role, {} };
             selected.erase(found);
             if (field.role == Role::Value)
-                inputs.push_back({property.name, field.type});
+                inputs.push_back({ property.name, field.type });
             view.fields.push_back(std::move(property));
         }
         if (!selected.empty())
@@ -127,7 +129,8 @@ struct Generator {
         for (const auto &source : imports)
             cpp << "import " << source << ";\n";
         cpp << "using namespace rstd::prelude;\nusing namespace rstd::literals;\nusing namespace vui::js;\n"
-            << "namespace " << space << " {\n" << js::native_types(api, "::vui::js::");
+            << "namespace " << space << " {\n"
+            << js::native_types(api, "::vui::js::");
         std::ostringstream types;
         if (!views.empty()) {
             reserved.insert({ "Content", "Element" });
@@ -173,7 +176,7 @@ auto run(std::span<char *> args) -> Status {
             continue;
         }
         if (option == "--converter" && rest.size() >= 4) {
-            specs.push_back({rest[1], rest[2], rest[3]});
+            specs.push_back({ rest[1], rest[2], rest[3] });
             rest = rest.subspan(4);
             continue;
         }
@@ -224,7 +227,7 @@ auto run(std::span<char *> args) -> Status {
         const auto &decl = item.declaration;
         if (!js::export_name(item.alias))
             return std::unexpected("invalid JS export: " + item.alias);
-        auto it = components.find({std::string(item.module), decl.identity});
+        auto it = components.find({ std::string(item.module), decl.identity });
         if (it == components.end())
             return std::unexpected(location(decl) + ": expected an Element component taking one aggregate props argument");
         generator.reserved.insert(item.alias);

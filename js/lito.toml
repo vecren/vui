@@ -1,25 +1,25 @@
 [package]
 name = "vui-js"
-version = "0.1.1"
-license = "MIT OR Apache-2.0"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+lito-version = "0.8.18"
+
+[package.publish]
+include = ["src/**", "types/**"]
 
 [lib]
 module = "vui.js"
 path = "src/lib.cppm"
 source-root = "src"
 
-[profile.base]
-exceptions = true
-host-exceptions = false
-rtti = false
-
 [usage]
 exceptions = true
 options = ["-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Werror=return-type"]
 
 [dependencies]
-vui = { path = "../core", pub = true }
-vui-compose-plugin = { path = "../plugin" }
+vui = { workspace = true, pub = true }
+vui-compose-plugin = { workspace = true }
 vecjs = { version = "0.1.0" }
 vecjs-host = { version = "0.1.0" }
-rstd-std = { version = "0.1.5", pub = true }
+rstd-std = { workspace = true, pub = true }

@@ -2,6 +2,8 @@
 name = "vui"
 version.workspace = true
 license.workspace = true
+authors.workspace = true
+lito-version = "0.8.18"
 
 [package.attribute-prefix]
 allow = ["vui-compose-plugin"]
@@ -31,7 +33,7 @@ default = false
 exceptions = true
 
 [dependencies]
-vui-compose-plugin = { path = "../plugin", version = "0.1.1" }
+vui-compose-plugin = { workspace = true }
 liimage = { version = "0.1.0", condition = "feature.image" }
 licrypto = { version = "0.2.2", condition = "feature.image-http" }
 lihttpto = { version = "0.1.2", condition = "feature.image-http" }

@@ -4,13 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   format:
-    name: Format
+    name: Format and pack
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -24,7 +25,14 @@ jobs:
         run: python -m pip install clang-format==22.1.8
 
       - name: Check formatting
-        uses: hypengw/lito-action@v0.1.2
+        uses: hypengw/lito-action@v0.1.4
         with:
           command: format-check
-          lito-version: v0.8.15
+          lito-version: v0.8.18
+
+      - name: Check source archives
+        shell: bash
+        run: |
+          for package in vui-compose-metadata vui vui-compose-plugin vui-render vui-host vui-tools vui-js vui-js-bindgen; do
+            lito pack --no-config --package "$package" --output "$RUNNER_TEMP/$package.tar.zst"
+          done
