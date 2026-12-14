@@ -279,7 +279,9 @@ auto decode_image(Arc<Inbox> inbox, RuntimeHandle runtime, ImageKey key, Serial 
             auto decoded = cached.hit.take();
             const bool miss = !decoded;
             if (miss) {
-                auto result = input->decode(spec, rstd::move(working));
+                auto result = source->decode
+                    ? (**source->decode)(*input, spec, rstd::move(working), cancel)
+                    : input->decode(spec, rstd::move(working));
                 if (cancel.cancelled())
                     return Err(ImageReadStage::Cancelled);
                 if (result.is_err())

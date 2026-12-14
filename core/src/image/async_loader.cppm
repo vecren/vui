@@ -94,6 +94,8 @@ struct AsyncImageCacheLookup {
 };
 
 struct AsyncImageSource {
+    using Decode = rstd::dyn<Fn<Result<DecodedImage, ImageReadError>(
+        const AsyncImageInput &, const ImageDecodeSpec &, rstd::alloc::SharedAllocator, const AsyncImageCancellation &)>>;
     using Lookup = rstd::dyn<Fn<AsyncImageCacheLookup(const ImageDecodeSpec &, rstd::alloc::SharedAllocator)>>;
     Box<rstd::dyn<Fn<coro<Result<AsyncImageInput, ImageReadError>>(AsyncImageCancellation)>>> open;
     ImageReadOptions options;
@@ -104,6 +106,8 @@ struct AsyncImageSource {
     Option<Box<rstd::dyn<Fn<Result<empty, ImageReadError>()>>>> validate;
     // Both cache callbacks run on the decode worker. An empty result falls back to the input.
     Option<Box<Lookup>> lookup;
+    // Replaces input.decode on cache misses. Honor the requested size, limits and intrinsic dimensions.
+    Option<Box<Decode>> decode;
 };
 
 struct AsyncImageLoaderOptions {
