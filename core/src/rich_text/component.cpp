@@ -10,6 +10,7 @@ import rstd;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::collections::HashMap;
+using rstd::collections::HashSet;
 using rstd::rc::Rc;
 using rstd::sync::Arc;
 using rstd::sync::atomic::Atomic;
@@ -28,6 +29,18 @@ struct RichTextDocument::Data {
     veccss::html::HtmlDocument html;
     Vec<veccss::ComputedStyle> styles;
     Serial revision;
+    MemoryVector<ref<str>> image_sources { memory_allocator(MemoryKind::Text) };
+
+    Data(veccss::html::HtmlDocument html, Vec<veccss::ComputedStyle> styles, Serial revision)
+        : html(rstd::move(html)), styles(rstd::move(styles)), revision(revision) {
+        auto seen = HashSet<ref<str>>::make();
+        for (const auto &node : this->html.tree.nodes()) {
+            if (node.role != veccss::ContentRole::Image || node.resource.is_empty())
+                continue;
+            if (seen.insert(node.resource.as_str()))
+                image_sources.push(node.resource.as_str());
+        }
+    }
 };
 
 RichTextDocument::RichTextDocument(Arc<Data> data) : data_(rstd::move(data)) {}
@@ -38,6 +51,8 @@ auto RichTextDocument::operator=(RichTextDocument other) noexcept -> RichTextDoc
     return *this;
 }
 RichTextDocument::~RichTextDocument() = default;
+
+auto RichTextDocument::image_sources() const -> slice<ref<str>> { return data_->image_sources.as_slice(); }
 
 auto RichTextDocument::from_html(ref<str> source) -> Result<RichTextDocument, RichTextError> {
     auto html = veccss::html::parse(source);
@@ -51,7 +66,7 @@ auto RichTextDocument::from_html(ref<str> source) -> Result<RichTextDocument, Ri
     if (revision == ~Serial {})
         rstd::panic("rich text document revision exhausted");
     return Ok(RichTextDocument(Arc<Data>::make_in(memory_allocator(MemoryKind::Text),
-                                                  Data { rstd::move(parsed), styles.unwrap(), revision })));
+                                                  rstd::move(parsed), styles.unwrap(), revision)));
 }
 }
 
@@ -183,7 +198,7 @@ struct TextAdapter {
 
 struct PaintAdapter {
     Canvas &canvas;
-    const HashMap<ref<str>, Option<ImageData>> &images;
+    const HashMap<ref<str>, ImageData> &images;
 
     void fill(veccss::Rect rect, veccss::Color color) const {
         canvas.fill(Shape::rectangle(canvas_rect(rect)), canvas_color(color));
@@ -196,8 +211,8 @@ struct PaintAdapter {
             canvas.text(TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, TextColors((*data)->colors), TextDecorations((*data)->decorations), TextInlineImages((*data)->inline_images));
     }
     void image(ref<str> source, veccss::Rect rect) const {
-        if (auto entry = images.get(source); entry && entry->get().is_some()) {
-            const auto &pixels = *entry->get();
+        if (auto entry = images.get(source)) {
+            const auto &pixels = entry->get();
             canvas.image(ImageData(pixels), canvas_rect(rect), { 0, 0, Scalar(pixels.width()), Scalar(pixels.height()) });
         }
     }
@@ -226,19 +241,17 @@ namespace vui::rich_text_detail {
 
 struct View {
     RichTextDocument source;
-    RichTextOptions options;
-    HashMap<ref<str>, Option<ImageData>> images;
+    compose::OptionalAction<RichTextLinkAction::Signature> on_link;
+    HashMap<ref<str>, ImageData> images;
     Option<Rc<veccss::Layout>> measured;
     Option<Rc<veccss::Layout>> placed;
 
-    View(RichTextDocument source, RichTextOptions options)
-        : source(rstd::move(source)), options(rstd::move(options)) {
-        if (this->options.image)
-            for (const auto &node : this->source.data_->html.tree.nodes()) {
-                const auto resource = node.resource.as_str();
-                if (node.role == veccss::ContentRole::Image && !resource->is_empty() && !images.contains_key(resource))
-                    images.insert(resource, (*this->options.image)(resource));
-            }
+    View(RichTextDocument source, const RichTextOptions &options)
+        : source(rstd::move(source)), on_link(options.on_link) {
+        if (options.image)
+            for (auto resource : this->source.image_sources())
+                if (auto image = (*options.image)(resource))
+                    images.insert(resource, rstd::move(image).unwrap());
     }
 
     auto revision() const -> Serial { return source.data_->revision; }
@@ -253,13 +266,13 @@ struct View {
     }
 
     void activate(Serial id) const {
-        if (!placed || !options.on_link)
+        if (!placed || !on_link)
             return;
         const auto layout = placed->clone();
         for (const auto &link : layout->link_occurrences())
             if (Serial(link.id) == id) {
                 const auto &box = layout->links()[usize(link.boxes[usize()])];
-                (*options.on_link)(RichTextLink { id, String::make(box.target.as_str()), String::make(link.label.as_str()) });
+                (*on_link)(RichTextLink { id, String::make(box.target.as_str()), String::make(link.label.as_str()) });
                 return;
             }
     }
@@ -305,7 +318,7 @@ struct RichTextLayout {
         }
 
         TextLinkProjection links;
-        if (content.options.on_link) {
+        if (content.on_link) {
             Vec<VisibleTextLink> regions;
             for (const auto &link : layout->link_occurrences()) {
                 Vec<TextRangeBox> boxes;

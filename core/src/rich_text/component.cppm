@@ -21,6 +21,9 @@ class RichTextDocument {
   public:
     static auto from_html(ref<str> source) -> Result<RichTextDocument, RichTextError>;
 
+    // Unique nonempty image sources in document order, borrowed from this document.
+    auto image_sources() const [[clang::lifetimebound]] -> slice<ref<str>>;
+
     RichTextDocument(const RichTextDocument &other);
     RichTextDocument(RichTextDocument &&) noexcept;
     auto operator=(RichTextDocument other) noexcept -> RichTextDocument &;
