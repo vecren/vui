@@ -124,6 +124,94 @@ auto TextFieldState::hit(Point point) -> Option<Index> {
     return committed.is_ok() ? Some(committed.unwrap()) : None<Index>();
 }
 
+void TextFieldState::end_selection_drag() {
+    pointer_ = None();
+    drag_position_ = None();
+    selection_scroll_ = {};
+}
+
+auto TextFieldState::SelectionScroll::sample(MotionContext &context, FrameTiming) -> Result<MotionStatus, MotionError> {
+    auto field = session.document().state<TextFieldState>(id);
+    if (!field || field->selection_scroll_.get() != this)
+        return Ok(MotionStatus::Finished);
+    // The first sample shares the frame that already scrolled.
+    if (started)
+        field->queue_selection_scroll();
+    started = true;
+    context.request_frame().unwrap();
+    return Ok(MotionStatus::Running);
+}
+
+void TextFieldState::queue_selection_scroll() {
+    if (selection_scroll_pending_)
+        return;
+    // Reveal needs the settled layout and must run outside pointer and motion dispatch.
+    auto queued = session_->defer_after_input([session = session_, id = id_] {
+        auto field = session->document().state<TextFieldState>(id);
+        if (!field)
+            return false;
+        field->selection_scroll_pending_ = false;
+        return field->scroll_selection();
+    });
+    if (queued.is_err()) {
+        error_ = Some(TextFieldError { .ui = Some(queued.unwrap_err()) });
+        selection_scroll_ = {};
+        return;
+    }
+    selection_scroll_pending_ = true;
+}
+
+auto TextFieldState::scroll_selection() -> bool {
+    auto scroll = rstd::move(selection_scroll_);
+    if (!drag_position_ || !pointer_ || !focused_ ||
+        session_->input().captured(pointer_->pointer, pointer_->device) != Some(id_))
+        return false;
+    auto snapshot = session_->input().snapshot();
+    if (!snapshot)
+        return false;
+    auto transform = snapshot->local_to_surface(id_);
+    if (transform.is_err())
+        return false;
+    auto inverse = transform->inverse();
+    if (!inverse)
+        return false;
+    auto local = inverse->map(*drag_position_);
+    const auto &node = *snapshot->get(id_);
+    auto position = node.content_position(local);
+    if (!position)
+        return false;
+    bool changed {};
+    if (scroll) {
+        auto at = hit(*position);
+        if (at && *at != displayed_.selection.cursor)
+            changed = accept(edit_.select({ displayed_.selection.anchor, *at }));
+    }
+
+    // Include the nearest point on the selectable when dragging beyond its bounds.
+    const auto bounds = node.layout_bounds;
+    const auto left = rstd::cmp::min(local.x, bounds.x + bounds.width);
+    const auto top = rstd::cmp::min(local.y, bounds.y + bounds.height);
+    Rect region { left, top, rstd::cmp::max(local.x, bounds.x) - left, rstd::cmp::max(local.y, bounds.y) - top };
+    auto reveal = session_->document().bring_into_view(*snapshot, id_, Some(region));
+    if (reveal.is_err()) {
+        error_ = Some(TextFieldError { .ui = Some(reveal.unwrap_err()) });
+        return changed;
+    }
+    if (!reveal->scrolled_viewports)
+        return changed;
+    if (!scroll) {
+        scroll = rstd::rc::make_rc<SelectionScroll>(*session_, id_);
+        auto bound = session_->motion().bind(scroll.downgrade(), { .notify_end = false });
+        if (bound.is_err()) {
+            error_ = Some(TextFieldError { .ui = Some(UiError::Limit) });
+            return true;
+        }
+        scroll.get()->motion = rstd::move(bound).unwrap();
+    }
+    selection_scroll_ = rstd::move(scroll);
+    return true;
+}
+
 auto TextFieldState::range_boxes(TextRange range) const -> Vec<TextRangeBox> {
     if (range.start == range.end || !placement_)
         return {};
@@ -431,6 +519,7 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
         if (restarted.is_err())
             return Err(TextFieldError { .input = Some(restarted.unwrap_err()) });
     }
+    end_selection_drag();
     binding_ = None();
     edit_ = edit.clone();
     displayed_ = edit_.state().unwrap();
@@ -563,7 +652,7 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
                 accept(edit_.select_all());
         } else {
             accept(edit_.cancel_composition());
-            pointer_ = None();
+            end_selection_drag();
             vertical_cursor_x_ = None();
             original_ = None();
             paste_request_ = None();
@@ -580,7 +669,7 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         return;
     }
     if (input.type == EventType::PointerCancel || input.type == EventType::CaptureLost) {
-        pointer_ = None();
+        end_selection_drag();
         return;
     }
     auto snapshot = edit_.state();
@@ -706,7 +795,9 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
         auto position = context.content_position();
         if (position.is_none())
             return;
-        if (pointer_.is_some() || context.capture_pointer().is_err())
+        const auto capture = input.pointer_kind == PointerKind::Mouse ? PointerCaptureMode::Exclusive
+                                                                      : PointerCaptureMode::Routed;
+        if (pointer_.is_some() || context.capture_pointer(capture).is_err())
             return;
         auto select_all = options_.select_all_on_focus && !focused_;
         pointer_ = Some(pointer);
@@ -721,15 +812,21 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
     }
     if (input.type == EventType::PointerMove && pointer_ == Some(pointer)) {
         auto position = context.content_position();
-        if (position.is_some())
+        if (position.is_some()) {
             if (auto at = hit(*position); at.is_some())
                 accept(edit_.select({ value.selection.anchor, *at }));
+            if (input.pointer_kind == PointerKind::Mouse) {
+                drag_position_ = Some(Point(input.position));
+                if (!selection_scroll_)
+                    queue_selection_scroll();
+            }
+        }
         consume(context);
         return;
     }
     if (input.type == EventType::PointerUp && pointer_ == Some(pointer) &&
         (input.pointer_kind == PointerKind::Touch || input.button == PointerButton::Primary)) {
-        pointer_ = None();
+        end_selection_drag();
         context.release_pointer();
         consume(context);
         return;

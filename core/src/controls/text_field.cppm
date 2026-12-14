@@ -56,6 +56,13 @@ class TextFieldState {
                          : Result<MotionStatus, MotionError>(Ok(MotionStatus::Finished));
         }
     };
+    struct SelectionScroll {
+        UiSession &session;
+        UiId id;
+        MotionRegistration motion;
+        bool started {};
+        auto sample(MotionContext &context, FrameTiming) -> Result<MotionStatus, MotionError>;
+    };
     TextEdit edit_;
     Color selection_color_, caret_color_, composition_color_;
     Scalar caret_width_, caret_blink_rate_;
@@ -83,6 +90,9 @@ class TextFieldState {
     Rc<Blink> blink_;
     MotionRegistration motion_;
     Option<PointerKey> pointer_;
+    Option<Point> drag_position_;
+    Rc<SelectionScroll> selection_scroll_;
+    bool selection_scroll_pending_ {};
     Option<Serial> paste_request_;
     Option<state::Version> paste_version_;
     Option<Serial> write_request_;
@@ -121,6 +131,9 @@ class TextFieldState {
     auto layout_index(Index index, TextBoundaryBias bias = TextBoundaryBias::After) const -> Index;
     auto committed_index(Index index) const -> Result<Index, TextError>;
     auto hit(Point point) -> Option<Index>;
+    void end_selection_drag();
+    void queue_selection_scroll();
+    auto scroll_selection() -> bool;
     auto range_boxes(TextRange range) const -> Vec<TextRangeBox>;
     auto move_in_lines(Key key, const TextEditState &value, bool extend) -> bool;
 
