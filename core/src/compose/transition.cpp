@@ -2,7 +2,9 @@ module vui.compose;
 import :transition;
 import :compiler;
 import :lifecycle;
+import rstd.log;
 using namespace rstd::prelude;
+using namespace rstd::literals;
 using namespace rstd::literals;
 using rstd::rc::Rc;
 
@@ -23,9 +25,12 @@ struct PageLayer {
 };
 
 struct GhostPaint {
+    Key source;
     Option<PaintedSubtree> paint;
-    Size size;
-    bool mounted {};
+    Option<UiError> capture_error;
+    Option<Size> size;
+    Option<UiId> root;
+    Option<LayerPose> pose;
 };
 
 struct Segment {
@@ -39,9 +44,10 @@ struct Segment {
     Rc<GhostPaint> ghost;
     SizeTransform size_transform;
     Option<Size> initial_size;
+    OptionalAction<Serial(Size, Size)> duration_for_size {};
 
     auto clone() const -> Segment {
-        return { id, from, to, visual, on_end, duration, preview, settle, ghost, size_transform, initial_size };
+        return { id, from, to, visual, on_end, duration, preview, settle, ghost, size_transform, initial_size, duration_for_size };
     }
 };
 
@@ -61,16 +67,20 @@ struct PendingSeek {
 
 auto unit(Scalar value) -> Scalar { return rstd::cmp::min(Scalar(1), rstd::cmp::max(Scalar(0), value)); }
 
-auto interpolate(Scalar value, Scalar initial, Scalar previous, Scalar weight) -> Scalar {
-    return value + (previous - initial) * weight;
-}
-
-auto resume_pose(LayerPose pose, LayerPose initial, LayerPose previous, Scalar weight) -> LayerPose {
+auto resume_pose(LayerPose pose, LayerPose initial, LayerPose target, LayerPose previous, Scalar progress) -> LayerPose {
+    // Opacity and spatial motion can have different delays and finish before the overall transition.
+    const auto resume = [progress](Scalar value, Scalar start, Scalar end, Scalar old) {
+        const auto remaining = start == end ? 1 - progress : unit((value - end) / (start - end));
+        return value + (old - start) * remaining;
+    };
     const auto &p = pose.transform;
     const auto &i = initial.transform;
+    const auto &t = target.transform;
     const auto &o = previous.transform;
-    return { { interpolate(p.a, i.a, o.a, weight), interpolate(p.b, i.b, o.b, weight), interpolate(p.c, i.c, o.c, weight), interpolate(p.d, i.d, o.d, weight), interpolate(p.tx, i.tx, o.tx, weight), interpolate(p.ty, i.ty, o.ty, weight) },
-             interpolate(pose.opacity, initial.opacity, previous.opacity, weight) };
+    return { { resume(p.a, i.a, t.a, o.a), resume(p.b, i.b, t.b, o.b),
+               resume(p.c, i.c, t.c, o.c), resume(p.d, i.d, t.d, o.d),
+               resume(p.tx, i.tx, t.tx, o.tx), resume(p.ty, i.ty, t.ty, o.ty) },
+             resume(pose.opacity, initial.opacity, target.opacity, previous.opacity) };
 }
 
 auto valid(const TransitionFrame &frame) -> bool {
@@ -108,6 +118,20 @@ struct TransitionLayerLayout {
     }
 };
 
+constexpr auto transition_log = rstd::log::Target { "vui.compose.transition"_str };
+
+auto capture_failure(Option<UiError> error) -> ref<str> {
+    if (!error)
+        return "no published frame"_str;
+    switch (*error) {
+    case UiError::InvalidId: return "outgoing node missing from published frame"_str;
+    case UiError::LayoutPending: return "layout or recording incomplete"_str;
+    case UiError::InvalidValue: return "live content cannot be replayed"_str;
+    case UiError::Limit: return "invalid snapshot node count"_str;
+    default: return "snapshot capture failed"_str;
+    }
+}
+
 struct SnapshotElement {
     Rc<GhostPaint> ghost;
 
@@ -123,7 +147,15 @@ struct SnapshotElement {
                 return Err(id.unwrap_err());
             if (auto paint = rstd::exchange(ghost.get()->paint, None<PaintedSubtree>()); paint) {
                 auto &document = committed.session().document();
-                ghost.get()->mounted = document.append_painted_subtree(id.unwrap(), rstd::move(*paint)).is_ok();
+                auto result = document.append_painted_subtree(id.unwrap(), rstd::move(*paint));
+                if (result)
+                    ghost.get()->root = Some(result.unwrap());
+                else
+                    rstd::log::warn(transition_log, "AnimatedContent skipping exit snapshot key={} stage=mount ui={}",
+                                    ghost->source.label().as_str(), unsigned(result.unwrap_err()));
+            } else if (!ghost->root) {
+                rstd::log::warn(transition_log, "AnimatedContent skipping exit snapshot key={} stage=capture reason={}",
+                                ghost->source.label().as_str(), capture_failure(ghost->capture_error));
             }
             return Ok(EffectLease {});
         });
@@ -131,40 +163,25 @@ struct SnapshotElement {
     }
 };
 
-auto snapshot(UiSession &session, UiId node) -> Rc<GhostPaint> {
-    const auto *published = session.visual_update();
-    if (!published || !session.document().frame_current(published->revision()))
-        return {};
-    constexpr Index max_nodes = 128;
-    usize nodes {}, commands {}, resources {};
-    auto budget = [&](auto &visit, UiId id) -> bool {
-        const auto *item = published->get(id);
-        if (!item || ++nodes > usize(max_nodes) || item->content.has_frame_queries())
-            return false;
-        auto ops = item->content.operations();
-        if (ops.len() > usize(4096) - commands)
-            return false;
-        commands += ops.len();
-        for (const auto &op : ops) {
-            if (op.is_BackdropBlur() || op.is_BackdropEffect() || op.is_External() || op.is_Effect())
-                return false;
-            if ((op.is_Image() || op.is_ResidentImage() || op.is_Text() || op.is_Path() || op.is_PathClip()) &&
-                ++resources > usize(256))
-                return false;
-        }
-        for (auto child : item->stacking_order())
-            if (!visit(visit, child))
-                return false;
-        return true;
-    };
-    const auto *root = published->get(node);
-    if (!root || !root->layout_slot || !budget(budget, node))
-        return {};
-    auto captured = session.document().capture_painted_subtree(node, max_nodes);
-    if (captured.is_err())
-        return {};
-    return rstd::rc::make_rc<GhostPaint>(Some(captured.unwrap()),
-                                         Size { root->layout_slot->width, root->layout_slot->height });
+auto snapshot(const UiUpdate *published, UiId node, const Key &source, Option<Size> size,
+              Option<LayerPose> pose) -> Rc<GhostPaint> {
+    // Even an unavailable frame must not remount the retired page and its effects.
+    auto ghost = rstd::rc::make_rc<GhostPaint>(Key(source));
+    if (!published)
+        return ghost;
+    auto captured = published->capture_painted_subtree(node, PaintRoot::Local);
+    if (!captured) {
+        ghost.get()->capture_error = Some(captured.unwrap_err());
+        return ghost;
+    }
+    if (!size) {
+        const auto &slot = *published->get(node)->layout_slot;
+        size = Some(Size { slot.width, slot.height });
+    }
+    ghost.get()->paint = Some(captured.unwrap());
+    ghost.get()->size = size;
+    ghost.get()->pose = pose;
+    return ghost;
 }
 } // namespace
 
@@ -182,9 +199,10 @@ struct TransitionPlayback::State {
     PresentationLease lease;
     PlaybackPhase phase { PlaybackPhase::Timed };
     Option<Serial> start;
+    Serial duration {};
     Scalar progress {}, sampled_progress {}, velocity {};
     Option<LayerPose> resume_from, resume_to;
-    Option<TransitionFrame> first, presented;
+    Option<TransitionFrame> first, final_pose, presented;
     Option<Size> presented_size;
     struct LayerSizes {
         Size incoming, outgoing;
@@ -263,22 +281,21 @@ struct TransitionPlayback::State {
         auto &document = session->document();
         if (!document.valid(incoming) || !document.valid(outgoing))
             return stop(AnimationEndReason::TargetDetached);
-        if (run->ghost && !run->ghost->mounted)
-            return stop(AnimationEndReason::Cancelled);
         // Another driver can invalidate document layout earlier in this same frame.
         if (!layers)
             return Ok(MotionStatus::Running);
-        if (run->ghost && run->ghost->size != layers->outgoing)
-            return stop(AnimationEndReason::Finished);
         const auto now = timing.sample_time_ns();
-        if (!start)
+        if (!start) {
             start = Some(Serial(now));
+            duration = run->duration_for_size ? (*run->duration_for_size)(layers->incoming, layers->outgoing)
+                                              : run->duration;
+        }
         const auto elapsed = now >= *start ? now - *start : 0;
         auto position = progress;
         bool done {};
         if (phase == PlaybackPhase::Timed) {
-            done = elapsed >= run->duration;
-            position = done ? 1 : Scalar(elapsed) / Scalar(run->duration);
+            done = elapsed >= duration;
+            position = done ? 1 : Scalar(elapsed) / Scalar(duration);
         } else if (phase == PlaybackPhase::Cancelling || phase == PlaybackPhase::Committing) {
             const Scalar goal = phase == PlaybackPhase::Cancelling ? 0 : 1;
             auto spring = run->settle.make({ progress, velocity }, goal);
@@ -301,15 +318,16 @@ struct TransitionPlayback::State {
                 return stop(AnimationEndReason::Cancelled);
             lease = acquired.unwrap();
         }
-        auto frame = run->visual.sample({ unit(position), layers->incoming, layers->outgoing });
+        if ((resume_from || resume_to) && !final_pose)
+            final_pose = Some(run->visual.sample({ 1, layers->incoming, layers->outgoing, duration }));
+        auto frame = run->visual.sample({ unit(position), layers->incoming, layers->outgoing, duration });
         if (resume_from || resume_to) {
             if (!first)
                 first = Some(TransitionFrame(frame));
-            const auto weight = 1 - unit(position);
             if (resume_from)
-                frame.outgoing = resume_pose(frame.outgoing, first->outgoing, *resume_from, weight);
+                frame.outgoing = resume_pose(frame.outgoing, first->outgoing, final_pose->outgoing, *resume_from, unit(position));
             if (resume_to)
-                frame.incoming = resume_pose(frame.incoming, first->incoming, *resume_to, weight);
+                frame.incoming = resume_pose(frame.incoming, first->incoming, final_pose->incoming, *resume_to, unit(position));
         }
         if (!valid(frame))
             return stop(AnimationEndReason::Cancelled);
@@ -338,7 +356,7 @@ struct TransitionPlayback::State {
             return None();
         if (run->to.key == key)
             return Some(LayerPose(presented->incoming));
-        if (run->from.key == key)
+        if ((run->ghost ? run->ghost->source : run->from.key) == key)
             return Some(LayerPose(presented->outgoing));
         return None();
     }
@@ -480,7 +498,10 @@ struct TransitionHost {
 
         auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
             const auto transform_size = resizing();
-            if (transform_size && state->run->size_transform.clip) {
+            const Size *frozen = nullptr;
+            if (visible == usize(2) && state->run && state->run->ghost && state->run->ghost->size)
+                frozen = &*state->run->ghost->size;
+            if ((transform_size || (frozen && *frozen != size)) && state->run->size_transform.clip) {
                 auto clipped = context.set_clip({ true, { 0, 0, size.width, size.height }, 0 });
                 if (clipped.is_err())
                     return clipped;
@@ -490,12 +511,14 @@ struct TransitionHost {
             for (usize i {}; i < visible; ++i) {
                 auto &extent = i == incoming_index ? layers.incoming : layers.outgoing;
                 extent = size;
-                if (transform_size) {
+                if (i == usize(1) && frozen) {
+                    extent = *frozen;
+                } else if (transform_size) {
                     // Keep the page at its measured size while the container reveals it.
                     auto desired = context.desired_child(i);
                     if (desired.is_err())
                         return Err(desired.unwrap_err());
-                    extent = i == usize(1) && state->run->ghost ? state->run->ghost->size : *desired;
+                    extent = *desired;
                 }
                 auto placed = context.arrange_child(i, { 0, 0, extent.width, extent.height });
                 if (placed.is_err())
@@ -507,7 +530,11 @@ struct TransitionHost {
                     return skipped;
             }
             state.get()->presented_size = Some(size);
+            const bool ready = visible == usize(2) && !state->layers;
             state.get()->layers = visible == usize(2) ? Some(layers) : None<State::LayerSizes>();
+            // A composition can mount after motion was sampled for this frame.
+            if (ready)
+                state.get()->wake();
             return Ok(empty {});
         }
     };
@@ -515,7 +542,7 @@ struct TransitionHost {
     auto operator==(const TransitionHost &other) const -> bool {
         if (state.get() != other.state.get() || plan.pair.is_some() != other.plan.pair.is_some())
             return false;
-        if (!plan.pair || (!plan.pair->size_transform.sample && !other.plan.pair->size_transform.sample))
+        if (!plan.pair)
             return true;
         return plan.pair->id == other.plan.pair->id && plan.phase == other.plan.phase;
     }
@@ -534,7 +561,7 @@ struct TransitionHost {
                 next.phase = PlaybackPhase::Committing;
                 next.pair = Some(state.run->clone());
                 next.pair->to = next.current;
-            } else if (options.transition && options.transition->duration_ns) {
+            } else if (options.transition && options.transition->enabled()) {
                 const auto &transition = *options.transition;
                 auto peer = *state.current;
                 Rc<GhostPaint> ghost;
@@ -542,11 +569,18 @@ struct TransitionHost {
                 for (const auto &layer : parked)
                     keep |= layer.key == peer.key;
                 if (!keep && transition.visual.exit_rendering == ExitRendering::SnapshotIfPossible) {
-                    if (state.run)
-                        return next;
-                    ghost = snapshot(session, state.primary);
-                    if (!ghost)
-                        return next;
+                    const auto *published = session.visual_update();
+                    // During a fade-through the previous exit may still be the only visible layer.
+                    // Capture its painted root directly so repeated interruptions never nest snapshots.
+                    if (running && state.run->ghost && state.run->ghost->root && state.presented &&
+                        state.run->ghost->source != next.current.key &&
+                        state.presented->outgoing.opacity > state.presented->incoming.opacity) {
+                        const auto &previous = *state.run->ghost;
+                        ghost = snapshot(published, *previous.root, previous.source, previous.size,
+                                         Some(LayerPose(state.presented->outgoing)));
+                    } else {
+                        ghost = snapshot(published, state.primary, peer.key, {}, state.current_pose(peer.key));
+                    }
                 }
                 next.pair = Some(Segment { new_session(),
                                            rstd::move(peer),
@@ -558,7 +592,8 @@ struct TransitionHost {
                                            {},
                                            rstd::move(ghost),
                                            options.size_transform,
-                                           state.presented_size });
+                                           state.presented_size,
+                                           transition.duration_for_size });
             }
             return next;
         }
@@ -695,8 +730,10 @@ struct TransitionHost {
                 value.resume_to = None();
             }
             if (changed && value.run) {
-                value.resume_from = plan.pair ? value.current_pose(plan.pair->from.key) : None<LayerPose>();
-                value.resume_to = plan.pair ? value.current_pose(plan.pair->to.key) : None<LayerPose>();
+                if (plan.pair) {
+                    value.resume_from = plan.pair->ghost ? plan.pair->ghost->pose : value.current_pose(plan.pair->from.key);
+                    value.resume_to = value.current_pose(plan.pair->to.key);
+                }
                 auto reason =
                     value.run->preview && value.current && value.current->key == plan.current.key && !plan.pair
                         ? AnimationEndReason::Cancelled
@@ -715,7 +752,9 @@ struct TransitionHost {
                 value.incoming = primary_incoming ? ids->primary : ids->peer;
                 value.outgoing = primary_incoming ? ids->peer : ids->primary;
                 if (changed) {
+                    value.layers = None();
                     value.first = None();
+                    value.final_pose = None();
                     value.presented = None();
                     value.progress = value.sampled_progress = value.velocity = 0;
                     if (value.run->preview) {

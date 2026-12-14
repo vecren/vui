@@ -40,4 +40,5 @@ ligraph = { workspace = true }
 vectext = { workspace = true, pub = true }
 vecsvg = { version = "0.1.0", pub = true, condition = "feature.svg" }
 veccss = { version = "0.1.0", features = ["html"], condition = "feature.rich-text" }
+rstd-log = { workspace = true }
 rstd-std = { workspace = true, pub = true }

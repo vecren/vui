@@ -570,11 +570,17 @@ class UiDocument {
     }
     template <class T>
     auto create(NodeStyle style = {}) -> Result<UiId, UiError> {
+        usize cursor {};
+        return create_from<T>(style, cursor);
+    }
+
+  private:
+    template <class T>
+    auto create_from(const NodeStyle &style, usize &index) -> Result<UiId, UiError> {
         if (routing_ || (layout_active_ || painting_ || evaluating_ || editing_))
             return Err(UiError::Routing);
         if (!style.valid() || (T::layout == LayoutKind::Viewport && style.clip.enabled))
             return Err(UiError::InvalidValue);
-        usize index {};
         while (index < slots_.len() && (slots_[index].node.is_some() || slots_[index].generation == ~Serial {}))
             ++index;
         if (index.to_primitive() >= 1'000'000)
@@ -591,9 +597,12 @@ class UiDocument {
         if constexpr (T::layout == LayoutKind::Scene)
             slots_[index].node->scene = Some(detail::document_box<SceneContent>());
         UiId id { session_, static_cast<Index>(index.to_primitive()), slots_[index].generation };
+        ++index;
         changed(false, Some(id));
         return Ok(id);
     }
+
+  public:
     auto parent_relation(UiId child) -> Result<Option<UiRelation>, UiError>;
     // The returned list is borrowed until the document is edited.
     auto child_ids(UiId parent) const [[clang::lifetimebound]] -> Result<slice<UiId>, UiError>;

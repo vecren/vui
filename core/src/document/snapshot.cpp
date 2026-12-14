@@ -313,6 +313,7 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
     RenderProperties properties { transform, content_bounds, clip, style.opacity, style.visible, node.layout_clip, style.content_tint, style.paint_color, node.layout_clip_transform, clip_transform, child_transform };
     properties.scroll_children = node.viewport.is_some();
     properties.animated_transform = node.animated.transform.is_some();
+    properties.retain_children = node.viewport.is_some() || style.retain_draw_children;
     if (!layers.is_empty()) {
         properties.graphics_layers = GraphicsLayers::from_owned(rstd::move(layers));
         if (viewport_clipped) {
@@ -339,7 +340,6 @@ auto UiDocument::make_visual(UiId id, const Node &node, const Node *parent, bool
         properties.opacity *= style.opacity;
         properties.visible = properties.visible && style.visible;
     }
-    properties.retain_children = node.viewport.is_some() || style.retain_draw_children;
     if (!properties.valid())
         return Err(UiError::InvalidValue);
     if (inverse_changes && properties.transform.is_invertible() != node.published_input_invertible)
@@ -734,42 +734,29 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
         publish_repaints();
     return Ok(rstd::move(snapshot));
 }
-auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<PaintedSubtree, UiError> {
-    auto node = resolve(id);
-    if (!node || !mounted(id))
-        return Err(UiError::InvalidId);
-    if (!node->arranged_slot)
-        return Err(UiError::LayoutPending);
-    if (!node_limit)
-        return Err(UiError::Limit);
+template <class Read>
+auto PaintedSubtree::capture(UiId id, usize node_limit, const Read &read) -> Result<PaintedSubtree, UiError> {
     PaintedSubtree snapshot;
     auto visit = [&](auto &self, UiId target, Option<Index> parent) -> Result<empty, UiError> {
-        if (snapshot.entries_.len() >= usize(node_limit))
+        if (snapshot.entries_.len() >= node_limit)
             return Err(UiError::Limit);
-        const auto &entry_node = *resolve(target);
-        auto visual = make_visual(target, entry_node, entry_node.parent ? resolve(*entry_node.parent) : nullptr, false);
-        if (visual.is_err())
-            return Err(visual.unwrap_err());
-        auto entry = visual.unwrap();
-        if (parent.is_none() && entry_node.parent) {
-            const auto &parent_node = *resolve(*entry_node.parent);
-            if (parent_node.viewport) {
-                const auto offset = (*parent_node.viewport)->metrics.offset;
-                const auto basis = parent_node.modifiers.is_empty() ? Transform {} : parent_node.modifier_content_transform;
-                entry.properties.transform.tx -= basis.a * offset.x + basis.c * offset.y;
-                entry.properties.transform.ty -= basis.b * offset.x + basis.d * offset.y;
+        return read(target, [&](const UiVisual &entry) -> Result<empty, UiError> {
+            // Image queries replay from owned data or a resident ticket. Live sources would resubscribe.
+            if (entry.content.has_frame_queries()) {
+                bool live {};
+                entry.content.for_each_content_source([&](const ContentSource &) { live = true; });
+                if (live)
+                    return Err(UiError::InvalidValue);
             }
-        }
-        if (entry.content.has_frame_queries())
-            return Err(UiError::InvalidValue);
-        auto index = Index(snapshot.entries_.len().to_primitive());
-        snapshot.entries_.push({ entry.properties, rstd::move(entry.content), parent });
-        for (auto child : entry.stacking_order()) {
-            auto copied = self(self, child, Some(Index(index)));
-            if (copied.is_err())
-                return copied;
-        }
-        return Ok(empty {});
+            const auto index = Index(snapshot.entries_.len().to_primitive());
+            snapshot.entries_.push({ entry.properties, entry.content, parent });
+            for (auto child : entry.stacking_order()) {
+                auto copied = self(self, child, Some(Index(index)));
+                if (copied.is_err())
+                    return copied;
+            }
+            return Ok(empty {});
+        });
     };
     auto captured = visit(visit, id, None<Index>());
     if (captured.is_err())
@@ -777,19 +764,71 @@ auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<Pa
     return Ok(rstd::move(snapshot));
 }
 
+auto UiUpdate::capture_painted_subtree(UiId id, PaintRoot root) const -> Result<PaintedSubtree, UiError> {
+    const auto *node = get(id);
+    if (!node)
+        return Err(UiError::InvalidId);
+    if (!data_->recorded || !node->layout_slot)
+        return Err(UiError::LayoutPending);
+    auto snapshot = PaintedSubtree::capture(id, data_->count, [&](UiId target, const auto &append) -> Result<empty, UiError> {
+        const auto *entry = get(target);
+        if (!entry)
+            return Err(UiError::InvalidId);
+        return append(*entry);
+    });
+    if (snapshot.is_err())
+        return snapshot;
+    auto &properties = snapshot->entries_[usize()].properties;
+    if (root == PaintRoot::Local) {
+        properties.transform = {};
+        properties.opacity = 1;
+        properties.animated_transform = false;
+    } else if (node->parent) {
+        const auto *parent = get(*node->parent);
+        if (!parent)
+            return Err(UiError::InvalidId);
+        properties.transform = parent->properties.child_transform * properties.transform;
+    }
+    return snapshot;
+}
+
+auto UiDocument::capture_painted_subtree(UiId id, Index node_limit) -> Result<PaintedSubtree, UiError> {
+    auto node = resolve(id);
+    if (!node || !mounted(id))
+        return Err(UiError::InvalidId);
+    if (!node->arranged_slot)
+        return Err(UiError::LayoutPending);
+    return PaintedSubtree::capture(id, usize(node_limit), [&](UiId target, const auto &append) -> Result<empty, UiError> {
+        const auto &entry_node = *resolve(target);
+        const auto *parent = entry_node.parent ? resolve(*entry_node.parent) : nullptr;
+        auto entry = make_visual(target, entry_node, parent, false);
+        if (entry.is_err())
+            return Err(entry.unwrap_err());
+        if (target == id && parent && parent->viewport) {
+            const auto offset = (*parent->viewport)->metrics.offset;
+            const auto basis = parent->modifiers.is_empty() ? Transform {} : parent->modifier_content_transform;
+            entry->properties.transform.tx -= basis.a * offset.x + basis.c * offset.y;
+            entry->properties.transform.ty -= basis.b * offset.x + basis.d * offset.y;
+        }
+        return append(*entry);
+    });
+}
+
 auto UiDocument::append_painted_subtree(UiId parent, PaintedSubtree snapshot) -> Result<UiId, UiError> {
     if (snapshot.entries_.is_empty())
         return Err(UiError::InvalidValue);
     detail::DocumentVector<UiId> nodes { detail::document_allocator() };
+    nodes.reserve(snapshot.entries_.len());
     auto fail = [&](UiError error) -> Result<UiId, UiError> {
         if (!nodes.is_empty())
             (void)destroy(nodes[usize()]);
         return Err(error);
     };
+    usize cursor {};
     for (usize i {}; i < snapshot.entries_.len(); ++i) {
         auto &entry = snapshot.entries_[i];
         NodeStyle style { .hit_test_visible = false, .enabled = false, .hit_self = false };
-        auto made = create<Stack>(style);
+        auto made = create_from<Stack>(style, cursor);
         if (made.is_err())
             return fail(made.unwrap_err());
         auto id = made.unwrap();

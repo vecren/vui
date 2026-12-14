@@ -17,6 +17,7 @@ struct LayerPose {
 struct TransitionSample {
     Scalar progress;
     Size incoming_size, outgoing_size;
+    Serial duration_ns {};
 };
 struct TransitionFrame {
     LayerPose incoming, outgoing;
@@ -29,6 +30,10 @@ struct TransitionSpec {
 struct TimedTransition {
     TransitionSpec visual;
     Serial duration_ns;
+    // Resolve once at the first frame when the page sizes are available.
+    OptionalAction<Serial(Size, Size)> duration_for_size {};
+
+    auto enabled() const -> bool { return duration_ns || duration_for_size; }
 };
 struct PredictiveTransition {
     TransitionSpec visual;

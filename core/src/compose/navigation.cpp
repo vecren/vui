@@ -567,7 +567,7 @@ auto nav_display(const NavSnapshot &snapshot, PopAction on_pop_request, const Na
     const bool can_preview = destination.value && !in_pane(scene, target) && options.transitions.predictive_pop;
     const auto handoff = same_scene && owner->back && owner->back->status == BackStatus::WaitingForOwner &&
                          owner->matching_pop(snapshot) && owner->motion->preview_active(owner->back->id);
-    const auto leaving = target_change && target_change->duration_ns && !handoff &&
+    const auto leaving = target_change && target_change->enabled() && !handoff &&
                                  target_change->visual.exit_rendering == ExitRendering::SnapshotIfPossible &&
                                  !contains(current, top(previous))
                              ? Some(top(previous))

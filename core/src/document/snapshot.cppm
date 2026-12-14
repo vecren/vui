@@ -11,6 +11,12 @@ import :document.reveal;
 using namespace rstd::prelude;
 
 export namespace vui {
+enum class PaintRoot {
+    AsDrawn,
+    // The new parent supplies the root transform and opacity.
+    Local,
+};
+
 class PaintedSubtree {
     struct Entry {
         RenderProperties properties;
@@ -18,7 +24,10 @@ class PaintedSubtree {
         Option<Index> parent;
     };
     detail::DocumentVector<Entry> entries_ { detail::document_allocator() };
+    template <class Read>
+    static auto capture(UiId, usize node_limit, const Read &) -> Result<PaintedSubtree, UiError>;
     friend class UiDocument;
+    friend class UiUpdate;
 };
 
 struct MutationResult {
@@ -426,6 +435,8 @@ class UiUpdate {
     auto map_point(UiId from, UiId to, Point point) const -> Result<Point, UiError>;
     auto visual_index(UiId id) const -> Option<usize>;
     auto get(UiId id) const -> const UiVisual * { return data_->get(id); }
+    // InvalidValue indicates a live content source that would resubscribe on replay.
+    auto capture_painted_subtree(UiId, PaintRoot = PaintRoot::AsDrawn) const -> Result<PaintedSubtree, UiError>;
 };
 
 class InputSnapshot {
