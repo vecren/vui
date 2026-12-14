@@ -3,18 +3,34 @@ name = "vui-tools"
 version.workspace = true
 license.workspace = true
 authors.workspace = true
+lito-version = "0.8.18"
+standard = "c++23"
+
+[features.arb]
+default = true
+
+[features.js]
+default = false
 
 [dependencies]
-rstd-std = { workspace = true }
-rstd-json = { version = "0.1.9" }
+rstd-std = { workspace = true, condition = "feature.arb" }
+rstd-json = { version = "0.1.9", condition = "feature.arb" }
+bindgento = { workspace = true, features = ["js"], condition = "feature.js" }
+vui-compose-metadata = { workspace = true, condition = "feature.js" }
 
 [external-dependencies.pkg-config]
-icu-i18n = { module = "icu-i18n" }
-icu-uc = { module = "icu-uc" }
+icu-i18n = { module = "icu-i18n", condition = "feature.arb" }
+icu-uc = { module = "icu-uc", condition = "feature.arb" }
 
 [[bin]]
 name = "vui-arb"
+required-features = ["arb"]
 module = "vui.arb"
-path = "main.cppm"
-source-root = "."
+sources = ["arb.cppm"]
+host-tool = true
+
+[[bin]]
+name = "vui-js-bindgen"
+required-features = ["js"]
+sources = ["js-bindgen.cpp"]
 host-tool = true

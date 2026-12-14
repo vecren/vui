@@ -1,4 +1,6 @@
 export module vui.js;
+
+#if LITO_FEAT_JS
 export import vui.compose;
 export import :native;
 import :engine;
@@ -23,3 +25,4 @@ class Page {
     auto take_cleanup_error() -> String;
 };
 }
+#endif

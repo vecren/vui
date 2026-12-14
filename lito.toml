@@ -7,8 +7,6 @@ members = [
   "plugin",
   "plugin/metadata",
   "tools",
-  "js",
-  "js/bindgen",
 ]
 
 [workspace.package]

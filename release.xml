@@ -1,8 +1,7 @@
 <release version="0.1.2" date="2026-12-15">
   <description>
     <ul>
-      <li>Run JSX and TSX pages in vui-js with local recomposition, state, and event handlers.</li>
-      <li>Generate native component bindings and TypeScript declarations from Compose plugin metadata with vui-js-bindgen.</li>
+      <li>Add js/ts support with local recomposition, state, and event handlers.</li>
       <li>Add DynamicComponentType for runtime component identity and State::committed for reading committed snapshots.</li>
       <li>Resume animated_content transitions from published snapshots and report fallbacks.</li>
       <li>Add SplitPaneMotion::Slide to SplitView.</li>

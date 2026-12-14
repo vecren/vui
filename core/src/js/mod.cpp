@@ -1,4 +1,6 @@
 module vui.js;
+
+#if LITO_FEAT_JS
 import :engine;
 import vecjs;
 import vecjs.host;
@@ -54,3 +56,4 @@ void Page::collect() {
 void Page::close() { engine_.get()->closed = true; }
 auto Page::take_cleanup_error() -> String { return rstd::exchange(engine_.get()->cleanup_error, String {}); }
 }
+#endif

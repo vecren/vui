@@ -40,8 +40,6 @@ jobs:
             vui-render
             vui-host
             vui-tools
-            vui-js
-            vui-js-bindgen
           publish-interval-seconds: 20
 
   release:

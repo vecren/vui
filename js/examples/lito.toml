@@ -16,9 +16,8 @@ rtti = false
 options = ["-Wall", "-Wextra", "-Wno-missing-field-initializers"]
 
 [dependencies]
-vui-js = "0.1.2"
 vui-examples = { path = "../../examples/common" }
-vui = "0.1.2"
+vui = { version = "0.1.2", features = ["js"] }
 rstd-std = { version = "0.1.5" }
 rstd-nostd = { version = "0.1.5", usage = "link", condition = 'target.os == "linux" || target.os == "windows"' }
 

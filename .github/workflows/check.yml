@@ -33,6 +33,6 @@ jobs:
       - name: Check source archives
         shell: bash
         run: |
-          for package in vui-compose-metadata vui vui-compose-plugin vui-render vui-host vui-tools vui-js vui-js-bindgen; do
+          for package in vui-compose-metadata vui vui-compose-plugin vui-render vui-host vui-tools; do
             lito pack --no-config --package "$package" --output "$RUNNER_TEMP/$package.tar.zst"
           done
