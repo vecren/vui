@@ -38,6 +38,7 @@ auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
             bar_ = {};
             actions_ = {};
             maximize_ = {};
+            center_ = {};
         }
         if (next.maximized.is_some() != current_.maximized.is_some())
             generation_ = {};
@@ -52,7 +53,7 @@ auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
 auto WindowCaption::controls(const WindowCaptionState &state) const -> compose::WindowCaptionControls {
     using Action = compose::WindowCaptionAction;
     auto *app = &app_;
-    compose::WindowCaptionControls controls { bar_, actions_ };
+    compose::WindowCaptionControls controls { bar_, actions_, {}, center_ };
     if (!state.visible)
         return controls;
     Vec<compose::WindowCaptionButton> buttons;
@@ -93,6 +94,8 @@ auto WindowCaption::publish(Serial generation, bool covered) -> Result<empty, Wi
         if (!bar || !buttons || (current_.maximized && !maximize))
             return Ok(empty {});
         regions.push({ *bar, WindowChromeRole::Drag });
+        if (auto center = caption_bounds(*snapshot, center_); center && center->width > 0)
+            regions.push({ *center, WindowChromeRole::Client });
         regions.push({ *buttons, WindowChromeRole::Client });
         if (current_.maximized)
             regions.push({ *maximize, WindowChromeRole::Maximize });

@@ -20,5 +20,6 @@ struct WindowCaptionButton {
 struct WindowCaptionControls {
     NodeRef drag_region, buttons_region;
     Rc<const Vec<WindowCaptionButton>> buttons;
+    NodeRef center_region;
 };
 } // namespace vui::compose

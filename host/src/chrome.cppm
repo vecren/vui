@@ -17,7 +17,7 @@ class WindowCaption {
     WindowDecoration requested_;
     WindowCaptionState current_;
     state::Cell<WindowCaptionState> state_;
-    compose::NodeRef bar_, actions_, maximize_;
+    compose::NodeRef bar_, actions_, maximize_, center_;
     Serial generation_ {}, layout_revision_ {};
     bool regions_visible_ {};
 
