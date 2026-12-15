@@ -45,7 +45,7 @@ class Remembered {
         auto slot = slot_.upgrade();
         if (slot.is_none() || !slot->get()->alive)
             return Err(ComposeError(ComposeStage::Closed));
-        return Ok(&slot->get()->payload.get()->get<T>());
+        return Ok<T *, ComposeError>(&slot->get()->payload.get()->get<T>());
     }
 };
 template <class T>
@@ -56,7 +56,7 @@ class State {
         auto slot = slot_.upgrade();
         if (slot.is_none() || !slot->get()->alive || !slot->get()->committed)
             return Err(ComposeError(ComposeStage::Closed));
-        return Ok(rstd::move(*slot));
+        return Ok<Rc<MemorySlot>, ComposeError>(rstd::move(*slot));
     }
 
   public:
@@ -71,7 +71,7 @@ class State {
         auto snapshot = vui::state::read(value_);
         if (snapshot.is_err())
             return Err(state_error(snapshot.unwrap_err()));
-        return Ok(snapshot.unwrap());
+        return Ok<vui::state::ValueSnapshot<T>, ComposeError>(snapshot.unwrap());
     }
     auto set(T value) const -> ComposeResult<empty> {
         auto opened = cell();
@@ -196,12 +196,12 @@ struct ScopeDraft {
         if (reusable.is_err())
             return Err(reusable.unwrap_err());
         if (auto slot = rstd::move(reusable).unwrap())
-            return Ok(rstd::move(slot).unwrap());
+            return Ok<Rc<MemorySlot>, ComposeError>(rstd::move(slot).unwrap());
         auto made = make();
         if (made.is_err())
             return Err(made.unwrap_err());
         auto payload = make_composition_rc<MemoryPayload>(rstd::move(made.unwrap()));
-        return Ok(add_memory(kind, rstd::move(key), rstd::move(payload), rstd::move(dependencies)));
+        return Ok<Rc<MemorySlot>, ComposeError>(add_memory(kind, rstd::move(key), rstd::move(payload), rstd::move(dependencies)));
     }
 
   private:
@@ -551,9 +551,9 @@ class CompositionContext {
         if (address && !saved_.read_only)
             draft_.saved_slots.push({ address.unwrap(), owned.get(), [](ComposeBuild &, const MemorySlot &source) -> ComposeResult<Rc<MemoryPayload>> {
                                          const auto &value = source.payload.get()->get<T>();
-                                         return Ok(make_composition_rc<MemoryPayload>(Capture(value)));
+                                         return Ok<Rc<MemoryPayload>, ComposeError>(make_composition_rc<MemoryPayload>(Capture(value)));
                                      } });
-        return Ok(Remembered<T>(owned.downgrade()));
+        return Ok<Remembered<T>, ComposeError>(Remembered<T>(owned.downgrade()));
     }
 
     template <bool Save, class T>
@@ -585,7 +585,7 @@ class CompositionContext {
                 auto cell = observation.unwrap()->cell(rstd::move(initial));
                 if (cell.is_err())
                     return Err(state_error(cell.unwrap_err()));
-                return Ok(cell.unwrap());
+                return Ok<vui::state::Cell<T>, ComposeError>(cell.unwrap());
             });
         if (slot.is_err())
             return Err(slot.unwrap_err());
@@ -603,10 +603,10 @@ class CompositionContext {
                          auto snapshot = observation.unwrap()->read(value);
                          if (snapshot.is_err())
                              return Err(state_error(snapshot.unwrap_err()));
-                         return Ok(make_composition_rc<MemoryPayload>(snapshot.unwrap()));
+                         return Ok<Rc<MemoryPayload>, ComposeError>(make_composition_rc<MemoryPayload>(snapshot.unwrap()));
                      } });
         }
-        return Ok(State<T>(owned.downgrade(), cell.value()));
+        return Ok<State<T>, ComposeError>(State<T>(owned.downgrade(), cell.value()));
     }
 
   public:
@@ -676,7 +676,7 @@ class CompositionContext {
         auto slot = draft_.memory<T>(MemoryKind::Remember, rstd::move(key), rstd::move(make), rstd::move(dependencies));
         if (slot.is_err())
             return Err(slot.unwrap_err());
-        return Ok(Remembered<T>(slot.unwrap().downgrade()));
+        return Ok<Remembered<T>, ComposeError>(Remembered<T>(slot.unwrap().downgrade()));
     }
     template <class T>
     auto state(Key key, T initial) -> ComposeResult<State<T>> {
@@ -692,7 +692,7 @@ class CompositionContext {
         auto value = read_local(local.fallback(), rstd::any::TypeId::of<T>());
         if (value.is_err())
             return Err(value.unwrap_err());
-        return Ok(LocalSnapshot<T>(rstd::move(value).unwrap()));
+        return Ok<LocalSnapshot<T>, ComposeError>(LocalSnapshot<T>(rstd::move(value).unwrap()));
     }
     template <class T>
     auto read(vui::state::Value<T> value) -> ComposeResult<vui::state::ValueSnapshot<T>> {
@@ -705,7 +705,7 @@ class CompositionContext {
             return Err(state_error(result.unwrap_err()));
         if (auto tracked = track_read(batch, value.id()); tracked.is_err())
             return Err(tracked.unwrap_err());
-        return Ok(result.unwrap());
+        return Ok<vui::state::ValueSnapshot<T>, ComposeError>(result.unwrap());
     }
 
   private:
@@ -790,13 +790,13 @@ class PrepareContext {
     auto runtime(F make) -> ComposeResult<Rc<T>> {
         for (auto &payload : draft_.native)
             if (payload->type() == rstd::any::TypeId::of<T>())
-                return Ok(static_cast<NativeValue<T> &>(*payload.get()).value.clone());
+                return Ok<Rc<T>, ComposeError>(static_cast<NativeValue<T> &>(*payload.get()).value.clone());
         auto made = make();
         if (made.is_err())
             return Err(made.unwrap_err());
         auto value = made.unwrap();
         draft_.native.push(Rc<NativePayload>(new NativeValue<T>(value.clone())));
-        return Ok(rstd::move(value));
+        return Ok<Rc<T>, ComposeError>(rstd::move(value));
     }
 
     template <class F>
