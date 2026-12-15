@@ -21,7 +21,7 @@ auto Counter() -> cx::Element {
 ```
 
 See the [C++ counter](examples/composition/) and [widget gallery](examples/gallery/).
-The optional `js` feature also supports [JSX](js/examples/counter.jsx) and
-[TSX](js/examples/counter.tsx) through VecJS.
+The optional `js` feature also supports [JSX](examples/js/counter.jsx) and
+[TSX](examples/js/counter.tsx) through VecJS.
 
 Licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

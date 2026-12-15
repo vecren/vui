@@ -1,6 +1,6 @@
 [workspace]
 name = "vui-examples"
-members = ["common", "gallery", "2048", "interaction", "composition"]
+members = ["common", "gallery", "2048", "interaction", "composition", "js"]
 
 [workspace.package]
 version = "0.1.0"
