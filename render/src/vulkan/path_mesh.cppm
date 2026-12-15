@@ -1,6 +1,6 @@
 module vui.render:vulkan.path_mesh;
 import :vulkan.renderer;
-import :vulkan.memory;
+import :common.memory;
 
 using namespace rstd::prelude;
 

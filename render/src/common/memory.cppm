@@ -1,4 +1,4 @@
-module vui.render:vulkan.memory;
+module vui.render:common.memory;
 import vui;
 
 using namespace rstd::prelude;

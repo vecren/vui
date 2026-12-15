@@ -44,7 +44,7 @@ class TextRasterizer {
 
   public:
     auto rasterize(const TextLayout &layout, Color color, const TextColors &colors,
-                   const TextEffects &effects, Scalar scale) -> Result<Option<TextRaster>, JsError> {
+                   const TextEffects &effects, Scalar scale, usize &hint) -> Result<Option<TextRaster>, JsError> {
         const auto ink = layout.ink_bounds();
         if (ink.width <= 0 || ink.height <= 0)
             return Ok(None());
@@ -52,10 +52,17 @@ class TextRasterizer {
             return Err(error());
         // Match the native transformed-glyph scale buckets. Positions stay in logical units.
         scale = __builtin_ceil(scale * 8) / 8;
-        for (const auto &item : cache_)
-            if (item.id == layout.id() && item.color == color && item.colors == colors &&
-                item.effects == effects && item.scale == scale)
-                return Ok(Some(TextRaster(item.raster)));
+        const auto matches = [&](const Entry &item) {
+            return item.id == layout.id() && item.color == color && item.colors == colors &&
+                   item.effects == effects && item.scale == scale;
+        };
+        if (hint < cache_.len() && matches(cache_[hint]))
+            return Ok(Some(TextRaster(cache_[hint].raster)));
+        for (usize i {}; i < cache_.len(); ++i)
+            if (matches(cache_[i])) {
+                hint = i;
+                return Ok(Some(TextRaster(cache_[i].raster)));
+            }
         const auto dx = effects.shadow_color.a > 0 ? effects.shadow_offset.x : 0.;
         const auto dy = effects.shadow_color.a > 0 ? effects.shadow_offset.y : 0.;
         const auto pad = effects.outline_width + 2 / scale;
@@ -106,6 +113,7 @@ class TextRasterizer {
             while (!cache_.is_empty() && (cache_.len() >= usize(512) || bytes_ + raster.image.byte_size() > budget))
                 bytes_ -= cache_.remove(usize()).raster.image.byte_size();
             bytes_ += raster.image.byte_size();
+            hint = cache_.len();
             cache_.push({ layout.id(), color, colors, effects, scale, raster });
         }
         return Ok(Some(rstd::move(raster)));

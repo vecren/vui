@@ -4,13 +4,17 @@ module vui.render;
 import rstd;
 import licolor;
 import vrento;
+import :common.batch;
+import :common.blocks;
 import :common.filter;
 import :common.image;
+import :common.layers;
+import :common.visibility;
 import :vulkan.atlas;
 import :vulkan.images;
 import :vulkan.frame_resources;
 import :vulkan.gradient;
-import :vulkan.memory;
+import :common.memory;
 import :vulkan.path_mesh;
 import :vulkan.path_clip_mesh;
 import :vulkan.presentation_timing;
@@ -407,88 +411,25 @@ struct FrameGradient {
     Gradient gradient;
     Transform to_world;
 };
-struct RetainedClipKey {
-    Shape shape;
-    Transform transform;
-    Option<FrameClipCoverage> coverage;
-
-    auto matches(const ClipInstance &clip) const -> bool {
-        if (clip.path || clip.shape != shape || clip.transform != transform ||
-            clip.coverage.is_some() != coverage.is_some())
-            return false;
-        if (!coverage)
-            return true;
-        const auto &a = coverage->bounds, &b = clip.coverage->bounds;
-        return coverage->empty == clip.coverage->empty && a.left == b.left && a.top == b.top && a.right == b.right &&
-               a.bottom == b.bottom;
-    }
-};
-struct RetainedCull {
-    struct Batch {
-        Index first, count;
+void capture_batches(RetainedCull &result, slice<PaintItem> items) {
+    const auto &visible = result.visible;
+    const auto select = [&](usize i) -> const PaintItem & { return items[usize(visible[i])]; };
+    const auto compare = [](const PaintItem &head, const PaintItem &tail) -> BatchMatch {
+        // Paths can be dropped later during tessellation.
+        const bool glyph = is_glyph(head.kind), image = head.kind == DrawKind::Image;
+        return { .pipeline = (head.kind == DrawKind::Shape || glyph || image) && head.kind == tail.kind &&
+                             head.clip == tail.clip && head.blend == tail.blend,
+                 .textures = (!glyph || head.resource_index == tail.resource_index) &&
+                             (!image || (head.image_id == tail.image_id && head.retain_image == tail.retain_image)),
+                 .samplers = head.sampling == tail.sampling && head.sampler == tail.sampler };
     };
-    MemoryVector<RetainedClipKey> ancestors = cache_vector<RetainedClipKey>();
-    MemoryVector<Index> visible = cache_vector<Index>();
-    MemoryVector<Batch> batches = cache_vector<Batch>();
-    Point translation;
-    Serial surface_culled {}, clip_culled {};
-    bool all_visible {}, clip_elision {};
+    for_each_batch(visible.len(), select, compare, [&](usize first, usize count) {
+        if (count > usize(1))
+            result.batches.push({ Index(first.to_primitive()), Index(count.to_primitive()) });
+    });
+}
 
-    void capture_batches(slice<PaintItem> items) {
-        for (usize first {}; first < visible.len();) {
-            const auto &head = items[usize(visible[first])];
-            const bool sampled = is_glyph(head.kind) || head.kind == DrawKind::Image;
-            // Paths can be dropped later during tessellation.
-            auto last = first + usize(1);
-            if (head.kind == DrawKind::Shape || sampled)
-                while (last < visible.len()) {
-                    const auto &tail = items[usize(visible[last])];
-                    if (head.kind != tail.kind || head.clip != tail.clip || head.blend != tail.blend ||
-                        head.sampling != tail.sampling || head.sampler != tail.sampler ||
-                        (is_glyph(head.kind) && head.resource_index != tail.resource_index) ||
-                        (head.kind == DrawKind::Image &&
-                         (head.image_id != tail.image_id || head.retain_image != tail.retain_image)))
-                        break;
-                    ++last;
-                }
-            const auto count = last - first;
-            if (count > usize(1))
-                batches.push({ Index(first.to_primitive()), Index(count.to_primitive()) });
-            first = last;
-        }
-    }
-
-    auto matches(slice<ClipInstance> clips, const FrameDrawPlacement &placement, bool elision) const -> bool {
-        if (translation != placement.translation || elision != clip_elision)
-            return false;
-        auto inherited = placement.inherited_clip;
-        for (const auto &key : ancestors) {
-            if (inherited == no_clip || !key.matches(clips[usize(inherited)]))
-                return false;
-            inherited = clips[usize(inherited)].parent;
-        }
-        return inherited == no_clip;
-    }
-
-    static auto capture(slice<ClipInstance> clips, const FrameDrawPlacement &placement, bool elision)
-        -> Option<RetainedCull> {
-        RetainedCull result;
-        result.translation = placement.translation;
-        result.clip_elision = elision;
-        auto inherited = placement.inherited_clip;
-        while (inherited != no_clip) {
-            if (usize(inherited) >= clips.len())
-                return None();
-            const auto &clip = clips[usize(inherited)];
-            if (clip.path || (clip.parent != no_clip && clip.parent >= inherited))
-                return None();
-            result.ancestors.push({ clip.shape, clip.transform, clip.coverage });
-            inherited = clip.parent;
-        }
-        return Some(rstd::move(result));
-    }
-};
-struct RetainedDrawBlock {
+struct RetainedDrawBlock : BlockState {
     struct PlacementRun {
         usize end;
         Point origin;
@@ -507,10 +448,8 @@ struct RetainedDrawBlock {
     MemoryVector<SnappedImage> snapped_images = cache_vector<SnappedImage>();
     MemoryVector<FramePath> paths = cache_vector<FramePath>();
     MemoryVector<LocalGradient> gradients = cache_vector<LocalGradient>();
-    Option<RetainedCull> cull;
     Point text_placement;
-    Serial used {};
-    bool shape_clips {}, device_text {}, local_text_raster {};
+    bool device_text {}, local_text_raster {};
 };
 struct DrawBlockUse {
     usize begin, end;
@@ -625,56 +564,14 @@ namespace vui::gpu {
 namespace {
 static_assert(Impled<PaintItem, Copy> && Impled<PreparedDraw, Copy> && Impled<DrawBlockUse, Copy>);
 
-class DrawBlockCache {
-    struct Context {
-        SurfaceInfo surface;
-        PixelSize raster;
-        Serial glyphs, color_glyphs;
-        GlyphCoverageMode glyph_coverage;
-        auto operator==(const Context &) const -> bool = default;
-    };
-    RenderMap<Serial, RetainedDrawBlock> blocks_ =
-        RenderMap<Serial, RetainedDrawBlock>::make_in(memory_allocator(MemoryKind::RenderCache));
-    Option<Context> context_;
-    Serial epoch_ {};
-
-  public:
-    void clear() {
-        blocks_.clear();
-        context_ = None();
-        epoch_ = {};
-    }
-
-    void begin(const SurfaceInfo &surface, VkExtent2D extent, Serial glyphs, Serial color_glyphs,
-               DrawOptions options) {
-        const Context key { surface, { extent.width, extent.height }, glyphs, color_glyphs, options.glyph_coverage };
-        const bool enabled = options.retain_draw_blocks;
-        if (!enabled || context_ != Some(Context(key)) || epoch_ == ~Serial {}) {
-            clear();
-            if (!enabled)
-                return;
-            context_ = Some(Context(key));
-        }
-        if (++epoch_ % 8 != 0)
-            return;
-        blocks_.retain([&](const Serial &, const RetainedDrawBlock &block) {
-            return epoch_ - block.used <= 8;
-        });
-    }
-
-    auto get(Serial id) -> RetainedDrawBlock * {
-        const auto found = blocks_.get_mut(id);
-        return found ? (*found).as_raw_ptr() : nullptr;
-    }
-
-    auto touched(const RetainedDrawBlock &block) const -> bool { return block.used == epoch_; }
-    void touch(RetainedDrawBlock &block) const { block.used = epoch_; }
-
-    void insert(Serial id, RetainedDrawBlock block) {
-        touch(block);
-        blocks_.insert(id, rstd::move(block));
-    }
+struct AtlasRaster {
+    BlockRaster raster;
+    Serial glyphs, color_glyphs;
+    GlyphCoverageMode glyph_coverage;
+    auto operator==(const AtlasRaster &) const -> bool = default;
 };
+using DrawBlockCache = DrawBlocks<RetainedDrawBlock, AtlasRaster>;
+
 struct ResidentImageRequest {
     ImageResidentRef image;
     Serial ticket;
@@ -697,23 +594,7 @@ struct RetainedLayerTarget {
         return result;
     }
 };
-struct LayerRaster {
-    SurfaceInfo surface;
-    PixelSize extent;
-    GlyphCoverageMode glyph_coverage;
-    friend auto operator==(const LayerRaster &, const LayerRaster &) -> bool = default;
-};
-struct LayerShape {
-    DrawData data;
-    VkRect2D area;
-};
-using LayerShapes = MemoryVector<LayerShape>;
-struct RetainedLayer {
-    RetainedLayerSource source;
-    LayerRaster raster;
-    rstd::sync::Arc<RetainedLayerTarget> color;
-    Option<rstd::sync::Arc<LayerShapes>> shapes;
-};
+using RetainedLayer = layers::Entry<RetainedLayerTarget, DrawData>;
 struct LayerUse {
     Option<RetainedLayer> entry;
     bool hit {};
@@ -1027,7 +908,6 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
     VkSampler previous_sampler {};
     Index instance = frame.first;
     usize paint_index {};
-    Serial merged_items {};
     if (sampled_slots.len() != usize(frame.sources.sampled_count))
         return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass });
     rstd_try(preparation.samples.resolve(pass, bindings, stats));
@@ -1045,7 +925,6 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
         item.path_clip = paint.path_clip;
         instance += paint.batch_count;
         index += usize(paint.batch_count);
-        merged_items += paint.batch_count - 1;
         if (context.scissors)
             item.scissor = local_scissor(
                 paint.clip == no_clip ? context.scissors->full : context.scissors->rects[usize(paint.clip)],
@@ -1077,8 +956,7 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
                 return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare, pass, {}, vk::GraphExecutionCause::Native(result) });
             ++stats.descriptor_update_calls;
             stats.descriptor_writes += count;
-            ++stats.batches;
-            ++stats.pass_starts;
+            record_batch(stats, BatchBreak::Start, item.count);
             item.effect = paint.resource_index;
             draws.push(rstd::move(item));
             continue;
@@ -1104,32 +982,24 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
                            : context.sampler;
         if (paint.sampler)
             sampler = paint.sampler;
-        if (draws.is_empty())
-            ++stats.pass_starts;
-        else {
-            auto &previous = draws[draws.len() - usize(1)];
-            if (!frame.options.batching)
-                ++stats.disabled_breaks;
-            else if (pipeline_kind(previous.kind) != pipeline_kind(item.kind) || previous.blend != item.blend ||
-                     item.kind == DrawKind::Path || previous.path_clip != item.path_clip)
-                ++stats.pipeline_breaks;
-            else if (previous_view != source_view || previous_original != original_view || previous_mask != mask_view)
-                ++stats.texture_breaks;
-            else if (previous_sampler != sampler)
-                ++stats.sampler_breaks;
-            else {
-                if (context.scissors)
-                    previous.scissor = enclosing_rect(previous.scissor, item.scissor);
-                previous.count += item.count;
-                ++merged_items;
-                continue;
-            }
+        auto *previous = draws.is_empty() ? nullptr : &draws[draws.len() - usize(1)];
+        const auto change = extend_batch(previous, item.first, item.count, frame.options.batching,
+                                         [&](const PreparedDraw &last) -> BatchMatch {
+            return { .pipeline = pipeline_kind(last.kind) == pipeline_kind(item.kind) && last.blend == item.blend &&
+                                 item.kind != DrawKind::Path && last.path_clip == item.path_clip,
+                     .textures = previous_view == source_view && previous_original == original_view && previous_mask == mask_view,
+                     .samplers = previous_sampler == sampler };
+        });
+        record_batch(stats, change, item.count);
+        if (change == BatchBreak::None) {
+            if (context.scissors)
+                previous->scissor = enclosing_rect(previous->scissor, item.scissor);
+            continue;
         }
         previous_view = source_view;
         previous_original = original_view;
         previous_mask = mask_view;
         previous_sampler = sampler;
-        ++stats.batches;
         auto allocation_result = draw_descriptor(
             context.device,
             *frame.gpu,
@@ -1151,7 +1021,6 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
                                                  vrento::vulkan::GraphExecutionCause::Native(allocation_result) });
         draws.push(rstd::move(item));
     }
-    stats.merged_items += merged_items;
     if (context.scissors) {
         const auto full = local_scissor(context.scissors->full, frame.viewport);
         auto current = full;
@@ -1741,13 +1610,11 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
             continue;
         auto &items = prep.lists.logical[index];
         auto &runs = prep.scratch.retained_draws[index];
-        struct LocalDraw {
-            RetainedDrawBlock &block;
-            Transform transform;
-        };
-        auto resolve_draw = [&](const FrameDraw &draw, const FrameDrawPlacement &placement, LocalDraw *local = nullptr) -> Result<empty, Error> {
-            auto &output = local ? local->block.items : items;
+        auto resolve_draw = [&](const ResolvedDraw &resolved, RetainedDrawBlock *local) -> Result<empty, Error> {
+            const auto &draw = resolved.draw;
+            auto &output = local ? local->items : items;
             PaintItem item;
+            item.clip = resolved.clip;
             item.data.surface[0] = static_cast<float>(surface.logical_size.width);
             item.data.surface[1] = static_cast<float>(surface.logical_size.height);
             item.data.surface[2] = static_cast<float>(coverage_scale);
@@ -1762,7 +1629,7 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
             auto gradient = [&](const GradientPaint &paint, Transform to_world) {
                 item.gradient = true;
                 if (local) {
-                    auto &gradients = local->block.gradients;
+                    auto &gradients = local->gradients;
                     item.data.uv[3] = float(gradients.len().to_primitive() + 1);
                     gradients.push({ Gradient(paint.gradient), to_world, paint.transform });
                 } else {
@@ -1770,12 +1637,6 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                     prep.scratch.gradients.push({ Gradient(paint.gradient), to_world * paint.transform });
                 }
                 color(paint.modulation);
-            };
-            auto map_transform = [&](Transform transform) {
-                if (!local)
-                    return placement.map_transform(transform);
-                local->transform = transform;
-                return transform;
             };
             auto image_geometry = [&](const auto &value, Index width, Index height, Transform transform) {
                 item.kind = DrawKind::Image;
@@ -1785,13 +1646,10 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 item.data.image_edges = static_cast<unsigned>(value.edges);
                 item.data.params[3] = value.clamp_source ? 1 : 0;
                 color(value.tint);
-                item.clip = placement.map_clip(value.clip);
                 transform_values(item.data, transform);
                 if (local && value.snap_to_pixel)
-                    local->block.snapped_images.push({ output.len(), value.destination, transform });
-                const auto destination = value.snap_to_pixel && !local
-                                             ? image_raster_destination(value.destination, transform, scale_x, scale_y)
-                                             : value.destination;
+                    local->snapped_images.push({ output.len(), value.destination, transform });
+                const auto destination = local ? value.destination : resolved.image_destination(value, scale_x, scale_y);
                 rectangle_values(item.data.rect, destination);
                 uv_values(item.data.uv, TextureMapping { width, height }.uv(value.source));
                 const f64 angle(value.radial.start_angle);
@@ -1802,28 +1660,22 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
             };
             if (draw.is_Shape()) {
                 const auto &value = draw.as_Shape();
-                const auto transform = map_transform(value.transform);
-                shape_values(item.data.rect, item.data.radial, item.data.params[0], value.shape);
+                const auto transform = resolved.transform;
+                const auto shape = ShapeGeometry::resolve(value);
+                shape_values(item.data.rect, item.data.radial, item.data.params[0], shape.outer);
                 color(value.color);
                 transform_values(item.data, transform);
-                item.data.params[1] = -1;
-                if (value.border_width > 0) {
-                    auto inner = value.shape.inset(value.border_width);
-                    if (!inner.empty()) {
-                        item.data.params[1] = static_cast<float>(value.border_width);
-                        radii_values(item.data.uv, inner.radii);
-                    }
-                }
-                item.clip = placement.map_clip(value.clip);
+                item.data.params[1] = shape.border > 0 ? float(shape.border) : -1.f;
+                if (shape.border > 0)
+                    radii_values(item.data.uv, shape.inner);
                 if (value.gradient)
                     gradient(*value.gradient, transform);
             } else if (draw.is_LinearWave()) {
                 const auto &value = draw.as_LinearWave();
                 const auto &wave = value.stroke;
                 rectangle_values(item.data.rect, wave.bounds());
-                transform_values(item.data, map_transform(value.transform));
+                transform_values(item.data, resolved.transform);
                 color(value.color);
-                item.clip = placement.map_clip(value.clip);
                 item.data.params[0] = linear_wave_shape;
                 item.data.params[1] = -1;
                 item.data.uv[0] = static_cast<float>(wave.start.x);
@@ -1835,13 +1687,13 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 item.data.radial[3] = static_cast<float>(wave.wavelength);
             } else if (draw.is_Path()) {
                 const auto &value = draw.as_Path();
-                const auto transform = map_transform(value.transform);
+                const auto transform = resolved.transform;
                 const auto bounds =
                     value.stroke ? value.stroke->bounds(value.path.bounds(), transform) : value.path.bounds();
                 if (!bounds.valid() || bounds.width == 0 || bounds.height == 0 || transform.inverse().is_none())
                     return Ok(empty {});
                 item.kind = DrawKind::Path;
-                auto &paths = local ? local->block.paths : prep.scratch.paths;
+                auto &paths = local ? local->paths : prep.scratch.paths;
                 item.resource_index = static_cast<Index>(paths.len().to_primitive());
                 paths.push(
                     FramePath { Path(value.path), value.stroke ? Some(value.stroke->clone()) : Option<PathStroke> {} });
@@ -1849,7 +1701,6 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 transform_values(item.data, transform);
                 color(value.color);
                 item.data.image_edges = value.rule == PathFillRule::EvenOdd ? 1 : 0;
-                item.clip = placement.map_clip(value.clip);
                 if (value.gradient)
                     gradient(*value.gradient, transform);
             } else if (draw.is_ShapeShadow()) {
@@ -1860,39 +1711,35 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 item.data.params[1] = -2 - static_cast<float>(value.sigma);
                 item.data.image_edges = value.outer ? 1 : 0;
                 color(value.color);
-                transform_values(item.data, map_transform(value.transform));
-                item.clip = placement.map_clip(value.clip);
+                transform_values(item.data, resolved.transform);
             } else if (draw.is_BackdropBlur()) {
                 const auto &value = draw.as_BackdropBlur();
-                if (value.transform.inverse().is_none())
+                if (resolved.transform.inverse().is_none())
                     return Ok(empty {});
                 item.kind = DrawKind::BackdropComposite;
                 item.sigma = value.sigma;
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.mask);
-                transform_values(item.data, value.transform);
-                item.clip = value.clip;
+                transform_values(item.data, resolved.transform);
             } else if (draw.is_BackdropEffect()) {
                 const auto &value = draw.as_BackdropEffect();
-                const auto transform = placement.map_transform(value.transform);
+                const auto transform = resolved.transform;
                 if (value.mask.empty() || !transform.is_invertible())
                     return Ok(empty {});
                 item.kind = DrawKind::Effect;
                 item.resource_index = Index(prep.scratch.custom_effects.len().to_primitive());
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.mask);
                 transform_values(item.data, transform);
-                item.clip = placement.map_clip(value.clip);
                 prep.scratch.custom_effects.push(
                     FrameDraw::BackdropEffect(value.mask, value.effect, transform, item.clip, value.node));
             } else if (draw.is_Effect()) {
                 const auto &value = draw.as_Effect();
-                const auto transform = placement.map_transform(value.transform);
+                const auto transform = resolved.transform;
                 if (value.shape.empty() || !transform.is_invertible())
                     return Ok(empty {});
                 item.kind = DrawKind::Effect;
                 item.resource_index = Index(prep.scratch.custom_effects.len().to_primitive());
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.shape);
                 transform_values(item.data, transform);
-                item.clip = placement.map_clip(value.clip);
                 auto inputs = Vec<ResolvedEffectTexture>::with_capacity(value.inputs.len());
                 for (const auto &input : value.inputs)
                     inputs.push(ResolvedEffectTexture(input));
@@ -1916,12 +1763,11 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 item.data.uv[1] = value.mask_space == LayerColorSpace::Srgb;
                 item.data.uv[2] = value.blend_space == LayerColorSpace::Srgb;
                 rectangle_values(item.data.rect, { 0, 0, surface.logical_size.width, surface.logical_size.height });
-                item.data.color[2] = value.source_to_parent != Transform {};
-                transform_values(item.data, value.source_to_parent);
-                item.clip = value.clip;
+                item.data.color[2] = resolved.transform != Transform {};
+                transform_values(item.data, resolved.transform);
             } else if (draw.is_Image()) {
                 const auto &value = draw.as_Image();
-                const auto transform = map_transform(value.transform);
+                const auto transform = resolved.transform;
                 if (!value.destination.width || !value.destination.height || transform.inverse().is_none())
                     return Ok(empty {});
                 item.image_id = value.data.id();
@@ -1929,7 +1775,7 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 image_geometry(value, value.data.width(), value.data.height(), transform);
             } else if (draw.is_ResidentImage()) {
                 const auto &value = draw.as_ResidentImage();
-                const auto transform = placement.map_transform(value.transform);
+                const auto transform = resolved.transform;
                 if (!value.destination.width || !value.destination.height || transform.inverse().is_none() ||
                     !value.image.valid())
                     return Ok(empty {});
@@ -1940,7 +1786,7 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 image_geometry(value, value.image.width(), value.image.height(), transform);
             } else if (draw.is_External()) {
                 const auto &value = draw.as_External();
-                if (!value.destination.width || !value.destination.height || value.transform.inverse().is_none())
+                if (!value.destination.width || !value.destination.height || resolved.transform.inverse().is_none())
                     return Ok(empty {});
                 auto native = NativeTextureFrame::get(value.frame);
                 if (!native)
@@ -1968,15 +1814,14 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 color(value.tint);
                 item.resource_index = index;
                 item.sampling = value.sampling;
-                item.clip = value.clip;
-                transform_values(item.data, value.transform);
+                transform_values(item.data, resolved.transform);
                 rectangle_values(item.data.rect, value.destination);
                 item.data.params[0] = mapping.decode_srgb ? 1 : 0;
                 item.data.params[1] = static_cast<float>(mapping.shader_alpha());
                 uv_values(item.data.uv, mapping.uv(value.source));
             } else if (draw.is_Text()) {
                 const auto &value = draw.as_Text();
-                const auto transform = map_transform(value.transform);
+                const auto transform = resolved.transform;
                 if (!value.effects.valid())
                     return Err(Error { Stage::Unsupported });
                 const auto inverse = transform.inverse();
@@ -1986,15 +1831,14 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 auto device_scale = transform.a * raster_scale;
                 const bool axis_aligned = transform.b == 0 && transform.c == 0 &&
                                           transform.a == transform.d && device_scale > 0 && device_scale <= 64;
-                const bool local_raster = value.local_raster || placement.local_text_raster ||
-                                          (local && local->block.local_text_raster);
+                const bool local_raster = value.local_raster || resolved.local_text_raster ||
+                                          (local && local->local_text_raster);
                 if (axis_aligned && !local_raster) {
                     // Only the glyph bitmap is quantized. Anchors and phases use the exact device transform.
                     constexpr Scalar steps = 1024;
                     device_scale = rstd::cmp::max(1.0, rstd::f64(device_scale * steps).round().to_primitive()) / steps;
                 }
                 item.kind = DrawKind::Glyph;
-                item.clip = placement.map_clip(value.clip);
                 transform_values(item.data, transform);
                 struct Pass {
                     Color color;
@@ -2023,7 +1867,7 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                         const bool device_capable = native && axis_aligned && glyph_color == vectext::GlyphColor::Monochrome;
                         const bool device = device_capable && !local_raster;
                         if (local && device_capable)
-                            local->block.device_text = true;
+                            local->device_text = true;
                         const Point pen { value.origin.x + glyph.position.x + paint.offset.x,
                                           value.origin.y + glyph.position.y + paint.offset.y };
                         Point origin;
@@ -2032,7 +1876,7 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                         vectext::GlyphRasterOptions raster_options;
                         if (native) {
                             raster_options = font.native_raster_options(value.layout.hinting(), surface.scale);
-                            const auto translation = local && device ? local->block.text_placement : Point {};
+                            const auto translation = local && device ? local->text_placement : Point {};
                             const auto position = device ? transform.map(pen) : pen;
                             const auto x = (position.x + translation.x) * (device ? scale_x : bitmap_scale);
                             const auto y = (position.y + translation.y) * (device ? scale_y : bitmap_scale);
@@ -2093,93 +1937,48 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
             return Ok(empty {});
         };
         auto resolve_block = [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement, Serial id, slice<ClipInstance> local_clips) -> Result<empty, Error> {
-            auto resolve = [&](const FrameDrawPlacement &world) -> Result<empty, Error> {
-                items.reserve(draws.len());
-                for (const auto &draw : draws)
-                    rstd_try(resolve_draw(draw, world));
-                return Ok(empty {});
-            };
-            const auto bounded = [](Scalar value) {
-                return value >= -0x1p60 && value <= 0x1p60;
-            };
-            if (!id || !frame.options.retain_draw_blocks ||
-                !bounded(placement.translation.x) || !bounded(placement.translation.y))
-                return resolve(placement);
             const auto begin = items.len();
-            auto *block = retained.get(id);
-            if (block) {
+            auto compatible = [&](const RetainedDrawBlock &block) {
+                if (!block.device_text)
+                    return true;
                 const auto whole_pixel = [](Scalar before, Scalar after, Scalar scale) {
-                    const auto delta = (after - before) * scale;
                     // A snapped translation can lose precision on conversion back to logical coordinates.
-                    const auto value = rstd::f64(delta);
-                    return (value - value.round()).abs().to_primitive() <= 0x1p-28;
+                    const auto delta = f64((after - before) * scale);
+                    return (delta - delta.round()).abs().to_primitive() <= 0x1p-28;
                 };
-                if (block->device_text) {
-                    const bool same_raster = block->local_text_raster == placement.local_text_raster;
-                    const bool same_phase = placement.local_text_raster ||
-                                            (whole_pixel(block->text_placement.x, placement.translation.x, scale_x) &&
-                                             whole_pixel(block->text_placement.y, placement.translation.y, scale_y));
-                    if (!same_raster || !same_phase)
-                        return resolve(placement);
+                return block.local_text_raster == placement.local_text_raster &&
+                       (placement.local_text_raster ||
+                        (whole_pixel(block.text_placement.x, placement.translation.x, scale_x) &&
+                         whole_pixel(block.text_placement.y, placement.translation.y, scale_y)));
+            };
+            auto encode = [&](const ResolvedDraw &draw, RetainedDrawBlock *block) -> Result<empty, Error> {
+                if (!block)
+                    return resolve_draw(draw, nullptr);
+                block->text_placement = placement.translation;
+                block->local_text_raster = placement.local_text_raster;
+                const auto start = block->items.len();
+                rstd_try(resolve_draw(draw, block));
+                const auto end = block->items.len();
+                if (start != end) {
+                    const Point origin { draw.transform.tx, draw.transform.ty };
+                    auto &runs = block->placements;
+                    if (!runs.is_empty() && runs[runs.len() - usize(1)].origin == origin)
+                        runs[runs.len() - usize(1)].end = end;
+                    else
+                        runs.push({ end, origin });
                 }
-                const bool first_use = !retained.touched(*block);
-                const auto count = block->items.len().to_primitive();
-                const bool cull_hit =
-                    frame.options.culling && block->cull &&
-                    block->cull->matches(frame.plan.clips(), placement, frame.options.clip_elision);
-                ++frame.stats.retained_resolve_hits;
-                frame.stats.retained_resolve_items += count;
-                if (cull_hit) {
-                    ++frame.stats.retained_cull_hits;
-                    frame.stats.retained_cull_items += count;
-                    frame.stats.resolved_items += count;
-                    frame.stats.surface_culled += block->cull->surface_culled;
-                    frame.stats.clip_culled += block->cull->clip_culled;
-                }
-                replay_resolved_block(frame, prep.scratch, items, *block, placement, scale_x, scale_y, cull_hit);
-                retained.touch(*block);
-                // A second placement can replay the items but cannot replace the first cull snapshot.
-                if (first_use || cull_hit)
-                    runs.push({ begin, items.len(), id, placement, cull_hit });
                 return Ok(empty {});
-            }
-            // Effects, external textures, and resident binding requests are resolved per frame.
-            for (const auto &draw : draws)
-                if (draw.is_Composite() || draw.is_BackdropBlur() || draw.is_BackdropEffect() || draw.is_Effect() ||
-                    draw.is_External() || draw.is_ResidentImage())
-                    return resolve(placement);
-            RetainedDrawBlock prepared;
-            prepared.items.reserve(draws.len());
-            prepared.text_placement = placement.translation;
-            prepared.local_text_raster = placement.local_text_raster;
-            prepared.shape_clips = true;
-            for (const auto &clip : local_clips)
-                prepared.shape_clips &= !clip.path;
-            for (const auto &draw : draws) {
-                const auto start = prepared.items.len();
-                LocalDraw local { prepared, {} };
-                auto result = resolve_draw(draw, {}, &local);
-                const auto &t = local.transform;
-                const auto det = t.a * t.d - t.b * t.c;
-                // An extreme transform can make inversion depend on translation overflow.
-                if (!bounded(t.a) || !bounded(t.b) || !bounded(t.c) || !bounded(t.d) ||
-                    !bounded(t.tx) || !bounded(t.ty) || (det != 0 && rstd::f64(det).abs().to_primitive() < 0x1p-60))
-                    return resolve(placement);
-                rstd_try(rstd::move(result));
-                const auto end = prepared.items.len();
-                if (start == end)
-                    continue;
-                const Point origin { t.tx, t.ty };
-                if (!prepared.placements.is_empty() &&
-                    prepared.placements[prepared.placements.len() - usize(1)].origin == origin)
-                    prepared.placements[prepared.placements.len() - usize(1)].end = end;
-                else
-                    prepared.placements.push({ end, origin });
-            }
-            replay_resolved_block(frame, prep.scratch, items, prepared, placement, scale_x, scale_y, false);
-            retained.insert(id, rstd::move(prepared));
-            runs.push({ begin, items.len(), id, placement, false });
-            return Ok(empty {});
+            };
+            auto replay = [&](const RetainedDrawBlock &block, bool first, bool culled) -> Result<empty, Error> {
+                replay_resolved_block(frame, prep.scratch, items, block, placement, scale_x, scale_y, culled);
+                // A second placement must not replace the first cull snapshot.
+                if (first || culled)
+                    runs.push({ begin, items.len(), id, placement, culled });
+                return Ok(empty {});
+            };
+            return retained.resolve<Error>({ draws, placement, id, local_clips }, frame.plan.clips(),
+                                           frame.options.culling, frame.options.clip_elision, frame.stats,
+                                           compatible, encode, replay);
         };
         rstd_try(frame.plan.for_each_draw_block(static_cast<Index>(pass.to_primitive()),
                                                 [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement, Serial id, slice<ClipInstance> local_clips)
@@ -2218,13 +2017,13 @@ auto cull_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &retain
                     return Ok(true);
                 if (mapping.is_none() || !mapping->matches(item.data))
                     mapping = Some(visibility::QuadMapping(item.data));
-                auto bounds = mapping->quad(item.data, frame.extent);
-                if (bounds.is_some() && visibility::outside(*bounds, surface)) {
+                const auto [result, pixels] = visibility::cull(mapping->quad(item.data, frame.extent), surface,
+                                                                clip ? &clip->outer : nullptr, clip && clip->empty);
+                if (result == visibility::Cull::Surface) {
                     ++frame.stats.surface_culled;
                     return Ok(false);
                 }
-                const auto pixels = bounds ? surface.intersect(*bounds) : surface;
-                if (clip && (clip->empty || visibility::outside(pixels, clip->outer))) {
+                if (result == visibility::Cull::Clip) {
                     ++frame.stats.clip_culled;
                     return Ok(false);
                 }
@@ -2262,7 +2061,7 @@ auto cull_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &retain
                 continue;
             }
             auto *block = retained.get(run.retained_id);
-            if (!block || !block->shape_clips || !frame.options.culling) {
+            if (!block || !block->cache_visibility || !frame.options.culling) {
                 rstd_try(scan(run.begin, run.end, nullptr));
                 continue;
             }
@@ -2271,12 +2070,9 @@ auto cull_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &retain
             const auto clip_culled = frame.stats.clip_culled;
             rstd_try(scan(run.begin, run.end, result ? &*result : nullptr));
             if (result) {
-                result->surface_culled = frame.stats.surface_culled - surface_culled;
-                result->clip_culled = frame.stats.clip_culled - clip_culled;
-                result->capture_batches(block->items.as_slice());
-                result->all_visible = result->visible.len() == run.end - run.begin;
-                if (result->all_visible)
-                    result->visible = cache_vector<Index>();
+                capture_batches(*result, block->items.as_slice());
+                result->finish(run.end - run.begin, frame.stats.surface_culled - surface_culled,
+                               frame.stats.clip_culled - clip_culled);
             }
             block->cull = rstd::move(result);
         }
@@ -2734,15 +2530,8 @@ auto raster_area(Rect rect) -> VkRect2D {
 
 using RetainedLayers = MemoryVector<RetainedLayer>;
 
-auto layer_raster(const OwnedFrame &frame) -> LayerRaster {
-    return { frame.plan.surface(), { frame.extent.width, frame.extent.height }, frame.options.glyph_coverage };
-}
-
-auto find_layer(slice<RetainedLayer> layers, const RetainedLayerSource &source) -> const RetainedLayer * {
-    for (const auto &candidate : layers)
-        if (candidate.source.scene == source.scene && candidate.source.node == source.node)
-            return &candidate;
-    return nullptr;
+auto layer_raster(const OwnedFrame &frame) -> layers::Raster {
+    return { frame.plan.surface(), { frame.extent.width, frame.extent.height }, Index(frame.options.glyph_coverage) };
 }
 
 void select_layer_hits(OwnedFrame &frame, slice<RetainedLayer> cache, Index first_pass) {
@@ -2756,62 +2545,29 @@ void select_layer_hits(OwnedFrame &frame, slice<RetainedLayer> cache, Index firs
         const auto source = frame.plan.retained_layer(Index(pass.to_primitive()));
         if (!source)
             continue;
-        const auto *entry = find_layer(cache, *source);
-        if (!entry || entry->source != *source || entry->raster != raster || !entry->color->target.image.check().is_ok())
+        const auto *entry = layers::hit(cache, *source, raster);
+        if (!entry || !entry->color->target.image.check().is_ok())
             continue;
         auto &use = frame.retained_layers[pass - usize(first_pass)];
-        use.entry = Some(RetainedLayer { entry->source, entry->raster, entry->color.clone(), {} });
-        if (entry->shapes)
-            use.entry->shapes = Some(entry->shapes->clone());
+        use.entry = Some(entry->clone());
         use.hit = true;
         ++frame.stats.retained_layer_hits;
     }
 }
 
-auto layer_shapes(slice<PaintItem> items, VkExtent2D extent)
-    -> Option<rstd::sync::Arc<LayerShapes>> {
-    if (items.len() > usize(4096))
-        return None();
-    auto shapes = cache_vector<LayerShape>();
-    shapes.reserve(items.len());
-    for (const auto &paint : items) {
+auto layer_shapes(slice<PaintItem> items, VkExtent2D extent) {
+    return layers::capture<DrawData>(items, [&](const PaintItem &paint) -> Option<layers::ShapeSample<DrawData>> {
         if (paint.kind != DrawKind::Shape || paint.gradient || paint.clip != no_clip)
             return None();
         const auto bounds = visibility::QuadMapping(paint.data).quad(paint.data, extent);
         if (!bounds)
             return None();
-        shapes.push({ paint.data, raster_area(effect_roi(*bounds, extent)) });
-    }
-    return Some(rstd::sync::Arc<LayerShapes>::make_in(memory_allocator(MemoryKind::RenderCache), rstd::move(shapes)));
-}
-
-auto layer_damage(slice<LayerShape> before, slice<LayerShape> after, VkRect2D area) -> Option<VkRect2D> {
-    VkRect2D changed {};
-    const auto add = [&](VkRect2D item) {
-        if (item.extent.width && item.extent.height)
-            changed = changed.extent.width ? enclosing_rect(changed, item) : item;
-    };
-    const auto common = rstd::cmp::min(before.len(), after.len());
-    for (usize i {}; i < common; ++i) {
-        if (!rstd::mem::memcmp(&before[i].data, &after[i].data, usize(sizeof(DrawData))))
-            continue;
-        add(before[i].area);
-        add(after[i].area);
-    }
-    for (usize i = common; i < before.len(); ++i)
-        add(before[i].area);
-    for (usize i = common; i < after.len(); ++i)
-        add(after[i].area);
-    changed = intersecting_rect(changed, area);
-    if (!changed.extent.width || !changed.extent.height || same_rect(changed, area))
-        return None();
-    changed.offset.x -= area.offset.x;
-    changed.offset.y -= area.offset.y;
-    return Some(VkRect2D(changed));
+        return Some(layers::ShapeSample<DrawData> { paint.data, *bounds });
+    });
 }
 
 auto prepare_retained_layer(OwnedFrame &frame, slice<PaintItem> items, usize index, Index first_pass, VkRect2D area,
-                            slice<RetainedLayer> cache, vk::TextureContext &textures, Serial &budget)
+                            slice<RetainedLayer> cache, vk::TextureContext &textures, layers::Budget &budget)
     -> Result<empty, Error> {
     auto &use = frame.retained_layers[index];
     if (use.hit || !frame.retain_layer_pixels)
@@ -2823,20 +2579,22 @@ auto prepare_retained_layer(OwnedFrame &frame, slice<PaintItem> items, usize ind
         if (!paints_geometry(paint.kind) && !is_glyph(paint.kind))
             return Ok(empty {});
     const auto bytes = target_bytes(area.extent, vrento::TextureFormat::RGBA8_SRGB, 1);
-    if (bytes > budget)
+    if (!budget.fits(bytes))
         return Ok(empty {});
-    const auto *old = find_layer(cache, *source);
+    const auto *old = layers::find(cache, *source);
     const auto raster = layer_raster(frame);
     const bool local = !same_rect(area, { {}, frame.extent });
     auto shapes = layer_shapes(items, frame.extent);
+    Option<layers::Region> damage;
     auto backing = None<rstd::sync::Arc<RetainedLayerTarget>>();
     if (old && old->color->target.image.check().is_ok()) {
         const auto &target = old->color->target;
         if (target.extent.width == area.extent.width && target.extent.height == area.extent.height &&
             target.origin.x == area.offset.x && target.origin.y == area.offset.y && target.surface_coordinates == local) {
             backing = Some(old->color.clone());
-            if (old->raster == raster && old->shapes && shapes)
-                use.damage = layer_damage((*old->shapes)->as_slice(), (**shapes).as_slice(), area);
+            damage = layers::damage(*old, raster, shapes, raster_bounds(area));
+            if (damage)
+                use.damage = Some(VkRect2D { { int(damage->x), int(damage->y) }, { damage->width, damage->height } });
         }
     }
     if (!backing) {
@@ -2847,13 +2605,9 @@ auto prepare_retained_layer(OwnedFrame &frame, slice<PaintItem> items, usize ind
                                                                      frame.gpu->resources.clone(),
                                                                      rstd::move(target)));
     }
-    budget -= bytes;
+    budget.reserve(bytes);
     use.entry = Some(RetainedLayer { *source, raster, backing.take().unwrap(), rstd::move(shapes) });
-    ++frame.stats.retained_layer_updates;
-    if (use.damage)
-        ++frame.stats.retained_layer_partial_updates;
-    const auto dirty = use.damage ? use.damage->extent : area.extent;
-    frame.stats.retained_layer_dirty_pixels += Serial(dirty.width) * dirty.height;
+    layers::record_update(frame.stats, { area.extent.width, area.extent.height }, damage);
     return Ok(empty {});
 }
 
@@ -3632,25 +3386,15 @@ auto prepare_images(OwnedFrame &frame, DrawPreparation &prep, ImageRegistry &ima
 } // namespace
 
 auto frame_clip_culling(const SurfaceInfo &surface) -> FrameClipCulling {
-    const auto size = surface.raster_size();
-    if (!surface.valid() || size.width < 1 || size.height < 1 || size.width > Scalar(~Index {}) ||
-        size.height > Scalar(~Index {}))
-        return {};
-    const auto scale_x = Index(size.width) / static_cast<float>(surface.logical_size.width);
-    const auto scale_y = Index(size.height) / static_cast<float>(surface.logical_size.height);
-    if (!finite(scale_x) || !finite(scale_y) || scale_x <= 0 || scale_y <= 0)
-        return {};
-    return { { { 0, 0, size.width, size.height } },
-             scale_x,
-             scale_y,
-             [](FrameClipBounds bounds, const ClipInstance &source, float sx, float sy) -> FrameClipCoverage {
-                 auto clip = gpu_clip(source);
-                 if (!clip)
-                     return { bounds };
-                 visibility::ClipCoverage coverage { bounds };
-                 visibility::prepare_clip(coverage, *clip, sx, sy, true);
-                 return { coverage.outer, coverage.empty };
-             } };
+    return visibility::clip_policy(surface, [](FrameClipBounds bounds, const ClipInstance &source,
+                                              float sx, float sy) -> FrameClipCoverage {
+        auto clip = gpu_clip(source);
+        if (!clip)
+            return { bounds };
+        visibility::ClipCoverage coverage { bounds };
+        visibility::prepare_clip(coverage, *clip, sx, sy, true);
+        return { coverage.outer, coverage.empty };
+    });
 }
 
 } // namespace vui::gpu
@@ -4143,11 +3887,7 @@ struct Renderer::Impl {
         for (const auto &use : frame.retained_layers) {
             if (!use.entry)
                 continue;
-            const auto &entry = *use.entry;
-            RetainedLayer kept { entry.source, entry.raster, entry.color.clone(), {} };
-            if (entry.shapes)
-                kept.shapes = Some(entry.shapes->clone());
-            retained_layers.push(rstd::move(kept));
+            retained_layers.push(use.entry->clone());
         }
     }
     struct Scratch {
@@ -4877,7 +4617,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         self.glyph_preparation = Some(frame.plan.identity());
     }
     self.glyph_cache.set_coverage_mode(options.glyph_coverage);
-    self.draw_blocks.begin(surface, frame.extent, self.glyph_cache.index_epoch(), self.color_glyph_cache.index_epoch(), options);
+    self.draw_blocks.begin({ { surface, { frame.extent.width, frame.extent.height } },
+                             self.glyph_cache.index_epoch(), self.color_glyph_cache.index_epoch(), options.glyph_coverage },
+                           options.retain_draw_blocks);
     Option<DrawTrace> trace;
     if (self.sample_draw_trace())
         trace = Some(DrawTrace {});
@@ -4936,14 +4678,11 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
                                                            : tex::TextureMemoryPurpose::RenderTarget;
     };
     const auto cache_limits = self.frame_resources->lock().unwrap()->limits;
-    Serial layer_budget = rstd::cmp::min(Serial(32 * 1024 * 1024), cache_limits.max_cached_bytes);
-    Index layer_slots = rstd::cmp::min(Index(64), cache_limits.max_cached_entries);
+    layers::Budget layer_budget;
+    layer_budget.limit(cache_limits.max_cached_bytes, cache_limits.max_cached_entries);
     for (const auto &use : frame.retained_layers)
-        if (use.hit) {
-            const auto bytes = use.entry->color->target.bytes();
-            layer_budget -= rstd::cmp::min(layer_budget, bytes);
-            --layer_slots;
-        }
+        if (use.hit)
+            layer_budget.reserve(use.entry->color->target.bytes());
     for (usize i {}; i < logical_passes; ++i) {
         if (i == usize() && target_override) {
             frame.gpu_mut().targets.push(Target { target_override->texture(), *target_override, frame.extent, false });
@@ -4953,11 +4692,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         const auto area = areas[i];
         if (i != usize() && i != scene_target) {
             auto &retained = frame.retained_layers[i];
-            if (layer_slots && !retained.hit) {
+            if (layer_budget.slots && !retained.hit)
                 rstd_try(prepare_retained_layer(frame, prep.lists.logical[i].as_slice(), i, first_pass, area, self.retained_layers.as_slice(), *self.textures, layer_budget));
-                if (retained.entry)
-                    --layer_slots;
-            }
             if (retained.entry) {
                 frame.gpu_mut().targets.push(retained.entry->color->borrow());
                 frame.textures.push(rg::ResourceId {});

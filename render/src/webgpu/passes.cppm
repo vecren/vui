@@ -1,6 +1,9 @@
 module;
 #include <rstd/macro.hpp>
 module vui.render:webgpu.passes;
+import :common.layers;
+import :common.batch;
+import :common.stats;
 import :webgpu.shaders;
 import vui;
 import vrento;
@@ -37,38 +40,64 @@ struct Material {
 
     auto constants() const -> bool { return kind == Shader::Shape || program.is_some(); }
     auto id() const -> Serial { return program ? program->id() : 0; }
+    auto match(const Material &other) const -> detail::BatchMatch {
+        if (kind != other.kind || blend != other.blend || id() != other.id())
+            return { .pipeline = false };
+        if (samples.len() != other.samples.len())
+            return { .textures = false };
+        bool samplers = true;
+        for (usize i {}; i < samples.len(); ++i) {
+            const auto &a = samples[i], &b = other.samples[i];
+            if (a.slot != b.slot)
+                return { .textures = false };
+            samplers &= a.sampling == b.sampling && a.options == b.options;
+        }
+        return { .samplers = samplers };
+    }
     auto operator==(const Material &other) const -> bool {
-        return kind == other.kind && blend == other.blend && id() == other.id() &&
-               samples.as_slice() == other.samples.as_slice();
+        return match(other).reason() == detail::BatchBreak::None;
     }
 };
 struct Batch {
     usize material;
     u32 first, count;
+    detail::BatchBreak change;
 };
 struct DrawList {
     Vec<Batch> batches;
+    Option<detail::layers::Region> damage;
+
+    void record_batches(DrawStats &stats) const {
+        for (const auto &batch : batches) {
+            const auto count = batch.count.to_primitive();
+            stats.items += count;
+            detail::record_batch(stats, batch.change, count);
+        }
+    }
 };
 struct Layer {
     PixelSize extent;
     Vec<Material> materials;
     DrawList draws;
+    Option<Arc<wg::Texture>> target;
+    bool reused {};
 
-    void add(Material material, u32 index) {
+    void add(Material material, u32 first, u32 count = 1_u32) {
+        if (count == u32 {})
+            return;
         auto &batches = draws.batches;
-        if (!batches.is_empty()) {
-            auto &last = batches[batches.len() - usize(1)];
-            if (last.first + last.count == index && materials[last.material] == material) {
-                ++last.count;
-                return;
-            }
-        }
+        auto *last = batches.is_empty() ? nullptr : &batches[batches.len() - usize(1)];
+        const auto change = detail::extend_batch(last, first, count, true, [&](const Batch &batch) {
+            return materials[batch.material].match(material);
+        });
+        if (change == detail::BatchBreak::None)
+            return;
         usize slot {};
         while (slot < materials.len() && !(materials[slot] == material))
             ++slot;
         if (slot == materials.len())
             materials.push(rstd::move(material));
-        batches.push({ slot, index, 1_u32 });
+        batches.push({ slot, first, count, change });
     }
 };
 
@@ -82,6 +111,7 @@ struct MaterialDesc {
 };
 struct UiDrawPassDesc {
     Vec<MaterialDesc> materials;
+    bool partial {};
 };
 struct PreparedMaterial {
     wg::Pipeline pipeline;
@@ -91,11 +121,18 @@ struct PreparedMaterial {
 struct UiPrepared {
     Vec<PreparedMaterial> materials;
     Arc<DrawList> draws;
+    Option<wg::Pipeline> clear;
 
     auto Record(wg::GraphRecordContext &context) const -> Result<empty, JsError> {
         if (!context.render)
             return Err(wg::error("Vui requires a render pass"_str));
         const auto &encoder = *context.render;
+        if (const auto &dirty = draws->damage) {
+            // The attachment is loaded. Erase only the damaged region before replaying its contributors.
+            rstd_try(encoder.set_scissor_rect(u32(dirty->x), u32(dirty->y), u32(dirty->width), u32(dirty->height)));
+            rstd_try(encoder.set_pipeline(clear->handle()));
+            rstd_try(encoder.draw(3_u32, 1_u32, u32 {}, u32 {}));
+        }
         for (const auto &batch : draws->batches) {
             const auto &item = materials[batch.material];
             rstd_try(encoder.set_pipeline(item.pipeline.handle()));
@@ -114,11 +151,12 @@ struct UiDrawPass {
         bool present;
     };
     Vec<CompiledMaterial> materials;
+    Option<wg::Pipeline> clear;
     auto Instantiate(const wg::GraphPrepareContext &context, Arc<FrameData> frame) const -> wg::PassResult {
         Vec<PreparedMaterial> prepared;
         for (const auto &mat : materials)
             prepared.push({ mat.pipeline, rstd_try(context.group(mat.pipeline, mat.group)), mat.present });
-        return Ok(wg::PassHandle::make(UiPrepared { rstd::move(prepared), rstd::move(frame) }));
+        return Ok(wg::PassHandle::make(UiPrepared { rstd::move(prepared), rstd::move(frame), clear.clone() }));
     }
 };
 
@@ -138,6 +176,7 @@ struct UiPassFactory {
     GPUTextureFormat surface;
     Vec<CachedPipeline> pipelines;
     Vec<CachedSampler> samplers;
+    Option<wg::Pipeline> clear;
 
     static auto address(ImageWrap wrap) -> GPUAddressMode {
         return wrap == ImageWrap::Mirror ? GPUAddressMode::Mirror_repeat : wrap == ImageWrap::Repeat ? GPUAddressMode::Repeat
@@ -199,6 +238,15 @@ struct UiPassFactory {
     auto Compile(const UiDrawPassDesc &desc, const wg::PassExecutionInfo &, const wg::PassCompileContext &context)
         -> wg::PassResult {
         Pass pass;
+        if (desc.partial) {
+            if (!clear) {
+                auto source = String::make(fullscreen_vertex);
+                source.push_str("@fragment fn fs_main() -> @location(0) vec4f { return vec4f(0.0); }"_str);
+                clear = Some(rstd_try(wg::Pipeline::create(context.session, {
+                    .shader = source.as_str(), .format = scene_format, .vertex_entry = "vs_present"_str })));
+            }
+            pass.clear = clear.clone();
+        }
         for (const auto &mat : desc.materials) {
             auto shader = rstd_try(pipeline(context.session, mat));
             if (!context.signature.accepts(shader))
@@ -220,52 +268,70 @@ struct UiGraph {
         vrento::fg::PassId id;
         PixelSize extent;
         Vec<Material> materials;
+        Option<Arc<wg::Texture>> target;
+        bool reused, partial;
     };
     wg::CompiledGraph graph;
-    ContentRef items, masks;
-    Option<ContentRef> constants;
-    Vec<ContentRef> images;
+    ContentRef items;
+    Option<ContentRef> masks, constants;
+    Vec<Option<ContentRef>> images;
     Vec<Node> nodes;
 
     auto matches(slice<Layer> frame, usize image_count) const -> bool {
         if (nodes.len() != frame.len() || images.len() != image_count)
             return false;
-        for (usize i {}; i < nodes.len(); ++i)
-            if (nodes[i].extent != frame[i].extent ||
-                nodes[i].materials.as_slice() != frame[i].materials.as_slice())
+        for (usize i {}; i < nodes.len(); ++i) {
+            const auto &node = nodes[i];
+            const auto &layer = frame[i];
+            if (node.extent != layer.extent || node.reused != layer.reused ||
+                node.partial != layer.draws.damage.is_some() || node.target.is_some() != layer.target.is_some() ||
+                (node.target && !Arc<wg::Texture>::ptr_eq(*node.target, *layer.target)) ||
+                node.materials.as_slice() != layer.materials.as_slice())
                 return false;
+        }
         return true;
     }
 
     static auto compile(wg::Renderer &backend, Serial id, Vec<Layer> &frame, usize image_count) -> Result<UiGraph, JsError> {
         wg::GraphBuilder builder(id);
         Vec<Node> nodes;
-        Vec<ContentRef> outputs, images;
-        for (usize i {}; i < image_count; ++i)
-            images.push(rstd_try(builder.external_image(), Err(wg::graph_error(_e))));
+        Vec<ContentRef> outputs;
+        Vec<Option<ContentRef>> images;
+        images.resize_with(image_count, [] { return Option<ContentRef> {}; });
         auto items = rstd_try(builder.external_buffer(224_u64), Err(wg::graph_error(_e)));
-        auto masks = rstd_try(builder.external_buffer(4_u64), Err(wg::graph_error(_e)));
-        Option<ContentRef> constants;
+        Option<ContentRef> masks, constants;
         for (usize i {}; i < frame.len(); ++i) {
             auto &layer = frame[i];
             const bool present = i + usize(1) == frame.len();
             auto size = layer.extent;
-            auto target = rstd_try(present ? builder.surface() : builder.color({ u32(size.width), u32(size.height), scene_format }), Err(wg::graph_error(_e)));
+            auto target = rstd_try(present ? builder.surface() : layer.target ? builder.texture(**layer.target)
+                                      : builder.color({ u32(size.width), u32(size.height), scene_format }),
+                                  Err(wg::graph_error(_e)));
+            Node node { {}, size, {}, layer.target.clone(), layer.reused, layer.draws.damage.is_some() };
+            if (layer.reused) {
+                outputs.push(rstd::move(target));
+                nodes.push(rstd::move(node));
+                continue;
+            }
             wg::PassSpec spec;
-            spec.colors.push({ rstd::move(target) });
+            spec.colors.push({ rstd::move(target), node.partial ? GPULoadOp::Load : GPULoadOp::Clear });
             UiDrawPassDesc desc;
+            desc.partial = node.partial;
             bool has_constants {};
             Vec<ImageSlot> slots;
             if (!layer.materials.is_empty()) {
                 spec.reads.push(items.clone());
-                if (!present)
-                    spec.reads.push(masks.clone());
+                if (!present) {
+                    if (!masks)
+                        masks = Some(rstd_try(builder.external_buffer(4_u64), Err(wg::graph_error(_e))));
+                    spec.reads.push(masks->clone());
+                }
             }
             for (const auto &mat : layer.materials) {
                 MaterialDesc input { mat.kind, mat.blend, mat.program.clone() };
                 input.buffers.push({ items, 0_u32 });
                 if (!present)
-                    input.buffers.push({ masks, 1_u32 });
+                    input.buffers.push({ *masks, 1_u32 });
                 if (mat.constants()) {
                     if (!constants)
                         constants = Some(rstd_try(builder.external_buffer(16_u64), Err(wg::graph_error(_e))));
@@ -276,10 +342,12 @@ struct UiGraph {
                 }
                 for (const auto &sample : mat.samples) {
                     const auto slot = sample.slot;
-                    const auto &resources = slot.external ? images : outputs;
-                    if (slot.index >= resources.len())
+                    if (slot.index >= (slot.external ? images.len() : outputs.len()))
                         return Err(wg::error("Invalid Vui image dependency"_str));
-                    const auto &resource = resources[slot.index];
+                    // An upload can satisfy a residency request even when the draw was culled.
+                    if (slot.external && !images[slot.index])
+                        images[slot.index] = Some(rstd_try(builder.external_image(), Err(wg::graph_error(_e))));
+                    const auto &resource = slot.external ? *images[slot.index] : outputs[slot.index];
                     bool seen {};
                     for (auto previous : slots)
                         seen |= slot == previous;
@@ -294,7 +362,9 @@ struct UiGraph {
             }
             auto pass = rstd_try(builder.add(rstd::move(spec), rstd::move(desc)), Err(wg::graph_error(_e)));
             outputs.push(rstd::move(pass.colors[usize()]));
-            nodes.push({ pass.id, size, rstd::move(layer.materials) });
+            node.id = pass.id;
+            node.materials = rstd::move(layer.materials);
+            nodes.push(rstd::move(node));
         }
         auto compiled = rstd_try(backend.compile(rstd::move(builder)));
         return Ok(UiGraph { rstd::move(compiled), rstd::move(items), rstd::move(masks), rstd::move(constants), rstd::move(images), rstd::move(nodes) });

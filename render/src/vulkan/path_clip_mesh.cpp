@@ -2,7 +2,7 @@ module;
 #include <rstd/macro.hpp>
 module vui.render;
 import :vulkan.path_clip_mesh;
-import :vulkan.memory;
+import :common.memory;
 import vui.path_geometry;
 
 using namespace rstd::prelude;

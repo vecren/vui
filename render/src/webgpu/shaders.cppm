@@ -224,6 +224,13 @@ constexpr auto image_shader = R"wgsl(
 }
 )wgsl"_str;
 
+constexpr auto fullscreen_vertex = R"wgsl(
+@vertex fn vs_present(@builtin(vertex_index) id: u32) -> @builtin(position) vec4f {
+    let p = array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[id];
+    return vec4f(p,0,1);
+}
+)wgsl"_str;
+
 constexpr auto present_shader = R"wgsl(
 fn gaussian_cdf(value: f32) -> f32 {
     let a = abs(value);
@@ -252,10 +259,6 @@ fn shadow_coverage(p: vec2f, size: vec2f, radii: vec4f) -> f32 {
     let cutout = corner_cutout(p,radii.x)+corner_cutout(vec2f(q.x,p.y),radii.y)
                + corner_cutout(q,radii.z)+corner_cutout(vec2f(p.x,q.y),radii.w);
     return saturate(box-cutout);
-}
-@vertex fn vs_present(@builtin(vertex_index) id: u32) -> @builtin(position) vec4f {
-    let p = array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[id];
-    return vec4f(p,0,1);
 }
 @fragment fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let item = items[0];
@@ -351,6 +354,7 @@ auto shader_source(Shader kind, const Option<EffectProgram> &effect) -> String {
         code.push_str(image_shader);
         break;
     case Shader::Present:
+        code.push_str(fullscreen_vertex);
         code.push_str(present_shader);
         break;
     case Shader::BackdropBlur:

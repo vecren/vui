@@ -5,7 +5,7 @@ module;
 #include <rstd/macro.hpp>
 module vui.render;
 import :vulkan.atlas;
-import :vulkan.memory;
+import :common.memory;
 import licolor;
 using namespace rstd::prelude;
 using namespace rstd::literals;

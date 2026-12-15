@@ -1,7 +1,7 @@
 module vui.render:vulkan.atlas;
 import :vulkan.renderer;
 import :vulkan.sampled;
-import :vulkan.memory;
+import :common.memory;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
 enum class AtlasFormat { Coverage,

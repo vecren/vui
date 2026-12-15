@@ -1,11 +1,15 @@
 module;
 #include <rstd/macro.hpp>
 export module vui.render:webgpu.renderer;
+export import :common.stats;
+import :common.visibility;
+import :webgpu.layers;
 import :webgpu.passes;
 import :webgpu.scene;
 import :webgpu.geometry;
 import :webgpu.text;
 export import :webgpu.textures;
+import :webgpu.visibility;
 import vui;
 import vrento;
 import wasmto;
@@ -27,6 +31,10 @@ auto bytes_of(slice<T> values) -> slice<byte> {
 export namespace vui::gpu {
 namespace wg = vrento::webgpu;
 
+auto frame_clip_culling(const SurfaceInfo &surface) -> FrameClipCulling {
+    return detail::visibility::clip_policy(surface, detail::visibility::web_clip);
+}
+
 class Renderer {
     wg::Renderer backend_;
     Option<UiGraph> graph_;
@@ -34,8 +42,11 @@ class Renderer {
     wg::StreamBuffer masks_ { GPUBufferUsage::STORAGE };
     wg::StreamBuffer constants_ { GPUBufferUsage::STORAGE };
     TextRasterizer text_;
+    WebDrawCache blocks_;
+    Option<DrawStats> stats_;
     Geometry geometry_;
     Textures textures_;
+    LayerCache<Item> layers_;
     Vec<ImageResidentResult> residents_;
 
     explicit Renderer(wg::Renderer backend) : backend_(rstd::move(backend)) {}
@@ -44,17 +55,23 @@ class Renderer {
         const auto &device = backend_.session();
         Vec<wg::FrameBuffer> buffers;
         buffers.push({ graph.items, rstd_try(items_.upload(device, bytes_of(frame.items.as_slice()))) });
-        buffers.push({ graph.masks, rstd_try(masks_.upload(device, geometry_.data(), geometry_.unchanged())) });
-        geometry_.uploaded();
+        if (graph.masks) {
+            buffers.push({ *graph.masks, rstd_try(masks_.upload(device, geometry_.data(), geometry_.unchanged())) });
+            geometry_.uploaded();
+        }
         if (graph.constants)
             buffers.push({ *graph.constants, rstd_try(constants_.upload(device, bytes_of(frame.constants.as_slice()))) });
         Vec<wg::FrameImage> images;
         const auto views = textures_.views();
         for (usize i {}; i < views.len(); ++i)
-            images.push({ graph.images[i], views[i] });
+            if (graph.images[i])
+                images.push({ *graph.images[i], views[i] });
         Vec<wg::PassFrameBinding> inputs;
-        for (usize i {}; i < frame.layers.len(); ++i)
+        for (usize i {}; i < frame.layers.len(); ++i) {
+            if (frame.layers[i].reused)
+                continue;
             inputs.push(rstd_try(graph.graph.frame<UiDrawPass>(graph.nodes[i].id, 1, rstd::move(frame.layers[i].draws))));
+        }
         return backend_.submit(graph.graph, inputs.as_slice(), buffers.as_slice(), images.as_slice());
     }
 
@@ -68,6 +85,7 @@ class Renderer {
     }
 
     auto ready() const -> bool { return backend_.ready() && textures_.ready(); }
+    auto draw_stats() const -> Option<DrawStats> { return stats_; }
 
     auto draw(const FramePlan &plan) -> Result<wg::Submission, JsError> {
         if (!ready())
@@ -77,13 +95,21 @@ class Renderer {
         if (plan.pass_count() == usize() || size.width <= 0 || size.height <= 0 || !surface.pixel_size)
             return Err(wg::error("Invalid WebGPU surface"_str));
         const auto pixels = *surface.pixel_size;
-        FrameEncoder frame { backend_.session(), geometry_, text_, textures_, residents_, size, pixels, pixels.width / size.width, pixels.height / size.height };
+        rstd_try(layers_.trim());
+        LayerFrame<Item> retained { layers_, backend_.session(), { surface, pixels } };
+        FrameEncoder frame { backend_.session(), blocks_, geometry_, text_, textures_, retained, residents_,
+                             size, pixels, pixels.width / size.width, pixels.height / size.height };
         rstd_try(frame.encode(plan));
         const auto count = textures_.views().len();
+        Option<UiGraph> replacement;
         if (!graph_ || !graph_->matches(frame.layers.as_slice(), count))
-            graph_ = Some(rstd_try(UiGraph::compile(backend_, plan.identity().id, frame.layers, count)));
-        auto ticket = rstd_try(submit(*graph_, frame));
+            replacement = Some(rstd_try(UiGraph::compile(backend_, plan.identity().id, frame.layers, count)));
+        auto ticket = rstd_try(submit(replacement ? *replacement : *graph_, frame));
+        if (replacement)
+            graph_ = rstd::move(replacement);
         textures_.submitted(ticket);
+        layers_.submitted(ticket, rstd::move(retained.next));
+        stats_ = Some(rstd::move(frame.stats));
         return Ok(rstd::move(ticket));
     }
     auto take_resident_image_results() -> Vec<ImageResidentResult> {
@@ -91,6 +117,7 @@ class Renderer {
     }
     auto complete(const wg::Submission &ticket) -> Result<empty, JsError> {
         rstd_try(backend_.complete(ticket));
+        rstd_try(layers_.complete(ticket));
         return textures_.complete(ticket);
     }
     auto close(bool lost) -> Result<empty, JsError> {
@@ -103,6 +130,9 @@ class Renderer {
         }
         rstd_try(backend_.close(lost));
         graph_ = None();
+        blocks_.clear();
+        stats_ = None();
+        rstd_try(layers_.close(lost));
         return textures_.close(lost);
     }
 };

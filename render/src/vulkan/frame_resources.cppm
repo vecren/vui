@@ -1,6 +1,6 @@
 module vui.render:vulkan.frame_resources;
 import :vulkan.renderer;
-import :vulkan.memory;
+import :common.memory;
 using namespace rstd::prelude;
 namespace vui::gpu::detail {
 namespace vk = ::vrento::vulkan;

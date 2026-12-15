@@ -1,7 +1,7 @@
 module vui.render:vulkan.presentation_timing;
 import vrento;
 import :vulkan.renderer;
-import :vulkan.memory;
+import :common.memory;
 
 using namespace rstd::prelude;
 

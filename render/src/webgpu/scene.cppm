@@ -1,13 +1,20 @@
 module;
 #include <rstd/macro.hpp>
 module vui.render:webgpu.scene;
+import :common.batch;
+import :common.blocks;
+import :common.memory;
+import :common.stats;
+import :common.visibility;
 import :common.filter;
 import :common.image;
 import :webgpu.geometry;
+import :webgpu.layers;
 import :webgpu.passes;
 import :webgpu.shaders;
 import :webgpu.text;
 import :webgpu.textures;
+import :webgpu.visibility;
 import vui;
 import vrento;
 import rstd;
@@ -37,11 +44,31 @@ struct Item {
 };
 static_assert(sizeof(Item) == 224);
 
+struct LocalItem {
+    Transform transform;
+    Index clip;
+    Index shape { no_clip };
+    usize raster_hint { usize::MAX };
+};
+
+struct LocalShape {
+    Item item;
+    Point corner;
+};
+
+struct WebDrawBlock : detail::BlockState {
+    MemoryVector<LocalItem> items = detail::cache_vector<LocalItem>();
+    MemoryVector<LocalShape> shapes = detail::cache_vector<LocalShape>();
+};
+using WebDrawCache = detail::DrawBlocks<WebDrawBlock>;
+
 struct FrameEncoder {
     const wg::DeviceSession &device;
+    WebDrawCache &blocks;
     Geometry &geometry;
     TextRasterizer &text;
     Textures &textures;
+    LayerFrame<Item> &retained;
     Vec<ImageResidentResult> &resident_results;
     Size size;
     PixelSize pixels;
@@ -51,6 +78,7 @@ struct FrameEncoder {
     Vec<Layer> layers;
     Vec<ImageSlot> outputs;
     rstd::collections::HashMap<Serial, Index> resident_tickets;
+    DrawStats stats {};
 
     auto full() const -> Rect { return { 0, 0, size.width, size.height }; }
     auto canvas() const -> Coverage { return { { 0, 0, size.width, size.height } }; }
@@ -80,12 +108,16 @@ struct FrameEncoder {
         const auto y = (__builtin_fabs(axes.y) / sx + __builtin_fabs(axes.x) / sy) / det;
         return { (edges & 1) ? x : 0., (edges & 2) ? y : 0., (edges & 4) ? x : 0., (edges & 8) ? y : 0. };
     }
+    auto visible(const Item &item) -> bool {
+        namespace test = detail::visibility;
+        const auto result = test::web_cull(item.origin, item.axes, item.margin, item.clip, pixels);
+        stats.surface_culled += result == test::Cull::Surface;
+        stats.clip_culled += result == test::Cull::Clip;
+        return result == test::Cull::Keep;
+    }
     void emit(Layer &layer, Item item, Material material) {
-        if ((material.kind == Shader::Shape && item.shape.z != 2) || material.kind == Shader::BackdropBlur ||
-            material.kind == Shader::Effect || material.kind == Shader::Replace)
+        if (material.kind == Shader::BackdropBlur || material.kind == Shader::Effect || material.kind == Shader::Replace)
             item.margin = margin(item.axes, unsigned(ImageEdges::All));
-        else if (material.kind == Shader::Image && item.c.w != 0)
-            item.margin = margin(item.axes, unsigned(item.c.w));
         layer.add(rstd::move(material), items.len().as_cast<u32>());
         items.push(rstd::move(item));
     }
@@ -128,7 +160,7 @@ struct FrameEncoder {
     }
     void image(Layer &layer, const TextureInput &input, Rect destination, Rect source, Transform t, Coverage clip,
                Color tint, ImageSampling sampling, ImageBlend blend, ImageEdges edges = ImageEdges::All,
-               bool clamp = false, ImageRadialFill radial = {}) {
+               bool clamp = false, ImageRadialFill radial = {}, bool culled = false) {
         const auto &mapping = input.mapping;
         if (!mapping.width || !mapping.height || tint.a == 0 || radial.amount <= 0)
             return;
@@ -137,11 +169,16 @@ struct FrameEncoder {
         item.b = { mapping.decode_srgb ? 1. : 0., Scalar(mapping.shader_alpha()), clamp ? 1. : 0., input.options.mip_bias };
         item.c = { radial.start_angle, radial.clockwise ? 1. : -1., radial.amount, Scalar(unsigned(edges)) };
         item.d.z = mapping.needs_manual_linear(sampling) ? 1 : 0;
-        emit(layer, item, image_material({ input.slot, sampling, input.options }, blend));
+        if (item.c.w != 0)
+            item.margin = margin(item.axes, unsigned(item.c.w));
+        if (!culled && !visible(item))
+            return;
+        layer.add(image_material({ input.slot, sampling, input.options }, blend), items.len().as_cast<u32>());
+        items.push(rstd::move(item));
     }
-    void bitmap(Layer &layer, const auto &draw, const TextureInput &input, Transform t, Coverage clip) {
-        const auto rect = draw.snap_to_pixel ? image_raster_destination(draw.destination, t, sx, sy) : draw.destination;
-        image(layer, input, rect, draw.source, t, clip, draw.tint, draw.sampling, draw.blend, draw.edges, draw.clamp_source, draw.radial);
+    void bitmap(Layer &layer, const auto &draw, const TextureInput &input, const detail::ResolvedDraw &at, Coverage clip, bool culled) {
+        image(layer, input, at.image_destination(draw, sx, sy), draw.source, at.transform, clip,
+              draw.tint, draw.sampling, draw.blend, draw.edges, draw.clamp_source, draw.radial, culled);
     }
 
     auto filter(Item item, ImageSlot source, ImageSlot other) -> ImageSlot {
@@ -351,37 +388,15 @@ struct FrameEncoder {
         }
         return Ok(empty {});
     }
-    auto collect(Layer &layer, const FrameDraw &draw, const FrameDrawPlacement &at) -> Result<empty, JsError> {
-        auto coverage = [&](const auto &d) {
-            return geometry.clip(at.map_clip(d.clip));
-        };
-        if (draw.is_Composite()) {
-            const auto &d = draw.as_Composite();
-            auto clip = rstd_try(coverage(d));
-            return composite(layer, d, at.map_transform(d.source_to_parent), clip);
-        }
-        if (draw.is_Shape()) {
-            const auto &d = draw.as_Shape();
-            auto clip = rstd_try(coverage(d));
-            auto shape = d.shape.normalized();
-            if (clip.empty() || shape.empty() || (!d.gradient && d.color.a == 0))
-                return Ok(empty {});
-            auto t = at.map_transform(d.transform);
-            auto item = quad(shape.bounds, t, clip, d.color);
-            outline(item, shape);
-            if (d.border_width > 0) {
-                auto inner = shape.inset(d.border_width);
-                if (!inner.empty()) {
-                    item.a.x = float(d.border_width);
-                    item.c = Row::corners(inner.radii);
-                }
-            }
-            rstd_try(paint(item, d.gradient, t));
-            emit(layer, item, { Shader::Shape });
-        } else if (draw.is_Path()) {
+    auto collect(Layer &layer, const detail::ResolvedDraw &at, usize &hint, bool culled = false)
+        -> Result<empty, JsError> {
+        const auto &draw = at.draw;
+        const auto t = at.transform;
+        if (draw.is_Composite())
+            return composite(layer, draw.as_Composite(), t, rstd_try(geometry.clip(at.clip)));
+        if (draw.is_Path()) {
             const auto &d = draw.as_Path();
-            auto t = at.map_transform(d.transform);
-            auto clip = rstd_try(geometry.path(d, t, at.map_clip(d.clip)));
+            auto clip = rstd_try(geometry.path(d, t, at.clip));
             if (clip.empty())
                 return Ok(empty {});
             auto b = clip.bounds;
@@ -389,36 +404,16 @@ struct FrameEncoder {
             item.shape.z = 2;
             rstd_try(paint(item, d.gradient, t));
             emit(layer, item, { Shader::Shape });
-        } else if (draw.is_LinearWave()) {
-            const auto &d = draw.as_LinearWave();
-            auto clip = rstd_try(coverage(d));
-            const auto &wave = d.stroke;
-            auto item = quad(wave.bounds(), at.map_transform(d.transform), clip, d.color);
-            item.shape.z = 3;
-            item.a.w = float(wave.phase);
-            item.b = { wave.length, wave.radius, wave.amplitude, wave.wavelength };
-            emit(layer, item, { Shader::Shape });
-        } else if (draw.is_ShapeShadow()) {
-            const auto &d = draw.as_ShapeShadow();
-            auto clip = rstd_try(coverage(d));
-            auto item = quad(d.bounds, at.map_transform(d.transform), clip, d.color);
-            auto shape = d.shape.normalized();
-            outline(item, shape);
-            item.shape.z += 4;
-            item.a = { 0, d.sigma, d.outer ? 1. : 0., 0 };
-            item.b = { shape.bounds.x - d.bounds.x, shape.bounds.y - d.bounds.y, shape.bounds.width, shape.bounds.height };
-            emit(layer, item, { Shader::Shape });
         } else if (draw.is_Text()) {
             const auto &d = draw.as_Text();
-            auto clip = rstd_try(coverage(d));
+            auto clip = rstd_try(geometry.clip(at.clip));
             if (clip.empty())
                 return Ok(empty {});
-            auto t = at.map_transform(d.transform);
             const auto to_pixels = Transform { sx, 0, 0, sy } * t;
             const auto scale = to_pixels.max_scale();
             if (scale <= 0)
                 return Ok(empty {});
-            auto raster = rstd_try(text.rasterize(d.layout, d.color, d.colors, d.effects, scale));
+            auto raster = rstd_try(text.rasterize(d.layout, d.color, d.colors, d.effects, scale, hint));
             if (raster) {
                 auto texture = rstd_try(textures.image(device, raster->image));
                 auto dest = raster->bounds;
@@ -427,32 +422,31 @@ struct FrameEncoder {
                 const auto density = raster->image.density();
                 if (__builtin_fabs(to_pixels.a - density) < 1e-6 && __builtin_fabs(to_pixels.d - density) < 1e-6)
                     dest = image_raster_destination(dest, t, sx, sy);
-                image(layer, texture, dest, { 0, 0, Scalar(texture.mapping.width), Scalar(texture.mapping.height) }, t, clip, d.tint, ImageSampling::Linear, ImageBlend::SourceOver, ImageEdges::None);
+                image(layer, texture, dest, { 0, 0, Scalar(texture.mapping.width), Scalar(texture.mapping.height) }, t, clip, d.tint, ImageSampling::Linear, ImageBlend::SourceOver, ImageEdges::None, false, {}, culled);
             }
         } else if (draw.is_Image()) {
             const auto &d = draw.as_Image();
-            auto clip = rstd_try(coverage(d));
+            auto clip = rstd_try(geometry.clip(at.clip));
             if (!clip.empty() || d.data.retain_on_gpu()) {
                 auto texture = rstd_try(textures.image(device, d.data));
-                bitmap(layer, d, texture, at.map_transform(d.transform), clip);
+                bitmap(layer, d, texture, at, clip, culled);
             }
         } else if (draw.is_ResidentImage()) {
             const auto &d = draw.as_ResidentImage();
-            auto clip = rstd_try(coverage(d));
+            auto clip = rstd_try(geometry.clip(at.clip));
             auto texture = rstd_try(textures.resident(d.image));
             detail::record_resident(resident_tickets, resident_results, { d.ticket, d.image.id(), texture.mapping.width > 0 });
-            bitmap(layer, d, texture, at.map_transform(d.transform), clip);
+            bitmap(layer, d, texture, at, clip, culled);
         } else if (draw.is_External()) {
             const auto &d = draw.as_External();
-            auto clip = rstd_try(coverage(d));
+            auto clip = rstd_try(geometry.clip(at.clip));
             if (!clip.empty()) {
                 auto input = rstd_try(textures.external(device, d.frame));
-                image(layer, input, d.destination, d.source, at.map_transform(d.transform), clip, d.tint, d.sampling, d.blend);
+                image(layer, input, d.destination, d.source, t, clip, d.tint, d.sampling, d.blend);
             }
         } else if (draw.is_BackdropBlur()) {
             const auto &d = draw.as_BackdropBlur();
-            auto clip = rstd_try(coverage(d));
-            auto t = at.map_transform(d.transform);
+            auto clip = rstd_try(geometry.clip(at.clip));
             if (clip.empty() || !t.is_invertible() || d.sigma <= 0)
                 return Ok(empty {});
             auto shape = d.mask.normalized();
@@ -470,14 +464,12 @@ struct FrameEncoder {
             emit(layer, item, rstd::move(mat));
         } else if (draw.is_Effect()) {
             const auto &d = draw.as_Effect();
-            auto clip = rstd_try(coverage(d));
-            auto t = at.map_transform(d.transform);
+            auto clip = rstd_try(geometry.clip(at.clip));
             if (!clip.empty() && !d.shape.empty() && t.is_invertible())
                 return effect(layer, d, t, clip);
         } else if (draw.is_BackdropEffect()) {
             const auto &d = draw.as_BackdropEffect();
-            auto clip = rstd_try(coverage(d));
-            auto t = at.map_transform(d.transform);
+            auto clip = rstd_try(geometry.clip(at.clip));
             if (!clip.empty() && !d.mask.empty() && t.is_invertible())
                 return backdrop(layer, d, t, clip);
         } else {
@@ -486,8 +478,161 @@ struct FrameEncoder {
         return Ok(empty {});
     }
 
+    auto prepare_shape(const detail::ResolvedDraw &at) const -> LocalShape {
+        const auto &draw = at.draw;
+        Rect bounds;
+        Item item;
+        if (draw.is_Shape()) {
+            const auto &d = draw.as_Shape();
+            const auto shape = detail::ShapeGeometry::resolve(d);
+            bounds = shape.outer.bounds;
+            item = quad(bounds, at.transform, {}, d.color);
+            outline(item, shape.outer);
+            item.a.x = float(shape.border);
+            item.c = Row::corners(shape.inner);
+        } else if (draw.is_LinearWave()) {
+            const auto &d = draw.as_LinearWave();
+            const auto &wave = d.stroke;
+            bounds = wave.bounds();
+            item = quad(bounds, at.transform, {}, d.color);
+            item.shape.z = 3;
+            item.a.w = float(wave.phase);
+            item.b = { wave.length, wave.radius, wave.amplitude, wave.wavelength };
+        } else {
+            const auto &d = draw.as_ShapeShadow();
+            bounds = d.bounds;
+            item = quad(bounds, at.transform, {}, d.color);
+            auto shape = d.shape.normalized();
+            outline(item, shape);
+            item.shape.z += 4;
+            item.a = { 0, d.sigma, d.outer ? 1. : 0., 0 };
+            item.b = { shape.bounds.x - d.bounds.x, shape.bounds.y - d.bounds.y, shape.bounds.width, shape.bounds.height };
+        }
+        item.margin = margin(item.axes, unsigned(ImageEdges::All));
+        return { item, { bounds.x, bounds.y } };
+    }
+
+    auto place_shape(const LocalShape &shape, const detail::ResolvedDraw &at, bool translated, bool culled)
+        -> Result<empty, JsError> {
+        auto item = shape.item;
+        auto clip = rstd_try(geometry.clip(at.clip));
+        if (!culled) {
+            if (clip.empty()) {
+                ++stats.clip_culled;
+                return Ok(empty {});
+            }
+            if (at.draw.is_Shape()) {
+                const auto &draw = at.draw.as_Shape();
+                if (draw.shape.empty() || (!draw.gradient && item.color.w == 0))
+                    return Ok(empty {});
+            }
+        }
+        if (translated) {
+            const auto p = at.transform.map(shape.corner);
+            item.origin.x = float(p.x);
+            item.origin.y = float(p.y);
+        }
+        const auto b = clip.bounds;
+        item.clip = { b.left, b.top, b.right, b.bottom };
+        item.mask = { Scalar(clip.x.to_primitive()), Scalar(clip.y.to_primitive()),
+                      Scalar(clip.stride.to_primitive()), Scalar(clip.offset.to_primitive()) };
+        if (!culled && !visible(item))
+            return Ok(empty {});
+        if (at.draw.is_Shape())
+            rstd_try(paint(item, at.draw.as_Shape().gradient, at.transform));
+        items.push(rstd::move(item));
+        return Ok(empty {});
+    }
+
+    auto encode_draws(const FramePlan &plan, Index pass, Layer &layer) -> Result<empty, JsError> {
+        return plan.for_each_draw_block(pass, [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement,
+                                                 Serial id, slice<ClipInstance> local_clips) -> Result<empty, JsError> {
+            auto encode = [&](const detail::ResolvedDraw &at, WebDrawBlock *block) -> Result<empty, JsError> {
+                const auto &draw = at.draw;
+                const bool shape = draw.is_Shape() || draw.is_LinearWave() || draw.is_ShapeShadow();
+                if (block) {
+                    LocalItem value { at.transform, at.clip };
+                    if (shape) {
+                        value.shape = Index(block->shapes.len().to_primitive());
+                        block->shapes.push(prepare_shape(at));
+                    }
+                    if (draw.is_Image() && draw.as_Image().data.retain_on_gpu())
+                        block->cache_visibility = false;
+                    block->items.push(rstd::move(value));
+                    return Ok(empty {});
+                }
+                ++stats.resolved_items;
+                if (!shape) {
+                    auto hint = usize::MAX;
+                    return collect(layer, at, hint);
+                }
+                const auto first = items.len();
+                rstd_try(place_shape(prepare_shape(at), at, false, false));
+                if (items.len() != first)
+                    layer.add({ Shader::Shape }, first.as_cast<u32>());
+                return Ok(empty {});
+            };
+            auto replay = [&](WebDrawBlock &block, bool first, bool culled) -> Result<empty, JsError> {
+                auto capture = first && !culled && block.cache_visibility
+                    ? detail::RetainedCull::capture(plan.clips(), placement, false) : None<detail::RetainedCull>();
+                const auto surface = stats.surface_culled, clipped = stats.clip_culled;
+                const auto count = block.items.len();
+                const auto length = culled && !block.cull->all_visible ? block.cull->visible.len() : count;
+                auto index = [&](usize n) {
+                    return culled && !block.cull->all_visible ? usize(block.cull->visible[n]) : n;
+                };
+                const bool translated = placement.translation != Point {};
+                usize batch {};
+                for (usize n {}; n < length;) {
+                    const auto begin = items.len();
+                    usize run(1);
+                    if (culled && batch < block.cull->batches.len() && usize(block.cull->batches[batch].first) == n) {
+                        run = usize(block.cull->batches[batch++].count);
+                        ++stats.retained_batches;
+                        stats.retained_batch_items += run.to_primitive();
+                    }
+                    const bool shapes = block.items[index(n)].shape != no_clip;
+                    for (const auto end = n + run; n < end; ++n) {
+                        const auto i = index(n);
+                        auto &value = block.items[i];
+                        const detail::ResolvedDraw at { draws[i], placement.map_transform(value.transform),
+                                                        placement.map_clip(value.clip), placement.local_text_raster };
+                        if (!culled)
+                            ++stats.resolved_items;
+                        if (shapes)
+                            rstd_try(place_shape(block.shapes[usize(value.shape)], at, translated, culled));
+                        else
+                            rstd_try(collect(layer, at, value.raster_hint, culled));
+                        if (capture && items.len() != begin)
+                            capture->visible.push(Index(i.to_primitive()));
+                    }
+                    if (shapes && items.len() != begin)
+                        layer.add({ Shader::Shape }, begin.as_cast<u32>(), (items.len() - begin).as_cast<u32>());
+                }
+                if (capture) {
+                    detail::for_each_batch(capture->visible.len(),
+                        [&](usize i) -> const LocalItem & { return block.items[usize(capture->visible[i])]; },
+                        [](const LocalItem &a, const LocalItem &b) -> detail::BatchMatch {
+                            return { .pipeline = a.shape != no_clip && b.shape != no_clip };
+                        },
+                        [&](usize i, usize size) {
+                            if (size > usize(1))
+                                capture->batches.push({ Index(i.to_primitive()), Index(size.to_primitive()) });
+                        });
+                    capture->finish(count, stats.surface_culled - surface, stats.clip_culled - clipped);
+                    block.cull = rstd::move(capture);
+                }
+                return Ok(empty {});
+            };
+            return blocks.resolve<JsError>({ draws, placement, id, local_clips }, plan.clips(), true, false, stats,
+                                           [](const WebDrawBlock &) { return true; }, encode, replay);
+        });
+    }
+
     auto encode(const FramePlan &plan) -> Result<empty, JsError> {
         auto surface = plan.surface();
+        stats.frame = plan.identity();
+        blocks.begin({ surface, pixels });
         resident_results.clear();
         resident_tickets.clear();
         geometry.begin(size, pixels, plan.clips());
@@ -514,9 +659,14 @@ struct FrameEncoder {
         const usize first(plan.scene_pass());
         if (first >= plan.pass_count())
             return Err(wg::error("Missing Vui surface layer"_str));
+        retained.select(plan, first);
         for (auto n = plan.pass_count(); n > first; --n) {
-            rstd_try(plan.for_each_draw(Index(n.to_primitive() - 1), [&](const FrameDraw &draw, const FrameDrawPlacement &at) -> Result<empty, JsError> {
-                if (draw.is_Path())
+            const auto id = n - usize(1);
+            if (retained.uses[id].hit || (!geometry.has_cached_clips() && !retained.uses[id].source))
+                continue;
+            rstd_try(plan.for_each_draw(Index(id.to_primitive()), [&](const FrameDraw &draw, const FrameDrawPlacement &at) -> Result<empty, JsError> {
+                retained.observe(id, draw);
+                if (!geometry.has_cached_clips() || draw.is_Path())
                     return Ok(empty {});
                 const auto index = draw.visit([](auto, const auto &item) { return item.clip; });
                 return geometry.retain_clip(at.map_clip(index));
@@ -525,11 +675,19 @@ struct FrameEncoder {
         for (auto n = plan.pass_count(); n > first; --n) {
             auto id = n - usize(1);
             Layer layer { pixels };
-            rstd_try(plan.for_each_draw(Index(id.to_primitive()), [&](const FrameDraw &draw, const FrameDrawPlacement &placement) {
-                return collect(layer, draw, placement);
-            }));
+            if (retained.uses[id].hit) {
+                retained.reuse(id, layer, stats);
+            } else {
+                const auto begin = items.len();
+                rstd_try(encode_draws(plan, Index(id.to_primitive()), layer));
+                rstd_try(retained.update(id, layer, items.as_slice().subslice(begin, items.len() - begin), stats));
+            }
             outputs[id] = finish(layer);
         }
+        for (const auto &layer : layers)
+            if (!layer.reused)
+                layer.draws.record_batches(stats);
+        stats.instance_bytes = items.len().to_primitive() * sizeof(Item);
         Layer display { extent };
         Material mat { Shader::Present };
         mat.samples.push({ outputs[first], ImageSampling::Nearest });

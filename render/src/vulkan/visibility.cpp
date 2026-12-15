@@ -2,41 +2,11 @@ module;
 #include <cmath>
 module vui.render;
 import rstd;
+import :common.visibility;
 import :vulkan.visibility;
 using namespace rstd::prelude;
 
 namespace vui::gpu::detail::visibility {
-namespace {
-constexpr double interval_error = 0x1p-20;
-}
-
-auto finite_bounds(RasterBounds value) -> bool {
-    return std::isfinite(value.left) && std::isfinite(value.top) && std::isfinite(value.right) &&
-           std::isfinite(value.bottom);
-}
-
-auto Range::absolute() const -> Range {
-    auto left = std::fabs(low), right = std::fabs(high);
-    return { low <= 0 && high >= 0 ? 0 : (left < right ? left : right), left > right ? left : right };
-}
-
-Range::Range(double value) : low(value), high(value) {
-    if (std::fabs(value) < 0x1p-126) {
-        low = value < 0 ? value : 0;
-        high = value > 0 ? value : 0;
-    }
-}
-
-auto Range::rounded(double low, double high) -> Range {
-    if (!std::isfinite(low) || !std::isfinite(high))
-        return { rstd::f64::NEG_INFINITY.to_primitive(), rstd::f64::INFINITY_.to_primitive() };
-    auto left = std::fabs(low), right = std::fabs(high);
-    auto magnitude = left > right ? left : right;
-    if (magnitude > 3.0e38)
-        return { rstd::f64::NEG_INFINITY.to_primitive(), rstd::f64::INFINITY_.to_primitive() };
-    auto error = magnitude * interval_error + 0x1p-120;
-    return { low - error, high + error };
-}
 
 QuadMapping::QuadMapping(const DrawData &data)
     : key(data), a(data.row0[0]), c(data.row0[1]), b(data.row1[0]), d(data.row1[1]) {
@@ -65,33 +35,9 @@ auto QuadMapping::quad(const DrawData &data, VkExtent2D extent) const -> Option<
     auto y = Range(data.rect[1]) - my + Range(0, 1) * (Range(data.rect[3]) + my * Range(2));
     auto world_x = a * x + c * y + Range(data.row0[2]);
     auto world_y = b * x + d * y + Range(data.row1[2]);
-    auto screen_x =
-        (world_x / Range(data.surface[0]) * Range(2) - Range(1) + Range(1)) * Range(double(extent.width) / 2);
-    auto screen_y =
-        (world_y / Range(data.surface[1]) * Range(2) - Range(1) + Range(1)) * Range(double(extent.height) / 2);
-    RasterBounds bounds { screen_x.low - 2, screen_y.low - 2, screen_x.high + 2, screen_y.high + 2 };
-    if (!finite_bounds(bounds))
-        return None();
-    return Some(RasterBounds(bounds));
+    return project(world_x, world_y, { data.surface[0], data.surface[1] }, { extent.width, extent.height });
 }
 
-auto operator*(Range a, Range b) -> Range {
-    double values[] { a.low * b.low, a.low * b.high, a.high * b.low, a.high * b.high };
-    double low = values[0], high = values[0];
-    for (auto value : values) {
-        if (!std::isfinite(value))
-            return { rstd::f64::NEG_INFINITY.to_primitive(), rstd::f64::INFINITY_.to_primitive() };
-        low = low < value ? low : value;
-        high = high > value ? high : value;
-    }
-    return Range::rounded(low, high);
-}
-
-auto operator/(Range a, Range b) -> Range {
-    if (b.low <= 0 && b.high >= 0)
-        return { rstd::f64::NEG_INFINITY.to_primitive(), rstd::f64::INFINITY_.to_primitive() };
-    return a * Range::rounded(1 / b.high, 1 / b.low);
-}
 namespace {
 auto center(const DrawData &data) -> Point {
     auto x = double(data.rect[0]) + double(data.rect[2]) / 2;
@@ -105,15 +51,12 @@ auto around(Point center, double rx, double ry) -> RasterBounds {
 } // namespace
 
 auto center_on_surface(const DrawData &data) -> bool {
-    const auto point = center(data);
-    return point.x >= 0 && point.x <= data.surface[0] && point.y >= 0 && point.y <= data.surface[1];
+    return contains({ 0, 0, data.surface[0], data.surface[1] }, center(data));
 }
 
 auto center_in(const DrawData &data, RasterBounds bounds) -> bool {
     const auto point = center(data);
-    const auto x = point.x * data.row0[3];
-    const auto y = point.y * data.row1[3];
-    return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+    return contains(bounds, { point.x * data.row0[3], point.y * data.row1[3] });
 }
 
 auto quad_inside(const DrawData &data, VkExtent2D extent, RasterBounds bounds) -> bool {
@@ -168,10 +111,6 @@ auto quad_inside(const DrawData &data, VkExtent2D extent, RasterBounds bounds) -
     };
     return fits(a, c, data.row0[2], sx, extent.width, bounds.left, bounds.right) &&
            fits(b, d, data.row1[2], sy, extent.height, bounds.top, bounds.bottom);
-}
-
-auto outside(RasterBounds a, RasterBounds b) -> bool {
-    return a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom;
 }
 
 auto clip_tolerance(const GpuClip &clip, float scale_x, float scale_y) -> ClipTolerance {

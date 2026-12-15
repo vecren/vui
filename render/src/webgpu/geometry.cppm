@@ -359,6 +359,7 @@ class Geometry {
     Vec<geometry::PathEntry> paths_;
     Vec<u32> words_;
     usize cursor_ {}, draw_ {}, unchanged_ {}, uploaded_ {};
+    bool cached_clips_ {};
     geometry::Sweep sweep_;
 
     auto lookup(Index index) -> Result<usize, JsError> {
@@ -417,9 +418,13 @@ class Geometry {
         prepared_.resize_with(clips.len() + usize(1), [] {
             return Option<geometry::ClipEntry> {};
         });
-        for (auto &entry : prepared_)
+        cached_clips_ = false;
+        for (auto &entry : prepared_) {
             if (entry && entry->visited + 1 != frame_)
                 entry = None();
+            if (entry && entry->mask.words != usize {} && entry->mask.frame + 1 == frame_)
+                cached_clips_ = true;
+        }
         if (paths_.len() > draw_)
             paths_.truncate(draw_);
         draw_ = {};
@@ -428,6 +433,8 @@ class Geometry {
         if (words_.is_empty())
             words_.push(u32 {});
     }
+
+    auto has_cached_clips() const -> bool { return cached_clips_; }
 
     // Place unchanged clips before variable-sized masks, without changing draw order.
     auto retain_clip(Index index) -> geometry::Status {

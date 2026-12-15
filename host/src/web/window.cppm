@@ -42,6 +42,9 @@ class Window {
 
     auto session() -> UiSession & { return session_; }
     auto ready() const -> bool { return renderer_ && renderer_->ready(); }
+    auto draw_stats() const -> Option<gpu::DrawStats> {
+        return renderer_ ? renderer_->draw_stats() : None<gpu::DrawStats>();
+    }
     auto size() const -> Size { return surface_.logical_size; }
 
     auto resize(Size size) -> Result<empty, JsError> {
@@ -134,7 +137,7 @@ class Window {
         if (auto mutation = detail::poll_failed_mutation(session_))
             return Err(failure(rstd::format("Vui mutation {} failed with error {}", mutation->id,
                                             unsigned(*mutation->error)).as_str()));
-        auto frame = session_.plan_ui_frame();
+        auto frame = session_.plan_ui_frame(gpu::frame_clip_culling);
         if (!frame)
             return Err(failure(rstd::format("Vui frame planning failed with {}", unsigned(frame.unwrap_err())).as_str()));
         auto ticket = rstd_try(renderer_->draw(frame->plan()));
