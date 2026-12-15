@@ -8,6 +8,9 @@
       <li>Keep text selection active and scroll ancestor viewports when dragging beyond a TextField.</li>
       <li>Exclude the center region of WindowCaption from window dragging.</li>
       <li>Accept a custom decoder in AsyncImageSource and expose image sources in document order through RichTextDocument::image_sources.</li>
+      <li>Route named Compose calls through NamedCall and share the current_locale wrapper across translation units.</li>
+      <li>Share restart callbacks for named Compose functions and store Action and Content callbacks directly in Rc.</li>
+      <li>Move common Element and state graph operations out of line.</li>
     </ul>
   </description>
 </release>
