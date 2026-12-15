@@ -10,6 +10,10 @@ using vui::compose::detail::make_composition_rc;
 using rstd::rc::Rc;
 
 namespace vui::compose::compiler {
+auto make_restart_view(Rc<ComponentParameters> parameters, Element (*replay)(const ComponentParameters &))
+    -> Rc<ViewFunction>;
+auto make_restart_view(Rc<ComponentParameters> parameters, void (*replay)(const ComponentParameters &))
+    -> Rc<ViewFunction>;
 auto compose_invocation(CallSite site, rstd::any::TypeId component_type, CompositionContext::Invocation invocation)
     -> Element;
 void compose_observer(CallSite site, rstd::any::TypeId component_type, Rc<ComponentParameters> parameters,
@@ -29,6 +33,7 @@ inline auto context(CallSite site) -> CompositionContext * {
 }
 template <auto Function>
 struct FunctionTag {
+    static constexpr auto function = Function;
     static constexpr bool comparable = true;
 };
 template <class Callable>
@@ -154,17 +159,25 @@ struct Invocation {
                                      : call.values;
         return Signature::evaluate(call.function, parameters);
     }
+    static auto replay(const ComponentParameters &snapshot) {
+        auto target = Tag::function;
+        return Signature::evaluate(target, static_cast<const Storage &>(snapshot).values);
+    }
     static auto restart(void *address, Rc<ComponentParameters> parameters) -> Rc<ViewFunction> {
-        auto &call = *static_cast<Invocation *>(address);
-        auto callback = [function = rstd::move(call.function),
-                         parameters = rstd::move(parameters)](CompositionContext &) mutable -> typename Signature::Result {
-            const auto &values = static_cast<const Storage &>(*parameters.get()).values;
-            return Signature::evaluate(function, values);
-        };
-        if constexpr (Signature::observer)
-            return make_composition_rc<ViewFunction>(ViewFunction::Observer {}, rstd::move(callback));
-        else
-            return make_composition_rc<ViewFunction>(rstd::move(callback));
+        if constexpr (requires { Tag::function; }) {
+            return make_restart_view(rstd::move(parameters), replay);
+        } else {
+            auto &call = *static_cast<Invocation *>(address);
+            auto callback = [function = rstd::move(call.function),
+                             parameters = rstd::move(parameters)](CompositionContext &) mutable -> typename Signature::Result {
+                const auto &values = static_cast<const Storage &>(*parameters.get()).values;
+                return Signature::evaluate(function, values);
+            };
+            if constexpr (Signature::observer)
+                return make_composition_rc<ViewFunction>(ViewFunction::Observer {}, rstd::move(callback));
+            else
+                return make_composition_rc<ViewFunction>(rstd::move(callback));
+        }
     }
     auto compose(CallSite site) -> typename Signature::Result {
         auto type = rstd::any::TypeId::of<Tag>();

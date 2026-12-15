@@ -9,6 +9,23 @@ using rstd::rc::Rc;
 using vui::compose::detail::make_composition_rc;
 
 namespace vui::compose::compiler {
+auto make_restart_view(Rc<ComponentParameters> parameters, Element (*replay)(const ComponentParameters &))
+    -> Rc<ViewFunction> {
+    return make_composition_rc<ViewFunction>(
+        [parameters = rstd::move(parameters), replay](CompositionContext &) {
+            return replay(*parameters.get());
+        });
+}
+
+auto make_restart_view(Rc<ComponentParameters> parameters, void (*replay)(const ComponentParameters &))
+    -> Rc<ViewFunction> {
+    return make_composition_rc<ViewFunction>(
+        ViewFunction::Observer {},
+        [parameters = rstd::move(parameters), replay](CompositionContext &) {
+            replay(*parameters.get());
+        });
+}
+
 static auto component(CallSite site, rstd::any::TypeId component_type) -> Rc<ElementData> {
     auto data = make_composition_rc<ElementData>();
     data.get()->kind = ElementKind::Component;
