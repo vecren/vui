@@ -6,7 +6,6 @@ import :environment;
 import :types;
 import vui;
 using namespace rstd::prelude;
-using vui::compose::detail::make_composition_rc;
 using namespace rstd::literals;
 using rstd::rc::Rc;
 
@@ -63,17 +62,32 @@ auto evaluate_content(F &body, CompositionContext &context, A &&...args) -> Elem
         return body(context);
 }
 
+template <class Function, class F>
+struct CallbackModel final : Function {
+    F callback;
+    explicit CallbackModel(F &&value) : Function { Function::template call<F> }, callback(rstd::move(value)) {}
+};
+template <class Function, class F>
+auto make_callback(F &&callback) -> Rc<Function> {
+    return rstd::rc::make_rc_as_in<Function, CallbackModel<Function, F>>(
+        detail::composition_allocator(),
+        rstd::move(callback));
+}
+
 template <class... A>
 struct ContentTag {};
 template <class... A>
 struct ContentFunction {
-    Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &, A...)>>> invoke;
+    Element (*dispatch)(ContentFunction &, CompositionContext &, A &&...);
+
     template <class F>
-    explicit ContentFunction(F body)
-        : invoke(Box<rstd::dyn<rstd::FnMut<Element(CompositionContext &, A...)>>>::make(
-              [body = rstd::move(body)](CompositionContext &context, A... args) mutable -> Element {
-                  return evaluate_content(body, context, rstd::forward<A>(args)...);
-              })) {}
+    static auto call(ContentFunction &self, CompositionContext &context, A &&...args) -> Element {
+        auto &body = static_cast<CallbackModel<ContentFunction, F> &>(self).callback;
+        return evaluate_content(body, context, rstd::forward<A>(args)...);
+    }
+    auto invoke(CompositionContext &context, A &&...args) -> Element {
+        return dispatch(*this, context, rstd::forward<A>(args)...);
+    }
 };
 template <class... A>
 struct ContentParameters final : ComponentParameters {
@@ -93,7 +107,7 @@ struct ContentParameters final : ComponentParameters {
     }
     auto evaluate(CompositionContext &context) -> Element {
         auto call = [&](A... args) {
-            return (*function.get()->invoke)(context, rstd::forward<A>(args)...);
+            return function.get()->invoke(context, rstd::forward<A>(args)...);
         };
         return Signature::evaluate(call, arguments);
     }
@@ -102,24 +116,20 @@ template <class Signature>
 struct ActionFunction;
 template <class R, class... A>
 struct ActionFunction<R(A...)> {
-    using Function = Box<rstd::dyn<rstd::FnMut<R(A...)>>>;
-    Function invoke;
+    R (*dispatch)(ActionFunction &, A &&...);
 
     template <class F>
-    static auto erase(F callback) -> Function {
-        return Function::make([callback = rstd::move(callback)](A... args) mutable -> R {
-            if constexpr (rstd::mtp::same_as<R, ComposeResult<empty>> &&
-                          rstd::mtp::same_as<decltype(callback(rstd::forward<A>(args)...)), void>) {
-                callback(rstd::forward<A>(args)...);
-                return Ok(empty {});
-            } else {
-                return callback(rstd::forward<A>(args)...);
-            }
-        });
+    static auto call(ActionFunction &self, A &&...args) -> R {
+        auto &callback = static_cast<CallbackModel<ActionFunction, F> &>(self).callback;
+        if constexpr (rstd::mtp::same_as<R, ComposeResult<empty>> &&
+                      rstd::mtp::same_as<decltype(callback(rstd::forward<A>(args)...)), void>) {
+            callback(rstd::forward<A>(args)...);
+            return Ok(empty {});
+        } else {
+            return callback(rstd::forward<A>(args)...);
+        }
     }
-
-    template <class F>
-    explicit ActionFunction(F callback) : invoke(erase(rstd::move(callback))) {}
+    auto invoke(A &&...args) -> R { return dispatch(*this, rstd::forward<A>(args)...); }
 };
 }
 
@@ -144,7 +154,7 @@ class [[clang::annotate("vui.compose.content.type.v2")]] ContentFor {
     template <class F>
         requires compiler::SlotBody<F, A...>
     ContentFor([[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2")]] F body)
-        : function_(make_composition_rc<compiler::ContentFunction<A...>>(rstd::move(body))) {}
+        : function_(compiler::make_callback<compiler::ContentFunction<A...>>(rstd::move(body))) {}
     ContentFor(const ContentFor &) = default;
     ContentFor(ContentFor &&) = default;
     auto operator=(const ContentFor &) -> ContentFor & = default;
@@ -178,12 +188,12 @@ class [[clang::annotate("vui.compose.content.type.v2"), clang::annotate("vui.com
 
     template <class F>
     static auto from_checked(F body) -> RemountContentFor {
-        return RemountContentFor(make_composition_rc<compiler::ContentFunction<A...>>(rstd::move(body)));
+        return RemountContentFor(compiler::make_callback<compiler::ContentFunction<A...>>(rstd::move(body)));
     }
 
     auto evaluate(CompositionContext &context, A... args) const -> Element {
         auto function = function_;
-        return (*function.get()->invoke)(context, rstd::forward<A>(args)...);
+        return function.get()->invoke(context, rstd::forward<A>(args)...);
     }
 
   public:
@@ -193,7 +203,7 @@ class [[clang::annotate("vui.compose.content.type.v2"), clang::annotate("vui.com
     RemountContentFor(
         [[clang::annotate("vui.compose.content.v2"), clang::annotate("vui.compose.deferred.v2"),
           clang::annotate("vui.compose.remount.v1")]] F body)
-        : function_(make_composition_rc<compiler::ContentFunction<A...>>(rstd::move(body))) {}
+        : function_(compiler::make_callback<compiler::ContentFunction<A...>>(rstd::move(body))) {}
 };
 using RemountContent = RemountContentFor<>;
 
@@ -215,14 +225,14 @@ class [[clang::annotate("vui.compose.action.v2")]] Action<R(A...)> {
         requires(!rstd::mtp::same_as<rstd::mtp::decay<F>, Action> &&
                  compiler::ActionBody<F, R, A...>)
     Action([[clang::annotate("vui.compose.event.v1"), clang::annotate("vui.compose.deferred.v2")]] F callback)
-        : function_(make_composition_rc<compiler::ActionFunction<R(A...)>>(rstd::move(callback))) {}
+        : function_(compiler::make_callback<compiler::ActionFunction<R(A...)>>(rstd::move(callback))) {}
     Action(const Action &) = default;
     Action(Action &&) = default;
     auto operator=(const Action &) -> Action & = default;
     auto operator=(Action &&) -> Action & = default;
     auto operator()(A... args) const -> R {
         auto function = function_;
-        return function.get()->invoke->operator()(rstd::forward<A>(args)...);
+        return function.get()->invoke(rstd::forward<A>(args)...);
     }
     auto same_instance(const Action &other) const -> bool { return function_.get() == other.function_.get(); }
     auto operator==(const Action &other) const -> bool { return same_instance(other); }

@@ -272,27 +272,16 @@ struct ElementData {
     bool invalid {};
     rstd::source_location source;
     const char *diagnostic_label {};
-    ElementData() = default;
+    ElementData();
     ElementData(const ElementData &other);
+    ~ElementData();
     auto diagnostic_call_name() const -> const char * {
         return diagnostic_label ? diagnostic_label : identity ? identity->diagnostic_name
                                                               : nullptr;
     }
 };
 auto set_overlay_role(Element, OverlayRole) -> Element;
-inline Element::Element() : data_(make_composition_rc<ElementData>()) {}
-inline Element::Element(Rc<ElementData> data) : data_(rstd::move(data)) {}
-inline Element::Element(const Element &other) : data_(other.data_.clone()) {}
-inline Element::Element(Element &&) noexcept = default;
-inline auto Element::operator=(const Element &other) -> Element & {
-    data_ = other.data_.clone();
-    return *this;
-}
-inline auto Element::operator=(Element &&) noexcept -> Element & = default;
-inline Element::~Element() noexcept = default;
 inline auto Element::data() const -> const ElementData & { return *data_.get(); }
-inline auto Element::copy() const -> Element { return Element(make_composition_rc<ElementData>(*data_.get())); }
-inline auto Element::owned() && -> Element { return data_.is_unique() ? rstd::move(*this) : copy(); }
 inline auto Element::style(NodeStyle value) const & -> Element { return copy().style(value); }
 inline auto Element::layout(LayoutStyle value) const & -> Element { return copy().layout(value); }
 inline auto Element::linear_layout(LinearLayoutOptions value) const & -> Element { return copy().linear_layout(value); }

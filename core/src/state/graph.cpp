@@ -32,6 +32,30 @@ GraphData::GraphData(GraphLimits value) : limits(value),
     id = sequence.fetch_add(rstd::u64(1), rstd::sync::atomic::Ordering::Relaxed).to_primitive();
 }
 
+auto GraphData::next_node_id(bool observed) -> Result<NodeId, StateError> {
+    if (!observed && ReadTracking::current())
+        return Err(StateError::Reentrant);
+    if (auto error = check(); error.is_some())
+        return Err(*error);
+    if ((!observed && (busy() || write_blocks)) || transaction)
+        return Err(StateError::Reentrant);
+    if (stats.nodes >= limits.nodes)
+        return Err(StateError::Capacity);
+    usize slot {};
+    while (slot < slots.len() && slots[slot].node)
+        ++slot;
+    if (slot == slots.len())
+        slots.push({});
+    return Ok(NodeId { id, slots[slot].generation, slot });
+}
+
+auto GraphData::insert_node(NodeId identity, rstd::any::TypeId type, Node::Comparison comparison, NodeOptions options) -> Rc<Node> {
+    auto node = rstd::rc::make_rc_in<Node>(memory_allocator(MemoryKind::Composition), identity, type, rstd::move(comparison), rstd::move(options));
+    slots[identity.slot].node = node;
+    ++stats.nodes;
+    return node;
+}
+
 auto GraphData::resolve(NodeId value) const -> Rc<Node> {
     if (value.graph != id || value.slot >= slots.len())
         return {};
@@ -347,6 +371,29 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
                                          : Result<empty, StateError>(Ok(empty {}));
 }
 
+auto GraphData::read_node(const GraphView &graph, NodeId value, rstd::any::TypeId type) -> Result<Rc<Node>, StateError> {
+    auto result = ensure(value);
+    if (result.is_err())
+        return Err(result.unwrap_err());
+    auto node = resolve(value);
+    if (node->type != type)
+        return Err(StateError::TypeMismatch);
+    if (auto observer = ReadTracking::current())
+        if (auto error = observer->observed(graph, value, node->version); error.is_some())
+            return Err(*error);
+    return Ok<Rc<Node>, StateError>(rstd::move(node));
+}
+
+auto ReadBatch::read_node(const GraphView &graph, NodeId value, rstd::any::TypeId type) -> Result<Rc<Node>, StateError> {
+    if (!data_)
+        return Err(StateError::Closed);
+    if (auto error = data_.get()->check(); error.is_some())
+        return Err(*error);
+    if (!data_.get()->evaluating.is_empty())
+        return Err(StateError::Reentrant);
+    return data_.get()->read_node(graph, value, type);
+}
+
 ReadBatch::~ReadBatch() { finish(); }
 
 void ReadBatch::finish() {
@@ -369,6 +416,25 @@ auto begin_read(GraphView graph) -> Result<ReadBatch, StateError> {
 }
 
 GraphUpdate::GraphUpdate(Rc<GraphData> data) : data_(rstd::move(data)) { data_.get()->transaction = true; }
+
+auto GraphUpdate::writable(NodeId value, bool owns) const -> Result<NodeId, StateError> {
+    if (ReadTracking::current())
+        return Err(StateError::Reentrant);
+    if (!data_)
+        return Err(StateError::Closed);
+    if (auto error = data_.get()->check(); error.is_some())
+        return Err(*error);
+    if (data_.get()->busy() || data_.get()->write_blocks)
+        return Err(StateError::Reentrant);
+    if (!owns)
+        return Err(StateError::SourceGone);
+    if (auto error = data_.get()->validate(value); error.is_some())
+        return Err(*error);
+    auto node = data_.get()->resolve(value);
+    if (!node.get()->source)
+        return Err(StateError::TypeMismatch);
+    return Ok(node.get()->id);
+}
 
 void GraphUpdate::put(Write prepared) {
     for (auto &write : writes_)

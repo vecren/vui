@@ -38,6 +38,9 @@ struct SemanticsModifier {
     }
 };
 }
+ElementData::ElementData() = default;
+ElementData::~ElementData() = default;
+
 ElementData::ElementData(const ElementData &other)
     : kind(other.kind), layout(other.layout), style(other.style),
       key(other.key.is_some() ? Some(Key(*other.key)) : None<Key>()),
@@ -69,6 +72,19 @@ ElementData::ElementData(const ElementData &other)
     for (const auto &child : other.children)
         children.push(Element(child));
 }
+
+Element::Element() : data_(make_composition_rc<ElementData>()) {}
+Element::Element(Rc<ElementData> data) : data_(rstd::move(data)) {}
+Element::Element(const Element &other) : data_(other.data_.clone()) {}
+Element::Element(Element &&) noexcept = default;
+auto Element::operator=(const Element &other) -> Element & {
+    data_ = other.data_.clone();
+    return *this;
+}
+auto Element::operator=(Element &&) noexcept -> Element & = default;
+Element::~Element() noexcept = default;
+auto Element::copy() const -> Element { return Element(make_composition_rc<ElementData>(*data_.get())); }
+auto Element::owned() && -> Element { return data_.is_unique() ? rstd::move(*this) : copy(); }
 
 auto set_overlay_role(Element value, OverlayRole role) -> Element {
     auto result = rstd::move(value).owned();
