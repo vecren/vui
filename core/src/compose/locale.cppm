@@ -1,5 +1,6 @@
 export module vui.compose:locale;
 import :callables;
+import :compiler;
 import :types;
 import vui;
 using namespace rstd::prelude;
@@ -27,3 +28,5 @@ auto current_locale() -> LocaleContext;
 auto with_locale(LocaleContext locale, Element content) -> Element;
 auto with_locale(LocaleContext locale, Content content) -> Element;
 }
+
+export extern template struct vui::compose::compiler::NamedCall<&vui::compose::current_locale>;

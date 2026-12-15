@@ -26,3 +26,5 @@ auto with_locale(LocaleContext locale, Content content) -> Element {
     return provide({ locale_local().provides(StableValue { rstd::move(locale) }) }, rstd::move(content));
 }
 }
+
+template struct vui::compose::compiler::NamedCall<&vui::compose::current_locale>;

@@ -212,6 +212,20 @@ auto dispatch(CallSite site, F &&function, A &&...args) -> typename Sig::Result 
     }
 }
 
+template <auto Function, class = typename Signature<decltype(Function)>::Function>
+struct NamedCall;
+
+template <auto Function, class R, class... P>
+struct NamedCall<Function, R(P...)> {
+    static auto invoke(CallSite site, P... args) -> R {
+        return dispatch<FunctionTag<Function>, Signature<decltype(Function)>>(site, Function, rstd::forward<P>(args)...);
+    }
+};
+
+template <auto Function>
+[[clang::annotate("vui.compose.named-call.v1")]]
+inline constexpr auto named_call = &NamedCall<Function>::invoke;
+
 template <auto Function, class... A>
 [[clang::annotate("vui.compose.call.v5")]]
 auto call(CallSite site, typename TypeIdentity<A>::type... args)

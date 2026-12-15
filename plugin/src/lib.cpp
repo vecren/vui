@@ -29,6 +29,7 @@ constexpr llvm::StringLiteral remount_type = "vui.compose.remount.type.v1";
 constexpr llvm::StringLiteral declaration_marker = "vui.compose.declaration.v1";
 constexpr llvm::StringLiteral synchronous_marker = "vui.compose.synchronous.v1";
 constexpr llvm::StringLiteral hook_marker = "vui.compose.hook.v2";
+constexpr llvm::StringLiteral named_call_marker = "vui.compose.named-call.v1";
 constexpr llvm::StringLiteral call_marker = "vui.compose.call.v5";
 constexpr llvm::StringLiteral invoke_marker = "vui.compose.invoke.v4";
 constexpr llvm::StringLiteral memo_action_marker = "vui.compose.memo-action.v1";
@@ -231,8 +232,8 @@ class Consumer final : public clang::ASTConsumer {
     std::set<const clang::FunctionDecl *> rejected_;
     std::set<std::pair<clang::SourceLocation, clang::SourceLocation>> warned_captures_;
     std::set<clang::SourceLocation> remount_diagnostics_;
-    clang::FunctionTemplateDecl *call_ {};
-    clang::FunctionTemplateDecl *invoke_ {};
+    clang::TemplateDecl *call_ {};
+    clang::TemplateDecl *invoke_ {};
     clang::FunctionTemplateDecl *memo_action_input_ {};
     clang::FunctionDecl *source_ {};
     clang::FunctionDecl *named_source_ {};
@@ -347,6 +348,9 @@ class Consumer final : public clang::ASTConsumer {
             if (auto *function = llvm::dyn_cast<clang::FunctionTemplateDecl>(named->getUnderlyingDecl())) {
                 if (marked(*function->getTemplatedDecl(), marker))
                     return function;
+            } else if (auto *variable = llvm::dyn_cast<clang::VarTemplateDecl>(named->getUnderlyingDecl())) {
+                if (annotation(*variable->getTemplatedDecl(), marker))
+                    return variable;
             } else if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(named->getUnderlyingDecl())) {
                 if (marked(*function, marker))
                     return function;
@@ -695,6 +699,8 @@ class Consumer final : public clang::ASTConsumer {
             for (auto *argument : original.arguments())
                 warn_retained_capture(*argument, true);
         auto *&helper = closure ? invoke_ : call_;
+        if (!helper && !closure)
+            helper = llvm::dyn_cast_or_null<clang::VarTemplateDecl>(intrinsic("named_call", named_call_marker));
         if (!helper)
             helper = bridge(closure ? "invoke" : "call", closure ? invoke_marker : call_marker);
         if (!helper) {
@@ -703,6 +709,7 @@ class Consumer final : public clang::ASTConsumer {
         }
         auto &sema = compiler_.getSema();
         auto &context = sema.Context;
+        auto *entry = llvm::dyn_cast<clang::VarTemplateDecl>(helper);
         clang::TemplateArgumentListInfo templates(location, location);
         if (!closure) {
             auto *reference = new (context)
@@ -713,18 +720,24 @@ class Consumer final : public clang::ASTConsumer {
             templates.addArgument(clang::TemplateArgumentLoc(
                 clang::TemplateArgument(&function, address.get()->getType()),
                 address.get()));
-            for (auto *parameter : function.parameters()) {
-                const auto type = parameter->getType();
-                templates.addArgument(clang::TemplateArgumentLoc(
-                    clang::TemplateArgument(type),
-                    context.getTrivialTypeSourceInfo(type, location)));
-            }
+            if (!entry)
+                for (auto *parameter : function.parameters()) {
+                    const auto type = parameter->getType();
+                    templates.addArgument(clang::TemplateArgumentLoc(
+                        clang::TemplateArgument(type),
+                        context.getTrivialTypeSourceInfo(type, location)));
+                }
         }
-        clang::LookupResult lookup(sema, helper->getDeclName(), location, clang::Sema::LookupOrdinaryName);
-        lookup.addDecl(helper);
-        lookup.resolveKind();
         clang::CXXScopeSpec scope;
-        auto reference = sema.BuildTemplateIdExpr(scope, {}, lookup, false, closure ? nullptr : &templates);
+        clang::ExprResult reference;
+        if (entry) {
+            reference = sema.CheckVarTemplateId(scope, { entry->getDeclName(), location }, entry, entry, location, &templates);
+        } else {
+            clang::LookupResult lookup(sema, helper->getDeclName(), location, clang::Sema::LookupOrdinaryName);
+            lookup.addDecl(helper);
+            lookup.resolveKind();
+            reference = sema.BuildTemplateIdExpr(scope, {}, lookup, false, closure ? nullptr : &templates);
+        }
         if (reference.isInvalid())
             return &original;
         llvm::SmallVector<clang::Expr *> arguments;
