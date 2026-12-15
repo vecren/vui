@@ -39,6 +39,7 @@ struct Engine {
     };
     rstd::collections::HashMap<usize, Control> controls;
     vecjs::Runtime runtime;
+    const vecjs::RunOptions run_options;
     FileModuleLoader loader;
     Option<vecjs::LinkedModuleGraph> linked;
     rstd::rc::Weak<Engine> weak;
@@ -46,7 +47,8 @@ struct Engine {
     bool closed {};
     String cleanup_error;
 
-    explicit Engine(JsString directory) : loader(rstd::move(directory), "vui/jsx-runtime"_str) {}
+    Engine(JsString directory, vecjs::RunOptions options)
+        : run_options(options), loader(rstd::move(directory), "vui/jsx-runtime"_str) {}
     auto pin(Value value) -> Root;
     auto field(const Value &object, const JsString &property) -> Value;
     auto length(Value array) -> Index;

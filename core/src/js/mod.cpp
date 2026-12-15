@@ -8,17 +8,18 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::js {
-auto Page::load(ref<rstd::path::Path> path, rstd::initializer_list<NativeComponent> components) -> Result<Page, String> {
+auto Page::load(ref<rstd::path::Path> path, rstd::initializer_list<NativeComponent> components, PageOptions options) -> Result<Page, String> {
     if (!components.size())
-        return load_with(path, {});
-    return load_with(path, { { "vui/native"_str, slice<NativeComponent>::from_raw_parts(components.begin(), usize(components.size())) } });
+        return load_with(path, {}, options);
+    return load_with(path, { { "vui/native"_str, slice<NativeComponent>::from_raw_parts(components.begin(), usize(components.size())) } }, options);
 }
 
-auto Page::load_with(ref<rstd::path::Path> path, rstd::initializer_list<NativeModule> modules) -> Result<Page, String> {
+auto Page::load_with(ref<rstd::path::Path> path, rstd::initializer_list<NativeModule> modules, PageOptions options) -> Result<Page, String> {
     auto file = detail::FileModuleLoader::canonical_path(path);
     if (!file)
         return Err(String::make("page file not found"_str));
-    auto engine = rstd::rc::make_rc<detail::Engine>(detail::FileModuleLoader::parent_directory(*file));
+    auto engine = rstd::rc::make_rc<detail::Engine>(detail::FileModuleLoader::parent_directory(*file),
+                                                    vecjs::RunOptions { .bytecode = options.bytecode });
     engine.get()->weak = engine.downgrade();
     try {
         engine.get()->install(modules);

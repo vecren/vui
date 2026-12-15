@@ -86,7 +86,7 @@ auto Engine::resolve(ref<str> symbol) -> Root {
 auto Engine::call(Value function, rstd::initializer_list<Value> args) -> Root {
     cx::require(!closed, "page is closed"_str);
     cx::require(callable(function), "expected a JS function"_str);
-    auto called = runtime.call(function, {}, slice<Value>::from_raw_parts(args.begin(), usize(args.size())));
+    auto called = runtime.call(function, {}, slice<Value>::from_raw_parts(args.begin(), usize(args.size())), run_options);
     if (called.is_err()) {
         auto failure = called.unwrap_err();
         if (failure.is_Diagnostic())

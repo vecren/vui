@@ -98,7 +98,7 @@ void Engine::load(ref<rstd::path::Path> path) {
     if (graph.is_err())
         diagnostic(graph.unwrap_err());
     linked = Some(graph.unwrap());
-    auto evaluated = runtime.evaluate_module_graph(*linked);
+    auto evaluated = runtime.evaluate_module_graph(*linked, run_options);
     if (evaluated.is_err())
         diagnostic(evaluated.unwrap_err());
     auto result = evaluated.unwrap();
