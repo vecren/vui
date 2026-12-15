@@ -635,35 +635,12 @@ using Reason = FrameDamageReason;
 using rstd::cmp::max;
 using rstd::cmp::min;
 
-auto intersect(Bounds a, Bounds b) -> Bounds {
-    return { max(a.left, b.left), max(a.top, b.top), min(a.right, b.right), min(a.bottom, b.bottom) };
-}
-auto empty_bounds(Bounds b) -> bool { return b.left >= b.right || b.top >= b.bottom; }
 auto enclose(Bounds a, Bounds b) -> Bounds {
-    if (empty_bounds(b))
+    if (b.empty())
         return a;
-    if (empty_bounds(a))
+    if (a.empty())
         return b;
     return { min(a.left, b.left), min(a.top, b.top), max(a.right, b.right), max(a.bottom, b.bottom) };
-}
-
-auto surface_mask_wrapper(const FramePlan &plan) -> bool {
-    const auto clip = plan.surface_clip();
-    if (clip == no_clip || plan.pass_count() < usize(2))
-        return false;
-    const auto draws = plan.draws(0);
-    if (draws.len() != usize(1) || !draws[usize()].is_Composite())
-        return false;
-    const auto &draw = draws[usize()].as_Composite();
-    const auto &mask = plan.clips()[usize(clip)];
-    const auto surface = plan.surface();
-    const auto [w, h] = surface.logical_size;
-    return draw.source_pass == 1 && draw.opacity == 1 && draw.clip == clip && draw.blend == LayerBlend::Normal &&
-           draw.mask == MaskMode::None && draw.mask_pass == no_clip && !draw.filter && !draw.region &&
-           draw.effect_transform == Transform {} && draw.source_to_parent == Transform {} &&
-           draw.blend_space == LayerColorSpace::LinearRgb &&
-           draw.mask_space == LayerColorSpace::Srgb && !mask.path && mask.parent == no_clip &&
-           mask.transform == Transform {} && mask.shape == Shape::rounded_rect({ 0, 0, w, h }, surface.corners).normalized();
 }
 
 auto unsupported_content(const FramePlan &plan, Index first_pass) -> Reason {
@@ -721,7 +698,7 @@ struct RasterEnvelope {
         const auto slop = (surface.right + surface.bottom + local * scale + translation + pixel) * 0x1p-16;
         const auto pad = 4 * pixel + 0.0001 * scale + slop;
         const Bounds result { t.a * rect.x + t.tx - pad, t.d * rect.y + t.ty - pad, t.a * (rect.x + rect.width) + t.tx + pad, t.d * (rect.y + rect.height) + t.ty + pad };
-        return Ok(clamp ? intersect(surface, result) : Bounds(result));
+        return Ok(clamp ? surface.intersect(result) : Bounds(result));
     }
 };
 
@@ -742,7 +719,7 @@ auto clip_envelopes(slice<ClipInstance> clips, RasterEnvelope raster) -> detail:
         } else {
             // Use the actual clip, not the optional planner culling bounds.
             auto bounds = raster.project(clip.shape.bounds, clip.transform);
-            masks.push(bounds ? DamageClip { intersect(parent.bounds, *bounds) } : DamageClip { {}, bounds.unwrap_err() });
+            masks.push(bounds ? DamageClip { parent.bounds.intersect(*bounds) } : DamageClip { {}, bounds.unwrap_err() });
         }
     }
     return masks;
@@ -778,7 +755,7 @@ struct DamageReplay {
             const auto &mask = masks[usize(clip)];
             if (mask.reason != Reason::None)
                 return Err(mask.reason);
-            return Ok(intersect(bounds, mask.bounds));
+            return Ok(bounds.intersect(mask.bounds));
         };
         if (draw.is_Shape()) {
             const auto &shape = draw.as_Shape();
@@ -883,8 +860,8 @@ auto FramePlan::damage_from(const FramePlan &previous) const -> FrameDamage {
     if (identity().scene_session != previous.identity().scene_session)
         return full(Reason::NoBaseline);
     // The same synthetic surface mask can only reduce scene damage. Do not use it to tighten the bound.
-    const Index old_pass = surface_mask_wrapper(previous) ? 1 : 0;
-    const Index new_pass = surface_mask_wrapper(*this) ? 1 : 0;
+    const Index old_pass = previous.scene_pass();
+    const Index new_pass = scene_pass();
     const auto before_reason = unsupported_content(previous, old_pass), after_reason = unsupported_content(*this, new_pass);
     if (before_reason == Reason::External || after_reason == Reason::External)
         return full(Reason::External);
@@ -919,7 +896,7 @@ auto FramePlan::damage_from(const FramePlan &previous) const -> FrameDamage {
         i = old_text + usize(1);
         j = new_text + usize(1);
     }
-    if (empty_bounds(damage))
+    if (damage.empty())
         return {};
     if (damage.left == 0 && damage.top == 0 && damage.right == width && damage.bottom == height)
         return full(Reason::SurfaceCovered);
@@ -971,7 +948,7 @@ auto FramePlanner::layer_raster_transform(const RenderScene &scene, RenderScene:
                 auto outer = raster.project(mask.shape.bounds, at.transform * transform, false);
                 if (outer.is_err())
                     return false;
-                clip = Some(clip ? intersect(*clip, *outer) : Bounds(*outer));
+                clip = Some(clip ? clip->intersect(*outer) : Bounds(*outer));
                 return true;
             };
             if (!restrict(node.properties.clip, node.properties.clip_transform) ||
@@ -982,7 +959,7 @@ auto FramePlanner::layer_raster_transform(const RenderScene &scene, RenderScene:
             auto ink = raster.project(*extent, at.transform, false);
             if (ink.is_err())
                 return false;
-            bounds = enclose(bounds, clip ? intersect(*ink, *clip) : *ink);
+            bounds = enclose(bounds, clip ? ink->intersect(*clip) : *ink);
         }
         if (!node.children.values().is_empty())
             for (const auto &op : view.operations()) {
@@ -997,7 +974,7 @@ auto FramePlanner::layer_raster_transform(const RenderScene &scene, RenderScene:
             }
         return true;
     };
-    if (!visit(visit, root, { {}, {}, animated }, depth, {}) || empty_bounds(bounds))
+    if (!visit(visit, root, { {}, {}, animated }, depth, {}) || bounds.empty())
         return None();
     // Layer targets share the surface raster envelope. Shift by whole pixels, or fall back to world space.
     const auto offset = [](Scalar start, Scalar scale) {
@@ -1366,9 +1343,11 @@ auto FramePlanner::build_with_overlays(const RenderScene &scene, SurfaceInfo sur
     output_.passes.push(FramePlan::Pass {});
     const auto root = scene.root();
     const bool round = root.is_some() && surface.corners != CornerRadii {};
-    const Index destination = round ? 1 : 0;
-    if (round)
+    if (round) {
+        output_.scene_pass = Index(output_.passes.len().to_primitive());
         output_.passes.push(FramePlan::Pass {});
+    }
+    const Index destination = output_.scene_pass;
     if (root.is_some()) {
         CpuTimer walk(measure_ ? &output_.planning.walk : nullptr);
         auto error = append(scene, scene.read_node(*root), {}, no_clip, culling_.surface, destination, 0);

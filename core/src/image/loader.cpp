@@ -6,7 +6,6 @@ using namespace rstd::prelude;
 using rstd::collections::HashMap;
 using rstd::alloc::SharedAllocator;
 using rstd::sync::Arc;
-using rstd::sync::Condvar;
 using rstd::sync::Mutex;
 
 namespace vui {
@@ -20,12 +19,6 @@ auto ImageKey::operator==(const ImageKey &other) const -> bool {
 }
 
 namespace {
-auto share(const ImageLoadResult &result) -> ImageLoadResult {
-    if (result.is_ok())
-        return Ok(ImageData(*result));
-    return Err(result.as_ref().unwrap_err().clone());
-}
-
 auto load_failed(ImageReadError error) -> ImageLoadResult {
     return Err(Arc<ImageReadError>::make_in(image_allocator(ImageMemoryKind::Control), rstd::move(error)));
 }
@@ -44,9 +37,34 @@ auto load_image(ref<rstd::dyn<ImageProvider>> provider, const ImageKey &key) -> 
 
 struct ImageLoader::State {
     struct Pending {
+#if defined(__wasm32__) && __is_target_os(unknown)
+        // A synchronous provider on the browser thread can only encounter itself.
+        auto wait() const -> ImageLoadResult { return load_failed({ ImageReadStage::InvalidInput }); }
+        void store(const ImageLoadResult &) const {}
+        void notify() const {}
+#else
         const rstd::thread::ThreadId owner { rstd::thread::current_id() };
         Mutex<Option<ImageLoadResult>> result;
-        mutable Condvar ready;
+        mutable rstd::sync::Condvar ready;
+
+        static auto share(const ImageLoadResult &value) -> ImageLoadResult {
+            if (value.is_ok())
+                return Ok(ImageData(*value));
+            return Err(value.as_ref().unwrap_err().clone());
+        }
+
+        auto wait() const -> ImageLoadResult {
+            if (owner == rstd::thread::current_id())
+                return load_failed({ ImageReadStage::InvalidInput });
+            auto outcome = result.lock().unwrap();
+            ready.wait_while(outcome, [](const auto &value) {
+                return value.is_none();
+            });
+            return share(**outcome);
+        }
+        void store(const ImageLoadResult &value) const { result.lock().unwrap()->insert(share(value)); }
+        void notify() const { ready.notify_all(); }
+#endif
     };
 
     struct Cache {
@@ -69,11 +87,10 @@ struct ImageLoader::State {
             auto stored = cache.lock().unwrap();
             if (result.is_ok() && stored->completed.can_store(result->byte_size()))
                 stored->completed.insert(key.clone(), ImageData(*result), result->byte_size(), &evicted);
-            auto outcome = load.result.lock().unwrap();
-            outcome->insert(share(result));
+            load.store(result);
             stored->pending.remove(key);
         }
-        load.ready.notify_all();
+        load.notify();
     }
 };
 
@@ -113,15 +130,8 @@ auto ImageLoader::resolve(ref<rstd::dyn<ImageProvider>> provider, const ImageCon
         }
     }
     auto pending = rstd::move(load).unwrap();
-    if (!leader) {
-        if (pending->owner == rstd::thread::current_id())
-            return load_failed({ ImageReadStage::InvalidInput });
-        auto outcome = pending->result.lock().unwrap();
-        pending->ready.wait_while(outcome, [](const auto &value) {
-            return value.is_none();
-        });
-        return share(**outcome);
-    }
+    if (!leader)
+        return pending->wait();
 
     try {
         auto result = load_image(provider, key);

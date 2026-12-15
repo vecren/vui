@@ -1,9 +1,11 @@
+local compiler = lito.tool("glslang")
+if not compiler then return end
+
 local spirv = require("@lito.spirv")
 local target = lito.target({ kind = "lib", name = "vui-render" })
-local compiler = lito.tool("glslang")
 local inputs = {}
 local content = {
-  'module vui.render:shaders;',
+  'module vui.render:vulkan.shaders;',
   'import vui.render.spirv;',
   'namespace vui::gpu::shaders {',
 }
@@ -40,7 +42,7 @@ end
 content[#content + 1] = "}"
 
 local source = lito.write({
-  output = "src/shaders.cppm", inputs = inputs,
+  output = "src/vulkan/shaders.cppm", inputs = inputs,
   content = table.concat(content, "\n") .. "\n",
 })
 lito.target_add_generated_source(target, source.output)

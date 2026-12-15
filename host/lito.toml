@@ -3,43 +3,49 @@ name = "vui-host"
 version.workspace = true
 license.workspace = true
 authors.workspace = true
-target = { os = ["linux", "windows", "macos", "android"] }
+target = { os = ["linux", "windows", "macos", "android", "unknown"] }
+
+[features.webgpu]
+default = false
+enables = ["vui-render/webgpu"]
 
 [lib]
 name = "vui-host"
 module = "vui.host"
 archive = "vui-host"
-when = [{ condition = 'target.os == "macos"', source-groups = ["macos"] }]
+when = [{ condition = '!feature.webgpu && target.os == "macos"', source-groups = ["macos"] }]
 
 [source-groups.macos]
 sources = ["src/platform/macos/window.mm"]
 
 [[when]]
-condition = 'target.os == "windows"'
+condition = '!feature.webgpu && target.os == "windows"'
 [when.usage]
 system-libraries = ["user32", "gdi32", "imm32", "dwmapi"]
 
 [[when]]
-condition = 'target.os == "android"'
+condition = '!feature.webgpu && target.os == "android"'
 [when.usage]
 system-libraries = ["android", "log"]
 
 [dependencies]
-dbusto = { version = "0.1.0", condition = 'target.os == "linux"' }
-rstd-dlopn = { version = "0.1.11", condition = 'target.os == "linux"' }
-vvk = { version = "0.1.2", pub = true }
+dbusto = { version = "0.1.0", condition = '!feature.webgpu && target.os == "linux"' }
+rstd-dlopn = { version = "0.1.11", condition = '!feature.webgpu && target.os == "linux"' }
+vvk = { version = "0.1.2", pub = true, condition = "!feature.webgpu" }
 vui = { workspace = true, pub = true }
 vui-render = { workspace = true, pub = true }
+wasmto = { workspace = true, features = ["web"], pub = true, condition = "feature.webgpu" }
+wasmto-plugin = { version = "0.1.0", condition = "feature.webgpu" }
 
 [external-dependencies.pkg-config]
-wayland-client = { module = "wayland-client", usage = "compile", condition = 'target.os == "linux"' }
-x11 = { module = "x11", usage = "compile", condition = 'target.os == "linux"' }
-xext = { module = "xext", usage = "compile", condition = 'target.os == "linux"' }
-xrender = { module = "xrender", usage = "compile", condition = 'target.os == "linux"' }
-xcb = { module = "xcb", usage = "compile", condition = 'target.os == "linux"' }
-xcb-randr = { module = "xcb-randr", usage = "compile", condition = 'target.os == "linux"' }
-xkbcommon = { module = "xkbcommon", usage = "compile", condition = 'target.os == "linux"' }
+wayland-client = { module = "wayland-client", usage = "compile", condition = '!feature.webgpu && target.os == "linux"' }
+x11 = { module = "x11", usage = "compile", condition = '!feature.webgpu && target.os == "linux"' }
+xext = { module = "xext", usage = "compile", condition = '!feature.webgpu && target.os == "linux"' }
+xrender = { module = "xrender", usage = "compile", condition = '!feature.webgpu && target.os == "linux"' }
+xcb = { module = "xcb", usage = "compile", condition = '!feature.webgpu && target.os == "linux"' }
+xcb-randr = { module = "xcb-randr", usage = "compile", condition = '!feature.webgpu && target.os == "linux"' }
+xkbcommon = { module = "xkbcommon", usage = "compile", condition = '!feature.webgpu && target.os == "linux"' }
 
 [build-tools.wayland-scanner]
 path = "wayland-scanner"
-condition = 'target.os == "linux"'
+condition = '!feature.webgpu && target.os == "linux"'

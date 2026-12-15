@@ -117,6 +117,9 @@ auto UiDocument::stage_text(Node &node, const UiEditBatch::Entry &entry) -> Resu
     if (node.kind != LayoutKind::Text || !format.valid() || !format.line_breaks.matches(value.text()) ||
         !value.color.valid())
         return Err(UiError::InvalidValue);
+#if defined(__wasm32__) && __is_target_os(unknown)
+    [[clang::no_destroy]]
+#endif
     static const TextContent blank;
     const auto &old = node.text ? **node.text : blank;
     auto content = value.text();

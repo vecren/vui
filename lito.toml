@@ -19,6 +19,10 @@ exceptions = true
 host-exceptions = false
 rtti = false
 
+[profile.wasm-eh]
+inherits = "release"
+lto = false
+
 [workspace.dependencies]
 vui = "0.1.2"
 vui-compose-metadata = "0.1.2"
@@ -33,3 +37,4 @@ licolor = { version = "0.1.0" }
 ligraph = { version = "0.1.0" }
 vrento = { version = "0.1.1" }
 vectext = { version = "0.1.1" }
+wasmto = "0.1.0"

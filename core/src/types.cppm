@@ -80,6 +80,10 @@ struct Transform {
     Scalar a { 1 }, b {}, c {}, d { 1 }, tx {}, ty {};
     auto valid() const -> bool { return finite(a) && finite(b) && finite(c) && finite(d) && finite(tx) && finite(ty); }
     auto map(Point p) const -> Point { return { a * p.x + c * p.y + tx, b * p.x + d * p.y + ty }; }
+    auto max_scale() const -> Scalar {
+        const auto aa = a * a + b * b, bb = c * c + d * d, ab = a * c + b * d;
+        return rstd::f64((aa + bb + rstd::f64(aa - bb).hypot(rstd::f64(2 * ab)).to_primitive()) / 2).sqrt().to_primitive();
+    }
     auto operator*(const Transform &rhs) const -> Transform {
         return { a * rhs.a + c * rhs.b, b * rhs.a + d * rhs.b, a * rhs.c + c * rhs.d, b * rhs.c + d * rhs.d, a * rhs.tx + c * rhs.ty + tx, b * rhs.tx + d * rhs.ty + ty };
     }

@@ -9,12 +9,19 @@ name = "vui-render"
 module = "vui.render"
 archive = "vui-render"
 
+[features.webgpu]
+default = false
+enables = ["vui/webgpu"]
+
 [dependencies]
 licolor = { workspace = true }
-lito-spirv = { version = "0.1.0" }
-spirvto = { version = "0.1.2" }
+lito-spirv = { version = "0.1.0", condition = "!feature.webgpu" }
+spirvto = { version = "0.1.2", condition = "!feature.webgpu" }
+vectext = { workspace = true, condition = "feature.webgpu" }
 vui = { workspace = true, pub = true }
 vrento = { workspace = true, pub = true }
+wasmto = { workspace = true, features = ["web"], pub = true, condition = "feature.webgpu" }
 
 [build-tools.glslang]
+condition = "!feature.webgpu"
 path = "glslangValidator"

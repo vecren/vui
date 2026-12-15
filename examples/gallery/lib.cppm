@@ -296,10 +296,6 @@ class View {
 
     auto mount(Option<cx::Element> caption = {}) -> Result<empty, UiError> {
         auto &ui = session_.document();
-        auto service = Box<vectext::SystemTextService>::make();
-        auto installed = ui.set_text_service(
-            Box<TextService>::from_raw(rstd::move(service).into_raw().template cast<TextService>()));
-        if (installed.is_err()) return installed;
         auto background = ui.create<Stack>(fill().background(canvas).hit_self(false).build());
         if (background.is_err()) return Err(background.unwrap_err());
         background_ = background.unwrap();
@@ -371,6 +367,15 @@ class View {
         const auto dialog = state::read(dialog_open_.value());
         const auto menu = state::read(choices_.value());
         return (dialog.is_ok() && dialog->value()) || (menu.is_ok() && bool(menu->value().request));
+    }
+
+    auto title() const -> String {
+        auto selected = state::read(tabs_.selected.value()).unwrap();
+        if (selected.value() == Page::Canvas) {
+            auto options = state::read(canvas_options_.value()).unwrap();
+            return rstd::format("{} · {}", page_title(selected.value()), canvas_title(options.value()));
+        }
+        return String::make(page_title(selected.value()));
     }
 
     auto dismiss_dialog() -> bool {

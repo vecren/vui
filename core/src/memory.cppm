@@ -54,11 +54,15 @@ struct MemoryStats {
 
 auto memory_kind_name(MemoryKind kind) -> rstd::ref<rstd::str>;
 auto memory_pool_name(MemoryKind kind) -> rstd::ref<rstd::str>;
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 /// Returns an owning handle to the process-wide heap used by Vui's memory pools.
 auto try_memory_heap() -> rstd::Result<rstd::alloc::SharedHeap, rstd::alloc::AllocError>;
+#endif
 auto memory_allocator(MemoryKind kind) -> rstd::alloc::SharedAllocator;
 auto memory_stats() -> MemoryStats;
 auto memory_pool_snapshot(MemoryKind kind) -> rstd::Option<rstd::alloc::PoolSnapshot>;
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 auto memory_heap_snapshot() -> rstd::Option<rstd::alloc::PageAllocatorSnapshot>;
+#endif
 void trim_memory(MemoryKind kind);
 }

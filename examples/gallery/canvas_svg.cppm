@@ -2,6 +2,7 @@ export module vui.examples.gallery:canvas_svg;
 import :style;
 import vui.svg;
 import vui.compose;
+import vui.examples;
 import rstd;
 
 namespace examples::gallery::detail {
@@ -226,12 +227,12 @@ auto load_svg(ref<str> xml) -> Option<svg::Picture> {
     auto doc = vecsvg::read(xml.as_bytes());
     if (doc.is_err()) {
         auto error = doc.unwrap_err();
-        rstd::io::eprintln("SVG at {}:{}: {}", error.line, error.column, error.detail.as_str());
+        examples::report_error(rstd::format("SVG at {}:{}: {}", error.line, error.column, error.detail.as_str()));
         return None();
     }
     auto prepared = svg::prepare(*doc);
     if (prepared.is_err()) {
-        rstd::io::eprintln("SVG preparation failed with UI error {}", unsigned(prepared.unwrap_err()));
+        examples::report_error(rstd::format("SVG preparation failed with UI error {}", unsigned(prepared.unwrap_err())));
         return None();
     }
     return Some(prepared.unwrap());

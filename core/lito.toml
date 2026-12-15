@@ -13,6 +13,9 @@ name = "vui"
 module = "vui"
 archive = "vui"
 
+[features.webgpu]
+default = false
+
 [features.image]
 default = false
 
@@ -37,7 +40,7 @@ exceptions = true
 
 [dependencies]
 vui-compose-plugin = { workspace = true }
-liimage = { version = "0.1.0", condition = "feature.image" }
+liimage = { version = "0.1.0", condition = 'feature.image && target.triple != "wasm32-unknown-unknown"' }
 licrypto = { version = "0.2.2", condition = "feature.image-http" }
 lihttpto = { version = "0.1.2", condition = "feature.image-http" }
 lifetchto = { version = "0.1.2", features = ["http"], condition = "feature.image-http" }

@@ -86,6 +86,11 @@ struct FrameDamage {
 auto damage_reason_label(FrameDamageReason reason) -> ref<str>;
 struct FrameClipBounds {
     Scalar left {}, top {}, right {}, bottom {};
+    auto empty() const -> bool { return left >= right || top >= bottom; }
+    auto intersect(FrameClipBounds other) const -> FrameClipBounds {
+        return { rstd::cmp::max(left, other.left), rstd::cmp::max(top, other.top),
+                 rstd::cmp::min(right, other.right), rstd::cmp::min(bottom, other.bottom) };
+    }
     friend auto operator==(const FrameClipBounds &, const FrameClipBounds &) -> bool = default;
 };
 struct FrameClipCoverage {
@@ -258,6 +263,7 @@ class FramePlan {
     using ContentBox = Box<ContentSnapshot, rstd::alloc::SharedAllocator>;
     struct Recording {
         Index surface_clip { no_clip };
+        Index scene_pass {};
         Clips clips = detail::frame_vector<ClipInstance>();
         Option<rstd::sync::Arc<Clips>> shared_clips;
         detail::FrameVector<Pass> passes = detail::frame_vector<Pass>();
@@ -303,6 +309,8 @@ class FramePlan {
     auto surface() const -> SurfaceInfo { return data_->surface; }
     // The clip on the final surface composite, when present.
     auto surface_clip() const -> Index { return data_->recording->surface_clip; }
+    // Backends applying the surface clip during presentation start at this pass.
+    auto scene_pass() const -> Index { return data_->recording->scene_pass; }
     auto clips() const -> slice<ClipInstance> { return data_->recording->all_clips(); }
     auto pass_count() const -> usize { return data_->recording->passes.len(); }
     auto retained_layer(Index pass) const -> Option<RetainedLayerSource>;

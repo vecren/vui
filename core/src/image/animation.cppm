@@ -1,4 +1,5 @@
 export module vui:image.animation;
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 import :image.reader;
 import :image.memory;
 import :image.types;
@@ -76,3 +77,4 @@ class ImagePlaybackClock {
     }
 };
 } // namespace vui
+#endif

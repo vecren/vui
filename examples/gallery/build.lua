@@ -1,7 +1,10 @@
+local glslang = lito.tool("glslang")
+if not glslang then return end
+
 local spirv = require("@lito.spirv")
 local target = lito.target({ kind = "lib", name = "vui-gallery" })
 local shader = spirv.compile({
-  backend = "glslang", tool = lito.tool("glslang"), language = "glsl",
+  backend = "glslang", tool = glslang, language = "glsl",
   source = "shaders/mirror.frag", stage = "fragment", target_env = "vulkan1.1",
   include_directories = { "../../render/shaders" }, output = "shaders/mirror.spv",
 })

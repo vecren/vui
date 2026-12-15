@@ -272,6 +272,17 @@ auto UiSession::settle_hover(const InputEvent *next) -> Result<bool, SessionErro
     return Ok(true);
 }
 
+auto UiSession::flush_mutations() -> Result<empty, SessionError> {
+    if (mutations_.len() + document_.pending_mutations() > usize(4096))
+        return Err(SessionError { SessionStage::Backpressure });
+    auto mutations = document_.flush_mutations(mutation_reporting_);
+    if (mutations.is_err())
+        return Err(SessionError { SessionStage::Update, Some(mutations.unwrap_err()) });
+    for (auto &result : mutations.unwrap())
+        mutations_.push(rstd::move(result));
+    return Ok(empty {});
+}
+
 auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &stats, const InputEvent *next_event)
     -> Result<empty, SessionError> {
     auto work = UiWorkProbes::span(document_.active_work_probes_, UiWork::SettleInput);
@@ -279,13 +290,8 @@ auto UiSession::settle_input(Size size, const FrameTiming &timing, UpdateStats &
     SubcompositionProgress progress;
     for (unsigned iteration {}; iteration < 16;) {
         ++iteration;
-        if (mutations_.len() + document_.pending_mutations() > usize(4096))
-            return Err(SessionError { SessionStage::Backpressure });
-        auto mutations = document_.flush_mutations();
-        if (mutations.is_err())
-            return Err(SessionError { SessionStage::Update, Some(mutations.unwrap_err()) });
-        for (auto &result : mutations.unwrap())
-            mutations_.push(rstd::move(result));
+        if (auto flushed = flush_mutations(); flushed.is_err())
+            return Err(flushed.unwrap_err());
         auto sampled = document_.sample_animations(sample_time);
         if (sampled.is_err()) {
             SessionError e { SessionStage::Animation };
@@ -386,13 +392,8 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats,
     SubcompositionProgress progress;
     for (unsigned iteration {}; iteration < 16;) {
         ++iteration;
-        if (mutations_.len() + document_.pending_mutations() > usize(4096))
-            return Err(SessionError { SessionStage::Backpressure });
-        auto mutations = document_.flush_mutations();
-        if (mutations.is_err())
-            return Err(SessionError { SessionStage::Update, Some(mutations.unwrap_err()) });
-        for (auto &result : mutations.unwrap())
-            mutations_.push(rstd::move(result));
+        if (auto flushed = flush_mutations(); flushed.is_err())
+            return Err(flushed.unwrap_err());
         auto sampled = document_.sample_animations(sample_time);
         if (sampled.is_err()) {
             SessionError error { SessionStage::Animation };

@@ -545,7 +545,7 @@ class UiDocument {
             return callback(*value->get(), document);
         });
     }
-    auto flush_mutations() -> Result<Vec<MutationResult>, UiError>;
+    auto flush_mutations(MutationReporting reporting = MutationReporting::All) -> Result<Vec<MutationResult>, UiError>;
     auto valid(UiId id) const -> bool;
     template <class T>
     auto attach_state(UiId id, T value, NodeStateKey key = {}) -> Result<empty, UiError> {

@@ -10,8 +10,8 @@ source-root = "."
 
 [[bin]]
 name = "vui-gallery"
-module = "vui.examples.gallery.desktop"
-target = { os = ["linux", "windows", "macos"] }
+module = "vui.examples.gallery.app"
+target = { os = ["linux", "windows", "macos", "unknown"] }
 path = "main.cppm"
 source-root = "."
 link-stdlib = false
@@ -24,21 +24,29 @@ target = { os = "android" }
 path = "android.cppm"
 source-root = "."
 
+[features.webgpu]
+default = false
+enables = ["vui-host/webgpu", "vui-render/webgpu", "vui-examples/webgpu"]
+
 [usage]
 options = ["-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Werror=return-type"]
 
 [dependencies]
 lito-apk = { version = "0.1.0", condition = 'target.os == "android"' }
-lito-spirv = { version = "0.1.0" }
-vui-compose-plugin = { path = "../../plugin" }
+lito-spirv = { version = "0.1.0", condition = "!feature.webgpu" }
+vui-compose-plugin = { workspace = true }
 vui = { workspace = true, features = ["svg", "rich-text", "image"] }
 vui-host = { workspace = true, condition = 'target.os != "android"' }
 vui-render = { path = "../../render" }
 rstd-std = { workspace = true }
 vui-examples = { workspace = true }
 rstd-nostd = { workspace = true, usage = "link", condition = 'target.os == "linux" || target.os == "windows"' }
+wasmto = { workspace = true, features = ["web"], condition = "feature.webgpu" }
+wasmto-plugin = { workspace = true, condition = "feature.webgpu" }
+wasmto-tools = { workspace = true, usage = "tool", features = ["bindgen"], condition = "feature.webgpu" }
 
 [build-tools.glslang]
+condition = "!feature.webgpu"
 path = "glslangValidator"
 
 [[when]]
@@ -46,3 +54,9 @@ condition = 'target.os == "macos"'
 
 [when.usage]
 system-libraries = ["c++"]
+
+[[when]]
+condition = "feature.webgpu"
+
+[when.usage]
+linker-options = ["-Wl,-z,stack-size=4194304"]

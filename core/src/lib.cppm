@@ -13,9 +13,11 @@ export import :l10n;
 export import :image;
 #if LITO_FEAT_IMAGE
 export import :image.reader;
-export import :image.animation;
 export import :image.loader;
+#if !(defined(__wasm32__) && __is_target_os(unknown))
+export import :image.animation;
 export import :image.async_loader;
+#endif
 #if LITO_FEAT_IMAGE_HTTP
 export import :image.http;
 #if defined(__linux__) && !defined(__ANDROID__)

@@ -116,6 +116,7 @@ class UiSession {
     FramePlanner planner_ { None<Index>(), true };
     Option<UiUpdate> update_;
     Option<SurfaceInfo> surface_;
+    MutationReporting mutation_reporting_ { MutationReporting::All };
     Vec<MutationResult> mutations_;
     Vec<UiId> motion_paint_;
     FrameTiming last_timing_;
@@ -180,6 +181,7 @@ class UiSession {
         }
         return Ok(input_.release_focus_search());
     }
+    auto flush_mutations() -> Result<empty, SessionError>;
     auto settle_input(Size size, const FrameTiming &timing, UpdateStats &stats, const InputEvent *next)
         -> Result<empty, SessionError>;
     auto settle_hover(const InputEvent *next = nullptr) -> Result<bool, SessionError>;
@@ -201,6 +203,7 @@ class UiSession {
 
   public:
     UiSession() = default;
+    explicit UiSession(MutationReporting reporting) : mutation_reporting_(reporting) {}
     ~UiSession();
     UiSession(const UiSession &) = delete;
     auto operator=(const UiSession &) -> UiSession & = delete;

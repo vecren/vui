@@ -59,6 +59,7 @@ struct ImageDecoder {
     template <class T>
     using Funcs = rstd::TraitFuncs<&T::decode>;
 };
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 class ImageReader {
     ImageReadOptions options_;
 
@@ -73,4 +74,5 @@ class ImageReader {
                              rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode))
         -> Result<DecodedImage, ImageReadError>;
 };
+#endif
 } // namespace vui

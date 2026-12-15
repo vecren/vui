@@ -1,4 +1,5 @@
 module vui;
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 import :image.animation;
 import :image.async_loader;
 import :image.loader;
@@ -875,3 +876,4 @@ auto AsyncImageLoader::stats() const -> ImageLoaderStats {
     return state_->local.lock().unwrap()->retained.stats();
 }
 } // namespace vui
+#endif

@@ -1,6 +1,7 @@
 export module vui.host:runner;
 import :desktop;
 import :frames;
+import :session;
 using namespace rstd::prelude;
 
 export namespace vui::host {
@@ -252,9 +253,8 @@ class SessionRunner {
                     auto after = callbacks.after_advance(result);
                     if (after.is_err())
                         return Err(RunError { RunStage::Callback, {}, {}, Some(after.unwrap_err()) });
-                    for (const auto &mutation : session_.poll_mutations())
-                        if (mutation.error.is_some())
-                            return Err(RunError { RunStage::Callback, {}, {}, mutation.error });
+                    if (auto mutation = detail::poll_failed_mutation(session_))
+                        return Err(RunError { RunStage::Callback, {}, {}, mutation->error });
                     dirty_ |= result.frame_needed;
                     // A Wayland callback is armed by a commit, even if the sample did not change paint.
                     dirty_ |= visual.is_some() && frame_requested() && events.frame_opportunity.is_some();

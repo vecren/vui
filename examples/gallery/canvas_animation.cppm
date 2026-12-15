@@ -1,5 +1,6 @@
 export module vui.examples.gallery:canvas_animation;
 import :canvas_geometry;
+import :canvas_recording;
 import :style;
 import :parts;
 import vui.compose;
@@ -153,9 +154,8 @@ struct AnimationPainter {
     struct Node {
         CanvasAnimationOptions options;
         SpringTrack tracks[track_count];
-        Option<Serial> last_sample;
+        CanvasPlayback playback;
         Scalar loop_phase{};
-        UiDocument *document{};
         UiId node;
         Option<MotionId> driver;
 
@@ -164,20 +164,14 @@ struct AnimationPainter {
         }
 
         auto sample(MotionContext &runtime, FrameTiming timing) -> Result<MotionStatus, MotionError> {
-            auto time = timing.sample_time_ns();
-            if (options.playing && last_sample && time >= *last_sample)
-                loop_phase = (rstd::f64(loop_phase + Scalar(time - *last_sample) / 4'800'000'000) % rstd::f64(1)).to_primitive();
-            last_sample = Some(time);
+            if (options.playing)
+                loop_phase = (rstd::f64(loop_phase + Scalar(playback.advance(timing)) / 4'800'000'000) % rstd::f64(1)).to_primitive();
             bool moving{};
             for (auto &track : tracks) {
-                track.sample(time);
+                track.sample(timing.sample_time_ns());
                 moving = moving || track.active;
             }
-            if (document->invalidate_paint(node).is_err()) return Err(MotionError::Unavailable);
-            if (!options.playing && !moving) return Ok(MotionStatus::Idle);
-            if (auto scheduled = runtime.request_tick(runtime.now_ns() + 16'666'667); scheduled.is_err())
-                return Err(scheduled.unwrap_err());
-            return Ok(MotionStatus::Running);
+            return paint_canvas_frame(runtime, node, options.playing || moving);
         }
 
         auto draw(ModifierDrawContext &modifier) -> Result<empty, UiError> {
@@ -229,7 +223,6 @@ struct AnimationPainter {
 
         auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node> receiver)
             -> cx::ComposeResult<cx::EffectLease> {
-            document = &context.document();
             node = context.target();
             auto registered = context.session().motion().bind(rstd::move(receiver));
             if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
@@ -250,7 +243,7 @@ struct AnimationPainter {
         if (options == state.options) return Ok(empty {});
         if (state.driver && context.session().motion().request(*state.driver).is_err())
             return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
-        if (options.playing != state.options.playing) state.last_sample = None();
+        if (options.playing != state.options.playing) state.playback.pause();
         for (Index i{}; i < track_count; ++i) {
             auto &track = state.tracks[i];
             if (options.target != state.options.target || (track.active && options.damping != state.options.damping))

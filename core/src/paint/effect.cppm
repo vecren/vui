@@ -56,17 +56,26 @@ class EffectProgram {
 
     auto valid() const -> bool;
     auto layout() const -> EffectLayout;
+#if LITO_FEAT_WEBGPU
+    auto wgsl() const [[clang::lifetimebound]] -> ref<str>;
+#else
     auto words() const [[clang::lifetimebound]] -> slice<rstd::uint32_t>;
+#endif
     auto entry_point() const [[clang::lifetimebound]] -> ref<str>;
     auto id() const -> Serial;
 };
 
 namespace detail {
-// Bridge for the render loader only. The caller must first validate the SPIR-V against the layout.
+// The render loader validates the asset before handing it to the frame model.
 struct EffectProgramAccess {
+#if LITO_FEAT_WEBGPU
+    using Source = ref<str>;
+#else
     using Words = Vec<rstd::uint32_t, ref<rstd::dyn<rstd::alloc::Allocator>>>;
-    static auto from_validated(EffectLayout layout, slice<rstd::uint32_t> words, ref<str> entry) -> EffectProgram;
+    using Source = slice<rstd::uint32_t>;
     static auto share_words(const EffectProgram &program) -> rstd::sync::Arc<Words>;
+#endif
+    static auto from_validated(EffectLayout layout, Source source, ref<str> entry) -> EffectProgram;
 };
 }
 

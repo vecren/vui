@@ -18,7 +18,7 @@ struct FourierOptions {
 namespace {
 constexpr Index sample_count = 256;
 constexpr Index stroke_limit = 1024;
-constexpr Serial lap_frames = 384;
+constexpr Serial lap_ns = 6'400'000'000;
 constexpr Scalar tau = 6.2831853071795864769;
 
 auto mix(Point a, Point b, Scalar t) -> Point {
@@ -200,7 +200,8 @@ struct FourierPainter {
         UiId node;
         Option<MotionId> driver;
         Plot plot;
-        Serial step{};
+        CanvasPlayback playback;
+        Serial elapsed_ns{};
 
         void reset() {
             contours.clear();
@@ -208,7 +209,8 @@ struct FourierPainter {
                 CurveModel curve;
                 if (curve.fit(outline.as_slice(), options.circles)) contours.push(rstd::move(curve));
             }
-            step = 0;
+            elapsed_ns = 0;
+            playback.pause();
         }
 
         void fit_stroke() {
@@ -216,16 +218,14 @@ struct FourierPainter {
             if (!curve.fit(stroke.as_slice(), options.circles)) return;
             contours.clear();
             contours.push(rstd::move(curve));
-            step = 0;
+            elapsed_ns = 0;
+            playback.pause();
         }
 
-        auto sample(MotionContext &clock, FrameTiming) -> Result<MotionStatus, MotionError> {
+        auto sample(MotionContext &clock, FrameTiming timing) -> Result<MotionStatus, MotionError> {
             if (!options.playing || contact.is_some()) return Ok(MotionStatus::Idle);
-            step = (step + 1) % lap_frames;
-            if (session->document().invalidate_paint(node).is_err()) return Err(MotionError::Unavailable);
-            auto scheduled = clock.request_tick(clock.now_ns() + 16'666'667);
-            if (scheduled.is_err()) return Err(scheduled.unwrap_err());
-            return Ok(MotionStatus::Running);
+            elapsed_ns = (elapsed_ns + playback.advance(timing)) % lap_ns;
+            return paint_canvas_frame(clock, node);
         }
 
         void append(Point local) {
@@ -244,6 +244,7 @@ struct FourierPainter {
             case EventType::PointerDown:
                 if (contact || (input.pointer_kind != PointerKind::Touch && input.button != PointerButton::Primary) ||
                     plot.scale() <= 0 || context.capture_pointer().is_err()) return;
+                playback.pause();
                 stroke.clear();
                 contact = Some(Contact{input.device, input.pointer});
                 append(event.local);
@@ -308,7 +309,7 @@ struct FourierPainter {
                 for (usize i{}; i < outline.len(); ++i)
                     line(canvas, plot.project(outline[i]), plot.project(outline[(i + usize(1)) % outline.len()]), 1, guide);
             }
-            auto remaining = length * Scalar(step) / lap_frames;
+            auto remaining = length * Scalar(elapsed_ns) / lap_ns;
             for (const auto &curve : contours) {
                 if (remaining < curve.length()) {
                     draw_active(canvas, curve, remaining / curve.length());
@@ -369,6 +370,7 @@ struct FourierPainter {
         const auto resume = options.playing && !state.options.playing;
         if (resume && state.driver && context.session().motion().request(*state.driver).is_err())
             return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
+        if (resume) state.playback.pause();
         state.options = options;
         if (reset) state.reset();
         else if (rebuild)

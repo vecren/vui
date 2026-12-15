@@ -1053,9 +1053,7 @@ auto ScrollInteraction::sample_wheel(MotionContext &context, const ViewportMetri
     }
     if (!moving())
         return Ok(MotionStatus::Idle);
-    const auto step = Serial(8'333'333);
-    const auto delay = gesture == gesture_ && sampled.remaining_ns ? rstd::cmp::min(step, *sampled.remaining_ns) : step;
-    context.request_tick(time + rstd::cmp::min(delay, ~Serial {} - time)).unwrap();
+    context.request_frame().unwrap();
     return Ok(MotionStatus::Running);
 }
 

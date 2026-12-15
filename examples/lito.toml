@@ -1,6 +1,7 @@
 [workspace]
 name = "vui-examples"
 members = ["common", "gallery", "2048", "interaction", "composition", "js"]
+default-members = ["common", "gallery", "2048", "interaction", "composition", "js"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,10 +11,19 @@ license = "MIT OR Apache-2.0"
 exceptions = true
 rtti = false
 
+[profile.wasm-eh]
+inherits = "release"
+host-exceptions = false
+lto = false
+
 [workspace.dependencies]
 rstd-std = { version = "0.1.5" }
 vui-examples = { path = "common" }
+vui-compose-plugin = { path = "../plugin" }
 vui-host = { path = "../host" }
 vui = { path = "../core" }
 vectext = { version = "0.1.1" }
 rstd-nostd = { version = "0.1.5" }
+wasmto = "0.1.0"
+wasmto-plugin = "0.1.0"
+wasmto-tools = "0.1.0"

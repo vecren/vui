@@ -14,10 +14,10 @@ struct CubeOptions {
 namespace {
 constexpr Index cubie_count = 26;
 constexpr Index scramble_count = 12;
-constexpr Index turn_frames = 15;
-constexpr Index hold_frames = 36;
-constexpr Index shuffle_frames = scramble_count * turn_frames;
-constexpr Index cycle_frames = 2 * (hold_frames + shuffle_frames);
+constexpr Serial turn_ns = 250'000'000;
+constexpr Serial hold_ns = 600'000'000;
+constexpr Serial half_cycle_ns = hold_ns + scramble_count * turn_ns;
+constexpr Serial cycle_ns = 2 * half_cycle_ns;
 constexpr Scalar pi = 3.14159265358979323846;
 
 struct Vec3 {
@@ -103,9 +103,9 @@ struct Cube {
 
 struct Turn {
     Move move;
-    Index frame{};
+    Serial elapsed_ns{};
     auto rotation() const -> Rotation {
-        const auto t = Scalar(frame) / turn_frames;
+        const auto t = Scalar(elapsed_ns) / turn_ns;
         const auto eased = t * t * (3 - 2 * t);
         return Rotation::from_angle(move.axis, eased * move.direction * pi / 2);
     }
@@ -126,13 +126,13 @@ struct Sequence {
         }
     }
 
-    auto turn(Index tick) const -> Option<Turn> {
-        const auto undo = tick >= hold_frames + shuffle_frames;
-        const auto offset = tick % (hold_frames + shuffle_frames);
-        if (offset < hold_frames) return None();
-        const auto slot = (offset - hold_frames) / turn_frames;
+    auto turn(Serial time) const -> Option<Turn> {
+        const auto undo = time >= half_cycle_ns;
+        const auto offset = time % half_cycle_ns;
+        if (offset < hold_ns) return None();
+        const auto slot = (offset - hold_ns) / turn_ns;
         const auto move = undo ? moves[scramble_count - 1 - slot].inverse() : moves[slot];
-        return Some(Turn{move, (offset - hold_frames) % turn_frames});
+        return Some(Turn{move, (offset - hold_ns) % turn_ns});
     }
 };
 
@@ -240,21 +240,25 @@ struct CubePainter {
         Sequence sequence;
         Cube cube;
         Orbit orbit;
-        Index tick{};
+        Serial elapsed_ns{};
+        CanvasPlayback playback;
         Option<Drag> drag;
-        UiSession *session{};
         UiId node;
         Option<MotionId> driver;
 
-        auto sample(MotionContext &clock, FrameTiming) -> Result<MotionStatus, MotionError> {
+        auto sample(MotionContext &clock, FrameTiming timing) -> Result<MotionStatus, MotionError> {
             if (!options.playing) return Ok(MotionStatus::Idle);
-            auto active = sequence.turn(tick);
-            if (active && active->frame + 1 == turn_frames) cube.commit(active->move);
-            tick = (tick + 1) % cycle_frames;
-            if (session->document().invalidate_paint(node).is_err()) return Err(MotionError::Unavailable);
-            auto scheduled = clock.request_tick(clock.now_ns() + 16'666'667);
-            if (scheduled.is_err()) return Err(scheduled.unwrap_err());
-            return Ok(MotionStatus::Running);
+            // A complete shuffle and its inverse leave every cubie unchanged.
+            auto remaining = playback.advance(timing) % cycle_ns;
+            while (remaining) {
+                const auto active = sequence.turn(elapsed_ns);
+                const auto boundary = active ? turn_ns - active->elapsed_ns : hold_ns - elapsed_ns % half_cycle_ns;
+                const auto delta = rstd::min(remaining, boundary);
+                if (active && delta == boundary) cube.commit(active->move);
+                elapsed_ns = (elapsed_ns + delta) % cycle_ns;
+                remaining -= delta;
+            }
+            return paint_canvas_frame(clock, node);
         }
 
         void handle(EventContext &context, const RoutedEvent &event) {
@@ -296,7 +300,7 @@ struct CubePainter {
             canvas.clip(stage);
             const Camera camera(orbit, size);
             draw_platform(canvas, size, camera);
-            draw_cube(canvas, cube, camera, sequence.turn(tick));
+            draw_cube(canvas, cube, camera, sequence.turn(elapsed_ns));
             canvas.restore();
             canvas.border(stage, 1, stage_edge);
             return Ok(empty{});
@@ -304,7 +308,6 @@ struct CubePainter {
 
         auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node> receiver)
             -> cx::ComposeResult<cx::EffectLease> {
-            session = &context.session();
             node = context.target();
             auto registered = context.session().motion().bind(rstd::move(receiver));
             if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
@@ -319,7 +322,7 @@ struct CubePainter {
 
     auto create() const -> cx::ComposeResult<Node> {
         return Ok(Node { options, recording, Sequence(options.scramble), Cube {}, Orbit {},
-                         options.scramble && options.playing ? hold_frames : Index {} });
+                         options.scramble && options.playing ? hold_ns : Serial {} });
     }
 
     auto update(Node &state, cx::BehaviorContext &context) const -> cx::ComposeResult<empty> {
@@ -328,11 +331,13 @@ struct CubePainter {
         const auto resume = options.playing && !state.options.playing;
         if (resume && state.driver && context.session().motion().request(*state.driver).is_err())
             return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
+        if (resume) state.playback.pause();
         state.options = options;
         if (reset || scramble) {
             state.cube = Cube{};
             state.sequence = Sequence(options.scramble);
-            state.tick = reset ? 0 : hold_frames;
+            state.playback.pause();
+            state.elapsed_ns = reset ? 0 : hold_ns;
         }
         if (reset) state.orbit = Orbit{};
         return Ok(empty {});

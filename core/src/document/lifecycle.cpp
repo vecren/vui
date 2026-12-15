@@ -137,7 +137,7 @@ auto UiDocument::cancel_mutations() -> Result<Vec<MutationResult>, UiError> {
     return Ok(rstd::move(results));
 }
 
-auto UiDocument::flush_mutations() -> Result<Vec<MutationResult>, UiError> {
+auto UiDocument::flush_mutations(MutationReporting reporting) -> Result<Vec<MutationResult>, UiError> {
     if (routing_ || draining_ || animation_dispatching_ || (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);
     apply_phase_invalidations();
@@ -146,7 +146,10 @@ auto UiDocument::flush_mutations() -> Result<Vec<MutationResult>, UiError> {
     Vec<MutationResult> results;
     for (auto &mutation : pending) {
         auto result = mutation->apply(*this);
-        results.push({ mutation->id, result.is_err() ? Some(result.unwrap_err()) : None<UiError>() });
+        if (result.is_err())
+            results.push({ mutation->id, Some(result.unwrap_err()) });
+        else if (reporting == MutationReporting::All)
+            results.push({ mutation->id, {} });
     }
     draining_ = false;
     return Ok(rstd::move(results));

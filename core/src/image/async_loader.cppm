@@ -1,4 +1,5 @@
 export module vui:image.async_loader;
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 import :image.animation;
 import :image.loader;
 import :image.reader;
@@ -168,3 +169,4 @@ class AsyncImageLoader {
     auto stats() const -> ImageLoaderStats;
 };
 } // namespace vui
+#endif

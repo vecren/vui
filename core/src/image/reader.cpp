@@ -2,6 +2,7 @@ module;
 #include <rstd/macro.hpp>
 
 module vui;
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 import :image.animation;
 import :image.reader;
 import liimage;
@@ -254,3 +255,4 @@ auto ImageReader::read(ref<rstd::path::Path> path) const -> Result<ImageData, Im
     return Ok(rstd::move(frame.image));
 }
 } // namespace vui
+#endif

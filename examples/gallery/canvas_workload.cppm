@@ -147,18 +147,15 @@ struct CanvasPainter {
         cx::Borrowed<CanvasRecording> recording;
         Vec<Particle> particles;
         ImageData sprite{examples::make_sample_image()};
-        UiDocument *document{};
         UiId node;
         Option<MotionId> driver;
-        Serial step{};
+        CanvasPlayback playback;
+        Serial elapsed_ns{};
 
-        auto sample(MotionContext &clock, FrameTiming) -> Result<MotionStatus, MotionError> {
+        auto sample(MotionContext &clock, FrameTiming timing) -> Result<MotionStatus, MotionError> {
             if (!playing) return Ok(MotionStatus::Idle);
-            ++step;
-            if (document->invalidate_paint(node).is_err()) return Err(MotionError::Unavailable);
-            auto scheduled = clock.request_tick(clock.now_ns() + 16'666'667);
-            if (scheduled.is_err()) return Err(scheduled.unwrap_err());
-            return Ok(MotionStatus::Running);
+            elapsed_ns += playback.advance(timing);
+            return paint_canvas_frame(clock, node);
         }
 
         auto draw(ModifierDrawContext &modifier) -> Result<empty, UiError> {
@@ -171,7 +168,7 @@ struct CanvasPainter {
             canvas.fill(stage, {0.009f, 0.016f, 0.023f, 1});
             canvas.save();
             canvas.clip(stage);
-            const auto time = Scalar(step) / 60;
+            const auto time = Scalar(elapsed_ns) / 1e9;
             constexpr Color accents[]{
                 {.036f, .27f, .23f, .42f}, {.17f, .08f, .30f, .42f},
                 {.32f, .091f, .057f, .42f}, {.23f, .22f, .095f, .42f},
@@ -206,7 +203,6 @@ struct CanvasPainter {
 
         auto attach(cx::BehaviorContext &context, rstd::rc::Weak<Node> receiver)
             -> cx::ComposeResult<cx::EffectLease> {
-            document = &context.document();
             node = context.target();
             auto registered = context.session().motion().bind(rstd::move(receiver));
             if (registered.is_err()) return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
@@ -228,6 +224,7 @@ struct CanvasPainter {
         const auto resume = playing && !state.playing;
         if (resume && state.driver.is_some() && context.session().motion().request(*state.driver).is_err())
             return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(UiError::InvalidValue)));
+        if (resume) state.playback.pause();
         if (state.count != count) state.particles = make_particles(count);
         state.count = count;
         state.playing = playing;
@@ -253,7 +250,11 @@ constexpr CanvasChoice<CanvasScene> canvas_scenes[]{
     {"Gradient"_str, CanvasScene::Gradient},
     {"Painting"_str, CanvasScene::Painting},
     {"SVG"_str, CanvasScene::Svg},
+#if LITO_FEAT_WEBGPU
+    {"WGSL"_str, CanvasScene::Spirv},
+#else
     {"SPIR-V"_str, CanvasScene::Spirv},
+#endif
 };
 constexpr CanvasChoice<SvgSample> svg_samples[]{
     {"Fill"_str, SvgSample::Fill},           {"Caps"_str, SvgSample::Caps},     {"Joins"_str, SvgSample::Joins},
@@ -295,6 +296,18 @@ auto canvas_menu(ref<str> title, const CanvasChoice<Value> (&choices)[Count], Va
     return select_menu(title, current, rstd::move(items));
 }
 } // namespace
+
+auto canvas_title(const CanvasOptions &options) -> String {
+    for (const auto &scene : canvas_scenes) {
+        if (scene.value != options.scene) continue;
+        if (options.scene == CanvasScene::Svg)
+            for (const auto &sample : svg_samples)
+                if (sample.value == options.svg.sample)
+                    return rstd::format("{} · {}", scene.label, sample.label);
+        return String::make(scene.label);
+    }
+    return {};
+}
 
 [[vui::compose]]
 auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borrowed<CanvasRecording> recording,

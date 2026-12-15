@@ -1,6 +1,7 @@
 export module vui:paint;
 export import :paint.layer;
 export import :paint.gradient;
+export import :paint.gradient_buffer;
 export import :paint.path;
 export import :paint.path_clip;
 export import :paint.rounded_polygon;

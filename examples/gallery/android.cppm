@@ -14,6 +14,7 @@ class AndroidGallery final : public host::AndroidApplication {
     auto configure(UiSession &session) -> Result<empty, UiError> override {
         set_system_bar_icons(host::AndroidSystemBarIcons::Light, host::AndroidSystemBarIcons::Light);
         session.input().set_navigation(TabNavigation{});
+        if (auto installed = host::install_system_text(session.document()); !installed) return installed;
         return gallery_.mount();
     }
 

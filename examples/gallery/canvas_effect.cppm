@@ -1,8 +1,10 @@
 export module vui.examples.gallery:canvas_effect;
+#if !LITO_FEAT_WEBGPU
 import :canvas_effect_shader;
+#endif
+import vui.render.effect;
 import :style;
 import vui.compose;
-import vui.render.effect;
 import rstd;
 
 namespace examples::gallery::detail {
@@ -83,13 +85,25 @@ struct EffectDemo {
 };
 
 auto make_demo() -> Result<EffectDemo, EffectError> {
+    constexpr EffectLayout layout{.abi_version = 1, .sampler_count = 1, .params_bytes = mirror_params_bytes};
+#if LITO_FEAT_WEBGPU
+    constexpr auto shader = R"wgsl(
+fn mirror(uv: vec2f) -> vec4f {
+    let src = vui_sample_0(uv);
+    let reflected = vui_sample_0(vec2f(1.0 - uv.x, uv.y));
+    return mix(src, reflected.bgra, vui_params[0].x);
+}
+)wgsl"_str;
+    auto loaded = load_wgsl_effect({.source = shader, .entry_point = "mirror"_str, .layout = layout});
+#else
     const auto words =
         slice<Index>::from_raw_parts(mirror_spirv.words, usize(sizeof(mirror_spirv.words) / sizeof(Index)));
     auto loaded =
         load_spirv_effect({.words = words,
                            .entry_point = "main"_str,
-                           .layout = {.abi_version = 1, .sampler_count = 1, .params_bytes = mirror_params_bytes},
+                           .layout = layout,
                            .debug_name = "example mirror"_str});
+#endif
     if (loaded.is_err())
         return Err(loaded.unwrap_err());
     auto program = loaded.unwrap();
