@@ -25,7 +25,7 @@ class PaddingValues {
         return result;
     }
     auto is_measured() const -> bool { return source_ && !source_.get()->value; }
-    friend auto operator==(const PaddingValues &a, const PaddingValues &b) -> bool {
+    friend auto operator==(const PaddingValues &a, const PaddingValues &b) noexcept -> bool {
         if (!a.source_ || !b.source_)
             return !a.source_ && !b.source_ && a.fixed_ == b.fixed_;
         return a.source_.get() == b.source_.get() ||

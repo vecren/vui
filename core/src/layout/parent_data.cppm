@@ -35,10 +35,8 @@ class ParentData {
 
         auto equal(const Value &other) const -> bool override {
             const auto &right = static_cast<const Stored &>(other).value;
-            if constexpr (rstd::Impled<T, rstd::cmp::PartialEq<T>>)
-                return rstd::as<rstd::cmp::PartialEq<T>>(value).eq(right);
-            else if constexpr (requires { { value == right } -> rstd::mtp::convertible_to<bool>; })
-                return value == right;
+            if constexpr (rstd::cmp::EqualityComparable<T>)
+                return rstd::cmp::eq(value, right);
             else
                 return false;
         }

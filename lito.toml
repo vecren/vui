@@ -30,7 +30,8 @@ vui-compose-plugin = "0.1.2"
 vui-render = "0.1.2"
 vui-host = "0.1.2"
 bindgento = "0.1.0"
-rstd-std = { version = "0.1.5" }
+rstd-std = { version = "0.1.21" }
+rstd-macro = { version = "0.1.21" }
 rstd-log = { version = "0.1.5" }
 rstd-bench = { version = "0.1.12" }
 licolor = { version = "0.1.0" }

@@ -11,8 +11,7 @@ struct ParentDataElement {
 
     auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
     auto update(Node &, BehaviorContext &) const -> ComposeResult<empty> { return Ok(empty {}); }
-    auto eq(const ParentDataElement &other) const -> bool { return data == other.data; }
-    auto ne(const ParentDataElement &other) const -> bool { return !eq(other); }
+    auto operator==(const ParentDataElement &) const -> bool = default;
     void modify_parent_data(ParentData &target) const { target.merge(data); }
 };
 }

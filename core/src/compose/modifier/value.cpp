@@ -8,14 +8,12 @@ using rstd::cmp::max;
 using rstd::cmp::min;
 using vui::compose::detail::make_composition_rc;
 
-namespace vui::compose {
-namespace {
-struct PreferredSize {
+namespace vui::compose::detail {
+struct [[pmacro::derive("rstd::PartialEq")]] PreferredSize {
     using Node = PreferredSize;
-    Option<Scalar> width, height;
+    Option<Scalar> width;
+    Option<Scalar> height;
 
-    auto eq(const PreferredSize &other) const noexcept -> bool { return width == other.width && height == other.height; }
-    auto ne(const PreferredSize &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
         node = *this;
@@ -31,14 +29,13 @@ struct PreferredSize {
     }
 };
 
-struct Padding {
+struct [[pmacro::derive("rstd::PartialEq")]] Padding {
     using Node = Padding;
     PaddingValues values;
+    [[pmacro::helper("rstd::PartialEq", skip)]]
     Insets insets;
 
     auto extent() const -> Size { return { insets.left + insets.right, insets.top + insets.bottom }; }
-    auto eq(const Padding &other) const noexcept -> bool { return values == other.values; }
-    auto ne(const Padding &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
         node.values = values;
@@ -81,13 +78,11 @@ struct Padding {
     }
 };
 
-struct ConsumeInsets {
+struct [[pmacro::derive("rstd::PartialEq")]] ConsumeInsets {
     using Node = ConsumeInsets;
     PaddingValues values;
     bool window;
 
-    auto eq(const ConsumeInsets &other) const noexcept -> bool { return window == other.window && values == other.values; }
-    auto ne(const ConsumeInsets &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
         node = *this;
@@ -107,13 +102,11 @@ struct ConsumeInsets {
     }
 };
 
-struct Background {
+struct [[pmacro::derive("rstd::PartialEq")]] Background {
     using Node = Background;
     Color color;
     Scalar radius;
 
-    auto eq(const Background &other) const noexcept -> bool { return color == other.color && radius == other.radius; }
-    auto ne(const Background &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
         node = *this;
@@ -128,16 +121,12 @@ struct Background {
     }
 };
 
-struct ClipShape {
+struct [[pmacro::derive("rstd::PartialEq")]] ClipShape {
     using Node = ClipShape;
     static constexpr bool auto_invalidate = false;
     Shape shape;
     bool fill_bounds {};
 
-    auto eq(const ClipShape &other) const noexcept -> bool {
-        return fill_bounds == other.fill_bounds && shape == other.shape;
-    }
-    auto ne(const ClipShape &other) const noexcept -> bool { return !eq(other); }
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &context) const -> ComposeResult<empty> {
         node = *this;
@@ -160,8 +149,9 @@ struct ClipShape {
         return context.place_content({ bounds, size, {} });
     }
 };
-}
+} // namespace vui::compose::detail
 
+namespace vui::compose {
 auto Modifier::writable() -> MemoryVector<BehaviorDeclaration> & {
     if (!declarations_)
         declarations_ = make_composition_rc<MemoryVector<BehaviorDeclaration>>(detail::composition_allocator());
@@ -204,21 +194,21 @@ auto Modifier::width(Scalar value) const & -> Modifier { return clone().width(va
 auto Modifier::width(Scalar value) && -> Modifier {
     if (!finite(value) || value < 0)
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(PreferredSize { Some(value), {} });
+    return rstd::move(*this).then(detail::PreferredSize { Some(value), {} });
 }
 
 auto Modifier::height(Scalar value) const & -> Modifier { return clone().height(value); }
 auto Modifier::height(Scalar value) && -> Modifier {
     if (!finite(value) || value < 0)
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(PreferredSize { {}, Some(value) });
+    return rstd::move(*this).then(detail::PreferredSize { {}, Some(value) });
 }
 
 auto Modifier::size(Size value) const & -> Modifier { return clone().size(value); }
 auto Modifier::size(Size value) && -> Modifier {
     if (!value.valid())
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(PreferredSize { Some(value.width), Some(value.height) });
+    return rstd::move(*this).then(detail::PreferredSize { Some(value.width), Some(value.height) });
 }
 
 auto Modifier::padding(Scalar amount) const & -> Modifier { return clone().padding(amount); }
@@ -235,41 +225,41 @@ auto Modifier::padding(Insets insets) && -> Modifier {
 
 auto Modifier::padding(PaddingValues values) const & -> Modifier { return clone().padding(rstd::move(values)); }
 auto Modifier::padding(PaddingValues values) && -> Modifier {
-    return rstd::move(*this).then(Padding { rstd::move(values), {} });
+    return rstd::move(*this).then(detail::Padding { rstd::move(values), {} });
 }
 
 auto Modifier::consume_window_insets(Insets insets) const & -> Modifier { return clone().consume_window_insets(insets); }
 auto Modifier::consume_window_insets(Insets insets) && -> Modifier {
     if (!insets.valid_padding())
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(ConsumeInsets { PaddingValues(insets), true });
+    return rstd::move(*this).then(detail::ConsumeInsets { PaddingValues(insets), true });
 }
 
 auto Modifier::consume_window_insets(PaddingValues padding) const & -> Modifier {
     return clone().consume_window_insets(rstd::move(padding));
 }
 auto Modifier::consume_window_insets(PaddingValues padding) && -> Modifier {
-    return rstd::move(*this).then(ConsumeInsets { rstd::move(padding), false });
+    return rstd::move(*this).then(detail::ConsumeInsets { rstd::move(padding), false });
 }
 
 auto Modifier::background(Color color, Scalar radius) const & -> Modifier { return clone().background(color, radius); }
 auto Modifier::background(Color color, Scalar radius) && -> Modifier {
     if (!color.valid() || !finite(radius) || radius < 0)
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(Background { color, radius });
+    return rstd::move(*this).then(detail::Background { color, radius });
 }
 
 auto Modifier::clip(Scalar radius) const & -> Modifier { return clone().clip(radius); }
 auto Modifier::clip(Scalar radius) && -> Modifier {
     if (!finite(radius) || radius < 0)
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(ClipShape { Shape::rounded_rect({}, radius), true });
+    return rstd::move(*this).then(detail::ClipShape { Shape::rounded_rect({}, radius), true });
 }
 
 auto Modifier::clip(Shape shape) const & -> Modifier { return clone().clip(shape); }
 auto Modifier::clip(Shape shape) && -> Modifier {
     if (!shape.valid())
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(ClipShape { shape });
+    return rstd::move(*this).then(detail::ClipShape { shape });
 }
 } // namespace vui::compose

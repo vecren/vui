@@ -513,12 +513,9 @@ auto Cell<T>::set(T value) -> Result<empty, StateError> {
                               : Result<empty, StateError>(Ok(empty {}));
 }
 struct ValueEqual {
-    template <class T>
-    auto operator()(const T &a, const T &b) const -> bool {
-        if constexpr (requires { a.as_str(); })
-            return a.as_str() == b.as_str();
-        else
-            return a == b;
+    template <rstd::cmp::EqualityComparable T>
+    auto operator()(const T &a, const T &b) const noexcept(noexcept(rstd::cmp::eq(a, b))) -> bool {
+        return rstd::cmp::eq(a, b);
     }
 };
 template <class T, class Equal>

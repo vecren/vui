@@ -11,10 +11,8 @@ using DrawCacheValue = typename decltype(rstd::mtp::declval<const Build &>()(Siz
 
 template <class Callback>
 auto equal_draw_cache_callback(const Callback &left, const Callback &right) -> bool {
-    if constexpr (rstd::Impled<Callback, rstd::cmp::PartialEq<Callback>>)
-        return rstd::as<rstd::cmp::PartialEq<Callback>>(left).eq(right);
-    else if constexpr (requires { { left == right } -> rstd::mtp::convertible_to<bool>; })
-        return left == right;
+    if constexpr (rstd::cmp::EqualityComparable<Callback>)
+        return rstd::cmp::eq(left, right);
     else
         return false;
 }

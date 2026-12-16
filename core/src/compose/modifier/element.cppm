@@ -52,8 +52,8 @@ struct ModifierNodeElementModel final : ErasedModifierNodeElement {
     explicit ModifierNodeElementModel(T element) : value(rstd::move(element)) {}
     auto type() const -> rstd::any::TypeId override { return rstd::any::TypeId::of<T>(); }
     auto equivalent(const ErasedModifierNodeElement &other) const -> bool override {
-        if constexpr (rstd::Impled<T, rstd::cmp::PartialEq<T>>)
-            return other.type() == type() && rstd::as<rstd::cmp::PartialEq<T>>(value).eq(static_cast<const ModifierNodeElementModel &>(other).value);
+        if constexpr (rstd::cmp::EqualityComparable<T>)
+            return other.type() == type() && rstd::cmp::eq(value, static_cast<const ModifierNodeElementModel &>(other).value);
         else
             return false;
     }

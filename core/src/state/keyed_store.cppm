@@ -8,8 +8,8 @@ export namespace vui::state {
 struct StoreObservationLease {
     virtual ~StoreObservationLease() = default;
 };
-template <class K, class V, class Hash = rstd::hash::RandomState, class KeyEqual = ValueEqual,
-          class Equal = ValueEqual>
+template <class K, class V, class Hash = rstd::hash::RandomState,
+          class KeyEqual = ::alloc::collections::DefaultHashEqual<K>, class Equal = ValueEqual>
 class KeyedStore {
   public:
     using Key = K;

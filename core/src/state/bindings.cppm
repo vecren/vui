@@ -330,8 +330,8 @@ struct ReadStateSlot final : StateBindingSlot {
         if (value.is_err())
             return Err(value.unwrap_err());
         last_error = None();
-        if constexpr (requires(const Value &a, const Value &b) { a == b; })
-            if (applied && previous && *previous == *value)
+        if constexpr (rstd::cmp::EqualityComparable<Value>)
+            if (applied && previous && rstd::cmp::eq(*previous, *value))
                 return Ok(false);
         prepared.insert(rstd::move(value).unwrap());
         return Ok(true);
@@ -341,7 +341,7 @@ struct ReadStateSlot final : StateBindingSlot {
         auto value = prepared.take().unwrap();
         applied = true;
         auto result = apply(context, static_cast<const Value &>(value));
-        if constexpr (requires(const Value &a, const Value &b) { a == b; })
+        if constexpr (rstd::cmp::EqualityComparable<Value>)
             if (!cancelled && applied && result.is_ok())
                 previous.insert(rstd::move(value));
         return result;

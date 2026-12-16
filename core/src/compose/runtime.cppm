@@ -841,7 +841,10 @@ class PrepareContext {
         const auto &previous = element_data(draft_.instance->element).adapter;
         if (!previous || previous->type != rstd::any::TypeId::of<T>())
             return false;
-        return *static_cast<const T *>(previous->value.deref().as_raw_ptr()) == config;
+        if constexpr (rstd::cmp::EqualityComparable<T>)
+            return rstd::cmp::eq(*static_cast<const T *>(previous->value.deref().as_raw_ptr()), config);
+        else
+            return false;
     }
     void style(UiNodeRef id, NodeStyle value);
     template <class T>

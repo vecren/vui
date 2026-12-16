@@ -176,8 +176,7 @@ struct AnimateContentSize {
     using Node = ContentSizeNode;
     ContentSizeAnimation animation;
 
-    auto eq(const AnimateContentSize &other) const -> bool { return animation == other.animation; }
-    auto ne(const AnimateContentSize &other) const -> bool { return !eq(other); }
+    auto operator==(const AnimateContentSize &) const -> bool = default;
     auto create() const -> ComposeResult<Node> { return Ok(Node { .animation = animation }); }
     auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
         if (node.animation.axis != animation.axis || !animation.enabled || !animation.duration_ns)

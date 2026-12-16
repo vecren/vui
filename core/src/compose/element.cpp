@@ -27,8 +27,7 @@ struct SemanticsModifier {
     SemanticsPatch patch;
     SemanticsMerge merge;
 
-    auto eq(const SemanticsModifier &other) const noexcept -> bool { return patch == other.patch && merge == other.merge; }
-    auto ne(const SemanticsModifier &other) const noexcept -> bool { return !eq(other); }
+    auto operator==(const SemanticsModifier &) const -> bool = default;
     auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
     auto update(Node &, BehaviorContext &context) const -> ComposeResult<empty> {
         auto described = context.session().semantics().set_modifier(context.target(), context.role(), patch.clone(), merge);
@@ -362,8 +361,7 @@ struct ChildPlacement {
     T value;
     auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
     auto update(Node &, BehaviorContext &) const -> ComposeResult<empty> { return Ok(empty {}); }
-    auto eq(const ChildPlacement &other) const -> bool { return key == other.key && value == other.value; }
-    auto ne(const ChildPlacement &other) const -> bool { return !eq(other); }
+    auto operator==(const ChildPlacement &) const -> bool = default;
     void modify_parent_data(ParentData &data) const {
         // Parent data is collected inside-out. The last scoped request wins.
         if (!data.get(*key))

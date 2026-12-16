@@ -7,7 +7,11 @@ export namespace vui::compose {
 template <class T>
 struct StableValue {
     T value;
-    friend auto operator==(const StableValue &, const StableValue &) -> bool = default;
+    friend constexpr auto operator==(const StableValue &a, const StableValue &b)
+        noexcept(rstd::cmp::NothrowEqualityComparable<T>) -> bool
+        requires rstd::cmp::EqualityComparable<T> {
+        return rstd::cmp::eq(a.value, b.value);
+    }
 };
 template <class T>
 class Borrowed {
@@ -45,9 +49,7 @@ inline constexpr bool input_stable<String> = true;
 template <>
 inline constexpr bool input_stable<Key> = true;
 template <class T>
-inline constexpr bool input_stable<StableValue<T>> = requires(const T &a, const T &b) {
-    { a == b } -> rstd::mtp::convertible_to<bool>;
-};
+inline constexpr bool input_stable<StableValue<T>> = rstd::cmp::EqualityComparable<T>;
 template <class T, class A>
 auto retain(A &&value) -> T {
     if constexpr (rstd::mtp::init<T, A &&>)
@@ -65,12 +67,7 @@ struct InstanceEquality {
 template <class T>
 struct ParameterEquality {
     static constexpr bool comparable = compiler::input_stable<T>;
-    static auto equal(const T &a, const T &b) -> bool {
-        if constexpr (rstd::Impled<T, rstd::cmp::PartialEq<T>>)
-            return rstd::as<rstd::cmp::PartialEq<T>>(a).eq(b);
-        else
-            return a == b;
-    }
+    static auto equal(const T &a, const T &b) -> bool { return rstd::cmp::eq(a, b); }
 };
 // Keep the backing storage alive for as long as its identity is a dependency.
 namespace compiler {

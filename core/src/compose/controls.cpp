@@ -162,7 +162,7 @@ auto configure_click_focus(BehaviorContext &context, ButtonOptions options) -> C
     return Ok(empty {});
 }
 
-struct NativeButtonModifier {
+struct [[pmacro::derive("rstd::PartialEq")]] NativeButtonModifier {
     struct Node {
         static constexpr bool hit_test_at_modifier = true;
         ButtonOptions options;
@@ -203,8 +203,6 @@ struct NativeButtonModifier {
         node.options = options;
         return Ok(empty {});
     }
-    auto eq(const NativeButtonModifier &other) const noexcept -> bool { return style == other.style && options == other.options; }
-    auto ne(const NativeButtonModifier &other) const noexcept -> bool { return !eq(other); }
 };
 
 struct ClickableModifier {
