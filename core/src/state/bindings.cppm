@@ -283,12 +283,16 @@ class UiStateBindings {
         return None();
     }
     void sweep() {
+        bool expired {};
         for (auto &slot : owner_.get()->slots)
-            if (!slot->active())
+            if (!slot->active()) {
                 slot.get()->cancel();
-        owner_.get()->slots.retain([](const auto &slot) {
-            return slot->active();
-        });
+                expired = true;
+            }
+        if (expired)
+            owner_.get()->slots.retain([](const auto &slot) {
+                return slot->active();
+            });
         owner_.get()->stats.active = owner_->slots.len();
     }
 
@@ -340,7 +344,7 @@ class UiStateBindings {
         if (!owner_->open || !document_lifetime_.alive())
             return false;
         for (auto &slot : owner_->slots)
-            if (slot->active() && slot->pending && slot->ready())
+            if (slot->pending && slot->ready())
                 return true;
         return false;
     }
@@ -365,6 +369,8 @@ class UiStateBindings {
                     groups.push(slot->graph());
             }
         StateDrainResult result;
+        if (groups.is_empty())
+            return Ok(result);
         for (auto group : groups) {
             if (!strict && result.groups >= group_budget)
                 break;
@@ -376,7 +382,7 @@ class UiStateBindings {
             Vec<Rc<StateBindingSlot>> active, properties;
             Vec<Prepared> staged;
             for (auto &slot : owner_->slots)
-                if (slot->active() && slot->pending && slot->ready() && slot->graph().id() == group.id())
+                if (slot->pending && slot->ready() && slot->graph().id() == group.id())
                     active.push(slot.clone());
             auto started = state::begin_read(group);
             if (started.is_err()) {

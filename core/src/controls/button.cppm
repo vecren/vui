@@ -90,9 +90,13 @@ class ButtonState {
         return style_ == style && options_ == options && original_background_ == background &&
                original_radius_ == radius;
     }
-    void configure_prepared(ButtonStyle style, ButtonOptions options, Color background, Scalar radius) {
-        if (!options.activation_enabled && (pointer_ || key_))
+    void suppress_pending_click() {
+        if (pointer_ || key_)
             suppress_release_ = true;
+    }
+    void configure_prepared(ButtonStyle style, ButtonOptions options, Color background, Scalar radius) {
+        if (!options.activation_enabled)
+            suppress_pending_click();
         style_ = style;
         options_ = options;
         original_background_ = background;

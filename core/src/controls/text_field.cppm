@@ -106,6 +106,7 @@ class TextFieldState {
     auto show_text() -> Result<empty, UiError>;
     void update_surrounding(const TextEditState &value, bool resend = false);
     auto observe() -> Result<empty, TextFieldError>;
+    auto replace_model(const TextEdit &edit) -> Result<empty, TextFieldError>;
     auto configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options)
         -> Result<empty, TextFieldError>;
     auto caret_visible() const -> bool;
@@ -164,6 +165,8 @@ class TextFieldState {
         return edited_.connect(registry, rstd::move(callback));
     }
     auto bind(UiSession &session, UiId id) -> Result<empty, TextFieldError>;
+    auto set_read_only(bool read_only) -> Result<empty, TextFieldError>;
+    auto reset_model(ref<str> text) -> Result<empty, TextFieldError>;
     auto configure(const TextEdit &edit, TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options,
                    ref<str> semantic_label) -> Result<empty, TextFieldError>;
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError>;

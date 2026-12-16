@@ -401,6 +401,30 @@ auto TextFieldState::observe() -> Result<empty, TextFieldError> {
     return Ok(empty {});
 }
 
+auto TextFieldState::set_read_only(bool read_only) -> Result<empty, TextFieldError> {
+    if (!session_)
+        return Err(TextFieldError { .ui = Some(UiError::InvalidId) });
+    if (options_.read_only == read_only)
+        return Ok(empty {});
+    if (read_only) {
+        paste_request_ = None();
+        paste_version_ = None();
+        if (write_cut_) {
+            write_request_ = None();
+            write_version_ = None();
+        }
+        auto cancelled = edit_.cancel_composition();
+        if (cancelled.is_err())
+            return Err(TextFieldError { .edit = Some(cancelled.unwrap_err()) });
+    }
+    options_.read_only = read_only;
+    reset_blink();
+    auto changed = session_->document().invalidate_layout(id_);
+    if (changed.is_err())
+        return Err(TextFieldError { .ui = Some(changed.unwrap_err()) });
+    return Ok(empty {});
+}
+
 auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeholder, TextFieldOptions options)
     -> Result<empty, TextFieldError> {
     auto &ui = session_->document();
@@ -420,7 +444,7 @@ auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeho
          { ui.set_text_color(label_, appearance.text), ui.set_text_color(placeholder_, appearance.placeholder), ui.set_text(placeholder_, placeholder) })
         if (result.is_err())
             return checked(result);
-    const bool layout_changed = options_.read_only != options.read_only || options_.min_lines != options.min_lines ||
+    const bool layout_changed = options_.min_lines != options.min_lines ||
                                 options_.max_lines != options.max_lines || caret_width_ != appearance.caret_width;
     const bool paint_changed = selection_color_ != appearance.selection || caret_color_ != appearance.caret ||
                                composition_color_ != appearance.composition ||
@@ -432,8 +456,7 @@ auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeho
             return Err(TextFieldError { .ui = Some(UiError::Limit) });
         motion_ = motion.unwrap();
     }
-    const bool restart_blink =
-        caret_blink_rate_ != appearance.caret_blink_rate || options_.read_only != options.read_only;
+    const bool restart_blink = caret_blink_rate_ != appearance.caret_blink_rate;
     if (auto changed = checked(ui.set_text_input_action(id_, options.input_action)); changed.is_err())
         return changed;
     if (options_.secure != options.secure) {
@@ -446,17 +469,8 @@ auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeho
         vertical_cursor_x_ = None();
         caret_affinity_ = TextAffinity::Downstream;
     }
-    if (!options_.read_only && options.read_only) {
-        paste_request_ = None();
-        paste_version_ = None();
-        if (write_cut_) {
-            write_request_ = None();
-            write_version_ = None();
-        }
-        auto cancelled = edit_.cancel_composition();
-        if (cancelled.is_err())
-            return Err(TextFieldError { .edit = Some(cancelled.unwrap_err()) });
-    }
+    if (auto changed = set_read_only(options.read_only); changed.is_err())
+        return changed;
     selection_color_ = appearance.selection;
     caret_color_ = appearance.caret;
     composition_color_ = appearance.composition;
@@ -511,6 +525,19 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
             update_surrounding(displayed_);
         return Ok(empty {});
     }
+    return replace_model(edit);
+}
+
+auto TextFieldState::reset_model(ref<str> text) -> Result<empty, TextFieldError> {
+    if (!session_)
+        return Err(TextFieldError { .ui = Some(UiError::InvalidId) });
+    auto fresh = TextEdit::create(text, edit_.options());
+    if (fresh.is_err())
+        return Err(TextFieldError { .edit = Some(fresh.unwrap_err()) });
+    return replace_model(*fresh);
+}
+
+auto TextFieldState::replace_model(const TextEdit &edit) -> Result<empty, TextFieldError> {
     auto cancelled = edit_.cancel_composition();
     if (cancelled.is_err())
         return Err(TextFieldError { .edit = Some(cancelled.unwrap_err()) });
