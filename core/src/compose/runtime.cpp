@@ -660,7 +660,7 @@ auto ComposeBuild::same_roots(const ComposeInstance &before, const ComposeDraft 
         return true;
     const auto count = [](const ComposeInstance &group) {
         return element_data(group.element).precompose ? usize() : group.id ? usize(1)
-                                                                    : group.roots.len();
+                                                                           : group.roots.len();
     };
     const auto at = [](const ComposeInstance &group, usize index) -> UiId {
         return group.id ? *group.id : group.roots[index];
@@ -896,7 +896,7 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
         if (auto previous = scope->instance.upgrade(); previous && previous->get()->output &&
                                                        element_data((*previous)->element).parameters &&
                                                        (!scope->dirty || (!build_.speculative && !draft_.precompose &&
-                                                                         scope->can_validate()))) {
+                                                                          scope->can_validate()))) {
             if (environment_.changed(scope->local_reads.as_slice())) {
                 reason = reason | RecomposeReason::LocalsChanged;
             } else {
@@ -2808,8 +2808,7 @@ auto ComposeBuild::evaluate_call(ComposeDraft &draft, bool &force, const Composi
         if (skip)
             ++skipped;
         const auto reason = draft.validated ? RecomposeReason::ObservedState : activation;
-        trace_scope(*scope.get(), data.source, skip ? RecomposeActivity::Skipped : RecomposeActivity::Visited,
-                    reason, data.precompose, &data);
+        trace_scope(*scope.get(), data.source, skip ? RecomposeActivity::Skipped : RecomposeActivity::Visited, reason, data.precompose, &data);
     }
     if (draft.scope)
         for (auto &action : (**draft.scope).actions)

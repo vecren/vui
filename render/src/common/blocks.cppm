@@ -168,7 +168,9 @@ class DrawBlocks {
             context_ = Some(rstd::move(key));
         }
         if (++epoch_ % 8 == 0)
-            blocks_.retain([&](Serial, const Block &block) { return epoch_ - block.used <= 8; });
+            blocks_.retain([&](Serial, const Block &block) {
+                return epoch_ - block.used <= 8;
+            });
     }
 
     auto get(Serial id) -> Block * {

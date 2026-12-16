@@ -55,7 +55,8 @@ auto detail::EffectProgramAccess::from_validated(EffectLayout layout, Source sou
 #endif
     auto entry_point = rstd::string::SmallStr::make_in(entry, allocator.clone());
     return EffectProgram(rstd::sync::Arc<EffectProgram::Data>::make_in(
-        rstd::move(allocator), EffectProgram::Data { layout, rstd::move(stored), rstd::move(entry_point) }));
+        rstd::move(allocator),
+        EffectProgram::Data { layout, rstd::move(stored), rstd::move(entry_point) }));
 }
 
 auto effect_params(const EffectProgram &program, Bytes uniforms) -> Result<EffectParams, EffectError> {

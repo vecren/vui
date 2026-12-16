@@ -2867,8 +2867,9 @@ static auto make_lazy_layout(LazyOptions options, LazyContent content, bool hori
     if (reference)
         viewport = rstd::move(viewport).reference(rstd::move(*reference));
     return with_semantics(
-        rstd::move(viewport),
-        { .role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection) }).modifier(modifier);
+               rstd::move(viewport),
+               { .role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection) })
+        .modifier(modifier);
 }
 
 auto lazy_column(LazyOptions options, LazyContent content) -> Element {

@@ -177,8 +177,7 @@ struct FrameEncoder {
         items.push(rstd::move(item));
     }
     void bitmap(Layer &layer, const auto &draw, const TextureInput &input, const detail::ResolvedDraw &at, Coverage clip, bool culled) {
-        image(layer, input, at.image_destination(draw, sx, sy), draw.source, at.transform, clip,
-              draw.tint, draw.sampling, draw.blend, draw.edges, draw.clamp_source, draw.radial, culled);
+        image(layer, input, at.image_destination(draw, sx, sy), draw.source, at.transform, clip, draw.tint, draw.sampling, draw.blend, draw.edges, draw.clamp_source, draw.radial, culled);
     }
 
     auto filter(Item item, ImageSlot source, ImageSlot other) -> ImageSlot {
@@ -351,8 +350,7 @@ struct FrameEncoder {
             auto texture = rstd_try(input.source.is_Image() ? textures.image(device, input.source.as_Image().data)
                                                             : textures.external(device, input.source.as_Frame().frame));
             const auto &mapping = texture.mapping;
-            effect_input(mat, { texture.slot, input.sampling, texture.options }, Row::uv(mapping.uv(input.source_pixels)),
-                         { mapping.decode_srgb ? 1. : 0., Scalar(mapping.shader_alpha()), mapping.needs_manual_linear(input.sampling) ? 1. : 0., 0 });
+            effect_input(mat, { texture.slot, input.sampling, texture.options }, Row::uv(mapping.uv(input.source_pixels)), { mapping.decode_srgb ? 1. : 0., Scalar(mapping.shader_alpha()), mapping.needs_manual_linear(input.sampling) ? 1. : 0., 0 });
         }
         auto material = rstd_try(effect_material(draw.program, draw.params, item, rstd::move(mat)));
         if (draw.backdrop) {
@@ -534,8 +532,7 @@ struct FrameEncoder {
         }
         const auto b = clip.bounds;
         item.clip = { b.left, b.top, b.right, b.bottom };
-        item.mask = { Scalar(clip.x.to_primitive()), Scalar(clip.y.to_primitive()),
-                      Scalar(clip.stride.to_primitive()), Scalar(clip.offset.to_primitive()) };
+        item.mask = { Scalar(clip.x.to_primitive()), Scalar(clip.y.to_primitive()), Scalar(clip.stride.to_primitive()), Scalar(clip.offset.to_primitive()) };
         if (!culled && !visible(item))
             return Ok(empty {});
         if (at.draw.is_Shape())
@@ -545,8 +542,7 @@ struct FrameEncoder {
     }
 
     auto encode_draws(const FramePlan &plan, Index pass, Layer &layer) -> Result<empty, JsError> {
-        return plan.for_each_draw_block(pass, [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement,
-                                                 Serial id, slice<ClipInstance> local_clips) -> Result<empty, JsError> {
+        return plan.for_each_draw_block(pass, [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement, Serial id, slice<ClipInstance> local_clips) -> Result<empty, JsError> {
             auto encode = [&](const detail::ResolvedDraw &at, WebDrawBlock *block) -> Result<empty, JsError> {
                 const auto &draw = at.draw;
                 const bool shape = draw.is_Shape() || draw.is_LinearWave() || draw.is_ShapeShadow();
@@ -574,7 +570,8 @@ struct FrameEncoder {
             };
             auto replay = [&](WebDrawBlock &block, bool first, bool culled) -> Result<empty, JsError> {
                 auto capture = first && !culled && block.cache_visibility
-                    ? detail::RetainedCull::capture(plan.clips(), placement, false) : None<detail::RetainedCull>();
+                                   ? detail::RetainedCull::capture(plan.clips(), placement, false)
+                                   : None<detail::RetainedCull>();
                 const auto surface = stats.surface_culled, clipped = stats.clip_culled;
                 const auto count = block.items.len();
                 const auto length = culled && !block.cull->all_visible ? block.cull->visible.len() : count;
@@ -595,8 +592,7 @@ struct FrameEncoder {
                     for (const auto end = n + run; n < end; ++n) {
                         const auto i = index(n);
                         auto &value = block.items[i];
-                        const detail::ResolvedDraw at { draws[i], placement.map_transform(value.transform),
-                                                        placement.map_clip(value.clip), placement.local_text_raster };
+                        const detail::ResolvedDraw at { draws[i], placement.map_transform(value.transform), placement.map_clip(value.clip), placement.local_text_raster };
                         if (!culled)
                             ++stats.resolved_items;
                         if (shapes)
@@ -610,22 +606,26 @@ struct FrameEncoder {
                         layer.add({ Shader::Shape }, begin.as_cast<u32>(), (items.len() - begin).as_cast<u32>());
                 }
                 if (capture) {
-                    detail::for_each_batch(capture->visible.len(),
-                        [&](usize i) -> const LocalItem & { return block.items[usize(capture->visible[i])]; },
-                        [](const LocalItem &a, const LocalItem &b) -> detail::BatchMatch {
-                            return { .pipeline = a.shape != no_clip && b.shape != no_clip };
-                        },
-                        [&](usize i, usize size) {
-                            if (size > usize(1))
-                                capture->batches.push({ Index(i.to_primitive()), Index(size.to_primitive()) });
-                        });
+                    detail::for_each_batch(capture->visible.len(), [&](usize i) -> const LocalItem & {
+                        return block.items[usize(capture->visible[i])];
+                    },
+                                           [](const LocalItem &a, const LocalItem &b) -> detail::BatchMatch {
+                                               return { .pipeline = a.shape != no_clip && b.shape != no_clip };
+                                           },
+                                           [&](usize i, usize size) {
+                                               if (size > usize(1))
+                                                   capture->batches.push({ Index(i.to_primitive()), Index(size.to_primitive()) });
+                                           });
                     capture->finish(count, stats.surface_culled - surface, stats.clip_culled - clipped);
                     block.cull = rstd::move(capture);
                 }
                 return Ok(empty {});
             };
-            return blocks.resolve<JsError>({ draws, placement, id, local_clips }, plan.clips(), true, false, stats,
-                                           [](const WebDrawBlock &) { return true; }, encode, replay);
+            return blocks.resolve<JsError>({ draws, placement, id, local_clips }, plan.clips(), true, false, stats, [](const WebDrawBlock &) {
+                return true;
+            },
+                                           encode,
+                                           replay);
         });
     }
 
@@ -668,7 +668,9 @@ struct FrameEncoder {
                 retained.observe(id, draw);
                 if (!geometry.has_cached_clips() || draw.is_Path())
                     return Ok(empty {});
-                const auto index = draw.visit([](auto, const auto &item) { return item.clip; });
+                const auto index = draw.visit([](auto, const auto &item) {
+                    return item.clip;
+                });
                 return geometry.retain_clip(at.map_clip(index));
             }));
         }

@@ -179,9 +179,7 @@ class Textures {
                 return Err(wg::error("WebGPU image cache mismatch"_str));
             return Ok(bind(entry));
         }
-        auto texture = rstd_try(wg::Texture::create(session, {
-            u32(source.width()), u32(source.height()), GPUTextureFormat::Rgba8unorm_srgb, 1_u32,
-            GPUTextureUsage::COPY_DST | GPUTextureUsage::TEXTURE_BINDING, u32(image.mip_count()) }));
+        auto texture = rstd_try(wg::Texture::create(session, { u32(source.width()), u32(source.height()), GPUTextureFormat::Rgba8unorm_srgb, 1_u32, GPUTextureUsage::COPY_DST | GPUTextureUsage::TEXTURE_BINDING, u32(image.mip_count()) }));
         auto result = upload(session, image, texture);
         if (result.is_err()) {
             (void)texture.destroy();
@@ -230,7 +228,9 @@ class Textures {
     }
 
     auto complete(const wg::Submission &ticket) -> Result<empty, JsError> {
-        pending_.retain([&](const Pending &entry) { return !entry.ticket.same(ticket); });
+        pending_.retain([&](const Pending &entry) {
+            return !entry.ticket.same(ticket);
+        });
         const auto completed = busy() ? pending_[usize {}].frame - 1 : frame_;
         rstd_try(recent_.trim(32 * 1024 * 1024, usize(1024), completed));
         return retained_.trim(128 * 1024 * 1024, usize(2048), completed);

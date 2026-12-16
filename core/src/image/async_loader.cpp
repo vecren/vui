@@ -807,7 +807,10 @@ auto AsyncImageLoader::animation_cache(const ImageKey &key) -> ImageAnimationCac
     if (!entry.animation_generation)
         entry.animation_generation = touch;
     auto handle = ImageAnimationCache::Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
-                                                            state_.downgrade(), key.clone(), entry.animation_generation, entry.retain_animation_gpu);
+                                                            state_.downgrade(),
+                                                            key.clone(),
+                                                            entry.animation_generation,
+                                                            entry.retain_animation_gpu);
     if (!handle)
         return {};
     return ImageAnimationCache(rstd::move(handle).unwrap());

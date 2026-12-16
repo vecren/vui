@@ -97,10 +97,7 @@ auto damage(const Entry<Target, Data> &old, const Raster &raster, const Option<A
         bounds = bounds.intersect(area);
         if (bounds.empty())
             return;
-        changed = changed.empty() ? bounds : FrameClipBounds {
-            rstd::cmp::min(changed.left, bounds.left), rstd::cmp::min(changed.top, bounds.top),
-            rstd::cmp::max(changed.right, bounds.right), rstd::cmp::max(changed.bottom, bounds.bottom)
-        };
+        changed = changed.empty() ? bounds : FrameClipBounds { rstd::cmp::min(changed.left, bounds.left), rstd::cmp::min(changed.top, bounds.top), rstd::cmp::max(changed.right, bounds.right), rstd::cmp::max(changed.bottom, bounds.bottom) };
     };
     const auto common = rstd::cmp::min(before.len(), after.len());
     for (usize i {}; i < common; ++i) {

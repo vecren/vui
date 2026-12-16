@@ -30,7 +30,8 @@ class PaintedSubtree {
     friend class UiUpdate;
 };
 
-enum class MutationReporting { All, ErrorsOnly };
+enum class MutationReporting { All,
+                               ErrorsOnly };
 
 struct MutationResult {
     Serial id {};

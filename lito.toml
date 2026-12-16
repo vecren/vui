@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 authors = ["hypengw <hypengwip@gmail.com>"]
 license = "MIT OR Apache-2.0"
 
@@ -24,18 +24,18 @@ inherits = "release"
 lto = false
 
 [workspace.dependencies]
-vui = "0.1.2"
-vui-compose-metadata = "0.1.2"
-vui-compose-plugin = "0.1.2"
-vui-render = "0.1.2"
-vui-host = "0.1.2"
+vui = "0.1.3"
+vui-compose-metadata = "0.1.3"
+vui-compose-plugin = "0.1.3"
+vui-render = "0.1.3"
+vui-host = "0.1.3"
 bindgento = "0.1.0"
-rstd-std = { version = "0.1.21" }
-rstd-macro = { version = "0.1.21" }
+rstd-std = { version = "0.1.22" }
+rstd-macro = { version = "0.1.22" }
 rstd-log = { version = "0.1.5" }
 rstd-bench = { version = "0.1.12" }
-licolor = { version = "0.1.0" }
-ligraph = { version = "0.1.0" }
-vrento = { version = "0.1.1" }
-vectext = { version = "0.1.1" }
-wasmto = "0.1.0"
+licolor = { version = "0.1.8" }
+ligraph = { version = "0.1.1" }
+vrento = { version = "0.1.2" }
+vectext = { version = "0.1.2" }
+wasmto = "0.1.1"

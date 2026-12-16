@@ -46,8 +46,7 @@ auto ImageRegistry::reuse(Serial id) -> Option<rstd::sync::Arc<SampledImage>> {
 auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source) -> Result<PreparedImage, Error> {
     using Format = vrento::TextureFormat;
     auto allocate = [&](Format format) {
-        return make_sampled(textures, { source.width(), source.height() }, format,
-                            vrento::texture::TextureMemoryPurpose::Image, source.mip_count());
+        return make_sampled(textures, { source.width(), source.height() }, format, vrento::texture::TextureMemoryPurpose::Image, source.mip_count());
     };
     auto blocks = source.block_data();
     auto create = [&] {

@@ -77,8 +77,7 @@ auto ImageData::compressed() const -> Result<ImageData, ImageError> {
         return Err(ImageError::InvalidValue);
     if (format() != ImageFormat::Rgba8Srgb)
         return Ok(ImageData(*this));
-    const licolor::PixelView view { u32(width()), u32(height()), licolor::PixelFormat::Rgba8,
-                                    usize(width()) * usize(4), data_->levels[usize()].as_slice() };
+    const licolor::PixelView view { u32(width()), u32(height()), licolor::PixelFormat::Rgba8, usize(width()) * usize(4), data_->levels[usize()].as_slice() };
     auto result = licolor::encode_bc_srgb(view, view.bytes.len(), image_allocator(ImageMemoryKind::Pixels));
     if (!result)
         return Err(ImageError::Limit);

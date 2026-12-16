@@ -6,7 +6,12 @@ import rstd;
 using namespace rstd::prelude;
 
 namespace vui::gpu::detail {
-enum class BatchBreak { None, Start, Disabled, Pipeline, Texture, Sampler };
+enum class BatchBreak { None,
+                        Start,
+                        Disabled,
+                        Pipeline,
+                        Texture,
+                        Sampler };
 
 inline void record_batch(DrawStats &stats, BatchBreak reason, Index count) {
     switch (reason) {

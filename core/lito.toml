@@ -40,18 +40,18 @@ exceptions = true
 
 [dependencies]
 vui-compose-plugin = { workspace = true }
-liimage = { version = "0.1.0", condition = 'feature.image && target.triple != "wasm32-unknown-unknown"' }
+liimage = { version = "0.1.1", condition = 'feature.image && target.triple != "wasm32-unknown-unknown"' }
 licrypto = { version = "0.2.2", condition = "feature.image-http" }
 lihttpto = { version = "0.1.2", condition = "feature.image-http" }
-lifetchto = { version = "0.1.2", features = ["http"], condition = "feature.image-http" }
+lifetchto = { version = "0.1.6", features = ["http"], condition = "feature.image-http" }
 ncrequest = { version = "0.2.4", pub = true, condition = "feature.image-http" }
 rstd-bench = { workspace = true }
 licolor = { workspace = true }
 ligraph = { workspace = true }
 vectext = { workspace = true, pub = true }
-vecjs = { version = "0.1.0", condition = "feature.js" }
-vecjs-host = { version = "0.1.0", condition = "feature.js" }
-vecsvg = { version = "0.1.0", pub = true, condition = "feature.svg" }
+vecjs = { version = "0.1.2", condition = "feature.js" }
+vecjs-host = { version = "0.1.2", condition = "feature.js" }
+vecsvg = { version = "0.1.1", pub = true, condition = "feature.svg" }
 veccss = { version = "0.1.0", features = ["html"], condition = "feature.rich-text" }
 rstd-log = { workspace = true }
 rstd-macro = { workspace = true }

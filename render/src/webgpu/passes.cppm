@@ -242,8 +242,7 @@ struct UiPassFactory {
             if (!clear) {
                 auto source = String::make(fullscreen_vertex);
                 source.push_str("@fragment fn fs_main() -> @location(0) vec4f { return vec4f(0.0); }"_str);
-                clear = Some(rstd_try(wg::Pipeline::create(context.session, {
-                    .shader = source.as_str(), .format = scene_format, .vertex_entry = "vs_present"_str })));
+                clear = Some(rstd_try(wg::Pipeline::create(context.session, { .shader = source.as_str(), .format = scene_format, .vertex_entry = "vs_present"_str })));
             }
             pass.clear = clear.clone();
         }
@@ -297,7 +296,9 @@ struct UiGraph {
         Vec<Node> nodes;
         Vec<ContentRef> outputs;
         Vec<Option<ContentRef>> images;
-        images.resize_with(image_count, [] { return Option<ContentRef> {}; });
+        images.resize_with(image_count, [] {
+            return Option<ContentRef> {};
+        });
         auto items = rstd_try(builder.external_buffer(224_u64), Err(wg::graph_error(_e)));
         Option<ContentRef> masks, constants;
         for (usize i {}; i < frame.len(); ++i) {
@@ -305,8 +306,8 @@ struct UiGraph {
             const bool present = i + usize(1) == frame.len();
             auto size = layer.extent;
             auto target = rstd_try(present ? builder.surface() : layer.target ? builder.texture(**layer.target)
-                                      : builder.color({ u32(size.width), u32(size.height), scene_format }),
-                                  Err(wg::graph_error(_e)));
+                                                                              : builder.color({ u32(size.width), u32(size.height), scene_format }),
+                                   Err(wg::graph_error(_e)));
             Node node { {}, size, {}, layer.target.clone(), layer.reused, layer.draws.damage.is_some() };
             if (layer.reused) {
                 outputs.push(rstd::move(target));

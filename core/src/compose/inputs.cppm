@@ -7,9 +7,9 @@ export namespace vui::compose {
 template <class T>
 struct StableValue {
     T value;
-    friend constexpr auto operator==(const StableValue &a, const StableValue &b)
-        noexcept(rstd::cmp::NothrowEqualityComparable<T>) -> bool
-        requires rstd::cmp::EqualityComparable<T> {
+    friend constexpr auto operator==(const StableValue &a, const StableValue &b) noexcept(rstd::cmp::NothrowEqualityComparable<T>) -> bool
+        requires rstd::cmp::EqualityComparable<T>
+    {
         return rstd::cmp::eq(a.value, b.value);
     }
 };

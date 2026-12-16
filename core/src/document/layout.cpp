@@ -788,7 +788,8 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
             const auto *data = Draft ? draft->parent_data(child, item) : &item->parent_data;
             const auto *weight_override = data && (row || column) ? data->get(row ? row_child_weight : column_child_weight) : nullptr;
             const auto weight = weight_override ? *weight_override
-                                                : Draft ? draft->base_style(child, item).layout.weight : item->style.layout.weight;
+                                : Draft         ? draft->base_style(child, item).layout.weight
+                                                : item->style.layout.weight;
             if (main_limit && weight > 0) {
                 weighted.push({ child, weight });
                 largest_weight = maximum(largest_weight, weight);

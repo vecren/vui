@@ -46,7 +46,8 @@ auto web_cull(const Row &origin, const Row &axes, const Row &margin, const Row &
         return Cull::Keep;
     const auto outer = project({ clip.x - clip_footprint, clip.z + clip_footprint },
                                { clip.y - clip_footprint, clip.w + clip_footprint },
-                               { origin.z, origin.w }, extent);
+                               { origin.z, origin.w },
+                               extent);
     const RasterBounds surface { 0, 0, double(extent.width), double(extent.height) };
     return cull(bounds, surface, outer ? &*outer : nullptr).result;
 }

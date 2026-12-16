@@ -867,8 +867,7 @@ auto EventRouter::focus_state(UiId target) const -> FocusState {
         return {};
     const bool active = *focus_ == target;
     const bool within = active || input_descendant(*update_, target, *focus_);
-    return { active, within, active && focus_captured_, active && focus_origin_ == FocusOrigin::Keyboard,
-             active ? focused_text_link(target) : None<Serial>(), within ? focus_origin_ : FocusOrigin::Programmatic };
+    return { active, within, active && focus_captured_, active && focus_origin_ == FocusOrigin::Keyboard, active ? focused_text_link(target) : None<Serial>(), within ? focus_origin_ : FocusOrigin::Programmatic };
 }
 
 auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<empty, InputError> {

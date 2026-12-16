@@ -92,11 +92,15 @@ struct Memory {
         const auto binding = pool_binding(kind);
 #if defined(__wasm32__) && __is_target_os(unknown)
         constexpr usize granularity(4096);
-        auto upstream = [] { return ::alloc::Global {}; };
+        auto upstream = [] {
+            return ::alloc::Global {};
+        };
 #else
         const auto heap = try_memory_heap().unwrap();
         const auto granularity = heap.page_size();
-        auto upstream = [&] { return heap.allocator(); };
+        auto upstream = [&] {
+            return heap.allocator();
+        };
 #endif
         const auto pool = pools[unsigned(binding.owner)].get_or_init([&] {
             return SharedPoolAllocator::try_make_in(

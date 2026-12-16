@@ -97,8 +97,7 @@ class Renderer {
         const auto pixels = *surface.pixel_size;
         rstd_try(layers_.trim());
         LayerFrame<Item> retained { layers_, backend_.session(), { surface, pixels } };
-        FrameEncoder frame { backend_.session(), blocks_, geometry_, text_, textures_, retained, residents_,
-                             size, pixels, pixels.width / size.width, pixels.height / size.height };
+        FrameEncoder frame { backend_.session(), blocks_, geometry_, text_, textures_, retained, residents_, size, pixels, pixels.width / size.width, pixels.height / size.height };
         rstd_try(frame.encode(plan));
         const auto count = textures_.views().len();
         Option<UiGraph> replacement;

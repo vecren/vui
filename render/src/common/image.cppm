@@ -16,8 +16,7 @@ struct TextureMapping {
 
     static auto from(const TextureFrameInfo &info) -> TextureMapping {
         const bool hardware_srgb = info.format == ContentFormat::Rgba8Srgb || info.format == ContentFormat::Bgra8Srgb;
-        return { info.width, info.height, info.alpha, info.origin == ContentOrigin::BottomLeft,
-                 info.color_space == ContentColorSpace::Srgb && !hardware_srgb };
+        return { info.width, info.height, info.alpha, info.origin == ContentOrigin::BottomLeft, info.color_space == ContentColorSpace::Srgb && !hardware_srgb };
     }
     auto normalized(Point pixel) const -> Point {
         const auto v = pixel.y / height;
@@ -29,7 +28,8 @@ struct TextureMapping {
         return { origin.x, origin.y, source.width / width, flip_y ? -dv : dv };
     }
     auto shader_alpha() const -> Index {
-        return alpha == ContentAlpha::Straight ? 1 : alpha == ContentAlpha::Opaque ? 2 : 0;
+        return alpha == ContentAlpha::Straight ? 1 : alpha == ContentAlpha::Opaque ? 2
+                                                                                   : 0;
     }
     auto needs_manual_linear(ImageSampling sampling) const -> bool {
         return sampling == ImageSampling::Linear && (decode_srgb || alpha == ContentAlpha::Straight);

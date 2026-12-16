@@ -84,7 +84,9 @@ inline auto contains(RasterBounds bounds, Point point) -> bool {
     return point.x >= bounds.left && point.x <= bounds.right && point.y >= bounds.top && point.y <= bounds.bottom;
 }
 
-enum class Cull { Keep, Surface, Clip };
+enum class Cull { Keep,
+                  Surface,
+                  Clip };
 struct CullResult {
     Cull result;
     RasterBounds pixels;

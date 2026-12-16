@@ -120,10 +120,14 @@ auto prepare_thumbnail(liimage::Image image, const ImageDecodeSpec &spec, usize 
 
 auto animation_format(liimage::Format format) -> ImageAnimationFormat {
     switch (format) {
-    case liimage::Format::Gif: return ImageAnimationFormat::Gif;
-    case liimage::Format::Webp: return ImageAnimationFormat::Webp;
-    case liimage::Format::Jxl: return ImageAnimationFormat::Jxl;
-    default: return ImageAnimationFormat::Unknown;
+    case liimage::Format::Gif:
+        return ImageAnimationFormat::Gif;
+    case liimage::Format::Webp:
+        return ImageAnimationFormat::Webp;
+    case liimage::Format::Jxl:
+        return ImageAnimationFormat::Jxl;
+    default:
+        return ImageAnimationFormat::Unknown;
     }
 }
 
@@ -215,7 +219,8 @@ struct ImageAnimation::State {
             const auto format = animation_format(frame.image.info().format);
             auto prepared = rstd_try(prepare_thumbnail(rstd::move(frame.image), spec, limits.max_working_bytes));
             DecodedAnimationFrame result { rstd::move(prepared),
-                                           Duration::from_millis(u64(frame.delay_ms.to_primitive())), format };
+                                           Duration::from_millis(u64(frame.delay_ms.to_primitive())),
+                                           format };
             cache.append(position, result);
             if (position++ == index)
                 return Ok(Some(rstd::move(result)));
@@ -252,8 +257,7 @@ auto ImageAnimation::open(Bytes source, const ImageDecodeSpec &spec, SharedAlloc
     auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(decode_memory(limits.max_working_bytes, rstd::move(memory)));
     auto state = rstd_try(Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
-                                               State { rstd::move(source), {}, spec, rstd::move(budget),
-                                                       limits, loop, rstd::move(cache) }),
+                                               State { rstd::move(source), {}, spec, rstd::move(budget), limits, loop, rstd::move(cache) }),
                           Err(ImageReadError { ImageReadStage::Limit }));
     if (!state->cache.bind(spec))
         rstd_try(state->start());
@@ -266,8 +270,7 @@ auto ImageAnimation::open(ReadRange source, const ImageDecodeSpec &spec, SharedA
     auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(decode_memory(limits.max_working_bytes, rstd::move(memory)));
     auto state = rstd_try(Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
-                                               State { {}, Some(rstd::move(source)), spec, rstd::move(budget),
-                                                       limits, loop, rstd::move(cache) }),
+                                               State { {}, Some(rstd::move(source)), spec, rstd::move(budget), limits, loop, rstd::move(cache) }),
                           Err(ImageReadError { ImageReadStage::Limit }));
     if (!state->cache.bind(spec))
         rstd_try(state->start());

@@ -35,7 +35,7 @@ vvk = { version = "0.1.2", pub = true, condition = "!feature.webgpu" }
 vui = { workspace = true, pub = true }
 vui-render = { workspace = true, pub = true }
 wasmto = { workspace = true, features = ["web"], pub = true, condition = "feature.webgpu" }
-wasmto-plugin = { version = "0.1.0", condition = "feature.webgpu" }
+wasmto-plugin = { version = "0.1.1", condition = "feature.webgpu" }
 
 [external-dependencies.pkg-config]
 wayland-client = { module = "wayland-client", usage = "compile", condition = '!feature.webgpu && target.os == "linux"' }

@@ -384,7 +384,9 @@ auto describe_container(LayoutKind kind, const auto &options, LayoutStyle layout
     style.hit_self = options.hit_self;
     style.hit_test_visible = options.hit_test_visible;
     return detail::apply_native_options(detail::native_with_children(kind, rstd::move(children), source),
-                                        style, options.modifier, options.reference);
+                                        style,
+                                        options.modifier,
+                                        options.reference);
 }
 }
 
@@ -397,14 +399,10 @@ auto StackScope::align(Alignment horizontal, Alignment vertical) const -> Modifi
     return Modifier {}.then(ChildPlacement<StackChildAlignment> { &stack_child_alignment, { horizontal, vertical } });
 }
 auto detail::container_element(const RowOptions &options, MemoryVector<Element> children, rstd::source_location source) -> Element {
-    return describe_container(LayoutKind::Row, options,
-                              { .gap = options.gap, .linear = { options.arrangement, options.vertical } },
-                              rstd::move(children), source);
+    return describe_container(LayoutKind::Row, options, { .gap = options.gap, .linear = { options.arrangement, options.vertical } }, rstd::move(children), source);
 }
 auto detail::container_element(const ColumnOptions &options, MemoryVector<Element> children, rstd::source_location source) -> Element {
-    return describe_container(LayoutKind::Column, options,
-                              { .gap = options.gap, .linear = { options.arrangement, options.horizontal } },
-                              rstd::move(children), source);
+    return describe_container(LayoutKind::Column, options, { .gap = options.gap, .linear = { options.arrangement, options.horizontal } }, rstd::move(children), source);
 }
 auto detail::container_element(const StackOptions &options, MemoryVector<Element> children, rstd::source_location source) -> Element {
     return describe_container(LayoutKind::Stack, options, {}, rstd::move(children), source);

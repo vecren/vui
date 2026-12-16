@@ -87,8 +87,7 @@ struct FrameClipBounds {
     Scalar left {}, top {}, right {}, bottom {};
     auto empty() const -> bool { return left >= right || top >= bottom; }
     auto intersect(FrameClipBounds other) const -> FrameClipBounds {
-        return { rstd::cmp::max(left, other.left), rstd::cmp::max(top, other.top),
-                 rstd::cmp::min(right, other.right), rstd::cmp::min(bottom, other.bottom) };
+        return { rstd::cmp::max(left, other.left), rstd::cmp::max(top, other.top), rstd::cmp::min(right, other.right), rstd::cmp::min(bottom, other.bottom) };
     }
     friend auto operator==(const FrameClipBounds &, const FrameClipBounds &) -> bool = default;
 };

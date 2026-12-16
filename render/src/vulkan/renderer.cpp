@@ -413,7 +413,9 @@ struct FrameGradient {
 };
 void capture_batches(RetainedCull &result, slice<PaintItem> items) {
     const auto &visible = result.visible;
-    const auto select = [&](usize i) -> const PaintItem & { return items[usize(visible[i])]; };
+    const auto select = [&](usize i) -> const PaintItem & {
+        return items[usize(visible[i])];
+    };
     const auto compare = [](const PaintItem &head, const PaintItem &tail) -> BatchMatch {
         // Paths can be dropped later during tessellation.
         const bool glyph = is_glyph(head.kind), image = head.kind == DrawKind::Image;
@@ -985,8 +987,7 @@ auto UiExecutor::prepare(rg::PassId pass, slice<Index> sampled_slots, const vk::
         if (paint.sampler)
             sampler = paint.sampler;
         auto *previous = draws.is_empty() ? nullptr : &draws[draws.len() - usize(1)];
-        const auto change = extend_batch(previous, item.first, item.count, frame.options.batching,
-                                         [&](const PreparedDraw &last) -> BatchMatch {
+        const auto change = extend_batch(previous, item.first, item.count, frame.options.batching, [&](const PreparedDraw &last) -> BatchMatch {
             return { .pipeline = pipeline_kind(last.kind) == pipeline_kind(item.kind) && last.blend == item.blend &&
                                  item.kind != DrawKind::Path && last.path_clip == item.path_clip,
                      .textures = previous_view == source_view && previous_original == original_view && previous_mask == mask_view,
@@ -1978,9 +1979,7 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                     runs.push({ begin, items.len(), id, placement, culled });
                 return Ok(empty {});
             };
-            return retained.resolve<Error>({ draws, placement, id, local_clips }, frame.plan.clips(),
-                                           frame.options.culling, frame.options.clip_elision, frame.stats,
-                                           compatible, encode, replay);
+            return retained.resolve<Error>({ draws, placement, id, local_clips }, frame.plan.clips(), frame.options.culling, frame.options.clip_elision, frame.stats, compatible, encode, replay);
         };
         rstd_try(frame.plan.for_each_draw_block(static_cast<Index>(pass.to_primitive()),
                                                 [&](slice<FrameDraw> draws, const FrameDrawPlacement &placement, Serial id, slice<ClipInstance> local_clips)
@@ -2019,8 +2018,7 @@ auto cull_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &retain
                     return Ok(true);
                 if (mapping.is_none() || !mapping->matches(item.data))
                     mapping = Some(visibility::QuadMapping(item.data));
-                const auto [result, pixels] = visibility::cull(mapping->quad(item.data, frame.extent), surface,
-                                                                clip ? &clip->outer : nullptr, clip && clip->empty);
+                const auto [result, pixels] = visibility::cull(mapping->quad(item.data, frame.extent), surface, clip ? &clip->outer : nullptr, clip && clip->empty);
                 if (result == visibility::Cull::Surface) {
                     ++frame.stats.surface_culled;
                     return Ok(false);
@@ -2073,8 +2071,7 @@ auto cull_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &retain
             rstd_try(scan(run.begin, run.end, result ? &*result : nullptr));
             if (result) {
                 capture_batches(*result, block->items.as_slice());
-                result->finish(run.end - run.begin, frame.stats.surface_culled - surface_culled,
-                               frame.stats.clip_culled - clip_culled);
+                result->finish(run.end - run.begin, frame.stats.surface_culled - surface_culled, frame.stats.clip_culled - clip_culled);
             }
             block->cull = rstd::move(result);
         }
@@ -3169,7 +3166,8 @@ auto segment_draws(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext 
                 const auto output = effect_output(frame, paint, coverage);
                 const auto destination = raster_bounds({ origin, extent });
                 const auto visible = raster_area(effect_roi(
-                    raster_bounds(raster_area(output)).intersect(destination), frame.extent));
+                    raster_bounds(raster_area(output)).intersect(destination),
+                    frame.extent));
                 if (!visible.extent.width || !visible.extent.height)
                     continue;
                 const auto backdrop = add_effect_target(
@@ -3390,8 +3388,7 @@ auto prepare_images(OwnedFrame &frame, DrawPreparation &prep, ImageRegistry &ima
 } // namespace
 
 auto frame_clip_culling(const SurfaceInfo &surface) -> FrameClipCulling {
-    return visibility::clip_policy(surface, [](FrameClipBounds bounds, const ClipInstance &source,
-                                              float sx, float sy) -> FrameClipCoverage {
+    return visibility::clip_policy(surface, [](FrameClipBounds bounds, const ClipInstance &source, float sx, float sy) -> FrameClipCoverage {
         auto clip = gpu_clip(source);
         if (!clip)
             return { bounds };
@@ -4619,7 +4616,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     }
     self.glyph_cache.set_coverage_mode(options.glyph_coverage);
     self.draw_blocks.begin({ { surface, { frame.extent.width, frame.extent.height } },
-                             self.glyph_cache.index_epoch(), self.color_glyph_cache.index_epoch(), options.glyph_coverage },
+                             self.glyph_cache.index_epoch(),
+                             self.color_glyph_cache.index_epoch(),
+                             options.glyph_coverage },
                            options.retain_draw_blocks);
     Option<DrawTrace> trace;
     if (self.sample_draw_trace())

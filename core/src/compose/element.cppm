@@ -503,58 +503,58 @@ auto row([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
 }
 
 inline auto column(const ColumnOptions &options, Vec<Element> children,
-                rstd::source_location source = rstd::source_location::current()) -> Element {
+                   rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::into_composition_vector(rstd::move(children)), source);
 }
 inline auto column(const ColumnOptions &options, initializer_list<Element> children,
-                rstd::source_location source = rstd::source_location::current()) -> Element {
+                   rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::composition_elements(children), source);
 }
 template <class F>
     requires detail::ChildrenBody<F, ColumnScope>
 auto column(const ColumnOptions &options, [[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
-         rstd::source_location source = rstd::source_location::current()) -> Element {
+            rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::BuildChildren::collect<ColumnScope>(body), source);
 }
 inline auto column(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
     return native(LayoutKind::Column, rstd::move(children), source);
 }
 inline auto column(initializer_list<Element> children,
-                rstd::source_location source = rstd::source_location::current()) -> Element {
+                   rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::native_with_children(LayoutKind::Column, detail::composition_elements(children), source);
 }
 template <class F>
     requires detail::ChildrenBody<F, ColumnScope>
 auto column([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
-         rstd::source_location source = rstd::source_location::current()) -> Element {
+            rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::native_with_children(LayoutKind::Column, detail::BuildChildren::collect<ColumnScope>(body), source);
 }
 
 inline auto stack(const StackOptions &options, Vec<Element> children,
-                rstd::source_location source = rstd::source_location::current()) -> Element {
+                  rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::into_composition_vector(rstd::move(children)), source);
 }
 inline auto stack(const StackOptions &options, initializer_list<Element> children,
-                rstd::source_location source = rstd::source_location::current()) -> Element {
+                  rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::composition_elements(children), source);
 }
 template <class F>
     requires detail::ChildrenBody<F, StackScope>
 auto stack(const StackOptions &options, [[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
-         rstd::source_location source = rstd::source_location::current()) -> Element {
+           rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::BuildChildren::collect<StackScope>(body), source);
 }
 inline auto stack(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
     return native(LayoutKind::Stack, rstd::move(children), source);
 }
 inline auto stack(initializer_list<Element> children,
-                rstd::source_location source = rstd::source_location::current()) -> Element {
+                  rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::native_with_children(LayoutKind::Stack, detail::composition_elements(children), source);
 }
 template <class F>
     requires detail::ChildrenBody<F, StackScope>
 auto stack([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
-         rstd::source_location source = rstd::source_location::current()) -> Element {
+           rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::native_with_children(LayoutKind::Stack, detail::BuildChildren::collect<StackScope>(body), source);
 }
 struct Row final : Element {
@@ -667,7 +667,9 @@ template <class T>
 auto element(T config, NativeOptions options, Vec<Element> children,
              rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::apply_native_options(element(rstd::move(config), rstd::move(children), source),
-                                        options.style, options.modifier, options.reference);
+                                        options.style,
+                                        options.modifier,
+                                        options.reference);
 }
 auto with_saved_item(Element value, Rc<SaveableStateHolder> holder, Key key,
                      SaveableAccess access = SaveableAccess::ReadWrite) -> Element;

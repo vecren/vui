@@ -60,7 +60,9 @@ class LayerCache {
     }
 
     auto complete(const wg::Submission &ticket) -> Result<empty, JsError> {
-        pending_.retain([&](const Pending &entry) { return !entry.ticket.same(ticket); });
+        pending_.retain([&](const Pending &entry) {
+            return !entry.ticket.same(ticket);
+        });
         return trim();
     }
     auto close(bool lost) -> Result<empty, JsError> {
@@ -90,7 +92,9 @@ struct LayerFrame {
     auto cost() const -> Serial { return Serial(raster.extent.width) * raster.extent.height * 8; }
 
     void select(const FramePlan &plan, usize first) {
-        uses.resize_with(plan.pass_count(), [] { return Use {}; });
+        uses.resize_with(plan.pass_count(), [] {
+            return Use {};
+        });
         for (auto i = first + usize(1); i < plan.pass_count() && budget.fits(cost()); ++i) {
             auto &use = uses[i];
             use.source = plan.retained_layer(Index(i.to_primitive()));
@@ -141,8 +145,7 @@ struct LayerFrame {
         if (old && old->raster.extent == extent) {
             // Writes and earlier readers are ordered on the same device queue.
             layer.target = Some(old->color.clone());
-            layer.draws.damage = detail::layers::damage(*old, raster, shapes,
-                                                       { 0, 0, Scalar(extent.width), Scalar(extent.height) });
+            layer.draws.damage = detail::layers::damage(*old, raster, shapes, { 0, 0, Scalar(extent.width), Scalar(extent.height) });
         } else {
             layer.target = Some(rstd_try(cache.allocate(device, extent)));
         }

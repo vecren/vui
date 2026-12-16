@@ -131,7 +131,9 @@ template <class T, class F>
 auto observe_node(state::Value<T> source, [[clang::annotate("vui.compose.deferred.v2")]] F apply,
                   EffectKeys refresh = {}) -> BehaviorDeclaration {
     return BehaviorDeclaration(compiler::ObserveNode<T, F> {
-        source, rstd::move(refresh), rstd::rc::make_rc<F>(rstd::move(apply)) });
+        source,
+        rstd::move(refresh),
+        rstd::rc::make_rc<F>(rstd::move(apply)) });
 }
 template <class T, class F>
 auto observe_node(Element element, state::Value<T> source,

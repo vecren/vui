@@ -1,3 +1,22 @@
+<release version="0.1.3" date="2026-12-16">
+  <description>
+    <ul>
+      <li>Run Vui and the gallery in browsers with the webgpu feature on wasm32. Share draw preparation and reuse retained layer pixels across Vulkan and WebGPU.</li>
+      <li>Use RowScope, ColumnScope and StackScope for child layout modifiers. Element::data() is no longer public. Use layout options and modifiers to configure elements.</li>
+      <li>Track state reads across graphs in observe_node and Graph::computed. Skip recomposition when only computed dependencies changed and their results stayed equal.</li>
+      <li>Read individual KeyedStore entries in Compose, send messages across threads with UiSender and restart produce_state when its keys change.</li>
+      <li>Keep pending lazy layout requests attached to keyed items when the visible anchor moves.</li>
+      <li>Use rstd::cmp::eq for state and Compose comparisons. Types that relied on as_str() alone now need an equality operation or a custom comparator.</li>
+      <li>Support Eq and Hash for identity types, compose::Key and ImageKey.</li>
+      <li>Use bytecode by default for supported JavaScript modules and callbacks. Set PageOptions::bytecode to false to use the interpreter.</li>
+      <li>Expose prepared SVG paths, transforms and strokes through Picture::geometry.</li>
+      <li>Share decoded animation frames in AsyncImageLoader, seek with ImageAnimation::seek_frame and limit playback frame rates with ImageFrameRate.</li>
+      <li>Add BC1 and BC3 texture compression to ImageData and track image cache usage incrementally.</li>
+      <li>Use the HTTP client's cache policy in fetch_image_http. Remove ImageHttpOptions::private_response_header and image_http_public_cacheable. Skip responses with Vary in the URL-only image cache.</li>
+      <li>Support integer formatting and plural rules for pt-BR in ARB messages.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.2" date="2026-12-15">
   <description>
     <ul>
