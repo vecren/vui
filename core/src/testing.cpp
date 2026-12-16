@@ -82,8 +82,10 @@ auto same_image(const ImageData &a, const ImageData &b) -> bool {
     if (a.id() == b.id())
         return true;
     if (a.width() != b.width() || a.height() != b.height() || a.density() != b.density() ||
-        a.texture_options() != b.texture_options() || a.mip_count() != b.mip_count())
+        a.texture_options() != b.texture_options() || a.mip_count() != b.mip_count() || a.format() != b.format())
         return false;
+    if (auto blocks = a.block_data())
+        return blocks->as_slice() == b.block_data()->as_slice();
     for (Index level {}; level < a.mip_count(); ++level)
         if (a.mip_level(level).unwrap().pixels != b.mip_level(level).unwrap().pixels)
             return false;

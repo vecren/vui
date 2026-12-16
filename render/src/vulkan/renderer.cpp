@@ -3306,7 +3306,7 @@ auto prepare_images(OwnedFrame &frame, DrawPreparation &prep, ImageRegistry &ima
     auto tickets = ImageMap<Serial, Index>::make_in(rstd::move(allocator));
     Option<ImageUploadSources> sources;
     auto matches = [](const SampledImage &image, const ImageResidentRef *resident) {
-        return !resident || (image.image.ready().valid() && image.bytes == resident->byte_size() &&
+        return !resident || (image.image.ready().valid() && image.source_bytes == resident->byte_size() &&
                              image.extent.width == resident->width() && image.extent.height == resident->height());
     };
     auto prepare = [&](Serial id, bool retain, const ImageResidentRef *resident = nullptr)

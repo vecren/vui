@@ -298,6 +298,8 @@ auto decode_image(Arc<Inbox> inbox, RuntimeHandle runtime, ImageKey key, Serial 
             }
             if (miss && cached.store && !cancel.cancelled())
                 (**cached.store)(*decoded);
+            if (source->compress_texture && !cancel.cancelled())
+                decoded->compress_texture();
             return Ok(decoded.take().unwrap());
         });
         if (pending.is_ok()) {
@@ -383,6 +385,7 @@ struct Entry {
     Option<ImageReadStage> open_error;
     bool retain_cpu { true };
     bool retain_gpu { true };
+    bool retain_animation_gpu { true };
 
     auto decode_error(const AsyncImageRequest &request) const -> Option<ImageReadStage> {
         for (const auto &previous : failed.as_slice())
@@ -743,9 +746,10 @@ struct ImageAnimationCache::State {
     Serial writer { new_session() };
     Serial oversized_at {};
     bool collecting {};
+    bool retain_gpu {};
 
-    State(Weak<AsyncImageLoaderState> owner, ImageKey key, Serial generation)
-        : owner(rstd::move(owner)), source(rstd::move(key)), generation(generation) {}
+    State(Weak<AsyncImageLoaderState> owner, ImageKey key, Serial generation, bool retain_gpu)
+        : owner(rstd::move(owner)), source(rstd::move(key)), generation(generation), retain_gpu(retain_gpu) {}
 
     auto slot(LoaderState &local, bool create = false) const -> const ImageKey * {
         auto found = local.sources.get_mut(source);
@@ -801,7 +805,7 @@ auto AsyncImageLoader::animation_cache(const ImageKey &key) -> ImageAnimationCac
     if (!entry.animation_generation)
         entry.animation_generation = touch;
     auto handle = ImageAnimationCache::Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
-                                                            state_.downgrade(), key.clone(), entry.animation_generation);
+                                                            state_.downgrade(), key.clone(), entry.animation_generation, entry.retain_animation_gpu);
     if (!handle)
         return {};
     return ImageAnimationCache(rstd::move(handle).unwrap());
@@ -844,7 +848,7 @@ auto ImageAnimationCache::frame(usize index, Option<u32> &end) -> Option<Decoded
     return Some(DecodedAnimationFrame(sequence.frames[index]));
 }
 
-void ImageAnimationCache::append(usize index, const DecodedAnimationFrame &frame) {
+void ImageAnimationCache::append(usize index, DecodedAnimationFrame &frame) {
     if (!state_)
         return;
     auto &cursor = **state_;
@@ -853,6 +857,15 @@ void ImageAnimationCache::append(usize index, const DecodedAnimationFrame &frame
     auto live = cursor.owner.upgrade();
     if (!live)
         return;
+    if (cursor.spec.compress_texture) {
+        // Avoid encoding every loop when the sequence cannot be retained.
+        if (index == usize()) {
+            auto local = live->local.lock().unwrap();
+            if (local->retained.stats().limits.max_bytes <= cursor.oversized_at)
+                return;
+        }
+        frame.frame.compress_texture();
+    }
     auto local = live->local.lock().unwrap();
     auto &cache = local->retained;
     const auto limit = cache.stats().limits.max_bytes;
@@ -879,6 +892,8 @@ void ImageAnimationCache::append(usize index, const DecodedAnimationFrame &frame
         return;
     }
     sequence.writer = cursor.writer;
+    if (cursor.retain_gpu)
+        frame.frame.image = frame.frame.image.with_gpu_retention();
     sequence.frames.push(DecodedAnimationFrame(frame));
     sequence.bytes += cost;
     const auto bytes = sequence.bytes;
@@ -966,6 +981,7 @@ auto AsyncImageLoader::watch(ImageKey key, AsyncImageRequest request, Option<Asy
             if (!entry.source) {
                 entry.retain_cpu = source->retain_cpu;
                 entry.retain_gpu = source->retain_gpu;
+                entry.retain_animation_gpu = source->retain_animation_gpu.unwrap_or(source->retain_gpu);
                 entry.source = Some(Arc<AsyncImageSource>::make_in(image_allocator(ImageMemoryKind::Control),
                                                                    source.take().unwrap()));
             }

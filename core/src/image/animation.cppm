@@ -17,9 +17,15 @@ export namespace vui {
 enum class ImageAnimationLoop { Source,
                                 Repeat };
 
+enum class ImageAnimationFormat { Unknown,
+                                  Gif,
+                                  Webp,
+                                  Jxl };
+
 struct DecodedAnimationFrame {
     DecodedImage frame;
     Duration duration;
+    ImageAnimationFormat format { ImageAnimationFormat::Unknown };
 };
 
 // A source-scoped handle. The loader owns the pixels and can evict them at any time.
@@ -32,7 +38,7 @@ class ImageAnimationCache {
     explicit ImageAnimationCache(Storage state);
     auto bind(const ImageDecodeSpec &spec) -> bool;
     auto frame(usize index, Option<u32> &end) -> Option<DecodedAnimationFrame>;
-    void append(usize index, const DecodedAnimationFrame &frame);
+    void append(usize index, DecodedAnimationFrame &frame);
     void complete(usize count, u32 loops);
 
   public:
@@ -70,11 +76,11 @@ class ImagePlaybackClock {
     Option<Instant> deadline_;
     Option<Duration> remaining_;
 
+  public:
     static auto frame_time(Duration duration) noexcept -> Duration {
         return rstd::cmp::max(duration, Duration::from_millis(u64(10)));
     }
 
-  public:
     void update(Instant now, bool playing, Duration duration) noexcept {
         if (!playing) {
             if (auto deadline = deadline_.take())
@@ -98,6 +104,25 @@ class ImagePlaybackClock {
     void reset() noexcept {
         deadline_ = None();
         remaining_ = None();
+    }
+};
+// Each cursor samples the original timeline. A long presentation can cover later source frames.
+class ImageFrameRate {
+    Duration covered_ {};
+
+  public:
+    auto select(Duration duration, u32 max_fps) noexcept -> Option<Duration> {
+        const auto source = ImagePlaybackClock::frame_time(duration);
+        if (covered_ >= source) {
+            covered_ = covered_ - source;
+            return None();
+        }
+        const auto remaining = source - covered_;
+        const auto minimum = max_fps == u32() ? Duration {}
+                                              : Duration::from_nanos(u64(1'000'000'000).div_ceil(u64(max_fps.to_primitive())));
+        const auto hold = rstd::cmp::max(remaining, minimum);
+        covered_ = hold - remaining;
+        return Some(Duration(hold));
     }
 };
 } // namespace vui

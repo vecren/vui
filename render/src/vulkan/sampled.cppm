@@ -12,7 +12,7 @@ struct SampledImage {
     vrento::texture::TextureViewRef view;
     rstd::sync::Arc<dyn<vk::GraphBinding>> binding;
     VkExtent2D extent;
-    Serial bytes {};
+    Serial bytes {}, source_bytes {};
     Option<ImageSampler> nearest {}, linear {};
     rstd::sync::atomic::Atomic<bool> upload_counted {};
 

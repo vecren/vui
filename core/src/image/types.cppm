@@ -10,6 +10,9 @@ inline constexpr Index image_max_extent = 16384;
 inline constexpr Serial image_max_pixels = 16 * 1024 * 1024;
 enum class ImageError { InvalidValue,
                         Limit };
+enum class ImageFormat { Rgba8Srgb,
+                         Bc1Srgb,
+                         Bc3Srgb };
 enum class ImageFit { Fill,
                       Contain,
                       Cover };
@@ -102,15 +105,16 @@ class ImageData {
         ImageTextureOptions options;
         Levels levels;
         Serial bytes;
-        Data(Index w, Index h, Scalar d, ImageTextureOptions o, Levels p, Serial b)
-            : width(w), height(h), density(d), options(o), levels(rstd::move(p)), bytes(b) {}
+        ImageFormat format;
+        Data(Index w, Index h, Scalar d, ImageTextureOptions o, Levels p, Serial b, ImageFormat f)
+            : width(w), height(h), density(d), options(o), levels(rstd::move(p)), bytes(b), format(f) {}
     };
     rstd::sync::Arc<Data> data_;
     Option<detail::FrameMetadata> metadata_;
     bool retain_on_gpu_ {};
     explicit ImageData(rstd::sync::Arc<Data> data) : data_(rstd::move(data)) {}
-    static auto make(Index width, Index height, Scalar density, ImageTextureOptions options, Levels levels, Serial bytes)
-        -> Result<ImageData, ImageError>;
+    static auto make(Index width, Index height, Scalar density, ImageTextureOptions options, Levels levels, Serial bytes,
+                     ImageFormat format = ImageFormat::Rgba8Srgb) -> Result<ImageData, ImageError>;
 
   public:
     ImageData(const ImageData &other) : data_(other.data_.clone()), retain_on_gpu_(other.retain_on_gpu_) {
@@ -170,7 +174,20 @@ class ImageData {
     auto height() const -> Index { return data_->height; }
     auto density() const -> Scalar { return data_->density; }
     auto natural_size() const -> Size { return { width() / density(), height() / density() }; }
-    auto pixels() const -> slice<unsigned char> { return mip_level(0).unwrap().pixels; }
+    // Single-level sRGB images are encoded as opaque BC1 or premultiplied BC3.
+    auto compressed() const -> Result<ImageData, ImageError>;
+    auto format() const -> ImageFormat { return data_->format; }
+    auto block_data() const -> Option<rstd::bytes::Bytes> {
+        if (format() == ImageFormat::Rgba8Srgb)
+            return None();
+        return Some(data_->levels[usize()].clone());
+    }
+    // Only straight RGBA8 images expose a raster.
+    auto pixels() const -> slice<unsigned char> {
+        if (format() != ImageFormat::Rgba8Srgb)
+            return {};
+        return mip_level(0).unwrap().pixels;
+    }
     auto byte_size() const -> Serial { return data_->bytes; }
     auto mip_count() const -> Index { return Index(data_->levels.len().to_primitive()); }
     auto texture_options() const -> ImageTextureOptions { return data_->options; }
@@ -187,7 +204,7 @@ class ImageData {
                (data_->options.wrap_v != ImageWrap::Clamp || (source.y >= 0 && source.y + source.height <= height()));
     }
     auto mip_level(Index index) const -> Result<ImageMipLevel, ImageError> {
-        if (index >= mip_count())
+        if (index >= mip_count() || format() != ImageFormat::Rgba8Srgb)
             return Err(ImageError::InvalidValue);
         Index w = width() >> index, h = height() >> index;
         const auto bytes = data_->levels[usize(index)].as_slice();

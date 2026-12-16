@@ -34,9 +34,24 @@ auto ImageRegistry::reuse(Serial id) -> Option<rstd::sync::Arc<SampledImage>> {
 }
 
 auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source) -> Result<PreparedImage, Error> {
-    auto image = rstd_try(make_sampled(textures, { source.width(), source.height() }, vrento::TextureFormat::RGBA8_SRGB, vrento::texture::TextureMemoryPurpose::Image, source.mip_count()));
-    auto data = image.get_mut().unwrap();
-    data->bytes = source.byte_size();
+    using Format = vrento::TextureFormat;
+    auto allocate = [&](Format format) {
+        return make_sampled(textures, { source.width(), source.height() }, format,
+                            vrento::texture::TextureMemoryPurpose::Image, source.mip_count());
+    };
+    auto blocks = source.block_data();
+    auto create = [&] {
+        if (blocks) {
+            auto sampled = allocate(source.format() == ImageFormat::Bc1Srgb ? Format::BC1_SRGB : Format::BC3_SRGB);
+            if (sampled || sampled.as_ref().unwrap_err().stage != Stage::Unsupported)
+                return sampled;
+            blocks = None();
+        }
+        return allocate(Format::RGBA8_SRGB);
+    };
+    PreparedImage prepared { rstd_try(create()) };
+    auto data = prepared.gpu.get_mut().unwrap();
+    data->source_bytes = source.byte_size();
     if (source.texture_options() != ImageTextureOptions {}) {
         auto sampler = [&](bool linear) -> Result<ImageSampler, Error> {
             auto lease = rstd_try(make_image_sampler(textures, source, linear));
@@ -47,11 +62,16 @@ auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source
         data->linear = Some(rstd_try(sampler(true)));
         ++stats.sampler_preparations;
     }
-    PreparedImage prepared { rstd::move(image) };
-    for (Index mip {}; mip < source.mip_count(); ++mip) {
-        auto level = rstd_try(image_upload::premultiply_srgb(source, mip),
-                              Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
-        prepared.uploads.push(make_upload(*prepared.gpu, rstd::move(level.pixels), mip));
+    if (blocks) {
+        data->bytes = data->source_bytes;
+        prepared.uploads.push(make_upload(*data, blocks.take().unwrap()));
+    } else {
+        for (Index mip {}; mip < source.mip_count(); ++mip) {
+            auto level = rstd_try(image_upload::premultiply_srgb(source, mip),
+                                  Err(Error { Stage::Allocation, VK_ERROR_OUT_OF_HOST_MEMORY }));
+            data->bytes += level.pixels.len().to_primitive();
+            prepared.uploads.push(make_upload(*data, rstd::move(level.pixels), mip));
+        }
     }
     return Ok(rstd::move(prepared));
 }

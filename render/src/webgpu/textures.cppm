@@ -55,6 +55,7 @@ class Textures {
     struct Entry {
         ImageResidentRef source;
         wg::Texture texture;
+        Serial uploaded_bytes {};
         Serial frame {};
         usize slot {};
     };
@@ -71,14 +72,14 @@ class Textures {
 
         void insert(Entry entry) {
             const auto id = entry.source.id();
-            bytes += entry.source.byte_size();
+            bytes += entry.uploaded_bytes;
             entries.insert(id, rstd::move(entry));
         }
 
         auto take(Serial id) -> Option<Entry> {
             auto entry = entries.remove(id);
             if (entry)
-                bytes -= entry->source.byte_size();
+                bytes -= entry->uploaded_bytes;
             return entry;
         }
 
@@ -95,7 +96,7 @@ class Textures {
                     error = Some(rstd::move(released).unwrap_err());
                     return true;
                 }
-                bytes -= entry.source.byte_size();
+                bytes -= entry.uploaded_bytes;
                 --remaining;
                 return false;
             });
@@ -148,15 +149,17 @@ class Textures {
     }
 
     static auto upload(const wg::DeviceSession &session, const ImageData &image, const wg::Texture &texture)
-        -> Result<empty, JsError> {
+        -> Result<Serial, JsError> {
+        Serial uploaded {};
         for (Index mip {}; mip < image.mip_count(); ++mip) {
             const auto level = rstd_try(image_upload::premultiply_srgb(image, mip),
                                         Err(wg::error("Failed to prepare WebGPU image pixels"_str)));
             const auto bytes = level.pixels.as_slice();
             const auto pixels = slice<byte>::from_raw_parts(reinterpret_cast<const byte *>(bytes.as_raw_ptr()), bytes.len());
             rstd_try(texture.upload(session, pixels, u32(level.width * 4), { u32(mip) }));
+            uploaded += pixels.len().to_primitive();
         }
-        return Ok(empty {});
+        return Ok(uploaded);
     }
 
   public:
@@ -184,7 +187,7 @@ class Textures {
             (void)texture.destroy();
             return Err(rstd::move(result).unwrap_err());
         }
-        Entry entry { source, rstd::move(texture) };
+        Entry entry { source, rstd::move(texture), result.unwrap() };
         auto input = bind(entry);
         (image.retain_on_gpu() ? retained_ : recent_).insert(rstd::move(entry));
         return Ok(rstd::move(input));

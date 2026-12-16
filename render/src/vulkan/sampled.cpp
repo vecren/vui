@@ -19,7 +19,9 @@ auto make_sampled(vk::TextureContext &textures, VkExtent2D extent, vrento::Textu
     info.mip_levels = mip_levels;
     info.format = format;
     info.memory_purpose = purpose;
-    auto image = rstd_try(textures.CreateTexture(info), Err(Error { Stage::Allocation, VkResult(_e.native) }));
+    auto image = rstd_try(textures.CreateTexture(info),
+                          Err(Error::texture(_e.kind == vrento::texture::ErrorKind::Unsupported ? Stage::Unsupported : Stage::Allocation,
+                                             rstd::move(_e))));
     auto view = rstd_try(textures.CreateView(image, {}), Err(Error { Stage::Allocation, VkResult(_e.native) }));
     auto allocator = purpose == vrento::texture::TextureMemoryPurpose::Image
                          ? image_allocator(ImageMemoryKind::Control)

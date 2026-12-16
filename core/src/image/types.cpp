@@ -1,20 +1,22 @@
 module vui;
 import :image.types;
 import :image.memory;
+import licolor;
 using namespace rstd::prelude;
 using rstd::bytes::Bytes;
 using rstd::bytes::BytesMut;
 
 namespace vui {
-auto ImageData::make(Index width, Index height, Scalar density, ImageTextureOptions options, Levels levels, Serial bytes)
-    -> Result<ImageData, ImageError> {
+auto ImageData::make(Index width, Index height, Scalar density, ImageTextureOptions options, Levels levels, Serial bytes,
+                     ImageFormat format) -> Result<ImageData, ImageError> {
     auto data = rstd::sync::Arc<Data>::try_make_in(image_allocator(ImageMemoryKind::Control),
                                                    width,
                                                    height,
                                                    density,
                                                    options,
                                                    rstd::move(levels),
-                                                   bytes);
+                                                   bytes,
+                                                   format);
     if (!data)
         return Err(ImageError::Limit);
     return Ok(ImageData(rstd::move(data).unwrap()));
@@ -68,6 +70,32 @@ auto ImageData::rgba8_srgb_mipmaps(slice<ImageMipLevel> levels, ImageTextureOpti
         owned->push(raster->freeze());
     }
     return make(width, height, density, options, rstd::move(owned).unwrap(), bytes);
+}
+
+auto ImageData::compressed() const -> Result<ImageData, ImageError> {
+    if (!valid() || mip_count() != 1)
+        return Err(ImageError::InvalidValue);
+    if (format() != ImageFormat::Rgba8Srgb)
+        return Ok(ImageData(*this));
+    const licolor::PixelView view { u32(width()), u32(height()), licolor::PixelFormat::Rgba8,
+                                    usize(width()) * usize(4), data_->levels[usize()].as_slice() };
+    auto result = licolor::encode_bc_srgb(view, view.bytes.len(), image_allocator(ImageMemoryKind::Pixels));
+    if (!result)
+        return Err(ImageError::Limit);
+    auto compressed = rstd::move(result).unwrap();
+    const auto encoding = compressed.format == licolor::BcFormat::Bc1 ? ImageFormat::Bc1Srgb : ImageFormat::Bc3Srgb;
+    const auto bytes = compressed.bytes.len().to_primitive();
+    auto levels = Levels::try_with_capacity_in(usize(1), image_allocator(ImageMemoryKind::Control));
+    if (!levels)
+        return Err(ImageError::Limit);
+    levels->push(Bytes::from_vec(rstd::move(compressed.bytes)));
+    auto encoded = make(width(), height(), density(), texture_options(), rstd::move(levels).unwrap(), bytes, encoding);
+    if (encoded) {
+        encoded->retain_on_gpu_ = retain_on_gpu_;
+        if (metadata_)
+            encoded->metadata_ = Some(metadata_->clone());
+    }
+    return encoded;
 }
 
 auto ImageData::operator==(const ImageData &other) const -> bool {

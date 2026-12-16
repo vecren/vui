@@ -118,6 +118,15 @@ auto prepare_thumbnail(liimage::Image image, const ImageDecodeSpec &spec, usize 
     return Ok(DecodedImage { rstd::move(pixels), width, height });
 }
 
+auto animation_format(liimage::Format format) -> ImageAnimationFormat {
+    switch (format) {
+    case liimage::Format::Gif: return ImageAnimationFormat::Gif;
+    case liimage::Format::Webp: return ImageAnimationFormat::Webp;
+    case liimage::Format::Jxl: return ImageAnimationFormat::Jxl;
+    default: return ImageAnimationFormat::Unknown;
+    }
+}
+
 template <class Source>
 auto decode_image(Source &&source, Serial input_size, const ImageDecodeSpec &spec, SharedAllocator working)
     -> Result<DecodedImage, ImageReadError> {
@@ -126,7 +135,10 @@ auto decode_image(Source &&source, Serial input_size, const ImageDecodeSpec &spe
     auto budget = rstd_try(decode_memory(limits.max_working_bytes, rstd::move(working)));
     auto image = rstd_try(liimage::Image::open(rstd::forward<Source>(source), limits, decode_allocators(rstd::move(budget))),
                           Err(read_error(_e)));
-    return prepare_thumbnail(rstd::move(image), spec, limits.max_working_bytes);
+    auto result = rstd_try(prepare_thumbnail(rstd::move(image), spec, limits.max_working_bytes));
+    if (spec.compress_texture)
+        result.compress_texture();
+    return Ok(rstd::move(result));
 }
 } // namespace
 
@@ -192,9 +204,10 @@ struct ImageAnimation::State {
                 continue;
             }
             auto frame = decoded.take().unwrap();
+            const auto format = animation_format(frame.image.info().format);
             auto prepared = rstd_try(prepare_thumbnail(rstd::move(frame.image), spec, limits.max_working_bytes));
             DecodedAnimationFrame result { rstd::move(prepared),
-                                             Duration::from_millis(u64(frame.delay_ms.to_primitive())) };
+                                           Duration::from_millis(u64(frame.delay_ms.to_primitive())), format };
             cache.append(position, result);
             ++position;
             return Ok(Some(rstd::move(result)));

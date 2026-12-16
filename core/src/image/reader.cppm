@@ -45,11 +45,18 @@ struct ImageDecodeSpec {
     // Specify two positive dimensions in physical pixels, in place of max_width and max_height.
     // Covers the target without cropping, retaining the original size if the source is smaller.
     Option<ImageCoverTarget> cover;
+    // Compress decoded images and retained animation frames after scaling. Streaming frames stay RGBA.
+    bool compress_texture {};
     auto operator==(const ImageDecodeSpec &) const -> bool = default;
 };
 struct DecodedImage {
     ImageData image;
     Index intrinsic_width, intrinsic_height;
+
+    void compress_texture() {
+        if (auto packed = image.compressed())
+            image = rstd::move(packed).unwrap();
+    }
 };
 struct ImageDecoder {
     template <class Self, class Delegate = void>

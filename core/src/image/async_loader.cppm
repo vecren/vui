@@ -109,6 +109,10 @@ struct AsyncImageSource {
     Option<Box<Lookup>> lookup;
     // Replaces input.decode on cache misses. Honor the requested size, limits and intrinsic dimensions.
     Option<Box<Decode>> decode;
+    // Applied to the display result after custom decode, validation and disk cache callbacks.
+    bool compress_texture {};
+    // Cached animation frames inherit retain_gpu unless the source specifies a separate policy.
+    Option<bool> retain_animation_gpu;
 };
 
 struct AsyncImageLoaderOptions {
