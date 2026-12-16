@@ -62,7 +62,7 @@ class AsyncImageInput {
         -> Result<DecodedImage, ImageReadError>;
     auto open_animation(const ImageDecodeSpec &spec,
                         rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode),
-                        ImageAnimationLoop loop = ImageAnimationLoop::Source) const
+                        ImageAnimationLoop loop = ImageAnimationLoop::Source, ImageAnimationCache cache = {}) const
         -> Result<ImageAnimation, ImageReadError>;
 };
 
@@ -161,11 +161,13 @@ class AsyncImageLoader {
     void invalidate(const ImageKey &key);
     // Cancels requests and invalidates the outstanding leases.
     void reset();
+    // Use the same source key and freshness rules as watch(). Pass the handle to open_animation on a worker.
+    auto animation_cache(const ImageKey &key) -> ImageAnimationCache;
     void set_retained_bytes(Serial bytes);
     void set_surface_generation(Serial generation);
     void observe_resident(Serial generation, slice<ImageResidentResult> results);
     void observe_resident(slice<ImageResidentResult> results);
-    // Counts idle decoded pixels.
+    // Counts idle decoded images and retained animation sequences, including frames being collected.
     auto stats() const -> ImageLoaderStats;
 };
 } // namespace vui

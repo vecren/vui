@@ -137,9 +137,11 @@ struct ImageAnimation::State {
     SharedAllocator memory;
     liimage::Limits limits;
     ImageAnimationLoop loop;
+    ImageAnimationCache cache;
     Option<liimage::Animation> animation;
-    unsigned frames_this_play {};
+    usize position {};
     u32 plays_completed {};
+    bool ended {};
 
     auto start() -> Result<empty, ImageReadError> {
         auto opened = range ? liimage::Animation::open(range->reader(), limits, decode_allocators(memory.clone()))
@@ -147,31 +149,57 @@ struct ImageAnimation::State {
         if (opened.is_err())
             return Err(read_error(opened.unwrap_err()));
         animation = Some(rstd::move(opened).unwrap());
-        frames_this_play = 0;
+        // After eviction the decoder must reconstruct the canvas up to the cursor.
+        for (usize i; i < position; ++i) {
+            auto skipped = rstd_try(animation->next_frame(), Err(read_error(_e)));
+            if (!skipped)
+                return Err(ImageReadError { ImageReadStage::Decode });
+        }
         return Ok(empty {});
     }
 
-    auto next() -> Result<Option<DecodedAnimationFrame>, ImageReadError> {
-        auto decoded = rstd_try(animation->next_frame(), Err(read_error(_e)));
-        if (!decoded) {
-            const auto total = animation->loop_count();
-            const auto repeat = frames_this_play > 1 &&
-                                (loop == ImageAnimationLoop::Repeat || total == u32() || ++plays_completed < total);
-            animation = None();
-            if (!repeat)
-                return Ok(None<DecodedAnimationFrame>());
-            rstd_try(start());
-            decoded = rstd_try(animation->next_frame(), Err(read_error(_e)));
-            if (!decoded)
-                return Err(ImageReadError { ImageReadStage::Decode });
+    void finish_play(u32 total) {
+        ended = position <= usize(1) ||
+                (loop != ImageAnimationLoop::Repeat && total != u32() && ++plays_completed >= total);
+        position = usize();
+    }
+
+    auto next_cached() -> Option<DecodedAnimationFrame> {
+        if (animation || ended)
+            return None();
+        Option<u32> end;
+        auto frame = cache.frame(position, end);
+        if (frame) {
+            ++position;
+            if (end)
+                finish_play(*end);
         }
-        auto frame = decoded.take().unwrap();
-        auto prepared = rstd_try(prepare_thumbnail(rstd::move(frame.image), spec, limits.max_working_bytes));
-        if (frames_this_play < 2)
-            ++frames_this_play;
-        return Ok(Some(DecodedAnimationFrame {
-            rstd::move(prepared),
-            Duration::from_millis(u64(frame.delay_ms.to_primitive())) }));
+        return frame;
+    }
+
+    auto next() -> Result<Option<DecodedAnimationFrame>, ImageReadError> {
+        while (!ended) {
+            if (auto cached = next_cached())
+                return Ok(rstd::move(cached));
+            if (!animation)
+                rstd_try(start());
+            auto decoded = rstd_try(animation->next_frame(), Err(read_error(_e)));
+            if (!decoded) {
+                const auto loops = animation->loop_count();
+                cache.complete(position, loops);
+                animation = None();
+                finish_play(loops);
+                continue;
+            }
+            auto frame = decoded.take().unwrap();
+            auto prepared = rstd_try(prepare_thumbnail(rstd::move(frame.image), spec, limits.max_working_bytes));
+            DecodedAnimationFrame result { rstd::move(prepared),
+                                             Duration::from_millis(u64(frame.delay_ms.to_primitive())) };
+            cache.append(position, result);
+            ++position;
+            return Ok(Some(rstd::move(result)));
+        }
+        return Ok(None<DecodedAnimationFrame>());
     }
 };
 
@@ -189,26 +217,36 @@ auto ImageAnimation::operator=(ImageAnimation &&other) noexcept -> ImageAnimatio
 
 ImageAnimation::~ImageAnimation() = default;
 
-auto ImageAnimation::open(Bytes source, const ImageDecodeSpec &spec, SharedAllocator memory, ImageAnimationLoop loop)
+auto ImageAnimation::open(Bytes source, const ImageDecodeSpec &spec, SharedAllocator memory, ImageAnimationLoop loop,
+                          ImageAnimationCache cache)
     -> Result<ImageAnimation, ImageReadError> {
     auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(decode_memory(limits.max_working_bytes, rstd::move(memory)));
     auto state = rstd_try(Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
-                                               State { rstd::move(source), {}, spec, rstd::move(budget), limits, loop }),
+                                               State { rstd::move(source), {}, spec, rstd::move(budget),
+                                                       limits, loop, rstd::move(cache) }),
                           Err(ImageReadError { ImageReadStage::Limit }));
-    rstd_try(state->start());
+    if (!state->cache.bind(spec))
+        rstd_try(state->start());
     return Ok(ImageAnimation(rstd::move(state)));
 }
 
-auto ImageAnimation::open(ReadRange source, const ImageDecodeSpec &spec, SharedAllocator memory, ImageAnimationLoop loop)
+auto ImageAnimation::open(ReadRange source, const ImageDecodeSpec &spec, SharedAllocator memory, ImageAnimationLoop loop,
+                          ImageAnimationCache cache)
     -> Result<ImageAnimation, ImageReadError> {
     auto limits = rstd_try(read_limits(source.len().to_primitive(), spec.options));
     auto budget = rstd_try(decode_memory(limits.max_working_bytes, rstd::move(memory)));
     auto state = rstd_try(Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
-                                               State { {}, Some(rstd::move(source)), spec, rstd::move(budget), limits, loop }),
+                                               State { {}, Some(rstd::move(source)), spec, rstd::move(budget),
+                                                       limits, loop, rstd::move(cache) }),
                           Err(ImageReadError { ImageReadStage::Limit }));
-    rstd_try(state->start());
+    if (!state->cache.bind(spec))
+        rstd_try(state->start());
     return Ok(ImageAnimation(rstd::move(state)));
+}
+
+auto ImageAnimation::next_cached() -> Option<DecodedAnimationFrame> {
+    return state_ ? (*state_)->next_cached() : None<DecodedAnimationFrame>();
 }
 
 auto ImageAnimation::next() -> Result<Option<DecodedAnimationFrame>, ImageReadError> {

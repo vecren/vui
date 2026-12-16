@@ -22,6 +22,26 @@ struct DecodedAnimationFrame {
     Duration duration;
 };
 
+// A source-scoped handle. The loader owns the pixels and can evict them at any time.
+class ImageAnimationCache {
+    friend class AsyncImageLoader;
+    friend class ImageAnimation;
+    struct State;
+    using Storage = ::alloc::boxed::Box<State, SharedAllocator>;
+    Option<Storage> state_;
+    explicit ImageAnimationCache(Storage state);
+    auto bind(const ImageDecodeSpec &spec) -> bool;
+    auto frame(usize index, Option<u32> &end) -> Option<DecodedAnimationFrame>;
+    void append(usize index, const DecodedAnimationFrame &frame);
+    void complete(usize count, u32 loops);
+
+  public:
+    ImageAnimationCache();
+    ImageAnimationCache(ImageAnimationCache &&) noexcept;
+    auto operator=(ImageAnimationCache &&) noexcept -> ImageAnimationCache &;
+    ~ImageAnimationCache();
+};
+
 class ImageAnimation {
     struct State;
     using Storage = ::alloc::boxed::Box<State, SharedAllocator>;
@@ -36,9 +56,13 @@ class ImageAnimation {
 
     // Keeps the encoded source alive, including when restarting a loop.
     static auto open(Bytes source, const ImageDecodeSpec &spec, SharedAllocator memory = image_allocator(ImageMemoryKind::Decode),
-                     ImageAnimationLoop loop = ImageAnimationLoop::Source) -> Result<ImageAnimation, ImageReadError>;
+                     ImageAnimationLoop loop = ImageAnimationLoop::Source, ImageAnimationCache cache = {})
+        -> Result<ImageAnimation, ImageReadError>;
     static auto open(ReadRange source, const ImageDecodeSpec &spec, SharedAllocator memory = image_allocator(ImageMemoryKind::Decode),
-                     ImageAnimationLoop loop = ImageAnimationLoop::Source) -> Result<ImageAnimation, ImageReadError>;
+                     ImageAnimationLoop loop = ImageAnimationLoop::Source, ImageAnimationCache cache = {})
+        -> Result<ImageAnimation, ImageReadError>;
+    // Consumes a cached frame only. On a miss call next() on a decode worker.
+    auto next_cached() -> Option<DecodedAnimationFrame>;
     auto next() -> Result<Option<DecodedAnimationFrame>, ImageReadError>;
 };
 

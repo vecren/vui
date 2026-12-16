@@ -31,9 +31,11 @@ struct ImageReadOptions {
     Serial max_source_pixels {};
     // Total inflated scanline bytes, including filter bytes. Zero uses max_working_bytes.
     Serial max_png_image_bytes {};
+    auto operator==(const ImageReadOptions &) const -> bool = default;
 };
 struct ImageCoverTarget {
     Index width {}, height {};
+    auto operator==(const ImageCoverTarget &) const -> bool = default;
 };
 struct ImageDecodeSpec {
     ImageReadOptions options;
@@ -43,6 +45,7 @@ struct ImageDecodeSpec {
     // Specify two positive dimensions in physical pixels, in place of max_width and max_height.
     // Covers the target without cropping, retaining the original size if the source is smaller.
     Option<ImageCoverTarget> cover;
+    auto operator==(const ImageDecodeSpec &) const -> bool = default;
 };
 struct DecodedImage {
     ImageData image;

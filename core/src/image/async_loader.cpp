@@ -16,6 +16,7 @@ using rstd::collections::HashMap;
 using rstd::io::ReadRange;
 using rstd::sync::Arc;
 using rstd::sync::Mutex;
+using rstd::sync::Weak;
 
 namespace vui {
 namespace {
@@ -116,11 +117,12 @@ auto AsyncImageInput::decode(const ImageDecodeSpec &spec, SharedAllocator workin
 }
 
 auto AsyncImageInput::open_animation(const ImageDecodeSpec &spec, SharedAllocator working,
-                                     ImageAnimationLoop loop) const -> Result<ImageAnimation, ImageReadError> {
+                                     ImageAnimationLoop loop, ImageAnimationCache cache) const
+    -> Result<ImageAnimation, ImageReadError> {
     if (bytes_)
-        return ImageAnimation::open(bytes_->clone(), spec, rstd::move(working), loop);
+        return ImageAnimation::open(bytes_->clone(), spec, rstd::move(working), loop, rstd::move(cache));
     if (range_)
-        return ImageAnimation::open(range_->clone(), spec, rstd::move(working), loop);
+        return ImageAnimation::open(range_->clone(), spec, rstd::move(working), loop, rstd::move(cache));
     return Err(ImageReadError { ImageReadStage::InvalidInput });
 }
 
@@ -349,9 +351,28 @@ struct FailedDecode {
     ImageReadStage error;
 };
 
+struct AnimationVariant {
+    ImageDecodeSpec spec;
+    ImageKey cache_key;
+};
+
+struct RetainedAnimation {
+    ImageVector<DecodedAnimationFrame> frames { image_vector<DecodedAnimationFrame>() };
+    Serial bytes {}, writer {};
+    // Only EOF can establish that the retained sequence is complete.
+    Option<u32> loops;
+};
+
+enum class Retention { Still,
+                       Animation };
+using Retained = rstd::Choice<rstd::choice_case<Retention::Still, ImageData>,
+                              rstd::choice_case<Retention::Animation, RetainedAnimation>>;
+
 struct Entry {
     ImageVector<Observation> observations { image_vector<Observation>() };
     ImageVector<Variant> variants { image_vector<Variant>() };
+    ImageVector<AnimationVariant> animations { image_vector<AnimationVariant>() };
+    Serial animation_generation {};
     ImageVector<FailedDecode> failed { image_vector<FailedDecode>() };
     Option<Arc<AsyncImageSource>> source;
     Option<Arc<AsyncImageInput>> input;
@@ -377,7 +398,7 @@ struct LoaderState {
     using Sources = HashMap<ImageKey, Entry, rstd::hash::RandomState,
                             ::alloc::collections::DefaultHashEqual<ImageKey>, SharedAllocator>;
     Sources sources { Sources::make_in(image_allocator(ImageMemoryKind::Control)) };
-    ImageCache<ImageData> retained;
+    ImageCache<Retained> retained;
     unsigned opening {}, decoding {};
     bool dirty {};
     Serial surface_generation {};
@@ -387,7 +408,10 @@ struct LoaderState {
     auto pixels(const Variant &variant) const -> Option<ref<ImageData>> {
         if (variant.active)
             return Some(ref<ImageData>::from_ref(*variant.active));
-        return retained.peek(variant.cache_key);
+        auto stored = retained.peek(variant.cache_key);
+        if (!stored)
+            return None();
+        return Some(ref<ImageData>::from_ref((**stored).as<Retention::Still>()));
     }
 
     auto best(const Entry &entry, const AsyncImageRequest &request) const -> Option<usize> {
@@ -444,8 +468,10 @@ struct LoaderState {
                 if (auto selected = best(*entry, item.request))
                     entry->variants[*selected].pinned = true;
             for (auto &variant : entry->variants)
-                if (variant.pinned && !variant.active)
-                    variant.active = retained.take(variant.cache_key);
+                if (variant.pinned && !variant.active) {
+                    if (auto stored = retained.take(variant.cache_key))
+                        variant.active = Some(rstd::move(stored->as<Retention::Still>()));
+                }
         }
     }
 
@@ -457,10 +483,17 @@ struct LoaderState {
                 auto image = variant.active.take().unwrap();
                 if (entry->retain_cpu) {
                     const auto cost = image.byte_size();
-                    (void)retained.insert(variant.cache_key.clone(), rstd::move(image), cost);
+                    (void)retained.insert(variant.cache_key.clone(), Retained::with<Retention::Still>(rstd::move(image)), cost);
                 }
             }
         }
+    }
+
+    void forget(const Entry &entry) {
+        for (const auto &variant : entry.variants.as_slice())
+            (void)retained.take(variant.cache_key);
+        for (const auto &variant : entry.animations.as_slice())
+            (void)retained.take(variant.cache_key);
     }
 
     void prune(usize max_sources) {
@@ -481,8 +514,7 @@ struct LoaderState {
             if (!oldest)
                 break;
             auto entry = sources.remove(*oldest).unwrap();
-            for (const auto &variant : entry.variants.as_slice())
-                (void)retained.take(variant.cache_key);
+            forget(entry);
         }
     }
 
@@ -619,8 +651,7 @@ struct AsyncImageLoaderState {
                 return;
             if (removed->job)
                 stop = Some(removed->job->cancel.clone());
-            for (const auto &variant : removed->variants.as_slice())
-                (void)state->retained.take(variant.cache_key);
+            state->forget(*removed);
             for (const auto &observer : removed->observations.as_slice())
                 notifications.push(observer.changed.clone());
         }
@@ -703,6 +734,180 @@ struct AsyncImageLoaderState {
         notify(notifications);
     }
 };
+
+struct ImageAnimationCache::State {
+    Weak<AsyncImageLoaderState> owner;
+    ImageKey source;
+    Serial generation;
+    ImageDecodeSpec spec;
+    Serial writer { new_session() };
+    Serial oversized_at {};
+    bool collecting {};
+
+    State(Weak<AsyncImageLoaderState> owner, ImageKey key, Serial generation)
+        : owner(rstd::move(owner)), source(rstd::move(key)), generation(generation) {}
+
+    auto slot(LoaderState &local, bool create = false) const -> const ImageKey * {
+        auto found = local.sources.get_mut(source);
+        if (!found || (*found)->animation_generation != generation)
+            return nullptr;
+        auto &variants = (*found)->animations;
+        for (const auto &variant : variants)
+            if (variant.spec == spec)
+                return &variant.cache_key;
+        if (!create)
+            return nullptr;
+        variants.retain([&](const AnimationVariant &variant) {
+            return local.retained.peek(variant.cache_key).is_some();
+        });
+        variants.push({ spec, ImageKey::make<RetainedAnimation>(String {}, { new_session() }) });
+        return &variants[variants.len() - usize(1)].cache_key;
+    }
+
+    ~State() {
+        if (!collecting)
+            return;
+        if (auto live = owner.upgrade()) {
+            auto local = live->local.lock().unwrap();
+            if (auto key = slot(*local)) {
+                auto entry = local->retained.peek(*key);
+                if (entry && (**entry).as<Retention::Animation>().writer == writer)
+                    (void)local->retained.take(*key);
+            }
+        }
+    }
+};
+
+ImageAnimationCache::ImageAnimationCache() = default;
+ImageAnimationCache::ImageAnimationCache(Storage state) : state_(Some(rstd::move(state))) {}
+ImageAnimationCache::ImageAnimationCache(ImageAnimationCache &&) noexcept = default;
+auto ImageAnimationCache::operator=(ImageAnimationCache &&) noexcept -> ImageAnimationCache & = default;
+ImageAnimationCache::~ImageAnimationCache() = default;
+
+auto AsyncImageLoader::animation_cache(const ImageKey &key) -> ImageAnimationCache {
+    auto local = state_->local.lock().unwrap();
+    const auto touch = new_session();
+    if (!local->sources.get(key)) {
+        local->sources.insert(key.clone(), Entry { .touch = touch });
+        // A standalone animation can run without a watch or an advance() call.
+        if (local->sources.len() > state_->max_sources)
+            local->prune(state_->max_sources);
+    }
+    auto found = local->sources.get_mut(key);
+    if (!found || !(*found)->retain_cpu)
+        return {};
+    auto &entry = **found;
+    entry.touch = touch;
+    if (!entry.animation_generation)
+        entry.animation_generation = touch;
+    auto handle = ImageAnimationCache::Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
+                                                            state_.downgrade(), key.clone(), entry.animation_generation);
+    if (!handle)
+        return {};
+    return ImageAnimationCache(rstd::move(handle).unwrap());
+}
+
+auto ImageAnimationCache::bind(const ImageDecodeSpec &spec) -> bool {
+    if (!state_)
+        return false;
+    auto &cursor = **state_;
+    cursor.spec = spec;
+    if (auto live = cursor.owner.upgrade()) {
+        auto local = live->local.lock().unwrap();
+        if (auto key = cursor.slot(*local)) {
+            auto stored = local->retained.peek(*key);
+            return stored && (**stored).as<Retention::Animation>().loops.is_some();
+        }
+    }
+    return false;
+}
+
+auto ImageAnimationCache::frame(usize index, Option<u32> &end) -> Option<DecodedAnimationFrame> {
+    if (!state_)
+        return None();
+    auto &cursor = **state_;
+    auto live = cursor.owner.upgrade();
+    if (!live)
+        return None();
+    auto local = live->local.lock().unwrap();
+    auto key = cursor.slot(*local);
+    if (!key)
+        return None();
+    auto stored = local->retained.get(*key);
+    if (!stored)
+        return None();
+    const auto &sequence = (**stored).as<Retention::Animation>();
+    if (!sequence.loops || index >= sequence.frames.len())
+        return None();
+    if (index + usize(1) == sequence.frames.len())
+        end = sequence.loops;
+    return Some(DecodedAnimationFrame(sequence.frames[index]));
+}
+
+void ImageAnimationCache::append(usize index, const DecodedAnimationFrame &frame) {
+    if (!state_)
+        return;
+    auto &cursor = **state_;
+    if (index != usize() && !cursor.collecting)
+        return;
+    auto live = cursor.owner.upgrade();
+    if (!live)
+        return;
+    auto local = live->local.lock().unwrap();
+    auto &cache = local->retained;
+    const auto limit = cache.stats().limits.max_bytes;
+    if (limit <= cursor.oversized_at)
+        return;
+    auto key = cursor.slot(*local, index == usize());
+    if (!key)
+        return;
+    RetainedAnimation sequence;
+    if (auto stored = cache.peek(*key)) {
+        const auto &previous = (**stored).as<Retention::Animation>();
+        if (previous.writer != cursor.writer || previous.loops || previous.frames.len() != index)
+            return;
+        auto item = cache.take(*key).unwrap();
+        sequence = rstd::move(item.as<Retention::Animation>());
+    } else if (index != usize()) {
+        cursor.collecting = false;
+        return;
+    }
+    const auto cost = frame.frame.image.byte_size();
+    if (cost > limit - sequence.bytes || sequence.frames.try_reserve(usize(1)).is_err()) {
+        cursor.oversized_at = limit;
+        cursor.collecting = false;
+        return;
+    }
+    sequence.writer = cursor.writer;
+    sequence.frames.push(DecodedAnimationFrame(frame));
+    sequence.bytes += cost;
+    const auto bytes = sequence.bytes;
+    cursor.collecting = cache.insert(key->clone(), Retained::with<Retention::Animation>(rstd::move(sequence)), bytes);
+}
+
+void ImageAnimationCache::complete(usize count, u32 loops) {
+    if (!state_ || !(*state_)->collecting)
+        return;
+    auto &cursor = **state_;
+    cursor.collecting = false;
+    auto live = cursor.owner.upgrade();
+    if (!live)
+        return;
+    auto local = live->local.lock().unwrap();
+    auto key = cursor.slot(*local);
+    if (!key)
+        return;
+    auto stored = local->retained.peek(*key);
+    if (!stored || (**stored).as<Retention::Animation>().writer != cursor.writer)
+        return;
+    auto item = local->retained.take(*key).unwrap();
+    auto &sequence = item.as<Retention::Animation>();
+    if (sequence.frames.len() != count)
+        return;
+    sequence.loops = Some(loops);
+    const auto bytes = sequence.bytes;
+    (void)local->retained.insert(key->clone(), rstd::move(item), bytes);
+}
 
 AsyncImageLease::AsyncImageLease(Weak<AsyncImageLoaderState> owner, ImageKey key, Serial id)
     : owner_(Some(rstd::move(owner))), key_(Some(rstd::move(key))), id_(id) {}
