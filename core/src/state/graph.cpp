@@ -83,6 +83,7 @@ void GraphData::report(StateError error, NodeId value) {
 void GraphData::attach(Rc<Observer> observer) {
     auto node = resolve(observer->value);
     auto &entry = *observer.get();
+    entry.computed = !node->source;
     entry.order = next_order++;
     entry.node_index = node->watchers.len();
     entry.registry_index = observers.len();
@@ -146,7 +147,7 @@ void GraphData::notify() {
             continue;
         observer.get()->pending = false;
         ++stats.notifications;
-        observer.get()->schedule->operator()({ observer->value, epoch, observer->reason });
+        observer.get()->schedule->operator()({ observer->value, epoch, observer->reason, observer->computed });
         if (closed)
             observer.get()->active = false;
     }
@@ -379,6 +380,11 @@ auto GraphView::open() const -> Result<Rc<GraphData>, StateError> {
     if (data.is_none() || (*data).get()->closed)
         return Err(StateError::Closed);
     return Ok(rstd::move(*data));
+}
+
+auto Subscription::graph() const -> GraphView {
+    auto data = graph_.upgrade();
+    return data ? GraphView(*data) : GraphView {};
 }
 
 auto GraphView::epoch() const -> Result<Version, StateError> {
@@ -844,6 +850,18 @@ auto ObservationBatch::ready() const -> Result<empty, StateError> {
     if (data_.get()->epoch != epoch_)
         return Err(StateError::Reentrant);
     return Ok(empty {});
+}
+
+auto ObservationBatch::validate_version(NodeId value, Version version) -> Result<bool, StateError> {
+    if (!reading_)
+        return Err(StateError::Reentrant);
+    auto available = ready();
+    if (available.is_err())
+        return Err(available.unwrap_err());
+    auto refreshed = data_.get()->ensure(value);
+    if (refreshed.is_err())
+        return Err(refreshed.unwrap_err());
+    return Ok(data_->resolve(value)->version == version);
 }
 
 void ObservationBatch::finish_reads() {

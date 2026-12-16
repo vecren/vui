@@ -30,6 +30,7 @@ struct Invalidation {
     NodeId value;
     Version epoch;
     InvalidationReason reason;
+    bool computed {};
 };
 struct GraphLimits {
     usize nodes { 4096 }, edges { 16384 }, observers { 4096 };
@@ -116,7 +117,7 @@ struct Observer {
     NodeId value;
     Version order {};
     usize registry_index {}, node_index {};
-    bool active { true }, pending {};
+    bool active { true }, pending {}, computed {};
     InvalidationReason reason { InvalidationReason::Changed };
     Box<rstd::dyn<rstd::FnMut<void(Invalidation)>>, rstd::alloc::SharedAllocator> schedule;
     template <class F>
@@ -139,6 +140,7 @@ class Subscription {
     ~Subscription();
     void disconnect();
     auto alive() const -> bool { return observer_ && observer_->active; }
+    auto graph() const -> GraphView;
 };
 struct GraphEdge {
     NodeId id;
@@ -225,6 +227,7 @@ class GraphView {
     friend class Graph;
     friend class ObservationBatch;
     friend class EvalContext;
+    friend class Subscription;
     template <class T>
     friend class Cell;
     template <class T>
@@ -551,6 +554,8 @@ class ObservationBatch {
     ~ObservationBatch();
     auto graph() const -> Version { return data_.get()->id; }
     auto ready() const -> Result<empty, StateError>;
+    // Unlike GraphView::matches_version, refreshes pending computed dependencies.
+    auto validate_version(NodeId value, Version version) -> Result<bool, StateError>;
     void finish_reads();
     void publish();
     template <class T, class Equal = ValueEqual>

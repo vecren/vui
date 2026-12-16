@@ -126,12 +126,14 @@ struct EffectSlot {
 struct DependencyWatch {
     vui::state::NodeId id;
     vui::state::Subscription subscription;
-    DependencyWatch(vui::state::NodeId value, vui::state::Subscription watch)
-        : id(value), subscription(rstd::move(watch)) {}
+    Serial invalidated {};
+    explicit DependencyWatch(vui::state::NodeId value) : id(value) {}
 };
 struct DependencyRead {
     Rc<vui::state::StoreObservationLease> lease;
     Rc<DependencyWatch> watch;
+    // Zero preserves snapshot identity and epoch observations.
+    vui::state::Version version {};
 };
 class ComposeBuild;
 struct SavedPathFrame {
@@ -160,6 +162,7 @@ struct ScopeCall {
     rstd::rc::Weak<ScopeState> scope;
 };
 enum class ScopeInvalidation { Observed,
+                               Computed,
                                Explicit,
                                Content,
                                Count };
@@ -178,7 +181,7 @@ class ObserverCall {
 
 export namespace vui::compose {
 struct ScopeState {
-    Serial invalidation {};
+    Serial invalidation {}, consumed {};
     mutable Serial trace_anchor {};
     Serial causes[unsigned(ScopeInvalidation::Count)] {};
     bool dirty { true }, alive { true }, precomposed {};
@@ -192,6 +195,8 @@ struct ScopeState {
     rstd::rc::Weak<ComposeInstance> instance;
     Rc<ViewFunction> restart;
     MemoryVector<Rc<CommitAction>> deferred_actions { composition_allocator() };
+    auto can_validate() const -> bool;
+    void settle(Serial through);
 };
 struct ScopeDraft {
     Rc<ScopeState> scope;
@@ -231,6 +236,7 @@ struct ScopeDraft {
 struct EvaluatedCall {
     Option<CompositionBox<ScopeDraft>> scope;
     Rc<ScopeState> skipped;
+    Serial validated {};
     const ScopeState *adopted {};
     bool placed {};
 };
@@ -388,7 +394,7 @@ struct ComposeDraft {
     MemoryVector<Rc<EffectSlot>> mounts { composition_allocator() };
     MemoryVector<AttachedBehaviorDraft> attached { composition_allocator() };
     usize position {};
-    Serial invalidation {};
+    Serial invalidation {}, validated {};
     CompositionEnvironment precompose_environment;
     Option<CompositionEnvironment> detached_environment;
     Option<CompositionEnvironment> layout_subcompose_environment;
@@ -523,6 +529,7 @@ class ComposeBuild {
                      const ElementData *element = nullptr);
     void trace_retained(const ComposeInstance &, RecomposeActivity);
     auto observe(vui::state::GraphView graph) -> ComposeResult<vui::state::ObservationBatch *>;
+    auto validate_reads(const ScopeState &scope) -> bool;
     void retire(Rc<ComposeInstance> instance);
     void index_invalidations();
     auto discards(const ComposeInstance &instance) const -> bool;
@@ -732,11 +739,26 @@ class CompositionContext {
     }
     template <class T>
     auto read(vui::state::Value<T> value) -> ComposeResult<vui::state::ValueSnapshot<T>> {
+        return read_snapshot(value, false);
+    }
+    template <class T>
+    auto read_value(vui::state::Value<T> value) -> ComposeResult<typename InputTraits<T>::Stored> {
+        auto result = read_snapshot(value, true);
+        if (result.is_err())
+            return Err(result.unwrap_err());
+        return Ok(InputTraits<T>::capture(result->value()));
+    }
+
+  private:
+    template <class T>
+    auto read_snapshot(const vui::state::Value<T> &value, bool value_only) -> ComposeResult<vui::state::ValueSnapshot<T>> {
         auto observation = build_.observe(value.graph());
         if (observation.is_err())
             return Err(observation.unwrap_err());
-        return read_value(*observation.unwrap(), value, {});
+        return read_tracked(*observation.unwrap(), value, {}, value_only);
     }
+
+  public:
     template <class... Params>
     auto read(vui::state::KeyedStore<Params...> &store, const typename vui::state::KeyedStore<Params...>::Key &key)
         -> ComposeResult<vui::state::ValueSnapshot<typename vui::state::KeyedStore<Params...>::Record>> {
@@ -747,22 +769,23 @@ class CompositionContext {
         auto observed = store.observe(batch, key);
         if (observed.is_err())
             return Err(state_error(observed.unwrap_err()));
-        return read_value(batch, observed->value(), observed->lease());
+        return read_tracked(batch, observed->value(), observed->lease(), false);
     }
 
   private:
     template <class T>
-    auto read_value(vui::state::ObservationBatch &batch, const vui::state::Value<T> &value,
-                    Rc<vui::state::StoreObservationLease> lease) -> ComposeResult<vui::state::ValueSnapshot<T>> {
+    auto read_tracked(vui::state::ObservationBatch &batch, const vui::state::Value<T> &value,
+                      Rc<vui::state::StoreObservationLease> lease, bool value_only)
+        -> ComposeResult<vui::state::ValueSnapshot<T>> {
         auto result = batch.read(value);
         if (result.is_err())
             return Err(state_error(result.unwrap_err()));
-        if (auto tracked = track_read(batch, value.id(), rstd::move(lease)); tracked.is_err())
+        if (auto tracked = track_read(batch, value.id(), rstd::move(lease), value_only ? result->version() : 0); tracked.is_err())
             return Err(tracked.unwrap_err());
         return Ok<vui::state::ValueSnapshot<T>, ComposeError>(result.unwrap());
     }
     auto track_read(vui::state::ObservationBatch &observation, vui::state::NodeId id,
-                    Rc<vui::state::StoreObservationLease> lease) -> ComposeResult<empty>;
+                    Rc<vui::state::StoreObservationLease> lease, vui::state::Version version) -> ComposeResult<empty>;
 
   public:
     template <class F>

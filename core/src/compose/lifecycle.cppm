@@ -124,8 +124,7 @@ auto snapshot(const CompositionLocal<T> &local, CallSite site = {}) -> LocalSnap
 template <class T>
 [[clang::annotate("vui.compose.hook.v2")]]
 auto read(vui::state::Value<T> value, CallSite site = {}) -> typename InputTraits<T>::Stored {
-    auto held = snapshot(value, site);
-    return InputTraits<T>::capture(held.value());
+    return require(compiler::context(site)->read_value(value), site.source);
 }
 template <class... Params>
 [[clang::annotate("vui.compose.hook.v2")]]

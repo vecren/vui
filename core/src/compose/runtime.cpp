@@ -20,7 +20,7 @@ constexpr auto operator|(RecomposeReason a, RecomposeReason b) -> RecomposeReaso
 
 auto invalidation_reason(const ScopeState &scope) -> RecomposeReason {
     auto reason = RecomposeReason::None;
-    if (scope.causes[unsigned(ScopeInvalidation::Observed)])
+    if (scope.causes[unsigned(ScopeInvalidation::Observed)] || scope.causes[unsigned(ScopeInvalidation::Computed)])
         reason = reason | RecomposeReason::ObservedState;
     if (scope.causes[unsigned(ScopeInvalidation::Explicit)])
         reason = reason | RecomposeReason::Explicit;
@@ -127,6 +127,41 @@ auto ComposeBuild::observe(vui::state::GraphView graph) -> ComposeResult<vui::st
         return Err(state_error(batch.unwrap_err()));
     observations.push({ graph, batch.unwrap() });
     return Ok(&observations[observations.len() - usize(1)].batch);
+}
+
+auto ScopeState::can_validate() const -> bool {
+    return !precomposed && causes[unsigned(ScopeInvalidation::Computed)] &&
+           !causes[unsigned(ScopeInvalidation::Observed)] && !causes[unsigned(ScopeInvalidation::Explicit)] &&
+           !causes[unsigned(ScopeInvalidation::Content)];
+}
+
+void ScopeState::settle(Serial through) {
+    consumed = through;
+    dirty = invalidation != through;
+    for (auto &cause : causes)
+        if (cause <= through)
+            cause = 0;
+}
+
+auto ComposeBuild::validate_reads(const ScopeState &scope) -> bool {
+    if (!scope.can_validate())
+        return false;
+    bool checked {};
+    const auto invalidation = scope.invalidation;
+    for (const auto &read : scope.reads) {
+        if (read.watch->invalidated <= scope.consumed)
+            continue;
+        if (!read.version)
+            return false;
+        auto batch = observe(read.watch->subscription.graph());
+        if (batch.is_err())
+            return false;
+        auto same = batch.unwrap()->validate_version(read.watch->id, read.version);
+        if (same.is_err() || !same.unwrap())
+            return false;
+        checked = true;
+    }
+    return checked && scope.invalidation == invalidation;
 }
 
 auto SlotTable::group(Serial anchor) const -> const ComposeInstance * {
@@ -786,36 +821,46 @@ auto CompositionContext::node(Key key) -> ComposeResult<NodeRef> {
 }
 
 auto CompositionContext::track_read(vui::state::ObservationBatch &observation, vui::state::NodeId id,
-                                    Rc<vui::state::StoreObservationLease> lease)
+                                    Rc<vui::state::StoreObservationLease> lease, vui::state::Version version)
     -> ComposeResult<empty> {
     for (auto &entry : draft_.reads)
         if (entry.watch->id == id) {
+            if (!version)
+                entry.version = 0;
             if (lease)
                 entry.lease = rstd::move(lease);
             return Ok(empty {});
         }
     for (const auto &entry : draft_.scope->reads)
         if (entry.watch->id == id) {
-            draft_.reads.push({ rstd::move(lease), entry.watch.clone() });
+            draft_.reads.push({ rstd::move(lease), entry.watch.clone(), version });
             return Ok(empty {});
         }
 
     auto scope = draft_.scope.downgrade();
     auto signal = build_.signal.downgrade();
     auto table = build_.slots.downgrade();
-    auto watched = observation.watch(id, [scope, signal, table](vui::state::Invalidation) {
+    auto watch = make_composition_rc<DependencyWatch>(id);
+    auto watched = observation.watch(id, [scope, signal, table, weak = watch.downgrade()](vui::state::Invalidation change) {
         auto receiver = scope.upgrade();
         auto owner = signal.upgrade();
         if (receiver.is_some() && receiver->get()->alive && owner.is_some() && !owner->get()->closed) {
-            if (auto slots = table.upgrade())
-                slots->get()->invalidate(*receiver->get(), ScopeInvalidation::Observed);
+            if (auto slots = table.upgrade()) {
+                auto dependency = change.computed && change.reason == vui::state::InvalidationReason::Changed
+                                      ? weak.upgrade()
+                                      : None<Rc<DependencyWatch>>();
+                slots->get()->invalidate(*receiver->get(), dependency ? ScopeInvalidation::Computed : ScopeInvalidation::Observed);
+                if (dependency)
+                    dependency->get()->invalidated = receiver->get()->invalidation;
+            }
             if (!receiver->get()->precomposed)
                 owner->get()->invalidate();
         }
     });
     if (watched.is_err())
         return Err(state_error(watched.unwrap_err()));
-    draft_.reads.push({ rstd::move(lease), make_composition_rc<DependencyWatch>(id, watched.unwrap()) });
+    watch.get()->subscription = watched.unwrap();
+    draft_.reads.push({ rstd::move(lease), rstd::move(watch), version });
     return Ok(empty {});
 }
 
@@ -849,21 +894,26 @@ auto CompositionContext::invoke(CallIdentity identity, rstd::any::TypeId type, s
     if (invocation.comparable) {
         data.get()->parameters = invocation.parameters(invocation.arguments);
         if (auto previous = scope->instance.upgrade(); previous && previous->get()->output &&
-                                                       element_data((*previous)->element).parameters && !scope->dirty) {
+                                                       element_data((*previous)->element).parameters &&
+                                                       (!scope->dirty || (!build_.speculative && !draft_.precompose &&
+                                                                         scope->can_validate()))) {
             if (environment_.changed(scope->local_reads.as_slice())) {
                 reason = reason | RecomposeReason::LocalsChanged;
             } else {
                 ++build_.comparisons;
                 const auto &old = element_data((*previous)->element);
-                if (data->parameters->type() == old.parameters->type() && data->parameters->equal(*old.parameters)) {
+                const bool equal = data->parameters->type() == old.parameters->type() && data->parameters->equal(*old.parameters);
+                if (equal && (!scope->dirty || build_.validate_reads(*scope))) {
+                    const auto validated = scope->dirty ? scope->invalidation : Serial {};
                     ++build_.skipped;
-                    build_.trace_scope(*scope.get(), source, RecomposeActivity::Skipped, {}, false, data.get());
+                    build_.trace_scope(*scope.get(), source, RecomposeActivity::Skipped, reason, false, data.get());
                     data.get()->children.push(Element(*(*previous)->output));
                     data.get()->evaluated_call = build_.evaluated_calls.len();
-                    build_.evaluated_calls.push({ None(), rstd::move(scope) });
+                    build_.evaluated_calls.push({ None(), rstd::move(scope), validated });
                     return ElementAccess::make(rstd::move(data));
                 }
-                reason = reason | RecomposeReason::ParametersChanged;
+                if (!equal)
+                    reason = reason | RecomposeReason::ParametersChanged;
             }
         }
     }
@@ -1136,10 +1186,7 @@ auto CompositionRuntime::commit(ComposeDraft &draft, MemoryVector<OldScope> &old
         scope.get()->saved_slots = rstd::move((**draft.scope).saved_slots);
         scope.get()->effects = rstd::move((**draft.scope).effects);
         scope.get()->reads = rstd::move((**draft.scope).reads);
-        scope.get()->dirty = scope->invalidation != (**draft.scope).invalidation;
-        for (auto &cause : scope.get()->causes)
-            if (cause <= (**draft.scope).invalidation)
-                cause = 0;
+        scope.get()->settle((**draft.scope).invalidation);
         scope.get()->local_reads = rstd::move((**draft.scope).local_reads);
         scope.get()->calls = rstd::move((**draft.scope).calls);
         scope.get()->observers = rstd::move((**draft.scope).observers);
@@ -1151,6 +1198,8 @@ auto CompositionRuntime::commit(ComposeDraft &draft, MemoryVector<OldScope> &old
         draft.transferred_scope.get()->instance = draft.instance.downgrade();
         instance.scope = rstd::move(draft.transferred_scope);
     }
+    if (draft.validated)
+        instance.scope.get()->settle(draft.validated);
     instance.detached = speculative;
     instance.native_active |= !speculative;
     instance.saveable_read_only = draft.saveable_read_only;
@@ -1851,7 +1900,7 @@ auto CompositionRuntime::perform(UiSession &session, ComposeBuild &build) -> Com
     if (slots.validated_revision != session.document().revision() && !slots.validate_detached(session.document()))
         return Err(ComposeError(ComposeStage::External, Some(UiError::InvalidId)));
     build.index_invalidations();
-    const bool force = !root || root->scope->dirty;
+    const bool force = !root || (root->scope->dirty && !root->scope->can_validate());
     auto content = [&]() -> Element {
         if (!force)
             return root->element;
@@ -2641,8 +2690,10 @@ auto ComposeBuild::evaluate_call(ComposeDraft &draft, bool &force, const Composi
     const auto &data = element_data(draft.element);
     auto refresh_modifiers = force;
     auto scope = draft.instance->scope ? draft.instance->scope.clone() : make_composition_rc<ScopeState>();
-    const bool locals_changed = !scope->dirty && environment.changed(scope->local_reads.as_slice());
-    const bool scope_dirty = scope->dirty || locals_changed;
+    const bool conditional = scope->dirty && !draft.fresh && !draft.promoted && !data.precompose && !speculative &&
+                             scope->can_validate();
+    const bool locals_changed = (!scope->dirty || conditional) && environment.changed(scope->local_reads.as_slice());
+    const bool needs_refresh = locals_changed || (scope->dirty && !conditional);
     const auto activation = !data.precompose && !speculative && (draft.fresh || draft.promoted)
                                 ? data.activation_reason
                                 : RecomposeReason::None;
@@ -2654,18 +2705,26 @@ auto ComposeBuild::evaluate_call(ComposeDraft &draft, bool &force, const Composi
         evaluated->placed = true;
     }
     if (!evaluated && force && !draft.fresh &&
-        (!scope_dirty || (data.precompose && element_data(draft.instance->element).precompose)) &&
+        (!needs_refresh || (data.precompose && element_data(draft.instance->element).precompose)) &&
         data.parameters) {
         const auto &previous_parameters = element_data(draft.instance->element).parameters;
         ++comparisons;
         if (previous_parameters && data.parameters->type() == previous_parameters->type() &&
             data.parameters->equal(*previous_parameters.get())) {
             force = false;
-            ++skipped;
             parameters_equal = true;
         } else if (tracing() && previous_parameters)
             parameters_changed = data.parameters->comparable() && previous_parameters->comparable();
     }
+    if (!evaluated && !force && conditional && !locals_changed) {
+        auto reading = acquire_read();
+        if (reading.is_err())
+            return Err(ComposeError(ComposeStage::Evaluation, Some(reading.unwrap_err())));
+        auto guard = reading.unwrap();
+        if (validate_reads(*scope))
+            draft.validated = scope->invalidation;
+    }
+    const bool scope_dirty = needs_refresh || (conditional && !draft.validated);
     auto evaluate = data.evaluation ? scope->restart.clone() : data.view.clone();
     const bool needs_evaluation = evaluate && (force || (scope_dirty && !data.precompose) || draft.fresh);
     if (evaluated) {
@@ -2678,6 +2737,7 @@ auto ComposeBuild::evaluate_call(ComposeDraft &draft, bool &force, const Composi
             force = true;
         } else {
             evaluated->adopted = evaluated->skipped.get();
+            draft.validated = evaluated->validated;
             if (evaluated->skipped.get() == draft.instance->scope.get())
                 force = false;
             else
@@ -2743,8 +2803,14 @@ auto ComposeBuild::evaluate_call(ComposeDraft &draft, bool &force, const Composi
         draft.output = Some(Element(data.children[usize()]));
     else if (!data.precompose && !(evaluate && evaluate->observer))
         return Err(ComposeError(ComposeStage::Type));
-    if (!evaluated && !needs_evaluation)
-        trace_scope(*scope.get(), data.source, parameters_equal ? RecomposeActivity::Skipped : RecomposeActivity::Visited, activation, data.precompose, &data);
+    if (!evaluated && !needs_evaluation) {
+        const bool skip = parameters_equal || draft.validated;
+        if (skip)
+            ++skipped;
+        const auto reason = draft.validated ? RecomposeReason::ObservedState : activation;
+        trace_scope(*scope.get(), data.source, skip ? RecomposeActivity::Skipped : RecomposeActivity::Visited,
+                    reason, data.precompose, &data);
+    }
     if (draft.scope)
         for (auto &action : (**draft.scope).actions)
             actions.push(rstd::move(action));
