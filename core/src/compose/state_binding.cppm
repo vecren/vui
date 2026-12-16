@@ -128,21 +128,31 @@ struct ObserveNode {
 // Applies a state value to a mounted root without subscribing its composition.
 // An empty source pauses observation; changing the source or refresh keys reapplies its value.
 template <class T, class F>
+auto observe_node(state::Value<T> source, [[clang::annotate("vui.compose.deferred.v2")]] F apply,
+                  EffectKeys refresh = {}) -> BehaviorDeclaration {
+    return BehaviorDeclaration(compiler::ObserveNode<T, F> {
+        source, rstd::move(refresh), rstd::rc::make_rc<F>(rstd::move(apply)) });
+}
+template <class T, class F>
 auto observe_node(Element element, state::Value<T> source,
                   [[clang::annotate("vui.compose.deferred.v2")]] F apply, EffectKeys refresh = {}) -> Element {
-    return rstd::move(element).behavior(
-        compiler::ObserveNode<T, F> { source, rstd::move(refresh), rstd::rc::make_rc<F>(rstd::move(apply)) });
+    return rstd::move(element).behavior(observe_node(source, rstd::move(apply), rstd::move(refresh)));
 }
 
 // Re-read changed captures even if their projections compare equal. Apply runs outside read tracking.
 template <StateProjection Read, class F>
-auto observe_node(Element element,
-                  [[clang::annotate("vui.compose.deferred.v2")]] Read read,
-                  [[clang::annotate("vui.compose.deferred.v2")]] F apply, EffectKeys refresh = {}) -> Element {
+auto observe_node([[clang::annotate("vui.compose.deferred.v2")]] Read read,
+                  [[clang::annotate("vui.compose.deferred.v2")]] F apply, EffectKeys refresh = {}) -> BehaviorDeclaration {
     using T = typename decltype(read())::value_type;
-    return rstd::move(element).behavior(compiler::ObserveNode<T, F, Read> {
+    return BehaviorDeclaration(compiler::ObserveNode<T, F, Read> {
         rstd::rc::make_rc<Read>(rstd::move(read)),
         rstd::move(refresh),
         rstd::rc::make_rc<F>(rstd::move(apply)) });
+}
+template <StateProjection Read, class F>
+auto observe_node(Element element,
+                  [[clang::annotate("vui.compose.deferred.v2")]] Read read,
+                  [[clang::annotate("vui.compose.deferred.v2")]] F apply, EffectKeys refresh = {}) -> Element {
+    return rstd::move(element).behavior(observe_node(rstd::move(read), rstd::move(apply), rstd::move(refresh)));
 }
 } // namespace vui::compose

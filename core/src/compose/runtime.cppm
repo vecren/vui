@@ -163,6 +163,20 @@ enum class ScopeInvalidation { Observed,
                                Explicit,
                                Content,
                                Count };
+}
+
+namespace vui::compose {
+class ObserverCall {
+    friend class ComposeBuild;
+    friend class CompositionContext;
+    Rc<ElementData> record_;
+
+  public:
+    ObserverCall(CallIdentity, rstd::any::TypeId, rstd::source_location, Rc<ComponentParameters>, Rc<ViewFunction>);
+};
+}
+
+export namespace vui::compose {
 struct ScopeState {
     Serial invalidation {};
     mutable Serial trace_anchor {};
@@ -174,7 +188,7 @@ struct ScopeState {
     MemoryVector<DependencyRead> reads { composition_allocator() };
     MemoryVector<LocalRead> local_reads { composition_allocator() };
     MemoryVector<ScopeCall> calls { composition_allocator() };
-    MemoryVector<Element> observers { composition_allocator() };
+    MemoryVector<ObserverCall> observers { composition_allocator() };
     rstd::rc::Weak<ComposeInstance> instance;
     Rc<ViewFunction> restart;
     MemoryVector<Rc<CommitAction>> deferred_actions { composition_allocator() };
@@ -187,7 +201,7 @@ struct ScopeDraft {
     MemoryVector<DependencyRead> reads { composition_allocator() };
     MemoryVector<LocalRead> local_reads { composition_allocator() };
     MemoryVector<ScopeCall> calls { composition_allocator() };
-    MemoryVector<Element> observers { composition_allocator() };
+    MemoryVector<ObserverCall> observers { composition_allocator() };
     Rc<ViewFunction> restart;
     Vec<CommitAction> actions;
     MemoryVector<Rc<CommitAction>> deferred_actions { composition_allocator() };
@@ -297,7 +311,7 @@ struct ComposeInstance {
     bool detached {}, native_active {}, saveable_read_only {};
     Rc<NodeLink> link { make_composition_rc<NodeLink>() };
     auto has_movable() const -> bool {
-        return element.data().kind == ElementKind::Movable || !movable_children.is_empty();
+        return element_data(element).kind == ElementKind::Movable || !movable_children.is_empty();
     }
 };
 struct ComposeRoot {
@@ -443,6 +457,18 @@ class ComposeBuild {
 #endif
     friend class CompositionRuntime;
     auto capture_item_state(const ComposeInstance &instance) -> ComposeResult<empty>;
+    struct ReconcileStart {
+        Rc<ComposeDraft> plan;
+        SavedScopeCursor saved;
+        Option<usize> movable_claim;
+        bool force, complete;
+    };
+    auto begin_reconcile(const Element &, Rc<ComposeInstance>, bool, const CompositionEnvironment &,
+                         SavedScopeCursor) -> ComposeResult<ReconcileStart>;
+    auto evaluate_call(ComposeDraft &, bool &, const CompositionEnvironment &, SavedScopeCursor, Vec<Element> &)
+        -> ComposeResult<empty>;
+    auto prepare_output(ComposeDraft &, bool, Vec<Element> &) -> ComposeResult<empty>;
+    auto prepare_bindings(ComposeDraft &, const CompositionEnvironment &) -> ComposeResult<empty>;
     auto reconcile_children(ComposeDraft &, const Vec<usize> &, CompositionEnvironment, SavedScopeCursor)
         -> ComposeResult<empty>;
     auto replace_children(ComposeDraft &, const Vec<Element> &, bool force,
@@ -667,7 +693,7 @@ class CompositionContext {
 #endif
     auto invoke(CallIdentity identity, rstd::any::TypeId type, rstd::source_location source, Invocation invocation)
         -> Element;
-    void observe(Element declaration);
+    void observe(ObserverCall call);
     auto value_group(Serial site) -> GroupGuard;
     auto identity(Serial site) -> CallIdentity;
     auto slot(Serial site) -> Key { return identity(site).memory_key(); }
@@ -789,7 +815,7 @@ class PrepareContext {
     auto same_adapter(const T &config) const -> bool {
         if (draft_.fresh)
             return false;
-        const auto &previous = draft_.instance->element.data().adapter;
+        const auto &previous = element_data(draft_.instance->element).adapter;
         if (!previous || previous->type != rstd::any::TypeId::of<T>())
             return false;
         return *static_cast<const T *>(previous->value.deref().as_raw_ptr()) == config;
@@ -808,7 +834,7 @@ class PrepareContext {
     auto created() const -> bool { return draft_.fresh; }
     auto first_activation() const -> bool { return !draft_.instance->native_active; }
     auto activating() const -> bool { return draft_.fresh || draft_.promoted; }
-    auto source() const -> rstd::source_location { return draft_.element.data().source; }
+    auto source() const -> rstd::source_location { return element_data(draft_.element).source; }
     auto target() -> NodeRef { return NodeRef(draft_.instance->link.clone()); }
     auto detached_children() -> DetachedChildren;
     auto layout_subcompose_slots() -> SubcomposeSlots;
@@ -1005,7 +1031,7 @@ struct SubcomposeSlotsAccess {
     template <class F>
     static auto bind(PrepareContext &context, F seed) -> ComposeResult<SubcomposeSlots> {
         auto &draft = context.draft_;
-        if (context.activating() || draft.instance->element.data().adapter.get() != draft.element.data().adapter.get()) {
+        if (context.activating() || element_data(draft.instance->element).adapter.get() != element_data(draft.element).adapter.get()) {
             auto slots = seed(!context.build_.speculative);
             if (slots.is_err())
                 return Err(slots.unwrap_err());

@@ -42,6 +42,7 @@ struct DocumentNode {
     Option<detail::DocumentBox<DocumentIntrinsicSize>> intrinsic_size;
     bool measure_dirty { true }, arrange_dirty { true }, subtree_arrange_dirty { true };
     bool pending_layout {}, constraint_conflict {}, subtree_reads_padding {};
+    bool modifier_fixed_width {}, modifier_fixed_height {};
     Option<Rect> arranged_slot;
     Option<DocumentCrossAlignment> arranged_cross_alignment;
     Option<detail::DocumentBox<rstd::dyn<Layout>>> layout_strategy;

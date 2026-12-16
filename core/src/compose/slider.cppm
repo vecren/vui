@@ -10,6 +10,7 @@ export namespace vui::compose {
 struct SliderInteractionCallbacks {
     OptionalAction<void(SliderDragPhase)> drag_phase;
     OptionalAction<void()> value_change_finished;
+    OptionalAction<void(Scalar)> drag_started;
 
     auto clone() const -> SliderInteractionCallbacks {
         return *this;
@@ -47,13 +48,21 @@ struct SliderInteractionBindings {
     auto configure(UiDocument &ui, UiId id, rstd::rc::Weak<Slot> receiver, SliderInteractionCallbacks next)
         -> Result<empty, UiError> {
         Binding phase, finished;
-        if (next.drag_phase && !drag_phase.alive()) {
-            auto connected = SliderControl::on_drag_phase(ui, id, [receiver](SliderDragPhase phase) {
+        const bool observe_drag = next.drag_phase || next.drag_started;
+        if (observe_drag && !drag_phase.alive()) {
+            auto connected = SliderControl::on_drag_phase(ui, id, [receiver, &ui, id](SliderDragPhase phase) {
                 if (auto live = receiver.upgrade()) {
                     auto signal = live->get()->signal.upgrade();
-                    const auto &action = live->get()->interaction.callbacks.drag_phase;
-                    if (signal && !signal->get()->closed && action)
-                        (*action)(phase);
+                    if (!signal || signal->get()->closed)
+                        return;
+                    const auto &callbacks = live->get()->interaction.callbacks;
+                    if (phase == SliderDragPhase::Started && callbacks.drag_started) {
+                        if (auto status = SliderControl::status(ui, id))
+                            if (auto ratio = status->drag_ratio())
+                                (*callbacks.drag_started)(*ratio);
+                    }
+                    if (!signal->get()->closed && callbacks.drag_phase)
+                        (*callbacks.drag_phase)(phase);
                 }
             });
             if (connected.is_err())
@@ -73,7 +82,7 @@ struct SliderInteractionBindings {
                 return Err(connected.unwrap_err());
             finished = connected.unwrap();
         }
-        if (phase.alive() || !next.drag_phase)
+        if (phase.alive() || !observe_drag)
             drag_phase = rstd::move(phase);
         if (finished.alive() || !next.value_change_finished)
             value_change_finished = rstd::move(finished);

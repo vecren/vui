@@ -37,11 +37,7 @@ static auto component(CallSite site, rstd::any::TypeId component_type) -> Rc<Ele
 
 void compose_observer(CallSite site, rstd::any::TypeId component_type, Rc<ComponentParameters> parameters,
                       Rc<ViewFunction> view) {
-    auto *owner = context(site);
-    auto data = component(site, component_type);
-    data.get()->parameters = rstd::move(parameters);
-    data.get()->view = rstd::move(view);
-    owner->observe(Element(rstd::move(data)));
+    context(site)->observe({ identity(site), component_type, site.source, rstd::move(parameters), rstd::move(view) });
 }
 
 auto compose_invocation(CallSite site, rstd::any::TypeId component_type, CompositionContext::Invocation invocation)
@@ -54,6 +50,6 @@ auto compose_invocation(CallSite site, rstd::any::TypeId component_type, Composi
     auto data = component(site, component_type);
     data.get()->parameters = invocation.parameters(invocation.arguments);
     data.get()->view = invocation.restart(invocation.arguments, data->parameters.clone());
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
 }

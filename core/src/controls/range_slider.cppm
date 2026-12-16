@@ -18,6 +18,11 @@ enum class RangeSliderThumb { Start,
 struct RangeSliderStatus {
     SliderRange values, ratios;
     Option<RangeSliderThumb> dragging, focused, pressed;
+    auto drag_ratio() const -> Option<Scalar> {
+        if (!dragging)
+            return None();
+        return Some(Scalar(*dragging == RangeSliderThumb::Start ? ratios.start : ratios.end));
+    }
 };
 
 struct RangeSliderParts {

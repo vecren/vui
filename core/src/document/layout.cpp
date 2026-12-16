@@ -405,6 +405,13 @@ struct UiDocument::MeasureDraft {
         return staged && staged->style ? *staged->style : node ? node->style
                                                                : NodeStyle {};
     }
+    auto parent_data(UiId id, const Node *node) const -> const ParentData * {
+        if (const auto *staged = preview_entry(id); staged && staged->parent_data)
+            return staged->parent_data;
+        if (const auto *staged = entry(id); staged && staged->parent_data)
+            return &*staged->parent_data;
+        return node ? &node->parent_data : nullptr;
+    }
     auto style(UiId id, const Node *node) const -> NodeStyle {
         auto base = base_style(id, node);
         return node ? effective_style(*node, base) : base;
@@ -522,8 +529,42 @@ auto UiDocument::measure_edit_impl(const UiEditBatch &edit, UiNodeRef root, Layo
                         : draft.measure(preview.root, constraints);
 }
 
-auto UiDocument::measure_content(UiId id, LayoutConstraints inner, bool intrinsic) -> Result<Size, UiError> {
-    return measure_content_impl<false>(id, inner, intrinsic, nullptr);
+auto UiDocument::measure_content(UiId id, LayoutConstraints limits, bool intrinsic) -> Result<Size, UiError> {
+    auto &node = *resolve(id);
+    if (!node.viewport)
+        return measure_content_impl<false>(id, limits, intrinsic, nullptr);
+
+    // Modifiers size the viewport. Only its scrolling content gets an unbounded axis.
+    auto &viewport = **node.viewport;
+    if (viewport.requires_bounds &&
+        ((viewport.axes.horizontal && !limits.max_width) || (viewport.axes.vertical && !limits.max_height))) {
+        if (!intrinsic)
+            layout_failure({ id, LayoutIssue::ConstraintConflict, "measure"_str, "unbounded_viewport"_str }, UiError::InvalidValue);
+        return Err(UiError::InvalidValue);
+    }
+    if (!intrinsic) {
+        if (viewport.child_measures_bounds && viewport.measure_bounds != Some(limits))
+            for (auto child : node.children) {
+                resolve(child)->intrinsic_size = None();
+                resolve(child)->measure_dirty = true;
+            }
+        viewport.measure_bounds = Some(limits);
+    }
+    auto inner = limits;
+    if (viewport.axes.horizontal)
+        inner.max_width = None();
+    if (viewport.axes.vertical)
+        inner.max_height = None();
+    auto content = measure_content_impl<false>(id, inner, intrinsic, nullptr);
+    if (content.is_err())
+        return content;
+    const Size size {
+        limits.max_width && !viewport.options.fit_width ? *limits.max_width : bounded(content->width, limits.min_width, limits.max_width),
+        limits.max_height && !viewport.options.fit_height ? *limits.max_height : bounded(content->height, limits.min_height, limits.max_height),
+    };
+    if (!intrinsic)
+        node.modifier_content_desired = size;
+    return Ok(size);
 }
 
 template <bool Draft>
@@ -744,7 +785,10 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, bool int
         const LayoutConstraints child_limits { inner.max_width, inner.max_height };
         for (auto child : children) {
             const auto *item = resolve(child);
-            const auto weight = Draft ? draft->base_style(child, item).layout.weight : item->style.layout.weight;
+            const auto *data = Draft ? draft->parent_data(child, item) : &item->parent_data;
+            const auto *weight_override = data && (row || column) ? data->get(row ? row_child_weight : column_child_weight) : nullptr;
+            const auto weight = weight_override ? *weight_override
+                                                : Draft ? draft->base_style(child, item).layout.weight : item->style.layout.weight;
             if (main_limit && weight > 0) {
                 weighted.push({ child, weight });
                 largest_weight = maximum(largest_weight, weight);
@@ -854,6 +898,7 @@ auto UiDocument::measure(UiId id, LayoutConstraints available) -> Option<UiError
         node.measure_dirty = true;
         node.arrange_dirty = true;
         node.subtree_reads_padding = false;
+        node.modifier_fixed_width = node.modifier_fixed_height = false;
         auto observation = observe_phase(id, UiPhase::Measure);
         ++stats_.measurements;
         auto measured = measure_node(id, available, false);
@@ -950,28 +995,6 @@ auto UiDocument::measure_node_impl(UiId id, LayoutConstraints available, bool in
     auto width = style.width.is_some() ? Some(bounded(*style.width, min_width, max_width)) : max_width;
     auto height = style.height.is_some() ? Some(bounded(*style.height, min_height, max_height)) : max_height;
     LayoutConstraints inner { inset(width, style.padding), inset(height, style.padding), maximum(Scalar(0), (style.width.is_some() ? *width : min_width) - 2 * style.padding), maximum(Scalar(0), (style.height.is_some() ? *height : min_height) - 2 * style.padding) };
-    if (node && node->viewport) {
-        auto &viewport = **node->viewport;
-        if (viewport.requires_bounds &&
-            ((viewport.axes.horizontal && !inner.max_width) || (viewport.axes.vertical && !inner.max_height))) {
-            if (!intrinsic)
-                layout_failure({ id, LayoutIssue::ConstraintConflict, "measure"_str, "unbounded_viewport"_str }, UiError::InvalidValue);
-            return Err(UiError::InvalidValue);
-        }
-        // Descendants normally see an unbounded scroll axis, so its resize would hit their measure cache.
-        if (!intrinsic) {
-            if (viewport.child_measures_bounds && viewport.measure_bounds != Some(inner))
-                for (auto child : node->children) {
-                    resolve(child)->intrinsic_size = None();
-                    resolve(child)->measure_dirty = true;
-                }
-            viewport.measure_bounds = Some(inner);
-        }
-        if (viewport.axes.horizontal)
-            inner.max_width = None();
-        if (viewport.axes.vertical)
-            inner.max_height = None();
-    }
     auto content = Draft ? draft->measure_modifier(id, usize(), inner)
                          : measure_modifier(id, usize(), inner, intrinsic);
     if (content.is_err()) {
@@ -988,14 +1011,8 @@ auto UiDocument::measure_node_impl(UiId id, LayoutConstraints available, bool in
             layout_failure({ id, LayoutIssue::Strategy, "measure"_str, "invalid_padded_size"_str }, UiError::InvalidValue);
         return Err(UiError::InvalidValue);
     }
-    const auto *viewport = node && node->viewport ? &**node->viewport : nullptr;
-    const auto sizing = viewport ? viewport->options : ViewportLayoutOptions {};
-    return Ok(Size { width.is_some() && (style.width.is_some() || (viewport && !sizing.fit_width))
-                         ? *width
-                         : bounded(desired.width, min_width, max_width),
-                     height.is_some() && (style.height.is_some() || (viewport && !sizing.fit_height))
-                         ? *height
-                         : bounded(desired.height, min_height, max_height) });
+    return Ok(Size { style.width ? *width : bounded(desired.width, min_width, max_width),
+                     style.height ? *height : bounded(desired.height, min_height, max_height) });
 }
 
 auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform mapping) -> Option<UiError> {
@@ -1031,10 +1048,7 @@ auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform 
         const bool row = node.kind == LayoutKind::Row;
         const bool column = node.kind == LayoutKind::Column;
         LinearPlacement placement;
-        Option<DocumentCrossAlignment> cross_alignment;
         if (row || column) {
-            if (style.linear.cross_axis_alignment)
-                cross_alignment = Some(DocumentCrossAlignment { *style.linear.cross_axis_alignment, column });
             const auto count = node.children.len();
             if (count > usize() && style.linear.arrangement != MainAxisArrangement::Start) {
                 auto occupied = gap_extent(style.gap, count);
@@ -1066,6 +1080,16 @@ auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform 
                     child_slot.width = maximum(child_slot.width, item.desired.width);
                 if ((*node.viewport)->axes.vertical)
                     child_slot.height = maximum(child_slot.height, item.desired.height);
+            }
+            Option<DocumentCrossAlignment> cross_alignment;
+            if (row || column) {
+                const auto *alignment = item.parent_data.get(row ? row_child_alignment : column_child_alignment);
+                auto cross = alignment ? Some(Alignment(*alignment)) : style.linear.cross_axis_alignment;
+                if (cross)
+                    cross_alignment = Some(row ? DocumentCrossAlignment { {}, cross } : DocumentCrossAlignment { cross, {} });
+            } else if (node.kind == LayoutKind::Stack) {
+                if (const auto *alignment = item.parent_data.get(stack_child_alignment))
+                    cross_alignment = Some(DocumentCrossAlignment { Some(Alignment(alignment->horizontal)), Some(Alignment(alignment->vertical)) });
             }
             auto error = arrange(child, child_slot, {}, cross_alignment);
             if (error.is_some())
@@ -1110,11 +1134,15 @@ auto UiDocument::arrange(UiId id, Rect slot, Option<LayoutPlacement> mapped,
     node.layout_mapping = mapping;
     node.layout_local_size = local_size;
     auto style = effective_style(node).layout;
-    if (cross_alignment)
-        (cross_alignment->horizontal ? style.horizontal : style.vertical) = cross_alignment->value;
+    if (cross_alignment) {
+        if (cross_alignment->horizontal)
+            style.horizontal = *cross_alignment->horizontal;
+        if (cross_alignment->vertical)
+            style.vertical = *cross_alignment->vertical;
+    }
     const auto sizing = node.viewport ? (*node.viewport)->options : ViewportLayoutOptions {};
-    auto horizontal_stretch = style.horizontal == Alignment::Stretch && style.width.is_none() && !sizing.fit_width;
-    auto vertical_stretch = style.vertical == Alignment::Stretch && style.height.is_none() && !sizing.fit_height;
+    auto horizontal_stretch = style.horizontal == Alignment::Stretch && style.width.is_none() && !node.modifier_fixed_width && !sizing.fit_width;
+    auto vertical_stretch = style.vertical == Alignment::Stretch && style.height.is_none() && !node.modifier_fixed_height && !sizing.fit_height;
     const auto previous = *node.measure_constraints;
     auto min_width = maximum(style.min_width, previous.min_width);
     auto min_height = maximum(style.min_height, previous.min_height);

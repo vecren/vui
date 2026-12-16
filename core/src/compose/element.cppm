@@ -13,6 +13,11 @@ using vui::compose::detail::CompositionBox;
 using namespace rstd::literals;
 using rstd::rc::Rc;
 
+namespace vui::compose {
+struct ElementData;
+struct ElementAccess;
+}
+
 export namespace vui::compose {
 struct ComponentParameters {
     virtual ~ComponentParameters() = default;
@@ -32,19 +37,6 @@ struct ElementAdapter {
     template <class T>
     using Funcs = rstd::TraitFuncs<&T::prepare>;
 };
-struct AdapterFunction {
-    rstd::any::TypeId type;
-    CompositionBox<rstd::dyn<ElementAdapter>> value;
-    template <class T>
-    explicit AdapterFunction(T config)
-        : type(rstd::any::TypeId::of<T>()), value(decltype(value)::make_in(composition_allocator(), rstd::move(config))) {}
-};
-enum class ElementKind { Native,
-                         Fragment,
-                         Component,
-                         Custom,
-                         Provider,
-                         Movable };
 struct ElementFocusRoute {
     Box<FocusRoute> callback;
 };
@@ -55,6 +47,23 @@ struct ElementFocus {
     Rc<ElementFocusRoute> route, restore_route;
     bool group {};
 };
+}
+
+namespace vui::compose {
+struct AdapterFunction {
+    rstd::any::TypeId type;
+    CompositionBox<rstd::dyn<ElementAdapter>> value;
+    template <class T>
+    explicit AdapterFunction(T config)
+        : type(rstd::any::TypeId::of<T>()), value(decltype(value)::make_in(composition_allocator(), rstd::move(config))) {}
+};
+enum class ElementKind { Native,
+                         Fragment,
+                         Component,
+                         Observer,
+                         Custom,
+                         Provider,
+                         Movable };
 enum class ModifierKind {
     Style,
     Layout,
@@ -112,7 +121,9 @@ struct ElementModifier {
         return *this;
     }
 };
-struct ElementData;
+}
+
+export namespace vui::compose {
 enum class OverlayRole { None,
                          Host,
                          SingleChildHost,
@@ -128,15 +139,17 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     friend auto with_saved_item(Element, Rc<SaveableStateHolder>, Key, SaveableAccess) -> Element;
     friend auto set_overlay_role(Element, OverlayRole) -> Element;
 
+    friend struct ElementAccess;
+    explicit Element(Rc<ElementData> data);
+
   public:
     Element();
-    explicit Element(Rc<ElementData> data);
     Element(const Element &);
     Element(Element &&) noexcept;
     auto operator=(const Element &) -> Element &;
     auto operator=(Element &&) noexcept -> Element &;
     ~Element() noexcept;
-    auto data() const -> const ElementData &;
+    auto source() const -> rstd::source_location;
     auto style(NodeStyle) const & -> Element;
     auto style(NodeStyle) && -> Element;
     // Replaces the root layout without changing its other style fields.
@@ -240,6 +253,9 @@ struct MovableIdentity {
     MovableIdentity(Rc<ViewFunction> content, rstd::source_location location)
         : view(rstd::move(content)), source(location) {}
 };
+}
+
+namespace vui::compose {
 struct ElementData {
     ElementKind kind { ElementKind::Fragment };
     LayoutKind layout { LayoutKind::Item };
@@ -280,8 +296,16 @@ struct ElementData {
                                                               : nullptr;
     }
 };
+struct ElementAccess {
+    static auto read(const Element &value) -> const ElementData & { return *value.data_.get(); }
+    static auto make(Rc<ElementData> data) -> Element { return Element(rstd::move(data)); }
+};
+inline auto element_data(const Element &value) -> const ElementData & { return ElementAccess::read(value); }
+}
+
+export namespace vui::compose {
 auto set_overlay_role(Element, OverlayRole) -> Element;
-inline auto Element::data() const -> const ElementData & { return *data_.get(); }
+inline auto Element::source() const -> rstd::source_location { return data_->source; }
 inline auto Element::style(NodeStyle value) const & -> Element { return copy().style(value); }
 inline auto Element::layout(LayoutStyle value) const & -> Element { return copy().layout(value); }
 inline auto Element::linear_layout(LinearLayoutOptions value) const & -> Element { return copy().linear_layout(value); }
@@ -361,27 +385,37 @@ namespace detail {
 auto native_with_children(LayoutKind kind, MemoryVector<Element> children, rstd::source_location source) -> Element;
 auto composition_elements(initializer_list<Element> values) -> MemoryVector<Element>;
 }
-inline auto row(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
-    return native(LayoutKind::Row, rstd::move(children), source);
-}
-inline auto row(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
-    -> Element {
-    return detail::native_with_children(LayoutKind::Row, detail::composition_elements(children), source);
-}
-inline auto column(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
-    return native(LayoutKind::Column, rstd::move(children), source);
-}
-inline auto column(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
-    -> Element {
-    return detail::native_with_children(LayoutKind::Column, detail::composition_elements(children), source);
-}
-inline auto stack(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
-    return native(LayoutKind::Stack, rstd::move(children), source);
-}
-inline auto stack(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
-    -> Element {
-    return detail::native_with_children(LayoutKind::Stack, detail::composition_elements(children), source);
-}
+struct NativeOptions {
+    NodeStyle style {};
+    Modifier modifier {};
+    Option<NodeRef> reference {};
+};
+
+auto native(LayoutKind kind, NativeOptions options, Vec<Element> children,
+            rstd::source_location source = rstd::source_location::current()) -> Element;
+
+struct RowOptions {
+    Modifier modifier {};
+    Scalar gap {};
+    MainAxisArrangement arrangement { MainAxisArrangement::Start };
+    Option<Alignment> vertical {};
+    bool hit_self { true }, hit_test_visible { true };
+    Option<NodeRef> reference {};
+};
+struct ColumnOptions {
+    Modifier modifier {};
+    Scalar gap {};
+    MainAxisArrangement arrangement { MainAxisArrangement::Start };
+    Option<Alignment> horizontal {};
+    bool hit_self { true }, hit_test_visible { true };
+    Option<NodeRef> reference {};
+};
+struct StackOptions {
+    Modifier modifier {};
+    bool hit_self { true }, hit_test_visible { true };
+    Option<NodeRef> reference {};
+};
+
 namespace detail {
 struct BuildChildren;
 }
@@ -389,43 +423,139 @@ class Children {
     friend struct detail::BuildChildren;
     MemoryVector<Element> values_ { composition_allocator() };
 
+  protected:
     Children() = default;
 
   public:
     Children(const Children &) = delete;
     auto operator=(const Children &) -> Children & = delete;
-
     void add(Element value) { values_.push(rstd::move(value)); }
 };
-namespace detail {
-template <class F>
-concept ChildrenBody = requires(F &body, Children &children) {
-    { body(children) } -> rstd::mtp::same_as<void>;
+
+class RowScope final : public Children {
+    friend struct detail::BuildChildren;
+    RowScope() = default;
+
+  public:
+    auto weight(Scalar value) const -> Modifier;
+    auto align(Alignment value) const -> Modifier;
+};
+class ColumnScope final : public Children {
+    friend struct detail::BuildChildren;
+    ColumnScope() = default;
+
+  public:
+    auto weight(Scalar value) const -> Modifier;
+    auto align(Alignment value) const -> Modifier;
+};
+class StackScope final : public Children {
+    friend struct detail::BuildChildren;
+    StackScope() = default;
+
+  public:
+    auto align(Alignment horizontal, Alignment vertical) const -> Modifier;
 };
 
+namespace detail {
+template <class F, class Scope>
+concept ChildrenBody = requires(F &body, Scope &children) {
+    { body(children) } -> rstd::mtp::same_as<void>;
+};
 struct BuildChildren {
-    template <ChildrenBody F>
-    static auto describe(LayoutKind kind, F &body, rstd::source_location source) -> Element {
-        Children children;
+    template <class Scope, class F>
+    static auto collect(F &body) -> MemoryVector<Element> {
+        Scope children;
         body(children);
-        return native_with_children(kind, rstd::move(children.values_), source);
+        return rstd::move(children.values_);
     }
 };
+auto container_element(const RowOptions &, MemoryVector<Element>, rstd::source_location) -> Element;
+auto container_element(const ColumnOptions &, MemoryVector<Element>, rstd::source_location) -> Element;
+auto container_element(const StackOptions &, MemoryVector<Element>, rstd::source_location) -> Element;
 }
-template <detail::ChildrenBody F>
+
+inline auto row(const RowOptions &options, Vec<Element> children,
+                rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::container_element(options, detail::into_composition_vector(rstd::move(children)), source);
+}
+inline auto row(const RowOptions &options, initializer_list<Element> children,
+                rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::container_element(options, detail::composition_elements(children), source);
+}
+template <class F>
+    requires detail::ChildrenBody<F, RowScope>
+auto row(const RowOptions &options, [[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
+         rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::container_element(options, detail::BuildChildren::collect<RowScope>(body), source);
+}
+inline auto row(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
+    return native(LayoutKind::Row, rstd::move(children), source);
+}
+inline auto row(initializer_list<Element> children,
+                rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::native_with_children(LayoutKind::Row, detail::composition_elements(children), source);
+}
+template <class F>
+    requires detail::ChildrenBody<F, RowScope>
 auto row([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
          rstd::source_location source = rstd::source_location::current()) -> Element {
-    return detail::BuildChildren::describe(LayoutKind::Row, body, source);
+    return detail::native_with_children(LayoutKind::Row, detail::BuildChildren::collect<RowScope>(body), source);
 }
-template <detail::ChildrenBody F>
+
+inline auto column(const ColumnOptions &options, Vec<Element> children,
+                rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::container_element(options, detail::into_composition_vector(rstd::move(children)), source);
+}
+inline auto column(const ColumnOptions &options, initializer_list<Element> children,
+                rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::container_element(options, detail::composition_elements(children), source);
+}
+template <class F>
+    requires detail::ChildrenBody<F, ColumnScope>
+auto column(const ColumnOptions &options, [[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
+         rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::container_element(options, detail::BuildChildren::collect<ColumnScope>(body), source);
+}
+inline auto column(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
+    return native(LayoutKind::Column, rstd::move(children), source);
+}
+inline auto column(initializer_list<Element> children,
+                rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::native_with_children(LayoutKind::Column, detail::composition_elements(children), source);
+}
+template <class F>
+    requires detail::ChildrenBody<F, ColumnScope>
 auto column([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
-            rstd::source_location source = rstd::source_location::current()) -> Element {
-    return detail::BuildChildren::describe(LayoutKind::Column, body, source);
+         rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::native_with_children(LayoutKind::Column, detail::BuildChildren::collect<ColumnScope>(body), source);
 }
-template <detail::ChildrenBody F>
+
+inline auto stack(const StackOptions &options, Vec<Element> children,
+                rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::container_element(options, detail::into_composition_vector(rstd::move(children)), source);
+}
+inline auto stack(const StackOptions &options, initializer_list<Element> children,
+                rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::container_element(options, detail::composition_elements(children), source);
+}
+template <class F>
+    requires detail::ChildrenBody<F, StackScope>
+auto stack(const StackOptions &options, [[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
+         rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::container_element(options, detail::BuildChildren::collect<StackScope>(body), source);
+}
+inline auto stack(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
+    return native(LayoutKind::Stack, rstd::move(children), source);
+}
+inline auto stack(initializer_list<Element> children,
+                rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::native_with_children(LayoutKind::Stack, detail::composition_elements(children), source);
+}
+template <class F>
+    requires detail::ChildrenBody<F, StackScope>
 auto stack([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
-           rstd::source_location source = rstd::source_location::current()) -> Element {
-    return detail::BuildChildren::describe(LayoutKind::Stack, body, source);
+         rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::native_with_children(LayoutKind::Stack, detail::BuildChildren::collect<StackScope>(body), source);
 }
 struct Row final : Element {
     explicit Row(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
@@ -472,7 +602,10 @@ auto image(ImageData value, ImageFit fit, rstd::source_location source = rstd::s
     -> Element;
 auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit = ImageFit::Contain,
                     rstd::source_location source = rstd::source_location::current()) -> Element;
-namespace detail {
+}
+
+namespace vui::compose::detail {
+auto apply_native_options(Element, NodeStyle, const Modifier &, const Option<NodeRef> &) -> Element;
 template <class Tag, class F>
 auto component_data(Option<Key> key, F &&evaluate, rstd::source_location source, Rc<ComponentParameters> parameters,
                     bool precompose) -> Rc<ElementData> {
@@ -487,15 +620,17 @@ auto component_data(Option<Key> key, F &&evaluate, rstd::source_location source,
     return data;
 }
 }
+
+export namespace vui::compose {
 template <class Tag, class F>
 auto component(Key key, F evaluate, rstd::source_location source = rstd::source_location::current(),
                Rc<ComponentParameters> parameters = {}, bool precompose = false) -> Element {
-    return Element(detail::component_data<Tag>(Some(rstd::move(key)), rstd::move(evaluate), source, rstd::move(parameters), precompose));
+    return ElementAccess::make(detail::component_data<Tag>(Some(rstd::move(key)), rstd::move(evaluate), source, rstd::move(parameters), precompose));
 }
 template <class Tag, class F>
 auto component(CallIdentity identity, F evaluate, rstd::source_location source = rstd::source_location::current(),
                Rc<ComponentParameters> parameters = {}) -> Element {
-    return Element(detail::component_data<Tag>({}, rstd::move(evaluate), source, rstd::move(parameters), false))
+    return ElementAccess::make(detail::component_data<Tag>({}, rstd::move(evaluate), source, rstd::move(parameters), false))
         .identity(rstd::move(identity));
 }
 template <class F>
@@ -508,7 +643,7 @@ auto component(DynamicComponentType type, Option<Key> key, F evaluate,
         rstd::move(parameters),
         false);
     data.get()->dynamic_type = rstd::move(type);
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
 template <class F>
 auto component(DynamicComponentType type, CallIdentity identity, F evaluate,
@@ -525,12 +660,19 @@ auto element(T config, Vec<Element> children = {}, rstd::source_location source 
     data.get()->source = source;
     data.get()->adapter = make_composition_rc<AdapterFunction>(rstd::move(config));
     data.get()->children = detail::into_composition_vector(rstd::move(children));
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
-auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> ComposeResult<Element>;
-inline auto apply_modifiers(Element value, const Vec<ElementModifier> &modifiers) -> ComposeResult<Element> {
-    return apply_modifiers(rstd::move(value), modifiers.as_slice());
+template <class T>
+    requires rstd::Impled<T, ElementAdapter>
+auto element(T config, NativeOptions options, Vec<Element> children,
+             rstd::source_location source = rstd::source_location::current()) -> Element {
+    return detail::apply_native_options(element(rstd::move(config), rstd::move(children), source),
+                                        options.style, options.modifier, options.reference);
 }
 auto with_saved_item(Element value, Rc<SaveableStateHolder> holder, Key key,
                      SaveableAccess access = SaveableAccess::ReadWrite) -> Element;
 } // namespace vui::compose
+
+namespace vui::compose {
+auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> ComposeResult<Element>;
+}

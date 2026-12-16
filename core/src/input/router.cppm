@@ -291,7 +291,8 @@ class EventRouter {
     Serial focus_revision_ {};
     InputMode input_mode_ { InputMode::Keyboard };
     AutoClearFocusBehavior auto_clear_focus_ { AutoClearFocusBehavior::Default };
-    bool focus_captured_ {}, focus_dirty_ {}, focus_visible_ {};
+    bool focus_captured_ {}, focus_dirty_ {};
+    FocusOrigin focus_origin_ { FocusOrigin::Programmatic };
     bool retain_pointer_focus_ {};
     bool sharing_ {};
     Vec<UiId> shared_targets_;

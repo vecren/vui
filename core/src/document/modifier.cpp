@@ -26,8 +26,12 @@ struct UiDocument::ModifierMeasure final : DocumentModifierMeasure {
             error = Some(result.unwrap_err());
             return Err(*error);
         }
-        if (!intrinsic)
-            document.resolve(id)->modifiers[index].content_desired = *result;
+        if (!intrinsic) {
+            auto &node = *document.resolve(id);
+            node.modifiers[index].content_desired = *result;
+            node.modifier_fixed_width |= fixed_width_;
+            node.modifier_fixed_height |= fixed_height_;
+        }
         return result;
     }
 };

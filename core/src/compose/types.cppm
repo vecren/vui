@@ -202,6 +202,18 @@ class [[clang::annotate("vui.compose.mount-bound.v1")]] NodeRef {
     }
     auto link() const -> Rc<NodeLink> { return link_.clone(); }
     auto same_instance(const NodeRef &other) const -> bool { return link_.get() == other.link_.get(); }
+    friend auto operator==(const NodeRef &a, const NodeRef &b) -> bool { return a.same_instance(b); }
+};
+class OptionalNodeRef {
+    Rc<NodeLink> link_;
+
+  public:
+    OptionalNodeRef() = default;
+    OptionalNodeRef(const NodeRef &reference) : link_(reference.link()) {}
+    auto get() const -> Option<NodeRef> { return link_ ? Some(NodeRef(link_.clone())) : None<NodeRef>(); }
+    friend auto operator==(const OptionalNodeRef &a, const OptionalNodeRef &b) -> bool {
+        return a.link_.get() == b.link_.get();
+    }
 };
 struct ComposeSignal {
     UiDocument *document {};

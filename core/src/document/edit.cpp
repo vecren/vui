@@ -338,6 +338,8 @@ auto UiDocument::stage_measure_view(const UiEditBatch &edit, UiNodeRef root, Edi
         EditMeasureView::Entry staged { kind, node ? node->style : NodeStyle {} };
         if (entry && entry->layout_modifiers)
             staged.modifiers = &*entry->layout_modifiers;
+        if (entry && entry->parent_data)
+            staged.parent_data = &*entry->parent_data;
         staged.mount_unchanged = node && (!parent || (parent_mount_unchanged && node->parent == parent));
         Option<Node> fresh;
         if (entry && !node)

@@ -280,6 +280,7 @@ class UiDocument {
             const TextContent *fresh_text {};
             const ImageContent *fresh_image {};
             const Vec<UiLayoutModifier> *modifiers {};
+            const ParentData *parent_data {};
             bool mount_unchanged {};
         };
         UiEditBatch::EntryIndex indices;

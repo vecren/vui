@@ -832,8 +832,8 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, Fo
     if (target && (link || focus_ != target))
         link_focus = text_link_target(*target, link);
     if (focus_ == target && text_link_focus_ == link_focus) {
-        if (target && origin != FocusOrigin::Programmatic && focus_visible_ != (origin == FocusOrigin::Keyboard)) {
-            focus_visible_ = origin == FocusOrigin::Keyboard;
+        if (target && (origin == FocusOrigin::Keyboard || origin == FocusOrigin::Pointer) && origin != focus_origin_) {
+            focus_origin_ = origin;
             focus_dirty_ = true;
         }
         return;
@@ -852,7 +852,7 @@ void EventRouter::change_focus(Option<UiId> target, CancelReason text_reason, Fo
         focus_captured_ = false;
     }
     text_link_focus_ = link_focus;
-    focus_visible_ = target.is_some() && origin == FocusOrigin::Keyboard;
+    focus_origin_ = target ? origin : FocusOrigin::Programmatic;
     focus_dirty_ = true;
     if (old == target)
         return;
@@ -866,7 +866,9 @@ auto EventRouter::focus_state(UiId target) const -> FocusState {
     if (!update_ || !focus_)
         return {};
     const bool active = *focus_ == target;
-    return { active, active || input_descendant(*update_, target, *focus_), active && focus_captured_, active && focus_visible_, active ? focused_text_link(target) : None<Serial>() };
+    const bool within = active || input_descendant(*update_, target, *focus_);
+    return { active, within, active && focus_captured_, active && focus_origin_ == FocusOrigin::Keyboard,
+             active ? focused_text_link(target) : None<Serial>(), within ? focus_origin_ : FocusOrigin::Programmatic };
 }
 
 auto EventRouter::change_focus_capture(UiId target, bool captured) -> Result<empty, InputError> {
@@ -2603,7 +2605,7 @@ auto EventRouter::synchronize_snapshot(InputSnapshot update, bool defer_hover) -
     controls_ = true;
     if (window_focused_) {
         if (restore.is_some())
-            change_focus(scopes_.restore_target(*update_, *restore, can_focus));
+            change_focus(scopes_.restore_target(*update_, *restore, can_focus), CancelReason::FocusLost, FocusOrigin::Restored);
         else if (focus_ && previous_focus_scope != scopes_.focus_scope())
             scopes_.remember_focus(*update_, *focus_);
         scopes_.resolve_focus(*update_, true, [&](UiId target, Option<UiId> scope) {
@@ -3281,7 +3283,7 @@ auto EventRouter::restore_focus(const FocusBookmark &bookmark) -> Result<bool, I
     });
     if (!target)
         return Ok(false);
-    auto restored = request_focus(target);
+    auto restored = request_focus(target, FocusDirection::Enter, FocusOrigin::Restored);
     return restored.is_ok() ? Result<bool, InputError>(Ok(true))
                             : Result<bool, InputError>(Err(restored.unwrap_err()));
 }

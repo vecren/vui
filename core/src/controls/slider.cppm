@@ -25,6 +25,7 @@ struct SliderParts {
 struct SliderStatus {
     Scalar value {}, ratio {};
     bool dragging {}, pressed {};
+    auto drag_ratio() const -> Option<Scalar> { return dragging ? Some(Scalar(ratio)) : None<Scalar>(); }
 };
 }
 

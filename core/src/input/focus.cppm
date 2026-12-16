@@ -18,7 +18,8 @@ enum class Focusability { Inherit,
                           Never };
 enum class FocusOrigin { Programmatic,
                          Keyboard,
-                         Pointer };
+                         Pointer,
+                         Restored };
 enum class InputMode { Keyboard,
                        Touch };
 enum class AutoClearFocusBehavior { None,
@@ -28,6 +29,7 @@ enum class AutoClearFocusBehavior { None,
 struct FocusState {
     bool is_focused {}, has_focus {}, is_captured {}, is_focus_visible {};
     Option<Serial> text_link;
+    FocusOrigin origin { FocusOrigin::Programmatic };
     auto operator==(const FocusState &) const -> bool = default;
 };
 

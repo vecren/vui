@@ -95,8 +95,7 @@ struct DocumentModifierMeasure : DocumentMeasureContext<ModifierMeasureContext> 
 };
 
 struct DocumentCrossAlignment {
-    Alignment value;
-    bool horizontal;
+    Option<Alignment> horizontal, vertical;
     auto operator==(const DocumentCrossAlignment &) const -> bool = default;
 };
 

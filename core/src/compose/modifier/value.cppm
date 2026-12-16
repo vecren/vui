@@ -36,6 +36,14 @@ class Modifier {
     template <rstd::Impled<ModifierNodeElement> T>
     auto then(T value) && -> Modifier { return rstd::move(*this).then(BehaviorDeclaration(rstd::move(value))); }
 
+    auto width(Scalar value) const & -> Modifier;
+    auto width(Scalar value) && -> Modifier;
+    auto height(Scalar value) const & -> Modifier;
+    auto height(Scalar value) && -> Modifier;
+    auto size(Size value) const & -> Modifier;
+    auto size(Size value) && -> Modifier;
+    auto size(Scalar width, Scalar height) const & -> Modifier { return size(Size { width, height }); }
+    auto size(Scalar width, Scalar height) && -> Modifier { return rstd::move(*this).size(Size { width, height }); }
     auto padding(Scalar amount) const & -> Modifier;
     auto padding(Scalar amount) && -> Modifier;
     auto padding(Insets insets) const & -> Modifier;

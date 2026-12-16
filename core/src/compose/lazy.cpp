@@ -2,6 +2,7 @@ module;
 #include <rstd/macro.hpp>
 
 module vui.compose;
+import :element;
 import :lazy;
 import :compiler;
 import :types;
@@ -2767,7 +2768,7 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
             {},
             true);
         data.get()->retain_native = true;
-        contents.push(Element(rstd::move(data)));
+        contents.push(ElementAccess::make(rstd::move(data)));
     } else {
         const auto index = slot.index;
         auto data = detail::component_data<LazyItemTag>(
@@ -2781,17 +2782,17 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
         data.get()->activation_reason = RecomposeReason::LazyActivation;
         if (slot.kind == LazySlot::Kind::Prefetched)
             data.get()->premeasure = slot.premeasure;
-        auto item = Element(rstd::move(data));
+        auto item = ElementAccess::make(rstd::move(data));
         if (slot.saved_key)
             item = runtime->saved_item(rstd::move(item), *slot.saved_key);
         contents.push(rstd::move(item));
     }
     auto wrapper = stack(rstd::move(contents), source).key(Key(slot.id));
     if (slot.kind != LazySlot::Kind::Spare) {
-        auto data = make_composition_rc<ElementData>(wrapper.data());
+        auto data = make_composition_rc<ElementData>(element_data(wrapper));
         data.get()->locals.push(lazy_parent_pin.provides(runtime->pin_context(runtime, slot.key)));
         data.get()->reuse_when_shared = slot.cacheable_wrapper();
-        wrapper = Element(rstd::move(data));
+        wrapper = ElementAccess::make(rstd::move(data));
     }
     if (!slot.placed())
         wrapper = rstd::move(wrapper).style(NodeStyleBuilder {}.visible(false).hit_test_visible(false).build());
@@ -2808,6 +2809,8 @@ static auto make_lazy_layout(LazyOptions options, LazyContent content, bool hori
     auto &context = *compiler::context();
     const auto source = context.source();
     auto supplied = LazyStateAccess::take(options.state);
+    auto modifier = rstd::move(options.modifier);
+    auto reference = rstd::exchange(options.reference, OptionalNodeRef {}).get();
     if (!options.padding.valid_padding() || (options.cache_window && !options.cache_window->valid()) ||
         !finite(options.spacing) || !finite(options.cross_spacing) || !finite(options.estimated_extent) ||
         options.estimated_extent <= 0 || !options.max_materialized ||
@@ -2860,9 +2863,12 @@ static auto make_lazy_layout(LazyOptions options, LazyContent content, bool hori
         collection.rows = Some(horizontal ? Index(1) : content.count());
         collection.columns = Some(horizontal ? content.count() : Index(1));
     }
+    auto viewport = scroll_view(rstd::move(body).style(body_style), scroll, source);
+    if (reference)
+        viewport = rstd::move(viewport).reference(rstd::move(*reference));
     return with_semantics(
-        scroll_view(rstd::move(body).style(body_style), scroll, source),
-        { .role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection) });
+        rstd::move(viewport),
+        { .role = SemanticsRole::ScrollArea, .actions = actions, .collection = Some(collection) }).modifier(modifier);
 }
 
 auto lazy_column(LazyOptions options, LazyContent content) -> Element {

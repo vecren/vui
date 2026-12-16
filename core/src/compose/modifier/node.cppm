@@ -10,6 +10,7 @@ class CompositionRuntime;
 class BehaviorContext {
     UiSession &session_;
     UiId target_;
+    const rstd::rc::Rc<NodeLink> &link_;
     NodeStateKey role_;
     rstd::rc::Weak<ComposeSignal> signal_;
     struct MountedLocals {
@@ -45,9 +46,12 @@ class BehaviorContext {
         return Ok(empty {});
     }
 
+    BehaviorContext(UiSession &session, const rstd::rc::Rc<NodeLink> &link, NodeStateKey role,
+                    rstd::rc::Weak<ComposeSignal> signal)
+        : session_(session), target_(link->id), link_(link), role_(role), signal_(rstd::move(signal)) {}
+
   public:
-    BehaviorContext(UiSession &session, UiId target, NodeStateKey role, rstd::rc::Weak<ComposeSignal> signal = {})
-        : session_(session), target_(target), role_(role), signal_(rstd::move(signal)) {}
+    auto target_ref() const -> NodeRef { return NodeRef(link_.clone()); }
     auto session() -> UiSession & { return session_; }
     auto document() -> UiDocument & { return session_.document(); }
     auto target() const -> UiId { return target_; }

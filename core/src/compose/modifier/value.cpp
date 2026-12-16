@@ -10,6 +10,27 @@ using vui::compose::detail::make_composition_rc;
 
 namespace vui::compose {
 namespace {
+struct PreferredSize {
+    using Node = PreferredSize;
+    Option<Scalar> width, height;
+
+    auto eq(const PreferredSize &other) const noexcept -> bool { return width == other.width && height == other.height; }
+    auto ne(const PreferredSize &other) const noexcept -> bool { return !eq(other); }
+    auto create() const -> ComposeResult<Node> { return Ok(*this); }
+    auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
+        node = *this;
+        return Ok(empty {});
+    }
+
+    auto measure(ModifierMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
+        return context.measure_sized_content(limits, width, height);
+    }
+
+    auto arrange(ModifierArrangeContext &context, Size size) -> Result<empty, UiError> {
+        return context.place_content({ { 0, 0, size.width, size.height }, size, {} });
+    }
+};
+
 struct Padding {
     using Node = Padding;
     PaddingValues values;
@@ -177,6 +198,27 @@ auto Modifier::then(BehaviorDeclaration value) const & -> Modifier { return clon
 auto Modifier::then(BehaviorDeclaration value) && -> Modifier {
     writable().push(rstd::move(value));
     return rstd::move(*this);
+}
+
+auto Modifier::width(Scalar value) const & -> Modifier { return clone().width(value); }
+auto Modifier::width(Scalar value) && -> Modifier {
+    if (!finite(value) || value < 0)
+        fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
+    return rstd::move(*this).then(PreferredSize { Some(value), {} });
+}
+
+auto Modifier::height(Scalar value) const & -> Modifier { return clone().height(value); }
+auto Modifier::height(Scalar value) && -> Modifier {
+    if (!finite(value) || value < 0)
+        fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
+    return rstd::move(*this).then(PreferredSize { {}, Some(value) });
+}
+
+auto Modifier::size(Size value) const & -> Modifier { return clone().size(value); }
+auto Modifier::size(Size value) && -> Modifier {
+    if (!value.valid())
+        fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
+    return rstd::move(*this).then(PreferredSize { Some(value.width), Some(value.height) });
 }
 
 auto Modifier::padding(Scalar amount) const & -> Modifier { return clone().padding(amount); }

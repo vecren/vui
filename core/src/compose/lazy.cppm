@@ -2,6 +2,7 @@ export module vui.compose:lazy;
 export import :lazy_content;
 export import :lazy_state;
 import :controls;
+import :modifier.value;
 import :inputs;
 import :lifecycle;
 #if LITO_FEAT_COMPOSE_STATISTICS
@@ -38,6 +39,8 @@ struct LazyOptions {
     Index saved_state_capacity { 128 };
     // Masonry can estimate an unmeasured item from mean lane width / aspect ratio.
     Option<Scalar> masonry_estimate_aspect_ratio;
+    Modifier modifier {};
+    OptionalNodeRef reference {};
     friend auto operator==(const LazyOptions &, const LazyOptions &) -> bool = default;
 };
 

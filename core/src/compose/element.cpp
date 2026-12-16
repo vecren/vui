@@ -354,6 +354,74 @@ auto native(LayoutKind kind, Vec<Element> children, rstd::source_location source
     return detail::native_with_children(kind, detail::into_composition_vector(rstd::move(children)), source);
 }
 
+namespace {
+template <class T>
+struct ChildPlacement {
+    struct Node {};
+    const ParentDataKey<T> *key;
+    T value;
+    auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
+    auto update(Node &, BehaviorContext &) const -> ComposeResult<empty> { return Ok(empty {}); }
+    auto eq(const ChildPlacement &other) const -> bool { return key == other.key && value == other.value; }
+    auto ne(const ChildPlacement &other) const -> bool { return !eq(other); }
+    void modify_parent_data(ParentData &data) const {
+        // Parent data is collected inside-out. The last scoped request wins.
+        if (!data.get(*key))
+            data.set(*key, T(value));
+    }
+};
+
+auto child_weight(const ParentDataKey<Scalar> &key, Scalar value) -> Modifier {
+    require(finite(value) && value > 0, "child weight must be finite and positive"_str);
+    return Modifier {}.then(ChildPlacement<Scalar> { &key, value });
+}
+auto child_alignment(const ParentDataKey<Alignment> &key, Alignment value) -> Modifier {
+    require(valid_alignment(value), "invalid child alignment"_str);
+    return Modifier {}.then(ChildPlacement<Alignment> { &key, value });
+}
+auto describe_container(LayoutKind kind, const auto &options, LayoutStyle layout, MemoryVector<Element> children,
+                        rstd::source_location source) -> Element {
+    NodeStyle style;
+    style.layout = layout;
+    style.hit_self = options.hit_self;
+    style.hit_test_visible = options.hit_test_visible;
+    return detail::apply_native_options(detail::native_with_children(kind, rstd::move(children), source),
+                                        style, options.modifier, options.reference);
+}
+}
+
+auto RowScope::weight(Scalar value) const -> Modifier { return child_weight(row_child_weight, value); }
+auto ColumnScope::weight(Scalar value) const -> Modifier { return child_weight(column_child_weight, value); }
+auto RowScope::align(Alignment value) const -> Modifier { return child_alignment(row_child_alignment, value); }
+auto ColumnScope::align(Alignment value) const -> Modifier { return child_alignment(column_child_alignment, value); }
+auto StackScope::align(Alignment horizontal, Alignment vertical) const -> Modifier {
+    require(valid_alignment(horizontal) && valid_alignment(vertical), "invalid stack alignment"_str);
+    return Modifier {}.then(ChildPlacement<StackChildAlignment> { &stack_child_alignment, { horizontal, vertical } });
+}
+auto detail::container_element(const RowOptions &options, MemoryVector<Element> children, rstd::source_location source) -> Element {
+    return describe_container(LayoutKind::Row, options,
+                              { .gap = options.gap, .linear = { options.arrangement, options.vertical } },
+                              rstd::move(children), source);
+}
+auto detail::container_element(const ColumnOptions &options, MemoryVector<Element> children, rstd::source_location source) -> Element {
+    return describe_container(LayoutKind::Column, options,
+                              { .gap = options.gap, .linear = { options.arrangement, options.horizontal } },
+                              rstd::move(children), source);
+}
+auto detail::container_element(const StackOptions &options, MemoryVector<Element> children, rstd::source_location source) -> Element {
+    return describe_container(LayoutKind::Stack, options, {}, rstd::move(children), source);
+}
+auto native(LayoutKind kind, NativeOptions options, Vec<Element> children, rstd::source_location source) -> Element {
+    return detail::apply_native_options(native(kind, rstd::move(children), source), options.style, options.modifier, options.reference);
+}
+auto detail::apply_native_options(Element value, NodeStyle style, const Modifier &modifier,
+                                  const Option<NodeRef> &reference) -> Element {
+    auto root = rstd::move(value).style(style).modifier(modifier);
+    if (reference)
+        return rstd::move(root).reference(*reference);
+    return root;
+}
+
 auto detail::composition_elements(initializer_list<Element> values) -> MemoryVector<Element> {
     auto result = MemoryVector<Element>::with_capacity_in(usize(values.size()), composition_allocator());
     for (const auto &value : values)
@@ -368,7 +436,7 @@ auto detail::native_with_children(LayoutKind kind, MemoryVector<Element> childre
     data.get()->source = source;
     data.get()->layout = kind;
     data.get()->children = rstd::move(children);
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
 
 auto fragment(Vec<Element> children, rstd::source_location source) -> Element {
@@ -379,7 +447,7 @@ auto detail::fragment_with_children(MemoryVector<Element> children, rstd::source
     auto data = make_composition_rc<ElementData>();
     data.get()->source = source;
     data.get()->children = rstd::move(children);
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
 
 auto text(ref<str> value, rstd::source_location source) -> Element { return text(UiTextValue(value), source); }
@@ -390,7 +458,7 @@ auto text(UiTextValue value, rstd::source_location source) -> Element {
     data.get()->source = source;
     data.get()->layout = LayoutKind::Text;
     data.get()->text = Some(rstd::move(value));
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
 
 auto image(ImageData value, rstd::source_location source) -> Element {
@@ -403,7 +471,7 @@ auto image(ImageData value, ImageFit fit, rstd::source_location source) -> Eleme
     data.get()->source = source;
     data.get()->layout = LayoutKind::Image;
     data.get()->image = Some(UiImageValue { Some(rstd::move(value)), fit });
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
 
 auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit, rstd::source_location source) -> Element {
@@ -412,7 +480,7 @@ auto resident_image(ImageResidentRef image, Serial ticket, ImageFit fit, rstd::s
     data.get()->source = source;
     data.get()->layout = LayoutKind::Image;
     data.get()->image = Some(UiImageValue { .fit = fit, .resident = Some(ImageResidentRequest { image, ticket }) });
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
 
 auto provide(Vec<LocalBinding> values, Element content, rstd::source_location source) -> Element {
@@ -426,17 +494,17 @@ auto detail::provide_with_bindings(MemoryVector<LocalBinding> values, Element co
     data.get()->source = source;
     data.get()->locals = rstd::move(values);
     data.get()->children.push(rstd::move(content));
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
 
 auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> ComposeResult<Element> {
     if (modifiers.is_empty())
         return Ok(rstd::move(value));
-    if (forwards_modifiers(value.data().kind)) {
-        auto data = make_composition_rc<ElementData>(value.data());
+    if (forwards_modifiers(element_data(value).kind)) {
+        auto data = make_composition_rc<ElementData>(element_data(value));
         for (const auto &modifier : modifiers)
             data.get()->modifiers.push(ElementModifier(modifier));
-        return Ok(Element(rstd::move(data)));
+        return Ok(ElementAccess::make(rstd::move(data)));
     }
     for (const auto &modifier : modifiers) {
         switch (modifier.kind) {
@@ -504,8 +572,8 @@ auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> Compose
             value = rstd::move(value).color(modifier.color);
             break;
         case ModifierKind::Reference:
-            if (value.data().reference.is_some() &&
-                value.data().reference->link().get() != modifier.reference->link().get()) {
+            if (element_data(value).reference.is_some() &&
+                element_data(value).reference->link().get() != modifier.reference->link().get()) {
                 auto error = ComposeError(ComposeStage::Type);
                 error.operation = String::make("component reference conflicts with its root reference"_str);
                 return Err(rstd::move(error));
@@ -522,7 +590,7 @@ auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> Compose
             value = rstd::move(value).with_focus(*modifier.focus);
             break;
         }
-        if (value.data().invalid) {
+        if (element_data(value).invalid) {
             auto error = ComposeError(ComposeStage::Type);
             error.operation = String::make("component text modifier requires a text root"_str);
             return Err(rstd::move(error));

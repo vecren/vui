@@ -1,5 +1,6 @@
 export module vui:layout.parent_data;
 import :types;
+import :layout.types;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 
@@ -11,6 +12,15 @@ class ParentDataKey {
     Serial identity_ { new_session() };
     friend class ParentData;
 };
+
+struct StackChildAlignment {
+    Alignment horizontal, vertical;
+    auto operator==(const StackChildAlignment &) const -> bool = default;
+};
+
+inline const ParentDataKey<Scalar> row_child_weight, column_child_weight;
+inline const ParentDataKey<Alignment> row_child_alignment, column_child_alignment;
+inline const ParentDataKey<StackChildAlignment> stack_child_alignment;
 
 class ParentData {
     struct Value {

@@ -1,4 +1,5 @@
 module vui.compose;
+import :element;
 import :movable;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
@@ -23,6 +24,6 @@ auto MovableContent::operator()(CallSite site) const -> Element {
     data.get()->component_type = rstd::any::TypeId::of<MovableContent>();
     data.get()->parameters = Rc<ComponentParameters>(new MovableParameters(identity_.clone()));
     data.get()->source = site.source.line() ? site.source : identity_->source;
-    return Element(rstd::move(data));
+    return ElementAccess::make(rstd::move(data));
 }
 }
