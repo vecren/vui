@@ -14,31 +14,31 @@ struct PreparedImage {
     ImageVector<vrento::texture::TextureUpload> uploads { image_allocator(ImageMemoryKind::Control) };
 };
 struct ImageRegistry {
-    ImageCacheStats stats;
     auto reuse(Serial id) -> Option<rstd::sync::Arc<SampledImage>>;
     auto upload(vk::TextureContext &textures, const ImageData &source) -> Result<PreparedImage, Error>;
     void submitted(Serial id, const rstd::sync::Arc<SampledImage> &image);
-    void prune();
-    auto diagnostics() const -> ImageCacheStats;
-    void clear();
-
-  private:
-    ImageMap<Serial, rstd::sync::Weak<SampledImage>> images_ =
-        ImageMap<Serial, rstd::sync::Weak<SampledImage>>::make_in(image_allocator(ImageMemoryKind::Control));
-};
-struct ImageRetention {
-    auto eligible(Serial bytes) const -> bool { return limit_ && bytes <= limit_; }
     void sampled(Serial id, const rstd::sync::Arc<SampledImage> &image, bool retain);
+    auto eligible(Serial bytes) const -> bool { return stats_.retention_limit_bytes && bytes <= stats_.retention_limit_bytes; }
     void set_limit(Serial bytes);
     void trim();
+    auto diagnostics() const -> ImageCacheStats;
+    void clear_retention();
     void clear();
-    void diagnose(ImageCacheStats &stats);
 
   private:
-    rstd::collections::LruMap<Serial, rstd::sync::Arc<SampledImage>, rstd::hash::RandomState,
+    struct Entry {
+        rstd::sync::Weak<SampledImage> image;
+        Serial bytes;
+        Option<rstd::sync::Arc<SampledImage>> retained;
+        bool idle {};
+    };
+    void activate(Serial id, Entry &entry);
+    void drop_retention(bool evict);
+    ImageCacheStats stats_;
+    rstd::collections::LruMap<Serial, Entry, rstd::hash::RandomState,
                               ::alloc::collections::DefaultHashEqual<Serial>, rstd::alloc::SharedAllocator>
         images_ { {}, {}, image_allocator(ImageMemoryKind::Control) };
-    Serial limit_ {}, evictions_ {};
+    ImageVector<Serial> active_ { image_allocator(ImageMemoryKind::Control) };
 };
 
 auto image_upload_sources(const FramePlan &plan) -> ImageUploadSources;

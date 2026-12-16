@@ -648,6 +648,7 @@ struct OwnedFrame {
         timings.gpu_status = GpuTimingStatus::Available;
     }
     MemoryVector<SampleBinding> samples = frame_vector<SampleBinding>();
+    Serial image_staging_bytes {};
     MemoryVector<ExternalBinding> externals = frame_vector<ExternalBinding>();
     ImageVector<ResidentImageRequest> resident_requests { image_allocator(ImageMemoryKind::Control) };
     ImageVector<ImageResidentResult> resident_results { image_allocator(ImageMemoryKind::Control) };
@@ -660,6 +661,7 @@ struct OwnedFrame {
           gpu(rstd::sync::Arc<FrameGpu>::make_in(memory_allocator(MemoryKind::RenderFrame), session, rstd::move(resources))),
           output(rstd::move(session)) {}
     void release_uploads() {
+        image_staging_bytes = 0;
         for (auto &page : samples)
             page.uploads.clear();
     }
@@ -3336,6 +3338,8 @@ auto prepare_images(OwnedFrame &frame, DrawPreparation &prep, ImageRegistry &ima
             frame.gpu_mut().image_samplers.push(tex::SamplerRef(image.gpu->nearest->lease));
         if (image.gpu->linear)
             frame.gpu_mut().image_samplers.push(tex::SamplerRef(image.gpu->linear->lease));
+        if (!image.uploads.is_empty())
+            frame.image_staging_bytes += image.gpu->bytes;
         const auto index = Index(frame.samples.len().to_primitive());
         frame.samples.push({ DrawKind::Image, index, rstd::move(image.gpu), rstd::move(image.uploads), {}, {}, id, retain });
         bound.insert(id, index);
@@ -3864,7 +3868,6 @@ struct Renderer::Impl {
     mutable GlyphCache color_glyph_cache { AtlasFormat::Color };
     Option<FrameIdentity> glyph_preparation;
     mutable ImageRegistry images;
-    mutable ImageRetention image_retention;
     ImageVector<rstd::sync::Arc<SampledImage>> presented_images { image_allocator(ImageMemoryKind::Control) };
     struct RecordedImageFrame {
         struct Sample {
@@ -3932,7 +3935,7 @@ struct Renderer::Impl {
         for (const auto &sample : frame.samples)
             if (sample.kind == DrawKind::Image) {
                 Option<rstd::sync::Arc<SampledImage>> candidate;
-                if (sample.retain_image && image_retention.eligible(sample.gpu->bytes))
+                if (sample.retain_image && images.eligible(sample.gpu->bytes))
                     candidate = Some(sample.gpu.clone());
                 recorded.samples.push({ sample.image_id, sample.gpu.downgrade(), rstd::move(candidate), sample.retain_image });
             }
@@ -3969,7 +3972,7 @@ struct Renderer::Impl {
             for (const auto &sample : recorded_image_frames[use.index].samples)
                 if (auto image = sample.image.upgrade(); image && image->image.ready().valid()) {
                     images.submitted(sample.id, image);
-                    image_retention.sampled(sample.id, image, sample.retain);
+                    images.sampled(sample.id, image, sample.retain);
                 }
         }
         recorded_image_frames.retain([](const RecordedImageFrame &recorded) {
@@ -4238,7 +4241,7 @@ struct Renderer::Impl {
             presented_images.clear();
         for (const auto &sample : visible.samples) {
             if (sample.kind == DrawKind::Image) {
-                image_retention.sampled(sample.image_id, sample.gpu, sample.retain_image);
+                images.sampled(sample.image_id, sample.gpu, sample.retain_image);
                 if (windowed)
                     presented_images.push(sample.gpu.clone());
             }
@@ -4246,8 +4249,7 @@ struct Renderer::Impl {
     }
     void trim_retained_images() const {
         acknowledge_recorded_images();
-        image_retention.trim();
-        images.prune();
+        images.trim();
     }
     Serial submission {};
     bool reported {};
@@ -4283,7 +4285,6 @@ struct Renderer::Impl {
         color_glyph_cache.clear();
         recorded_image_frames.clear();
         presented_images.clear();
-        image_retention.clear();
         images.clear();
         path_cache.clear();
         draw_blocks.clear();
@@ -6090,16 +6091,8 @@ auto Renderer::draw_stats() const -> Option<DrawStats> {
 auto Renderer::image_cache_stats() const -> ImageCacheStats {
     impl_->trim_retained_images();
     auto stats = impl_->images.diagnostics();
-    impl_->image_retention.diagnose(stats);
-    if (impl_->frame.is_some()) {
-        auto active = impl_->lock_frame();
-        for (const auto &binding : active->samples) {
-            if (binding.kind != DrawKind::Image)
-                continue;
-            if (!binding.uploads.is_empty())
-                stats.staging_bytes += binding.gpu->bytes;
-        }
-    }
+    if (impl_->frame.is_some())
+        stats.staging_bytes = impl_->lock_frame()->image_staging_bytes;
     return stats;
 }
 auto Renderer::clear_image_cache() -> Result<empty, Error> {
@@ -6117,9 +6110,7 @@ auto Renderer::clear_image_cache_impl() -> Result<empty, Error> {
             sample.candidate = None();
             sample.retain = false;
         }
-    self.image_retention.clear();
-    self.images.prune();
-    ++self.images.stats.clears;
+    self.images.clear_retention();
     return Ok(empty {});
 }
 auto Renderer::set_image_retention_bytes(Serial bytes) -> Result<empty, Error> {
@@ -6128,10 +6119,10 @@ auto Renderer::set_image_retention_bytes(Serial bytes) -> Result<empty, Error> {
         return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
     if (!self.initialized || self.state == Impl::State::Closed)
         return Err(Error { Stage::State });
-    self.image_retention.set_limit(bytes);
+    self.images.set_limit(bytes);
     for (auto &recorded : self.recorded_image_frames)
         for (auto &sample : recorded.samples)
-            if (sample.candidate && !self.image_retention.eligible((*sample.candidate)->bytes))
+            if (sample.candidate && !self.images.eligible((*sample.candidate)->bytes))
                 sample.candidate = None();
     self.trim_retained_images();
     return Ok(empty {});

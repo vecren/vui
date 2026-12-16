@@ -23,13 +23,23 @@ auto image_upload_sources(const FramePlan &plan) -> ImageUploadSources {
     return sources;
 }
 
+void ImageRegistry::activate(Serial id, Entry &entry) {
+    if (entry.idle) {
+        stats_.retained_bytes -= entry.bytes;
+        entry.idle = false;
+        active_.push(Serial(id));
+    }
+}
+
 auto ImageRegistry::reuse(Serial id) -> Option<rstd::sync::Arc<SampledImage>> {
-    if (auto found = images_.get(id))
-        if (auto image = (**found).upgrade(); image && image->image.ready().valid()) {
-            ++stats.hits;
+    // Preparing a frame pins its images but only an accepted draw refreshes the LRU.
+    if (auto found = images_.peek_mut(id))
+        if (auto image = (**found).image.upgrade(); image && image->image.ready().valid()) {
+            activate(id, **found);
+            ++stats_.hits;
             return Some(rstd::move(image));
         }
-    ++stats.misses;
+    ++stats_.misses;
     return None();
 }
 
@@ -60,7 +70,7 @@ auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source
         };
         data->nearest = Some(rstd_try(sampler(false)));
         data->linear = Some(rstd_try(sampler(true)));
-        ++stats.sampler_preparations;
+        ++stats_.sampler_preparations;
     }
     if (blocks) {
         data->bytes = data->source_bytes;
@@ -79,83 +89,107 @@ auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source
 void ImageRegistry::submitted(Serial id, const rstd::sync::Arc<SampledImage> &image) {
     if (image->upload_counted.exchange(true, rstd::sync::atomic::Ordering::Relaxed))
         return;
-    ++stats.uploads;
-    stats.uploaded_bytes += image->bytes;
-    images_.insert(id, image.downgrade());
+    ++stats_.uploads;
+    stats_.uploaded_bytes += image->bytes;
+    stats_.gpu_bytes += image->bytes;
+    Entry entry { image.downgrade(), image->bytes };
+    if (auto found = images_.peek_mut(id)) {
+        auto &previous = **found;
+        activate(id, previous);
+        stats_.gpu_bytes -= previous.bytes;
+        previous = rstd::move(entry);
+    } else {
+        images_.insert(id, rstd::move(entry));
+        active_.push(Serial(id));
+    }
 }
 
-void ImageRegistry::prune() {
-    images_.retain([](Serial, const rstd::sync::Weak<SampledImage> &image) {
-        return image.strong_count() != usize(0);
-    });
-}
-
-auto ImageRegistry::diagnostics() const -> ImageCacheStats {
-    auto result = stats;
-    for (const auto &weak : images_.values())
-        if (auto image = (*weak).upgrade()) {
-            ++result.entries;
-            result.gpu_bytes += image->bytes;
-        }
-    return result;
-}
-
-void ImageRegistry::clear() {
-    images_.clear();
-    ++stats.clears;
-}
-
-void ImageRetention::sampled(Serial id, const rstd::sync::Arc<SampledImage> &image, bool retain) {
+void ImageRegistry::sampled(Serial id, const rstd::sync::Arc<SampledImage> &image, bool retain) {
     if (!eligible(image->bytes))
         return;
-    if (auto cached = images_.peek(id)) {
-        if (rstd::sync::Arc<SampledImage>::ptr_eq(**cached, image))
-            (void)images_.touch(id);
-        else
-            images_.insert(id, image.clone());
-    } else if (retain) {
-        images_.insert(id, image.clone());
-    }
+    auto found = images_.peek_mut(id);
+    if (!found)
+        return;
+    auto &entry = **found;
+    // Two external recordings can upload the same id before either is submitted.
+    if (entry.image.as_ptr() != image.as_ptr() || (!entry.retained && !retain))
+        return;
+    if (!entry.retained)
+        entry.retained = Some(image.clone());
+    (void)images_.touch(id);
 }
 
-void ImageRetention::set_limit(Serial bytes) {
-    limit_ = bytes;
-    trim();
-}
-
-void ImageRetention::diagnose(ImageCacheStats &stats) {
-    stats.retention_limit_bytes = limit_;
-    stats.evictions = evictions_;
-    images_.retain([&](Serial, const rstd::sync::Arc<SampledImage> &image) {
-        if (image.strong_count() == usize(1)) {
-            stats.retained_bytes += image->bytes;
-            ++stats.retained_entries;
+void ImageRegistry::trim() {
+    // An idle image can only become active through reuse. External submissions
+    // may release their last frame reference without a renderer callback.
+    active_.retain([&](Serial id) {
+        auto &entry = **images_.peek_mut(id);
+        const auto owners = entry.image.strong_count();
+        if (owners == usize()) {
+            stats_.gpu_bytes -= entry.bytes;
+            (void)images_.remove(id);
+            return false;
         }
-        return true;
-    });
-}
-
-void ImageRetention::trim() {
-    if (!limit_) {
-        evictions_ += images_.len().to_primitive();
-        images_.clear();
-        return;
-    }
-    ImageCacheStats usage;
-    diagnose(usage);
-    if (usage.retained_bytes <= limit_)
-        return;
-    images_.retain([&](Serial, const rstd::sync::Arc<SampledImage> &image) {
-        if (usage.retained_bytes <= limit_ || image.strong_count() != usize(1))
+        if (!entry.retained || owners != usize(1))
             return true;
-        usage.retained_bytes -= rstd::cmp::min(usage.retained_bytes, image->bytes);
-        ++evictions_;
+        entry.idle = true;
+        stats_.retained_bytes += entry.bytes;
+        return false;
+    });
+    if (stats_.retained_bytes <= stats_.retention_limit_bytes)
+        return;
+    images_.retain([&](Serial, const Entry &entry) {
+        if (!entry.idle || stats_.retained_bytes <= stats_.retention_limit_bytes)
+            return true;
+        stats_.retained_bytes -= entry.bytes;
+        stats_.gpu_bytes -= entry.bytes;
+        ++stats_.evictions;
         return false;
     });
 }
 
-void ImageRetention::clear() {
+auto ImageRegistry::diagnostics() const -> ImageCacheStats {
+    auto result = stats_;
+    result.entries = Index(images_.len().to_primitive());
+    result.retained_entries = Index((images_.len() - active_.len()).to_primitive());
+    return result;
+}
+
+void ImageRegistry::drop_retention(bool evict) {
+    for (auto id : active_) {
+        auto &entry = **images_.peek_mut(id);
+        if (evict && entry.retained)
+            ++stats_.evictions;
+        entry.retained = None();
+    }
+    if (evict)
+        stats_.evictions += (images_.len() - active_.len()).to_primitive();
+    stats_.gpu_bytes -= stats_.retained_bytes;
+    stats_.retained_bytes = 0;
+    images_.retain([](Serial, const Entry &entry) {
+        return !entry.idle;
+    });
+}
+
+void ImageRegistry::set_limit(Serial bytes) {
+    stats_.retention_limit_bytes = bytes;
+    if (!bytes)
+        drop_retention(true);
+    trim();
+}
+
+void ImageRegistry::clear_retention() {
+    drop_retention(false);
+    trim();
+    ++stats_.clears;
+}
+
+void ImageRegistry::clear() {
+    active_.clear();
     images_.clear();
+    stats_.gpu_bytes = 0;
+    stats_.retained_bytes = 0;
+    ++stats_.clears;
 }
 
 } // namespace vui::gpu::detail
