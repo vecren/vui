@@ -775,14 +775,18 @@ auto CompositionContext::node(Key key) -> ComposeResult<NodeRef> {
     return Ok(NodeRef(owned.get()->payload.get()->get<Rc<NodeLink>>().clone()));
 }
 
-auto CompositionContext::track_read(vui::state::ObservationBatch &observation, vui::state::NodeId id)
+auto CompositionContext::track_read(vui::state::ObservationBatch &observation, vui::state::NodeId id,
+                                    Rc<vui::state::StoreObservationLease> lease)
     -> ComposeResult<empty> {
-    for (const auto &entry : draft_.reads)
-        if (entry->id == id)
+    for (auto &entry : draft_.reads)
+        if (entry.watch->id == id) {
+            if (lease)
+                entry.lease = rstd::move(lease);
             return Ok(empty {});
+        }
     for (const auto &entry : draft_.scope->reads)
-        if (entry->id == id) {
-            draft_.reads.push(entry.clone());
+        if (entry.watch->id == id) {
+            draft_.reads.push({ rstd::move(lease), entry.watch.clone() });
             return Ok(empty {});
         }
 
@@ -801,7 +805,7 @@ auto CompositionContext::track_read(vui::state::ObservationBatch &observation, v
     });
     if (watched.is_err())
         return Err(state_error(watched.unwrap_err()));
-    draft_.reads.push(make_composition_rc<DependencyWatch>(id, watched.unwrap()));
+    draft_.reads.push({ rstd::move(lease), make_composition_rc<DependencyWatch>(id, watched.unwrap()) });
     return Ok(empty {});
 }
 

@@ -129,6 +129,10 @@ struct DependencyWatch {
     DependencyWatch(vui::state::NodeId value, vui::state::Subscription watch)
         : id(value), subscription(rstd::move(watch)) {}
 };
+struct DependencyRead {
+    Rc<vui::state::StoreObservationLease> lease;
+    Rc<DependencyWatch> watch;
+};
 class ComposeBuild;
 struct SavedPathFrame {
     const SavedPathFrame *parent;
@@ -167,7 +171,7 @@ struct ScopeState {
     MemoryVector<Rc<MemorySlot>> memories { composition_allocator() };
     MemoryVector<SavedStateSlot> saved_slots { composition_allocator() };
     MemoryVector<Rc<EffectSlot>> effects { composition_allocator() };
-    MemoryVector<Rc<DependencyWatch>> reads { composition_allocator() };
+    MemoryVector<DependencyRead> reads { composition_allocator() };
     MemoryVector<LocalRead> local_reads { composition_allocator() };
     MemoryVector<ScopeCall> calls { composition_allocator() };
     MemoryVector<Element> observers { composition_allocator() };
@@ -180,7 +184,7 @@ struct ScopeDraft {
     MemoryVector<Rc<MemorySlot>> memories { composition_allocator() };
     MemoryVector<SavedStateSlot> saved_slots { composition_allocator() };
     MemoryVector<Rc<EffectSlot>> effects { composition_allocator() };
-    MemoryVector<Rc<DependencyWatch>> reads { composition_allocator() };
+    MemoryVector<DependencyRead> reads { composition_allocator() };
     MemoryVector<LocalRead> local_reads { composition_allocator() };
     MemoryVector<ScopeCall> calls { composition_allocator() };
     MemoryVector<Element> observers { composition_allocator() };
@@ -557,7 +561,7 @@ class CompositionContext {
     }
 
     template <bool Save, class T>
-    auto open_state(Key key, T initial) -> ComposeResult<State<T>> {
+    auto open_state(Key key, T initial, EffectKeys dependencies = {}) -> ComposeResult<State<T>> {
         Option<SavedAddress> address;
         if constexpr (Save)
             if (saved_.item)
@@ -586,7 +590,8 @@ class CompositionContext {
                 if (cell.is_err())
                     return Err(state_error(cell.unwrap_err()));
                 return Ok<vui::state::Cell<T>, ComposeError>(cell.unwrap());
-            });
+            },
+            rstd::move(dependencies));
         if (slot.is_err())
             return Err(slot.unwrap_err());
         auto owned = slot.unwrap();
@@ -628,6 +633,7 @@ class CompositionContext {
     CompositionContext(const CompositionContext &) = delete;
     auto source() const -> rstd::source_location { return source_; }
     auto session() -> UiSession & { return build_.session; }
+    auto signal() const -> rstd::rc::Weak<ComposeSignal> { return build_.signal.downgrade(); }
     template <class F>
     void on_commit(F action) {
         add_commit_action(CommitAction::make(rstd::move(action)));
@@ -682,6 +688,10 @@ class CompositionContext {
     auto state(Key key, T initial) -> ComposeResult<State<T>> {
         return open_state<false>(rstd::move(key), rstd::move(initial));
     }
+    template <class T>
+    auto state(Key key, EffectKeys dependencies, T initial) -> ComposeResult<State<T>> {
+        return open_state<false>(rstd::move(key), rstd::move(initial), rstd::move(dependencies));
+    }
     template <SaveableStateValue T>
     auto saved_state(Key key, T initial) -> ComposeResult<State<T>> {
         return open_state<true>(rstd::move(key), rstd::move(initial));
@@ -699,17 +709,34 @@ class CompositionContext {
         auto observation = build_.observe(value.graph());
         if (observation.is_err())
             return Err(observation.unwrap_err());
+        return read_value(*observation.unwrap(), value, {});
+    }
+    template <class... Params>
+    auto read(vui::state::KeyedStore<Params...> &store, const typename vui::state::KeyedStore<Params...>::Key &key)
+        -> ComposeResult<vui::state::ValueSnapshot<typename vui::state::KeyedStore<Params...>::Record>> {
+        auto observation = build_.observe(store.graph());
+        if (observation.is_err())
+            return Err(observation.unwrap_err());
         auto &batch = *observation.unwrap();
-        auto result = batch.read(value);
-        if (result.is_err())
-            return Err(state_error(result.unwrap_err()));
-        if (auto tracked = track_read(batch, value.id()); tracked.is_err())
-            return Err(tracked.unwrap_err());
-        return Ok<vui::state::ValueSnapshot<T>, ComposeError>(result.unwrap());
+        auto observed = store.observe(batch, key);
+        if (observed.is_err())
+            return Err(state_error(observed.unwrap_err()));
+        return read_value(batch, observed->value(), observed->lease());
     }
 
   private:
-    auto track_read(vui::state::ObservationBatch &observation, vui::state::NodeId id) -> ComposeResult<empty>;
+    template <class T>
+    auto read_value(vui::state::ObservationBatch &batch, const vui::state::Value<T> &value,
+                    Rc<vui::state::StoreObservationLease> lease) -> ComposeResult<vui::state::ValueSnapshot<T>> {
+        auto result = batch.read(value);
+        if (result.is_err())
+            return Err(state_error(result.unwrap_err()));
+        if (auto tracked = track_read(batch, value.id(), rstd::move(lease)); tracked.is_err())
+            return Err(tracked.unwrap_err());
+        return Ok<vui::state::ValueSnapshot<T>, ComposeError>(result.unwrap());
+    }
+    auto track_read(vui::state::ObservationBatch &observation, vui::state::NodeId id,
+                    Rc<vui::state::StoreObservationLease> lease) -> ComposeResult<empty>;
 
   public:
     template <class F>
@@ -871,7 +898,7 @@ class CompositionRuntime {
         Rc<ScopeState> scope;
         MemoryVector<Rc<MemorySlot>> memories { composition_allocator() };
         MemoryVector<Rc<EffectSlot>> effects { composition_allocator() };
-        MemoryVector<Rc<DependencyWatch>> reads { composition_allocator() };
+        MemoryVector<DependencyRead> reads { composition_allocator() };
     };
     struct Resolution {
         const ComposeBuild &build;

@@ -120,7 +120,7 @@ class SessionRunner {
     auto animating() const -> bool { return animating_; }
     auto frame_requested() const -> bool { return session_.frame_requested(); }
     auto next_wait(FrameTiming timing) -> Index {
-        if ((dirty_ || request_close_ || request_redraw_) && !closing_)
+        if ((dirty_ || request_close_ || request_redraw_ || session_.delivery_pending()) && !closing_)
             return 0;
         const auto schedule = session_.advance_schedule();
         auto deadline = schedule.next_tick;

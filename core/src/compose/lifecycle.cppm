@@ -127,6 +127,13 @@ auto read(vui::state::Value<T> value, CallSite site = {}) -> typename InputTrait
     auto held = snapshot(value, site);
     return InputTraits<T>::capture(held.value());
 }
+template <class... Params>
+[[clang::annotate("vui.compose.hook.v2")]]
+auto read(vui::state::KeyedStore<Params...> &store, const typename vui::state::KeyedStore<Params...>::Key &key,
+          CallSite site = {}) -> typename vui::state::KeyedStore<Params...>::Record {
+    auto held = require(compiler::context(site)->read(store, key), site.source);
+    return held.value();
+}
 template <class T>
 [[clang::annotate("vui.compose.hook.v2")]]
 auto read(const State<T> &state, CallSite site = {}) -> typename InputTraits<T>::Stored {

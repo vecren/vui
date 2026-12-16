@@ -20,6 +20,7 @@ export import :text_links;
 export import :locale;
 export import :movable;
 export import :lifecycle;
+export import :produce_state;
 export import :latest;
 export import :memo_action;
 export import :state_binding;

@@ -5,10 +5,14 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::state {
+struct StoreObservationLease {
+    virtual ~StoreObservationLease() = default;
+};
 template <class K, class V, class Hash = rstd::hash::RandomState, class KeyEqual = ValueEqual,
           class Equal = ValueEqual>
 class KeyedStore {
   public:
+    using Key = K;
     class Record {
         Rc<V> value_;
         friend class KeyedStore;
@@ -49,18 +53,21 @@ class KeyedStore {
             return true;
         }
     };
-    struct Lease;
     struct Slot {
         Cell<Record> cell;
-        rstd::rc::Weak<Lease> lease;
+        rstd::rc::Weak<StoreObservationLease> lease;
     };
     using Slots = rstd::collections::HashMap<K, Slot, Hash, KeyEqual>;
-    struct Lease {
+    struct Lease final : StoreObservationLease {
         rstd::rc::Weak<Slots> slots;
         K key;
-        ~Lease() {
-            if (auto owner = slots.upgrade())
-                owner->get()->remove(key);
+        Lease(rstd::rc::Weak<Slots> owner, K id) : slots(rstd::move(owner)), key(rstd::move(id)) {}
+        ~Lease() override {
+            if (auto owner = slots.upgrade()) {
+                auto slot = (*owner)->get(key);
+                if (slot && (*slot)->lease.expired())
+                    owner->get()->remove(key);
+            }
         }
     };
     Cell<Root> root_;
@@ -99,13 +106,15 @@ class KeyedStore {
   public:
     class Observation {
         Value<Record> value_;
-        Rc<Lease> lease_;
+        Rc<StoreObservationLease> lease_;
         friend class KeyedStore;
-        Observation(Value<Record> value, Rc<Lease> lease) : value_(rstd::move(value)), lease_(rstd::move(lease)) {}
+        Observation(Value<Record> value, Rc<StoreObservationLease> lease)
+            : value_(rstd::move(value)), lease_(rstd::move(lease)) {}
 
       public:
         // Keep the observation alive for as long as its Value is used.
         auto value() const -> Value<Record> { return value_; }
+        auto lease() const -> Rc<StoreObservationLease> { return lease_.clone(); }
     };
 
     KeyedStore(const KeyedStore &) = delete;
@@ -145,27 +154,47 @@ class KeyedStore {
         }
         return Ok(empty {});
     }
-    auto observe(const K &key) -> Result<Observation, StateError> {
+    auto observe(const K &key) -> Result<Observation, StateError> { return observe_impl(key, nullptr); }
+    auto observe(ObservationBatch &batch, const K &key) -> Result<Observation, StateError> {
+        if (batch.graph() != graph().id())
+            return Err(StateError::WrongGraph);
+        if (auto ready = batch.ready(); ready.is_err())
+            return Err(ready.unwrap_err());
+        return observe_impl(key, &batch);
+    }
+
+  private:
+    auto observe_impl(const K &key, ObservationBatch *batch) -> Result<Observation, StateError> {
         auto record = find(key);
         if (record.is_err())
             return Err(record.unwrap_err());
         if (auto slot = slots_->get(key))
-            if (auto lease = (*slot)->lease.upgrade())
+            if (auto lease = (*slot)->lease.upgrade(); lease && (*slot)->cell.source_snapshot().is_ok())
                 return Ok(Observation((*slot)->cell.value(), lease.unwrap()));
-        auto started = ObservationBatch::begin(graph());
-        if (started.is_err())
-            return Err(started.unwrap_err());
-        auto batch = started.unwrap();
-        auto cell = batch.cell(record.unwrap());
+        Option<ObservationBatch> local;
+        if (!batch) {
+            auto started = ObservationBatch::begin(graph());
+            if (started.is_err())
+                return Err(started.unwrap_err());
+            local.insert(started.unwrap());
+            batch = &*local;
+        }
+        auto cell = batch->cell(record.unwrap());
         if (cell.is_err())
             return Err(cell.unwrap_err());
-        auto lease = rstd::rc::make_rc<Lease>(slots_.downgrade(), clone_key(key));
+        auto lease = rstd::rc::make_rc_as_in<StoreObservationLease, Lease>(
+            ::alloc::Global {},
+            slots_.downgrade(),
+            clone_key(key));
         auto owned = cell.unwrap();
         auto value = owned.value();
         slots_.get()->insert(clone_key(key), { rstd::move(owned), lease.downgrade() });
-        batch.publish();
+        if (local)
+            local->publish();
         return Ok(Observation(rstd::move(value), rstd::move(lease)));
     }
+
+  public:
     auto replace(K key, V value) -> Result<CommitResult, StateError> {
         const auto change = Change::set(rstd::move(key), rstd::move(value));
         return apply(slice<Change>::from_raw_parts(&change, usize(1)));
@@ -233,8 +262,13 @@ class KeyedStore {
             if (record == lookup(before.shards[i].get(), change.key_))
                 continue;
             auto id = update.writable((*slot)->cell);
-            if (id.is_err())
-                return Err(id.unwrap_err());
+            if (id.is_err()) {
+                // A retained observation may outlive a discarded observation batch.
+                auto error = id.unwrap_err();
+                if (error == StateError::SourceGone)
+                    continue;
+                return Err(error);
+            }
             writes.push({ .id = id.unwrap(), .value = store(rstd::move(record)), .observation = true });
         }
         writes.push({ root_id.unwrap(), store(rstd::move(next)) });

@@ -6,6 +6,7 @@ import :frame.types;
 import :frame.content;
 import :memory;
 import :state.bindings;
+import :runtime.delivery;
 import :runtime.update;
 import :semantics;
 using namespace rstd::prelude;
@@ -116,6 +117,7 @@ class UiSession {
     FramePlanner planner_ { None<Index>(), true };
     Option<UiUpdate> update_;
     Option<SurfaceInfo> surface_;
+    rstd::rc::Rc<detail::DeliveryOwner> deliveries_;
     MutationReporting mutation_reporting_ { MutationReporting::All };
     Vec<MutationResult> mutations_;
     Vec<UiId> motion_paint_;
@@ -123,7 +125,12 @@ class UiSession {
     Vec<Box<rstd::dyn<rstd::FnMut<bool()>>>> idle_work_;
     Vec<Box<rstd::dyn<rstd::FnMut<bool()>>>> after_input_work_;
     Serial published_ui_ {}, frame_id_ {}, revealed_focus_ {};
-    bool advancing_ {}, planning_ {}, closing_ {}, closed_ {};
+    bool advancing_ {}, planning_ {};
+    enum class CloseState { Open,
+                            Closing,
+                            Interrupted,
+                            Closed };
+    CloseState close_state_ { CloseState::Open };
     AdvanceTimings *active_timings_ {};
     Option<AdvanceTimings> last_timings_;
     InputTimings::Data *active_inputs_ {};
@@ -202,8 +209,9 @@ class UiSession {
     auto measure_update(Size) -> Result<UiUpdate, UiError>;
 
   public:
-    UiSession() = default;
-    explicit UiSession(MutationReporting reporting) : mutation_reporting_(reporting) {}
+    UiSession() : UiSession(MutationReporting::All) {}
+    explicit UiSession(MutationReporting reporting, UiDeliveryLimits limits = {})
+        : deliveries_(rstd::rc::make_rc<detail::DeliveryOwner>(limits)), mutation_reporting_(reporting) {}
     ~UiSession();
     UiSession(const UiSession &) = delete;
     auto operator=(const UiSession &) -> UiSession & = delete;
@@ -220,6 +228,42 @@ class UiSession {
     auto frame_content() -> FrameContentRuntime & { return frame_content_; }
     auto state_bindings() -> UiStateBindings & { return state_bindings_; }
     auto updates() -> UiUpdates & { return updates_; }
+    auto delivery_pending() const -> bool { return deliveries_->queue->pending(); }
+    template <class T, class F>
+    auto receiver(F callback, UiDelivery mode = UiDelivery::Fifo) -> Result<UiReceiver<T>, UiError> {
+        if (!deliveries_->local())
+            return Err(UiError::Routing);
+        if (close_state_ != CloseState::Open)
+            return Err(UiError::Cancelled);
+        auto handler = rstd::rc::make_rc_as_in<detail::DeliveryHandler, detail::TypedDeliveryHandler<T, F>>(
+            ::alloc::Global {},
+            rstd::move(callback));
+        auto address = deliveries_.get()->add(mode, rstd::move(handler));
+        if (address.is_err())
+            return Err(address.unwrap_err());
+        return Ok(UiReceiver<T>(deliveries_, address.unwrap()));
+    }
+    template <class T, class F>
+    auto receiver(UiId target, BindingGuard guard, F callback, UiDelivery mode = UiDelivery::Fifo)
+        -> Result<UiReceiver<T>, UiError> {
+        if (!deliveries_->local())
+            return Err(UiError::Routing);
+        if (close_state_ != CloseState::Open)
+            return Err(UiError::Cancelled);
+        auto mount = document_.mount_state(target);
+        if (mount.is_err())
+            return Err(mount.unwrap_err());
+        if (!mount->mounted || !guard.alive())
+            return Err(UiError::Cancelled);
+        auto apply = [this, target, generation = mount->generation, guard, callback = rstd::move(callback)](T value) mutable
+            -> Result<empty, UiError> {
+            auto current = document_.mount_state(target);
+            if (!guard.alive() || current.is_err() || !current->mounted || current->generation != generation)
+                return Ok(empty {});
+            return detail::apply_message(callback, document_, UiId(target), rstd::move(value));
+        };
+        return receiver<T>(rstd::move(apply), mode);
+    }
     auto accepting_layout_transaction() const -> bool { return layout_transaction_open_ && document_.layout_measuring_root_; }
     auto layout_transaction_pending() const -> bool { return layout_transaction_.is_some(); }
     template <class F>
@@ -231,7 +275,7 @@ class UiSession {
     }
     template <class F>
     auto defer_idle(F callback) -> Result<empty, UiError> {
-        if (closed_ || closing_)
+        if (close_state_ != CloseState::Open)
             return Err(UiError::Cancelled);
         if (idle_work_.len() >= usize(4096))
             return Err(UiError::Limit);
@@ -242,7 +286,7 @@ class UiSession {
     // Runs outside input routing after the batch has settled. Return true to settle changes before publishing.
     template <class F>
     auto defer_after_input(F callback) -> Result<empty, UiError> {
-        if (closed_ || closing_)
+        if (close_state_ != CloseState::Open)
             return Err(UiError::Cancelled);
         if (after_input_work_.len() >= usize(4096))
             return Err(UiError::Limit);

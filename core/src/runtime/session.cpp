@@ -486,6 +486,8 @@ auto UiSession::settle(Size size, const FrameTiming &timing, UpdateStats &stats,
 }
 
 UiSession::~UiSession() {
+    close_state_ = CloseState::Closing;
+    deliveries_.get()->close();
     content_inbox_.close();
     updates_.close(*this);
     document_.close_subcompositions();
@@ -495,7 +497,7 @@ UiSession::~UiSession() {
 }
 
 auto UiSession::set_frame_waker(Option<FrameWaker> waker) -> Result<empty, SessionError> {
-    if (closed_ || closing_)
+    if (close_state_ != CloseState::Open)
         return Err(SessionError { SessionStage::Closed });
     if (advancing_ || planning_ || !document_.can_route())
         return Err(SessionError { SessionStage::Reentrant });
@@ -503,18 +505,21 @@ auto UiSession::set_frame_waker(Option<FrameWaker> waker) -> Result<empty, Sessi
         waker = None();
     document_.bindings().set_waker(waker.is_some() ? Some(FrameWaker(*waker)) : None<FrameWaker>());
     state_bindings_.set_waker(waker ? Some(FrameWaker(*waker)) : None<FrameWaker>());
+    deliveries_->queue->set_waker(waker ? Some(FrameWaker(*waker)) : None<FrameWaker>());
     content_inbox_.set_waker(rstd::move(waker));
     return Ok(empty {});
 }
 
 auto UiSession::content_pending() const -> bool {
-    return !closed_ && !closing_ && !content_.is_empty() && content_inbox_.pending();
+    return close_state_ == CloseState::Open && !content_.is_empty() && content_inbox_.pending();
 }
 
 auto UiSession::advance(slice<InputEvent> events, FrameTiming timing, SurfaceInfo surface, DiagnosticsOptions options,
                         AdvanceScheduling scheduling)
     -> Result<AdvanceResult, SessionError> {
-    if (closed_ || closing_)
+    if (!deliveries_->local())
+        return Err(SessionError { SessionStage::Update, Some(UiError::Routing) });
+    if (close_state_ != CloseState::Open)
         return Err(SessionError { SessionStage::Closed });
     if (advancing_ || planning_ || !document_.can_route())
         return Err(SessionError { SessionStage::Reentrant });
@@ -568,7 +573,7 @@ auto UiSession::needs_advance(FrameTiming timing, const SurfaceInfo &surface, bo
 }
 
 auto UiSession::full_advance_pending(FrameTiming timing, const SurfaceInfo &surface) const -> bool {
-    return !surface_ || *surface_ != surface || !update_ || !document_.frame_current(update_->revision()) ||
+    return delivery_pending() || !surface_ || *surface_ != surface || !update_ || !document_.frame_current(update_->revision()) ||
            document_.pending_mutations() != usize() || !idle_work_.is_empty() || !after_input_work_.is_empty() ||
            input_.pending_sync() || revealed_focus_ != input_.focus_revision() || input_.focus_search_pending() ||
            document_.pending_animation_callbacks() || document_.pending_geometry_callbacks() ||
@@ -646,6 +651,8 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
     auto sample_time = timing.sample_time_ns();
     timing.sample_ns = Some(rstd::cmp::max(sample_time, document_.animation_sample_time().unwrap_or(0)));
     last_timing_ = timing;
+    if (auto delivered = deliveries_.get()->drain(); delivered.is_err())
+        return failure(SessionError { SessionStage::Update, Some(delivered.unwrap_err()) });
     const auto idle_ready = events.is_empty() && !idle_work_.is_empty();
     UpdateStats stats;
     bool paint_only {};
@@ -778,7 +785,7 @@ auto UiSession::advance_impl(slice<InputEvent> events, FrameTiming timing, Surfa
     bool content_changed = observe_content(content_work);
     if (!idle_work_.is_empty() || !after_input_work_.is_empty() || input_.focus_search_pending())
         document_.bindings().wake();
-    return Ok(AdvanceResult { update_->revision(), visual_.applied_revision(), stats, changed || surface_changed || content_changed || frame_content_.active(), processed, document_.animations_active() || motion_.active() || frame_content_.active() || document_.frame_repaint_pending(update_->revision()), state_bindings_.pending() || updates_.pending() || !idle_work_.is_empty() || !after_input_work_.is_empty() || input_.focus_search_pending(), changed ? visual_.last_build_stats() : SceneBuildStats {}, content_work, paint_only });
+    return Ok(AdvanceResult { update_->revision(), visual_.applied_revision(), stats, changed || surface_changed || content_changed || frame_content_.active(), processed, document_.animations_active() || motion_.active() || frame_content_.active() || document_.frame_repaint_pending(update_->revision()), delivery_pending() || state_bindings_.pending() || updates_.pending() || !idle_work_.is_empty() || !after_input_work_.is_empty() || input_.focus_search_pending(), changed ? visual_.last_build_stats() : SceneBuildStats {}, content_work, paint_only });
 }
 
 auto UiSession::publish_update() -> Result<empty, SessionError> {
@@ -820,7 +827,7 @@ auto UiSession::plan_frame(FrameClipPolicy clip_policy, Vec<FrameDraw> overlay) 
 }
 
 auto UiSession::plan_frame_impl(FrameClipPolicy clip_policy, mut_ref<FrameDraw[]> overlay) -> Result<FramePlan, FrameError> {
-    if (closed_ || closing_ || surface_.is_none())
+    if (close_state_ != CloseState::Open || surface_.is_none())
         return Err(FrameError::InvalidSurface);
     if (advancing_ || planning_ || !document_.can_route())
         return Err(FrameError::InvalidContent);
@@ -891,7 +898,7 @@ auto UiSession::plan_ui_frame_impl(FrameClipPolicy clip_policy, mut_ref<FrameDra
 }
 
 auto UiSession::complete_frame(UiFrame frame) -> Result<bool, FrameError> {
-    if (closed_ || closing_)
+    if (close_state_ != CloseState::Open)
         return Ok(false);
     if (advancing_ || planning_ || !document_.can_route())
         return Err(FrameError::InvalidContent);
@@ -905,11 +912,14 @@ auto UiSession::complete_frame(UiFrame frame) -> Result<bool, FrameError> {
 }
 
 auto UiSession::close() -> Result<empty, SessionError> {
-    if (closed_)
+    if (!deliveries_->local())
+        return Err(SessionError { SessionStage::Update, Some(UiError::Routing) });
+    if (close_state_ == CloseState::Closed)
         return Ok(empty {});
-    if (advancing_ || planning_ || !document_.can_route())
+    if (close_state_ == CloseState::Closing || advancing_ || planning_ || !document_.can_route())
         return Err(SessionError { SessionStage::Reentrant });
-    closing_ = true;
+    close_state_ = CloseState::Closing;
+    deliveries_.get()->close();
     after_input_work_.clear();
     content_inbox_.close();
     updates_.close(*this);
@@ -919,13 +929,16 @@ auto UiSession::close() -> Result<empty, SessionError> {
     frame_content_.close();
     auto animations = document_.close_animations();
     if (animations.is_err()) {
+        close_state_ = CloseState::Interrupted;
         SessionError error { SessionStage::Animation };
         error.animation = Some(animations.unwrap_err());
         return Err(rstd::move(error));
     }
     auto result = input_.close();
-    if (result.is_err())
+    if (result.is_err()) {
+        close_state_ = CloseState::Interrupted;
         return Err(SessionError { SessionStage::Input, {}, Some(result.unwrap_err()) });
+    }
     for (auto &mutation : document_.cancel_mutations().unwrap())
         mutations_.push(rstd::move(mutation));
     document_.clear_phase_observations();
@@ -934,7 +947,7 @@ auto UiSession::close() -> Result<empty, SessionError> {
     planner_.clear_retained();
     content_.clear();
     content_update_ = None();
-    closed_ = true;
+    close_state_ = CloseState::Closed;
     last_timings_ = None();
     last_inputs_ = None();
     applied_inputs_ = None();
