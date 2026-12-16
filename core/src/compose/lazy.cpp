@@ -239,6 +239,7 @@ using LazyWrapperCache = rstd::collections::HashMap<Serial, CachedLazyWrapper>;
 
 struct LazyWindowDraft {
     Vec<LazySlot> slots;
+    Option<Vec<Index>> rebased_requests;
     LazyWrapperCache wrappers;
     Vec<SubcomposeSlot> requested;
 };
@@ -1823,7 +1824,7 @@ class LazyRuntime {
                       bool submit_slots = false)
         -> ComposeResult<LazyWindowDraft> {
         LazyWindowDraft window;
-        window.slots = rstd_try(compose_slots(content, options, nested));
+        window.slots = rstd_try(compose_slots(content, options, nested, window.rebased_requests));
         window.requested.reserve(window.slots.len() + usize(1));
         const bool trace = submit_slots && subcompose_.trace_enabled();
         const bool same_content = trace && content.identity() == content_.identity() && options == options_;
@@ -1932,12 +1933,15 @@ class LazyRuntime {
             context.prevent_default();
     }
 
-    auto compose_slots(const LazyContent &content, const LazyOptions &options, bool nested) const
+    auto compose_slots(const LazyContent &content, const LazyOptions &options, bool nested,
+                       Option<Vec<Index>> &rebased_requests) const
         -> ComposeResult<Vec<LazySlot>> {
         rstd::int64_t shift {};
         if (anchor_ && content.count() && content.identity() != content_.identity()) {
             const auto [index, previous] = locate_anchor(content);
             shift = rstd::int64_t(index) - previous->index;
+            if (shift)
+                rebased_requests = Some(Vec<Index>::with_capacity(requested_.len()));
         }
         Vec<LazySlot> slots;
         Vec<bool> claimed;
@@ -1998,6 +2002,8 @@ class LazyRuntime {
             if (shifted < 0 || shifted >= content.count())
                 continue;
             rstd_try(add(Index(shifted), LazySlot::Kind::Active));
+            if (rebased_requests)
+                rebased_requests->push(Index(shifted));
         }
         if (content.identity() == content_.identity()) {
             for (const auto index : focus_items_) {
@@ -2096,7 +2102,7 @@ class LazyRuntime {
 
     auto configure(const Rc<LazyRuntime> &owner, LazyContent content, LazyOptions options, bool horizontal,
                    Option<GridCells> grid, bool masonry, Rc<LazyStateData> state, Serial slot_revision,
-                   Vec<LazySlot> slots) -> Result<empty, UiError> {
+                   Vec<LazySlot> slots, Option<Vec<Index>> rebased_requests) -> Result<empty, UiError> {
         if (state->owner && state->owner != this)
             return Err(UiError::PropertyOwned);
         const bool content_changed = content_.identity() != content.identity();
@@ -2200,6 +2206,9 @@ class LazyRuntime {
             if (document_)
                 rstd_try(bind_range_painter());
         }
+        // A clamped anchor can keep the old numeric viewport while its prepared slots moved.
+        if (rebased_requests && slot_revision == revision_)
+            requested_ = rebased_requests.unwrap();
         return commit_window(rstd::move(slots), slot_revision, changed);
     }
 
@@ -2694,8 +2703,8 @@ struct LazyElement {
             return Ok(rstd::move(window.requested));
         auto ghosts = runtime->capture_item_changes(context.document(), content, window.slots);
         context.on_commit(
-            [runtime = runtime, content = content, options = options, horizontal = horizontal, grid = grid, masonry = masonry, state = state, parent_pin = copy_pin_target(parent_pin), slot_revision = runtime->window_revision(), slots = rstd::move(window.slots), ghosts = rstd::move(ghosts), wrappers = rstd::move(window.wrappers), source](CommittedContext &) mutable -> ComposeResult<empty> {
-                rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, masonry, rstd::move(state), slot_revision, rstd::move(slots)),
+            [runtime = runtime, content = content, options = options, horizontal = horizontal, grid = grid, masonry = masonry, state = state, parent_pin = copy_pin_target(parent_pin), slot_revision = runtime->window_revision(), slots = rstd::move(window.slots), rebased = rstd::move(window.rebased_requests), ghosts = rstd::move(ghosts), wrappers = rstd::move(window.wrappers), source](CommittedContext &) mutable -> ComposeResult<empty> {
+                rstd_try(runtime.get()->configure(runtime, content, options, horizontal, grid, masonry, rstd::move(state), slot_revision, rstd::move(slots), rstd::move(rebased)),
                          Err(ComposeError(ComposeStage::Action, Some(_e))));
                 rstd_try(runtime.get()->set_parent_pin_target(rstd::move(parent_pin)),
                          Err(ComposeError(ComposeStage::Action, Some(_e))));
