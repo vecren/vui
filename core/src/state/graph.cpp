@@ -265,6 +265,91 @@ auto protect_writes(GraphView graph) -> Result<StateWriteGuard, StateError> {
     return Ok(StateWriteGuard(data.unwrap()));
 }
 
+static auto contains_id(const Vec<NodeId> &values, NodeId id) -> bool {
+    for (auto key : values)
+        if (key == id)
+            return true;
+    return false;
+}
+
+auto GraphData::would_cycle(const Node &node, const Node &dependency) -> bool {
+    if (dependency.source || node.consumers.is_empty())
+        return false;
+    ++propagation;
+    Vec<NodeId> work;
+    work.push(NodeId(dependency.id));
+    while (auto id = work.pop()) {
+        if (*id == node.id)
+            return true;
+        auto upstream = resolve(*id);
+        if (!upstream || upstream->source || upstream->marked == propagation)
+            continue;
+        upstream.get()->marked = propagation;
+        for (auto edge : upstream->dependencies)
+            work.push(NodeId(edge));
+    }
+    return false;
+}
+
+auto EvalContext::read_node(NodeId id, rstd::any::TypeId type) -> Result<Rc<Node>, StateError> {
+    if (active_ != this || ReadTracking::current() != this)
+        return Err(StateError::Reentrant);
+    if (id.graph != graph_.id)
+        return Err(StateError::WrongGraph);
+    if (!node_.automatic && !contains_id(node_.dependencies, id))
+        return Err(StateError::UndeclaredDependency);
+    auto ensured = graph_.ensure(id);
+    auto dependency = graph_.resolve(id);
+    if (!dependency)
+        return Err(StateError::SourceGone);
+    if (dependency->type != type)
+        return Err(StateError::TypeMismatch);
+    if (node_.automatic && !contains_id(reads_, id)) {
+        // A failed upstream may still be needed for recovery, but never install a back edge.
+        if (ensured.is_err())
+            for (auto active : graph_.evaluating)
+                if (active == id)
+                    return Err(StateError::Cycle);
+        if (!contains_id(node_.dependencies, id) && graph_.would_cycle(node_, *dependency))
+            return Err(StateError::Cycle);
+        reads_.push(NodeId(id));
+    }
+    if (ensured.is_err())
+        return Err(ensured.unwrap_err());
+    return Ok(rstd::move(dependency));
+}
+
+auto GraphData::replace_dependencies(Node &node, Vec<NodeId> reads, bool succeeded) -> Option<StateError> {
+    auto committed = reads.len();
+    if (!succeeded) {
+        Vec<NodeId> recovery;
+        for (usize i {}; i < node.committed_dependencies; ++i)
+            if (resolve(node.dependencies[i]))
+                recovery.push(NodeId(node.dependencies[i]));
+        committed = recovery.len();
+        for (auto id : reads)
+            if (!contains_id(recovery, id))
+                recovery.push(NodeId(id));
+        reads = rstd::move(recovery);
+    }
+    const auto other_edges = stats.edges - node.dependencies.len();
+    if (reads.len() > limits.edges - other_edges)
+        return Some(StateError::Capacity);
+    for (auto id : node.dependencies)
+        if (!contains_id(reads, id))
+            if (auto upstream = resolve(id))
+                upstream.get()->consumers.retain([&](NodeId other) {
+                    return other != node.id;
+                });
+    for (auto id : reads)
+        if (!contains_id(node.dependencies, id))
+            resolve(id).get()->consumers.push(NodeId(node.id));
+    node.dependencies = rstd::move(reads);
+    node.committed_dependencies = committed;
+    stats.edges = other_edges + node.dependencies.len();
+    return None();
+}
+
 auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
     struct StackGuard {
         MemoryVector<NodeId> &stack;
@@ -289,7 +374,8 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
         return target.get()->error.is_some() ? Result<empty, StateError>(Err(*target.get()->error))
                                              : Result<empty, StateError>(Ok(empty {}));
     }
-    // Manual dependencies are fixed; materialize them in a bounded work stack before evaluating.
+    if (evaluation_depth >= limits.evaluation_depth)
+        return Err(StateError::Capacity);
     struct Work {
         NodeId id;
         bool ready;
@@ -309,6 +395,9 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
                 }
             evaluating.push(NodeId(item.id));
             work.push({ item.id, true });
+            // An obsolete dynamic branch could now be invalid or cyclic.
+            if (node->automatic)
+                continue;
             for (auto dependency : node.get()->dependencies) {
                 auto upstream = resolve(dependency);
                 if (upstream && !upstream.get()->source && (upstream.get()->dirty || !upstream.get()->evaluated))
@@ -319,18 +408,23 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
         evaluating.pop();
         Vec<Version> versions;
         Option<StateError> error;
+        bool changed = node->force || !node->evaluated || node->dependencies.len() != node->versions.len();
         for (auto dependency : node.get()->dependencies) {
             auto upstream = resolve(dependency);
             if (!upstream) {
                 versions.push(Version {});
-                error = Some(StateError::SourceGone);
+                if (node->automatic)
+                    changed = true;
+                else
+                    error = Some(StateError::SourceGone);
             } else {
                 versions.push(Version(upstream.get()->version));
-                if (upstream.get()->error.is_some())
+                if (node->automatic)
+                    changed |= !upstream->source && upstream->dirty;
+                else if (upstream.get()->error.is_some())
                     error = upstream.get()->error;
             }
         }
-        bool changed = node.get()->force || !node.get()->evaluated || versions.len() != node.get()->versions.len();
         for (usize i {}; !changed && i < versions.len(); ++i)
             changed = versions[i] != node.get()->versions[i];
         if (!changed) {
@@ -350,6 +444,15 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
                 error = Some(result.unwrap_err());
             else
                 next = result.unwrap();
+            if (node->automatic) {
+                if (auto failure = replace_dependencies(*node.get(), rstd::move(context.reads_), error.is_none()))
+                    error = failure;
+                versions.clear();
+                for (auto id : node->dependencies) {
+                    auto upstream = resolve(id);
+                    versions.push(upstream ? Version(upstream->version) : Version {});
+                }
+            }
         }
         bool different =
             node.get()->evaluated &&
@@ -373,9 +476,13 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
 
 auto GraphData::read_node(const GraphView &graph, NodeId value, rstd::any::TypeId type) -> Result<Rc<Node>, StateError> {
     auto result = ensure(value);
-    if (result.is_err())
-        return Err(result.unwrap_err());
     auto node = resolve(value);
+    if (result.is_err()) {
+        const auto error = result.unwrap_err();
+        if (auto observer = ReadTracking::current(); observer && node && node->type == type)
+            observer->failed(graph, value, node->version, error);
+        return Err(error);
+    }
     if (node->type != type)
         return Err(StateError::TypeMismatch);
     if (auto observer = ReadTracking::current())

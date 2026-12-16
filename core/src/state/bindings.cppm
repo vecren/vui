@@ -1,5 +1,6 @@
 export module vui:state.bindings;
 import :state.graph;
+import :state.observation;
 import :document.interface;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
@@ -17,6 +18,7 @@ struct StateBindingDiagnostic {
 struct StateBindingStats {
     Serial invalidations {}, reads {}, applied {}, skipped {}, cancelled {}, errors {};
     usize active {};
+    Serial visited {};
 };
 class StateUpdateContext {
     UiDocument &document_;
@@ -31,7 +33,9 @@ struct StateBindingSlot;
 struct StateBindingOwner {
     bool open { true }, draining {};
     Option<FrameWaker> waker;
-    Vec<Rc<StateBindingSlot>> slots;
+    Serial next { 1 }, round {};
+    rstd::collections::BTreeMap<Serial, Rc<StateBindingSlot>> slots;
+    rstd::collections::BTreeMap<Serial, Serial> pending;
     Vec<StateBindingDiagnostic> diagnostics;
     StateBindingStats stats;
     void wake() {
@@ -48,18 +52,19 @@ struct StateBindingOwner {
 struct StateBindingSlot {
     BindingGuard lifetime;
     rstd::rc::Weak<StateBindingOwner> owner;
-    bool pending { true }, cancelled {}, applied {};
+    Serial key {};
+    bool cancelled {}, applied {};
     Serial generation { 1 };
     state::Version version {};
     Option<state::StateError> last_error;
     StateBindingSlot(BindingGuard guard, rstd::rc::Weak<StateBindingOwner> scope)
         : lifetime(rstd::move(guard)), owner(rstd::move(scope)) {}
     virtual ~StateBindingSlot() = default;
-    virtual auto graph() const -> state::GraphView = 0;
-    virtual auto source_id() const -> state::NodeId = 0;
+    virtual auto graph() const -> state::GraphView { return {}; }
+    virtual auto source_id() const -> state::NodeId { return {}; }
     virtual auto target_id() const -> UiId { return {}; }
     virtual auto ready() const -> bool { return !cancelled && lifetime.alive(); }
-    virtual auto property() const -> bool = 0;
+    virtual auto property() const -> bool { return false; }
     virtual auto prepare(state::ReadBatch &, UiValueBatch &) -> Result<bool, state::StateError> = 0;
     virtual auto complete(UiDocument &) -> Result<empty, UiError> = 0;
     virtual void discard() = 0;
@@ -69,26 +74,30 @@ struct StateBindingSlot {
         if (cancelled)
             return;
         cancelled = true;
-        pending = false;
+        if (auto scope = owner.upgrade(); scope && key) {
+            auto &registry = *scope->get();
+            registry.pending.remove(key);
+            registry.slots.remove(key);
+            registry.stats.active = registry.slots.len();
+            ++registry.stats.cancelled;
+        }
         release();
         lifetime.disconnect();
-        auto scope = owner.upgrade();
-        if (scope.is_some())
-            ++scope->get()->stats.cancelled;
     }
-    void mark() {
-        if (!active())
-            return;
+    void mark(bool retry = false) {
         auto scope = owner.upgrade();
-        if (scope.is_none() || !(*scope)->open)
+        if (!scope || !(*scope)->open || !key || !active())
             return;
-        pending = true;
-        ++scope->get()->stats.invalidations;
-        if (ready())
-            scope->get()->wake();
+        auto &registry = *scope->get();
+        if (!retry)
+            ++registry.stats.invalidations;
+        if (ready() && !registry.pending.contains_key(key)) {
+            registry.pending.insert(key, registry.round);
+            if (!registry.draining)
+                registry.wake();
+        }
     }
     void failure(state::StateError error) {
-        pending = false;
         discard();
         if (last_error == Some(error))
             return;
@@ -121,7 +130,8 @@ struct TypedStateSlot : StateBindingSlot {
         applied = false;
         last_error = None();
         discard();
-        mark();
+        if (key)
+            mark();
         return Ok(empty {});
     }
     auto stage(state::ReadBatch &batch) -> Result<bool, state::StateError> {
@@ -130,10 +140,8 @@ struct TypedStateSlot : StateBindingSlot {
             return Err(result.unwrap_err());
         auto snapshot = result.unwrap();
         last_error = None();
-        if (applied && snapshot.version() == version) {
-            pending = false;
+        if (applied && snapshot.version() == version)
             return Ok(false);
-        }
         prepared = Some(rstd::move(snapshot));
         return Ok(true);
     }
@@ -141,7 +149,6 @@ struct TypedStateSlot : StateBindingSlot {
         if (prepared.is_some())
             version = prepared->version();
         prepared = None();
-        pending = false;
         applied = true;
     }
     void discard() override { prepared = None(); }
@@ -204,7 +211,6 @@ struct EffectStateSlot final : TypedStateSlot<T> {
         : TypedStateSlot<T>(rstd::move(value), rstd::move(guard), rstd::move(owner)),
           callback(Box<rstd::dyn<rstd::FnMut<Result<empty, UiError>(StateUpdateContext &, const T &)>>>::make(
               rstd::move(update))) {}
-    auto property() const -> bool override { return false; }
     auto prepare(state::ReadBatch &reads, UiValueBatch &) -> Result<bool, state::StateError> override {
         return this->stage(reads);
     }
@@ -217,17 +223,56 @@ struct EffectStateSlot final : TypedStateSlot<T> {
         // Keep the callback's immutable input alive if it disconnects its own binding.
         auto snapshot = rstd::move(*this->prepared);
         this->prepared = None();
-        auto result = callback->operator()(context, snapshot.value());
-        if (!this->cancelled) {
-            this->version = snapshot.version();
-            this->pending = false;
-            this->applied = true;
-        }
-        return result;
+        this->version = snapshot.version();
+        this->applied = true;
+        return callback->operator()(context, snapshot.value());
     }
     void release() override {
         this->subscription.disconnect();
         this->discard();
+    }
+};
+template <class Read>
+concept StateProjection = requires(Read &read) {
+    { read() } -> rstd::mtp::same_as<Result<typename decltype(read())::value_type, state::StateError>>;
+    requires !rstd::mtp::is_ref<typename decltype(read())::value_type>;
+};
+template <StateProjection Read, class Apply>
+struct ReadStateSlot final : StateBindingSlot {
+    using Value = typename decltype(rstd::mtp::declval<Read &>()())::value_type;
+    Read read;
+    Apply apply;
+    state::ReadObservation observation;
+    Option<Value> prepared, previous;
+
+    ReadStateSlot(BindingGuard guard, rstd::rc::Weak<StateBindingOwner> owner, Read read, Apply apply)
+        : StateBindingSlot(rstd::move(guard), rstd::move(owner)), read(rstd::move(read)), apply(rstd::move(apply)) {}
+    auto prepare(state::ReadBatch &, UiValueBatch &) -> Result<bool, state::StateError> override {
+        auto value = observation.observe_reads(read);
+        if (value.is_err())
+            return Err(value.unwrap_err());
+        last_error = None();
+        if constexpr (requires(const Value &a, const Value &b) { a == b; })
+            if (applied && previous && *previous == *value)
+                return Ok(false);
+        prepared.insert(rstd::move(value).unwrap());
+        return Ok(true);
+    }
+    auto complete(UiDocument &document) -> Result<empty, UiError> override {
+        StateUpdateContext context(document, lifetime);
+        auto value = prepared.take().unwrap();
+        applied = true;
+        auto result = apply(context, static_cast<const Value &>(value));
+        if constexpr (requires(const Value &a, const Value &b) { a == b; })
+            if (!cancelled && applied && result.is_ok())
+                previous.insert(rstd::move(value));
+        return result;
+    }
+    void discard() override { prepared = None(); }
+    void release() override {
+        observation.clear();
+        previous = None();
+        discard();
     }
 };
 template <class T>
@@ -258,7 +303,18 @@ class StateBinding {
             slot_.get()->cancel();
         lifetime_.disconnect();
     }
-    auto replace_source(state::Value<T> source) -> Result<empty, StateBindingError> {
+    auto refresh(bool force_apply = true) -> Result<empty, StateBindingError> {
+        if (!alive())
+            return Err(StateBindingError { Some(UiError::Cancelled), {} });
+        ++slot_.get()->generation;
+        if (force_apply)
+            slot_.get()->applied = false;
+        slot_.get()->mark();
+        return Ok(empty {});
+    }
+    auto replace_source(state::Value<T> source) -> Result<empty, StateBindingError>
+        requires(!rstd::mtp::same_as<T, void>)
+    {
         if (!alive())
             return Err(StateBindingError { Some(UiError::Cancelled), {} });
         auto result = static_cast<TypedStateSlot<T> *>(slot_.get())->connect(slot_, rstd::move(source));
@@ -267,6 +323,7 @@ class StateBinding {
         return Ok(empty {});
     }
 };
+using ReadBinding = StateBinding<void>;
 struct StateDrainResult {
     usize groups {};
     bool pending {};
@@ -278,22 +335,121 @@ class UiStateBindings {
     auto available() -> Option<UiError> {
         if (!owner_->open || !document_lifetime_.alive())
             return Some(UiError::Cancelled);
-        if (owner_->slots.len() >= usize(4096))
+        if (owner_->slots.len() >= usize(4096) || owner_->next == ~Serial {})
             return Some(UiError::Limit);
         return None();
     }
-    void sweep() {
-        bool expired {};
-        for (auto &slot : owner_.get()->slots)
-            if (!slot->active()) {
-                slot.get()->cancel();
-                expired = true;
+    void attach(Rc<StateBindingSlot> &slot) {
+        auto &registry = *owner_.get();
+        slot.get()->key = registry.next++;
+        registry.slots.insert(slot->key, slot.clone());
+        registry.stats.active = registry.slots.len();
+        slot->lifetime.notify_disconnect([weak = slot.downgrade()] {
+            if (auto binding = weak.upgrade())
+                binding->get()->cancel();
+        });
+        slot.get()->mark();
+    }
+
+    struct Group {
+        state::GraphView graph;
+        Serial round {};
+        Vec<Rc<StateBindingSlot>> slots;
+    };
+    auto take_pending() -> Vec<Group> {
+        auto &registry = *owner_.get();
+        ++registry.round;
+        Vec<Group> groups;
+        rstd::collections::HashMap<state::Version, usize> indices;
+        while (auto entry = registry.pending.pop_first()) {
+            auto slot = *registry.slots.get(entry->get<0>()).unwrap();
+            ++registry.stats.visited;
+            auto graph = slot->graph();
+            const auto round = entry->get<1>();
+            auto index = indices.get(graph.id());
+            if (!index) {
+                indices.insert(graph.id(), groups.len());
+                groups.push(Group { graph, round });
+                groups[groups.len() - usize(1)].slots.push(rstd::move(slot));
+            } else {
+                auto &group = groups[**index];
+                if (round < group.round)
+                    group.round = round;
+                group.slots.push(rstd::move(slot));
             }
-        if (expired)
-            owner_.get()->slots.retain([](const auto &slot) {
-                return slot->active();
+        }
+        // Work deferred by the budget keeps priority over newly invalidated groups.
+        if (groups.len() > usize(1))
+            rstd::slice_::sort_unstable_by(groups.as_mut_slice().as_mut_ref(), [](const Group &a, const Group &b) {
+                if (a.round != b.round)
+                    return a.round < b.round;
+                if (bool(a.graph.id()) != bool(b.graph.id()))
+                    return !b.graph.id();
+                return a.slots[usize()]->key < b.slots[usize()]->key;
             });
-        owner_.get()->stats.active = owner_->slots.len();
+        return groups;
+    }
+    auto current(const StateBindingSlot &slot) const -> bool {
+        return slot.active() && !owner_->pending.contains_key(slot.key);
+    }
+    void run_group(Group &group, state::ReadBatch &reads) {
+        Vec<Rc<StateBindingSlot>> properties, staged;
+        const auto epoch = reads.epoch();
+        UiValueBatch batch;
+        for (auto &slot : group.slots) {
+            if (!current(*slot))
+                continue;
+            ++owner_.get()->stats.reads;
+            auto value = slot.get()->prepare(reads, batch);
+            if (!current(*slot))
+                slot.get()->discard();
+            else if (value.is_err())
+                slot.get()->failure(value.unwrap_err());
+            else if (!value.unwrap())
+                ++owner_.get()->stats.skipped;
+            else {
+                staged.push(slot.clone());
+                if (slot->property())
+                    properties.push(slot.clone());
+            }
+        }
+        reads.finish();
+        auto retry = [&] {
+            for (auto &slot : staged) {
+                slot.get()->discard();
+                slot.get()->mark(true);
+            }
+        };
+        if (group.graph.id()) {
+            auto now = group.graph.epoch();
+            if (now.is_err() || now.unwrap() != epoch)
+                return retry();
+        }
+        if (!properties.is_empty()) {
+            auto applied = document_.apply_values(rstd::move(batch));
+            if (applied.is_err()) {
+                auto error = applied.unwrap_err();
+                if (error.index < properties.len()) {
+                    auto failed = properties[error.index];
+                    owner_.get()->report({ failed->source_id(), failed->target_id(), { Some(error.error), {} } });
+                    failed.get()->cancel();
+                }
+                return retry();
+            }
+            owner_.get()->stats.applied += applied.unwrap().to_primitive();
+        }
+        for (auto &slot : staged) {
+            if (!current(*slot)) {
+                slot.get()->discard();
+                continue;
+            }
+            auto generation = slot->generation;
+            auto completed = slot.get()->complete(document_);
+            if (completed.is_err() && slot->active() && slot->generation == generation) {
+                owner_.get()->report({ slot->source_id(), slot->target_id(), { Some(completed.unwrap_err()), {} } });
+                slot.get()->cancel();
+            }
+        }
     }
 
   public:
@@ -322,8 +478,7 @@ class UiStateBindings {
         if (observed.is_err())
             return Err(StateBindingError { Some(observed.unwrap_err()), {} });
         typed->target_watch = observed.unwrap();
-        owner_.get()->slots.push(concrete.clone());
-        owner_.get()->stats.active = owner_->slots.len();
+        attach(concrete);
         return Ok(StateBinding<T>(rstd::move(lifetime), rstd::move(concrete)));
     }
     template <class T, class F>
@@ -336,17 +491,25 @@ class UiStateBindings {
         auto connected = static_cast<TypedStateSlot<T> *>(concrete.get())->connect(concrete, rstd::move(value));
         if (connected.is_err())
             return Err(StateBindingError { {}, Some(connected.unwrap_err()) });
-        owner_.get()->slots.push(concrete.clone());
-        owner_.get()->stats.active = owner_->slots.len();
+        attach(concrete);
         return Ok(StateBinding<T>(rstd::move(lifetime), rstd::move(concrete)));
     }
+    template <StateProjection Read, class Apply>
+    auto watch_reads(Read read, Apply apply) -> Result<ReadBinding, StateBindingError> {
+        if (auto error = available(); error.is_some())
+            return Err(StateBindingError { error, {} });
+        auto lifetime = document_.bindings().make();
+        auto *slot = new ReadStateSlot<Read, Apply>(lifetime.guard(), owner_.downgrade(), rstd::move(read), rstd::move(apply));
+        Rc<StateBindingSlot> concrete(slot);
+        slot->observation = state::ReadObservation([weak = concrete.downgrade()](state::Invalidation) {
+            if (auto binding = weak.upgrade())
+                binding->get()->mark();
+        });
+        attach(concrete);
+        return Ok(ReadBinding(rstd::move(lifetime), rstd::move(concrete)));
+    }
     auto pending() const -> bool {
-        if (!owner_->open || !document_lifetime_.alive())
-            return false;
-        for (auto &slot : owner_->slots)
-            if (slot->pending && slot->ready())
-                return true;
-        return false;
+        return owner_->open && document_lifetime_.alive() && !owner_->pending.is_empty();
     }
     auto drain(bool strict = false, usize group_budget = usize(16)) -> Result<StateDrainResult, UiError> {
         if (!owner_->open || !document_lifetime_.alive())
@@ -358,86 +521,37 @@ class UiStateBindings {
             StateBindingOwner &owner;
             ~Guard() { owner.draining = false; }
         } guard { *owner_.get() };
-        sweep();
-        Vec<state::GraphView> groups;
-        for (auto &slot : owner_->slots)
-            if (slot->pending && slot->ready()) {
-                bool found = false;
-                for (auto group : groups)
-                    found |= group.id() == slot->graph().id();
-                if (!found)
-                    groups.push(slot->graph());
-            }
         StateDrainResult result;
-        if (groups.is_empty())
+        if (owner_->pending.is_empty())
             return Ok(result);
-        for (auto group : groups) {
-            if (!strict && result.groups >= group_budget)
-                break;
+        auto groups = take_pending();
+        Group *automatic {};
+        for (auto &group : groups) {
+            if (!strict && result.groups >= group_budget) {
+                for (auto &slot : group.slots)
+                    if (current(*slot))
+                        owner_.get()->pending.insert(slot->key, group.round);
+                continue;
+            }
             ++result.groups;
-            struct Prepared {
-                Rc<StateBindingSlot> slot;
-                Serial generation;
-            };
-            Vec<Rc<StateBindingSlot>> active, properties;
-            Vec<Prepared> staged;
-            for (auto &slot : owner_->slots)
-                if (slot->pending && slot->ready() && slot->graph().id() == group.id())
-                    active.push(slot.clone());
-            auto started = state::begin_read(group);
+            if (!group.graph.id()) {
+                automatic = &group;
+                continue;
+            }
+            auto started = state::begin_read(group.graph);
             if (started.is_err()) {
-                for (auto &slot : active)
-                    slot.get()->failure(started.unwrap_err());
+                for (auto &slot : group.slots)
+                    if (current(*slot))
+                        slot.get()->failure(started.unwrap_err());
                 continue;
             }
-            auto reads = started.unwrap();
-            auto epoch = reads.epoch();
-            UiValueBatch batch;
-            for (auto &slot : active) {
-                ++owner_.get()->stats.reads;
-                auto value = slot.get()->prepare(reads, batch);
-                if (value.is_err())
-                    slot.get()->failure(value.unwrap_err());
-                else if (!value.unwrap())
-                    ++owner_.get()->stats.skipped;
-                else {
-                    staged.push({ slot.clone(), slot->generation });
-                    if (slot->property())
-                        properties.push(slot.clone());
-                }
-            }
-            reads.finish();
-            auto current = group.epoch();
-            if (current.is_err() || current.unwrap() != epoch) {
-                for (auto &item : staged)
-                    item.slot.get()->discard();
-                continue;
-            }
-            auto applied = document_.apply_values(rstd::move(batch));
-            if (applied.is_err()) {
-                auto error = applied.unwrap_err();
-                if (error.index < properties.len()) {
-                    auto failed = properties[error.index];
-                    owner_.get()->report({ failed->source_id(), failed->target_id(), { Some(error.error), {} } });
-                    failed.get()->cancel();
-                }
-                for (auto &item : staged)
-                    item.slot.get()->discard();
-                continue;
-            }
-            owner_.get()->stats.applied += applied.unwrap().to_primitive();
-            for (auto &item : staged)
-                if (item.slot->active() && item.slot->generation == item.generation) {
-                    auto slot = item.slot;
-                    auto completed = slot.get()->complete(document_);
-                    if (completed.is_err()) {
-                        owner_.get()->report(
-                            { slot->source_id(), slot->target_id(), { Some(completed.unwrap_err()), {} } });
-                        slot.get()->cancel();
-                    }
-                }
+            run_group(group, *started);
         }
-        sweep();
+        // Multi-source projections run after the selected property batches, without an open graph read.
+        if (automatic) {
+            state::ReadBatch reads;
+            run_group(*automatic, reads);
+        }
         result.pending = pending();
         if (result.pending)
             owner_.get()->wake();
@@ -455,9 +569,9 @@ class UiStateBindings {
             return;
         owner_.get()->open = false;
         owner_.get()->waker = None();
-        for (auto &slot : owner_.get()->slots)
-            slot.get()->cancel();
-        owner_.get()->slots.clear();
+        owner_.get()->pending.clear();
+        while (auto entry = owner_.get()->slots.pop_first())
+            entry->get<1>().get()->cancel();
         owner_.get()->stats.active = usize();
     }
 };

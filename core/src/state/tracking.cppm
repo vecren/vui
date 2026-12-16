@@ -12,6 +12,7 @@ class ReadObserver {
   public:
     virtual ~ReadObserver() = default;
     virtual auto observed(const GraphView &, const NodeId &, Version) -> Option<StateError> = 0;
+    virtual void failed(const GraphView &, const NodeId &, Version, StateError) {}
 };
 
 class ReadTracking {

@@ -41,6 +41,7 @@ struct BindingState {
 class BindingGuard {
     rstd::rc::Weak<BindingState> state_;
     friend class UiDocument;
+    friend class UiStateBindings;
     friend class BindingRegistry;
     auto requires_poll() const -> bool {
         auto state = state_.upgrade();
