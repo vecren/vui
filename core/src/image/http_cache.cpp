@@ -220,7 +220,7 @@ auto ImageHttpDiskCache::operator=(ImageHttpDiskCache &&) noexcept -> ImageHttpD
 ImageHttpDiskCache::~ImageHttpDiskCache() = default;
 
 auto ImageHttpDiskCache::read_versioned(ref<str> public_url) const -> Option<ImageHttpResponse> {
-    if (!image_http_public_cacheable(public_url, {}))
+    if (!image_http_url(public_url))
         return None();
     auto path = entry_path(public_url);
     auto now = unix_now();
@@ -267,9 +267,10 @@ auto ImageHttpDiskCache::read_versioned(ref<str> public_url) const -> Option<Ima
 void ImageHttpDiskCache::write_versioned(ref<str> public_url, const Bytes &bytes,
                                          const Option<ImageHttpVersion> &version,
                                          Option<u64> generation) const {
-    if (!image_http_public_cacheable(public_url, {}))
+    if (!image_http_url(public_url))
         return;
-    if (!version || !version->fresh()) {
+    // This URL-only store cannot select a representation by Vary.
+    if (!version || !version->fresh() || version->varies_by_request()) {
         erase(public_url, generation);
         return;
     }
@@ -331,7 +332,7 @@ void ImageHttpDiskCache::write_entry(ref<str> public_url, const Bytes &bytes, u6
 }
 
 void ImageHttpDiskCache::erase(ref<str> public_url, Option<u64> generation) const {
-    if (!image_http_public_cacheable(public_url, {}))
+    if (!image_http_url(public_url))
         return;
     auto path = entry_path(public_url);
     if (!path)

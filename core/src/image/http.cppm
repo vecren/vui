@@ -25,18 +25,20 @@ class ImageHttpVersion {
     licrypto::Sha256Digest entity_;
     u64 received_at_, expires_at_;
     Instant deadline_;
+    bool varies_;
 
     ImageHttpVersion(licrypto::Sha256Digest entity, u64 received_at, u64 expires_at,
-                     Instant deadline)
+                     Instant deadline, bool varies)
         : entity_(rstd::move(entity)),
           received_at_(received_at),
           expires_at_(expires_at),
-          deadline_(deadline) {}
+          deadline_(deadline),
+          varies_(varies) {}
 
   public:
     // Use only with an admitted HTTP body or a verified versioned cache entry.
     static auto from_body(const Bytes &bytes, u64 received_at, u64 expires_at,
-                          Option<Instant> original_deadline = {})
+                          Option<Instant> original_deadline = {}, bool varies = false)
         -> Option<ImageHttpVersion>;
     auto same_entity(const ImageHttpVersion &other) const -> bool {
         return entity_ == other.entity_;
@@ -48,6 +50,7 @@ class ImageHttpVersion {
         return now >= received_at_ && now < expires_at_ && instant < deadline_;
     }
     auto fresh() const -> bool;
+    bool varies_by_request() const { return varies_; }
 };
 
 struct ImageHttpCacheReceiptData;
@@ -71,25 +74,22 @@ class ImageHttpCacheReceipt {
 
 struct ImageHttpResponse {
     Bytes bytes;
-    // Only present for an anonymous, unredirected, reusable response.
+    // Present while HTTP permits reuse of this response for the same request.
     Option<ImageHttpVersion> version;
     Option<ImageHttpCacheReceipt> cache;
     bool from_cache {}, revalidated {};
 };
 
 auto image_http_url(ref<str> url) -> bool;
-auto image_http_public_cacheable(ref<str> url, slice<ImageHttpHeader> headers) -> bool;
 enum class ImageHttpCacheMode { Disabled,
                                 Default,
                                 Bypass };
 struct ImageHttpOptions {
     usize max_encoded_bytes { 32 * 1024 * 1024 };
-    // An optional response header that also rules out public reuse.
-    String private_response_header;
     ImageHttpCacheMode cache_mode { ImageHttpCacheMode::Disabled };
 };
 
-// Default uses the caller's configured cache for eligible public requests only.
+// Default uses the HTTP client's configured store and cache policy.
 auto fetch_image_http(Arc<ncrequest::Session> session, String url,
                       Vec<ImageHttpHeader> headers, Arc<ncrequest::RequestControl> control,
                       ImageHttpOptions options = {}) -> coro<Option<ImageHttpResponse>>;
