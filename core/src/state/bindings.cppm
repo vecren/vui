@@ -5,6 +5,68 @@ import :document.interface;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 
+namespace vui::detail {
+class PendingStateBindings {
+    struct Priority {
+        Serial round, first;
+        bool automatic;
+        auto operator<(const Priority &other) const -> bool {
+            if (round != other.round)
+                return round < other.round;
+            if (automatic != other.automatic)
+                return !automatic;
+            return first < other.first;
+        }
+    };
+    struct Group {
+        Priority priority;
+        rstd::collections::BTreeSet<Serial> slots;
+    };
+    rstd::collections::BTreeMap<state::Version, Group> groups_;
+    rstd::collections::BTreeMap<Priority, state::Version> order_;
+
+    void change_first(Group &group, state::Version graph, Serial first) {
+        order_.remove(group.priority);
+        group.priority.first = first;
+        order_.insert(group.priority, graph);
+    }
+
+  public:
+    auto is_empty() const -> bool { return order_.is_empty(); }
+    void clear() {
+        order_.clear();
+        groups_.clear();
+    }
+    void enqueue(state::Version graph, Serial key, Serial round) {
+        if (auto existing = groups_.get_mut(graph)) {
+            auto &group = **existing;
+            group.slots.insert(key);
+            if (key < group.priority.first)
+                change_first(group, graph, key);
+            return;
+        }
+        Group group { { round, key, !graph }, {} };
+        group.slots.insert(key);
+        order_.insert(group.priority, graph);
+        groups_.insert(graph, rstd::move(group));
+    }
+    void remove(state::Version graph, Serial key) {
+        auto entry = groups_.get_mut(graph).unwrap();
+        auto &group = *entry;
+        group.slots.remove(key);
+        if (group.slots.is_empty()) {
+            order_.remove(group.priority);
+            groups_.remove(graph);
+        } else if (key == group.priority.first)
+            change_first(group, graph, *group.slots.first().unwrap());
+    }
+    auto pop_group() -> rstd::collections::BTreeSet<Serial> {
+        auto next = order_.pop_first().unwrap();
+        return groups_.remove(next.get<1>()).unwrap().slots;
+    }
+};
+} // namespace vui::detail
+
 export namespace vui {
 struct StateBindingError {
     Option<UiError> ui;
@@ -31,16 +93,18 @@ class StateUpdateContext {
 };
 struct StateBindingSlot;
 struct StateBindingOwner {
-    bool open { true }, draining {};
+    bool open { true }, draining {}, wake_requested {};
     Option<FrameWaker> waker;
     Serial next { 1 }, round {};
     rstd::collections::BTreeMap<Serial, Rc<StateBindingSlot>> slots;
-    rstd::collections::BTreeMap<Serial, Serial> pending;
+    detail::PendingStateBindings pending;
     Vec<StateBindingDiagnostic> diagnostics;
     StateBindingStats stats;
     void wake() {
-        if (open && waker.is_some())
-            waker->request();
+        if (!open || !waker || wake_requested)
+            return;
+        const auto result = waker->request();
+        wake_requested = result == FrameWakeResult::Queued || result == FrameWakeResult::Coalesced;
     }
     void report(StateBindingDiagnostic diagnostic) {
         ++stats.errors;
@@ -53,6 +117,7 @@ struct StateBindingSlot {
     BindingGuard lifetime;
     rstd::rc::Weak<StateBindingOwner> owner;
     Serial key {};
+    Option<state::Version> queued_graph;
     bool cancelled {}, applied {};
     Serial generation { 1 };
     state::Version version {};
@@ -76,8 +141,13 @@ struct StateBindingSlot {
         cancelled = true;
         if (auto scope = owner.upgrade(); scope && key) {
             auto &registry = *scope->get();
-            registry.pending.remove(key);
-            registry.slots.remove(key);
+            if (registry.open) {
+                if (auto graph = queued_graph.take())
+                    registry.pending.remove(*graph, key);
+                registry.slots.remove(key);
+                if (registry.pending.is_empty())
+                    registry.wake_requested = false;
+            }
             registry.stats.active = registry.slots.len();
             ++registry.stats.cancelled;
         }
@@ -91,8 +161,16 @@ struct StateBindingSlot {
         auto &registry = *scope->get();
         if (!retry)
             ++registry.stats.invalidations;
-        if (ready() && !registry.pending.contains_key(key)) {
-            registry.pending.insert(key, registry.round);
+        const auto graph = source_id().graph;
+        if (queued_graph) {
+            if (*queued_graph == graph)
+                return;
+            registry.pending.remove(*queued_graph, key);
+            queued_graph = None();
+        }
+        if (ready()) {
+            registry.pending.enqueue(graph, key, registry.round);
+            queued_graph = Some(state::Version(graph));
             if (!registry.draining)
                 registry.wake();
         }
@@ -353,44 +431,30 @@ class UiStateBindings {
 
     struct Group {
         state::GraphView graph;
-        Serial round {};
         Vec<Rc<StateBindingSlot>> slots;
     };
-    auto take_pending() -> Vec<Group> {
+    auto take_pending(bool strict, usize budget) -> Vec<Group> {
         auto &registry = *owner_.get();
         ++registry.round;
         Vec<Group> groups;
-        rstd::collections::HashMap<state::Version, usize> indices;
-        while (auto entry = registry.pending.pop_first()) {
-            auto slot = *registry.slots.get(entry->get<0>()).unwrap();
-            ++registry.stats.visited;
-            auto graph = slot->graph();
-            const auto round = entry->get<1>();
-            auto index = indices.get(graph.id());
-            if (!index) {
-                indices.insert(graph.id(), groups.len());
-                groups.push(Group { graph, round });
-                groups[groups.len() - usize(1)].slots.push(rstd::move(slot));
-            } else {
-                auto &group = groups[**index];
-                if (round < group.round)
-                    group.round = round;
+        while (!registry.pending.is_empty() && (strict || groups.len() < budget)) {
+            auto keys = registry.pending.pop_group();
+            Group group;
+            group.slots.reserve(keys.len());
+            auto entries = keys.iter();
+            while (auto key = entries.next()) {
+                auto slot = *registry.slots.get(**key).unwrap();
+                ++registry.stats.visited;
+                slot.get()->queued_graph = None();
                 group.slots.push(rstd::move(slot));
             }
+            group.graph = group.slots[usize()]->graph();
+            groups.push(rstd::move(group));
         }
-        // Work deferred by the budget keeps priority over newly invalidated groups.
-        if (groups.len() > usize(1))
-            rstd::slice_::sort_unstable_by(groups.as_mut_slice().as_mut_ref(), [](const Group &a, const Group &b) {
-                if (a.round != b.round)
-                    return a.round < b.round;
-                if (bool(a.graph.id()) != bool(b.graph.id()))
-                    return !b.graph.id();
-                return a.slots[usize()]->key < b.slots[usize()]->key;
-            });
         return groups;
     }
     auto current(const StateBindingSlot &slot) const -> bool {
-        return slot.active() && !owner_->pending.contains_key(slot.key);
+        return slot.active() && !slot.queued_graph;
     }
     void run_group(Group &group, state::ReadBatch &reads) {
         Vec<Rc<StateBindingSlot>> properties, staged;
@@ -516,6 +580,7 @@ class UiStateBindings {
             return Err(UiError::Cancelled);
         if (owner_->draining)
             return Err(UiError::Routing);
+        owner_.get()->wake_requested = false;
         owner_.get()->draining = true;
         struct Guard {
             StateBindingOwner &owner;
@@ -524,15 +589,9 @@ class UiStateBindings {
         StateDrainResult result;
         if (owner_->pending.is_empty())
             return Ok(result);
-        auto groups = take_pending();
+        auto groups = take_pending(strict, group_budget);
         Group *automatic {};
         for (auto &group : groups) {
-            if (!strict && result.groups >= group_budget) {
-                for (auto &slot : group.slots)
-                    if (current(*slot))
-                        owner_.get()->pending.insert(slot->key, group.round);
-                continue;
-            }
             ++result.groups;
             if (!group.graph.id()) {
                 automatic = &group;
@@ -559,6 +618,7 @@ class UiStateBindings {
     }
     void set_waker(Option<FrameWaker> waker) {
         owner_.get()->waker = rstd::move(waker);
+        owner_.get()->wake_requested = false;
         if (pending())
             owner_.get()->wake();
     }

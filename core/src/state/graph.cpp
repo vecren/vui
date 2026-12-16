@@ -27,6 +27,7 @@ Subscription::~Subscription() { disconnect(); }
 GraphData::GraphData(GraphLimits value) : limits(value),
                                           slots(memory_allocator(MemoryKind::Composition)),
                                           observers(memory_allocator(MemoryKind::Composition)),
+                                          pending(memory_allocator(MemoryKind::Composition)),
                                           evaluating(memory_allocator(MemoryKind::Composition)) {
     static rstd::sync::atomic::Atomic<rstd::u64> sequence { rstd::u64(1) };
     id = sequence.fetch_add(rstd::u64(1), rstd::sync::atomic::Ordering::Relaxed).to_primitive();
@@ -41,9 +42,7 @@ auto GraphData::next_node_id(bool observed) -> Result<NodeId, StateError> {
         return Err(StateError::Reentrant);
     if (stats.nodes >= limits.nodes)
         return Err(StateError::Capacity);
-    usize slot {};
-    while (slot < slots.len() && slots[slot].node)
-        ++slot;
+    const auto slot = free_slots.pop().unwrap_or(slots.len());
     if (slot == slots.len())
         slots.push({});
     return Ok(NodeId { id, slots[slot].generation, slot });
@@ -81,148 +80,292 @@ void GraphData::report(StateError error, NodeId value) {
     diagnostics.push(rstd::move(diagnostic));
 }
 
-void GraphData::dirty(NodeId value, InvalidationReason reason) {
-    ++propagation;
-    auto view = ligraph::traversal_view<NodeId, StateError>(
-        [](NodeId) -> Result<empty, StateError> {
-            return Ok(empty {});
-        },
-        [this](NodeId id) {
-            auto neighbors = rstd::iter::from_fn([node = resolve(id), index = usize()]() mutable -> Option<NodeId> {
-                if (!node || index == node->consumers.len())
-                    return None();
-                return Some(NodeId(node->consumers[index++]));
-            });
-            return Result<decltype(neighbors), StateError>(Ok(rstd::move(neighbors)));
-        });
-    Vec<NodeId> roots;
-    roots.push(NodeId(value));
-    auto pending = ligraph::bfs(rstd::move(view), roots.as_slice(), [this](NodeId id) {
-                       auto node = resolve(id);
-                       if (!node)
-                           return true;
-                       if (node->marked == propagation)
-                           return false;
-                       node.get()->marked = propagation;
-                       return true;
-                   }).unwrap();
-    while (auto next = pending.next()) {
-        auto key = rstd::move(*next).unwrap();
-        auto node = resolve(key);
-        for (auto &observer : observers)
-            if (observer.get()->active && observer.get()->value == key) {
-                observer.get()->pending = true;
-                observer.get()->reason = reason;
-            }
-        if (!node)
-            continue;
-        node.get()->dirty = true;
-        ++stats.invalidations;
+void GraphData::attach(Rc<Observer> observer) {
+    auto node = resolve(observer->value);
+    auto &entry = *observer.get();
+    entry.order = next_order++;
+    entry.node_index = node->watchers.len();
+    entry.registry_index = observers.len();
+    node.get()->watchers.push(observer.clone());
+    observers.push(rstd::move(observer));
+    stats.observers = observers.len();
+}
+
+void GraphData::detach(Observer &observer) {
+    if (!observer.order || closed)
+        return;
+    if (auto node = resolve(observer.value)) {
+        auto &watchers = node.get()->watchers;
+        auto last = watchers.pop().unwrap();
+        if (observer.node_index < watchers.len()) {
+            last.get()->node_index = observer.node_index;
+            watchers[observer.node_index] = rstd::move(last);
+        }
+    }
+    auto last = observers.pop().unwrap();
+    if (observer.registry_index < observers.len()) {
+        last.get()->registry_index = observer.registry_index;
+        observers[observer.registry_index] = rstd::move(last);
+    }
+    stats.observers = observers.len();
+}
+
+void GraphData::enqueue(Node &node, InvalidationReason reason) {
+    node.dirty = !node.source;
+    ++stats.invalidations;
+    for (auto &observer : node.watchers) {
+        ++stats.observer_visits;
+        if (!observer->pending) {
+            observer.get()->pending = true;
+            if (!pending.is_empty() && pending[pending.len() - usize(1)]->order > observer->order)
+                pending_ordered = false;
+            pending.push(observer.clone());
+        }
+        observer.get()->reason = reason;
     }
 }
 
 void GraphData::notify() {
-    if (busy())
+    if (closed) {
+        pending.clear();
+        pending_ordered = false;
+        for (auto &observer : observers) {
+            observer.get()->reason = InvalidationReason::Closed;
+            pending.push(observer.clone());
+        }
+    }
+    if (pending.is_empty())
         return;
-    notifying = true;
-    MemoryVector<Rc<Observer>> batch { memory_allocator(MemoryKind::Composition) };
-    for (auto &observer : observers)
-        if (observer.get()->active && observer.get()->pending)
-            batch.push(observer.clone());
+    auto batch = rstd::exchange(pending, MemoryVector<Rc<Observer>> { memory_allocator(MemoryKind::Composition) });
+    if (!rstd::exchange(pending_ordered, true) && batch.len() > usize(1))
+        rstd::slice_::sort_unstable_by(batch.as_mut_slice().as_mut_ref(), [](const auto &a, const auto &b) {
+            return a->order < b->order;
+        });
     for (auto &observer : batch) {
-        if (!observer.get()->active || !observer.get()->pending)
+        if (!observer->active)
             continue;
         observer.get()->pending = false;
         ++stats.notifications;
-        observer.get()->schedule->operator()({ observer.get()->value, epoch, observer.get()->reason });
+        observer.get()->schedule->operator()({ observer->value, epoch, observer->reason });
+        if (closed)
+            observer.get()->active = false;
     }
-    observers.retain([](const auto &observer) {
-        return observer.get()->active;
-    });
-    stats.observers = observers.len();
-    notifying = false;
-    cleanup();
+    batch.clear();
+    if (pending.is_empty())
+        pending = rstd::move(batch);
+}
+
+auto GraphData::edge_from(NodeId from, NodeId target) const -> GraphEdge {
+    if (from.graph == id)
+        return { target, {} };
+    return { target, self };
+}
+
+auto GraphData::follow(const GraphEdge &edge) const -> Rc<Node> {
+    if (edge.id.graph == id)
+        return resolve(edge.id);
+    auto remote = edge.remote.upgrade();
+    return remote && !(*remote)->closed ? (*remote)->resolve(edge.id) : Rc<Node> {};
+}
+
+namespace {
+thread_local Version traversal_id {};
+
+struct Vertex {
+    Rc<GraphData> graph;
+    Rc<Node> node;
+
+    auto adjacent(const GraphEdge &edge) const -> Vertex {
+        auto owner = edge.id.graph == graph->id ? graph.clone() : edge.remote.upgrade().unwrap_or(Rc<GraphData> {});
+        if (!owner || owner->closed)
+            return {};
+        auto next = owner->resolve(edge.id);
+        return { rstd::move(owner), rstd::move(next) };
+    }
+};
+
+struct Changes {
+    Vec<Vertex> nodes;
+    Vec<Rc<GraphData>> graphs;
+    bool has_consumers {};
+
+    void add(GraphData &graph, NodeId id) {
+        if (auto node = graph.resolve(id)) {
+            has_consumers |= !node->consumers.is_empty();
+            nodes.push({ graph.self.upgrade().unwrap(), rstd::move(node) });
+        }
+    }
+
+    // Check all reached graphs before publishing any write or invalidation.
+    auto collect(GraphData &origin, bool writing) -> Option<StateError> {
+        if (!has_consumers) {
+            graphs.push(origin.self.upgrade().unwrap());
+            return None();
+        }
+        const auto visit = ++traversal_id;
+        auto view = ligraph::traversal_view<Vertex, StateError>(
+            [](const Vertex &) -> Result<empty, StateError> {
+                return Ok(empty {});
+            },
+            [](Vertex current) {
+                auto neighbors = rstd::iter::from_fn([current = rstd::move(current), index = usize()]() mutable -> Option<Vertex> {
+                    while (index < current.node->consumers.len()) {
+                        auto next = current.adjacent(current.node->consumers[index++]);
+                        if (next.node)
+                            return Some(rstd::move(next));
+                    }
+                    return None();
+                });
+                return Result<decltype(neighbors), StateError>(Ok(rstd::move(neighbors)));
+            });
+        auto roots = rstd::exchange(nodes, {});
+        auto work = ligraph::bfs(rstd::move(view), roots.as_slice(), [visit](Vertex vertex) {
+                        if (vertex.node->marked == visit)
+                            return false;
+                        vertex.node.get()->marked = visit;
+                        return true;
+                    }).unwrap();
+        while (auto next = work.next()) {
+            auto vertex = rstd::move(*next).unwrap();
+            auto &owner = *vertex.graph.get();
+            if (owner.propagation != visit) {
+                if (writing && &owner != &origin && (owner.busy() || owner.write_blocks))
+                    return Some(StateError::Reentrant);
+                owner.propagation = visit;
+                graphs.push(vertex.graph.clone());
+            }
+            nodes.push(rstd::move(vertex));
+        }
+        return None();
+    }
+
+    void publish(InvalidationReason reason) {
+        for (auto &graph : graphs)
+            ++graph.get()->epoch;
+        for (auto &vertex : nodes)
+            if (!vertex.graph->closed)
+                vertex.graph.get()->enqueue(*vertex.node.get(), reason);
+        nodes.clear();
+    }
+
+    void dispatch(GraphData &origin) {
+        for (auto &graph : graphs) {
+            if (graph.get() != &origin && graph->busy()) {
+                // A retirement can reach a graph whose read batch is still open.
+                graph = {};
+                continue;
+            }
+            graph.get()->notifying = true;
+        }
+        for (auto &graph : graphs)
+            if (graph)
+                graph.get()->notify();
+        for (auto &graph : graphs)
+            if (graph)
+                graph.get()->notifying = false;
+        for (auto &graph : graphs)
+            if (graph)
+                graph.get()->cleanup();
+    }
+};
+
+void detach_inputs(GraphData &graph, const Node &node) {
+    for (const auto &edge : node.dependencies) {
+        if (graph.closing && edge.id.graph == graph.id)
+            continue;
+        if (auto upstream = graph.follow(edge))
+            upstream.get()->consumers.retain([&](const GraphEdge &other) {
+                return other.id != node.id;
+            });
+    }
+}
+} // namespace
+
+auto GraphData::invalidate(NodeId value) -> Result<empty, StateError> {
+    auto node = resolve(value);
+    if (!node)
+        return Err(StateError::SourceGone);
+    Changes changes;
+    changes.add(*this, value);
+    if (auto error = changes.collect(*this, true))
+        return Err(*error);
+    node.get()->force = true;
+    changes.publish(InvalidationReason::Changed);
+    changes.dispatch(*this);
+    return Ok(empty {});
 }
 
 void GraphData::retire(NodeId value) {
     auto node = resolve(value);
-    if (!node || closed)
+    if (!node || closed || node->retire)
         return;
     node.get()->retire = true;
-    if (!busy())
-        cleanup();
-}
-
-void GraphData::prune_observers() {
-    if (busy() || closed)
-        return;
-    cleaning = true;
-    bool remaining;
-    do {
-        observers.retain([](const auto &observer) {
-            return observer->active;
-        });
-        remaining = false;
-        for (auto &observer : observers)
-            remaining |= !observer->active;
-    } while (remaining);
-    stats.observers = observers.len();
-    cleaning = false;
+    retiring.push(NodeId(value));
     cleanup();
 }
 
 void GraphData::cleanup() {
-    if (busy())
+    if (busy() || closed || (retiring.is_empty() && pending.is_empty() && !closing))
         return;
     cleaning = true;
-    bool changed = false;
-    for (auto &slot : slots) {
-        if (!slot.node || !slot.node.get()->retire)
+    while (!retiring.is_empty() || !pending.is_empty()) {
+        if (!pending.is_empty()) {
+            notifying = true;
+            notify();
+            notifying = false;
             continue;
-        auto node = slot.node;
-        dirty(node.get()->id, InvalidationReason::SourceGone);
-        for (auto id : node.get()->dependencies) {
-            auto dependency = resolve(id);
-            if (dependency)
-                dependency.get()->consumers.retain([&](NodeId consumer) {
-                    return consumer != node.get()->id;
-                });
         }
-        stats.edges -= node.get()->dependencies.len();
-        --stats.nodes;
-        slot.node = {};
-        ++slot.generation;
-        changed = true;
-    }
-    cleaning = false;
-    if (changed) {
-        ++epoch;
-        notify();
+        auto retired = rstd::exchange(retiring, {});
+        Changes changes;
+        for (auto value : retired)
+            changes.add(*this, value);
+        changes.collect(*this, false);
+        changes.publish(InvalidationReason::SourceGone);
+        for (auto value : retired) {
+            ++stats.retirement_visits;
+            auto &slot = slots[value.slot];
+            auto node = rstd::exchange(slot.node, {});
+            ++slot.generation;
+            free_slots.push(usize(value.slot));
+            detach_inputs(*this, *node);
+            stats.edges -= node->dependencies.len();
+            --stats.nodes;
+        }
+        if (retiring.is_empty()) {
+            retired.clear();
+            retiring = rstd::move(retired);
+        }
+        changes.dispatch(*this);
     }
     if (closing) {
-        closing = false;
-        closed = true;
-        ++epoch;
-        notifying = true;
-        for (auto &observer : observers)
-            if (observer.get()->active) {
-                observer.get()->schedule->operator()({ observer.get()->value, epoch, InvalidationReason::Closed });
-                observer.get()->active = false;
+        Changes changes;
+        for (auto &slot : slots)
+            if (slot.node) {
+                for (const auto &edge : slot.node->consumers)
+                    if (edge.id.graph != id) {
+                        changes.add(*this, slot.node->id);
+                        break;
+                    }
+                detach_inputs(*this, *slot.node);
             }
-        notifying = false;
+        closing = false;
+        changes.collect(*this, false);
+        closed = true;
+        changes.publish(InvalidationReason::SourceGone);
+        changes.dispatch(*this);
         observers.clear();
         slots.clear();
         stats.nodes = stats.edges = stats.observers = usize();
     }
+    cleaning = false;
 }
 
 void Subscription::disconnect() {
     if (!observer_)
         return;
     observer_.get()->active = false;
-    auto graph = graph_.upgrade();
-    if (graph.is_some())
-        graph->get()->prune_observers();
+    if (auto graph = graph_.upgrade())
+        graph->get()->detach(*observer_.get());
     observer_ = {};
 }
 
@@ -265,41 +408,56 @@ auto protect_writes(GraphView graph) -> Result<StateWriteGuard, StateError> {
     return Ok(StateWriteGuard(data.unwrap()));
 }
 
-static auto contains_id(const Vec<NodeId> &values, NodeId id) -> bool {
-    for (auto key : values)
-        if (key == id)
+static auto contains_id(const Vec<GraphEdge> &values, NodeId id) -> bool {
+    for (const auto &key : values)
+        if (key.id == id)
             return true;
     return false;
 }
 
-auto GraphData::would_cycle(const Node &node, const Node &dependency) -> bool {
-    if (dependency.source || node.consumers.is_empty())
+auto GraphData::would_cycle(const Node &node, const GraphEdge &dependency) -> bool {
+    if (node.consumers.is_empty())
         return false;
-    ++propagation;
-    Vec<NodeId> work;
-    work.push(NodeId(dependency.id));
-    while (auto id = work.pop()) {
-        if (*id == node.id)
-            return true;
-        auto upstream = resolve(*id);
-        if (!upstream || upstream->source || upstream->marked == propagation)
+    const auto visit = ++traversal_id;
+    Vec<Vertex> work;
+    Vertex origin { self.upgrade().unwrap(), {} };
+    work.push(origin.adjacent(dependency));
+    while (auto vertex = work.pop()) {
+        auto &upstream = vertex->node;
+        if (!upstream || upstream->source || upstream->marked == visit)
             continue;
-        upstream.get()->marked = propagation;
-        for (auto edge : upstream->dependencies)
-            work.push(NodeId(edge));
+        if (upstream->id == node.id)
+            return true;
+        upstream.get()->marked = visit;
+        for (const auto &edge : upstream->dependencies)
+            work.push(vertex->adjacent(edge));
     }
     return false;
 }
 
-auto EvalContext::read_node(NodeId id, rstd::any::TypeId type) -> Result<Rc<Node>, StateError> {
+auto EvalContext::read_node(const GraphView &view, NodeId id, rstd::any::TypeId type, Version &epoch) -> Result<Rc<Node>, StateError> {
     if (active_ != this || ReadTracking::current() != this)
         return Err(StateError::Reentrant);
-    if (id.graph != graph_.id)
-        return Err(StateError::WrongGraph);
+    Rc<GraphData> remote;
+    if (id.graph != graph_.id) {
+        if (!node_.automatic || !id.graph)
+            return Err(StateError::WrongGraph);
+        auto opened = view.open();
+        if (opened.is_err())
+            return Err(opened.unwrap_err());
+        remote = opened.unwrap();
+        if (remote->notifying || remote->publishing || remote->cleaning)
+            return Err(StateError::Reentrant);
+    }
     if (!node_.automatic && !contains_id(node_.dependencies, id))
         return Err(StateError::UndeclaredDependency);
-    auto ensured = graph_.ensure(id);
-    auto dependency = graph_.resolve(id);
+    auto &owner = remote ? *remote.get() : graph_;
+    auto ensured = owner.ensure(id);
+    if (remote)
+        owner.cleanup();
+    if (owner.closed)
+        return Err(StateError::Closed);
+    auto dependency = owner.resolve(id);
     if (!dependency)
         return Err(StateError::SourceGone);
     if (dependency->type != type)
@@ -307,43 +465,48 @@ auto EvalContext::read_node(NodeId id, rstd::any::TypeId type) -> Result<Rc<Node
     if (node_.automatic && !contains_id(reads_, id)) {
         // A failed upstream may still be needed for recovery, but never install a back edge.
         if (ensured.is_err())
-            for (auto active : graph_.evaluating)
+            for (auto active : owner.evaluating)
                 if (active == id)
                     return Err(StateError::Cycle);
-        if (!contains_id(node_.dependencies, id) && graph_.would_cycle(node_, *dependency))
+        auto edge = owner.edge_from(node_.id, id);
+        if (!dependency->source && !contains_id(node_.dependencies, id) && graph_.would_cycle(node_, edge))
             return Err(StateError::Cycle);
-        reads_.push(NodeId(id));
+        reads_.push(rstd::move(edge));
     }
     if (ensured.is_err())
         return Err(ensured.unwrap_err());
+    epoch = owner.epoch;
     return Ok(rstd::move(dependency));
 }
 
-auto GraphData::replace_dependencies(Node &node, Vec<NodeId> reads, bool succeeded) -> Option<StateError> {
+auto GraphData::replace_dependencies(Node &node, Vec<GraphEdge> reads, bool succeeded) -> Option<StateError> {
     auto committed = reads.len();
     if (!succeeded) {
-        Vec<NodeId> recovery;
+        Vec<GraphEdge> recovery;
         for (usize i {}; i < node.committed_dependencies; ++i)
-            if (resolve(node.dependencies[i]))
-                recovery.push(NodeId(node.dependencies[i]));
+            if (follow(node.dependencies[i]))
+                recovery.push(GraphEdge(node.dependencies[i]));
         committed = recovery.len();
-        for (auto id : reads)
-            if (!contains_id(recovery, id))
-                recovery.push(NodeId(id));
+        for (auto &edge : reads)
+            if (!contains_id(recovery, edge.id))
+                recovery.push(rstd::move(edge));
         reads = rstd::move(recovery);
     }
     const auto other_edges = stats.edges - node.dependencies.len();
     if (reads.len() > limits.edges - other_edges)
         return Some(StateError::Capacity);
-    for (auto id : node.dependencies)
-        if (!contains_id(reads, id))
-            if (auto upstream = resolve(id))
-                upstream.get()->consumers.retain([&](NodeId other) {
-                    return other != node.id;
+    for (const auto &edge : reads)
+        if (!follow(edge))
+            return Some(StateError::SourceGone);
+    for (const auto &edge : node.dependencies)
+        if (!contains_id(reads, edge.id))
+            if (auto upstream = follow(edge))
+                upstream.get()->consumers.retain([&](const GraphEdge &other) {
+                    return other.id != node.id;
                 });
-    for (auto id : reads)
-        if (!contains_id(node.dependencies, id))
-            resolve(id).get()->consumers.push(NodeId(node.id));
+    for (const auto &edge : reads)
+        if (!contains_id(node.dependencies, edge.id))
+            follow(edge).get()->consumers.push(edge_from(edge.id, node.id));
     node.dependencies = rstd::move(reads);
     node.committed_dependencies = committed;
     stats.edges = other_edges + node.dependencies.len();
@@ -374,7 +537,7 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
         return target.get()->error.is_some() ? Result<empty, StateError>(Err(*target.get()->error))
                                              : Result<empty, StateError>(Ok(empty {}));
     }
-    if (evaluation_depth >= limits.evaluation_depth)
+    if (limits.evaluation_depth == usize() || (EvalContext::active_ && EvalContext::active_->remaining_ == usize()))
         return Err(StateError::Capacity);
     struct Work {
         NodeId id;
@@ -398,10 +561,10 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
             // An obsolete dynamic branch could now be invalid or cyclic.
             if (node->automatic)
                 continue;
-            for (auto dependency : node.get()->dependencies) {
-                auto upstream = resolve(dependency);
+            for (const auto &dependency : node.get()->dependencies) {
+                auto upstream = follow(dependency);
                 if (upstream && !upstream.get()->source && (upstream.get()->dirty || !upstream.get()->evaluated))
-                    work.push({ dependency, false });
+                    work.push({ dependency.id, false });
             }
             continue;
         }
@@ -409,8 +572,8 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
         Vec<Version> versions;
         Option<StateError> error;
         bool changed = node->force || !node->evaluated || node->dependencies.len() != node->versions.len();
-        for (auto dependency : node.get()->dependencies) {
-            auto upstream = resolve(dependency);
+        for (const auto &dependency : node.get()->dependencies) {
+            auto upstream = follow(dependency);
             if (!upstream) {
                 versions.push(Version {});
                 if (node->automatic)
@@ -448,8 +611,8 @@ auto GraphData::ensure(NodeId value) -> Result<empty, StateError> {
                 if (auto failure = replace_dependencies(*node.get(), rstd::move(context.reads_), error.is_none()))
                     error = failure;
                 versions.clear();
-                for (auto id : node->dependencies) {
-                    auto upstream = resolve(id);
+                for (const auto &edge : node->dependencies) {
+                    auto upstream = follow(edge);
                     versions.push(upstream ? Version(upstream->version) : Version {});
                 }
             }
@@ -496,7 +659,7 @@ auto ReadBatch::read_node(const GraphView &graph, NodeId value, rstd::any::TypeI
         return Err(StateError::Closed);
     if (auto error = data_.get()->check(); error.is_some())
         return Err(*error);
-    if (!data_.get()->evaluating.is_empty())
+    if (data_->epoch != epoch_ || !data_.get()->evaluating.is_empty())
         return Err(StateError::Reentrant);
     return data_.get()->read_node(graph, value, type);
 }
@@ -516,7 +679,7 @@ auto begin_read(GraphView graph) -> Result<ReadBatch, StateError> {
     if (opened.is_err())
         return Err(opened.unwrap_err());
     auto data = opened.unwrap();
-    if (data.get()->notifying || data.get()->publishing || !data.get()->evaluating.is_empty() || data.get()->reads ||
+    if (data.get()->notifying || data.get()->publishing || data.get()->cleaning || !data.get()->evaluating.is_empty() || data.get()->reads ||
         data.get()->observations)
         return Err(StateError::Reentrant);
     return Ok(ReadBatch(rstd::move(data)));
@@ -582,33 +745,41 @@ auto GraphUpdate::commit() -> Result<CommitResult, StateError> {
             return Err(*error);
         }
     data.get()->publishing = true;
-    Vec<Write> changed;
-    for (auto &write : writes_) {
+    Vec<usize> changed;
+    Changes changes;
+    for (usize i {}; i < writes_.len(); ++i) {
+        auto &write = writes_[i];
         auto node = data.get()->resolve(write.id);
         if (write.observation && (!node || node->retire))
             continue;
-        if (!node.get()->equal->operator()(node.get()->current, write.value))
-            changed.push(rstd::move(write));
+        if (!node.get()->equal->operator()(node.get()->current, write.value)) {
+            changes.add(*data.get(), write.id);
+            changed.push(usize(i));
+        }
     }
     if (!changed.is_empty()) {
-        ++data.get()->epoch;
+        if (auto error = changes.collect(*data.get(), true)) {
+            data.get()->publishing = false;
+            data.get()->cleanup();
+            return Err(*error);
+        }
         ++data.get()->stats.commits;
-        for (auto &write : changed) {
-            auto node = data.get()->resolve(write.id);
-            node.get()->current = rstd::move(write.value);
+        for (auto i : changed) {
+            auto &write = writes_[i];
+            auto node = data->resolve(write.id);
+            write.value = rstd::exchange(node.get()->current, rstd::move(write.value));
             ++node.get()->version;
         }
-        for (auto &write : changed) {
-            auto node = data.get()->resolve(write.id);
-            node.get()->dirty = false;
-            data.get()->dirty(write.id);
-            node.get()->dirty = false;
-        }
+        changes.publish(InvalidationReason::Changed);
     }
     data.get()->publishing = false;
     data.get()->transaction = false;
     data_ = {};
-    data.get()->notify();
+    if (!changed.is_empty())
+        changes.dispatch(*data.get());
+    else
+        data.get()->cleanup();
+    writes_.clear();
     return Ok(CommitResult { data.get()->epoch, changed.len() });
 }
 
@@ -639,9 +810,6 @@ auto ObservationBatch::begin_impl(GraphView graph, const StateWriteGuard *protec
     const auto protected_here = protection && protection->data_.get() == data.get();
     if (data.get()->busy() || data.get()->transaction || data.get()->write_blocks != unsigned(protected_here))
         return Err(StateError::Reentrant);
-    data.get()->prune_observers();
-    if (auto error = data.get()->check(); error.is_some())
-        return Err(*error);
     return Ok(ObservationBatch(rstd::move(data)));
 }
 
@@ -654,16 +822,18 @@ ObservationBatch::~ObservationBatch() {
     if (!data_)
         return;
     if (!published_) {
-        for (auto &observer : observers_)
+        for (auto &observer : observers_) {
             observer.get()->active = false;
+            if (auto node = data_->resolve(observer->value))
+                --node.get()->reserved_watchers;
+        }
         for (auto id : cells_)
-            if (auto node = data_.get()->resolve(id))
-                node.get()->retire = true;
+            data_.get()->retire(id);
     }
     finish_reads();
     --data_.get()->observations;
     --data_.get()->write_blocks;
-    data_.get()->prune_observers();
+    data_.get()->cleanup();
 }
 
 auto ObservationBatch::ready() const -> Result<empty, StateError> {
@@ -687,15 +857,19 @@ void ObservationBatch::publish() {
     if (published_)
         return;
     finish_reads();
-    for (auto &observer : observers_)
-        if (observer.get()->active)
-            data_.get()->observers.push(observer.clone());
-    data_.get()->stats.observers = data_.get()->observers.len();
+    for (auto &observer : observers_) {
+        auto node = data_->resolve(observer->value);
+        --node.get()->reserved_watchers;
+        if (observer->active)
+            data_.get()->attach(observer);
+    }
     published_ = true;
 }
 
 Graph::Graph(GraphLimits limits)
-    : data_(rstd::rc::make_rc_in<GraphData>(memory_allocator(MemoryKind::Composition), limits)) {}
+    : data_(rstd::rc::make_rc_in<GraphData>(memory_allocator(MemoryKind::Composition), limits)) {
+    data_.get()->self = data_.downgrade();
+}
 
 Graph::~Graph() {
     if (!data_.get()->closed) {
