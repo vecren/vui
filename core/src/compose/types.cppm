@@ -33,6 +33,7 @@ using CompositionMap = rstd::collections::HashMap<K, V, rstd::hash::RandomState,
 export namespace vui::compose {
 class Key {
     friend class SubcomposeSlots;
+    friend struct rstd::Impl<rstd::hash::Hash, Key>;
     String name_;
     Serial number_ {};
     bool named_ {};
@@ -48,14 +49,36 @@ class Key {
         named_ = other.named_;
         return *this;
     }
-    friend auto operator==(const Key &a, const Key &b) -> bool {
-        return a.named_ == b.named_ && (a.named_ ? a.name_.as_str() == b.name_.as_str() : a.number_ == b.number_);
+    friend auto operator==(const Key &a, const Key &b) noexcept -> bool {
+        return a.named_ == b.named_ && (a.named_ ? rstd::cmp::eq(a.name_, b.name_) : a.number_ == b.number_);
     }
     auto label() const -> String { return named_ ? String::make(name_.as_str()) : rstd::format("{}", number_); }
     auto encoded() const -> String {
         return named_ ? rstd::format("s{}:{}", name_.len(), name_.as_str()) : rstd::format("n{}", number_);
     }
 };
+} // namespace vui::compose
+
+export namespace rstd {
+template <>
+struct Impl<cmp::PartialEq<vui::compose::Key>, vui::compose::Key> : cmp::PartialEqFromOperator<vui::compose::Key> {};
+template <>
+struct Impl<cmp::Eq, vui::compose::Key> {};
+template <>
+struct Impl<hash::Hash, vui::compose::Key> : ImplBase<vui::compose::Key> {
+    template <Impled<hash::Hasher> H>
+    void hash(H &state) const noexcept {
+        const auto &key = this->self();
+        hash::hash_into(key.named_, state);
+        if (key.named_)
+            hash::hash_into(key.name_, state);
+        else
+            hash::hash_into(key.number_, state);
+    }
+};
+} // namespace rstd
+
+export namespace vui::compose {
 struct CallSite {
     Serial id {};
     rstd::source_location source;

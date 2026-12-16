@@ -5,7 +5,7 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui {
-enum class PresentationProperty {
+enum class [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] PresentationProperty {
     Transform,
     Opacity,
     Width,
@@ -24,10 +24,9 @@ enum class TakeoverPolicy { PreserveCurrent,
                             RejectOccupied };
 enum class LeaseEndPolicy { CommitCurrent,
                             RestoreBase };
-struct PropertyKey {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] PropertyKey {
     UiId target;
     PresentationProperty property;
-    friend auto operator==(const PropertyKey &, const PropertyKey &) -> bool = default;
 };
 struct PropertyWrite {
     PropertyKey key;

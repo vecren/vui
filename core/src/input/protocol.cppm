@@ -231,10 +231,9 @@ struct TextPreeditCursor {
     bool has_range {};
     auto operator==(const TextPreeditCursor &) const -> bool = default;
 };
-struct TextSurroundingRevision {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] TextSurroundingRevision {
     Serial text {};
     Index anchor {}, cursor {};
-    auto operator==(const TextSurroundingRevision &) const -> bool = default;
 };
 struct TextInputEditing {
     TextInput text;

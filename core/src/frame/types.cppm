@@ -30,9 +30,8 @@ using PlannerMap = rstd::collections::HashMap<Index, T, rstd::hash::RandomState,
 
 export namespace vui {
 constexpr Index no_clip = ~Index {};
-struct FrameIdentity {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] FrameIdentity {
     Serial id {}, scene_session {}, scene_revision {}, ui_revision {}, surface_generation {};
-    friend auto operator==(const FrameIdentity &, const FrameIdentity &) -> bool = default;
 };
 struct PixelSize {
     Index width {}, height {};

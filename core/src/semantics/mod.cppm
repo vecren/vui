@@ -87,12 +87,11 @@ enum class SemanticsMerge { Merge,
                             Replace,
                             ClearAndSet };
 
-struct SemanticsId {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] SemanticsId {
     UiId node;
     Serial mount_generation {};
     Serial text_links_revision {};
     Option<Serial> text_link;
-    friend auto operator==(const SemanticsId &, const SemanticsId &) -> bool = default;
 };
 
 struct SemanticsNode {

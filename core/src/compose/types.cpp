@@ -19,12 +19,7 @@ void require(bool condition, ref<str> message, rstd::source_location source) {
 }
 
 auto CallIdentity::same_group(const CallIdentity &other) const -> bool {
-    if (site != other.site || groups.len() != other.groups.len())
-        return false;
-    for (usize index {}; index < groups.len(); ++index)
-        if (groups[index] != other.groups[index])
-            return false;
-    return true;
+    return site == other.site && rstd::cmp::eq(groups, other.groups);
 }
 
 auto CallIdentity::memory_key(Option<Key> explicit_key) const -> Key {

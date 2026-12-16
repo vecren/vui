@@ -14,7 +14,7 @@ ImageKey::ImageKey(rstd::any::TypeId provider, rstd::bytes::Bytes source, Varian
 
 auto ImageKey::clone() const -> ImageKey { return { provider_, source_.clone(), variants_.clone() }; }
 
-auto ImageKey::operator==(const ImageKey &other) const -> bool {
+auto ImageKey::operator==(const ImageKey &other) const noexcept -> bool {
     return provider_ == other.provider_ && source() == other.source() && variants() == other.variants();
 }
 

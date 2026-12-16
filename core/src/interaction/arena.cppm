@@ -5,10 +5,9 @@ import :input.scopes;
 using namespace rstd::prelude;
 
 export namespace vui {
-struct PointerKey {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] PointerKey {
     DeviceId device {};
     Index pointer {};
-    friend auto operator==(const PointerKey &, const PointerKey &) -> bool = default;
 };
 struct PointerContact {
     PointerKey key;

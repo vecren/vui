@@ -5,9 +5,8 @@ using rstd::rc::Rc;
 using rstd::rc::make_rc;
 
 export namespace vui {
-struct PageId {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] PageId {
     Serial value {};
-    auto operator==(const PageId &) const -> bool = default;
 };
 
 inline auto new_page_id() -> PageId { return { new_session() }; }

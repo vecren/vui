@@ -15,6 +15,7 @@ struct ImageConfiguration {
 };
 
 class ImageKey {
+    friend struct rstd::Impl<rstd::hash::Hash, ImageKey>;
     using Variants = ::alloc::vec::Vec<Serial, rstd::alloc::SharedAllocator>;
     rstd::any::TypeId provider_;
     rstd::bytes::Bytes source_;
@@ -37,7 +38,7 @@ class ImageKey {
     }
     auto variants() const [[clang::lifetimebound]] -> slice<Serial> { return variants_.as_slice(); }
     auto clone() const -> ImageKey;
-    auto operator==(const ImageKey &other) const -> bool;
+    auto operator==(const ImageKey &other) const noexcept -> bool;
 };
 
 struct ImageProvider {
@@ -101,12 +102,20 @@ auto default_image_loader() -> const ImageLoader &;
 
 export namespace rstd {
 template <>
+struct Impl<cmp::PartialEq<vui::ImageKey>, vui::ImageKey> : cmp::PartialEqFromOperator<vui::ImageKey> {};
+template <>
+struct Impl<cmp::Eq, vui::ImageKey> {};
+template <>
 struct Impl<hash::Hash, vui::ImageKey> : ImplBase<vui::ImageKey> {
-    template <class H>
+    template <Impled<hash::Hasher> H>
     void hash(H &state) const noexcept {
-        hash::hash_into(this->self().source(), state);
-        for (auto value : this->self().variants())
-            hash::write_value(state, value);
+        const auto &key = this->self();
+        hash::hash_into(key.provider_, state);
+        hash::hash_into(key.source(), state);
+        const auto variants = key.variants();
+        hash::hash_into(variants.len(), state);
+        for (auto value : variants)
+            hash::hash_into(value, state);
     }
 };
 } // namespace rstd

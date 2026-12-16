@@ -181,14 +181,33 @@ struct Identity {
     auto valid() const -> bool { return session != 0 && generation != 0; }
     friend auto operator==(const Identity &, const Identity &) -> bool = default;
 };
+} // namespace vui
+
+export namespace rstd {
+template <class Tag>
+struct Impl<cmp::PartialEq<vui::Identity<Tag>>, vui::Identity<Tag>> : cmp::PartialEqFromOperator<vui::Identity<Tag>> {};
+template <class Tag>
+struct Impl<cmp::Eq, vui::Identity<Tag>> {};
+template <class Tag>
+struct Impl<hash::Hash, vui::Identity<Tag>> : ImplBase<vui::Identity<Tag>> {
+    template <Impled<hash::Hasher> H>
+    void hash(H &state) const noexcept {
+        const auto &id = this->self();
+        hash::hash_into(id.session, state);
+        hash::hash_into(id.slot, state);
+        hash::hash_into(id.generation, state);
+    }
+};
+} // namespace rstd
+
+export namespace vui {
 struct UiTag;
 struct RenderTag;
 using UiId = Identity<UiTag>;
 using RenderId = Identity<RenderTag>;
-struct UiRelation {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] UiRelation {
     UiId parent, child;
     Serial generation {};
-    friend auto operator==(const UiRelation &, const UiRelation &) -> bool = default;
 };
 
 inline auto new_session() -> Serial {

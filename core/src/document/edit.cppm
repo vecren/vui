@@ -17,10 +17,9 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 export namespace vui {
-struct UiNodeRef {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] UiNodeRef {
     Serial batch {};
     usize index {};
-    friend auto operator==(UiNodeRef, UiNodeRef) -> bool = default;
 };
 struct UiLayoutModifier {
     NodeStateKey role;

@@ -6,10 +6,9 @@ using namespace rstd::prelude;
 using rstd::rc::Rc;
 
 export namespace vui::state {
-struct NodeId {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] NodeId {
     Version graph {}, generation {};
     usize slot {};
-    friend bool operator==(NodeId, NodeId) = default;
 };
 enum class StateError {
     Closed,

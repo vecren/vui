@@ -9,9 +9,8 @@ import :scene.visual;
 using namespace rstd::prelude;
 
 export namespace vui {
-struct ConnectionId {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] ConnectionId {
     Serial owner {}, value {};
-    friend auto operator==(const ConnectionId &, const ConnectionId &) -> bool = default;
 };
 struct InputAvailability {
     bool mounted {}, visible {}, enabled {}, window_focused {}, pointer {};

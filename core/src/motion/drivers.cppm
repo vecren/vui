@@ -12,9 +12,8 @@ enum class MotionStatus { Running,
                           Finished };
 enum class MotionEndReason { Finished,
                              Cancelled };
-struct MotionId {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] MotionId {
     Serial owner {}, value {};
-    friend auto operator==(const MotionId &, const MotionId &) -> bool = default;
 };
 struct MotionEvent {
     MotionId id;

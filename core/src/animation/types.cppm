@@ -25,9 +25,8 @@ enum class AnimationError { InvalidTarget,
                             Limit,
                             Reentrant,
                             Closed };
-struct AnimationId {
+struct [[pmacro::derive("rstd::PartialEq", "rstd::Eq", "rstd::Hash")]] AnimationId {
     Serial owner {}, value {};
-    friend auto operator==(const AnimationId &, const AnimationId &) -> bool = default;
 };
 struct AnimationOptions {
     Serial duration_ns { 250'000'000 };
