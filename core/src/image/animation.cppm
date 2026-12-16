@@ -67,6 +67,8 @@ class ImageAnimation {
     static auto open(ReadRange source, const ImageDecodeSpec &spec, SharedAllocator memory = image_allocator(ImageMemoryKind::Decode),
                      ImageAnimationLoop loop = ImageAnimationLoop::Source, ImageAnimationCache cache = {})
         -> Result<ImageAnimation, ImageReadError>;
+    // Read an absolute zero-based frame and resume playback after it. A miss may decode from the start.
+    auto seek_frame(usize index) -> Result<DecodedAnimationFrame, ImageReadError>;
     // Consumes a cached frame only. On a miss call next() on a decode worker.
     auto next_cached() -> Option<DecodedAnimationFrame>;
     auto next() -> Result<Option<DecodedAnimationFrame>, ImageReadError>;

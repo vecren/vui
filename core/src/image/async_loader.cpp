@@ -360,7 +360,7 @@ struct AnimationVariant {
 
 struct RetainedAnimation {
     ImageVector<DecodedAnimationFrame> frames { image_vector<DecodedAnimationFrame>() };
-    Serial bytes {}, writer {};
+    Serial bytes {};
     // Only EOF can establish that the retained sequence is complete.
     Option<u32> loops;
 };
@@ -743,9 +743,7 @@ struct ImageAnimationCache::State {
     ImageKey source;
     Serial generation;
     ImageDecodeSpec spec;
-    Serial writer { new_session() };
     Serial oversized_at {};
-    bool collecting {};
     bool retain_gpu {};
 
     State(Weak<AsyncImageLoaderState> owner, ImageKey key, Serial generation, bool retain_gpu)
@@ -768,17 +766,21 @@ struct ImageAnimationCache::State {
         return &variants[variants.len() - usize(1)].cache_key;
     }
 
-    ~State() {
-        if (!collecting)
-            return;
-        if (auto live = owner.upgrade()) {
-            auto local = live->local.lock().unwrap();
-            if (auto key = slot(*local)) {
-                auto entry = local->retained.peek(*key);
-                if (entry && (**entry).as<Retention::Animation>().writer == writer)
-                    (void)local->retained.take(*key);
-            }
+    auto destination(LoaderState &local, usize index, DecodedAnimationFrame &frame) const -> const ImageKey * {
+        if (local.retained.stats().limits.max_bytes <= oversized_at)
+            return nullptr;
+        auto key = slot(local, index == usize());
+        if (!key)
+            return nullptr;
+        auto stored = local.retained.peek(*key);
+        if (!stored)
+            return index == usize() ? key : nullptr;
+        const auto &sequence = (**stored).as<Retention::Animation>();
+        if (index < sequence.frames.len()) {
+            frame = sequence.frames[index];
+            return nullptr;
         }
+        return !sequence.loops && index == sequence.frames.len() ? key : nullptr;
     }
 };
 
@@ -818,10 +820,8 @@ auto ImageAnimationCache::bind(const ImageDecodeSpec &spec) -> bool {
     cursor.spec = spec;
     if (auto live = cursor.owner.upgrade()) {
         auto local = live->local.lock().unwrap();
-        if (auto key = cursor.slot(*local)) {
-            auto stored = local->retained.peek(*key);
-            return stored && (**stored).as<Retention::Animation>().loops.is_some();
-        }
+        if (auto key = cursor.slot(*local))
+            return local->retained.peek(*key).is_some();
     }
     return false;
 }
@@ -841,8 +841,10 @@ auto ImageAnimationCache::frame(usize index, Option<u32> &end) -> Option<Decoded
     if (!stored)
         return None();
     const auto &sequence = (**stored).as<Retention::Animation>();
-    if (!sequence.loops || index >= sequence.frames.len())
+    if (index >= sequence.frames.len()) {
+        end = sequence.loops;
         return None();
+    }
     if (index + usize(1) == sequence.frames.len())
         end = sequence.loops;
     return Some(DecodedAnimationFrame(sequence.frames[index]));
@@ -852,59 +854,44 @@ void ImageAnimationCache::append(usize index, DecodedAnimationFrame &frame) {
     if (!state_)
         return;
     auto &cursor = **state_;
-    if (index != usize() && !cursor.collecting)
-        return;
     auto live = cursor.owner.upgrade();
     if (!live)
         return;
     if (cursor.spec.compress_texture) {
-        // Avoid encoding every loop when the sequence cannot be retained.
-        if (index == usize()) {
+        {
             auto local = live->local.lock().unwrap();
-            if (local->retained.stats().limits.max_bytes <= cursor.oversized_at)
+            if (!cursor.destination(*local, index, frame))
                 return;
         }
         frame.frame.compress_texture();
     }
+    // Another cursor may have filled this slot while we compressed the frame.
     auto local = live->local.lock().unwrap();
-    auto &cache = local->retained;
-    const auto limit = cache.stats().limits.max_bytes;
-    if (limit <= cursor.oversized_at)
-        return;
-    auto key = cursor.slot(*local, index == usize());
+    auto key = cursor.destination(*local, index, frame);
     if (!key)
         return;
+    auto &cache = local->retained;
+    const auto limit = cache.stats().limits.max_bytes;
     RetainedAnimation sequence;
-    if (auto stored = cache.peek(*key)) {
-        const auto &previous = (**stored).as<Retention::Animation>();
-        if (previous.writer != cursor.writer || previous.loops || previous.frames.len() != index)
-            return;
-        auto item = cache.take(*key).unwrap();
-        sequence = rstd::move(item.as<Retention::Animation>());
-    } else if (index != usize()) {
-        cursor.collecting = false;
-        return;
-    }
+    if (auto item = cache.take(*key))
+        sequence = rstd::move(item->as<Retention::Animation>());
     const auto cost = frame.frame.image.byte_size();
     if (cost > limit - sequence.bytes || sequence.frames.try_reserve(usize(1)).is_err()) {
         cursor.oversized_at = limit;
-        cursor.collecting = false;
         return;
     }
-    sequence.writer = cursor.writer;
     if (cursor.retain_gpu)
         frame.frame.image = frame.frame.image.with_gpu_retention();
     sequence.frames.push(DecodedAnimationFrame(frame));
     sequence.bytes += cost;
     const auto bytes = sequence.bytes;
-    cursor.collecting = cache.insert(key->clone(), Retained::with<Retention::Animation>(rstd::move(sequence)), bytes);
+    (void)cache.insert(key->clone(), Retained::with<Retention::Animation>(rstd::move(sequence)), bytes);
 }
 
 void ImageAnimationCache::complete(usize count, u32 loops) {
-    if (!state_ || !(*state_)->collecting)
+    if (!state_)
         return;
     auto &cursor = **state_;
-    cursor.collecting = false;
     auto live = cursor.owner.upgrade();
     if (!live)
         return;
@@ -913,12 +900,10 @@ void ImageAnimationCache::complete(usize count, u32 loops) {
     if (!key)
         return;
     auto stored = local->retained.peek(*key);
-    if (!stored || (**stored).as<Retention::Animation>().writer != cursor.writer)
+    if (!stored || (**stored).as<Retention::Animation>().frames.len() != count)
         return;
     auto item = local->retained.take(*key).unwrap();
     auto &sequence = item.as<Retention::Animation>();
-    if (sequence.frames.len() != count)
-        return;
     sequence.loops = Some(loops);
     const auto bytes = sequence.bytes;
     (void)local->retained.insert(key->clone(), rstd::move(item), bytes);

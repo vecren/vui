@@ -161,12 +161,7 @@ struct ImageAnimation::State {
         if (opened.is_err())
             return Err(read_error(opened.unwrap_err()));
         animation = Some(rstd::move(opened).unwrap());
-        // After eviction the decoder must reconstruct the canvas up to the cursor.
-        for (usize i; i < position; ++i) {
-            auto skipped = rstd_try(animation->next_frame(), Err(read_error(_e)));
-            if (!skipped)
-                return Err(ImageReadError { ImageReadStage::Decode });
-        }
+        position = usize();
         return Ok(empty {});
     }
 
@@ -176,32 +171,45 @@ struct ImageAnimation::State {
         position = usize();
     }
 
-    auto next_cached() -> Option<DecodedAnimationFrame> {
-        if (animation || ended)
-            return None();
-        Option<u32> end;
-        auto frame = cache.frame(position, end);
-        if (frame) {
-            ++position;
+    auto cached(usize index, Option<u32> &end) -> Option<DecodedAnimationFrame> {
+        auto frame = cache.frame(index, end);
+        if (frame || end) {
+            animation = None();
+            if (frame)
+                position = index + usize(1);
             if (end)
                 finish_play(*end);
         }
         return frame;
     }
 
-    auto next() -> Result<Option<DecodedAnimationFrame>, ImageReadError> {
+    auto next_cached() -> Option<DecodedAnimationFrame> {
         while (!ended) {
-            if (auto cached = next_cached())
-                return Ok(rstd::move(cached));
-            if (!animation)
-                rstd_try(start());
+            Option<u32> end;
+            auto frame = cached(position, end);
+            if (frame || !end)
+                return frame;
+        }
+        return None();
+    }
+
+    auto read_at(usize index) -> Result<Option<DecodedAnimationFrame>, ImageReadError> {
+        Option<u32> end;
+        auto hit = cached(index, end);
+        if (hit || end)
+            return Ok(rstd::move(hit));
+        if (index < position)
+            animation = None();
+        if (!animation)
+            rstd_try(start());
+        for (;;) {
             auto decoded = rstd_try(animation->next_frame(), Err(read_error(_e)));
             if (!decoded) {
                 const auto loops = animation->loop_count();
                 cache.complete(position, loops);
                 animation = None();
                 finish_play(loops);
-                continue;
+                return Ok(None<DecodedAnimationFrame>());
             }
             auto frame = decoded.take().unwrap();
             const auto format = animation_format(frame.image.info().format);
@@ -209,8 +217,16 @@ struct ImageAnimation::State {
             DecodedAnimationFrame result { rstd::move(prepared),
                                            Duration::from_millis(u64(frame.delay_ms.to_primitive())), format };
             cache.append(position, result);
-            ++position;
-            return Ok(Some(rstd::move(result)));
+            if (position++ == index)
+                return Ok(Some(rstd::move(result)));
+        }
+    }
+
+    auto next() -> Result<Option<DecodedAnimationFrame>, ImageReadError> {
+        while (!ended) {
+            auto result = rstd_try(read_at(position));
+            if (result)
+                return Ok(rstd::move(result));
         }
         return Ok(None<DecodedAnimationFrame>());
     }
@@ -258,6 +274,25 @@ auto ImageAnimation::open(ReadRange source, const ImageDecodeSpec &spec, SharedA
     return Ok(ImageAnimation(rstd::move(state)));
 }
 
+auto ImageAnimation::seek_frame(usize index) -> Result<DecodedAnimationFrame, ImageReadError> {
+    if (!state_)
+        return Err(ImageReadError { ImageReadStage::InvalidInput });
+    auto &state = **state_;
+    state.plays_completed = u32();
+    state.ended = false;
+    auto frame = state.read_at(index);
+    if (frame.is_err()) {
+        failed_ = true;
+        state_ = None();
+        return Err(rstd::move(frame).unwrap_err());
+    }
+    if (!*frame) {
+        state.ended = true;
+        return Err(ImageReadError { ImageReadStage::InvalidInput });
+    }
+    return Ok(rstd::move(frame).unwrap().unwrap());
+}
+
 auto ImageAnimation::next_cached() -> Option<DecodedAnimationFrame> {
     return state_ ? (*state_)->next_cached() : None<DecodedAnimationFrame>();
 }
@@ -270,7 +305,7 @@ auto ImageAnimation::next() -> Result<Option<DecodedAnimationFrame>, ImageReadEr
     }
     auto frame = (*state_)->next();
     failed_ = frame.is_err();
-    if (failed_ || !*frame)
+    if (failed_)
         state_ = None();
     return frame;
 }
