@@ -161,6 +161,23 @@ auto Picture::intrinsic_size() const -> Option<Size> {
     return result.valid() ? Some(result) : Option<Size> {};
 }
 
+auto Picture::geometry(usize index, Rect target) const -> Result<ShapeGeometry, UiError> {
+    if (index >= data_->shapes.len())
+        return Err(UiError::InvalidId);
+    if (!target.valid())
+        return Err(UiError::InvalidValue);
+    const auto &viewport = data_->document.viewport();
+    const auto &shape = data_->shapes[index];
+    const auto mapping = transform(viewport.mapping({ target.x, target.y, target.width, target.height })) * shape.transform;
+    if (!mapping.valid())
+        return Err(UiError::InvalidValue);
+    const auto size = shape.user_viewport ? *shape.user_viewport : viewport.user_size({ target.width, target.height });
+    auto style = data_->stroke(shape, size);
+    if (style.is_err())
+        return Err(style.unwrap_err());
+    return Ok(ShapeGeometry { shape.path, mapping, shape.rule, style.unwrap() });
+}
+
 auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
     auto paint = [](const vecsvg::Paint &source) -> Result<Picture::Paint, UiError> {
         const auto color = source.color;

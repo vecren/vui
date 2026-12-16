@@ -9,6 +9,13 @@ struct DrawOptions {
     Color current_color {};
 };
 
+struct ShapeGeometry {
+    Path path;
+    Transform transform;
+    PathFillRule rule;
+    PathStroke stroke;
+};
+
 class Picture {
     struct Paint {
         Color color;
@@ -70,6 +77,8 @@ class Picture {
     auto operator=(Picture &&) -> Picture & = default;
 
     auto intrinsic_size() const -> Option<Size>;
+    // The index follows Document::shapes(). Clipping and layer effects remain in the draw list.
+    auto geometry(usize index, Rect target) const -> Result<ShapeGeometry, UiError>;
 };
 
 auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError>;
