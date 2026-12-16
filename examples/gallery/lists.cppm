@@ -18,6 +18,7 @@ struct Level {
 
 struct LevelRows {
     static constexpr Index count = 2048;
+    using Selection = state::KeyedStore<Serial, bool>;
 
     static auto initial_levels() -> Vec<Level> {
         auto levels = Vec<Level>::with_capacity(usize(count));
@@ -27,7 +28,7 @@ struct LevelRows {
     }
 
     state::Cell<Vec<Level>> levels;
-    state::Cell<Serial> selected;
+    Selection selection;
     state::Cell<LevelMode> mode;
     TextEdit search{TextEdit::create(""_str, {.max_bytes = 64}).unwrap()};
     cx::SaveableScope details{count};
@@ -45,7 +46,25 @@ struct LevelRows {
                                return true;
                            })
                      .unwrap()),
-          selected(graph.cell(Serial(1)).unwrap()), mode(graph.cell(LevelMode::List).unwrap()) {}
+          selection(Selection::create(graph).unwrap()), mode(graph.cell(LevelMode::List).unwrap()),
+          selected_id_(graph.cell(Serial{}).unwrap()) {
+        select(1);
+    }
+
+    void select(Serial id) {
+        auto update = state::begin_update(selection.graph()).unwrap();
+        const auto previous = update.read(selected_id_).unwrap().value();
+        if (previous == id)
+            return;
+        using Change = Selection::Change;
+        const Change changes[]{Change::erase(previous), Change::set(id, true)};
+        selection.stage(update, slice<Change>::from_array(changes)).unwrap();
+        update.set(selected_id_, id).unwrap();
+        update.commit().unwrap();
+    }
+
+  private:
+    state::Cell<Serial> selected_id_;
 };
 
 namespace {
@@ -103,10 +122,10 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
     return cx::saveable_state_scope(
         rows->details, cx::Key{level.id},
         [rows, level, previous, next]() -> cx::Element {
-            const auto selected = cx::read(rows->selected.value());
+            const auto selected = cx::read(rows->selection, level.id);
             auto expanded = cx::saved_state(cx::Key{"expanded"_str}, bool(level.bonus));
             const auto open = expanded.get();
-            const auto active = selected == level.id;
+            const auto active = selected && *selected;
             auto name = level_title(level.id);
             auto title = label(name.as_str(), 14, foreground, true);
             if (open)
@@ -120,7 +139,7 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
                                .align_y(Alignment::Center)
                                .hit_test_visible(false);
             auto select = finished_button(
-                              rstd::move(heading), [rows, id = level.id] { rows->selected.set(id).unwrap(); },
+                              rstd::move(heading), [rows, id = level.id] { rows->select(id); },
                               ButtonStyleBuilder{button_style()}.normal(white(0)).focused(white(0)).build(), false)
                               .align_x(Alignment::Stretch)
                               .min_height(42)
