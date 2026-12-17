@@ -144,7 +144,18 @@ struct TextAdapter {
             }
         }
         MemoryVector<vectext::TextInlineObject> objects { allocator.clone() };
-        for (const auto &image : request.images) {
+        MemoryVector<veccss::Index> image_indices { allocator.clone() };
+        usize image_index {}, space_index {};
+        while (image_index < request.images.len() || space_index < request.spaces.len()) {
+            if (space_index < request.spaces.len() &&
+                (image_index == request.images.len() || request.spaces[space_index].range.begin < request.images[image_index].range.begin)) {
+                const auto &space = request.spaces[space_index++];
+                objects.push({ { space.range.begin, space.range.end }, space.advance, 0, 0, {} });
+                image_indices.push(veccss::Index(veccss::no_node));
+                continue;
+            }
+            image_indices.push(static_cast<veccss::Index>(image_index.to_primitive()));
+            const auto &image = request.images[image_index++];
             const auto descent = image.vertical_align == veccss::VerticalAlign::Middle ? image.size.height * .4 : 0;
             const auto ascent = image.size.height - descent;
             objects.push({ { image.range.begin, image.range.end }, image.size.width, ascent, descent, { 0, -ascent, image.size.width, image.size.height } });
@@ -161,13 +172,15 @@ struct TextAdapter {
             .text = request.text,
             .family = request.style.font_family->is_empty() ? "sans"_str : request.style.font_family,
             .size = request.style.font_size,
-            .width = Some(Scalar(request.width)),
+            .width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width)),
             .direction = text_direction(request.direction),
             .wrap = unwrapped ? TextWrap::None : TextWrap::WordOrCharacter,
             .italic = request.style.italic,
             .alignment = text_alignment(request.alignment),
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
+            .line_advance = request.line_height > 0 && request.images.is_empty()
+                ? vectext::TextLineAdvance::FixedHeight : vectext::TextLineAdvance::LineBox,
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
             .weight = Some(unsigned(request.style.font_weight)),
         });
@@ -183,16 +196,24 @@ struct TextAdapter {
             return Err(veccss::Error::Backend);
         const auto bounds = layout.logical_bounds();
         veccss::ParagraphLayout result { .size = { bounds.width, bounds.height } };
-        for (const auto &placed : layout.inline_boxes())
-            result.images.push({ placed.object, css_rect(placed.ink) });
-        for (veccss::Index i = 0; usize(i) < request.links.len(); ++i) {
-            const auto range = request.links[usize(i)].range;
-            auto boxes = layout.range_boxes({ range.begin, range.end });
-            if (!boxes)
-                return Err(veccss::Error::Backend);
-            for (const auto &box : *boxes)
-                result.links.push({ i, css_rect(box.bounds) });
+        for (const auto &placed : layout.inline_boxes()) {
+            const auto image = image_indices[usize(placed.object)];
+            if (image != veccss::no_node)
+                result.images.push({ image, css_rect(placed.ink) });
         }
+        const auto append_boxes = [&](auto ranges, auto &output) {
+            for (veccss::Index i = 0; usize(i) < ranges.len(); ++i) {
+                const auto range = ranges[usize(i)].range;
+                auto boxes = layout.range_boxes({ range.begin, range.end });
+                if (!boxes)
+                    return false;
+                for (const auto &box : *boxes)
+                    output.push({ i, css_rect(box.bounds) });
+            }
+            return true;
+        };
+        if (!append_boxes(request.links, result.links) || !append_boxes(request.inlines, result.inlines))
+            return Err(veccss::Error::Backend);
         result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap() }));
         return Ok(rstd::move(result));
     }
@@ -208,8 +229,8 @@ auto Impl<veccss::TextBackend, vui::CssTextBackend>::layout(const veccss::TextRe
     return TextAdapter { self().document }.layout(request);
 }
 
-void Impl<veccss::PaintSink, vui::CssPaintSink>::fill(veccss::Rect rect, veccss::Color color) const {
-    self().canvas.fill(vui::Shape::rectangle(canvas_rect(rect)), canvas_color(color));
+void Impl<veccss::PaintSink, vui::CssPaintSink>::fill(veccss::Rect rect, veccss::Color color, veccss::Scalar radius) const {
+    self().canvas.rect(canvas_rect(rect), canvas_color(color), radius);
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLayout &paragraph,
@@ -223,13 +244,18 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
                            vui::TextInlineImages((*data)->inline_images));
 }
 
-void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::Rect rect) const {
+void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::Rect rect, veccss::ImagePaint paint) const {
     if (!self().lookup)
         return;
     auto lookup = *self().lookup;
     if (auto pixels = (*lookup)(source)) {
-        const vui::Rect all { 0, 0, vui::Scalar(pixels->width()), vui::Scalar(pixels->height()) };
-        self().canvas.image(pixels.unwrap(), canvas_rect(rect), all);
+        const auto width = vui::Scalar(pixels->width()), height = vui::Scalar(pixels->height());
+        const auto crop = paint.crop;
+        const auto x = crop.x * width, y = crop.y * height;
+        const vui::Rect region { x, y, rstd::cmp::min(crop.width * width, width - x), rstd::cmp::min(crop.height * height, height - y) };
+        const auto sampling = paint.rendering == veccss::ImageRendering::Auto ? vui::ImageSampling::Linear : vui::ImageSampling::Nearest;
+        if (region.width > 0 && region.height > 0)
+            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling);
     }
 }
 }
@@ -256,7 +282,7 @@ struct View {
     auto layout(UiDocument &document, Scalar width) const -> Result<Rc<veccss::Layout>, UiError> {
         const CssTextBackend adapter { document };
         const auto &data = *source.data_;
-        auto result = veccss::layout(data.html.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref());
+        auto result = veccss::layout(data.html.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref(), { .inline_boxes = false });
         if (result.is_err())
             return Err(result.unwrap_err() == veccss::Error::Limit ? UiError::Limit : UiError::LayoutFailed);
         return Ok(rstd::rc::make_rc<veccss::Layout>(result.unwrap()));

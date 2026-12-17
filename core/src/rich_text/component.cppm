@@ -66,9 +66,9 @@ struct Impl<veccss::TextBackend, vui::CssTextBackend> : ImplBase<vui::CssTextBac
 };
 template <>
 struct Impl<veccss::PaintSink, vui::CssPaintSink> : ImplBase<vui::CssPaintSink> {
-    void fill(veccss::Rect rect, veccss::Color color) const;
+    void fill(veccss::Rect rect, veccss::Color color, veccss::Scalar radius) const;
     void text(const veccss::ParagraphLayout &paragraph, veccss::Point point) const;
-    void image(ref<str> source, veccss::Rect rect) const;
+    void image(ref<str> source, veccss::Rect rect, veccss::ImagePaint paint) const;
 };
 }
 
