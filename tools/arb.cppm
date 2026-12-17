@@ -407,7 +407,90 @@ auto report_error(const Bundle &bundle, ref<str> id, String reason) -> String {
     return rstd::format("{}: {}: {}", bundle.source, id, reason);
 }
 
-auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Result<String, String> {
+auto js_specifier_valid(ref<str> specifier) -> bool {
+    if (specifier->is_empty() || specifier->starts_with("."_str) || specifier->starts_with("/"_str))
+        return false;
+    for (auto byte : specifier->as_bytes()) {
+        auto c = byte.to_primitive();
+        if (c <= 32 || c == 127 || c == '"' || c == '\\' || c == '*')
+            return false;
+    }
+    return true;
+}
+
+auto reserved_message_name(ref<str> name) -> bool {
+    constexpr auto reserved =
+        " alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t "
+        "class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield "
+        "decltype default delete do double dynamic_cast else enum explicit export extern false float for friend "
+        "goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected "
+        "public register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct "
+        "switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void "
+        "volatile wchar_t while xor xor_eq Messages messages supported_locales index_ String ref str i64 usize slice "_str;
+    return reserved->contains(rstd::format(" {} ", name).as_str());
+}
+
+auto ts_parameter(ref<str> name) -> String {
+    constexpr auto reserved =
+        " arguments await break case catch class const continue debugger default delete do else enum eval export "
+        "extends false finally for function if implements import in instanceof interface let new null package private "
+        "protected public return static super switch this throw true try typeof var void while with yield "_str;
+    return reserved->contains(rstd::format(" {} ", name).as_str()) ? rstd::format("_{}", name) : String::make(name);
+}
+
+struct JsBindings {
+    ref<str> specifier;
+    String functions, entries, declarations;
+
+    explicit JsBindings(ref<str> name)
+        : specifier(name),
+          declarations(rstd::format("declare module \"{}\" {{\n  export interface Messages {{\n", name)) {}
+
+    void add(ref<str> id, slice<MessageParameter> fields) {
+        functions.push_str(rstd::format("inline auto {}(ref<str> locale", id).as_str());
+        declarations.push_str(rstd::format("    readonly {}: ", id).as_str());
+        String arguments;
+        if (!fields.is_empty()) {
+            declarations.push_ascii('(');
+            for (usize i {}; i < fields.len(); ++i) {
+                const auto &field = fields[i];
+                const bool integer = field.kind == ArgumentKind::Integer;
+                if (i != usize()) {
+                    arguments.push_str(", "_str);
+                    declarations.push_str(", "_str);
+                }
+                functions.push_str(rstd::format(", {} value{}", integer ? "i64"_str : "String"_str, i).as_str());
+                arguments.push_str(rstd::format("value{}{}", i, integer ? ""_str : ".as_str()"_str).as_str());
+                declarations.push_str(rstd::format("{}: {}", ts_parameter(field.name.as_str()), integer ? "number"_str : "string"_str).as_str());
+            }
+            declarations.push_str(") => "_str);
+        }
+        declarations.push_str("string\n"_str);
+        functions.push_str(rstd::format(") -> String {{ return messages(locale).{}({}); }}\n", id, arguments).as_str());
+        entries.push_str(rstd::format("    vui::js::Message::bind<js_bindings::{}>({}),\n", id, cxx_literal(id)).as_str());
+    }
+
+    void finish(String &output) {
+        declarations.push_str("  }\n  export function useMessages(): Messages\n}\n"_str);
+        if (!functions.is_empty()) {
+            output.push_str("namespace js_bindings {\n"_str);
+            output.push_str(functions.as_str());
+            output.push_str("}\n"_str);
+        }
+        output.push_str("export inline auto vecjs_module() -> vui::js::NativeModule {\n"_str);
+        if (!entries.is_empty()) {
+            output.push_str("  static constexpr vui::js::Message entries[] {\n"_str);
+            output.push_str(entries.as_str());
+            output.push_str("  };\n"_str);
+        }
+        output.push_str(rstd::format("  return vui::js::message_module({}, supported_locales(), {});\n}}\n",
+                                     cxx_literal(specifier),
+                                     entries.is_empty() ? "{}"_str : "slice<vui::js::Message>::from_array(entries)"_str)
+                            .as_str());
+    }
+};
+
+auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles, JsBindings *js) -> Result<String, String> {
     const auto &base = bundles[usize {}];
     for (const auto &bundle : bundles) {
         for (auto [key, value] : (*bundle.root.as_object())->iter()) {
@@ -417,10 +500,11 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         }
     }
 
-    auto output = rstd::format("export module {};\nimport vui;\nimport vui.compose;\n"
+    auto output = rstd::format("export module {};\nimport vui;\nimport vui.compose;\n{}"
                                "using namespace rstd::prelude;\nusing namespace rstd::literals;\n"
                                "namespace {} {{\n",
                                module,
+                               js ? "import vui.js;\n"_str : ""_str,
                                name_space);
     output.push_str(
         "export inline auto supported_locales() -> slice<ref<str>> {\n  static constexpr ref<str> values[]{\n"_str);
@@ -441,9 +525,12 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         if (id->starts_with("@"_str))
             continue;
         const auto message = value->as_str();
-        if (!name_valid(id, true) || id == "supported_locales"_str || id == "messages"_str ||
-            id == "Messages"_str || id == "index_"_str || !message)
+        if (!name_valid(id, true) || !message)
             return Err(report_error(base, id, "expected a resource ID and a message string"_Str));
+        if (reserved_message_name(id))
+            return Err(report_error(base, id, "reserved C++ message ID"_Str));
+        if (js && (id == "js_bindings"_str || id == "vecjs_module"_str))
+            return Err(report_error(base, id, "message ID conflicts with JS bindings"_Str));
         auto parsed = parse_message(*message);
         if (!parsed)
             return Err(report_error(base, id, parsed.unwrap_err()));
@@ -451,6 +538,8 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
         if (!result)
             return Err(report_error(base, id, result.unwrap_err()));
         auto fields = result.unwrap();
+        if (js)
+            js->add(id, fields.as_slice());
         auto base_code = compile_message(*parsed, fields.as_slice(), base.locale.as_str());
         if (!base_code)
             return Err(report_error(base, id, base_code.unwrap_err()));
@@ -519,6 +608,8 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
                     "  auto locale = vui::compose::current_locale();\n"
                     "  return messages(locale.message_locale.as_str());\n}\n"_str);
     output.push_str(accessors.as_str());
+    if (js)
+        js->finish(output);
     for (usize i {}; i < bundles.len(); ++i) {
         if (auto id = integer_messages[i]) {
             const auto &bundle = bundles[i];
@@ -534,25 +625,64 @@ auto generate(ref<str> module, ref<str> name_space, slice<Bundle> bundles) -> Re
     return Ok(rstd::move(output));
 }
 
+auto file_identity(ref<str> name) -> PathBuf {
+    using rstd::path::Path;
+    const auto path = ref<Path>(name);
+    if (auto resolved = rstd::fs::canonicalize(path))
+        return resolved.unwrap();
+    if (auto file = path.file_name()) {
+        const auto parent = path.parent().unwrap_or(ref<Path>("."_str));
+        if (auto dir = rstd::fs::canonicalize(parent.is_empty() ? ref<Path>("."_str) : parent))
+            return dir->join(ref<Path>(*file));
+    }
+    return PathBuf::from(name);
+}
+
+auto write_output(ref<str> name, ref<str> contents) -> Result<empty, String> {
+    auto path = PathBuf::from(name);
+    if (auto written = rstd::fs::write(path.as_path(), contents->as_bytes()); !written)
+        return Err(rstd::format("{}: cannot write generated source: {:?}", name, written.unwrap_err()));
+    return Ok(empty {});
+}
+
 auto run(slice<String> args) -> Result<empty, String> {
-    if (args.len() < usize(5))
-        return Err("usage: vui-arb <module> <namespace> <output> <base.arb> [translation.arb...]"_Str);
+    const bool javascript = args.len() > usize(4) && args[usize(4)].as_str() == "--js"_str;
+    const usize first(javascript ? 7 : 4);
+    if (args.len() <= first)
+        return Err("usage: vui-arb <module> <namespace> <output> [--js <specifier> <output.d.ts>] <base.arb> [translation.arb...]"_Str);
     const auto module = args[usize(1)].as_str(), space = args[usize(2)].as_str();
     if (!qualified_valid(module, true) || !qualified_valid(space, false))
         return Err("invalid C++ module or namespace name"_Str);
+    const auto cpp = args[usize(3)].as_str();
+    if (cpp->is_empty())
+        return Err("expected a C++ output path"_Str);
+    const auto source_path = file_identity(cpp);
+    Option<JsBindings> js;
+    Option<PathBuf> types_path;
+    if (javascript) {
+        const auto specifier = args[usize(5)].as_str(), types = args[usize(6)].as_str();
+        if (!js_specifier_valid(specifier))
+            return Err("invalid JS module specifier"_Str);
+        types_path = Some(file_identity(types));
+        if (types->is_empty() || types_path->as_path() == source_path.as_path())
+            return Err("expected distinct C++ and TypeScript outputs"_Str);
+        js = Some(JsBindings(specifier));
+    }
     Vec<Bundle> bundles;
-    for (usize i(4); i < args.len(); ++i) {
+    for (usize i(first); i < args.len(); ++i) {
+        const auto input = file_identity(args[i].as_str());
+        if (input.as_path() == source_path.as_path() || (types_path && input.as_path() == types_path->as_path()))
+            return Err("cannot overwrite an ARB input"_Str);
         auto bundle = rstd_try(read_bundle(args[i].as_str()));
         for (const auto &existing : bundles)
             if (existing.locale == bundle.locale)
                 return Err(rstd::format("{}: duplicate locale '{}'", bundle.source, bundle.locale));
         bundles.push(rstd::move(bundle));
     }
-    auto output = rstd_try(generate(module, space, bundles.as_slice()));
-    auto path = PathBuf::from(args[usize(3)].as_str());
-    if (auto written = rstd::fs::write(path.as_path(), output.as_str()->as_bytes()); !written)
-        return Err(rstd::format("{}: cannot write generated source: {:?}", args[usize(3)], written.unwrap_err()));
-    return Ok(empty {});
+    auto output = rstd_try(generate(module, space, bundles.as_slice(), js ? &*js : nullptr));
+    if (js)
+        rstd_try(write_output(args[usize(6)].as_str(), js->declarations.as_str()));
+    return write_output(cpp, output.as_str());
 }
 }
 

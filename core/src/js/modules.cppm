@@ -1,5 +1,6 @@
 export module vui.js:modules;
 import :engine;
+import :l10n;
 import :native;
 import :hooks;
 import vecjs;
@@ -28,6 +29,8 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
             cx::require(component.render && !component.name.is_empty(), "invalid native component"_str);
             exports.push({ name(component.name), native_tag(component.render) });
         }
+        if (bindings.messages)
+            exports.push(bind_messages(*this, *bindings.messages));
         auto added = bindings.host.install_with(runtime, loader, rstd::move(exports), [this](NativeFunction::Invoke invoke) {
             return page_callback(*this, [invoke](Engine &, vecjs::HostContext context, slice<Value> args) {
                 return invoke(context, args);
@@ -64,7 +67,7 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
     static thread_local const auto ui = parse("vui"_str, R"JS(
         import { jsx, native } from "vui/jsx-runtime"
         import { create, read } from "vui:hooks"
-        export { state, remember, effect } from "vui:hooks"
+        export { state, remember, effect, useLocale } from "vui:hooks"
 
         export const Column = native("Column"), Row = native("Row"), Stack = native("Stack")
         export const Text = native("Text"), Button = native("Button"), Slot = native("Slot")

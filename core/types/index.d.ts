@@ -17,6 +17,12 @@ declare module "vui" {
     read(): T
   }
   export function createLocal<T>(fallback: T): Local<T>
+  export interface LocaleContext {
+    readonly messageLocale: string
+    readonly formatLocale: string
+    readonly layoutDirection: "ltr" | "rtl"
+  }
+  export function useLocale(): LocaleContext
 
   export interface Modifier {
     padding(value: number): Modifier

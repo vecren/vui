@@ -1,6 +1,7 @@
 export module vui.compose:locale;
 import :callables;
 import :compiler;
+import :runtime;
 import :types;
 import vui;
 using namespace rstd::prelude;
@@ -25,6 +26,7 @@ struct LocaleContext {
 
 [[vui::compose]]
 auto current_locale() -> LocaleContext;
+auto read_locale(CompositionContext &scope) -> LocaleContext;
 auto with_locale(LocaleContext locale, Element content) -> Element;
 auto with_locale(LocaleContext locale, Content content) -> Element;
 }

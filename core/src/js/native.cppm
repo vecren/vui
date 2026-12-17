@@ -72,13 +72,55 @@ using vecjs::host::NativeEnum;
 using vecjs::host::NativeCase;
 using vecjs::host::NativeConversion;
 
+struct Message {
+    ref<str> name;
+    unsigned arity;
+    String (*format)(ref<str>, slice<vecjs::Value>);
+
+  private:
+    template <class T>
+    static auto argument(const vecjs::Value &value) -> T {
+        auto decoded = vecjs::host::decode_native<T>(value);
+        if (!decoded)
+            compose::require(false, decoded.unwrap_err());
+        return decoded.unwrap();
+    }
+    template <auto Fn, class... Args, rstd::size_t... I>
+    static constexpr auto bind(ref<str> name, String (*)(ref<str>, Args...), rstd::mtp::index_sequence<I...>) -> Message {
+        return { name, sizeof...(Args), [](ref<str> locale, slice<vecjs::Value> args) {
+            return Fn(locale, argument<Args>(args[usize(I)])...);
+        } };
+    }
+    template <auto Fn, class... Args>
+    static constexpr auto bind(ref<str> name, String (*)(ref<str>, Args...)) -> Message {
+        return bind<Fn>(name, Fn, rstd::mtp::make_index_sequence<sizeof...(Args)> {});
+    }
+
+  public:
+    template <auto Fn>
+    static constexpr auto bind(ref<str> name) -> Message { return bind<Fn>(name, Fn); }
+};
+
+struct MessageBundle {
+    slice<ref<str>> locales;
+    slice<Message> entries;
+};
+
 struct NativeModule {
     vecjs::host::NativeModule host;
     slice<NativeComponent> components {};
+    Option<MessageBundle> messages {};
 
     constexpr NativeModule(vecjs::host::NativeModule host, slice<NativeComponent> components = {})
         : host(host), components(components) {}
     constexpr NativeModule(ref<str> name, slice<NativeComponent> components = {}, slice<NativeFunction> functions = {})
         : host { name, functions }, components(components) {}
 };
+
+// Generated locale tags and message descriptors have static storage.
+inline auto message_module(ref<str> name, slice<ref<str>> locales, slice<Message> entries) -> NativeModule {
+    NativeModule module(name);
+    module.messages = Some(MessageBundle { locales, entries });
+    return module;
+}
 }

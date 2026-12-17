@@ -1,6 +1,7 @@
 module vui.compose;
 import :locale;
 import :compiler;
+import :runtime;
 import :environment;
 import :inputs;
 import :lifecycle;
@@ -14,8 +15,12 @@ auto locale_local() -> const CompositionLocal<StableValue<LocaleContext>> & {
 }
 }
 
+auto read_locale(CompositionContext &scope) -> LocaleContext {
+    return require(scope.read(locale_local())).value().value.clone();
+}
+
 auto current_locale() -> LocaleContext {
-    return snapshot(locale_local()).value().value.clone();
+    return read_locale(*compiler::context());
 }
 
 auto with_locale(LocaleContext locale, Element content) -> Element {

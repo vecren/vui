@@ -1,5 +1,6 @@
 export module vui.js:hooks;
 import :engine;
+import :l10n;
 import vui.compose;
 import vecjs;
 
@@ -121,6 +122,7 @@ auto hooks(Engine &vm) -> Vec<vecjs::HostModuleExport> {
     add("effect"_str, 2, effect);
     add("create"_str, 0, create_local);
     add("read"_str, 2, read_local);
+    add("useLocale"_str, 0, use_locale);
     return exports;
 }
 }

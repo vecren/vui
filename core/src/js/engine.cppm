@@ -44,6 +44,11 @@ struct Engine {
     Option<vecjs::LinkedModuleGraph> linked;
     rstd::rc::Weak<Engine> weak;
     Vec<cx::CompositionLocal<Option<Stored>>> locals;
+    struct Bundle {
+        MessageBundle messages;
+        Vec<Option<Root>> cache;
+    };
+    Vec<Bundle> bundles;
     usize parsed_builtins {};
     bool closed {};
     String cleanup_error;
