@@ -1,5 +1,6 @@
 export module vui.js:widgets;
 import :engine;
+import :native;
 import vui.compose;
 import vecjs;
 
@@ -54,7 +55,7 @@ struct LazyItems {
 };
 }
 
-auto lazy_column(const Props &props) -> cx::Element {
+auto lazy_content(const Props &props) -> cx::LazyContent {
     auto items = rstd::rc::make_rc<LazyItems>(props);
     const auto count = props.engine.get()->length(items->items.value());
     cx::LazyContent content;
@@ -64,6 +65,11 @@ auto lazy_column(const Props &props) -> cx::Element {
                               [items](Index index) mutable {
                                   return items.get()->describe(index);
                               }));
+    return content;
+}
+
+auto lazy_column(const Props &props) -> cx::Element {
+    auto content = lazy_content(props);
     cx::LazyOptions options;
     options.spacing = props.number("spacing"_str, options.spacing);
     options.estimated_extent = props.number("estimatedExtent"_str, options.estimated_extent);
@@ -72,4 +78,8 @@ auto lazy_column(const Props &props) -> cx::Element {
     options.prefetch = props.boolean("prefetch"_str, options.prefetch);
     return cx::lazy_column(rstd::move(options), rstd::move(content));
 }
+}
+
+auto vui::js::NativeProps::lazy_content() const -> compose::LazyContent {
+    return detail::lazy_content(props_);
 }

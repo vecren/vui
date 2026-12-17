@@ -57,6 +57,8 @@ class NativeProps {
     auto boolean(ref<str> name, bool fallback = false) const -> bool;
     auto action(ref<str> name) const -> compose::Action<compose::ComposeResult<empty>()>;
     auto content(ref<str> name = "children"_str) const -> compose::Content;
+    // Uses the same items, item and optional itemKey properties as LazyColumn.
+    auto lazy_content() const -> compose::LazyContent;
 };
 
 using NativeView = auto (*)(const NativeProps &, compose::CompositionContext &) -> compose::Element;
