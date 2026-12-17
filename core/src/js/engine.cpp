@@ -97,6 +97,16 @@ auto Engine::call(Value function, rstd::initializer_list<Value> args) -> Root {
     return pin(checked(execution, "JS callback threw"_str));
 }
 
+auto Engine::call_action(Value function, rstd::initializer_list<Value> args) -> cx::ComposeResult<empty> {
+    try {
+        call(rstd::move(function), args);
+        return Ok(empty {});
+    } catch (cx::ComposeError &failure) {
+        failure.stage = cx::ComposeStage::Action;
+        return Err(rstd::move(failure));
+    }
+}
+
 auto Engine::checked(const vecjs::Execution &execution, ref<str> operation) -> Value {
     auto &completion = execution.completion();
     auto result = completion.value() ? *completion.value() : Value {};
@@ -162,13 +172,7 @@ auto Props::bind_action(ref<str> property, Value function) const -> cx::Action<c
     if (!engine.get()->callable(function))
         error(rstd::format("expected a function for {}", property));
     return [owner = engine.clone(), callback = engine.get()->pin(function)]() mutable -> cx::ComposeResult<empty> {
-        try {
-            owner.get()->call(callback.value(), {});
-            return Ok(empty {});
-        } catch (cx::ComposeError &failure) {
-            failure.stage = cx::ComposeStage::Action;
-            return Err(rstd::move(failure));
-        }
+        return owner.get()->call_action(callback.value(), {});
     };
 }
 

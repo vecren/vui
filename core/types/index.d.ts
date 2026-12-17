@@ -31,6 +31,15 @@ declare module "vui" {
   }
   export function modifier(): Modifier
 
+  export interface ContextMenuEvent {
+    /** Logical coordinates relative to the window. */
+    readonly x: number
+    readonly y: number
+    /** Logical coordinates relative to the receiving node. */
+    readonly localX: number
+    readonly localY: number
+    readonly keyboard: boolean
+  }
   export interface LayoutProps {
     key?: Key
     width?: number
@@ -38,22 +47,41 @@ declare module "vui" {
     gap?: number
     padding?: number
     modifier?: Modifier
+    /** Return false to offer the request to an ancestor. */
+    onContextMenu?: (event: ContextMenuEvent) => boolean | void
   }
   export interface ContainerProps extends LayoutProps {
+    /** Cycle through focusable descendants with Up, Down, Home and End. */
+    role?: "menu"
     children?: Content
   }
   export function Column(props: ContainerProps): Element
   export function Row(props: ContainerProps): Element
   export function Stack(props: ContainerProps): Element
+  export function ScrollView(props: ContainerProps & { children: Element, fitHeight?: boolean }): Element
+  export function PopupHost(props: { children: Element }): Element
+  export interface PopupProps {
+    /** A point in window coordinates. Omit to center the panel. */
+    position?: { readonly x: number, readonly y: number }
+    inset?: number
+    modal?: boolean
+    focusFirst?: boolean
+    dismissOnWindowBlur?: boolean
+    onDismiss: () => void
+    children: Element
+  }
+  /** Render a single panel inside PopupHost. The caller controls its lifetime. */
+  export function Popup(props: PopupProps): Element
   export interface TextProps extends LayoutProps {
     size?: number
     children: string | number
   }
   export function Text(props: TextProps): Element
   export type ButtonProps = LayoutProps & {
+    role?: "menuitem"
     enabled?: boolean
     onClick: () => void
-  } & ({ label: string, children?: never } | { children: string, label?: never })
+  } & ({ label: string, children?: Element } | { children: string, label?: never })
   export function Button(props: ButtonProps): Element
   export function Slot(props: { children: () => Element }): Element
   export interface LazyColumnProps<T> extends LayoutProps {

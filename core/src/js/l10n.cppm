@@ -10,22 +10,8 @@ using namespace rstd::literals;
 
 namespace vui::js::detail {
 namespace {
-auto record(Engine &vm, auto populate) -> Root {
-    auto &heap = vm.runtime.heap();
-    auto created = heap.make_object();
-    cx::require(created.is_ok(), "cannot create localization object"_str);
-    auto object = created.unwrap();
-    auto id = object.value().as_Object().id;
-    populate([&](ref<str> key, Value value) {
-        cx::require(heap.define_data_property(id, { name(key), rstd::move(value), false, true, false }).unwrap_or(false),
-                    "cannot define localization property"_str);
-    });
-    cx::require(heap.prevent_extensions(id).unwrap_or(false), "cannot freeze localization object"_str);
-    return object;
-}
-
 auto messages(Engine &vm, MessageBundle bundle, ref<str> locale) -> Root {
-    return record(vm, [&](auto define) {
+    return frozen_record(vm, [&](auto define) {
         for (auto entry : bundle.entries) {
             cx::require(entry.format && !entry.name.is_empty(), "invalid message descriptor"_str);
             if (!entry.arity) {
@@ -45,7 +31,7 @@ auto messages(Engine &vm, MessageBundle bundle, ref<str> locale) -> Root {
 auto use_locale(Engine &vm, slice<Value> args) -> Value {
     cx::require(args.is_empty(), "useLocale expects no arguments"_str);
     auto locale = cx::read_locale(*cx::compiler::context());
-    auto object = record(vm, [&](auto define) {
+    auto object = frozen_record(vm, [&](auto define) {
         define("messageLocale"_str, Value::String(name(locale.message_locale.as_str())));
         define("formatLocale"_str, Value::String(name(locale.format_locale.as_str())));
         auto rtl = locale.layout_direction == cx::LayoutDirection::RightToLeft;

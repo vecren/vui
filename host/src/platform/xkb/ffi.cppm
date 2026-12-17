@@ -10,10 +10,12 @@ inline constexpr auto alias_XKB_KEY_Down = XKB_KEY_Down;
 inline constexpr auto alias_XKB_KEY_End = XKB_KEY_End;
 inline constexpr auto alias_XKB_KEY_Escape = XKB_KEY_Escape;
 inline constexpr auto alias_XKB_KEY_F4 = XKB_KEY_F4;
+inline constexpr auto alias_XKB_KEY_F10 = XKB_KEY_F10;
 inline constexpr auto alias_XKB_KEY_Home = XKB_KEY_Home;
 inline constexpr auto alias_XKB_KEY_ISO_Left_Tab = XKB_KEY_ISO_Left_Tab;
 inline constexpr auto alias_XKB_KEY_KP_Enter = XKB_KEY_KP_Enter;
 inline constexpr auto alias_XKB_KEY_Left = XKB_KEY_Left;
+inline constexpr auto alias_XKB_KEY_Menu = XKB_KEY_Menu;
 inline constexpr auto alias_XKB_KEY_Page_Down = XKB_KEY_Page_Down;
 inline constexpr auto alias_XKB_KEY_Page_Up = XKB_KEY_Page_Up;
 inline constexpr auto alias_XKB_KEY_Return = XKB_KEY_Return;
@@ -41,10 +43,12 @@ inline constexpr auto alias_XKB_MOD_NAME_SHIFT = XKB_MOD_NAME_SHIFT;
 #undef XKB_KEY_End
 #undef XKB_KEY_Escape
 #undef XKB_KEY_F4
+#undef XKB_KEY_F10
 #undef XKB_KEY_Home
 #undef XKB_KEY_ISO_Left_Tab
 #undef XKB_KEY_KP_Enter
 #undef XKB_KEY_Left
+#undef XKB_KEY_Menu
 #undef XKB_KEY_Page_Down
 #undef XKB_KEY_Page_Up
 #undef XKB_KEY_Return
@@ -89,10 +93,12 @@ inline constexpr auto XKB_KEY_Down = alias_XKB_KEY_Down;
 inline constexpr auto XKB_KEY_End = alias_XKB_KEY_End;
 inline constexpr auto XKB_KEY_Escape = alias_XKB_KEY_Escape;
 inline constexpr auto XKB_KEY_F4 = alias_XKB_KEY_F4;
+inline constexpr auto XKB_KEY_F10 = alias_XKB_KEY_F10;
 inline constexpr auto XKB_KEY_Home = alias_XKB_KEY_Home;
 inline constexpr auto XKB_KEY_ISO_Left_Tab = alias_XKB_KEY_ISO_Left_Tab;
 inline constexpr auto XKB_KEY_KP_Enter = alias_XKB_KEY_KP_Enter;
 inline constexpr auto XKB_KEY_Left = alias_XKB_KEY_Left;
+inline constexpr auto XKB_KEY_Menu = alias_XKB_KEY_Menu;
 inline constexpr auto XKB_KEY_Page_Down = alias_XKB_KEY_Page_Down;
 inline constexpr auto XKB_KEY_Page_Up = alias_XKB_KEY_Page_Up;
 inline constexpr auto XKB_KEY_Return = alias_XKB_KEY_Return;

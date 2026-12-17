@@ -49,6 +49,7 @@ enum class FocusRequestStatus { Applied,
                                 Rejected,
                                 Cancelled,
                                 Pending };
+enum class FocusRequestTarget { Node, FirstDescendant };
 struct ScopeRestore;
 using ScopeId = Identity<struct ScopeTag>;
 using FocusRequestId = Identity<struct FocusRequestTag>;
@@ -127,6 +128,7 @@ class InputScopes {
         Option<ScopeId> scope;
         BindingGuard guard;
         Serial mount {};
+        FocusRequestTarget kind;
     };
     UiDocument &document_;
     Serial owner_ { new_session() }, next_ { 1 };
@@ -265,7 +267,8 @@ class InputScopes {
         }
         return Ok(empty {});
     }
-    auto request(UiId target, Option<ScopeId> scope, BindingGuard guard) -> Result<FocusRequestId, InputError> {
+    auto request(UiId target, Option<ScopeId> scope, BindingGuard guard, FocusRequestTarget kind)
+        -> Result<FocusRequestId, InputError> {
         if (closed_)
             return Err(InputError::Unavailable);
         if (!document_.valid(target) || !guard.alive() || (scope.is_some() && !find(*scope)))
@@ -274,7 +277,7 @@ class InputScopes {
             return Err(InputError::Limit);
         FocusRequestId id { owner_, static_cast<Index>(next_), next_++ };
         auto mount = document_.mount_state(target).unwrap();
-        requests_.push({ id, target, scope, guard, mount.mounted ? mount.generation : 0 });
+        requests_.push({ id, target, scope, guard, mount.mounted ? mount.generation : 0, kind });
         document_.bindings().wake();
         return Ok(id);
     }
@@ -411,7 +414,7 @@ class InputScopes {
                                                       input_descendant(snapshot, scope->root, request.target)));
             Option<InputError> error;
             if (alive && valid) {
-                auto result = apply(request.target, scope ? Some(UiId(scope->root)) : None<UiId>());
+                auto result = apply(request.target, scope ? Some(UiId(scope->root)) : None<UiId>(), request.kind);
                 if (result.is_err())
                     error = Some(result.unwrap_err());
             } else if (alive)

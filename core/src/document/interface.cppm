@@ -1061,6 +1061,11 @@ class UiDocument {
             callback(value.relative);
         });
     }
+    auto on_layout_changed(UiId source, auto callback) -> Result<Binding, UiError> {
+        return observe_geometry(source, source, {}, true, [callback = rstd::move(callback)](const DocumentGeometryValue &value) mutable {
+            callback(value.coordinates);
+        });
+    }
     auto on_modifier_layout_changed(UiId source, NodeStateKey role, auto callback) -> Result<Binding, UiError> {
         return observe_geometry(source, source, Some(role), true, [callback = rstd::move(callback)](const DocumentGeometryValue &value) mutable {
             callback(value.coordinates);

@@ -26,7 +26,10 @@ auto Engine::component(Value function, Value props) -> cx::Element {
     });
 }
 
-auto Props::styled(cx::Element value) const -> cx::Element {
+auto Props::styled(cx::Element value, cx::CompositionContext &scope) const -> cx::Element {
+    auto request = get("onContextMenu"_str);
+    if (!request.is_Undefined())
+        value = with_context_menu(rstd::move(value), *this, rstd::move(request), scope);
     if (!get("width"_str).is_Undefined())
         value = rstd::move(value).width(number("width"_str));
     if (!get("height"_str).is_Undefined())
@@ -103,26 +106,57 @@ struct Render {
         }
         if (tag == name("LazyColumn"_str))
             return cx::component<LazyColumnTag>(rstd::move(identity),
-                                                [props = rstd::move(props)](cx::CompositionContext &) {
-                                                    return props.styled(lazy_column(props));
+                                                [props = rstd::move(props)](cx::CompositionContext &scope) {
+                                                    return props.styled(lazy_column(props), scope);
                                                 });
+        if (tag == name("Text"_str))
+            return props.styled(text_element(props.label(), props.number("size"_str, 14)), scope).identity(rstd::move(identity));
+        auto single = [&](Value body) {
+            cx::require(body.is_Object() && !vm.runtime.heap().is_array(body).unwrap_or(false),
+                        "expected one child element"_str);
+            return node(body, depth);
+        };
+        auto body = props.get("children"_str);
+        if (tag == name("PopupHost"_str))
+            return cx::window_popup_host(single(body)).identity(rstd::move(identity));
+        if (tag == name("Popup"_str))
+            return popup(single(body), props, scope).identity(rstd::move(identity));
+        auto role = props.get("role"_str);
         auto build = [&]() -> cx::Element {
-            if (tag == name("Text"_str))
-                return text_element(props.label(), props.number("size"_str, 14));
             if (tag == name("Button"_str)) {
-                auto label = props.label();
                 auto enabled = props.boolean("enabled"_str, true);
-                return cx::button(label.as_str(), props.click(), {}, { .activation_enabled = enabled });
+                const bool item = !role.is_Undefined();
+                cx::require(!item || (role.is_String() && role.as_String().value == name("menuitem"_str)),
+                            "unsupported button role"_str);
+                const ButtonOptions options { .focus_on_press = item, .activation_enabled = enabled };
+                auto title = props.get("label"_str);
+                cx::require(!body.is_Object() || title.is_String(), "custom button content requires a label"_str);
+                auto label = vm.text(title.is_Undefined() ? body : title);
+                auto button = body.is_Object()
+                    ? cx::button(single(body).hit_test_visible(false), props.click(), {}, options)
+                    : cx::button(label.as_str(), props.click(), {}, options);
+                if (item)
+                    return cx::menu_item(rstd::move(button).style(NodeStyleBuilder {}.enabled(enabled).build()), rstd::move(label));
+                if (body.is_Object())
+                    return rstd::move(button).behavior(cx::semantics({ .label = Some(rstd::move(label)) }));
+                return button;
             }
+            if (tag == name("ScrollView"_str))
+                return cx::scroll_view(single(body), { .viewport_layout = { .fit_height = props.boolean("fitHeight"_str, false) } });
             if (tag == name("Column"_str))
-                return cx::column(children(props.get("children"_str), depth));
+                return cx::column(children(body, depth));
             if (tag == name("Row"_str))
-                return cx::row(children(props.get("children"_str), depth));
+                return cx::row(children(body, depth));
             if (tag == name("Stack"_str))
-                return cx::stack(children(props.get("children"_str), depth));
+                return cx::stack(children(body, depth));
             error(rstd::format("unknown JSX tag {}", tag.to_utf8_lossy().as_str()));
         };
-        return props.styled(build()).identity(rstd::move(identity));
+        auto element = props.styled(build(), scope);
+        if (!role.is_Undefined() && tag != name("Button"_str)) {
+            cx::require(role.is_String() && role.as_String().value == name("menu"_str), "unsupported container role"_str);
+            element = cx::menu_navigation(rstd::move(element));
+        }
+        return rstd::move(element).identity(rstd::move(identity));
     }
 
     auto node(Value value, unsigned depth) -> cx::Element {

@@ -65,6 +65,7 @@ struct Engine {
     auto checked(const vecjs::Execution &execution, ref<str> operation) -> Value;
     auto resolve(ref<str> symbol) -> Root;
     auto call(Value function, rstd::initializer_list<Value> args) -> Root;
+    auto call_action(Value function, rstd::initializer_list<Value> args) -> cx::ComposeResult<empty>;
     auto text(Value value, unsigned depth = 0) -> String;
     auto render(Value value, cx::CompositionContext &scope) -> cx::Element;
     auto component(Value function, Value props) -> cx::Element;
@@ -73,6 +74,20 @@ struct Engine {
     void install(rstd::initializer_list<NativeModule> modules);
     void evaluate(Result<vecjs::ModuleId, vecjs::host::ModuleLoadFailure> loaded, bool trusted_package);
 };
+
+auto frozen_record(Engine &vm, auto populate) -> Root {
+    auto &heap = vm.runtime.heap();
+    auto created = heap.make_object();
+    cx::require(created.is_ok(), "cannot create JS object"_str);
+    auto object = created.unwrap();
+    auto id = object.value().as_Object().id;
+    populate([&](ref<str> key, Value value) {
+        cx::require(heap.define_data_property(id, { name(key), rstd::move(value), false, true, false }).unwrap_or(false),
+                    "cannot define JS property"_str);
+    });
+    cx::require(heap.prevent_extensions(id).unwrap_or(false), "cannot freeze JS object"_str);
+    return object;
+}
 
 template <class F>
 auto page_callback(Engine &vm, F function) {
@@ -116,7 +131,7 @@ struct Props {
     auto bind_action(ref<str> property, Value function) const -> cx::Action<cx::ComposeResult<empty>()>;
     auto content(ref<str> name = "children"_str) const -> cx::Content;
     auto bind_content(Value child) const -> cx::Content;
-    auto styled(cx::Element value) const -> cx::Element;
+    auto styled(cx::Element value, cx::CompositionContext &scope) const -> cx::Element;
 };
 
 [[noreturn]] void error(String message);

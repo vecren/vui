@@ -34,6 +34,8 @@ export import :split_view;
 export import :slider;
 export import :range_slider;
 export import :popup;
+export import :context_request;
+export import :menu_navigation;
 export import :constraints;
 export import :flow_row;
 export import :intrinsic_layout;

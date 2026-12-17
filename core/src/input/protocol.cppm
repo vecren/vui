@@ -1,6 +1,7 @@
 export module vui:input.protocol;
 import :diagnostics;
 import :text.types;
+import :types;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -134,13 +135,25 @@ enum class Key {
     Back,
     Cancel,
     Close,
-    Exit
+    Exit,
+    F10,
+    Menu
 };
 enum class ScrollUnit { Pixels,
                         Lines };
 struct Modifiers {
     bool shift {}, control {}, alt {}, meta {};
     auto operator==(const Modifiers &) const -> bool = default;
+};
+enum class ContextMenuTrigger { Press,
+                                Release };
+struct ContextMenuRequest {
+    // Logical coordinates in the window and in the receiving node.
+    Point position;
+    Point local;
+    bool keyboard {};
+    Transform local_to_window;
+    auto window_position(Point local_point) const -> Point { return local_to_window.map(local_point); }
 };
 using DeviceId = Serial;
 using SequenceId = Serial;

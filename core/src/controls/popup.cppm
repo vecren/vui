@@ -7,7 +7,8 @@ using rstd::rc::Rc;
 export namespace vui {
 enum class PopupCloseReason { Escape,
                               OutsidePress,
-                              SystemBack };
+                              SystemBack,
+                              WindowFocusLost };
 enum class EscapePolicy { Ignore,
                           RequestClose };
 enum class OutsidePressPolicy { Ignore,
@@ -18,6 +19,7 @@ struct PopupInputOptions {
     // An omitted boundary inherits the modal setting.
     Option<FocusBoundary> focus;
     Option<PointerBoundary> pointer;
+    bool focus_first {}, dismiss_on_window_blur {};
     auto focus_boundary(bool modal) const -> FocusBoundary {
         if (focus)
             return *focus;
@@ -48,7 +50,7 @@ class Popup {
         UiSession &session;
         UiId root, content, host;
         PopupOptions options;
-        Binding lifetime, focus_lifetime;
+        Binding lifetime, focus_lifetime, window_focus;
         Binding key_bubble, key_target, outside, global_outside_capture, global_outside_target;
         InputScopeRegistration scope;
         FocusBookmark bookmark;
@@ -60,6 +62,7 @@ class Popup {
             : session(s), root(r), content(c), options(o), lifetime(s.document().bindings().make()), owns_root(owned) {}
         auto connect() -> Result<empty, ControlError>;
         auto connect_outside() -> Result<empty, ControlError>;
+        auto observe_window() -> Result<Binding, ControlError>;
         auto configure(PopupOptions) -> Result<empty, ControlError>;
         auto replace_content(UiId) -> Result<empty, ControlError>;
         auto open() -> Result<empty, ControlError>;

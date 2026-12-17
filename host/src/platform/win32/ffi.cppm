@@ -61,12 +61,14 @@ inline constexpr auto alias_SW_SHOWNORMAL = SW_SHOWNORMAL;
 inline constexpr auto alias_TME_LEAVE = TME_LEAVE;
 inline constexpr auto alias_TME_NONCLIENT = TME_NONCLIENT;
 inline constexpr auto alias_UNICODE_NOCHAR = UNICODE_NOCHAR;
+inline constexpr auto alias_VK_APPS = VK_APPS;
 inline constexpr auto alias_VK_BACK = VK_BACK;
 inline constexpr auto alias_VK_CONTROL = VK_CONTROL;
 inline constexpr auto alias_VK_DELETE = VK_DELETE;
 inline constexpr auto alias_VK_DOWN = VK_DOWN;
 inline constexpr auto alias_VK_END = VK_END;
 inline constexpr auto alias_VK_ESCAPE = VK_ESCAPE;
+inline constexpr auto alias_VK_F10 = VK_F10;
 inline constexpr auto alias_VK_HOME = VK_HOME;
 inline constexpr auto alias_VK_LEFT = VK_LEFT;
 inline constexpr auto alias_VK_LWIN = VK_LWIN;
@@ -183,12 +185,14 @@ inline constexpr auto alias_XBUTTON2 = XBUTTON2;
 #undef TME_LEAVE
 #undef TME_NONCLIENT
 #undef UNICODE_NOCHAR
+#undef VK_APPS
 #undef VK_BACK
 #undef VK_CONTROL
 #undef VK_DELETE
 #undef VK_DOWN
 #undef VK_END
 #undef VK_ESCAPE
+#undef VK_F10
 #undef VK_HOME
 #undef VK_LEFT
 #undef VK_LWIN
@@ -394,12 +398,14 @@ inline constexpr auto SW_SHOWNORMAL = alias_SW_SHOWNORMAL;
 inline constexpr auto TME_LEAVE = alias_TME_LEAVE;
 inline constexpr auto TME_NONCLIENT = alias_TME_NONCLIENT;
 inline constexpr auto UNICODE_NOCHAR = alias_UNICODE_NOCHAR;
+inline constexpr auto VK_APPS = alias_VK_APPS;
 inline constexpr auto VK_BACK = alias_VK_BACK;
 inline constexpr auto VK_CONTROL = alias_VK_CONTROL;
 inline constexpr auto VK_DELETE = alias_VK_DELETE;
 inline constexpr auto VK_DOWN = alias_VK_DOWN;
 inline constexpr auto VK_END = alias_VK_END;
 inline constexpr auto VK_ESCAPE = alias_VK_ESCAPE;
+inline constexpr auto VK_F10 = alias_VK_F10;
 inline constexpr auto VK_HOME = alias_VK_HOME;
 inline constexpr auto VK_LEFT = alias_VK_LEFT;
 inline constexpr auto VK_LWIN = alias_VK_LWIN;

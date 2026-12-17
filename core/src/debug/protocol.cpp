@@ -16,12 +16,12 @@ constexpr auto modern = "2026-07-28"_str;
 constexpr auto legacy = "2025-11-25"_str;
 constexpr auto max_reply_bytes = usize(2 * 1024 * 1024);
 constexpr Name roles[] = {
-    "generic"_str, "text"_str, "button"_str, "slider"_str, "textField"_str, "scrollArea"_str, "dialog"_str, "switch"_str, "image"_str, "radioButton"_str, "checkbox"_str, "progressBar"_str, "tab"_str, "tabList"_str, "link"_str, "comboBox"_str
+    "generic"_str, "text"_str, "button"_str, "slider"_str, "textField"_str, "scrollArea"_str, "dialog"_str, "switch"_str, "image"_str, "radioButton"_str, "checkbox"_str, "progressBar"_str, "tab"_str, "tabList"_str, "link"_str, "comboBox"_str, "menu"_str, "menuItem"_str
 };
 constexpr Name actions[] = {
     "activate"_str, "increment"_str, "decrement"_str, "scrollForward"_str, "scrollBackward"_str, "focus"_str, "scrollToPosition"_str, "longPress"_str
 };
-static_assert(sizeof(roles) / sizeof(Name) == unsigned(SemanticsRole::ComboBox) + 1);
+static_assert(sizeof(roles) / sizeof(Name) == unsigned(SemanticsRole::MenuItem) + 1);
 static_assert(sizeof(actions) / sizeof(Name) == unsigned(SemanticsAction::LongPress) + 1);
 struct Definition {
     Tool tool;

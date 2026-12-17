@@ -108,6 +108,7 @@ struct MacosWindow {
     MacosGeometry dimensions;
     MacosDecoration decoration { MacosDecoration::System };
     bool cancelling_text {}, pointer_inside {}, focused {}, window_drag_press {}, caption_clicked {};
+    bool control_click {};
     NSEvent *pending_window_drag {};
     MacosWindow *retired_next {};
     void *retired_owner {};
@@ -233,6 +234,14 @@ struct MacosWindow {
         event.y = point.y;
         event.modifiers = modifiers(native.modifierFlags);
         event.button = int(native.buttonNumber);
+        if (native.type == NSEventTypeLeftMouseDown)
+            control_click = (native.modifierFlags & NSEventModifierFlagControl) != 0;
+        // The modifier may be released before the mouse button.
+        if (control_click && (native.type == NSEventTypeLeftMouseDown || native.type == NSEventTypeLeftMouseUp)) {
+            event.button = 1;
+            if (native.type == NSEventTypeLeftMouseUp)
+                control_click = false;
+        }
         if (!pointer_inside && kind != MacosEventKind::Leave) {
             pointer_inside = true;
             MacosEvent entered = event;
@@ -249,6 +258,7 @@ struct MacosWindow {
         if (!value) {
             clear_window_drag();
             caption_clicked = false;
+            control_click = false;
             cancel_text();
         }
         focused = value;

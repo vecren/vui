@@ -104,6 +104,10 @@ auto Win32Window::key(ffi::WPARAM value) -> Key {
         return Key::Backspace;
     case ffi::VK_DELETE:
         return Key::Delete;
+    case ffi::VK_F10:
+        return Key::F10;
+    case ffi::VK_APPS:
+        return Key::Menu;
     default:
         return Key::Unknown;
     }

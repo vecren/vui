@@ -138,7 +138,7 @@ auto valid_description(SemanticsRole role, SemanticsLiveRegion live_region, unsi
                        const Option<SemanticsProgress> &progress) -> bool {
     constexpr auto valid_actions = long_press_action * 2u - 1u;
     const auto allowed_actions = role == SemanticsRole::ProgressBar ? focus_action : valid_actions;
-    return static_cast<unsigned>(role) <= static_cast<unsigned>(SemanticsRole::ComboBox) &&
+    return static_cast<unsigned>(role) <= static_cast<unsigned>(SemanticsRole::MenuItem) &&
            static_cast<unsigned>(live_region) <= static_cast<unsigned>(SemanticsLiveRegion::Assertive) &&
            !(actions & ~allowed_actions) && (!progress || valid_progress(*progress));
 }
@@ -489,7 +489,8 @@ auto Semantics::snapshot_impl(bool inspect, Vec<SemanticsOmission> *omissions) c
                 auto independent = value.actions || value.role == SemanticsRole::Dialog ||
                                    value.role == SemanticsRole::ProgressBar || value.role == SemanticsRole::Tab ||
                                    value.role == SemanticsRole::TabList || value.role == SemanticsRole::Link ||
-                                   value.role == SemanticsRole::ComboBox ||
+                                   value.role == SemanticsRole::ComboBox || value.role == SemanticsRole::Menu ||
+                                   value.role == SemanticsRole::MenuItem ||
                                    value.live_region != SemanticsLiveRegion::None || value.merge_descendants;
                 if (merge.is_some() && !independent) {
                     omit(SemanticsOmissionReason::Merged);

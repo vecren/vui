@@ -9,6 +9,8 @@ auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::E
     if (session.set_frame_waker(window.event_waker()).is_err()) {
         return Err(gpu::Error { gpu::Stage::State });
     }
+    session.input().set_context_menu_trigger(window.backend() == WindowBackend::Win32 ? ContextMenuTrigger::Release
+                                                                                     : ContextMenuTrigger::Press);
     session.input().set_native_capture(
         [&window](PointerKind kind, bool enabled) {
             return window.capture(kind, enabled);

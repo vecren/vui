@@ -716,6 +716,16 @@ auto UiDocument::dispatch_text_layout_callbacks(const UiUpdate &snapshot) -> Res
 
 namespace {
 auto observed_geometry(const UiUpdate &snapshot, const DocumentGeometryObserver &observer) -> DocumentGeometryValue {
+    if (observer.coordinates && !observer.role) {
+        auto *node = snapshot.get(observer.source);
+        auto transform = snapshot.local_to_surface(observer.source);
+        if (!node || !transform)
+            return {};
+        auto bounds = node->layout_bounds;
+        Size size { bounds.width, bounds.height };
+        auto visible = visible_surface_bounds(snapshot, observer.source, bounds, {});
+        return { {}, Some(ModifierCoordinates { size, size, {}, *transform, rstd::move(visible), node->mount_generation }) };
+    }
     if (!observer.role)
         return { relative_geometry(snapshot, observer.source, observer.reference), {} };
     auto coordinates = modifier_coordinates(snapshot, observer.source, *observer.role);

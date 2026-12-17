@@ -71,6 +71,7 @@ class EventContext {
     void prevent_default() { prevented_ = true; }
     auto default_prevented() const -> bool { return prevented_; }
     auto hit_within() const -> bool;
+    auto context_menu_request() const -> Option<ContextMenuRequest>;
     auto capture_pointer(PointerCaptureMode mode = PointerCaptureMode::Routed) -> Result<empty, InputError>;
     auto release_pointer() -> Result<empty, InputError>;
     // Suppress cursor-based focus clearing for this PointerDown. Explicit focus requests still apply.
@@ -171,7 +172,7 @@ class EventRouter {
         SequenceId sequence {};
         Serial capture_registration {};
         Vec<PointerRecipient> recipients;
-        bool contact {}, claimed {}, relinquished {};
+        bool contact {}, claimed {}, relinquished {}, context_click {};
         SampleTime sample_time;
         NativeCaptureResult native_capture { NativeCaptureResult::Unsupported };
         bool inside_window { true };
@@ -290,6 +291,7 @@ class EventRouter {
     Serial focus_revision_ {};
     InputMode input_mode_ { InputMode::Keyboard };
     AutoClearFocusBehavior auto_clear_focus_ { AutoClearFocusBehavior::Default };
+    ContextMenuTrigger context_menu_trigger_ { ContextMenuTrigger::Press };
     bool focus_captured_ {}, focus_dirty_ {};
     FocusOrigin focus_origin_ { FocusOrigin::Programmatic };
     bool retain_pointer_focus_ {};
@@ -446,7 +448,7 @@ class EventRouter {
     auto navigate_focus(Option<UiId> target, FocusDirection direction) -> Result<empty, InputError>;
     auto focus_accepted(UiId id) -> bool;
     auto focus_retention_boundary(const InputSnapshot &snapshot, UiId target) const -> UiId;
-    auto focus_neighbor(FocusDirection direction, bool wrap) -> Option<UiId>;
+    auto focus_neighbor(FocusDirection direction, bool wrap, Option<UiId> within = {}) -> Option<UiId>;
     auto spatial_focus_neighbor(FocusDirection direction) -> Option<UiId>;
     auto focus_provider(UiId root) -> FocusSearchProvider *;
     auto enclosing_focus_provider(UiId origin, Option<UiId> neighbor, Option<UiId> after = {}) -> FocusSearchProvider *;
@@ -922,6 +924,7 @@ class EventRouter {
     void clear_modifier_focus_target(UiId id, NodeStateKey role);
     auto move_focus(bool backwards) -> Result<empty, InputError>;
     auto move_focus(FocusDirection direction) -> Result<empty, InputError>;
+    auto move_focus_within(UiId root, FocusStep step) -> Result<empty, InputError>;
     template <class Extend, class Release, class Accepts>
     auto on_focus_search(UiId root, Extend extend, Release release, Accepts accepts) -> Result<Binding, InputError> {
         if (closed_)
@@ -962,6 +965,7 @@ class EventRouter {
     auto input_mode() const -> InputMode { return input_mode_; }
     auto auto_clear_focus_behavior() const -> AutoClearFocusBehavior { return auto_clear_focus_; }
     void set_auto_clear_focus_behavior(AutoClearFocusBehavior behavior) { auto_clear_focus_ = behavior; }
+    void set_context_menu_trigger(ContextMenuTrigger trigger) { context_menu_trigger_ = trigger; }
     auto capture_focus(UiId target) -> Result<empty, InputError> { return change_focus_capture(target, true); }
     auto free_focus(UiId target) -> Result<empty, InputError> { return change_focus_capture(target, false); }
     template <class F>
@@ -990,10 +994,12 @@ class EventRouter {
     auto set_scope_options(const InputScopeRegistration &scope, InputScopeOptions options)
         -> Result<empty, InputError>;
     auto pointer_scope_allows(UiId target) const -> bool;
-    auto focus_when_ready(UiId target, Option<ScopeId> scope, BindingGuard guard)
+    auto focus_when_ready(UiId target, Option<ScopeId> scope, BindingGuard guard,
+                          FocusRequestTarget kind = FocusRequestTarget::Node)
         -> Result<FocusRequestId, InputError>;
-    auto focus_when_ready(UiId target, ScopeId scope, BindingGuard guard) -> Result<FocusRequestId, InputError> {
-        return scopes_.request(target, Some(scope), guard);
+    auto focus_when_ready(UiId target, ScopeId scope, BindingGuard guard,
+                          FocusRequestTarget kind = FocusRequestTarget::Node) -> Result<FocusRequestId, InputError> {
+        return focus_when_ready(target, Some(scope), guard, kind);
     }
     auto bookmark_focus() const -> FocusBookmark;
     auto restore_focus(const FocusBookmark &bookmark) -> Result<bool, InputError>;

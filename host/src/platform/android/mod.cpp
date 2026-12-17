@@ -146,6 +146,7 @@ auto accessibility_class(SemanticsRole role) -> const char * {
     case SemanticsRole::Text:
     case SemanticsRole::Link:
         return "android.widget.TextView";
+    case SemanticsRole::MenuItem:
     case SemanticsRole::Button:
         return "android.widget.Button";
     case SemanticsRole::Slider:
@@ -168,6 +169,8 @@ auto accessibility_class(SemanticsRole role) -> const char * {
         return "android.widget.ProgressBar";
     case SemanticsRole::TabList:
         return "android.widget.TabWidget";
+    case SemanticsRole::Menu:
+        return "android.widget.ListView";
     case SemanticsRole::ComboBox:
         return "android.widget.Spinner";
     default:

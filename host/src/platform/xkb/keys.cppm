@@ -41,6 +41,10 @@ inline auto key_from_symbol(rstd::uint32_t symbol) -> Key {
         return Key::Delete;
     case ffi::XKB_KEY_F4:
         return Key::F4;
+    case ffi::XKB_KEY_F10:
+        return Key::F10;
+    case ffi::XKB_KEY_Menu:
+        return Key::Menu;
     case ffi::XKB_KEY_XF86Back:
         return Key::Back;
     case ffi::XKB_KEY_Cancel:

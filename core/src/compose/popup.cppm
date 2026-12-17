@@ -18,6 +18,12 @@ struct PopupAnchorWidth {
     Option<Scalar> maximum;
     friend auto operator==(const PopupAnchorWidth &, const PopupAnchorWidth &) -> bool = default;
 };
+struct PopupPointPlacement {
+    // Window coordinates in logical pixels, independent of the host's offset.
+    Point position;
+    bool right_to_left {};
+    friend auto operator==(const PopupPointPlacement &, const PopupPointPlacement &) -> bool = default;
+};
 
 struct PopupPlacement {
     NodeRef anchor;
@@ -37,6 +43,7 @@ struct PopupOptions {
     Color backdrop { 0, 0, 0, .28f };
     Insets content_insets;
     Option<PopupPlacement> placement;
+    Option<PopupPointPlacement> point_placement;
     PopupInputOptions input;
     PopupPresentation presentation { PopupPresentation::Inline };
     PopupOptions() = default;
@@ -46,7 +53,7 @@ struct PopupOptions {
           parent_scope(other.parent_scope), restore_focus(other.restore_focus), escape(other.escape),
           outside_press(other.outside_press), backdrop(other.backdrop), content_insets(other.content_insets),
           placement(other.placement.is_some() ? Some(PopupPlacement(*other.placement)) : None<PopupPlacement>()),
-          input(other.input), presentation(other.presentation) {}
+          point_placement(other.point_placement), input(other.input), presentation(other.presentation) {}
     PopupOptions(PopupOptions &&) = default;
     auto operator=(PopupOptions other) -> PopupOptions & {
         modal = other.modal;
@@ -58,6 +65,7 @@ struct PopupOptions {
         backdrop = other.backdrop;
         content_insets = other.content_insets;
         placement = rstd::move(other.placement);
+        point_placement = other.point_placement;
         input = other.input;
         presentation = other.presentation;
         return *this;

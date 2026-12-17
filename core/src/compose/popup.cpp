@@ -12,6 +12,27 @@ struct PopupPositionState {
     Option<Action<Point(Rect, Rect, Size)>> calculate;
     Option<Rect> anchor;
     Option<PopupAnchorWidth> match_width;
+    Option<PopupPointPlacement> point;
+    Option<Transform> from_window;
+
+    auto location(Rect area, Size content) const -> Option<Point> {
+        if (point && from_window) {
+            auto at = from_window->map(point->position);
+            const auto left = at.x - area.x, right = area.width - left;
+            const auto above = at.y - area.y, below = area.height - above;
+            const auto prefer_left = point->right_to_left;
+            const auto flip = (prefer_left ? left : right) < content.width &&
+                              (prefer_left ? right > left : left > right);
+            if (prefer_left != flip)
+                at.x -= content.width;
+            if (below < content.height && above > below)
+                at.y -= content.height;
+            return Some(at);
+        }
+        if (calculate && anchor)
+            return Some((*calculate)(*anchor, area, content));
+        return None();
+    }
 };
 
 struct PopupLayout {
@@ -58,16 +79,15 @@ struct PopupLayout {
         auto top = min(insets.top, size.height);
         auto right = max(left, size.width - insets.right);
         auto bottom = max(top, size.height - insets.bottom);
+        Rect area { left, top, right - left, bottom - top };
+        Size content { min(desired->width, area.width), min(desired->height, area.height) };
         Rect panel;
-        if (!position->calculate || !position->anchor) {
-            panel = { left + (right - left - desired->width) / 2, top + (bottom - top - desired->height) / 2, desired->width, desired->height };
-        } else {
-            Rect area { left, top, right - left, bottom - top };
-            Size content { min(desired->width, area.width), min(desired->height, area.height) };
-            auto at = (*position->calculate)(*position->anchor, area, content);
-            if (!finite(at.x) || !finite(at.y))
+        if (auto at = position->location(area, content)) {
+            if (!finite(at->x) || !finite(at->y))
                 return Err(UiError::InvalidValue);
-            panel = { min(max(at.x, left), right - content.width), min(max(at.y, top), bottom - content.height), content.width, content.height };
+            panel = { min(max(at->x, left), right - content.width), min(max(at->y, top), bottom - content.height), content.width, content.height };
+        } else {
+            panel = { left + (area.width - desired->width) / 2, top + (area.height - desired->height) / 2, desired->width, desired->height };
         }
         auto placed_panel = context.arrange_child(usize(), panel);
         if (placed_panel.is_err())
@@ -141,7 +161,8 @@ auto popup_error(ControlError error) -> ComposeError {
 auto sync_popup(PopupSlot &slot) -> ComposeResult<empty> {
     if (!slot.popup)
         return Ok(empty {});
-    const auto open = !slot.position->calculate || (slot.anchor_visible && slot.position->anchor);
+    const auto open = slot.position->point ? bool(slot.position->from_window)
+                                          : !slot.position->calculate || (slot.anchor_visible && slot.position->anchor);
     if (open == slot.popup->is_open())
         return Ok(empty {});
     auto result = open ? slot.popup->open() : slot.popup->close();
@@ -180,8 +201,22 @@ auto anchor_bounds(const Option<RelativeGeometry> &geometry) -> Option<Rect> {
     return rect.valid() ? Some(rect) : None<Rect>();
 }
 
-auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &placement, CommittedContext &context)
+void placement_changed(PopupSlot &slot, UiDocument &ui) {
+    auto invalidated = ui.defer(slot.root, slot.anchor_geometry.guard(), [root = slot.root](UiDocument &document) {
+        return document.invalidate_layout(root);
+    });
+    if (invalidated.is_err()) {
+        report_popup_error(slot, ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
+        return;
+    }
+    auto synced = sync_popup(slot);
+    if (synced.is_err())
+        report_popup_error(slot, synced.unwrap_err());
+}
+
+auto configure_placement(Rc<PopupSlot> &receiver, const PopupOptions &options, CommittedContext &context)
     -> ComposeResult<empty> {
+    const auto &placement = options.placement;
     auto slot = receiver.get();
     auto &ui = context.session().document();
     Option<UiId> target;
@@ -194,10 +229,26 @@ auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &
     const auto anchor_modifier = placement ? placement->anchor_modifier : None<NodeStateKey>();
     const auto changed = bool(placement) != bool(slot->position->calculate) ||
                          (placement && !placement->position.same_instance(*slot->position->calculate)) ||
-                         match_width != slot->position->match_width;
-    if (target != slot->anchor || anchor_modifier != slot->anchor_modifier) {
+                         match_width != slot->position->match_width || options.point_placement != slot->position->point;
+    if (target != slot->anchor || anchor_modifier != slot->anchor_modifier ||
+        bool(options.point_placement) != bool(slot->position->point)) {
         Binding geometry, visibility;
-        if (target) {
+        if (options.point_placement) {
+            auto observed = ui.on_layout_changed(slot->root, [weak = receiver.downgrade(), &ui](const Option<ModifierCoordinates> &value) {
+                auto live = weak.upgrade();
+                if (!live)
+                    return;
+                auto &slot = *live->get();
+                auto transform = value ? value->local_to_surface.inverse() : None<Transform>();
+                if (transform != slot.position->from_window) {
+                    slot.position.get()->from_window = transform;
+                    placement_changed(slot, ui);
+                }
+            });
+            if (observed.is_err())
+                return Err(ComposeError(ComposeStage::Effect, Some(observed.unwrap_err())));
+            geometry = observed.unwrap();
+        } else if (target) {
             auto observe = [&](UiId reference, auto callback) {
                 if (anchor_modifier)
                     return ui.on_modifier_geometry_changed(*target, *anchor_modifier, reference, rstd::move(callback));
@@ -212,16 +263,7 @@ auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &
                 if (bounds == slot.position->anchor)
                     return;
                 slot.position.get()->anchor = bounds;
-                auto invalidated = ui.defer(slot.root, slot.anchor_geometry.guard(), [root = slot.root](UiDocument &document) {
-                    return document.invalidate_layout(root);
-                });
-                if (invalidated.is_err()) {
-                    report_popup_error(slot, ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
-                    return;
-                }
-                auto synced = sync_popup(slot);
-                if (synced.is_err())
-                    report_popup_error(slot, synced.unwrap_err());
+                placement_changed(slot, ui);
             });
             if (observed.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(observed.unwrap_err())));
@@ -247,8 +289,10 @@ auto configure_placement(Rc<PopupSlot> &receiver, const Option<PopupPlacement> &
         slot->anchor_modifier = anchor_modifier;
         slot->anchor_visible = false;
         slot->position.get()->anchor = None();
+        slot->position.get()->from_window = None();
     }
     if (changed) {
+        slot->position.get()->point = options.point_placement;
         slot->position.get()->calculate = placement ? Some(Action(placement->position)) : None();
         slot->position.get()->match_width = match_width;
         if (slot->popup) {
@@ -290,6 +334,9 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
     -> ComposeResult<UiNodeRef> {
     if (!options.content_insets.valid() || !finite(options.content_insets.left + options.content_insets.right) ||
         !finite(options.content_insets.top + options.content_insets.bottom))
+        return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+    if (options.point_placement && (options.placement || !finite(options.point_placement->position.x) ||
+                                    !finite(options.point_placement->position.y)))
         return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
     if (options.placement && options.placement->match_width) {
         const auto maximum = options.placement->match_width->maximum;
@@ -353,7 +400,7 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
         slot.get()->panel = candidate->panel;
         slot.get()->options = values;
         slot.get()->content_insets = options.content_insets;
-        return configure_placement(slot, options.placement, committed);
+        return configure_placement(slot, options, committed);
     });
     auto target = context.target();
     context.on_mount([slot, target](CommittedContext &committed) mutable -> ComposeResult<EffectLease> {
@@ -406,6 +453,8 @@ auto PopupElement::prepare(PrepareContext &context, Option<UiId> previous, NodeS
                 slot->get()->anchor = None();
                 slot->get()->anchor_visible = false;
                 slot->get()->position.get()->anchor = None();
+                slot->get()->position.get()->point = None();
+                slot->get()->position.get()->from_window = None();
                 slot->get()->binding = None();
                 slot->get()->popup = None();
             }

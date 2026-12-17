@@ -71,7 +71,8 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
 
         export const Column = native("Column"), Row = native("Row"), Stack = native("Stack")
         export const Text = native("Text"), Button = native("Button"), Slot = native("Slot")
-        export const LazyColumn = native("LazyColumn")
+        export const LazyColumn = native("LazyColumn"), ScrollView = native("ScrollView")
+        export const PopupHost = native("PopupHost"), Popup = native("Popup")
 
         export function createLocal(fallback) {
             const token = create()

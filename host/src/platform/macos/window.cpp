@@ -79,6 +79,10 @@ auto key(unsigned code) -> Key {
         return Key::Backspace;
     case 53:
         return Key::Escape;
+    case 109:
+        return Key::F10;
+    case 110:
+        return Key::Menu;
     case 115:
         return Key::Home;
     case 116:

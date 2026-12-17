@@ -27,17 +27,21 @@ auto popup_style(const PopupOptions &options) -> NodeStyle {
     style.hit_self = options.input.pointer_boundary(options.modal) == PointerBoundary::BlockOutside;
     return style;
 }
-auto popup_focus(UiSession &session, UiId root, Option<UiId> target, const InputScopeRegistration &scope,
+auto popup_focus(UiSession &session, UiId root, const PopupOptions &options, const InputScopeRegistration &scope,
                  BindingGuard owner, Binding &lifetime) -> Result<empty, ControlError> {
-    if (target.is_none())
+    const auto &target = options.initial_focus;
+    if (!target && !options.input.focus_first)
         return Ok(empty {});
-    auto inside = session.document().is_descendant(root, *target);
-    if (inside.is_err() || !inside.unwrap())
-        return Err(ControlError { Some(UiError::InvalidId), {} });
+    if (target) {
+        auto inside = session.document().is_descendant(root, *target);
+        if (inside.is_err() || !inside.unwrap())
+            return Err(ControlError { Some(UiError::InvalidId), {} });
+    }
     lifetime = session.document().bindings().make([owner] {
         return owner.alive();
     });
-    auto requested = session.input().focus_when_ready(*target, scope.id(), lifetime.guard());
+    auto requested = session.input().focus_when_ready(target ? *target : root, scope.id(), lifetime.guard(),
+        target ? FocusRequestTarget::Node : FocusRequestTarget::FirstDescendant);
     if (requested.is_err())
         return Err(ControlError { {}, Some(requested.unwrap_err()) });
     return Ok(empty {});
@@ -103,6 +107,7 @@ void Popup::dispose() {
         return;
     auto &state = *state_.get();
     state.focus_lifetime.disconnect();
+    state.window_focus.disconnect();
     if (state.opened)
         state.scope.close(state.restore());
     auto root = state.root, content = state.content;
@@ -179,7 +184,29 @@ auto Popup::State::connect_outside() -> Result<empty, ControlError> {
     return Ok(empty {});
 }
 
+auto Popup::State::observe_window() -> Result<Binding, ControlError> {
+    auto &input = session.input();
+    auto changed = input.on_input_availability_changed(root,
+        [weak = self, focused = input.input_availability(root).window_focused](const InputAvailability &state) mutable {
+            const auto previous = rstd::exchange(focused, state.window_focused);
+            if (!previous || state.window_focused || !state.mounted)
+                return;
+            auto live = weak.upgrade();
+            if (live && live->get()->opened && live->get()->options.input.dismiss_on_window_blur)
+                live->get()->requested.emit(PopupCloseReason::WindowFocusLost).unwrap();
+        });
+    if (!changed)
+        return Err(ControlError { {}, Some(changed.unwrap_err()) });
+    return Ok(changed.unwrap());
+}
+
 auto Popup::State::connect() -> Result<empty, ControlError> {
+    if (options.input.dismiss_on_window_blur) {
+        auto observed = observe_window();
+        if (!observed)
+            return Err(observed.unwrap_err());
+        window_focus = observed.unwrap();
+    }
     auto bubble = session.input().bind_on(
         root,
         EventType::KeyDown,
@@ -320,7 +347,7 @@ auto Popup::State::open() -> Result<empty, ControlError> {
     }
     auto candidate = registered.unwrap();
     Binding focus;
-    auto focused = popup_focus(session, root, options.initial_focus, candidate, lifetime.guard(), focus);
+    auto focused = popup_focus(session, root, options, candidate, lifetime.guard(), focus);
     if (focused.is_err()) {
         candidate.close();
         session.document().set_visible(root, false);
@@ -344,10 +371,19 @@ auto Popup::State::configure(PopupOptions value) -> Result<empty, ControlError> 
     if (global.is_err())
         return global;
     bool active = opened && (scope.status() == ScopeStatus::Pending || scope.status() == ScopeStatus::Active);
-    bool refocus = active && value.initial_focus != options.initial_focus;
+    Binding observer;
+    const bool watch = value.input.dismiss_on_window_blur && !options.input.dismiss_on_window_blur;
+    if (watch) {
+        auto observed = observe_window();
+        if (!observed)
+            return Err(observed.unwrap_err());
+        observer = observed.unwrap();
+    }
+    bool refocus = active && (value.initial_focus != options.initial_focus ||
+                              (!value.initial_focus && value.input.focus_first != options.input.focus_first));
     Binding focus;
     if (refocus) {
-        auto requested = popup_focus(session, root, value.initial_focus, scope, lifetime.guard(), focus);
+        auto requested = popup_focus(session, root, value, scope, lifetime.guard(), focus);
         if (requested.is_err())
             return requested;
     }
@@ -365,6 +401,10 @@ auto Popup::State::configure(PopupOptions value) -> Result<empty, ControlError> 
             session.input().set_scope_options(scope, popup_scope_options(options));
         return Err(ControlError { Some(background.unwrap_err()), {} });
     }
+    if (watch)
+        window_focus = rstd::move(observer);
+    else if (!value.input.dismiss_on_window_blur)
+        window_focus.disconnect();
     options = value;
     if (!active && opened) {
         opened = false;
