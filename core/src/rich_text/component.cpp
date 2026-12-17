@@ -198,45 +198,40 @@ struct TextAdapter {
     }
 };
 
-struct PaintAdapter {
-    Canvas &canvas;
-    const HashMap<ref<str>, ImageData> &images;
-
-    void fill(veccss::Rect rect, veccss::Color color) const {
-        canvas.fill(Shape::rectangle(canvas_rect(rect)), canvas_color(color));
-    }
-    void text(const veccss::ParagraphLayout &paragraph, veccss::Point point) const {
-        if (!paragraph.data)
-            return;
-        auto data = rstd::any::downcast_ref<Paragraph>(paragraph.data->deref());
-        if (data)
-            canvas.text(TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, TextColors((*data)->colors), TextDecorations((*data)->decorations), TextInlineImages((*data)->inline_images));
-    }
-    void image(ref<str> source, veccss::Rect rect) const {
-        if (auto entry = images.get(source)) {
-            const auto &pixels = entry->get();
-            canvas.image(ImageData(pixels), canvas_rect(rect), { 0, 0, Scalar(pixels.width()), Scalar(pixels.height()) });
-        }
-    }
-};
-
 }
 
 namespace rstd {
 using namespace vui::rich_text_detail;
 
-template <>
-struct Impl<veccss::TextBackend, TextAdapter> : ImplBase<TextAdapter> {
-    auto layout(const veccss::TextRequest &request) const -> Result<veccss::ParagraphLayout, veccss::Error> {
-        return self().layout(request);
+auto Impl<veccss::TextBackend, vui::CssTextBackend>::layout(const veccss::TextRequest &request) const
+    -> Result<veccss::ParagraphLayout, veccss::Error> {
+    return TextAdapter { self().document }.layout(request);
+}
+
+void Impl<veccss::PaintSink, vui::CssPaintSink>::fill(veccss::Rect rect, veccss::Color color) const {
+    self().canvas.fill(vui::Shape::rectangle(canvas_rect(rect)), canvas_color(color));
+}
+
+void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLayout &paragraph,
+                                                    veccss::Point point) const {
+    if (!paragraph.data)
+        return;
+    auto data = rstd::any::downcast_ref<Paragraph>(paragraph.data->deref());
+    if (data)
+        self().canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {},
+                           vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations),
+                           vui::TextInlineImages((*data)->inline_images));
+}
+
+void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::Rect rect) const {
+    if (!self().lookup)
+        return;
+    auto lookup = *self().lookup;
+    if (auto pixels = (*lookup)(source)) {
+        const vui::Rect all { 0, 0, vui::Scalar(pixels->width()), vui::Scalar(pixels->height()) };
+        self().canvas.image(pixels.unwrap(), canvas_rect(rect), all);
     }
-};
-template <>
-struct Impl<veccss::PaintSink, PaintAdapter> : ImplBase<PaintAdapter> {
-    void fill(veccss::Rect rect, veccss::Color color) const { self().fill(rect, color); }
-    void text(const veccss::ParagraphLayout &paragraph, veccss::Point point) const { self().text(paragraph, point); }
-    void image(ref<str> source, veccss::Rect rect) const { self().image(source, rect); }
-};
+}
 }
 
 namespace vui::rich_text_detail {
@@ -259,7 +254,7 @@ struct View {
     auto revision() const -> Serial { return source.data_->revision; }
 
     auto layout(UiDocument &document, Scalar width) const -> Result<Rc<veccss::Layout>, UiError> {
-        const TextAdapter adapter { document };
+        const CssTextBackend adapter { document };
         const auto &data = *source.data_;
         auto result = veccss::layout(data.html.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref());
         if (result.is_err())
@@ -375,7 +370,12 @@ struct RichTextPaint {
         canvas.save();
         canvas.transform({ 1, 0, 0, 1, padding, padding });
         canvas.clip(Shape::rectangle(content));
-        const PaintAdapter adapter { canvas, view->images };
+        const auto lookup = [&](ref<str> source) -> Option<ImageData> {
+            if (auto entry = view->images.get(source))
+                return Some(ImageData(entry->get()));
+            return None();
+        };
+        const CssPaintSink adapter { canvas, Some(CssPaintSink::ImageLookup::from_ref(lookup).as_ref()) };
         (*view->placed)->paint(dyn<veccss::PaintSink>::from_ref(adapter).as_ref(), Some(veccss::Rect { 0, 0, content.width, content.height }));
         canvas.restore();
         return Ok(empty {});

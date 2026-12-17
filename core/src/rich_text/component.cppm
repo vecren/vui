@@ -1,5 +1,6 @@
 export module vui.rich_text:component;
 export import vui.compose;
+export import veccss;
 
 using namespace rstd::prelude;
 
@@ -8,6 +9,16 @@ struct View;
 }
 
 export namespace vui {
+
+// Keep the shaped paragraph in veccss::Layout so measuring and painting use the same glyphs.
+struct CssTextBackend {
+    UiDocument &document;
+};
+struct CssPaintSink {
+    using ImageLookup = dyn<rstd::Fn<Option<ImageData>(ref<str>)>>;
+    Canvas &canvas;
+    Option<ref<ImageLookup>> lookup;
+};
 
 enum class RichTextError { InvalidInput,
                            Limit };
@@ -46,6 +57,19 @@ struct RichTextOptions {
     compose::OptionalAction<RichTextImageResolver::Signature> image;
 };
 
+}
+
+export namespace rstd {
+template <>
+struct Impl<veccss::TextBackend, vui::CssTextBackend> : ImplBase<vui::CssTextBackend> {
+    auto layout(const veccss::TextRequest &request) const -> Result<veccss::ParagraphLayout, veccss::Error>;
+};
+template <>
+struct Impl<veccss::PaintSink, vui::CssPaintSink> : ImplBase<vui::CssPaintSink> {
+    void fill(veccss::Rect rect, veccss::Color color) const;
+    void text(const veccss::ParagraphLayout &paragraph, veccss::Point point) const;
+    void image(ref<str> source, veccss::Rect rect) const;
+};
 }
 
 export namespace vui::compose {
