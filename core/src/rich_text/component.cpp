@@ -146,8 +146,9 @@ struct TextAdapter {
             }
             image_indices.push(static_cast<veccss::Index>(image_index.to_primitive()));
             const auto &image = request.images[image_index++];
-            const auto descent = image.vertical_align == veccss::VerticalAlign::Middle ? image.size.height * .4 : 0;
-            const auto ascent = image.size.height - descent;
+            const auto ascent = image.vertical_align == veccss::VerticalAlign::Middle ? image.size.height * .6
+                              : rstd::cmp::max(0., rstd::cmp::min(image.size.height, image.ascent()));
+            const auto descent = image.size.height - ascent;
             objects.push({ { image.range.begin, image.range.end }, image.size.width, ascent, descent, { 0, -ascent, image.size.width, image.size.height } });
         }
         auto font_spans = vectext::TextFontSpans::create(request.text, fonts.as_slice());
@@ -185,6 +186,8 @@ struct TextAdapter {
             return Err(veccss::Error::Backend);
         const auto bounds = layout.logical_bounds();
         veccss::ParagraphLayout result { .size = { bounds.width, bounds.height } };
+        if (!layout.lines().is_empty())
+            result.last_baseline = Some(veccss::Scalar(layout.lines()[layout.lines().len() - usize(1)].baseline));
         if (request.editable) {
             auto cursor = layout.boundaries().snap(request.cursor, TextBoundaryBias::After);
             if (!cursor)
