@@ -304,6 +304,19 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         auto lookup = *self().lookup;
         pixels = (*lookup)(source);
     }
+    if (!pixels && !paint.local && self().vector && paint.crop.width > 0 && paint.crop.height > 0) {
+        auto &canvas = self().canvas;
+        const auto width = rect.width / paint.crop.width, height = rect.height / paint.crop.height;
+        canvas.save();
+        canvas.clip(vui::Shape::rectangle(canvas_rect(rect)));
+        if (paint.opacity < 1)
+            canvas.save_layer({ .opacity = static_cast<float>(paint.opacity) });
+        auto draw = *self().vector;
+        (*draw)(canvas, source, canvas_rect({ rect.x - width * paint.crop.x, rect.y - height * paint.crop.y, width, height }));
+        if (paint.opacity < 1)
+            canvas.restore();
+        canvas.restore();
+    }
     if (pixels) {
         const auto width = vui::Scalar(pixels->width()), height = vui::Scalar(pixels->height());
         const auto crop = paint.crop;

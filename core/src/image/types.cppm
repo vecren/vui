@@ -183,6 +183,11 @@ class ImageData {
         return Some(data_->levels[usize()].clone());
     }
     // Only straight RGBA8 images expose a raster.
+    auto rgba8_bytes() const -> Option<rstd::bytes::Bytes> {
+        if (format() != ImageFormat::Rgba8Srgb)
+            return None();
+        return Some(data_->levels[usize()].clone());
+    }
     auto pixels() const -> slice<unsigned char> {
         if (format() != ImageFormat::Rgba8Srgb)
             return {};
