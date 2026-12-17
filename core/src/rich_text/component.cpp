@@ -196,6 +196,31 @@ struct TextAdapter {
             return Err(veccss::Error::Backend);
         const auto bounds = layout.logical_bounds();
         veccss::ParagraphLayout result { .size = { bounds.width, bounds.height } };
+        if (request.editable) {
+            auto cursor = layout.boundaries().snap(request.cursor, TextBoundaryBias::After);
+            if (!cursor)
+                return Err(veccss::Error::Backend);
+            const auto caret = layout.caret(*cursor);
+            if (!caret)
+                return Err(veccss::Error::Backend);
+            result.caret = Some(css_rect(caret->bounds));
+            result.hit = [](const veccss::ParagraphLayout &line, veccss::Point point) -> Option<veccss::Index> {
+                if (line.data) {
+                    if (auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref())) {
+                        if (auto hit = (*paragraph)->layout.hit_grapheme({ point.x, point.y }))
+                            return Some(veccss::Index(hit->byte_index));
+                    }
+                }
+                return None();
+            };
+            if (request.selection.begin != request.selection.end) {
+                auto boxes = layout.range_boxes({ request.selection.begin, request.selection.end });
+                if (!boxes)
+                    return Err(veccss::Error::Backend);
+                for (const auto &box : *boxes)
+                    result.selection.push(css_rect(box.bounds));
+            }
+        }
         for (const auto &placed : layout.inline_boxes()) {
             const auto image = image_indices[usize(placed.object)];
             if (image != veccss::no_node)
@@ -238,10 +263,21 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
     if (!paragraph.data)
         return;
     auto data = rstd::any::downcast_ref<Paragraph>(paragraph.data->deref());
-    if (data)
-        self().canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {},
-                           vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations),
-                           vui::TextInlineImages((*data)->inline_images));
+    if (!data)
+        return;
+    auto &canvas = self().canvas;
+    if (paragraph.clip) {
+        auto clip = canvas_rect(*paragraph.clip);
+        clip.x += point.x;
+        clip.y += point.y;
+        canvas.save();
+        canvas.clip(vui::Shape::rectangle(clip));
+    }
+    canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {},
+                vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations),
+                vui::TextInlineImages((*data)->inline_images));
+    if (paragraph.clip)
+        canvas.restore();
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::Rect rect, veccss::ImagePaint paint) const {
