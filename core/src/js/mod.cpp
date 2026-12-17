@@ -20,10 +20,24 @@ auto Page::load_with(ref<rstd::path::Path> path, rstd::initializer_list<NativeMo
         return Err(String::make("page file not found"_str));
     auto engine = rstd::rc::make_rc<detail::Engine>(detail::FileModuleLoader::parent_directory(*file),
                                                     vecjs::RunOptions { .bytecode = options.bytecode });
+    return initialize(rstd::move(engine), modules, [path](auto &loader) {
+        return loader.load_entry(path);
+    });
+}
+
+auto Page::load_package(slice<u8> bytes, rstd::initializer_list<NativeModule> modules, PageOptions options) -> Result<Page, String> {
+    auto engine = rstd::rc::make_rc<detail::Engine>(vecjs::RunOptions { .bytecode = options.bytecode });
+    return initialize(rstd::move(engine), modules, [bytes](auto &loader) {
+        return loader.load_package(bytes);
+    });
+}
+
+auto Page::initialize(rstd::rc::Rc<detail::Engine> engine, rstd::initializer_list<NativeModule> modules, auto load)
+    -> Result<Page, String> {
     engine.get()->weak = engine.downgrade();
     try {
         engine.get()->install(modules);
-        engine.get()->load(path);
+        engine.get()->evaluate(load(engine.get()->loader));
         return Ok(Page(rstd::move(engine)));
     } catch (compose::ComposeError &failure) {
         return Err(rstd::move(failure.operation));

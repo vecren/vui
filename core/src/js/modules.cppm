@@ -90,8 +90,7 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
     )JS"_str);
 }
 
-void Engine::load(ref<rstd::path::Path> path) {
-    auto loaded = loader.load_entry(path);
+void Engine::evaluate(Result<vecjs::ModuleId, vecjs::host::ModuleLoadFailure> loaded) {
     if (loaded.is_err())
         diagnostic(loaded.unwrap_err().diagnostic);
     auto graph = runtime.link_module_graph(loader.graph(), loaded.unwrap());

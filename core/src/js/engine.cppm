@@ -47,6 +47,7 @@ struct Engine {
     bool closed {};
     String cleanup_error;
 
+    explicit Engine(vecjs::RunOptions options) : run_options(options) {}
     Engine(JsString directory, vecjs::RunOptions options)
         : run_options(options), loader(rstd::move(directory), "vui/jsx-runtime"_str) {}
     auto pin(Value value) -> Root;
@@ -64,7 +65,7 @@ struct Engine {
     auto local(Value id) -> cx::CompositionLocal<Option<Stored>> &;
     auto native_tag(NativeView render) -> Root;
     void install(rstd::initializer_list<NativeModule> modules);
-    void load(ref<rstd::path::Path> path);
+    void evaluate(Result<vecjs::ModuleId, vecjs::host::ModuleLoadFailure> loaded);
 };
 
 template <class F>
