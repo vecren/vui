@@ -37,7 +37,8 @@ struct BasicTextFieldConfig {
                  .propagate_escape = options.propagate_escape,
                  .input_action = options.input_action,
                  .secure = options.secure,
-                 .obfuscation = options.obfuscation };
+                 .obfuscation = options.obfuscation,
+                 .wheel_scroll = options.wheel_scroll };
     }
 };
 

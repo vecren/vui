@@ -302,6 +302,8 @@ class UiSession {
     }
     auto advance_schedule() const -> AdvanceSchedule;
     auto needs_advance(FrameTiming timing, const SurfaceInfo &surface, bool frame = true) const -> bool;
+    // A host callback may schedule state changes after a successful advance.
+    auto observation_input(const SurfaceInfo &surface) const -> Option<InputSnapshot>;
     auto render_scene() const -> const RenderScene & { return endpoint_.scene(); }
     auto set_frame_waker(Option<FrameWaker> waker) -> Result<empty, SessionError>;
     auto content_pending() const -> bool;

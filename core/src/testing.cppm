@@ -68,7 +68,7 @@ class UiTest {
         auto tree = snapshot();
         Option<SemanticsId> found;
         for (const auto &node : tree.nodes()) {
-            if (node.properties.label.as_str() != label || (role && node.properties.role != *role))
+            if (!node.matches(role, Some(label)))
                 continue;
             if (found)
                 return Err(TestError { TestStage::Ambiguous });

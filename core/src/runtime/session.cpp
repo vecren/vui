@@ -572,6 +572,15 @@ auto UiSession::needs_advance(FrameTiming timing, const SurfaceInfo &surface, bo
            document_.frame_repaint_pending(update_->revision());
 }
 
+auto UiSession::observation_input(const SurfaceInfo &surface) const -> Option<InputSnapshot> {
+    if (advancing_ || planning_ || close_state_ != CloseState::Open || !surface_ || *surface_ != surface ||
+        !input_.update_ || !input_.update_->root() || document_.input_snapshot_pending(*input_.update_, surface.logical_size) ||
+        document_.pending_mutations() != usize() || state_bindings_.pending() || updates_.pending() ||
+        input_.pending_sync() || input_.focus_search_pending() || revealed_focus_ != input_.focus_revision())
+        return None();
+    return input_.snapshot();
+}
+
 auto UiSession::full_advance_pending(FrameTiming timing, const SurfaceInfo &surface) const -> bool {
     return delivery_pending() || !surface_ || *surface_ != surface || !update_ || !document_.frame_current(update_->revision()) ||
            document_.pending_mutations() != usize() || !idle_work_.is_empty() || !after_input_work_.is_empty() ||

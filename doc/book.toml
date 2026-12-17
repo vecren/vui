@@ -1,0 +1,6 @@
+[book]
+name = "vui"
+title = "Vui"
+
+[output.html]
+icon = "assets/vecren.svg"

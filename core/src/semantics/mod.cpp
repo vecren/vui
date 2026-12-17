@@ -387,6 +387,16 @@ void Semantics::set_modifier_order(UiId id, slice<NodeStateKey> roles) {
 }
 
 auto Semantics::snapshot() const -> SemanticsSnapshot {
+    return snapshot_impl(false, nullptr);
+}
+
+auto Semantics::inspection_snapshot(Vec<SemanticsOmission> *omissions) const -> SemanticsSnapshot {
+    if (omissions)
+        omissions->clear();
+    return snapshot_impl(true, omissions);
+}
+
+auto Semantics::snapshot_impl(bool inspect, Vec<SemanticsOmission> *omissions) const -> SemanticsSnapshot {
     Vec<SemanticsNode> nodes;
     auto snapshot = input_.snapshot();
     if (snapshot.is_none() || snapshot->root().is_none())
@@ -396,14 +406,45 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         usize owner;
         bool collect_label;
     };
+    auto describe = [&](UiId id) {
+        auto stored = document_.state<StoredSemantics>(id, semantics_key());
+        return stored ? stored->resolve() : None<ResolvedSemantics>();
+    };
+    // A pruned semantic branch can still have inspectable layout descendants.
+    auto inspect_hidden = [&](auto &self, const UiVisual &parent) -> void {
+        for (auto child : parent.children) {
+            auto description = describe(child);
+            if (description && description->properties.password)
+                omissions->push({ child, SemanticsOmissionReason::Sensitive });
+            else if (auto node = snapshot->get(child))
+                self(self, *node);
+        }
+    };
     auto visit = [&](auto &self, UiId id, Transform transform, Rect clip, const ClipChain *chain, bool enabled, Option<SemanticsId> parent, Option<Merge> merge) -> void {
         auto visual = snapshot->get(id);
-        if (!visual || !document_.valid(id) || !visual->properties.visible || visual->properties.opacity == 0)
+        if (!visual || !document_.valid(id))
             return;
+        auto prune = [&]() {
+            if (omissions)
+                inspect_hidden(inspect_hidden, *visual);
+        };
+        auto description = inspect ? describe(id) : None<ResolvedSemantics>();
+        auto omit = [&](SemanticsOmissionReason reason) {
+            if (omissions && description)
+                omissions->push({ id, reason });
+        };
+        if (description && description->properties.password) {
+            omit(SemanticsOmissionReason::Sensitive);
+            return;
+        }
         const auto &properties = visual->properties;
+        if (!properties.visible || properties.opacity == 0) {
+            omit(SemanticsOmissionReason::Invisible);
+            return prune();
+        }
         transform = transform * properties.transform;
         if (transform.inverse().is_none())
-            return;
+            return prune();
         ClipChain own_clips[2];
         auto restrict_clip = [&](const Clip &local_clip, Transform local_transform, ClipChain &entry) {
             if (!local_clip.enabled)
@@ -418,17 +459,23 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
         };
         restrict_clip(properties.clip, properties.clip_transform, own_clips[0]);
         restrict_clip(properties.layout_clip, properties.layout_clip_transform, own_clips[1]);
-        if (!has_area(clip))
-            return;
+        if (!has_area(clip)) {
+            omit(SemanticsOmissionReason::Clipped);
+            return prune();
+        }
 
         enabled = enabled && visual->enabled;
-        auto stored = document_.state<StoredSemantics>(id, semantics_key());
-        auto description = stored ? stored->resolve() : None<ResolvedSemantics>();
-        if (description && description->properties.exclude_subtree)
-            return;
+        if (!inspect)
+            description = describe(id);
         const auto clear_descendants = description && description->clear_descendants;
         const auto password = description && description->properties.password;
+        if (description && description->properties.exclude_subtree) {
+            omit(SemanticsOmissionReason::ExcludeSubtree);
+            return prune();
+        }
         const bool in_scope = input_.allows_semantics(*snapshot, id);
+        if (!in_scope)
+            omit(SemanticsOmissionReason::OutOfScope);
         if (description && description->described && in_scope) {
             const auto *target = input_.modifier_focus_target(*visual);
             const bool local_visible = target ? visual->modifier_hit->find(target->role)->visible : visual->layer_content_visible;
@@ -445,6 +492,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                                    value.role == SemanticsRole::ComboBox ||
                                    value.live_region != SemanticsLiveRegion::None || value.merge_descendants;
                 if (merge.is_some() && !independent) {
+                    omit(SemanticsOmissionReason::Merged);
                     if (merge->collect_label)
                         append_label(nodes[merge->owner].properties.label, value.label.as_str());
                 } else {
@@ -459,10 +507,13 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                     nodes.push({ identity, parent, bounds, rstd::move(value), enabled, focused == Some(id) && !input_.focused_text_link(id) });
                     parent = Some(identity);
                 }
-            }
+            } else if (!has_area(bounds))
+                omit(local_visible ? SemanticsOmissionReason::Clipped : SemanticsOmissionReason::Invisible);
         }
-        if (clear_descendants)
-            return;
+        if (clear_descendants) {
+            omit(SemanticsOmissionReason::ClearDescendants);
+            return prune();
+        }
         if (in_scope && visual->layer_content_visible && input_.text_link_view(*snapshot, id) &&
             document_.frame_current(snapshot->revision()) && !password) {
             const auto layout_clip = intersect(clip, map_bounds(visual->layout_bounds, transform));
@@ -495,7 +546,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
                 }
         }
         if (visual->children.is_empty() || !visual->layer_content_visible)
-            return;
+            return prune();
         Vec<ClipChain> modifier_clips;
         if (visual->modifier_hit) {
             const auto &clips = visual->modifier_hit->clips;
@@ -503,7 +554,7 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
             for (const auto &entry : clips) {
                 const auto local = entry.node_to_local.inverse();
                 if (!local)
-                    return;
+                    return prune();
                 modifier_clips.push(ClipChain {});
                 restrict_clip(entry.clip, *local, modifier_clips[modifier_clips.len() - usize(1)]);
             }
@@ -521,6 +572,11 @@ auto Semantics::snapshot() const -> SemanticsSnapshot {
 
 auto Semantics::perform(SemanticsId id, SemanticsAction action, Option<SemanticsPosition> position)
     -> Result<bool, InputError> {
+    return perform_impl(id, action, position, {});
+}
+
+auto Semantics::perform_impl(SemanticsId id, SemanticsAction action, Option<SemanticsPosition> position,
+                             Option<mut_ref<ActionGuard>> guard) -> Result<bool, InputError> {
     auto mask = semantics_action_mask(action);
     if (!mask || position.is_some() != (action == SemanticsAction::ScrollToPosition))
         return Err(InputError::InvalidEvent);
@@ -541,9 +597,9 @@ auto Semantics::perform(SemanticsId id, SemanticsAction action, Option<Semantics
         auto parent = relation.unwrap();
         current = parent.is_some() ? Some(parent->parent) : None<UiId>();
     }
-    auto state = snapshot();
+    auto state = guard ? inspection_snapshot() : snapshot();
     auto node = state.get(id);
-    if (!node || !(node->properties.actions & mask))
+    if (!node || !(node->properties.actions & mask) || (guard && !(**guard)(state, *node)))
         return Ok(false);
     return input_.dispatch_semantics(id.node, action, position, id.text_link);
 }

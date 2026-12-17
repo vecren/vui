@@ -124,6 +124,55 @@ auto TextFieldState::hit(Point point) -> Option<Index> {
     return committed.is_ok() ? Some(committed.unwrap()) : None<Index>();
 }
 
+auto TextFieldState::visible_lines() const -> TextFieldLines {
+    if (!placement_ || options_.secure || content_clip_.height <= 0)
+        return {};
+    const auto lines = placement_->layout.lines();
+    const auto top = content_clip_.y - origin_.y;
+    usize first {}, end = lines.len();
+    while (first < end) {
+        auto mid = first + (end - first) / usize(2);
+        auto box = lines[mid].logical;
+        if (box.y + box.height <= top)
+            first = mid + usize(1);
+        else
+            end = mid;
+    }
+    while (end < lines.len() && lines[end].logical.y < top + content_clip_.height)
+        ++end;
+    return { placement_->layout, first, end - first, origin_.y };
+}
+
+void TextFieldState::scroll_wheel(EventContext &context, ScrollUnit unit) {
+    if (!options_.wheel_scroll || edit_.options().single_line || !placement_)
+        return;
+    const auto remaining = context.scroll_remaining();
+    const auto step = unit == ScrollUnit::Lines ? 3 * rstd::cmp::max(Scalar(5), line_height_) : Scalar(1);
+    const auto scroll_axis = [step](Scalar &offset, Scalar amount, Scalar low, Scalar high) {
+        if (!amount)
+            return Scalar(0);
+        const auto limit = amount > 0 ? high : low;
+        const auto available = (limit - offset) / step;
+        if (amount > 0 ? amount >= available : amount <= available) {
+            offset = limit;
+            return available;
+        }
+        offset += amount * step;
+        return amount;
+    };
+    Point next = offset_;
+    const Point consumed { scroll_axis(next.x, remaining.x, minimum_x_, maximum_offset_.x),
+                           scroll_axis(next.y, remaining.y, 0, maximum_offset_.y) };
+    if (next == offset_)
+        return;
+    context.consume_scroll(consumed).unwrap();
+    if (context.scroll_remaining() == Point {})
+        context.prevent_default();
+    offset_ = next;
+    follow_caret_ = false;
+    context.document().invalidate_placement(id_).unwrap();
+}
+
 void TextFieldState::end_selection_drag() {
     pointer_ = None();
     drag_position_ = None();
@@ -265,6 +314,7 @@ auto TextFieldState::move_in_lines(Key key, const TextEditState &value, bool ext
     if (committed.is_err())
         return false;
     // A visual affinity change can move the caret at the same byte offset.
+    follow_caret_ = true;
     session_->document().invalidate_layout(id_).unwrap();
     return accept(edit_.select({ extend ? value.selection.anchor : *committed, *committed }));
 }
@@ -278,6 +328,13 @@ auto TextFieldState::describe() -> Result<empty, UiError> {
           .actions = semantics_action_mask(SemanticsAction::Focus),
           .merge_descendants = true,
           .password = options_.secure });
+}
+
+auto TextFieldState::show_colors() -> Result<empty, UiError> {
+    const auto &output = projection_ ? projection_->text() : displayed_.display;
+    const bool applicable = !options_.secure && !displayed_.composing && output == displayed_.text &&
+                            colors_.matches(output.text());
+    return session_->document().set_text_colors(label_, applicable ? colors_ : TextColors {});
 }
 
 auto TextFieldState::show_text() -> Result<empty, UiError> {
@@ -300,6 +357,9 @@ auto TextFieldState::show_text() -> Result<empty, UiError> {
     auto written = write();
     if (written.is_err())
         return written;
+    auto colored = show_colors();
+    if (colored.is_err())
+        return colored;
     return ui.set_visible(placeholder_, displayed_.display.text()->is_empty());
 }
 
@@ -377,6 +437,10 @@ auto TextFieldState::observe() -> Result<empty, TextFieldError> {
             field->native_commit_ = field->reset_requested_ = false;
             const bool text_changed = field->displayed_.text != value.text;
             const bool display_changed = field->displayed_.display != value.display;
+            const bool composing_changed = field->displayed_.composing != value.composing;
+            if (text_changed || display_changed || field->displayed_.caret != value.caret ||
+                field->displayed_.selection != value.selection)
+                field->follow_caret_ = true;
             field->displayed_ = value;
             if (text_changed) {
                 field->vertical_cursor_x_ = None();
@@ -392,6 +456,10 @@ auto TextFieldState::observe() -> Result<empty, TextFieldError> {
                 auto shown = field->show_text();
                 if (shown.is_err())
                     return shown;
+            } else if (composing_changed && !field->colors_.spans().is_empty()) {
+                auto colored = field->show_colors();
+                if (colored.is_err())
+                    return colored;
             }
             return ui.invalidate_layout(id);
         });
@@ -444,8 +512,8 @@ auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeho
          { ui.set_text_color(label_, appearance.text), ui.set_text_color(placeholder_, appearance.placeholder), ui.set_text(placeholder_, placeholder) })
         if (result.is_err())
             return checked(result);
-    const bool layout_changed = options_.min_lines != options.min_lines ||
-                                options_.max_lines != options.max_lines || caret_width_ != appearance.caret_width;
+    const bool layout_changed = options_.min_lines != options.min_lines || options_.max_lines != options.max_lines ||
+                                caret_width_ != appearance.caret_width || (!options.wheel_scroll && !follow_caret_);
     const bool paint_changed = selection_color_ != appearance.selection || caret_color_ != appearance.caret ||
                                composition_color_ != appearance.composition ||
                                caret_with_selection_ != appearance.caret_with_selection;
@@ -479,6 +547,8 @@ auto TextFieldState::configure_style(TextFieldStyle appearance, ref<str> placeho
     caret_with_selection_ = appearance.caret_with_selection;
     alignment_ = appearance.format.alignment;
     options_ = options;
+    if (!options_.wheel_scroll)
+        follow_caret_ = true;
     line_height_ = appearance.format.line_height.unwrap_or(appearance.format.size);
     if (restart_blink)
         reset_blink();
@@ -499,9 +569,11 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
     const bool obfuscation_changed =
         obscured() != (options.secure && options.obfuscation == TextObfuscationMode::Hidden);
     const bool label_changed = semantic_label_ != semantic_label;
+    const bool colors_changed = colors_ != appearance.colors;
     auto configured = configure_style(appearance, placeholder, options);
     if (configured.is_err())
         return configured;
+    colors_ = rstd::move(appearance.colors);
     if (label_changed)
         semantic_label_ = String::make(semantic_label);
     if (edit_.same_instance(edit)) {
@@ -520,6 +592,10 @@ auto TextFieldState::configure(const TextEdit &edit, TextFieldStyle appearance, 
             auto invalidated = session_->document().invalidate_layout(id_);
             if (invalidated.is_err())
                 return Err(TextFieldError { .ui = Some(invalidated.unwrap_err()) });
+        } else if (colors_changed) {
+            auto colored = show_colors();
+            if (colored.is_err())
+                return Err(TextFieldError { .ui = Some(colored.unwrap_err()) });
         }
         if (secure_changed)
             update_surrounding(displayed_);
@@ -556,6 +632,7 @@ auto TextFieldState::replace_model(const TextEdit &edit) -> Result<empty, TextFi
     write_request_ = None();
     write_version_ = None();
     offset_ = {};
+    follow_caret_ = true;
     vertical_cursor_x_ = None();
     caret_affinity_ = TextAffinity::Downstream;
     auto described = describe();
@@ -599,20 +676,22 @@ auto TextFieldState::arrange(LayoutArrangeContext &context, Size size) -> Result
     const auto single_line = edit_.options().single_line;
     const auto logical = placement_->layout.logical_bounds();
     const auto available = rstd::cmp::max(Scalar(0), size.width - caret_width_);
-    const auto scroll_caret = [](Scalar offset, Scalar viewport, Scalar start, Scalar end, Scalar minimum, Scalar maximum) {
-        if (end > offset + viewport)
-            offset = end - viewport;
-        if (start < offset)
-            offset = start;
+    const auto scroll_caret = [this](Scalar offset, Scalar viewport, Scalar start, Scalar end, Scalar minimum, Scalar maximum) {
+        if (follow_caret_) {
+            if (end > offset + viewport)
+                offset = end - viewport;
+            if (start < offset)
+                offset = start;
+        }
         return rstd::cmp::max(minimum, rstd::cmp::min(offset, maximum));
     };
     const auto x = caret->bounds.x + placement_->origin.x;
-    const auto left = rstd::cmp::min(Scalar(0), logical.x + placement_->origin.x);
-    const auto right = rstd::cmp::max(left, logical.x + logical.width + placement_->origin.x - available);
-    offset_.x = scroll_caret(offset_.x, available, x, x, left, right);
+    minimum_x_ = rstd::cmp::min(Scalar(0), logical.x + placement_->origin.x);
+    maximum_offset_.x = rstd::cmp::max(minimum_x_, logical.x + logical.width + placement_->origin.x - available);
+    maximum_offset_.y = single_line ? Scalar(0) : rstd::cmp::max(Scalar(0), desired.height - size.height);
+    offset_.x = scroll_caret(offset_.x, available, x, x, minimum_x_, maximum_offset_.x);
     const auto y = caret->bounds.y + placement_->origin.y;
-    offset_.y = single_line ? Scalar(0)
-                            : scroll_caret(offset_.y, size.height, y, y + caret->bounds.height, 0, rstd::cmp::max(Scalar(0), desired.height - size.height));
+    offset_.y = scroll_caret(offset_.y, size.height, y, y + caret->bounds.height, 0, maximum_offset_.y);
     const auto inset_y = single_line ? rstd::cmp::max(Scalar(0), (size.height - desired.height) / 2) : Scalar(0);
     auto padding = context.style().padding;
     content_clip_ = { padding, padding, size.width, size.height };
@@ -671,6 +750,10 @@ auto TextFieldState::paint(PaintContext &context) -> Result<empty, UiError> {
 
 void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
     const auto &input = event.input;
+    if (input.type == EventType::Wheel) {
+        scroll_wheel(context, input.scroll_unit);
+        return;
+    }
     if (input.type == EventType::FocusGained || input.type == EventType::FocusLost) {
         focused_ = input.type == EventType::FocusGained;
         if (focused_) {

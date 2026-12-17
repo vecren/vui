@@ -38,6 +38,7 @@ class Application {
     bool opened_ {}, running_ {}, finished_ {};
     using WakeCallback = dyn<rstd::FnMut<Result<bool, UiError>(const HostEvents &)>>;
     using ErrorCallback = dyn<rstd::FnMut<void(const RunError &)>>;
+    auto observe_impl(detail::RunObserver callbacks) -> Option<ObservationLease>;
     auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake, mut_ref<ErrorCallback> before_error_close)
         -> Result<RunStats, RunError>;
 
@@ -62,6 +63,13 @@ class Application {
     auto backend() const -> WindowBackend { return window_.backend(); }
     auto resize(Index width, Index height) -> Result<empty, gpu::Error> { return window_.resize(width, height); }
     auto open(ApplicationOptions options = {}) -> Result<empty, gpu::Error>;
+    // Register between open and run. The last callback receives nullptr on normal close.
+    template <class After, class Frame, class End>
+    auto observe(After after, Frame frame, End end) -> Option<ObservationLease> {
+        return observe_impl({ detail::RunObserver::After::make(rstd::move(after)),
+                              detail::RunObserver::Frame::make(rstd::move(frame)),
+                              detail::RunObserver::End::make(rstd::move(end)) });
+    }
     void request_close();
     void request_redraw();
     void set_frame_interval(Serial value);

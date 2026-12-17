@@ -82,12 +82,20 @@ struct Application::Execution {
 Application::Application() = default;
 
 Application::~Application() {
+    if (execution_)
+        (*execution_)->runner.end_observation(nullptr);
     (void)session_.close();
     if (execution_.is_some()) {
         (*execution_)->frames.close();
         (*execution_)->frames.join();
     }
     (void)renderer_.shutdown(5'000'000'000);
+}
+
+auto Application::observe_impl(detail::RunObserver callbacks) -> Option<ObservationLease> {
+    if (!opened_ || running_ || finished_)
+        return None();
+    return (*execution_)->runner.observe(rstd::move(callbacks));
 }
 
 auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> {
@@ -205,8 +213,11 @@ auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallb
         return Err(RunError { RunStage::State });
     auto &execution = **execution_;
     auto started = execution.frames.start(renderer_);
-    if (started.is_err())
-        return Err(RunError { RunStage::Frame, {}, Some(started.unwrap_err()) });
+    if (started.is_err()) {
+        RunError error { RunStage::Frame, {}, Some(started.unwrap_err()) };
+        execution.runner.end_observation(&error);
+        return Err(rstd::move(error));
+    }
     auto callbacks = callback_hooks(
         [&](const HostEvents &events) {
             execution.frames.set_diagnostic_surface(events.surface);

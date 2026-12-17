@@ -100,6 +100,24 @@ struct SemanticsNode {
     Rect bounds;
     SemanticsProperties properties;
     bool enabled {}, focused {};
+
+    auto matches(Option<SemanticsRole> role, Option<ref<str>> label) const -> bool {
+        return (!role || properties.role == *role) && (!label || properties.label.as_str() == *label);
+    }
+};
+
+enum class SemanticsOmissionReason {
+    Sensitive,
+    ExcludeSubtree,
+    Merged,
+    OutOfScope,
+    Clipped,
+    ClearDescendants,
+    Invisible
+};
+struct SemanticsOmission {
+    UiId node;
+    SemanticsOmissionReason reason;
 };
 
 class SemanticsSnapshot {
@@ -128,6 +146,10 @@ class Semantics {
     friend class UiSession;
     Semantics(UiDocument &document, EventRouter &input) : document_(document), input_(input) {}
     auto set_impl(UiId, SemanticsProperties, bool defaults) -> Result<empty, UiError>;
+    using ActionGuard = dyn<rstd::FnMut<bool(const SemanticsSnapshot &, const SemanticsNode &)>>;
+    auto snapshot_impl(bool inspect, Vec<SemanticsOmission> *omissions) const -> SemanticsSnapshot;
+    auto perform_impl(SemanticsId id, SemanticsAction action, Option<SemanticsPosition> position,
+                      Option<mut_ref<ActionGuard>> guard) -> Result<bool, InputError>;
 
   public:
     Semantics(const Semantics &) = delete;
@@ -141,7 +163,15 @@ class Semantics {
     auto has_modifier_contributions(UiId id) const -> bool;
     void set_modifier_order(UiId id, slice<NodeStateKey> roles);
     auto snapshot() const -> SemanticsSnapshot;
+    // Removes password subtrees before merging labels. Omission records describe the pruning roots.
+    auto inspection_snapshot(Vec<SemanticsOmission> *omissions = nullptr) const -> SemanticsSnapshot;
     auto perform(SemanticsId id, SemanticsAction action, Option<SemanticsPosition> position = {})
         -> Result<bool, InputError>;
+    // The guard runs on the current inspection projection and must not modify the UI.
+    template <class Guard>
+    auto perform_checked(SemanticsId id, SemanticsAction action, Option<SemanticsPosition> position, Guard &&guard)
+        -> Result<bool, InputError> {
+        return perform_impl(id, action, position, Some(ActionGuard::from_ref(guard).as_mut_ref()));
+    }
 };
 } // namespace vui

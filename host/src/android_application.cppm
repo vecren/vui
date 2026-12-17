@@ -14,6 +14,8 @@ class AndroidApplication {
     friend struct detail::AndroidBridge;
     struct Impl;
     Box<Impl> data_;
+    auto observe_impl(detail::RunObserver callbacks) -> Option<ObservationLease>;
+    void end_observation(const RunError *error);
 
   public:
     AndroidApplication();
@@ -21,6 +23,13 @@ class AndroidApplication {
     AndroidApplication(const AndroidApplication &) = delete;
     auto operator=(const AndroidApplication &) -> AndroidApplication & = delete;
     auto session() -> UiSession &;
+    // Register during configure, before the first surface creates the runner.
+    template <class After, class Frame, class End>
+    auto observe(After after, Frame frame, End end) -> Option<ObservationLease> {
+        return observe_impl({ detail::RunObserver::After::make(rstd::move(after)),
+                              detail::RunObserver::Frame::make(rstd::move(frame)),
+                              detail::RunObserver::End::make(rstd::move(end)) });
+    }
     void request_redraw();
     void request_close();
     auto request_capture() -> Result<Serial, FrameRequestError>;

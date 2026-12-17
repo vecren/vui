@@ -18,11 +18,13 @@ struct AndroidApplication::Impl {
     Option<Box<detail::AndroidHost>> host;
     Option<Box<ThreadedFrames>> frames;
     Option<Box<SessionRunner<ThreadedFrames>>> runner;
+    detail::Observation observation;
     bool diagnostics_enabled {};
     bool initialized {}, failed {}, closed {};
 };
 AndroidApplication::AndroidApplication() : data_(Box<Impl>::make()) {}
 AndroidApplication::~AndroidApplication() {
+    end_observation(nullptr);
     if (data_->frames.is_some()) {
         (*data_->frames)->close();
         (*data_->frames)->join();
@@ -31,6 +33,17 @@ AndroidApplication::~AndroidApplication() {
     (void)data_->renderer.shutdown(5'000'000'000);
 }
 auto AndroidApplication::session() -> UiSession & { return data_->session; }
+auto AndroidApplication::observe_impl(detail::RunObserver callbacks) -> Option<ObservationLease> {
+    if (!data_->host || data_->runner || data_->failed || data_->closed)
+        return None();
+    return data_->observation.start(rstd::move(callbacks));
+}
+void AndroidApplication::end_observation(const RunError *error) {
+    if (data_->runner)
+        (*data_->runner)->end_observation(error);
+    else
+        data_->observation.end(error);
+}
 void AndroidApplication::request_redraw() {
     if (data_->runner.is_some())
         (*data_->runner)->request_redraw();
@@ -84,6 +97,8 @@ struct AndroidBridge {
     }
     static void failure(AndroidApplication &app, const char *operation, const gpu::Error &error) {
         app.data_->failed = true;
+        RunError failure { RunStage::Host, {}, Some(gpu::Error(error)) };
+        app.end_observation(&failure);
         __android_log_print(ANDROID_LOG_ERROR, "Vui", "%s failed: stage=%u vk=%d", operation, unsigned(error.stage), int(error.result));
         if (error.text.is_some())
             __android_log_print(ANDROID_LOG_ERROR, "Vui", "text error=%u", unsigned(*error.text));
@@ -149,7 +164,10 @@ struct AndroidBridge {
         (void)data.session.set_frame_waker(Some(host.waker()));
         auto configured = app->configure(data.session);
         if (configured.is_err()) {
-            __android_log_print(ANDROID_LOG_ERROR, "Vui", "configure failed: %u", unsigned(configured.unwrap_err()));
+            const auto error = configured.unwrap_err();
+            RunError failure { RunStage::Callback, {}, {}, Some(UiError(error)) };
+            app->end_observation(&failure);
+            __android_log_print(ANDROID_LOG_ERROR, "Vui", "configure failed: %u", unsigned(error));
             delete app;
             return 0;
         }
@@ -190,7 +208,8 @@ struct AndroidBridge {
             data.runner = Some(Box<SessionRunner<ThreadedFrames>>::make(
                 data.session,
                 **data.frames,
-                DiagnosticsOptions { .timings = data.diagnostics_enabled }));
+                DiagnosticsOptions { .timings = data.diagnostics_enabled },
+                rstd::move(data.observation)));
             data.initialized = true;
         } else {
             auto attached = (*data.frames)->attach_surface(host, host.metrics().surface.generation);
@@ -236,6 +255,7 @@ struct AndroidBridge {
         if (result.is_err()) {
             data.failed = true;
             const auto &error = result.unwrap_err();
+            app.end_observation(&error);
             __android_log_print(ANDROID_LOG_ERROR, "Vui", "session pump failed: stage=%u", unsigned(error.stage));
             if (error.session.is_some())
                 __android_log_print(ANDROID_LOG_ERROR, "Vui", "session stage=%u", unsigned(error.session->stage));

@@ -19,6 +19,8 @@ struct TextFieldStyle {
     Scalar caret_width { 1 }, caret_blink_rate {};
     bool caret_with_selection { true };
     TextEffects effects;
+    // UTF-8 ranges on committed text, hidden for secure input, preedit and transformed output.
+    TextColors colors;
     auto valid() const -> bool;
 };
 enum class TextObfuscationMode { Hidden,
@@ -33,6 +35,7 @@ struct TextFieldOptions {
     // Secure input requires a single-line TextEdit.
     bool secure {};
     TextObfuscationMode obfuscation { TextObfuscationMode::Hidden };
+    bool wheel_scroll {};
     auto valid() const -> bool {
         return min_lines > 0 && (!max_lines || max_lines >= min_lines) && valid_text_input_action(input_action) &&
                (obfuscation == TextObfuscationMode::Hidden || obfuscation == TextObfuscationMode::Visible);
@@ -45,6 +48,19 @@ struct TextFieldMetrics {
     Serial layout {};
     bool focused {}, caret_visible {};
     Scalar vertical_offset {};
+};
+class TextFieldLines {
+    Option<TextLayout> layout_;
+
+  public:
+    slice<TextLine> lines;
+    Index first {};
+    Scalar origin_y {};
+
+    TextFieldLines() = default;
+    TextFieldLines(const TextLayout &layout, usize begin, usize count, Scalar y)
+        : layout_(Some(TextLayout(layout))), lines(layout_->lines().subslice(begin, count)),
+          first(Index(begin.to_primitive())), origin_y(y) {}
 };
 class TextFieldState {
     struct Blink {
@@ -64,6 +80,7 @@ class TextFieldState {
         auto sample(MotionContext &context, FrameTiming) -> Result<MotionStatus, MotionError>;
     };
     TextEdit edit_;
+    TextColors colors_;
     Color selection_color_, caret_color_, composition_color_;
     Scalar caret_width_, caret_blink_rate_;
     bool caret_with_selection_;
@@ -79,7 +96,9 @@ class TextFieldState {
     Point origin_;
     Rect content_clip_, caret_;
     Vec<TextRangeBox> selection_, underline_;
-    Point offset_;
+    Point offset_, maximum_offset_;
+    Scalar minimum_x_ {};
+    bool follow_caret_ { true };
     Option<Scalar> vertical_cursor_x_;
     TextAffinity caret_affinity_ { TextAffinity::Downstream };
     bool focused_ {}, native_commit_ {}, reset_requested_ {};
@@ -103,6 +122,7 @@ class TextFieldState {
     Option<StateBinding<TextEditState>> binding_;
 
     auto describe() -> Result<empty, UiError>;
+    auto show_colors() -> Result<empty, UiError>;
     auto show_text() -> Result<empty, UiError>;
     void update_surrounding(const TextEditState &value, bool resend = false);
     auto observe() -> Result<empty, TextFieldError>;
@@ -132,6 +152,7 @@ class TextFieldState {
     auto layout_index(Index index, TextBoundaryBias bias = TextBoundaryBias::After) const -> Index;
     auto committed_index(Index index) const -> Result<Index, TextError>;
     auto hit(Point point) -> Option<Index>;
+    void scroll_wheel(EventContext &context, ScrollUnit unit);
     void end_selection_drag();
     void queue_selection_scroll();
     auto scroll_selection() -> bool;
@@ -141,7 +162,8 @@ class TextFieldState {
   public:
     TextFieldState(TextEdit edit, TextFieldStyle appearance, UiId label, UiId placeholder,
                    TextFieldOptions options = {}, ref<str> semantic_label = ""_str)
-        : edit_(rstd::move(edit)), selection_color_(appearance.selection), caret_color_(appearance.caret),
+        : edit_(rstd::move(edit)), colors_(rstd::move(appearance.colors)),
+          selection_color_(appearance.selection), caret_color_(appearance.caret),
           composition_color_(appearance.composition), caret_width_(appearance.caret_width),
           caret_blink_rate_(appearance.caret_blink_rate), caret_with_selection_(appearance.caret_with_selection),
           alignment_(appearance.format.alignment), options_(options),
@@ -149,6 +171,7 @@ class TextFieldState {
           placeholder_(placeholder), semantic_label_(String::make(semantic_label)) {}
     auto model() -> TextEdit & { return edit_; }
     auto last_error() const -> Option<TextFieldError> { return error_; }
+    auto visible_lines() const -> TextFieldLines;
     auto metrics() const -> TextFieldMetrics {
         return { caret_, offset_.x, placement_.is_some() ? placement_->layout.id() : 0, focused_, caret_visible(), offset_.y };
     }
@@ -186,6 +209,10 @@ class TextField {
     static auto metrics(UiDocument &ui, UiId id) -> Option<TextFieldMetrics> {
         auto field = ui.state<TextFieldState>(id);
         return field ? Some(field->metrics()) : None<TextFieldMetrics>();
+    }
+    static auto visible_lines(UiDocument &ui, UiId id) -> TextFieldLines {
+        auto field = ui.state<TextFieldState>(id);
+        return field ? field->visible_lines() : TextFieldLines {};
     }
     static auto last_error(UiDocument &ui, UiId id) -> Option<TextFieldError> {
         auto field = ui.state<TextFieldState>(id);

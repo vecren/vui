@@ -88,6 +88,46 @@ struct AdvanceOnWake {
 struct IgnoreRunError {
     void operator()(const RunError &) const {}
 };
+struct RunObserver {
+    using After = Box<dyn<rstd::FnMut<void(const SurfaceInfo &, const AdvanceResult &)>>>;
+    using Frame = Box<dyn<rstd::FnMut<void(const FrameEvent &)>>>;
+    using End = Box<dyn<rstd::FnMut<void(const RunError *)>>>;
+    After after;
+    Frame frame;
+    End end;
+};
+struct Observation;
+}
+// Keep on the UI thread. Dropping the lease disconnects all three callbacks.
+class ObservationLease {
+    rstd::rc::Rc<detail::RunObserver> callbacks_;
+    friend struct detail::Observation;
+    explicit ObservationLease(rstd::rc::Rc<detail::RunObserver> callbacks)
+        : callbacks_(rstd::move(callbacks)) {}
+
+  public:
+    ObservationLease(const ObservationLease &) = delete;
+    ObservationLease(ObservationLease &&) = default;
+    auto operator=(ObservationLease &&) -> ObservationLease & = default;
+};
+namespace detail {
+struct Observation {
+    rstd::rc::Weak<RunObserver> observer;
+
+    auto start(RunObserver callbacks) -> Option<ObservationLease> {
+        if (!observer.expired())
+            return None();
+        auto owner = rstd::rc::make_rc<RunObserver>(rstd::move(callbacks));
+        observer = owner.downgrade();
+        return Some(ObservationLease(rstd::move(owner)));
+    }
+    void end(const RunError *error) {
+        auto active = observer.upgrade();
+        observer = {};
+        if (active)
+            (*active->get()->end)(error);
+    }
+};
 }
 template <class Frames>
 class SessionRunner {
@@ -99,12 +139,21 @@ class SessionRunner {
     Option<SurfaceInfo> advanced_surface_;
     Option<bool> minimized_, suspended_;
     RunStats stats_;
+    detail::Observation observation_;
+    friend class Application;
+    friend class AndroidApplication;
+    void end_observation(const RunError *error) { observation_.end(error); }
     auto fail(RunError error) -> Result<RunStats, RunError> { return Err(rstd::move(error)); }
 
   public:
-    SessionRunner(UiSession &session, Frames &frames, DiagnosticsOptions diagnostics = {})
-        : session_(session), frames_(frames), diagnostics_(diagnostics) {}
+    SessionRunner(UiSession &session, Frames &frames, DiagnosticsOptions diagnostics = {}, detail::Observation observation = {})
+        : session_(session), frames_(frames), diagnostics_(diagnostics), observation_(rstd::move(observation)) {}
     SessionRunner(const SessionRunner &) = delete;
+    auto observe(detail::RunObserver callbacks) -> Option<ObservationLease> {
+        if (running_ || driving_ || closing_ || finished_)
+            return None();
+        return observation_.start(rstd::move(callbacks));
+    }
     void request_close() { request_close_ = true; }
     void request_redraw() { request_redraw_ = true; }
     void set_diagnostics(DiagnosticsOptions options) { diagnostics_ = options; }
@@ -178,6 +227,8 @@ class SessionRunner {
                 auto observed = callbacks.on_frame_event(event);
                 if (observed.is_err())
                     return Err(RunError { RunStage::Callback, {}, {}, Some(observed.unwrap_err()) });
+                if (auto observer = observation_.observer.upgrade())
+                    (*observer->get()->frame)(event);
             }
             return Ok(empty {});
         };
@@ -192,6 +243,7 @@ class SessionRunner {
             request_close_ = false;
             if (callbacks.on_close_requested()) {
                 closing_ = true;
+                end_observation(nullptr);
                 auto closed = session_.close();
                 if (closed.is_err())
                     return Err(RunError { RunStage::Session, Some(closed.unwrap_err()) });
@@ -255,6 +307,8 @@ class SessionRunner {
                         return Err(RunError { RunStage::Callback, {}, {}, Some(after.unwrap_err()) });
                     if (auto mutation = detail::poll_failed_mutation(session_))
                         return Err(RunError { RunStage::Callback, {}, {}, mutation->error });
+                    if (auto observer = observation_.observer.upgrade())
+                        (*observer->get()->after)(events.surface, result);
                     dirty_ |= result.frame_needed;
                     // A Wayland callback is armed by a commit, even if the sample did not change paint.
                     dirty_ |= visual.is_some() && frame_requested() && events.frame_opportunity.is_some();
@@ -307,6 +361,7 @@ class SessionRunner {
             if (result.is_err()) {
                 auto error = result.unwrap_err();
                 before_error_close(static_cast<const RunError &>(error));
+                end_observation(&error);
                 (void)session_.close();
                 frames_.close();
                 while (!frames_.status().closed) {
@@ -319,8 +374,10 @@ class SessionRunner {
                 finished_ = true;
                 return fail(rstd::move(error));
             }
-            if (!result.unwrap())
+            if (!result.unwrap()) {
+                end_observation(nullptr);
                 return Ok(stats_);
+            }
         }
     }
 };

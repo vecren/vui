@@ -12,11 +12,17 @@ default = true
 [features.js]
 default = false
 
+[features.mcp]
+default = false
+
 [dependencies]
-rstd-std = { workspace = true, condition = "feature.arb" }
+rstd-std = { workspace = true, condition = 'feature.arb || (feature.mcp && target.os != "unknown")' }
 rstd-json = { version = "0.1.9", condition = "feature.arb" }
 bindgento = { workspace = true, features = ["js"], condition = "feature.js" }
 vui-compose-metadata = { workspace = true, condition = "feature.js" }
+vui = { workspace = true, features = ["debug"], condition = 'feature.mcp && target.os != "unknown"' }
+rstd-argparse = { version = "0.1.22", condition = 'feature.mcp && target.os != "unknown"' }
+rstd-nostd = { version = "0.1.20", usage = "link", condition = 'feature.mcp && target.os != "unknown" && !build.link-stdlib' }
 
 [external-dependencies.pkg-config]
 icu-i18n = { module = "icu-i18n", condition = "feature.arb" }
@@ -34,3 +40,10 @@ name = "vui-js-bindgen"
 required-features = ["js"]
 sources = ["js-bindgen.cpp"]
 host-tool = true
+
+[[bin]]
+name = "vui-mcp"
+target = { os = ["linux", "macos", "windows", "android"] }
+required-features = ["mcp"]
+sources = ["mcp.cpp"]
+link-stdlib = false

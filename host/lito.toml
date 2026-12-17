@@ -5,6 +5,10 @@ license.workspace = true
 authors.workspace = true
 target = { os = ["linux", "windows", "macos", "android", "unknown"] }
 
+[features.debug]
+default = false
+enables = ["vui/debug"]
+
 [features.webgpu]
 default = false
 enables = ["vui-render/webgpu"]
