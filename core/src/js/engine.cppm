@@ -44,12 +44,13 @@ struct Engine {
     Option<vecjs::LinkedModuleGraph> linked;
     rstd::rc::Weak<Engine> weak;
     Vec<cx::CompositionLocal<Option<Stored>>> locals;
+    usize parsed_builtins {};
     bool closed {};
     String cleanup_error;
 
     explicit Engine(vecjs::RunOptions options) : run_options(options) {}
-    Engine(JsString directory, vecjs::RunOptions options)
-        : run_options(options), loader(rstd::move(directory), "vui/jsx-runtime"_str) {}
+    Engine(JsString directory, vecjs::RunOptions options, vecjs::host::BuildInputs *inputs)
+        : run_options(options), loader(rstd::move(directory), "vui/jsx-runtime"_str, inputs) {}
     auto pin(Value value) -> Root;
     auto field(const Value &object, const JsString &property) -> Value;
     auto length(Value array) -> Index;
@@ -65,7 +66,7 @@ struct Engine {
     auto local(Value id) -> cx::CompositionLocal<Option<Stored>> &;
     auto native_tag(NativeView render) -> Root;
     void install(rstd::initializer_list<NativeModule> modules);
-    void evaluate(Result<vecjs::ModuleId, vecjs::host::ModuleLoadFailure> loaded);
+    void evaluate(Result<vecjs::ModuleId, vecjs::host::ModuleLoadFailure> loaded, bool trusted_package);
 };
 
 template <class F>

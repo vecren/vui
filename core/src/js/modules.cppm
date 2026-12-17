@@ -39,15 +39,15 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
     auto native = loader.register_builtin(name("vui:hooks"_str), hooks(*this));
     if (native.is_err())
         diagnostic(native.unwrap_err());
-    auto module = [&](ref<str> id, ref<str> source) {
+    auto parse = [this](ref<str> id, ref<str> source) {
         auto parsed = vecjs::parse_module(vecjs::Source(name(source), String::make(id)));
         if (parsed.is_err())
             diagnostic(parsed.unwrap_err());
-        auto registered = loader.register_builtin(name(id), parsed.unwrap());
-        if (registered.is_err())
-            diagnostic(registered.unwrap_err());
+        ++parsed_builtins;
+        return parsed.unwrap();
     };
-    module("vui/jsx-runtime"_str, R"JS(
+    // Script uses non-atomic Rc. Each page still links fresh bindings in its own realm.
+    static thread_local const auto jsx = parse("vui/jsx-runtime"_str, R"JS(
         const tags = new WeakMap()
         export function native(name) {
             const component = props => jsx(name, props, 0)
@@ -61,7 +61,7 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
             return { type: tag, props: values, key, site }
         }
     )JS"_str);
-    module("vui"_str, R"JS(
+    static thread_local const auto ui = parse("vui"_str, R"JS(
         import { jsx, native } from "vui/jsx-runtime"
         import { create, read } from "vui:hooks"
         export { state, remember, effect } from "vui:hooks"
@@ -88,15 +88,26 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
         }
         export function modifier() { return chain([]) }
     )JS"_str);
+    for (const auto *script : { &jsx, &ui }) {
+        auto registered = loader.register_builtin(name(script->source().name()), *script);
+        if (registered.is_err())
+            diagnostic(registered.unwrap_err());
+    }
 }
 
-void Engine::evaluate(Result<vecjs::ModuleId, vecjs::host::ModuleLoadFailure> loaded) {
-    if (loaded.is_err())
-        diagnostic(loaded.unwrap_err().diagnostic);
+void Engine::evaluate(Result<vecjs::ModuleId, vecjs::host::ModuleLoadFailure> loaded, bool trusted_package) {
+    if (loaded.is_err()) {
+        auto failure = loaded.unwrap_err();
+        if (!failure.detail.is_empty())
+            error(rstd::move(failure.detail));
+        diagnostic(failure.diagnostic);
+    }
     auto graph = runtime.link_module_graph(loader.graph(), loaded.unwrap());
     if (graph.is_err())
         diagnostic(graph.unwrap_err());
     linked = Some(graph.unwrap());
+    if (run_options.bytecode)
+        loader.restore_bytecode(runtime, *linked, trusted_package);
     auto evaluated = runtime.evaluate_module_graph(*linked, run_options);
     if (evaluated.is_err())
         diagnostic(evaluated.unwrap_err());
