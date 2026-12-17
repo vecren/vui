@@ -101,7 +101,7 @@ auto run(js::Page &page, UiSession &session, examples::Application *app, unsigne
 int main(int argc, char **argv) {
     Options options;
     if (!parse_args(argc, argv, options)) {
-        rstd::io::eprintln("vui-js-run [--smoke | --frames N] <page.jsx|page.tsx>");
+        rstd::io::eprintln("vui-js-run [--smoke | --frames N] <page.jsx|page.tsx|page.vjs>");
         return 2;
     }
     auto loaded = js::Page::load(options.path->as_path());

@@ -8,6 +8,13 @@ name = "vui-js-run"
 sources = ["main.cpp"]
 link-stdlib = false
 
+[features.bundle]
+default = false
+
+[build-tools.vecjs]
+path = "vecjs"
+condition = "feature.bundle"
+
 [usage]
 options = ["-Wall", "-Wextra", "-Wno-missing-field-initializers"]
 
