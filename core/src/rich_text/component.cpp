@@ -281,17 +281,24 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::Rect rect, veccss::ImagePaint paint) const {
-    if (!self().lookup)
-        return;
-    auto lookup = *self().lookup;
-    if (auto pixels = (*lookup)(source)) {
+    Option<vui::ImageData> pixels;
+    if (paint.local) {
+        if (self().local) {
+            auto lookup = *self().local;
+            pixels = (*lookup)(*paint.local);
+        }
+    } else if (self().lookup) {
+        auto lookup = *self().lookup;
+        pixels = (*lookup)(source);
+    }
+    if (pixels) {
         const auto width = vui::Scalar(pixels->width()), height = vui::Scalar(pixels->height());
         const auto crop = paint.crop;
         const auto x = crop.x * width, y = crop.y * height;
         const vui::Rect region { x, y, rstd::cmp::min(crop.width * width, width - x), rstd::cmp::min(crop.height * height, height - y) };
         const auto sampling = paint.rendering == veccss::ImageRendering::Auto ? vui::ImageSampling::Linear : vui::ImageSampling::Nearest;
         if (region.width > 0 && region.height > 0)
-            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling);
+            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, vui::Color{ 1, 1, 1, 1 }.opacity(static_cast<float>(paint.opacity)));
     }
 }
 }

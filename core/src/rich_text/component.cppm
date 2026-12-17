@@ -16,8 +16,10 @@ struct CssTextBackend {
 };
 struct CssPaintSink {
     using ImageLookup = dyn<rstd::Fn<Option<ImageData>(ref<str>)>>;
+    using LocalImageLookup = dyn<rstd::Fn<Option<ImageData>(veccss::NodeHandle)>>;
     Canvas &canvas;
     Option<ref<ImageLookup>> lookup;
+    Option<ref<LocalImageLookup>> local;
 };
 
 enum class RichTextError { InvalidInput,
