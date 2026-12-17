@@ -80,33 +80,23 @@ auto canvas_color(veccss::Color color) -> Color {
 auto css_rect(vectext::Rect rect) -> veccss::Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 auto canvas_rect(veccss::Rect rect) -> Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 
-auto text_alignment(veccss::TextAlign value) -> TextAlignment {
+auto text_alignment(veccss::TextAlign value, veccss::Direction base) -> TextAlignment {
+    // CSS direction sets the paragraph's start edge, not the direction of every glyph run.
+    const bool rtl = base == veccss::Direction::Rtl;
     switch (value) {
     case veccss::TextAlign::Center:
         return TextAlignment::Center;
     case veccss::TextAlign::End:
-        return TextAlignment::End;
+        return rtl ? TextAlignment::Left : TextAlignment::End;
     case veccss::TextAlign::Left:
         return TextAlignment::Left;
     case veccss::TextAlign::Right:
         return TextAlignment::Right;
     case veccss::TextAlign::Justify:
     case veccss::TextAlign::Start:
-        return TextAlignment::Start;
+        return rtl ? TextAlignment::Right : TextAlignment::Start;
     }
     return TextAlignment::Start;
-}
-
-auto text_direction(veccss::Direction value) -> TextDirection {
-    switch (value) {
-    case veccss::Direction::Ltr:
-        return TextDirection::LeftToRight;
-    case veccss::Direction::Rtl:
-        return TextDirection::RightToLeft;
-    case veccss::Direction::Auto:
-        return TextDirection::Auto;
-    }
-    return TextDirection::Auto;
 }
 
 struct Paragraph {
@@ -173,10 +163,9 @@ struct TextAdapter {
             .family = request.style.font_family->is_empty() ? "sans"_str : request.style.font_family,
             .size = request.style.font_size,
             .width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width)),
-            .direction = text_direction(request.direction),
             .wrap = unwrapped ? TextWrap::None : TextWrap::WordOrCharacter,
             .italic = request.style.italic,
-            .alignment = text_alignment(request.alignment),
+            .alignment = text_alignment(request.alignment, request.direction),
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
             .line_advance = request.line_height > 0 && request.images.is_empty()
@@ -226,9 +215,18 @@ struct TextAdapter {
             if (image != veccss::no_node)
                 result.images.push({ image, css_rect(placed.ink) });
         }
-        const auto append_boxes = [&](auto ranges, auto &output) {
+        const auto append_boxes = [&](auto ranges, auto &output, bool inline_boxes) {
             for (veccss::Index i = 0; usize(i) < ranges.len(); ++i) {
                 const auto range = ranges[usize(i)].range;
+                if (inline_boxes && range.begin == range.end) {
+                    // Empty inlines have a position even when there are no glyphs to select.
+                    auto index = layout.boundaries().snap(range.begin, TextBoundaryBias::After);
+                    if (index) {
+                        if (auto caret = layout.caret(*index))
+                            output.push({ i, css_rect(caret->bounds) });
+                    }
+                    continue;
+                }
                 auto boxes = layout.range_boxes({ range.begin, range.end });
                 if (!boxes)
                     return false;
@@ -237,7 +235,7 @@ struct TextAdapter {
             }
             return true;
         };
-        if (!append_boxes(request.links, result.links) || !append_boxes(request.inlines, result.inlines))
+        if (!append_boxes(request.links, result.links, false) || !append_boxes(request.inlines, result.inlines, true))
             return Err(veccss::Error::Backend);
         result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap() }));
         return Ok(rstd::move(result));
