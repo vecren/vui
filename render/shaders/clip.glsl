@@ -13,7 +13,7 @@ float clip_coverage() {
         // Path clips are already applied by the stencil test.
         if (c.params.x != 3) {
             vec2 local = vec2(dot(c.row0.xyz,screen),dot(c.row1.xyz,screen));
-            result *= shape_coverage(local, c.rect, c.params.x, c.radii);
+            result *= shape_coverage(local, c.rect, c.params.x, c.radii, axis_aligned(c.row0.xy, c.row1.xy));
         }
         index = int(c.params.y);
     }

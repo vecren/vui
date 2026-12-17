@@ -38,12 +38,18 @@ fn encode_rgb(value: vec3f) -> vec3f {
 fn decode_rgb(rgb: vec3f) -> vec3f {
     return select(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3f(2.4)), rgb > vec3f(0.04045));
 }
+fn axis_aligned(axes: vec4f) -> bool {
+    return all(axes.yz == vec2f(0)) || all(axes.xw == vec2f(0));
+}
+fn rect_alpha(p: vec2f, lo: vec2f, hi: vec2f, px: vec2f) -> f32 {
+    let overlap = min(min(p - lo, hi - p) + 0.5 * px, hi - lo);
+    let alpha = saturate(overlap / px);
+    return alpha.x * alpha.y;
+}
 fn clip_alpha(v: Varyings, item: Item) -> f32 {
     let px = max(fwidth(v.point), vec2f(1e-6));
     if (item.mask.z == 0.0) {
-        let edge = min(v.point + px * 0.5, item.clip.zw) - max(v.point - px * 0.5, item.clip.xy);
-        let coverage = saturate(edge / px);
-        return coverage.x * coverage.y;
+        return rect_alpha(v.point,item.clip.xy,item.clip.zw,px);
     }
     if (any(v.point < item.clip.xy) || any(v.point >= item.clip.zw)) { return 0.0; }
     let p = vec2u(v.position.xy) - vec2u(item.mask.xy);
@@ -64,8 +70,17 @@ fn sdf(p: vec2f, size: vec2f, radii: vec4f, ellipse: bool) -> f32 {
     return min(max(q.x,q.y),0.0) + length(max(q,vec2f(0))) - r;
 }
 fn coverage(d: f32) -> f32 { return saturate(0.5 - d / max(fwidth(d), 1e-5)); }
+fn box_alpha(p: vec2f, size: vec2f, radii: vec4f, aligned: bool, fallback: f32) -> f32 {
+    let px = max(fwidth(p),vec2f(1e-6));
+    if (aligned && all(radii == vec4f(0))) {
+        return rect_alpha(p,-0.5 * size,0.5 * size,px);
+    }
+    return fallback;
+}
 fn shape_alpha(v: Varyings, item: Item) -> f32 {
-    return coverage(sdf((v.uv - 0.5) * item.shape.xy, item.shape.xy, item.radii, item.shape.z == 1.0));
+    let p = (v.uv - 0.5) * item.shape.xy;
+    let alpha = coverage(sdf(p,item.shape.xy,item.radii,item.shape.z == 1.0));
+    return box_alpha(p,item.shape.xy,item.radii,item.shape.z == 0.0 && axis_aligned(item.axes),alpha);
 }
 fn sample_color(value: vec4f, flags: vec4f) -> vec4f {
     let rgb = select(value.rgb, decode_rgb(value.rgb), flags.x > 0.5);
@@ -183,9 +198,15 @@ fn distance_to_shape(v: Varyings, item: Item) -> f32 {
     let clip = clip_alpha(v,item);
     let d = distance_to_shape(v,item);
     let aa = max(fwidth(d),1e-5);
-    var alpha = saturate(0.5-d/aa);
-    let inner = coverage(sdf((v.uv-0.5)*item.shape.xy,item.shape.xy-2.0*item.a.x,item.c,item.shape.z == 1.0));
-    let occ = coverage(sdf(v.uv*item.shape.xy-item.b.xy-0.5*item.b.zw,item.b.zw,item.radii,item.shape.z == 5.0));
+    let p = (v.uv-0.5)*item.shape.xy;
+    let aligned = axis_aligned(item.axes);
+    let rect = aligned && item.shape.z == 0.0;
+    let inner_size = item.shape.xy-2.0*item.a.x;
+    let occluder = v.uv*item.shape.xy-item.b.xy-0.5*item.b.zw;
+    var alpha = box_alpha(p,item.shape.xy,item.radii,rect,saturate(0.5-d/aa));
+    let inner = box_alpha(p,inner_size,item.c,rect,coverage(sdf(p,inner_size,item.c,item.shape.z == 1.0)));
+    let occ = box_alpha(occluder,item.b.zw,item.radii,aligned && item.shape.z == 4.0,
+                        coverage(sdf(occluder,item.b.zw,item.radii,item.shape.z == 5.0)));
     if (item.shape.z == 2.0) { alpha = 1.0; }
     if (item.a.x > 0.0) { alpha = max(0.0,alpha-inner); }
     if (item.shape.z >= 4.0) {
@@ -265,7 +286,7 @@ fn shadow_coverage(p: vec2f, size: vec2f, radii: vec4f) -> f32 {
     let uv = (pos.xy-item.a.xy)/item.a.zw;
     let p = (uv-0.5)*item.shape.xy;
     let value = textureSampleLevel(tex0,samp0,uv,0.0);
-    let mask = coverage(sdf(p,item.shape.xy,item.radii,false));
+    let mask = box_alpha(p,item.shape.xy,item.radii,true,coverage(sdf(p,item.shape.xy,item.radii,false)));
     let alpha = value.a * mask;
     let rgb = encode_rgb(value.rgb / max(value.a,1e-6)) * alpha;
     let sigma = item.b.y;
