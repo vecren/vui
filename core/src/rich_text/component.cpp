@@ -281,6 +281,19 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::Rect rect, veccss::ImagePaint paint) const {
+    if (paint.gradient) {
+        const auto &image = *paint.gradient;
+        Vec<vui::GradientStop> stops;
+        stops.reserve(image.stops.len());
+        for (const auto &stop : image.stops)
+            stops.push({ stop.offset, canvas_color(stop.current ? image.current : stop.color) });
+        auto gradient = vui::Gradient::linear({ image.start.x, image.start.y }, { image.end.x, image.end.y },
+                                              stops.as_slice(), vui::GradientSpread::Pad, vui::GradientInterpolation::Srgb);
+        if (gradient)
+            self().canvas.fill(vui::Shape::rectangle(canvas_rect(rect)),
+                               vui::GradientPaint { gradient.unwrap(), {}, { 1, 1, 1, static_cast<float>(paint.opacity) } });
+        return;
+    }
     Option<vui::ImageData> pixels;
     if (paint.local) {
         if (self().local) {
