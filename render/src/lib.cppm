@@ -1,9 +1,20 @@
 export module vui.render;
 export import vui;
+#if LITO_FEAT_VULKAN || LITO_FEAT_WEBGPU || LITO_FEAT_COMPUTE
 export import vrento;
+#endif
+#if LITO_FEAT_CPU || LITO_FEAT_COMPUTE
+export import :common.scene;
+#endif
+#if LITO_FEAT_CPU
+export import :cpu.renderer;
+#endif
+#if LITO_FEAT_COMPUTE
+export import :compute.renderer;
+#endif
 #if LITO_FEAT_WEBGPU
 export import :webgpu.renderer;
-#else
+#elif LITO_FEAT_VULKAN
 export import :vulkan.content;
 export import :vulkan.renderer;
 #endif

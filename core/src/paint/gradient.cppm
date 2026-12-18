@@ -13,11 +13,23 @@ enum class GradientSpread { Pad,
 enum class GradientInterpolation { LinearRgb,
                                    Srgb };
 
+struct GradientChannels {
+    float r, g, b, a;
+};
+
 struct GradientStop {
     Scalar offset {};
     Color color;
     // Additional alpha that preserves the stop's interpolation color.
     float opacity { 1 };
+    auto channels(GradientInterpolation interpolation) const -> GradientChannels;
+};
+
+struct GradientMapping {
+    Transform to_gradient;
+    Point direction;
+    Scalar start_radius, end_radius;
+    bool tangent_periodic;
 };
 
 class Gradient {
@@ -57,6 +69,8 @@ class Gradient {
                        GradientInterpolation interpolation = GradientInterpolation::LinearRgb)
         -> Result<Gradient, UiError>;
 
+    // Maps target positions into normalized gradient space with the first center at the origin.
+    auto mapping(Transform to_target) const -> Option<GradientMapping>;
     auto kind() const -> GradientKind { return data_->kind; }
     auto start() const -> Point { return data_->start; }
     auto end() const -> Point { return data_->end; }

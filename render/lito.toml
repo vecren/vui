@@ -9,19 +9,33 @@ name = "vui-render"
 module = "vui.render"
 archive = "vui-render"
 
+[features.cpu]
+default = false
+
+[features.compute]
+default = false
+enables = ["vrento/compute"]
+
+[features.vulkan]
+default = true
+
 [features.webgpu]
 default = false
 enables = ["vui/webgpu"]
 
 [dependencies]
 licolor = { workspace = true }
-lito-spirv = { version = "0.1.0", condition = "!feature.webgpu" }
-spirvto = { version = "0.1.2", condition = "!feature.webgpu" }
-vectext = { workspace = true, condition = "feature.webgpu" }
+lito-spirv = { version = "0.1.0", condition = "(feature.vulkan && !feature.webgpu) || feature.compute" }
+spirvto = { version = "0.1.2", condition = "feature.vulkan && !feature.webgpu" }
+vectext = { workspace = true, condition = "feature.webgpu || feature.cpu || feature.compute" }
 vui = { workspace = true, pub = true }
-vrento = { workspace = true, pub = true }
+vrento = { workspace = true, pub = true, condition = "feature.vulkan || feature.webgpu || feature.compute" }
 wasmto = { workspace = true, features = ["web"], pub = true, condition = "feature.webgpu" }
 
 [build-tools.glslang]
-condition = "!feature.webgpu"
+condition = "feature.vulkan && !feature.webgpu"
+path = "glslangValidator"
+
+[build-tools.glslang-compute]
+condition = "feature.compute"
 path = "glslangValidator"

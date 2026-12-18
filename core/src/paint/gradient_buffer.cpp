@@ -1,52 +1,23 @@
 module vui;
 import :paint.gradient_buffer;
-import licolor;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::gpu {
-namespace {
-auto stop_color(const GradientStop &stop, bool srgb) -> GradientWord {
-    const auto color = stop.color;
-    const auto straight = licolor::unpremultiply(licolor::Premultiplied<licolor::SrgbPrimaries> {
-                                                     { f64(color.r), f64(color.g), f64(color.b) },
-                                                     f64(color.a) })
-                              .color;
-    const auto alpha = color.a * stop.opacity;
-    if (srgb) {
-        const auto [r, g, b] = licolor::to_encoded(straight);
-        return { { float(r.to_primitive()), float(g.to_primitive()), float(b.to_primitive()), alpha } };
-    }
-    return {
-        { float(straight.r.to_primitive()), float(straight.g.to_primitive()), float(straight.b.to_primitive()), alpha }
-    };
-}
-}
-
 auto encode_gradient(MemoryVector<GradientWord> &words, const Gradient &gradient, Transform to_world, usize max_words)
     -> Result<float, GradientLimit> {
-    auto inverse = to_world.inverse();
-    if (!inverse)
+    const auto mapping = gradient.mapping(to_world);
+    if (!mapping)
         return Ok(0.f);
-    const auto start = gradient.start(), end = gradient.end();
-    const auto dx = end.x - start.x, dy = end.y - start.y;
-    const auto r0 = gradient.start_radius(), r1 = gradient.end_radius();
-    const auto magnitude = rstd::cmp::max(rstd::cmp::max(f64(dx).abs().to_primitive(), f64(dy).abs().to_primitive()),
-                                          rstd::cmp::max(r0, r1));
-    const auto scale = magnitude == 0 ? 1. : magnitude;
-    const auto x = dx / scale, y = dy / scale, radius0 = r0 / scale, radius1 = r1 / scale;
-    const auto distance_squared = x * x + y * y;
-    const auto radius_squared = radius1 * radius1;
+    const auto &t = mapping->to_gradient;
     const auto stops = gradient.stops();
     const auto srgb = gradient.interpolation() == GradientInterpolation::Srgb;
-    const auto tangent_periodic = gradient.kind() == GradientKind::Radial && r0 == 0 && r1 > 0 &&
-                                  gradient.spread() == GradientSpread::Repeat &&
-                                  f64(distance_squared - radius_squared).abs().to_primitive() <= 1e-12 * radius_squared;
+    const auto tangent_periodic = mapping->tangent_periodic;
     const Scalar coefficients[4][4] {
-        { inverse->a / scale, inverse->c / scale, (inverse->tx - start.x) / scale, gradient.kind() == GradientKind::Radial ? 1. : 0. },
-        { inverse->b / scale, inverse->d / scale, (inverse->ty - start.y) / scale, Scalar(static_cast<unsigned>(gradient.spread())) },
-        { x, y, radius0, radius1 },
+        { t.a, t.c, t.tx, gradient.kind() == GradientKind::Radial ? 1. : 0. },
+        { t.b, t.d, t.ty, Scalar(static_cast<unsigned>(gradient.spread())) },
+        { mapping->direction.x, mapping->direction.y, mapping->start_radius, mapping->end_radius },
         { Scalar(stops.len().to_primitive()), srgb ? 1. : 0., tangent_periodic ? 1. : 0., 0 },
     };
     GradientWord header[4];
@@ -67,7 +38,8 @@ auto encode_gradient(MemoryVector<GradientWord> &words, const Gradient &gradient
     for (const auto &word : header)
         words.push(GradientWord(word));
     for (const auto &stop : stops) {
-        words.push(stop_color(stop, srgb));
+        const auto color = stop.channels(gradient.interpolation());
+        words.push({ { color.r, color.g, color.b, color.a } });
         words.push({ { float(stop.offset), 0, 0, 0 } });
     }
     if (tangent_periodic) {

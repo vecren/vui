@@ -1,0 +1,13 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "canvas.glsl"
+
+layout(set = 0, binding = 0, rgba8) writeonly uniform image2D target;
+
+void main() {
+    uvec2 xy = gl_GlobalInvocationID.xy;
+    if (xy.x >= data[0] || xy.y >= data[1]) return;
+    vec4 color = shade(xy);
+    vec3 rgb = color.a > 0 ? encode_srgb(color.rgb / color.a) : vec3(0);
+    imageStore(target, ivec2(xy), vec4(rgb, color.a));
+}

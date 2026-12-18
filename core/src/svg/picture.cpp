@@ -168,12 +168,12 @@ auto Picture::geometry(usize index, Rect target) const -> Result<ShapeGeometry, 
         return Err(UiError::InvalidId);
     if (!target.valid())
         return Err(UiError::InvalidValue);
-    const auto &viewport = data_->document.viewport();
+    const auto placement = data_->document.viewport().placement({ target.x, target.y, target.width, target.height });
     const auto &shape = data_->shapes[index];
-    const auto mapping = transform(viewport.mapping({ target.x, target.y, target.width, target.height })) * shape.transform;
+    const auto mapping = transform(placement.mapping) * shape.transform;
     if (!mapping.valid())
         return Err(UiError::InvalidValue);
-    const auto size = shape.user_viewport ? *shape.user_viewport : viewport.user_size({ target.width, target.height });
+    const auto size = shape.user_viewport ? *shape.user_viewport : placement.user_size;
     auto style = data_->stroke(shape, size);
     if (style.is_err())
         return Err(style.unwrap_err());
@@ -455,9 +455,7 @@ auto Picture::Data::draw_ops(Canvas &canvas, slice<vecsvg::DrawCommand> commands
 auto rasterize_icon(const Picture &picture, Index extent, DrawOptions options) -> Result<cpu::Surface, UiError> {
     if (!extent)
         return Err(UiError::InvalidValue);
-    DisplayListRecorder recorder;
-    rstd_try(draw(recorder, picture, { 0, 0, Scalar(extent), Scalar(extent) }, options));
-    auto list = rstd_try(rstd::move(recorder).finish(), Err(UiError::PaintFailed));
+    auto list = rstd_try(record(picture, { 0, 0, Scalar(extent), Scalar(extent) }, options));
     return cpu::Surface::render_paths(list, { extent, extent }).map_err([](auto error) {
         return error.kind == cpu::ErrorKind::Limit ? UiError::Limit : UiError::PaintFailed;
     });
@@ -467,22 +465,26 @@ auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions optio
     if (!target.valid() || !options.current_color.valid())
         return Err(UiError::InvalidValue);
     const auto &viewport = picture.data_->document.viewport();
-    if (target.width == 0 || target.height == 0 || (viewport.width && *viewport.width == 0) ||
-        (viewport.height && *viewport.height == 0) ||
-        (viewport.view_box && (viewport.view_box->width == 0 || viewport.view_box->height == 0)))
+    const auto placement = viewport.placement({ target.x, target.y, target.width, target.height });
+    if (!placement.drawable)
         return Ok(empty {});
-    const auto mapping = transform(viewport.mapping({ target.x, target.y, target.width, target.height }));
+    const auto mapping = transform(placement.mapping);
     if (!mapping.valid())
         return Err(UiError::InvalidValue);
-    const auto user_size = viewport.user_size({ target.width, target.height });
 
     canvas.save();
     canvas.clip(Shape::rectangle(target));
     canvas.transform(mapping);
     Index tiles {};
-    auto painted =
-        picture.data_->draw_ops(canvas, picture.data_->document.draws(), user_size, options.current_color, 0, tiles);
+    auto painted = picture.data_->draw_ops(canvas, picture.data_->document.draws(), placement.user_size,
+                                          options.current_color, 0, tiles);
     canvas.restore();
     return painted;
+}
+
+auto record(const Picture &picture, Rect target, DrawOptions options) -> Result<DisplayList, UiError> {
+    DisplayListRecorder recorder;
+    rstd_try(draw(recorder, picture, target, options));
+    return rstd::move(recorder).finish().map_err([](auto) { return UiError::PaintFailed; });
 }
 }

@@ -1,0 +1,30 @@
+[package]
+name = "vui-canvas-view"
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vui-canvas-view"
+module = "vui.examples.canvas"
+sources = ["main.cppm"]
+link-stdlib = false
+
+[features.cpu]
+default = true
+enables = ["vui-render/cpu"]
+
+[features.compute]
+default = false
+enables = ["vui-render/compute"]
+
+[dependencies]
+vui-render = { path = "../../render" }
+vui-examples = { workspace = true }
+rstd-std = { workspace = true }
+rstd-nostd = { workspace = true, usage = "link", condition = 'target.os == "linux" || target.os == "windows"' }
+
+[[when]]
+condition = 'target.os == "macos"'
+
+[when.usage]
+system-libraries = ["c++"]

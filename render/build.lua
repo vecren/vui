@@ -1,16 +1,42 @@
-local compiler = lito.tool("glslang")
-if not compiler then return end
+local vulkan = lito.tool("glslang")
+local compute = lito.tool("glslang-compute")
+if not vulkan and not compute then return end
 
 local spirv = require("@lito.spirv")
 local target = lito.target({ kind = "lib", name = "vui-render" })
-local inputs = {}
-local content = {
-  'module vui.render:vulkan.shaders;',
-  'import vui.render.spirv;',
-  'namespace vui::gpu::shaders {',
-}
 
-for _, shader in ipairs({
+local function build_shaders(backend, compiler, directory, shaders)
+  if not compiler then return end
+
+  local inputs = {}
+  local content = {
+    'module vui.render:' .. backend .. '.shaders;',
+    'import vui.render.spirv;',
+    'namespace vui::gpu::shaders {',
+  }
+  for _, shader in ipairs(shaders) do
+    local file = directory .. "/" .. shader.source
+    local result = spirv.compile({
+      backend = "glslang", tool = compiler, language = "glsl",
+      source = file, stage = shader.stage,
+      target_env = "vulkan1.1", include_directories = { directory },
+      output = file .. ".spv",
+    })
+    inputs[#inputs + 1] = result.spirv
+    content[#content + 1] = "inline constexpr auto " .. shader.name .. " = decode({"
+    content[#content + 1] = '#embed "@INPUT:' .. #inputs .. '@"'
+    content[#content + 1] = "});"
+  end
+  content[#content + 1] = "}"
+
+  local source = lito.write({
+    output = "src/" .. backend .. "/shaders.cppm", inputs = inputs,
+    content = table.concat(content, "\n") .. "\n",
+  })
+  lito.target_add_generated_source(target, source.output)
+end
+
+build_shaders("vulkan", vulkan, "shaders", {
   { name = "quad", source = "quad.vert", stage = "vertex" },
   { name = "shape", source = "shape.frag", stage = "fragment" },
   { name = "composite", source = "composite.frag", stage = "fragment" },
@@ -27,22 +53,9 @@ for _, shader in ipairs({
   { name = "path", source = "path.frag", stage = "fragment" },
   { name = "path_mesh", source = "path_mesh.vert", stage = "vertex" },
   { name = "stencil", source = "stencil.frag", stage = "fragment" },
-}) do
-  local result = spirv.compile({
-    backend = "glslang", tool = compiler, language = "glsl",
-    source = "shaders/" .. shader.source, stage = shader.stage,
-    target_env = "vulkan1.1", include_directories = { "shaders" },
-    output = "shaders/" .. shader.source .. ".spv",
-  })
-  inputs[#inputs + 1] = result.spirv
-  content[#content + 1] = "inline constexpr auto " .. shader.name .. " = decode({"
-  content[#content + 1] = '#embed "@INPUT:' .. #inputs .. '@"'
-  content[#content + 1] = "});"
-end
-content[#content + 1] = "}"
-
-local source = lito.write({
-  output = "src/vulkan/shaders.cppm", inputs = inputs,
-  content = table.concat(content, "\n") .. "\n",
 })
-lito.target_add_generated_source(target, source.output)
+
+build_shaders("compute", compute, "shaders/compute", {
+  { name = "canvas_pixels", source = "pixels.comp", stage = "compute" },
+  { name = "canvas_texture", source = "texture.comp", stage = "compute" },
+})

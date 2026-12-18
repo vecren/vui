@@ -6,23 +6,17 @@ module;
 module vui.render;
 import :vulkan.atlas;
 import :common.memory;
+import vui.glyph_coverage;
 import licolor;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::gpu::detail {
 namespace {
-constexpr auto boosted_coverage(unsigned value) -> float {
-    // Quantize the default contrast to the precision of the A8 scaler.
-    constexpr float contrast = 128.0f / 255.0f;
-    const float coverage = float(value) / 255.0f;
-    return coverage + (1.0f - coverage) * contrast * coverage;
-}
-
 constexpr auto uniform_coverage_lut = [] {
     std::array<unsigned char, 256> table {};
     for (unsigned i {}; i < table.size(); ++i)
-        table[i] = static_cast<unsigned char>(boosted_coverage(i) * 255.0f + 0.5f);
+        table[i] = glyph_coverage::uniform(i);
     return table;
 }();
 
@@ -31,7 +25,7 @@ auto encoded_coverage_lut() -> const std::array<unsigned char, 256> & {
     static const auto table = [] {
         std::array<unsigned char, 256> result {};
         for (unsigned i {}; i < result.size(); ++i) {
-            const auto background = licolor::to_encoded(licolor::LinearSrgb { f64(1.0f - boosted_coverage(i)) });
+            const auto background = licolor::to_encoded(licolor::LinearSrgb { f64(1.0f - glyph_coverage::boosted(i)) });
             result[i] = static_cast<unsigned char>((1.0 - background.r.to_primitive()) * 255.0 + 0.5);
         }
         return result;

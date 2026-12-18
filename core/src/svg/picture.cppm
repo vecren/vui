@@ -85,4 +85,5 @@ class Picture {
 auto rasterize_icon(const Picture &, Index extent, DrawOptions = {}) -> Result<cpu::Surface, UiError>;
 auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError>;
 auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions options = {}) -> Result<empty, UiError>;
+auto record(const Picture &picture, Rect target, DrawOptions options = {}) -> Result<DisplayList, UiError>;
 }
