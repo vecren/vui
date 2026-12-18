@@ -9,7 +9,8 @@ enum class IntegerPluralRule { Other,
                                One,
                                Spanish,
                                French,
-                               EastSlavic };
+                               EastSlavic,
+                               Polish };
 
 struct IntegerFormat {
     ref<str> locale;
@@ -24,6 +25,7 @@ constexpr IntegerFormat formats[] {
     { "es"_str, "."_str, IntegerPluralRule::Spanish },
     { "fr"_str, "\u202f"_str, IntegerPluralRule::French },
     { "it"_str, "."_str, IntegerPluralRule::Spanish },
+    { "pl"_str, "\u00a0"_str, IntegerPluralRule::Polish },
     { "pt-BR"_str, "."_str, IntegerPluralRule::French },
     { "ru"_str, "\u00a0"_str, IntegerPluralRule::EastSlavic },
     { "uk"_str, "\u00a0"_str, IntegerPluralRule::EastSlavic },

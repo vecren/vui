@@ -33,6 +33,14 @@ auto cardinal_plural(ref<str> locale, i64 value) -> PluralCategory {
             return Category::Few;
         return Category::Many;
     }
+    case IntegerPluralRule::Polish: {
+        const auto digit = count % 10, pair = count % 100;
+        if (count == 1)
+            return Category::One;
+        if (digit >= 2 && digit <= 4 && (pair < 12 || pair > 14))
+            return Category::Few;
+        return Category::Many;
+    }
     case IntegerPluralRule::Other:
         return Category::Other;
     }
