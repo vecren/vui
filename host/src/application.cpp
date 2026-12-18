@@ -93,6 +93,7 @@ Application::~Application() {
 auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> {
     if (opened_ || finished_)
         return Err(gpu::Error { gpu::Stage::State });
+    window_.set_embed_parent(options.embed_parent);
     auto opened = window_.open(options.title, options.width, options.height, options.backend, options.decoration, options.client_shadow, options.client_corner_radius, options.transparency, options.app_id, options.icon);
     if (opened.is_err())
         return opened;
