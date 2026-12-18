@@ -17,16 +17,24 @@ constexpr usize max_requests { 64 };
 enum class RequestKind { Files,
                          Uri };
 enum class AppearanceWatch { Off,
+                             Waiting,
                              Requested,
                              Reading,
                              Watching };
+
+struct PortalCall {
+    dbusto::Message message;
+    unsigned minimum_version {};
+    Option<OpenPath> local;
+    String parent = String::make();
+    String external = String::make();
+};
 
 struct PortalRequest {
     Serial id;
     RequestKind kind;
     String token;
-    Option<dbusto::Message> call;
-    Option<ref<str>> version_interface;
+    Option<PortalCall> call;
     String predicted = String::make();
     String handle = String::make();
     String sender = String::make();
@@ -37,7 +45,7 @@ struct PortalCommands {
     AppearanceWatch watch { AppearanceWatch::Off };
     Serial watch_generation {};
     String appearance_sender = String::make();
-    Option<DesktopColorScheme> appearance;
+    Option<DesktopAppearance> appearance;
     Vec<dbusto::Message> early_appearance;
     Vec<dbusto::Message> early_responses;
     Vec<PortalRequest> requests;
@@ -89,7 +97,7 @@ struct PortalClientState {
 
     explicit PortalClientState(FrameWaker value) : wake(rstd::move(value)) {}
 
-    auto enqueue(Serial id, RequestKind kind, String token, dbusto::Message call, Option<ref<str>> version_interface) const
+    auto enqueue(Serial id, RequestKind kind, String token, PortalCall call) const
         -> Result<empty, DesktopPortalError> {
         {
             auto locked = fields.lock().unwrap();
@@ -106,13 +114,13 @@ struct PortalClientState {
                 if ((event.is_Files() && event.as_Files().request == id) ||
                     (event.is_Uri() && event.as_Uri().request == id))
                     return Err(DesktopPortalError::Busy);
-            locked->requests.push({ id, kind, rstd::move(token), Some(rstd::move(call)), version_interface });
+            locked->requests.push({ id, kind, rstd::move(token), Some(rstd::move(call)) });
         }
         (void)changed.notifier().notify();
         return Ok(empty {});
     }
 
-    void disconnected(DesktopPortalError error) const {
+    void disconnected(DesktopPortalError error, bool keep_watch = false) const {
         bool report {};
         {
             auto locked = fields.lock().unwrap();
@@ -133,7 +141,9 @@ struct PortalClientState {
             locked->early_responses.clear();
             locked->appearance = None();
             locked->appearance_sender = String::make();
-            locked->watch = AppearanceWatch::Off;
+            locked->watch = keep_watch && locked->watch != AppearanceWatch::Off
+                                ? AppearanceWatch::Waiting
+                                : AppearanceWatch::Off;
             ++locked->watch_generation;
         }
         if (report)
@@ -166,7 +176,7 @@ auto close_requests(dbusto::Connection connection, Vec<String> paths) -> async::
     co_return empty {};
 }
 
-void finish_request(const Arc<PortalClientState> &state, ref<str> token, DesktopPortalError error) {
+void finish_request(const Arc<PortalClientState> &state, ref<str> token, OpenUriResult result) {
     bool report {};
     {
         auto locked = state->fields.lock().unwrap();
@@ -174,7 +184,10 @@ void finish_request(const Arc<PortalClientState> &state, ref<str> token, Desktop
             if (locked->requests[i].token.as_str() == token) {
                 auto request = locked->requests.remove(i);
                 if (!request.cancelled && !locked->closed) {
-                    locked->events.push(request_error(request, error));
+                    if (result.is_err())
+                        locked->events.push(request_error(request, result.unwrap_err()));
+                    else
+                        locked->events.push(DesktopEvent::Uri(request.id, Ok(empty {})));
                     report = true;
                 }
                 break;
@@ -184,39 +197,137 @@ void finish_request(const Arc<PortalClientState> &state, ref<str> token, Desktop
         (void)state->wake.request();
 }
 
-auto issue_request(Arc<PortalClientState> state, dbusto::Connection connection, String token, dbusto::Message call,
-                   Option<ref<str>> version_interface) -> async::coro<empty> {
-    if (version_interface) {
-        auto reply = co_await connection.call(portal::version_call(*version_interface));
-        auto version = reply.is_ok() ? portal::version_reply(*reply)
-                                     : Result<u32, DesktopPortalError>(Err(portal::bus_error(reply.unwrap_err())));
-        if (version.is_err() || *version < u32(3)) {
-            finish_request(state, token.as_str(), version.is_err() ? version.unwrap_err() : DesktopPortalError::Unsupported);
+auto active(const Arc<PortalClientState> &state, ref<str> token) -> bool {
+    auto locked = state->fields.lock().unwrap();
+    for (const auto &request : locked->requests)
+        if (request.token.as_str() == token)
+            return !locked->closed && !request.cancelled;
+    return false;
+}
+
+auto open_target(const OpenPath &target) -> Result<rstd::os::fd::OwnedFd, DesktopPortalError> {
+    auto file = rstd::fs::OpenOptions::make().read(true).nonblock(true).open(target.path.as_path());
+    if (!file)
+        return Err(DesktopPortalError::Failed);
+    auto info = file->metadata();
+    if (!info)
+        return Err(DesktopPortalError::Failed);
+    if ((!info->is_file() && !info->is_dir()) ||
+        (target.action == DesktopPathAction::Folder && !info->is_dir()) ||
+        (target.action == DesktopPathAction::File && !info->is_file()))
+        return Err(DesktopPortalError::InvalidArgument);
+    return Ok(rstd::move(*file).into_owned_fd());
+}
+
+auto outside_sandbox() -> bool {
+    if (rstd::env::var_os("FLATPAK_ID"_str) || rstd::env::var_os("SNAP"_str))
+        return false;
+    const auto path = rstd::path::PathBuf::from("/.flatpak-info"_str);
+    auto marker = rstd::fs::exists(path.as_path());
+    return marker && !*marker;
+}
+
+auto fallback(const Arc<PortalClientState> &state, ref<str> token, Option<dbusto::Connection> connection,
+              PortalCall call) -> async::coro<OpenUriResult> {
+    if (call.local && call.local->action != DesktopPathAction::File) {
+        if (connection) {
+            auto reply = co_await connection->call(portal::file_manager_call(call.local->path.as_path(), call.local->action));
+            if (reply)
+                co_return Ok(empty {});
+            const auto error = portal::bus_error(reply.unwrap_err());
+            if (call.local->action == DesktopPathAction::Reveal || !reply.unwrap_err().is_Remote() ||
+                (error != DesktopPortalError::Unsupported && error != DesktopPortalError::Unavailable))
+                co_return Err(error);
+        } else if (call.local->action == DesktopPathAction::Reveal)
+            co_return Err(DesktopPortalError::Unavailable);
+    }
+    auto opened = async::spawn_blocking([state = state.clone(), token = String::make(token), call = rstd::move(call)] {
+        if (!active(state, token.as_str()))
+            return false;
+        auto command = rstd::process::Command::make("xdg-open"_str);
+        if (call.local)
+            command.arg(call.local->path.as_path().as_os_str());
+        else
+            command.arg(call.external.as_str());
+        command.set_stdin(rstd::process::Stdio::null())
+            .set_stdout(rstd::process::Stdio::null())
+            .set_stderr(rstd::process::Stdio::null());
+        const auto status = command.status();
+        return status && status->success();
+    });
+    if (opened) {
+        auto status = co_await rstd::move(opened).unwrap();
+        if (status && *status)
+            co_return Ok(empty {});
+    }
+    co_return Err(DesktopPortalError::Failed);
+}
+
+auto issue_request(Arc<PortalClientState> state, Option<dbusto::Connection> connection, String token, PortalCall call)
+    -> async::coro<empty> {
+    if (call.local) {
+        auto work = async::spawn_blocking([target = OpenPath { call.local->action,
+                                          rstd::path::PathBuf::from(call.local->path.as_path()) }] {
+            return open_target(target);
+        });
+        if (!work) {
+            finish_request(state, token.as_str(), Err(DesktopPortalError::Failed));
             co_return empty {};
         }
-    }
-    bool active {};
-    {
-        auto locked = state->fields.lock().unwrap();
-        for (const auto &request : locked->requests)
-            if (request.token == token) {
-                active = !locked->closed && !request.cancelled;
-                break;
-            }
-    }
-    if (!active) {
-        finish_request(state, token.as_str(), DesktopPortalError::Cancelled);
-        co_return empty {};
+        auto opened = co_await rstd::move(work).unwrap();
+        if (!opened || !*opened) {
+            finish_request(state, token.as_str(), Err(opened ? opened->unwrap_err() : DesktopPortalError::Failed));
+            co_return empty {};
+        }
+        call.message = portal::open_path_call(rstd::move(call.parent), token.as_str(), call.local->action,
+                                             rstd::move(*opened).unwrap());
     }
 
-    auto reply = co_await connection.call(rstd::move(call));
-    if (reply.is_err()) {
-        finish_request(state, token.as_str(), portal::bus_error(reply.unwrap_err()));
+    Option<DesktopPortalError> error;
+    if (!connection)
+        error = Some(DesktopPortalError::Unavailable);
+    else if (call.local && !connection->supports_unix_fd())
+        error = Some(DesktopPortalError::Unsupported);
+    else if (call.minimum_version) {
+        auto reply = co_await connection->call(portal::version_call(call.message.interface.as_str()));
+        auto version = reply.is_ok() ? portal::version_reply(*reply)
+                                     : Result<u32, DesktopPortalError>(Err(portal::bus_error(reply.unwrap_err())));
+        if (!version)
+            error = Some(version.unwrap_err());
+        else if (*version < u32(call.minimum_version))
+            error = Some(DesktopPortalError::Unsupported);
+    }
+    if (!active(state, token.as_str())) {
+        finish_request(state, token.as_str(), Err(DesktopPortalError::Cancelled));
+        co_return empty {};
+    }
+    Option<dbusto::Message> reply;
+    if (!error) {
+        auto sent = co_await connection->call(rstd::move(call.message));
+        if (sent)
+            reply = Some(rstd::move(sent).unwrap());
+        else {
+            auto failure = sent.unwrap_err();
+            // A lost connection after sending is ambiguous. Never launch twice.
+            if (!failure.is_Remote() && !failure.is_Unsupported()) {
+                finish_request(state, token.as_str(), Err(portal::bus_error(failure)));
+                co_return empty {};
+            }
+            error = Some(portal::bus_error(failure));
+        }
+    }
+    if (error) {
+        if ((*error == DesktopPortalError::Unsupported || *error == DesktopPortalError::Unavailable) &&
+            (call.local || !call.external.is_empty()) && outside_sandbox() && active(state, token.as_str())) {
+            auto result = co_await fallback(state, token.as_str(), rstd::move(connection), rstd::move(call));
+            finish_request(state, token.as_str(), rstd::move(result));
+        } else
+            finish_request(state, token.as_str(), Err(*error));
         co_return empty {};
     }
     auto handle = portal::request_handle(*reply);
     if (handle.is_err() || !reply->sender.as_str().starts_with(":"_str)) {
-        finish_request(state, token.as_str(), DesktopPortalError::Failed);
+        finish_request(state, token.as_str(), Err(DesktopPortalError::Failed));
         co_return empty {};
     }
     bool report {}, close_queued {};
@@ -258,7 +369,7 @@ auto issue_request(Arc<PortalClientState> state, dbusto::Connection connection, 
     if (close_queued)
         (void)state->changed.notifier().notify();
     if (close)
-        (void)co_await close_request(rstd::move(connection), rstd::move(*close));
+        (void)co_await close_request(rstd::move(*connection), rstd::move(*close));
     co_return empty {};
 }
 
@@ -270,7 +381,7 @@ auto read_appearance(Arc<PortalClientState> state, dbusto::Connection connection
         auto locked = state->fields.lock().unwrap();
         if (locked->closed || locked->watch_generation != generation)
             co_return empty {};
-        locked->watch = result.is_ok() ? AppearanceWatch::Watching : AppearanceWatch::Off;
+        locked->watch = result.is_ok() ? AppearanceWatch::Watching : AppearanceWatch::Waiting;
         if (result.is_ok()) {
             locked->appearance_sender = reply->sender.clone();
             auto serial = reply->serial.to_primitive();
@@ -278,7 +389,7 @@ auto read_appearance(Arc<PortalClientState> state, dbusto::Connection connection
                 const auto delta = queued.serial.to_primitive() - serial;
                 if (queued.sender == locked->appearance_sender && delta && delta < 0x80000000u) {
                     serial = queued.serial.to_primitive();
-                    result = Ok(portal::appearance_changed(queued).unwrap());
+                    result = Ok(portal::appearance_changed(queued, *result).unwrap());
                 }
             }
             locked->appearance = Some(*result);
@@ -296,7 +407,7 @@ void dispatch_signal(const Arc<PortalClientState> &state, dbusto::Message messag
         auto locked = state->fields.lock().unwrap();
         if (locked->closed)
             return;
-        if (auto scheme = portal::appearance_changed(message)) {
+        if (auto scheme = portal::appearance_changed(message, locked->appearance ? *locked->appearance : DesktopAppearance {})) {
             if (locked->watch == AppearanceWatch::Reading && locked->early_appearance.len() < max_requests)
                 locked->early_appearance.push(rstd::move(message));
             else if (locked->watch == AppearanceWatch::Watching && message.sender == locked->appearance_sender &&
@@ -352,7 +463,7 @@ auto start_requests(const Arc<PortalClientState> &state, const dbusto::Connectio
         }
         if (request.call) {
             request.predicted = portal::request_path(unique.as_str(), request.token.as_str());
-            (void)async::spawn(issue_request(state.clone(), connection.clone(), request.token.clone(), request.call.take().unwrap(), request.version_interface));
+            (void)async::spawn(issue_request(state.clone(), Some(connection.clone()), request.token.clone(), request.call.take().unwrap()));
         }
         ++i;
     }
@@ -366,7 +477,7 @@ auto subscribe(const dbusto::Connection &connection) -> async::coro<dbusto::Resu
     auto responses = co_await connection.add_match(portal::response_match());
     if (responses.is_err())
         co_return responses;
-    co_return co_await connection.add_match(portal::owner_loss_match());
+    co_return co_await connection.add_match(portal::owner_change_match());
 }
 
 auto run_connection(Arc<PortalClientState> state, dbusto::Connected bus) -> async::coro<empty> {
@@ -395,8 +506,16 @@ auto run_connection(Arc<PortalClientState> state, dbusto::Connected bus) -> asyn
                     error = portal::bus_error(message.unwrap_err());
                     break;
                 }
-                if (portal::desktop_owner_lost(*message))
-                    break;
+                if (auto change = portal::desktop_owner_change(*message)) {
+                    if (*change != portal::OwnerChange::Acquired)
+                        state->disconnected(DesktopPortalError::Unavailable, true);
+                    if (*change != portal::OwnerChange::Lost) {
+                        auto locked = state->fields.lock().unwrap();
+                        if (locked->watch == AppearanceWatch::Waiting)
+                            locked->watch = AppearanceWatch::Requested;
+                    }
+                    continue;
+                }
                 dispatch_signal(state, rstd::move(message).unwrap());
             }
         } else {
@@ -418,6 +537,25 @@ auto run_connection(Arc<PortalClientState> state, dbusto::Connected bus) -> asyn
     co_return empty {};
 }
 
+void start_without_bus(const Arc<PortalClientState> &state) {
+    bool report {};
+    {
+        auto locked = state->fields.lock().unwrap();
+        if (locked->closed)
+            return;
+        if (locked->watch == AppearanceWatch::Requested) {
+            locked->watch = AppearanceWatch::Off;
+            publish_appearance(*locked, Err(DesktopPortalError::Unavailable));
+            report = true;
+        }
+        for (auto &request : locked->requests)
+            if (request.call)
+                (void)async::spawn(issue_request(state.clone(), None(), request.token.clone(), request.call.take().unwrap()));
+    }
+    if (report)
+        (void)state->wake.request();
+}
+
 auto portal_worker(Arc<PortalClientState> state) -> async::coro<empty> {
     for (;;) {
         bool have_work;
@@ -425,7 +563,9 @@ auto portal_worker(Arc<PortalClientState> state) -> async::coro<empty> {
             auto locked = state->fields.lock().unwrap();
             if (locked->closed)
                 break;
-            have_work = locked->watch == AppearanceWatch::Requested || !locked->requests.is_empty();
+            have_work = locked->watch == AppearanceWatch::Requested;
+            for (const auto &request : locked->requests)
+                have_work |= request.call.is_some();
         }
         if (!have_work) {
             (void)co_await state->changed.notified();
@@ -433,15 +573,18 @@ auto portal_worker(Arc<PortalClientState> state) -> async::coro<empty> {
         }
         auto address = rstd::env::var("DBUS_SESSION_BUS_ADDRESS"_str);
         if (address.is_err() || address->is_empty()) {
-            state->disconnected(DesktopPortalError::Unavailable);
+            start_without_bus(state);
             continue;
         }
-        auto opened = co_await async::select(state->stop.notified(), async::into_future(dbusto::connect(address->as_str())));
+        auto opened = co_await async::select(state->stop.notified(), async::into_future(dbusto::connect(address->as_str(), { .negotiate_unix_fd = true })));
         if (opened.is_left())
             break;
         auto bus = rstd::move(opened).unwrap_right();
         if (bus.is_err()) {
-            state->disconnected(portal::bus_error(bus.unwrap_err()));
+            if (bus.unwrap_err().is_Io() || bus.unwrap_err().is_Closed())
+                start_without_bus(state);
+            else
+                state->disconnected(portal::bus_error(bus.unwrap_err()));
             continue;
         }
         (void)co_await run_connection(state.clone(), rstd::move(bus).unwrap());
@@ -473,7 +616,7 @@ auto LinuxPortal::watch_appearance() -> Result<empty, DesktopPortalError> {
         auto locked = state_->fields.lock().unwrap();
         if (locked->failed || locked->closed)
             return Err(DesktopPortalError::Unavailable);
-        if (locked->watch != AppearanceWatch::Off)
+        if (locked->watch != AppearanceWatch::Off && locked->watch != AppearanceWatch::Waiting)
             return Ok(empty {});
         locked->watch = AppearanceWatch::Requested;
     }
@@ -488,8 +631,8 @@ auto LinuxPortal::choose_files(Serial id, String parent, FileChooserOptions opti
     auto call = portal::file_chooser_call(parent.as_str(), token->as_str(), options);
     if (call.is_err())
         return Err(call.unwrap_err());
-    auto require_version = options.mode == FileChooserMode::Directory ? Some("org.freedesktop.portal.FileChooser"_str) : None<ref<str>>();
-    return state_->enqueue(id, RequestKind::Files, rstd::move(token).unwrap(), rstd::move(call).unwrap(), require_version);
+    return state_->enqueue(id, RequestKind::Files, rstd::move(token).unwrap(),
+                           { rstd::move(call).unwrap(), options.mode == FileChooserMode::Directory ? 3u : 0u });
 }
 
 auto LinuxPortal::open_uri(Serial id, String parent, OpenUriOptions options) -> Result<empty, DesktopPortalError> {
@@ -499,8 +642,21 @@ auto LinuxPortal::open_uri(Serial id, String parent, OpenUriOptions options) -> 
     auto call = portal::open_uri_call(parent.as_str(), token->as_str(), options);
     if (call.is_err())
         return Err(call.unwrap_err());
-    auto require_version = options.ask ? Some("org.freedesktop.portal.OpenURI"_str) : None<ref<str>>();
-    return state_->enqueue(id, RequestKind::Uri, rstd::move(token).unwrap(), rstd::move(call).unwrap(), require_version);
+    return state_->enqueue(id, RequestKind::Uri, rstd::move(token).unwrap(),
+                           { rstd::move(call).unwrap(), options.ask ? 3u : 0u, {}, {},
+                             options.ask ? String::make() : rstd::move(options.uri) });
+}
+
+auto LinuxPortal::open_path(Serial id, String parent, OpenPath target) -> Result<empty, DesktopPortalError> {
+    auto valid = validate_local_path(target.path.as_path());
+    if (!valid)
+        return Err(valid.unwrap_err());
+    auto token = secure_token();
+    if (!token)
+        return Err(token.unwrap_err());
+    const auto version = target.action == DesktopPathAction::Reveal ? 3u : 2u;
+    return state_->enqueue(id, RequestKind::Uri, rstd::move(token).unwrap(),
+                           { {}, version, Some(rstd::move(target)), rstd::move(parent) });
 }
 
 auto LinuxPortal::cancel(Serial id) -> bool {

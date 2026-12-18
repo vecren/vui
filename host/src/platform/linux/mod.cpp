@@ -77,10 +77,13 @@ struct PortalRequest {
     Serial id;
     Option<FileChooserOptions> files;
     OpenUriOptions uri;
+    Option<detail::OpenPath> path;
 
     auto start(detail::LinuxPortal &portal, String parent) -> Result<empty, DesktopPortalError> {
         if (files)
             return portal.choose_files(id, rstd::move(parent), rstd::move(*files));
+        if (path)
+            return portal.open_path(id, rstd::move(parent), rstd::move(*path));
         return portal.open_uri(id, rstd::move(parent), rstd::move(uri));
     }
     auto failed(DesktopPortalError error) const -> DesktopEvent {
@@ -125,6 +128,10 @@ struct Window::Impl {
             return Err(DesktopPortalError::Unavailable);
         for (const auto &waiting : pending_portal)
             if (waiting.id == request.id)
+                return Err(DesktopPortalError::Busy);
+        for (const auto &event : desktop_events)
+            if ((event.is_Files() && event.as_Files().request == request.id) ||
+                (event.is_Uri() && event.as_Uri().request == request.id))
                 return Err(DesktopPortalError::Busy);
         auto parent = portal_parent();
         if (parent.is_err())
@@ -295,6 +302,15 @@ auto Window::request_file_chooser(Serial request, FileChooserOptions options)
 }
 auto Window::request_open_uri(Serial request, OpenUriOptions options) -> Result<empty, DesktopPortalError> {
     return impl_->request_portal({ request, {}, rstd::move(options) });
+}
+auto Window::request_open_file(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError> {
+    return impl_->request_portal({ request, {}, {}, Some(detail::OpenPath { detail::DesktopPathAction::File, rstd::move(path) }) });
+}
+auto Window::request_open_folder(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError> {
+    return impl_->request_portal({ request, {}, {}, Some(detail::OpenPath { detail::DesktopPathAction::Folder, rstd::move(path) }) });
+}
+auto Window::request_reveal_item(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError> {
+    return impl_->request_portal({ request, {}, {}, Some(detail::OpenPath { detail::DesktopPathAction::Reveal, rstd::move(path) }) });
 }
 auto Window::cancel_desktop_request(Serial request) -> bool {
     for (usize i {}; i < impl_->pending_portal.len(); ++i)

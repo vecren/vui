@@ -130,12 +130,14 @@ class Window final : public gpu::SurfaceHost {
     auto request_clipboard(Serial id) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(Serial id, Serial activation, ref<str> text) -> Result<empty, ClipboardError>;
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError>;
-#if defined(__linux__) && !defined(__ANDROID__)
     auto watch_desktop_appearance() -> Result<empty, DesktopPortalError>;
     auto request_file_chooser(Serial request, FileChooserOptions options) -> Result<empty, DesktopPortalError>;
     auto request_open_uri(Serial request, OpenUriOptions options) -> Result<empty, DesktopPortalError>;
+    // File, folder and reveal requests also complete through DesktopEvent::Uri.
+    auto request_open_file(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError>;
+    auto request_open_folder(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError>;
+    auto request_reveal_item(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError>;
     auto cancel_desktop_request(Serial request) -> bool;
-#endif
     auto resize(Index width, Index height) -> Result<empty, gpu::Error>;
     auto logical_size() const -> Option<Size>;
     auto set_minimum_size(Index width, Index height) -> Result<empty, gpu::Error>;

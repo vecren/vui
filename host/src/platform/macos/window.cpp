@@ -3,6 +3,7 @@ module;
 
 module vui.host;
 import :platform.macos.window;
+import :desktop;
 using rstd::sync::atomic::Atomic;
 using rstd::sync::atomic::Ordering;
 
@@ -134,6 +135,43 @@ auto text(ffi::MacosBytes value) -> Result<TextInput, InputError> {
 auto bytes(ref<str> text) -> ffi::MacosBytes {
     return { reinterpret_cast<const char *>(text->as_bytes().as_raw_ptr()), text->len().to_primitive() };
 }
+auto bytes(slice<u8> data) -> ffi::MacosBytes {
+    return { reinterpret_cast<const char *>(data.as_raw_ptr()), data.len().to_primitive() };
+}
+auto desktop_status(ffi::MacosStatus status) -> Result<empty, DesktopPortalError> {
+    switch (status) {
+    case ffi::MacosStatus::Success:
+        return Ok(empty {});
+    case ffi::MacosStatus::Busy:
+        return Err(DesktopPortalError::Busy);
+    case ffi::MacosStatus::InvalidArgument:
+        return Err(DesktopPortalError::InvalidArgument);
+    case ffi::MacosStatus::Unsupported:
+        return Err(DesktopPortalError::Unsupported);
+    case ffi::MacosStatus::Cancelled:
+        return Err(DesktopPortalError::Cancelled);
+    default:
+        return Err(DesktopPortalError::Failed);
+    }
+}
+auto chooser_result(ffi::MacosStatus status, const ffi::MacosBytes *uris, size_t count) -> FileChooserResult {
+    auto checked = desktop_status(status);
+    if (!checked)
+        return Err(checked.unwrap_err());
+    if (!uris || !count)
+        return Err(DesktopPortalError::Failed);
+    Vec<String> files;
+    for (size_t i {}; i < count; ++i) {
+        if (!uris[i].data || !uris[i].size)
+            return Err(DesktopPortalError::Failed);
+        auto text = rstd::str_::from_utf8(slice<u8>::from_raw_parts(
+            reinterpret_cast<const rstd::byte *>(uris[i].data), usize(uris[i].size)));
+        if (!text)
+            return Err(DesktopPortalError::Failed);
+        files.push(String::make(*text));
+    }
+    return Ok(rstd::move(files));
+}
 } // namespace
 
 struct MacosWindow::Impl {
@@ -141,6 +179,8 @@ struct MacosWindow::Impl {
         Size logical, minimum;
         Point position;
         Vec<WindowChromeRegion> chrome_regions;
+        Option<DesktopAppearance> appearance;
+        Vec<DesktopEvent> desktop;
         Index pixel_width {}, pixel_height {};
         Scalar scale { 1 };
         Serial revision {}, chrome_generation {}, dropped {};
@@ -175,7 +215,9 @@ struct MacosWindow::Impl {
             result.close_requested = state->close_requested;
             result.minimized = state->minimized;
             result.suspended = state->suspended;
+            result.desktop_ready = !state->desktop.is_empty();
             if (consume) {
+                result.desktop = rstd::exchange(state->desktop, Vec<DesktopEvent> {});
                 state->redraw = false;
                 state->dropped = 0;
             }
@@ -183,6 +225,53 @@ struct MacosWindow::Impl {
         if (consume)
             result.input = input.take();
         return result;
+    }
+    auto can_request(Serial request) const -> Result<empty, DesktopPortalError> {
+        if (!request)
+            return Err(DesktopPortalError::InvalidArgument);
+        if (!ffi::macos_on_main_thread() || !is_active())
+            return Err(DesktopPortalError::Unavailable);
+        auto state = cache.lock().unwrap();
+        for (const auto &event : state->desktop)
+            if ((event.is_Files() && event.as_Files().request == request) ||
+                (event.is_Uri() && event.as_Uri().request == request))
+                return Err(DesktopPortalError::Busy);
+        return Ok(empty {});
+    }
+    void enqueue(DesktopEvent event) {
+        {
+            auto state = cache.lock().unwrap();
+            if (!is_active())
+                return;
+            if (event.is_Appearance()) {
+                const auto &value = *event.as_Appearance().result;
+                if (state->appearance && *state->appearance == value)
+                    return;
+                state->appearance = Some(DesktopAppearance(value));
+                for (auto &other : state->desktop)
+                    if (other.is_Appearance()) {
+                        other = rstd::move(event);
+                        return;
+                    }
+            }
+            state->desktop.push(rstd::move(event));
+        }
+        (void)ffi::macos_post_empty_event();
+    }
+    static void appearance(void *context, ffi::MacosAppearance value) {
+        DesktopAppearance result;
+        result.color_scheme = value.dark ? DesktopColorScheme::Dark : DesktopColorScheme::Light;
+        if (value.has_accent)
+            result.accent_rgb = Some(u32(value.accent));
+        result.high_contrast = Some(value.high_contrast);
+        static_cast<Impl *>(context)->enqueue(DesktopEvent::Appearance(Ok(rstd::move(result))));
+    }
+    static void files(void *context, uint64_t request, ffi::MacosStatus status, const ffi::MacosBytes *uris,
+                      size_t count) {
+        static_cast<Impl *>(context)->enqueue(DesktopEvent::Files(request, chooser_result(status, uris, count)));
+    }
+    static void opened(void *context, uint64_t request, ffi::MacosStatus status) {
+        static_cast<Impl *>(context)->enqueue(DesktopEvent::Uri(request, desktop_status(status)));
     }
     void emit(InputEvent event, double timestamp = -1) {
         auto state = cache.lock().unwrap();
@@ -358,10 +447,12 @@ auto MacosWindow::open(const char *title, Index width, Index height, WindowDecor
         native_decoration = ffi::MacosDecoration::Client;
     else if (decoration == WindowDecoration::Frameless)
         native_decoration = ffi::MacosDecoration::Frameless;
-    impl_.get()->native =
-        ffi::macos_open(title, width, height, native_decoration, impl_.get(), { Impl::event, Impl::geometry, Impl::transaction, Impl::can_drag, [](const void *context) {
-                                                                                   return static_cast<const Impl *>(context)->is_active();
-                                                                               } });
+    ffi::MacosCallbacks callbacks {
+        Impl::event, Impl::geometry, Impl::transaction, Impl::can_drag,
+        [](const void *context) { return static_cast<const Impl *>(context)->is_active(); },
+        Impl::appearance, Impl::files, Impl::opened
+    };
+    impl_.get()->native = ffi::macos_open(title, width, height, native_decoration, impl_.get(), callbacks);
     if (!impl_->native) {
         auto state = impl_->cache.lock().unwrap();
         impl_.get()->active.store(false, Ordering::Release);
@@ -505,5 +596,53 @@ auto MacosWindow::write_clipboard(ref<str> text) -> Result<empty, ClipboardError
         return Err(ClipboardError::Unavailable);
     return ffi::macos_write_clipboard(impl_->native, bytes(text)) ? Result<empty, ClipboardError>(Ok(empty {}))
                                                                   : Err(ClipboardError::Failed);
+}
+auto MacosWindow::watch_appearance() -> Result<empty, DesktopPortalError> {
+    if (!on_main_thread() || !impl_->is_active())
+        return Err(DesktopPortalError::Unavailable);
+    ffi::macos_watch_appearance(impl_->native);
+    return Ok(empty {});
+}
+auto MacosWindow::choose_files(Serial request, const FileChooserOptions &options) -> Result<empty, DesktopPortalError> {
+    if (auto ready = impl_->can_request(request); !ready)
+        return ready;
+    if (auto valid = validate_file_chooser(options); !valid)
+        return valid;
+    Vec<ffi::MacosFilter> filters;
+    Vec<ffi::MacosPattern> patterns;
+    for (const auto &filter : options.filters) {
+        filters.push(ffi::MacosFilter { bytes(filter.label.as_str()), filter.patterns.len().to_primitive() });
+        for (const auto &pattern : filter.patterns)
+            patterns.push(ffi::MacosPattern { bytes(pattern.pattern.as_str()),
+                                              pattern.kind == FileChooserFilterKind::MimeType });
+    }
+    return desktop_status(ffi::macos_choose_files(impl_->native, request, {
+        options.mode == FileChooserMode::Save, options.mode == FileChooserMode::Directory, options.multiple,
+        bytes(options.title.as_str()), bytes(options.accept_label.as_str()), bytes(options.current_name.as_str()),
+        bytes(options.current_folder.as_slice()), filters.as_slice().as_raw_ptr(), filters.len().to_primitive(),
+        patterns.as_slice().as_raw_ptr() }));
+}
+auto MacosWindow::open_uri(Serial request, const OpenUriOptions &options) -> Result<empty, DesktopPortalError> {
+    if (auto ready = impl_->can_request(request); !ready)
+        return ready;
+    if (auto valid = validate_open_uri(options); !valid)
+        return valid;
+    if (options.ask)
+        return Err(DesktopPortalError::Unsupported);
+    return desktop_status(ffi::macos_open_item(impl_->native, request, ffi::MacosOpen::Uri, bytes(options.uri.as_str())));
+}
+auto MacosWindow::open_path(Serial request, DesktopPathAction action, ref<rstd::path::Path> path)
+    -> Result<empty, DesktopPortalError> {
+    if (auto ready = impl_->can_request(request); !ready)
+        return ready;
+    if (auto valid = validate_local_path(path); !valid)
+        return valid;
+    auto kind = action == DesktopPathAction::Folder ? ffi::MacosOpen::Folder
+              : action == DesktopPathAction::Reveal ? ffi::MacosOpen::Reveal
+                                                    : ffi::MacosOpen::File;
+    return desktop_status(ffi::macos_open_item(impl_->native, request, kind, bytes(path.as_os_str().as_encoded_bytes())));
+}
+auto MacosWindow::cancel_desktop_request(Serial request) -> bool {
+    return request && on_main_thread() && impl_->is_active() && ffi::macos_cancel_request(impl_->native, request);
 }
 } // namespace vui::host::detail

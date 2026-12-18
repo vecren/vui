@@ -6,6 +6,10 @@ using namespace rstd::prelude;
 
 namespace vui::host::detail {
 struct PortalClientState;
+struct OpenPath {
+    DesktopPathAction action;
+    rstd::path::PathBuf path;
+};
 
 class LinuxPortal {
     rstd::sync::Arc<PortalClientState> state_;
@@ -18,6 +22,7 @@ class LinuxPortal {
     auto watch_appearance() -> Result<empty, DesktopPortalError>;
     auto choose_files(Serial id, String parent, FileChooserOptions options) -> Result<empty, DesktopPortalError>;
     auto open_uri(Serial id, String parent, OpenUriOptions options) -> Result<empty, DesktopPortalError>;
+    auto open_path(Serial id, String parent, OpenPath target) -> Result<empty, DesktopPortalError>;
     auto cancel(Serial id) -> bool;
     auto take_events() -> Vec<DesktopEvent>;
 };

@@ -2,6 +2,7 @@ module vui.host:platform.macos.window;
 import :platform.input;
 import :display;
 import :window;
+import :desktop;
 import rstd;
 
 namespace vui::host::detail {
@@ -9,6 +10,8 @@ using namespace rstd::prelude;
 
 struct MacosSnapshot {
     Vec<InputEvent> input;
+    Vec<DesktopEvent> desktop;
+    bool desktop_ready {};
     Serial revision {}, dropped {};
     Size logical;
     Index pixel_width {}, pixel_height {};
@@ -54,5 +57,11 @@ class MacosWindow {
     auto request_clipboard(Serial id) -> Result<empty, ClipboardError>;
     auto request_clipboard_write(Serial id, Serial activation, ref<str> text) -> Result<empty, ClipboardError>;
     auto write_clipboard(ref<str> text) -> Result<empty, ClipboardError>;
+    auto watch_appearance() -> Result<empty, DesktopPortalError>;
+    auto choose_files(Serial request, const FileChooserOptions &options) -> Result<empty, DesktopPortalError>;
+    auto open_uri(Serial request, const OpenUriOptions &options) -> Result<empty, DesktopPortalError>;
+    auto open_path(Serial request, DesktopPathAction action, ref<rstd::path::Path> path)
+        -> Result<empty, DesktopPortalError>;
+    auto cancel_desktop_request(Serial request) -> bool;
 };
 } // namespace vui::host::detail

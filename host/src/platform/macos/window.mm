@@ -2,12 +2,14 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <dispatch/dispatch.h>
 #include <math.h>
 #include <new>
 #include <pthread.h>
 
 asm(".linker_option \"-framework\", \"AppKit\"");
+asm(".linker_option \"-framework\", \"UniformTypeIdentifiers\"");
 asm(".linker_option \"-framework\", \"QuartzCore\"");
 asm(".linker_option \"-framework\", \"CoreGraphics\"");
 
@@ -29,6 +31,8 @@ asm(".linker_option \"-framework\", \"CoreGraphics\"");
     ffi::MacosWindow *data_;
 }
 - (void)displayChanged:(NSNotification *)notification;
+- (void)appearanceChanged:(NSNotification *)notification;
+- (void)fileFilterChanged:(NSPopUpButton *)sender;
 @end
 
 @interface VuiMacosApplicationDelegate : NSObject <NSApplicationDelegate>
@@ -104,6 +108,9 @@ struct MacosWindow {
     VuiMacosDelegate *delegate {};
     CAMetalLayer *layer {};
     NSString *surrounding {};
+    NSMutableDictionary<NSNumber *, NSObject *> *requests {};
+    NSSavePanel *chooser {};
+    bool watching_appearance {};
     MacosTextState text_state;
     MacosGeometry dimensions;
     MacosDecoration decoration { MacosDecoration::System };
@@ -120,6 +127,7 @@ struct MacosWindow {
                 view->data_ = nullptr;
             if (delegate)
                 delegate->data_ = nullptr;
+            stop_desktop();
             if (delegate)
                 [[NSNotificationCenter defaultCenter] removeObserver:delegate];
             [window setDelegate:nil];
@@ -137,6 +145,50 @@ struct MacosWindow {
         }
     }
     auto is_active() const -> bool { return callbacks.is_active(context); }
+    auto can_request(uint64_t request) -> bool {
+        if (!requests)
+            requests = [[NSMutableDictionary alloc] init];
+        return requests && requests.count < 32 && !requests[@(request)];
+    }
+    void stop_desktop() {
+        if (watching_appearance) {
+            watching_appearance = false;
+            [[NSNotificationCenter defaultCenter] removeObserver:delegate
+                                                            name:NSSystemColorsDidChangeNotification
+                                                          object:nil];
+            [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:delegate];
+        }
+        NSSavePanel *panel = [[chooser retain] autorelease];
+        chooser = nil;
+        [requests release];
+        requests = nil;
+        [panel cancel:nil];
+    }
+    void appearance_changed() {
+        if (!watching_appearance || !is_active())
+            return;
+        __block MacosAppearance value;
+        value.high_contrast = [NSWorkspace sharedWorkspace].accessibilityDisplayShouldIncreaseContrast;
+        if (@available(macOS 10.14, *)) {
+            NSAppearance *appearance = window.effectiveAppearance;
+            NSString *match = [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+            value.dark = [match isEqualToString:NSAppearanceNameDarkAqua];
+            auto read_accent = ^{
+                NSColor *color = [[NSColor controlAccentColor] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+                if (color) {
+                    auto channel = [](CGFloat component) { return uint32_t(fmin(1, fmax(0, component)) * 255 + .5); };
+                    value.accent = (channel(color.redComponent) << 16) | (channel(color.greenComponent) << 8) |
+                                   channel(color.blueComponent);
+                    value.has_accent = true;
+                }
+            };
+            if (@available(macOS 11.0, *))
+                [appearance performAsCurrentDrawingAppearance:read_accent];
+            else
+                read_accent();
+        }
+        callbacks.appearance(context, value);
+    }
     void hide_system_title_bar() const {
         if (decoration != MacosDecoration::Client)
             return;
@@ -523,6 +575,7 @@ void macos_deactivate(MacosWindow *window) {
         return;
     if (macos_on_main_thread()) {
         @autoreleasepool {
+            window->stop_desktop();
             window->cancel_text();
             window->text_state.enabled = false;
             macos_drain_retired();
@@ -695,6 +748,248 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
         return [pasteboard setString:value forType:NSPasteboardTypeString];
     }
 }
+void macos_watch_appearance(MacosWindow *window) {
+    @autoreleasepool {
+        if (window->watching_appearance)
+            return;
+        window->watching_appearance = true;
+        [[NSNotificationCenter defaultCenter] addObserver:window->delegate
+                                                 selector:@selector(appearanceChanged:)
+                                                     name:NSSystemColorsDidChangeNotification
+                                                   object:nil];
+        [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:window->delegate
+                                                              selector:@selector(appearanceChanged:)
+                                                                  name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                                                                object:nil];
+        window->appearance_changed();
+    }
+}
+
+namespace {
+auto extension_for_glob(NSString *pattern) -> NSString * {
+    if (![pattern hasPrefix:@"*."] || pattern.length <= 2)
+        return nil;
+    NSMutableString *extension = [NSMutableString string];
+    for (NSUInteger i = 2; i < pattern.length; ++i) {
+        auto c = [pattern characterAtIndex:i];
+        // Case pairs such as *.[zZ][iI][pP] describe one case-insensitive extension.
+        if (c == '[' && i + 3 < pattern.length && [pattern characterAtIndex:i + 3] == ']') {
+            c = [pattern characterAtIndex:i + 1];
+            auto other = [pattern characterAtIndex:i + 2];
+            if ((c ^ other) != 32 || (c | 32) < 'a' || (c | 32) > 'z')
+                return nil;
+            i += 3;
+        }
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
+              c == '_' || c == '+'))
+            return nil;
+        [extension appendFormat:@"%C", c];
+    }
+    return extension.lowercaseString;
+}
+API_AVAILABLE(macos(11.0))
+auto configure_filters(NSSavePanel *panel, VuiMacosDelegate *delegate, const MacosChooser &options) -> MacosStatus {
+    NSPopUpButton *menu = [[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO] autorelease];
+    auto *patterns = options.patterns;
+    for (size_t i {}; i < options.count; ++i) {
+        const auto &filter = options.filters[i];
+        NSMutableArray<UTType *> *types = [NSMutableArray array];
+        bool all = false;
+        for (size_t index {}; index < filter.count; ++index, ++patterns) {
+            NSString *pattern = native_string(patterns->value);
+            if (!pattern.length)
+                return MacosStatus::InvalidArgument;
+            if (!patterns->mime && [pattern isEqualToString:@"*"]) {
+                all = true;
+                continue;
+            }
+            UTType *type = nil;
+            if (patterns->mime)
+                type = [UTType typeWithMIMEType:pattern];
+            else if (NSString *extension = extension_for_glob(pattern))
+                type = [UTType typeWithFilenameExtension:extension];
+            if (!type)
+                return MacosStatus::Unsupported;
+            [types addObject:type];
+        }
+        NSString *name = native_string(filter.label);
+        if (!name || !filter.count)
+            return MacosStatus::InvalidArgument;
+        NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:name action:nullptr keyEquivalent:@""] autorelease];
+        item.representedObject = all ? @[] : types;
+        [menu.menu addItem:item];
+    }
+    [menu selectItemAtIndex:0];
+    panel.allowedContentTypes = menu.selectedItem.representedObject;
+    if (options.count > 1) {
+        [menu sizeToFit];
+        menu.target = delegate;
+        menu.action = @selector(fileFilterChanged:);
+        panel.accessoryView = menu;
+        if ([panel isKindOfClass:[NSOpenPanel class]])
+            ((NSOpenPanel *)panel).accessoryViewDisclosed = YES;
+    }
+    return MacosStatus::Success;
+}
+void finish_files(MacosWindow *window, uint64_t request, NSSavePanel *panel, NSModalResponse response) {
+    if (!window || !window->is_active() || window->requests[@(request)] != panel)
+        return;
+    [window->requests removeObjectForKey:@(request)];
+    window->chooser = nil;
+    auto emit = window->callbacks.files;
+    if (response != NSModalResponseOK) {
+        auto status = response == NSModalResponseCancel ? MacosStatus::Cancelled : MacosStatus::Failed;
+        emit(window->context, request, status, nullptr, 0);
+        return;
+    }
+    NSArray<NSURL *> *urls = [panel isKindOfClass:[NSOpenPanel class]] ? ((NSOpenPanel *)panel).URLs
+                                : panel.URL ? @[ panel.URL ] : @[];
+    auto *values = new (std::nothrow_t {}) MacosBytes[urls.count];
+    if (!values) {
+        emit(window->context, request, MacosStatus::Failed, nullptr, 0);
+        return;
+    }
+    for (NSUInteger i {}; i < urls.count; ++i)
+        values[i] = bytes([urls[i].absoluteString dataUsingEncoding:NSUTF8StringEncoding]);
+    emit(window->context, request, MacosStatus::Success, values, urls.count);
+    delete[] values;
+}
+} // namespace
+
+auto macos_choose_files(MacosWindow *window, uint64_t request, const MacosChooser &options) -> MacosStatus {
+    @autoreleasepool {
+        if (window->chooser || window->window.attachedSheet || !window->can_request(request))
+            return MacosStatus::Busy;
+        NSSavePanel *panel = nil;
+        if (options.save) {
+            panel = [NSSavePanel savePanel];
+            if (options.current_name.size)
+                panel.nameFieldStringValue = native_string(options.current_name);
+        } else {
+            NSOpenPanel *open = [NSOpenPanel openPanel];
+            open.canChooseDirectories = options.directory;
+            open.canChooseFiles = !options.directory;
+            open.allowsMultipleSelection = options.multiple;
+            panel = open;
+        }
+        if (!panel)
+            return MacosStatus::Failed;
+        if (options.title.size)
+            panel.message = native_string(options.title);
+        if (options.accept_label.size)
+            panel.prompt = native_string(options.accept_label);
+        if (options.current_folder.size) {
+            NSString *folder = native_string(options.current_folder);
+            if (!folder.isAbsolutePath)
+                return MacosStatus::InvalidArgument;
+            panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
+        }
+        VuiMacosDelegate *delegate = window->delegate;
+        if (options.count) {
+            if (options.directory)
+                return MacosStatus::Unsupported;
+            if (@available(macOS 11.0, *)) {
+                auto result = configure_filters(panel, delegate, options);
+                if (result != MacosStatus::Success)
+                    return result;
+            } else {
+                return MacosStatus::Unsupported;
+            }
+        }
+        window->chooser = panel;
+        window->requests[@(request)] = panel;
+        [panel beginSheetModalForWindow:window->window completionHandler:^(NSModalResponse response) {
+            finish_files(delegate->data_, request, panel, response);
+        }];
+        return MacosStatus::Success;
+    }
+}
+
+namespace {
+void finish_open(MacosWindow *window, uint64_t request, NSObject *token, MacosStatus status) {
+    if (!window || !window->is_active() || window->requests[@(request)] != token)
+        return;
+    [window->requests removeObjectForKey:@(request)];
+    window->callbacks.opened(window->context, request, status);
+}
+void open_item(VuiMacosDelegate *delegate, uint64_t request, NSObject *token, MacosOpen action, NSURL *url) {
+    auto *window = delegate->data_;
+    if (!window || !window->is_active() || window->requests[@(request)] != token)
+        return;
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+    if (action == MacosOpen::Folder || action == MacosOpen::Reveal) {
+        bool opened = action == MacosOpen::Folder ? [workspace selectFile:nil inFileViewerRootedAtPath:url.path]
+                                                  : [workspace selectFile:url.path inFileViewerRootedAtPath:@""];
+        finish_open(delegate->data_, request, token, opened ? MacosStatus::Success : MacosStatus::Failed);
+    } else if (@available(macOS 10.15, *)) {
+        [workspace openURL:url
+             configuration:[NSWorkspaceOpenConfiguration configuration]
+         completionHandler:^(NSRunningApplication *, NSError *error) {
+            auto status = !error ? MacosStatus::Success
+                                 : error.code == NSUserCancelledError ? MacosStatus::Cancelled : MacosStatus::Failed;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                finish_open(delegate->data_, request, token, status);
+            });
+        }];
+    } else {
+        bool opened = [workspace openURL:url];
+        finish_open(delegate->data_, request, token, opened ? MacosStatus::Success : MacosStatus::Failed);
+    }
+}
+} // namespace
+
+auto macos_open_item(MacosWindow *window, uint64_t request, MacosOpen action, MacosBytes value) -> MacosStatus {
+    @autoreleasepool {
+        if (!window->can_request(request))
+            return MacosStatus::Busy;
+        NSString *text = native_string(value);
+        if (!text.length)
+            return MacosStatus::InvalidArgument;
+        NSURL *url = action == MacosOpen::Uri ? [NSURL URLWithString:text]
+                                              : [NSURL fileURLWithPath:text isDirectory:action == MacosOpen::Folder];
+        if (!url || (action == MacosOpen::Uri && (!url.scheme.length || url.isFileURL)))
+            return MacosStatus::InvalidArgument;
+        NSObject *token = [[[NSObject alloc] init] autorelease];
+        window->requests[@(request)] = token;
+        VuiMacosDelegate *delegate = window->delegate;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool {
+                auto status = MacosStatus::Success;
+                if (action != MacosOpen::Uri) {
+                    BOOL directory = NO;
+                    if (![[NSFileManager defaultManager] fileExistsAtPath:text isDirectory:&directory])
+                        status = MacosStatus::Failed;
+                    else if (action != MacosOpen::Reveal && bool(directory) != (action == MacosOpen::Folder))
+                        status = MacosStatus::InvalidArgument;
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (status != MacosStatus::Success)
+                        finish_open(delegate->data_, request, token, status);
+                    else
+                        open_item(delegate, request, token, action, url);
+                });
+            }
+        });
+        return MacosStatus::Success;
+    }
+}
+auto macos_cancel_request(MacosWindow *window, uint64_t request) -> bool {
+    @autoreleasepool {
+        NSObject *token = window->requests[@(request)];
+        if (!token)
+            return false;
+        if (token == window->chooser) {
+            NSSavePanel *panel = [[window->chooser retain] autorelease];
+            window->chooser = nil;
+            [window->requests removeObjectForKey:@(request)];
+            [panel cancel:nil];
+            window->callbacks.files(window->context, request, MacosStatus::Cancelled, nullptr, 0);
+        } else {
+            finish_open(window, request, token, MacosStatus::Cancelled);
+        }
+        return true;
+    }
+}
 } // namespace ffi
 
 @implementation VuiMacosFramelessWindow
@@ -723,6 +1018,18 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
 @end
 
 @implementation VuiMacosDelegate
+- (void)appearanceChanged:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->data_)
+            self->data_->appearance_changed();
+    });
+}
+- (void)fileFilterChanged:(NSPopUpButton *)sender {
+    if (@available(macOS 11.0, *)) {
+        if (data_ && data_->chooser && sender == data_->chooser.accessoryView)
+            data_->chooser.allowedContentTypes = sender.selectedItem.representedObject;
+    }
+}
 - (BOOL)windowShouldClose:(NSWindow *)sender {
     if (data_) {
         ffi::MacosEvent event;
@@ -787,6 +1094,11 @@ auto macos_write_clipboard(MacosWindow *window, MacosBytes text) -> bool {
 @end
 
 @implementation VuiMacosView
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    if (data_)
+        data_->appearance_changed();
+}
 - (BOOL)isFlipped {
     return YES;
 }

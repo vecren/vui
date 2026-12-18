@@ -40,6 +40,27 @@ struct MacosBytes {
     const char *data{""};
     size_t size{};
 };
+enum class MacosStatus { Success, Busy, InvalidArgument, Unsupported, Cancelled, Failed };
+enum class MacosOpen { Uri, File, Folder, Reveal };
+struct MacosPattern {
+    MacosBytes value;
+    bool mime{};
+};
+struct MacosFilter {
+    MacosBytes label;
+    size_t count{};
+};
+struct MacosChooser {
+    bool save{}, directory{}, multiple{};
+    MacosBytes title, accept_label, current_name, current_folder;
+    const MacosFilter *filters{};
+    size_t count{};
+    const MacosPattern *patterns{};
+};
+struct MacosAppearance {
+    bool dark{}, high_contrast{}, has_accent{};
+    uint32_t accent{};
+};
 struct MacosTextTransaction {
     uint64_t session{};
     MacosBytes commit, preedit;
@@ -57,6 +78,9 @@ struct MacosCallbacks {
     void (*text)(void *, const MacosTextTransaction &){};
     bool (*can_drag)(void *, double x, double y){};
     bool (*is_active)(const void *){};
+    void (*appearance)(void *, MacosAppearance){};
+    void (*files)(void *, uint64_t, MacosStatus, const MacosBytes *, size_t){};
+    void (*opened)(void *, uint64_t, MacosStatus){};
 };
 struct MacosTextState {
     bool enabled{}, surrounding_present{}, reset{};
@@ -92,4 +116,8 @@ bool macos_restore(MacosWindow *window);
 bool macos_displays(MacosWindow *window, void *context, void (*emit)(void *, const MacosDisplay &));
 bool macos_set_text_input(MacosWindow *window, const MacosTextState &state);
 bool macos_write_clipboard(MacosWindow *window, MacosBytes text);
+void macos_watch_appearance(MacosWindow *window);
+MacosStatus macos_choose_files(MacosWindow *window, uint64_t request, const MacosChooser &options);
+MacosStatus macos_open_item(MacosWindow *window, uint64_t request, MacosOpen action, MacosBytes value);
+bool macos_cancel_request(MacosWindow *window, uint64_t request);
 } // namespace ffi

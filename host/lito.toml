@@ -25,7 +25,7 @@ sources = ["src/platform/macos/window.mm"]
 [[when]]
 condition = '!feature.webgpu && target.os == "windows"'
 [when.usage]
-system-libraries = ["user32", "gdi32", "imm32", "dwmapi"]
+system-libraries = ["user32", "gdi32", "imm32", "dwmapi", "shell32", "ole32", "uuid", "advapi32"]
 
 [[when]]
 condition = '!feature.webgpu && target.os == "android"'

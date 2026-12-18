@@ -1,6 +1,8 @@
 module vui.host;
 import :platform.input;
 import :platform.win32.window;
+import :platform.win32.desktop;
+import :platform.win32.desktop_ffi;
 import :platform.win32.ffi;
 import :platform.win32.text;
 import :display;
@@ -274,6 +276,7 @@ void Win32Window::command(Command &value) {
         value.succeeded = true;
         break;
     case Command::Kind::Deactivate:
+        desktop_.close();
         text_.close(window_);
         {
             auto state = state_.lock().unwrap();
@@ -452,6 +455,8 @@ void Win32Window::text(State &state, unsigned value) {
 }
 
 auto Win32Window::message(ffi::HWND window, ffi::UINT message, ffi::WPARAM wparam, ffi::LPARAM lparam) -> ffi::LRESULT {
+    if (desktop_.message(message))
+        return 0;
     if (message == ffi::msg_presentation_alpha) {
         apply_presentation_alpha(wparam != 0);
         return 0;
@@ -787,6 +792,7 @@ auto __stdcall Win32Window::window_proc(ffi::HWND window, ffi::UINT message, ffi
 auto __stdcall Win32Window::thread_main(void *data) -> ffi::DWORD {
     auto &self = *static_cast<Win32Window *>(data);
     ffi::SetThreadDpiAwarenessContext(ffi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ffi::ShellApartment apartment;
     ffi::MSG message {};
     ffi::PeekMessageW(&message, nullptr, 0, 0, ffi::PM_NOREMOVE);
     self.instance_ = ffi::GetModuleHandleW(nullptr);
@@ -805,6 +811,7 @@ auto __stdcall Win32Window::thread_main(void *data) -> ffi::DWORD {
         self.window_ =
             ffi::CreateWindowExW(0, class_name_, self.title_.as_slice().as_raw_ptr(), ffi::WS_OVERLAPPEDWINDOW, ffi::CW_USEDEFAULT, ffi::CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top, nullptr, nullptr, self.instance_, &self);
     if (self.window_) {
+        self.desktop_.attach(self.window_, self.changed_, apartment.available());
         if (self.decoration_ != WindowDecoration::System)
             ffi::configure_client_frame(self.window_, self.decoration_ == WindowDecoration::Frameless, self.request_alpha_);
         self.alpha_available_ = self.request_alpha_ && ffi::configure_window_alpha(self.window_, true);
@@ -823,6 +830,7 @@ auto __stdcall Win32Window::thread_main(void *data) -> ffi::DWORD {
             ffi::TranslateMessage(&message);
             ffi::DispatchMessageW(&message);
         }
+        self.desktop_.close();
         ffi::DestroyWindow(self.window_);
     }
     return 0;
@@ -873,6 +881,7 @@ auto Win32Window::snapshot() const -> Win32Snapshot {
     state->dropped = 0;
     state->redraw = false;
     ffi::ResetEvent(changed_);
+    result.desktop = desktop_.take_events();
     return result;
 }
 

@@ -5,6 +5,7 @@ module vui.host;
 #if RSTD_OS_MACOS
 import vvk;
 import :platform.macos;
+import :desktop;
 import :platform.window_owner;
 using namespace rstd::prelude;
 
@@ -159,6 +160,39 @@ auto Window::write_clipboard(ref<str> text) -> Result<empty, ClipboardError> {
         return Err(ClipboardError::Unavailable);
     return (*impl_->native)->write_clipboard(text);
 }
+auto Window::watch_desktop_appearance() -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->watch_appearance();
+}
+auto Window::request_file_chooser(Serial request, FileChooserOptions options) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->choose_files(request, options);
+}
+auto Window::request_open_uri(Serial request, OpenUriOptions options) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->open_uri(request, options);
+}
+auto Window::request_open_file(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->open_path(request, detail::DesktopPathAction::File, path.as_path());
+}
+auto Window::request_open_folder(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->open_path(request, detail::DesktopPathAction::Folder, path.as_path());
+}
+auto Window::request_reveal_item(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->open_path(request, detail::DesktopPathAction::Reveal, path.as_path());
+}
+auto Window::cancel_desktop_request(Serial request) -> bool {
+    return configured() && (*impl_->native)->cancel_desktop_request(request);
+}
 auto Window::resize(Index width, Index height) -> Result<empty, gpu::Error> {
     if (!impl_->native.is_some() || !width || !height || width > 32768 || height > 32768 ||
         !(*impl_->native)->resize(width, height))
@@ -252,7 +286,9 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
     detail::WindowWake reason {};
     bool woke = wake.take(reason);
     auto before = native.view();
-    auto timeout = woke || before.redraw || before.revision != impl_->observed_revision ? Index(0) : milliseconds;
+    auto timeout = woke || before.redraw || before.desktop_ready || before.revision != impl_->observed_revision
+                       ? Index(0)
+                       : milliseconds;
     if (!native.pump(timeout))
         return Err(gpu::Error { gpu::Stage::Surface });
     (void)wake.take(reason);
@@ -268,7 +304,8 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
         Some(bool(state.minimized)),
         Some(bool(state.suspended)),
         {},
-        reason == detail::WindowWake::Renderer });
+        reason == detail::WindowWake::Renderer,
+        rstd::move(state.desktop) });
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (!configured())

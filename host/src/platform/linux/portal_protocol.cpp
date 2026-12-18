@@ -20,13 +20,6 @@ using dbusto::MessageType;
 using dbusto::PropertyMap;
 using dbusto::Value;
 
-auto contains_nul(slice<u8> bytes) -> bool {
-    for (auto byte : bytes)
-        if (byte == u8())
-            return true;
-    return false;
-}
-
 auto receives(const dbusto::Message &message, ref<str> interface, ref<str> member) -> bool {
     return message.type == MessageType::Signal && message.interface.as_str() == interface &&
            message.member.as_str() == member;
@@ -36,17 +29,32 @@ auto request_path_valid(ref<str> path) -> bool {
     return path.starts_with(requests_path) && dbusto::valid_path(path);
 }
 
-auto scheme(const Value &value) -> Option<DesktopColorScheme> {
-    if (!value.is_UInt32())
+auto accent_rgb(const Value &value) -> Option<u32> {
+    auto rgb = dbusto::Codec<rstd::tuple<double, double, double>>::decode(value);
+    if (!rgb)
         return None();
-    switch (value.as_UInt32().value.to_primitive()) {
-    case 1:
-        return Some(DesktopColorScheme::Dark);
-    case 2:
-        return Some(DesktopColorScheme::Light);
-    default:
-        return Some(DesktopColorScheme::NoPreference);
+    const auto r = rgb->get<0>(), g = rgb->get<1>(), b = rgb->get<2>();
+    auto valid = [](double c) { return c >= 0 && c <= 1; };
+    if (!valid(r) || !valid(g) || !valid(b))
+        return None();
+    auto byte = [](double c) { return static_cast<unsigned>(c * 255 + 0.5); };
+    return Some(u32((byte(r) << 16) | (byte(g) << 8) | byte(b)));
+}
+
+auto apply_setting(DesktopAppearance &view, ref<str> key, const Value &value) -> bool {
+    if (key == color_scheme && value.is_UInt32()) {
+        const auto mode = value.as_UInt32().value;
+        view.color_scheme = mode == u32(1) ? DesktopColorScheme::Dark :
+                            mode == u32(2) ? DesktopColorScheme::Light : DesktopColorScheme::NoPreference;
+    } else if (key == "accent-color"_str) {
+        view.accent_rgb = accent_rgb(value);
+    } else if (key == "contrast"_str && value.is_UInt32()) {
+        const auto contrast = value.as_UInt32().value;
+        view.high_contrast = contrast <= u32(1) ? Some(contrast == u32(1)) : None<bool>();
+    } else {
+        return false;
     }
+    return true;
 }
 
 void add_option(PropertyMap &map, ref<str> key, Value value) {
@@ -58,49 +66,13 @@ auto file_filters(slice<FileChooserFilter> filters) -> Result<Value, DesktopPort
     using Filter = rstd::tuple<String, Vec<Pattern>>;
     auto encoded = Vec<Filter>::make();
     for (const auto &filter : filters) {
-        if (contains_nul(filter.label.as_str().as_bytes()))
-            return Err(DesktopPortalError::InvalidArgument);
         auto patterns = Vec<Pattern>::make();
         for (const auto &pattern : filter.patterns) {
-            if (contains_nul(pattern.pattern.as_str().as_bytes()) ||
-                (pattern.kind != FileChooserFilterKind::Glob && pattern.kind != FileChooserFilterKind::MimeType))
-                return Err(DesktopPortalError::InvalidArgument);
             patterns.push(Pattern { u32(pattern.kind == FileChooserFilterKind::MimeType), pattern.pattern.clone() });
         }
         encoded.push(Filter { filter.label.clone(), rstd::move(patterns) });
     }
     return Ok(dbusto::Codec<Vec<Filter>>::encode(rstd::move(encoded)));
-}
-
-auto uri_has_scheme(ref<str> text) -> bool {
-    const auto bytes = text.as_bytes();
-    bool colon {};
-    for (usize i; i < bytes.len(); ++i) {
-        const auto byte = bytes[i].to_primitive();
-        if (byte <= ' ' || byte == 127)
-            return false;
-        if (colon)
-            continue;
-        const bool letter = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z');
-        if (letter)
-            continue;
-        if (i == usize())
-            return false;
-        if (byte == ':')
-            colon = true;
-        else if ((byte < '0' || byte > '9') && byte != '+' && byte != '-' && byte != '.')
-            return false;
-    }
-    return colon;
-}
-
-auto local_uri(ref<str> text) -> bool {
-    const auto bytes = text.as_bytes();
-    return bytes.len() >= usize(5) &&
-           (bytes[usize(0)] == u8('f') || bytes[usize(0)] == u8('F')) &&
-           (bytes[usize(1)] == u8('i') || bytes[usize(1)] == u8('I')) &&
-           (bytes[usize(2)] == u8('l') || bytes[usize(2)] == u8('L')) &&
-           (bytes[usize(3)] == u8('e') || bytes[usize(3)] == u8('E')) && bytes[usize(4)] == u8(':');
 }
 
 auto response(const dbusto::Message &message) -> Result<PropertyMap, DesktopPortalError> {
@@ -150,24 +122,24 @@ auto appearance_call() -> dbusto::Message {
     return dbusto::method_call(desktop, desktop_path, settings, "ReadAll"_str, dbusto::pack(rstd::move(namespaces)));
 }
 
-auto appearance_reply(const dbusto::Message &message) -> Result<DesktopColorScheme, DesktopPortalError> {
+auto appearance_reply(const dbusto::Message &message) -> DesktopAppearanceResult {
     using Namespaces = rstd::collections::BTreeMap<String, PropertyMap>;
     auto payload = dbusto::unpack<Namespaces>(message.body);
     if (message.type != MessageType::MethodReturn || payload.is_err())
         return Err(DesktopPortalError::Failed);
     const auto values = payload->get<0>().get(String::make(appearance));
-    if (!values)
-        return Ok(DesktopColorScheme::NoPreference);
-    const auto value = (*values)->get(String::make(color_scheme));
-    if (!value)
-        return Ok(DesktopColorScheme::NoPreference);
-    const auto decoded = scheme(**value);
-    if (!decoded)
-        return Err(DesktopPortalError::Failed);
-    return Ok(*decoded);
+    DesktopAppearance snapshot;
+    if (values) {
+        for (auto key : {color_scheme, "accent-color"_str, "contrast"_str}) {
+            const auto value = (*values)->get(String::make(key));
+            if (value && !apply_setting(snapshot, key, **value) && key == color_scheme)
+                return Err(DesktopPortalError::Failed);
+        }
+    }
+    return Ok(snapshot);
 }
 
-auto appearance_changed(const dbusto::Message &message) -> Option<DesktopColorScheme> {
+auto appearance_changed(const dbusto::Message &message, DesktopAppearance current) -> Option<DesktopAppearance> {
     if (!receives(message, settings, "SettingChanged"_str) || message.path.as_str() != desktop_path ||
         message.body.len() != usize(3))
         return None();
@@ -175,15 +147,15 @@ auto appearance_changed(const dbusto::Message &message) -> Option<DesktopColorSc
     const auto &key = message.body[usize(1)];
     const auto &value = message.body[usize(2)];
     if (!domain.is_Text() || domain.as_Text().value.as_str() != appearance ||
-        !key.is_Text() || key.as_Text().value.as_str() != color_scheme || !value.is_Variant())
+        !key.is_Text() || !value.is_Variant() ||
+        !apply_setting(current, key.as_Text().value.as_str(), *value.as_Variant().value))
         return None();
-    return scheme(*value.as_Variant().value);
+    return Some(current);
 }
 
 auto appearance_match() -> ref<str> {
     return "type='signal',sender='org.freedesktop.portal.Desktop',interface='org.freedesktop.portal.Settings',"
-           "member='SettingChanged',path='/org/freedesktop/portal/desktop',arg0='org.freedesktop.appearance',"
-           "arg1='color-scheme'"_str;
+           "member='SettingChanged',path='/org/freedesktop/portal/desktop',arg0='org.freedesktop.appearance'"_str;
 }
 
 auto response_match() -> ref<str> {
@@ -191,21 +163,24 @@ auto response_match() -> ref<str> {
            "member='Response',path_namespace='/org/freedesktop/portal/desktop/request'"_str;
 }
 
-auto owner_loss_match() -> ref<str> {
+auto owner_change_match() -> ref<str> {
     return "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
            "member='NameOwnerChanged',path='/org/freedesktop/DBus',arg0='org.freedesktop.portal.Desktop'"_str;
 }
 
-auto desktop_owner_lost(const dbusto::Message &message) -> bool {
+auto desktop_owner_change(const dbusto::Message &message) -> Option<OwnerChange> {
     if (!receives(message, bus_daemon, "NameOwnerChanged"_str) || message.sender.as_str() != bus_daemon ||
         message.path.as_str() != bus_daemon_path || message.body.len() != usize(3))
-        return false;
+        return None();
     const auto &name = message.body[usize(0)];
     const auto &previous = message.body[usize(1)];
     const auto &next = message.body[usize(2)];
-    return name.is_Text() && name.as_Text().value.as_str() == desktop && previous.is_Text() &&
-           !previous.as_Text().value.is_empty() && next.is_Text() &&
-           previous.as_Text().value != next.as_Text().value;
+    if (!name.is_Text() || name.as_Text().value.as_str() != desktop || !previous.is_Text() ||
+        !next.is_Text() || previous.as_Text().value == next.as_Text().value)
+        return None();
+    if (previous.as_Text().value.is_empty())
+        return Some(OwnerChange::Acquired);
+    return Some(next.as_Text().value.is_empty() ? OwnerChange::Lost : OwnerChange::Replaced);
 }
 
 auto version_call(ref<str> interface) -> dbusto::Message {
@@ -240,13 +215,9 @@ auto request_close(ref<str> path) -> dbusto::Message {
 auto file_chooser_call(ref<str> parent, ref<str> token, const FileChooserOptions &options)
     -> Result<dbusto::Message, DesktopPortalError> {
     const auto mode = options.mode;
-    if ((mode != FileChooserMode::Open && mode != FileChooserMode::Save && mode != FileChooserMode::Directory) ||
-        (mode == FileChooserMode::Save && options.multiple) ||
-        (mode != FileChooserMode::Save && !options.current_name.is_empty()) ||
-        contains_nul(options.title.as_str().as_bytes()) || contains_nul(options.accept_label.as_str().as_bytes()) ||
-        contains_nul(options.current_name.as_str().as_bytes()) || contains_nul(options.current_folder.as_slice()))
-        return Err(DesktopPortalError::InvalidArgument);
-
+    auto valid = validate_file_chooser(options);
+    if (!valid)
+        return Err(valid.unwrap_err());
     auto args = PropertyMap::make();
     add_option(args, "handle_token"_str, Value::Text(String::make(token)));
     if (options.multiple)
@@ -274,15 +245,46 @@ auto file_chooser_call(ref<str> parent, ref<str> token, const FileChooserOptions
 
 auto open_uri_call(ref<str> parent, ref<str> token, const OpenUriOptions &options)
     -> Result<dbusto::Message, DesktopPortalError> {
-    if (!uri_has_scheme(options.uri.as_str()))
-        return Err(DesktopPortalError::InvalidArgument);
-    if (local_uri(options.uri.as_str()))
-        return Err(DesktopPortalError::Unsupported);
+    auto valid = validate_open_uri(options);
+    if (!valid)
+        return Err(valid.unwrap_err());
     auto args = PropertyMap::make();
     add_option(args, "handle_token"_str, Value::Text(String::make(token)));
     if (options.ask)
         add_option(args, "ask"_str, Value::Boolean(true));
     return Ok(dbusto::method_call(desktop, desktop_path, "org.freedesktop.portal.OpenURI"_str, "OpenURI"_str, dbusto::pack(String::make(parent), options.uri.clone(), rstd::move(args))));
+}
+
+auto open_path_call(String parent, ref<str> token, DesktopPathAction action, rstd::os::fd::OwnedFd fd)
+    -> dbusto::Message {
+    auto args = PropertyMap::make();
+    add_option(args, "handle_token"_str, Value::Text(String::make(token)));
+    // OpenDirectory reveals the target in its parent. OpenFile opens the directory itself.
+    const auto method = action == DesktopPathAction::Reveal ? "OpenDirectory"_str : "OpenFile"_str;
+    return dbusto::method_call(desktop, desktop_path, "org.freedesktop.portal.OpenURI"_str, method,
+                               dbusto::pack(rstd::move(parent), dbusto::UnixFd(rstd::move(fd)), rstd::move(args)));
+}
+
+auto file_manager_call(ref<rstd::path::Path> path, DesktopPathAction action) -> dbusto::Message {
+    String uri = "file://"_Str;
+    constexpr char hex[] = "0123456789ABCDEF";
+    for (auto byte : path.as_os_str().as_encoded_bytes()) {
+        const auto c = byte.to_primitive();
+        if (c == '/' || c == '-' || c == '.' || c == '_' || c == '~' ||
+            (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            uri.push_ascii(byte);
+        else {
+            uri.push('%');
+            uri.push(hex[c >> 4]);
+            uri.push(hex[c & 15]);
+        }
+    }
+    Vec<String> locations;
+    locations.push(rstd::move(uri));
+    constexpr auto manager = "org.freedesktop.FileManager1"_str;
+    const auto method = action == DesktopPathAction::Reveal ? "ShowItems"_str : "ShowFolders"_str;
+    return dbusto::method_call(manager, "/org/freedesktop/FileManager1"_str, manager, method,
+                               dbusto::pack(rstd::move(locations), String {}));
 }
 
 auto request_handle(const dbusto::Message &message) -> Result<String, DesktopPortalError> {

@@ -1,5 +1,7 @@
 module vui.host:platform.win32.window;
 import :platform.input;
+import :desktop;
+import :platform.win32.desktop;
 import :platform.win32.ffi;
 import :platform.win32.text;
 import :display;
@@ -17,6 +19,7 @@ struct Win32Snapshot {
     bool redraw {}, close_requested {}, minimized {};
     bool maximized {};
     CornerRadii corners;
+    Vec<DesktopEvent> desktop;
 };
 
 class Win32Window {
@@ -55,6 +58,7 @@ class Win32Window {
     };
     static void text_event(void *sink, InputEvent event);
     rstd::sync::Mutex<State> state_;
+    Win32Desktop desktop_;
     Win32Text text_ { this, text_event };
     rstd::sync::Mutex<Command *> pending_command_ { nullptr };
     Vec<wchar_t> title_;
@@ -117,6 +121,7 @@ class Win32Window {
     auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) const -> Result<empty, WindowActionError>;
     auto handle() const -> ffi::HWND { return window_; }
     auto instance() const -> ffi::HINSTANCE { return instance_; }
+    auto desktop() const -> const Win32Desktop & { return desktop_; }
     auto changed_handle() const -> ffi::HANDLE { return changed_; }
     auto thread_handle() const -> ffi::HANDLE { return thread_; }
     auto alive() const -> bool { return thread_ && ffi::WaitForSingleObject(thread_, 0) == ffi::WAIT_TIMEOUT; }

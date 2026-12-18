@@ -1,6 +1,8 @@
 module vui.host;
 import vvk;
 import :window;
+import :desktop;
+import :platform.win32.desktop;
 import :platform.win32;
 import :platform.win32.ffi;
 using namespace rstd::prelude;
@@ -177,6 +179,39 @@ auto Window::request_clipboard_write(Serial, Serial, ref<str>) -> Result<empty, 
 auto Window::write_clipboard(ref<str>) -> Result<empty, ClipboardError> {
     return Err(configured() ? ClipboardError::Unsupported : ClipboardError::Unavailable);
 }
+auto Window::watch_desktop_appearance() -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->desktop().watch_appearance();
+}
+auto Window::request_file_chooser(Serial request, FileChooserOptions options) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->desktop().choose_files(request, rstd::move(options));
+}
+auto Window::request_open_uri(Serial request, OpenUriOptions options) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->desktop().open_uri(request, rstd::move(options));
+}
+auto Window::request_open_file(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->desktop().open_path(request, detail::DesktopPathAction::File, rstd::move(path));
+}
+auto Window::request_open_folder(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->desktop().open_path(request, detail::DesktopPathAction::Folder, rstd::move(path));
+}
+auto Window::request_reveal_item(Serial request, rstd::path::PathBuf path) -> Result<empty, DesktopPortalError> {
+    if (!configured())
+        return Err(DesktopPortalError::Unavailable);
+    return (*impl_->native)->desktop().open_path(request, detail::DesktopPathAction::Reveal, rstd::move(path));
+}
+auto Window::cancel_desktop_request(Serial request) -> bool {
+    return configured() && (*impl_->native)->desktop().cancel(request);
+}
 auto Window::resize(Index width, Index height) -> Result<empty, gpu::Error> {
     if (impl_->native.is_none() || !width || !height || width > 32768 || height > 32768 ||
         !(*impl_->native)->resize(int(width), int(height)))
@@ -282,7 +317,8 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
                        Some(bool(value.minimized)),
                        Some(bool(value.minimized)),
                        {},
-                       reason == detail::WindowWake::Renderer });
+                       reason == detail::WindowWake::Renderer,
+                       rstd::move(value.desktop) });
 }
 auto Window::instance_extensions() -> Result<Vec<vrento::vulkan::Extension>, gpu::Error> {
     if (!configured())
