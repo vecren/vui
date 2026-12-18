@@ -115,16 +115,24 @@ struct TextAdapter {
         MemoryVector<vectext::TextFontSpan> fonts { allocator.clone() };
         MemoryVector<TextColorSpan> colors { allocator.clone() };
         MemoryVector<TextDecorationSpan> decorations { allocator.clone() };
+        const auto family = [](const veccss::TextStyle &style) {
+            return style.font_family->is_empty() ? "sans"_str : style.font_family;
+        };
+        const auto base_family = family(request.style);
         for (const auto &span : request.spans) {
             const TextRange range { span.range.begin, span.range.end };
             const auto &style = span.style;
             const auto color = canvas_color(style.color);
-            if (style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
+            const auto face = family(style);
+            const bool different_family = face != base_family || style.font_fallbacks != request.style.font_fallbacks;
+            if (different_family || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
                 style.font_size != request.style.font_size) {
                 fonts.push({ .range = range,
                              .italic = Some(bool(style.italic)),
                              .size = Some(Scalar(style.font_size)),
-                             .weight = Some(unsigned(style.font_weight)) });
+                             .weight = Some(unsigned(style.font_weight)),
+                             .family = different_family ? Some(ref<str>(face)) : None<ref<str>>(),
+                             .fallback_families = different_family ? style.font_fallbacks : slice<String>{} });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
@@ -161,7 +169,7 @@ struct TextAdapter {
                                request.white_space == veccss::WhiteSpace::NoWrap;
         auto laid_out = document.shape_text({
             .text = request.text,
-            .family = request.style.font_family->is_empty() ? "sans"_str : request.style.font_family,
+            .family = base_family,
             .size = request.style.font_size,
             .width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width)),
             .wrap = unwrapped ? TextWrap::None : TextWrap::WordOrCharacter,
@@ -173,6 +181,7 @@ struct TextAdapter {
                 ? vectext::TextLineAdvance::FixedHeight : vectext::TextLineAdvance::LineBox,
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
             .weight = Some(unsigned(request.style.font_weight)),
+            .fallback_families = request.style.font_fallbacks,
         });
         if (!laid_out)
             return Err(veccss::Error::Backend);
