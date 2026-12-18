@@ -244,6 +244,10 @@ void Window::close() {
     impl_->actual_transparency = None();
 }
 auto Window::backend() const -> WindowBackend { return impl_->selected; }
+void Window::set_gpu_icon(WindowIcon icon, const gpu::Renderer &renderer) {
+    if (impl_->wayland)
+        (*impl_->wayland)->set_icon(icon, &renderer);
+}
 auto Window::decoration() const -> Option<WindowDecoration> {
     if (impl_->wayland.is_some())
         return (*impl_->wayland)->decoration();

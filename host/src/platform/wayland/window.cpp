@@ -366,9 +366,13 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
                 return static_cast<WaylandWindow *>(data)->content_geometry();
             });
     }
-    set_toplevel_icon(connection_, toplevel_, icon);
+    set_icon(icon);
     ffi::wl_surface_commit(surface_);
     return Ok(empty {});
+}
+
+void WaylandWindow::set_icon(WindowIcon icon, const gpu::Renderer *renderer) {
+    set_toplevel_icon(connection_, toplevel_, icon, renderer);
 }
 
 auto WaylandWindow::request_activation(ref<str> token) -> Result<empty, WindowActionError> {

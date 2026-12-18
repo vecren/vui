@@ -180,6 +180,7 @@ class WaylandWindow {
               Scalar client_corner_radius = default_client_corner_radius, const char *app_id = nullptr,
               WindowIcon icon = {})
         -> Result<empty, WaylandWindowError>;
+    void set_icon(WindowIcon icon, const gpu::Renderer *renderer = nullptr);
     auto request_activation(ref<str> token) -> Result<empty, WindowActionError>;
     auto portal_parent() -> Result<Option<String>, DesktopPortalError>;
     auto roundtrip() -> Result<empty, WaylandWindowError>;

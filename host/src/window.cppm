@@ -43,8 +43,8 @@ struct WindowIconBitmap {
 struct WindowIcon {
     const char *name {};
     slice<WindowIconBitmap> bitmaps;
-    // Called synchronously during open only on backends accepting icon pixels.
-    Option<cpu::Surface> (*rasterize)(Index extent) {};
+    // Called synchronously during open with one offscreen renderer shared across icon sizes.
+    Option<Bitmap> (*rasterize)(gpu::Renderer &, Index extent) {};
 };
 enum class WindowModeError { Unavailable,
                              Unsupported,
@@ -89,6 +89,9 @@ class Window final : public gpu::SurfaceHost {
     struct Impl;
     Box<Impl> impl_;
     friend class Application;
+#if defined(__linux__) && !defined(__ANDROID__)
+    void set_gpu_icon(WindowIcon, const gpu::Renderer &);
+#endif
     auto make_waker(detail::WindowWake) const -> Option<FrameWaker>;
 
   public:
