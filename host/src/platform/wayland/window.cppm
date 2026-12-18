@@ -234,7 +234,7 @@ class WaylandWindow {
                    ? Some(bool(suspended_))
                    : None<bool>();
     }
-    auto minimize_capability() const -> Option<bool>;
+    auto window_capabilities() const -> WindowCapabilities;
     auto minimize() -> bool {
         if (!toplevel_)
             return false;

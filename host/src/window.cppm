@@ -57,6 +57,11 @@ enum class FrameSignalError { Unavailable,
                               Unsupported,
                               Busy,
                               Failed };
+struct WindowCapabilities {
+    // None means the backend has no capability information for this action.
+    Option<bool> minimize, maximize;
+    auto operator==(const WindowCapabilities &) const -> bool = default;
+};
 struct WindowEvents {
     Vec<InputEvent> input;
     SurfaceInfo surface;
@@ -144,6 +149,7 @@ class Window final : public gpu::SurfaceHost {
     auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
     auto mode() const -> Option<WindowMode>;
     auto set_mode(WindowMode mode) -> Result<empty, WindowModeError>;
+    auto capabilities() const -> WindowCapabilities;
     auto maximized() const -> Option<bool>;
     auto set_maximized(bool maximized) -> Result<empty, WindowActionError>;
     auto minimized() const -> Option<bool>;

@@ -235,6 +235,7 @@ auto Window::restore() -> Result<empty, WindowActionError> {
 auto Window::request_activation(ref<str>) -> Result<empty, WindowActionError> {
     return Err(configured() ? WindowActionError::Unsupported : WindowActionError::Unavailable);
 }
+auto Window::capabilities() const -> WindowCapabilities { return {}; }
 auto Window::maximized() const -> Option<bool> {
     return configured() ? Some((*impl_->native)->view().maximized) : None<bool>();
 }

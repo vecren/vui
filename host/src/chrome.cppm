@@ -9,6 +9,10 @@ export namespace vui::host {
 struct WindowCaptionState {
     bool visible {};
     Option<bool> maximized;
+    WindowCapabilities capabilities;
+    auto show_minimize() const -> bool { return capabilities.minimize != Some(false); }
+    auto show_maximize() const -> bool { return capabilities.maximize != Some(false); }
+    auto maximize_enabled() const -> bool { return show_maximize() && maximized.is_some(); }
     auto operator==(const WindowCaptionState &) const -> bool = default;
 };
 

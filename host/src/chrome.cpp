@@ -32,7 +32,8 @@ auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
     auto &window = app_.window();
     const auto decoration = window.decoration().unwrap_or(requested_);
     const auto visible = decoration == WindowDecoration::Client && window.mode() != Some(WindowMode::Fullscreen);
-    const WindowCaptionState next { visible, visible ? window.maximized() : None<bool>() };
+    const WindowCaptionState next { visible, visible ? window.maximized() : None<bool>(),
+                                    visible ? window.capabilities() : WindowCapabilities {} };
     if (current_ != next) {
         if (next.visible && !current_.visible) {
             bar_ = {};
@@ -40,7 +41,8 @@ auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
             maximize_ = {};
             center_ = {};
         }
-        if (next.maximized.is_some() != current_.maximized.is_some())
+        if (next.show_minimize() != current_.show_minimize() || next.show_maximize() != current_.show_maximize() ||
+            next.maximize_enabled() != current_.maximize_enabled())
             generation_ = {};
         current_ = next;
         state_.set(next).unwrap();
@@ -58,16 +60,18 @@ auto WindowCaption::controls(const WindowCaptionState &state) const -> compose::
         return controls;
     Vec<compose::WindowCaptionButton> buttons;
     buttons.reserve(usize(3));
-    buttons.push({ Action::Minimize, compose::Action<void()> { [app] {
-                       (void)app->window().minimize();
-                   } } });
-    buttons.push({ state.maximized == Some(true) ? Action::Restore : Action::Maximize,
-                   compose::Action<void()> { [app] {
-                       if (auto maximized = app->window().maximized())
-                           (void)app->window().set_maximized(!*maximized);
-                   } },
-                   Some(compose::NodeRef(maximize_)),
-                   state.maximized.is_some() });
+    if (state.show_minimize())
+        buttons.push({ Action::Minimize, compose::Action<void()> { [app] {
+                           (void)app->window().minimize();
+                       } } });
+    if (state.show_maximize())
+        buttons.push({ state.maximized == Some(true) ? Action::Restore : Action::Maximize,
+                       compose::Action<void()> { [app] {
+                           if (auto maximized = app->window().maximized())
+                               (void)app->window().set_maximized(!*maximized);
+                       } },
+                       Some(compose::NodeRef(maximize_)),
+                       state.maximize_enabled() });
     buttons.push({ Action::Close, compose::Action<void()> { [app] {
                        app->request_close();
                    } } });
@@ -90,14 +94,14 @@ auto WindowCaption::publish(Serial generation, bool covered) -> Result<empty, Wi
     if (enabled) {
         auto bar = caption_bounds(*snapshot, bar_);
         auto buttons = caption_bounds(*snapshot, actions_);
-        auto maximize = caption_bounds(*snapshot, maximize_);
-        if (!bar || !buttons || (current_.maximized && !maximize))
+        auto maximize = current_.maximize_enabled() ? caption_bounds(*snapshot, maximize_) : None<Rect>();
+        if (!bar || !buttons || (current_.maximize_enabled() && !maximize))
             return Ok(empty {});
         regions.push({ *bar, WindowChromeRole::Drag });
         if (auto center = caption_bounds(*snapshot, center_); center && center->width > 0)
             regions.push({ *center, WindowChromeRole::Client });
         regions.push({ *buttons, WindowChromeRole::Client });
-        if (current_.maximized)
+        if (maximize)
             regions.push({ *maximize, WindowChromeRole::Maximize });
     } else if (!regions_visible_) {
         return Ok(empty {});

@@ -155,6 +155,7 @@ class X11Window {
     auto surface_info() const -> SurfaceInfo;
     auto buffer_extent() const -> VkExtent2D { return window_ ? VkExtent2D { width_, height_ } : VkExtent2D {}; }
     auto set_chrome_regions(slice<WindowChromeRegion> regions, Serial generation) -> Result<empty, WindowActionError>;
+    auto maximize_supported() const -> Option<bool> { return window_ ? state_.maximize_supported() : None<bool>(); }
     auto maximized() const -> Option<bool> { return window_ ? state_.maximized() : None<bool>(); }
     auto set_maximized(bool enabled) -> Result<empty, WindowActionError>;
     auto capture(bool enabled) -> NativeCaptureResult;

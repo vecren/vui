@@ -444,6 +444,13 @@ auto Window::mode() const -> Option<WindowMode> {
 auto Window::minimized() const -> Option<bool> {
     return impl_->x11.is_some() ? (*impl_->x11)->minimized() : None<bool>();
 }
+auto Window::capabilities() const -> WindowCapabilities {
+    if (impl_->wayland.is_some())
+        return (*impl_->wayland)->window_capabilities();
+    if (impl_->x11.is_some())
+        return { .maximize = (*impl_->x11)->maximize_supported() };
+    return {};
+}
 auto Window::maximized() const -> Option<bool> {
     if (impl_->wayland.is_some())
         return (*impl_->wayland)->maximized();
@@ -467,7 +474,7 @@ auto Window::suspended() const -> Option<bool> {
 }
 auto Window::minimize() -> Result<empty, WindowActionError> {
     if (impl_->wayland.is_some()) {
-        auto capability = (*impl_->wayland)->minimize_capability();
+        auto capability = capabilities().minimize;
         if (capability.is_none())
             return Err(WindowActionError::Unavailable);
         if (!*capability)

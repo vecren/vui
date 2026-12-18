@@ -820,14 +820,11 @@ auto WaylandWindow::set_fullscreen(bool enabled) -> Result<empty, WaylandWindowE
 }
 
 auto WaylandWindow::set_maximized(bool enabled) -> Result<empty, WindowActionError> {
-    if (!toplevel_)
+    auto capability = window_capabilities().maximize;
+    if (capability.is_none())
         return Err(WindowActionError::Unavailable);
-    if (ffi::xdg_toplevel_get_version(toplevel_) >= 5) {
-        if (maximize_capability_.is_none())
-            return Err(WindowActionError::Unavailable);
-        if (!*maximize_capability_)
-            return Err(WindowActionError::Unsupported);
-    }
+    if (!*capability)
+        return Err(WindowActionError::Unsupported);
     if (enabled)
         ffi::xdg_toplevel_set_maximized(toplevel_);
     else
@@ -835,12 +832,12 @@ auto WaylandWindow::set_maximized(bool enabled) -> Result<empty, WindowActionErr
     return Ok(empty {});
 }
 
-auto WaylandWindow::minimize_capability() const -> Option<bool> {
+auto WaylandWindow::window_capabilities() const -> WindowCapabilities {
     if (!toplevel_)
-        return None();
+        return {};
     if (ffi::xdg_toplevel_get_version(toplevel_) < 5)
-        return Some(true);
-    return minimize_capability_;
+        return { Some(true), Some(true) };
+    return { minimize_capability_, maximize_capability_ };
 }
 
 auto WaylandWindow::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, WaylandWindowError> {

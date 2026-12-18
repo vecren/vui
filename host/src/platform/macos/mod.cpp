@@ -210,6 +210,7 @@ auto Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial genera
         return Err(WindowActionError::Unsupported);
     return (*impl_->native)->set_chrome_regions(regions, generation);
 }
+auto Window::capabilities() const -> WindowCapabilities { return {}; }
 auto Window::maximized() const -> Option<bool> {
     return configured() ? Some((*impl_->native)->maximized()) : None<bool>();
 }

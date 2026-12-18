@@ -403,8 +403,8 @@ auto X11Window::request_wm_state(bool enabled, ffi::Atom first, ffi::Atom second
 }
 
 auto X11Window::set_maximized(bool enabled) -> Result<empty, WindowActionError> {
-    auto supported = state_.maximize_supported();
-    if (!window_ || supported.is_none())
+    auto supported = maximize_supported();
+    if (supported.is_none())
         return Err(WindowActionError::Unavailable);
     if (!*supported)
         return Err(WindowActionError::Unsupported);
