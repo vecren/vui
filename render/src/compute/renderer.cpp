@@ -6,6 +6,7 @@ import vrento;
 import rstd;
 
 using namespace rstd::prelude;
+using namespace rstd::literals;
 
 namespace vui::canvas {
 namespace vk = vrento::vulkan;
@@ -44,7 +45,7 @@ auto Compute::render(const Scene &scene) -> Result<tex::TextureViewRef, tex::Err
     return view;
 }
 
-auto Compute::pixels(const Scene &scene) -> Result<Pixels, tex::Error> {
+auto Compute::pixels_async(const Scene &scene) -> Result<PendingBitmap, tex::Error> {
     if (scene.words().is_empty())
         return Err(tex::Error { tex::ErrorKind::Invalid });
     const auto size = scene.size();
@@ -63,9 +64,28 @@ auto Compute::pixels(const Scene &scene) -> Result<Pixels, tex::Error> {
     }
     if (auto submitted = submit(*pixels_, scene, scratch_); !submitted)
         return Err(submitted.unwrap_err());
-    auto rgba = pixels_->readback(scratch_);
-    if (!rgba)
-        return Err(rgba.unwrap_err());
-    return Ok(Pixels { size.width, size.height, rgba.unwrap() });
+    auto transfer = pixels_->readback_async(scratch_);
+    if (!transfer)
+        return Err(transfer.unwrap_err());
+    return Ok(PendingBitmap(transfer.unwrap()));
+}
+
+auto PendingBitmap::wait(tex::Serial timeout_ns) -> Result<Bitmap, tex::Error> {
+    if (auto ready = transfer_.wait(timeout_ns); !ready)
+        return Err(ready.unwrap_err());
+    auto bitmap = Bitmap::make({ transfer_.width(), transfer_.height() });
+    if (!bitmap)
+        return Err(tex::Error::from_backend({ "allocate canvas bitmap"_Str,
+            vk::BackendCause::Capacity(transfer_.size_bytes().to_primitive()) }));
+    if (auto copied = transfer_.copy_to(bitmap->bytes_mut()); !copied)
+        return Err(copied.unwrap_err());
+    return Ok(bitmap.unwrap());
+}
+
+auto Compute::pixels(const Scene &scene) -> Result<Pixels, tex::Error> {
+    auto pending = pixels_async(scene);
+    if (!pending)
+        return Err(pending.unwrap_err());
+    return pending->wait();
 }
 }

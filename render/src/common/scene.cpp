@@ -48,7 +48,7 @@ struct ClipEntry {
     Index depth {};
     Transform parent;
 };
-struct Bitmap {
+struct EncodedImage {
     Index pixels {}, width {}, height {}, mode {};
     Point origin;
 };
@@ -63,7 +63,7 @@ struct GlyphKey {
 };
 struct CachedGlyph {
     GlyphKey key;
-    Bitmap bitmap;
+    EncodedImage bitmap;
 };
 
 struct Encoder {
@@ -368,7 +368,7 @@ struct Encoder {
         return b;
     }
 
-    auto pack(slice<unsigned char> bytes, Index w, Index h, Index mode, Point origin = {}) -> Bitmap {
+    auto pack(slice<unsigned char> bytes, Index w, Index h, Index mode, Point origin = {}) -> EncodedImage {
         if (!w || !h)
             return {};
         const Serial count = Serial(w) * h;
@@ -401,7 +401,7 @@ struct Encoder {
         return { addr, width, height, mode, { origin.x - pad, origin.y - pad } };
     }
 
-    auto sample(Bitmap bitmap, Rect dest, Rect source, bool linear, Color tint, Transform t, Entry clipping,
+    auto sample(EncodedImage bitmap, Rect dest, Rect source, bool linear, Color tint, Transform t, Entry clipping,
                 bool clamp_source = true) -> Bounds {
         const auto b = extent(dest, t).intersect(clipping.bounds);
         if (b.empty() || !bitmap.width || !bitmap.height || failure)
@@ -443,7 +443,7 @@ struct Encoder {
                                      : value.destination;
         if (extent(destination, t).intersect(clipping.bounds).empty())
             return {};
-        Bitmap bitmap { 0, data.width(), data.height(), 0 };
+        EncodedImage bitmap { 0, data.width(), data.height(), 0 };
         if (auto hit = images.get(data.id())) {
             bitmap.pixels = **hit;
         } else {
@@ -454,11 +454,11 @@ struct Encoder {
                       t, clipping, value.clamp_source);
     }
 
-    auto glyph(const vectext::FontInstance &font, GlyphKey key) -> Bitmap {
+    auto glyph(const vectext::FontInstance &font, GlyphKey key) -> EncodedImage {
         const auto slot = key.font * 0x9e3779b97f4a7c15ull + key.glyph * 4u + key.options.x_phase;
         if (auto hit = glyphs.get(slot); hit && (*hit)->key == key)
             return (*hit)->bitmap;
-        Bitmap result;
+        EncodedImage result;
         if (key.color) {
             auto resolved = font.rasterize_color(key.glyph, key.scale, key.options, key.foreground);
             if (resolved.is_err()) {
@@ -667,26 +667,6 @@ struct Encoder {
     }
 };
 } // namespace
-
-auto plan(DisplayList list, SurfaceInfo target, Color current) -> Result<FramePlan, Error> {
-    if (!target.valid() || !current.valid())
-        return Err(Error { ErrorKind::Invalid });
-    RenderScene scene(1);
-    TransactionBuilder edit({ 1, 0, 1, 1 });
-    constexpr RenderId root { 1, 0, 1 };
-    RenderProperties properties;
-    properties.paint_color = current;
-    edit.create(root, properties, rstd::move(list));
-    edit.root(Some(RenderId(root)));
-    if (scene.apply(rstd::move(edit).finish()).is_err())
-        return Err(Error { ErrorKind::Invalid });
-    auto result = FramePlanner {}.build(scene, target, 1);
-    if (result.is_err()) {
-        const auto error = rstd::move(result).unwrap_err();
-        return Err(Error { error == FrameError::Limit ? ErrorKind::Limit : ErrorKind::Invalid });
-    }
-    return Ok(rstd::move(result).unwrap());
-}
 
 auto encode(const FramePlan &frame) -> Result<Scene, Error> {
     const auto surface = frame.surface();

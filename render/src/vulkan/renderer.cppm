@@ -1,6 +1,7 @@
 export module vui.render:vulkan.renderer;
 import vui;
 import vrento;
+import :common.bitmap;
 import :vulkan.content;
 export import :common.stats;
 import rstd;
@@ -230,7 +231,9 @@ class Renderer {
     auto finish_initialize() -> Result<empty, Error>;
     auto prepare_surface_presentation(SurfaceHost &, VkExtent2D, Serial timeout_nanoseconds) -> Result<empty, Error>;
     auto initialize_session_impl(vrento::vulkan::DeviceSession, bool) -> Result<empty, Error>;
-    auto prepare_impl(FramePlan plan, DrawOptions options, Option<vrento::texture::TextureViewRef> target = None(),
+    auto prepare_owned(FramePlan plan, DrawOptions options, Option<Bitmap> *bitmap) -> Result<empty, Error>;
+    auto prepare_impl(FramePlan plan, DrawOptions options, Option<Bitmap> *bitmap,
+                      Option<vrento::texture::TextureViewRef> target = None(),
                       vrento::vulkan::AttachmentLoad load = vrento::vulkan::AttachmentLoad::Clear,
                       vrento::texture::Submission *external_work = nullptr) -> Result<empty, Error>;
     auto submit_impl() -> Result<Serial, Error>;
@@ -260,6 +263,8 @@ class Renderer {
     auto device_session() const -> Result<vrento::vulkan::DeviceSession, Error>;
     auto prepare_effect(const EffectProgram &) -> Result<empty, Error>;
     auto prepare(FramePlan plan, DrawOptions options = {}) -> Result<empty, Error>;
+    // Offscreen only. Resolves straight alpha on the device and retires the frame after the copy.
+    auto rasterize(FramePlan plan) -> Result<Bitmap, Error>;
     auto record(vrento::texture::Submission &, FramePlan, vrento::texture::TextureViewRef,
                 vrento::vulkan::AttachmentLoad load = vrento::vulkan::AttachmentLoad::Load, DrawOptions options = {})
         -> Result<empty, Error>;

@@ -5,6 +5,7 @@ import rstd;
 import licolor;
 import vrento;
 import :common.batch;
+import :common.bitmap;
 import :common.blocks;
 import :common.filter;
 import :common.image;
@@ -391,6 +392,7 @@ struct UiExecutor {
 };
 struct FrameOutput {
     rstd::sync::Arc<FrameFence> fence;
+    Index color_target {};
     vvk::Fence acquire_fence;
     vvk::Semaphore acquire_semaphore;
     Option<vrento::resource_registry::PipelineResourceResult> presentation_pipeline;
@@ -668,6 +670,14 @@ struct OwnedFrame {
             page.uploads.clear();
     }
     auto gpu_mut() -> FrameGpu & { return *gpu.get_mut().unwrap(); }
+    auto read_pixels(auto &&copy) const -> Result<empty, Error> {
+        auto memory = gpu->readback.allocation();
+        auto mapping = rstd_try(memory.map(), Err(Error { Stage::Readback, _e.api_result }));
+        rstd_try(memory.invalidate(), Err(Error { Stage::Readback, _e.api_result }));
+        const auto count = usize(extent.width) * usize(extent.height) * usize(4);
+        copy(slice<unsigned char>::from_raw_parts(static_cast<const unsigned char *>(mapping.data()), count));
+        return Ok(empty {});
+    }
     void reserve_targets(usize count) {
         gpu_mut().targets.reserve(count);
         textures.reserve(count);
@@ -4011,6 +4021,7 @@ struct Renderer::Impl {
     PFN_vkReleaseSwapchainImagesEXT release_images {};
     PFN_vkCmdWriteTimestamp write_timestamp {};
     bool windowed {}, initialized {}, readback_enabled { true };
+    vrento::TextureFormat bitmap_scene_format { vrento::TextureFormat::RGBA8_SRGB };
     bool presentation_timing_enabled {};
     PresentationTiming presentation_timing;
     VkCompositeAlphaFlagBitsKHR preferred_composite_alpha { VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR };
@@ -4434,6 +4445,16 @@ auto Renderer::finish_initialize() -> Result<empty, Error> {
     if ((features & (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) !=
         (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))
         return Err(Error { Stage::Unsupported });
+    if (!self.windowed && self.readback_enabled) {
+        // Keep low-alpha RGB in floating point until the final unpremultiply.
+        constexpr auto required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
+                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                  VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+        const auto high = vrento::TextureFormat::RGBA16F;
+        const auto flags = self.device().gpu().GetFormatProperties(vk::ToVkType(high)).optimalTilingFeatures;
+        if ((flags & required) == required)
+            self.bitmap_scene_format = high;
+    }
     if (self.windowed) {
         if (self.maintenance())
             self.release_images =
@@ -4460,9 +4481,12 @@ auto Renderer::finish_initialize() -> Result<empty, Error> {
 }
 
 auto Renderer::prepare(FramePlan plan, DrawOptions options) -> Result<empty, Error> {
+    return prepare_owned(rstd::move(plan), options, nullptr);
+}
+auto Renderer::prepare_owned(FramePlan plan, DrawOptions options, Option<Bitmap> *bitmap) -> Result<empty, Error> {
     if (impl_->is_lost())
         return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
-    auto prepared = impl_->observe_result(prepare_impl(rstd::move(plan), options));
+    auto prepared = impl_->observe_result(prepare_impl(rstd::move(plan), options, bitmap));
     if (prepared.is_err())
         impl_->trim_retained_images();
     return prepared;
@@ -4474,7 +4498,7 @@ auto Renderer::record(tex::Submission &work, FramePlan plan, tex::TextureViewRef
         return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
     if (self.windowed)
         return Err(Error { Stage::Unsupported });
-    auto prepared = prepare_impl(rstd::move(plan), options, Some(rstd::move(target)), load, &work);
+    auto prepared = prepare_impl(rstd::move(plan), options, nullptr, Some(rstd::move(target)), load, &work);
     if (prepared.is_err()) {
         auto failed = self.observe_result(rstd::move(prepared));
         self.trim_retained_images();
@@ -4500,11 +4524,14 @@ auto Renderer::record(tex::Submission &work, FramePlan plan, tex::TextureViewRef
     self.recorded_stats = Some(frame->statistics());
     return Ok(empty {});
 }
-auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::TextureViewRef> target_override,
+auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<Bitmap> *bitmap,
+                            Option<tex::TextureViewRef> target_override,
                             rg::AttachmentLoad load, tex::Submission *external_work) -> Result<empty, Error> {
     auto &self = *impl_;
     if (self.state != Impl::State::Ready && self.state != Impl::State::Complete)
         return Err(Error { Stage::State });
+    if (bitmap && (self.windowed || !self.readback_enabled))
+        return Err(Error { Stage::Unsupported });
     if (self.frame)
         self.lock_frame()->resident_results.clear();
     auto surface = plan.surface();
@@ -4531,6 +4558,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     if (auto extent = rstd::cmp::max(width, height); extent > max_extent)
         return Err(Error::limit_exceeded("frame_extent"_str, extent, max_extent));
     const VkExtent2D raster_extent { static_cast<unsigned>(width), static_cast<unsigned>(height) };
+    const auto scene_format = bitmap ? self.bitmap_scene_format : vrento::TextureFormat::RGBA8_SRGB;
     if (plan.pass_count() >= usize(no_clip))
         return Err(Error::limit_exceeded("frame_pass_index"_str, plan.pass_count(), no_clip - 1));
     const auto max_storage_bytes = self.device().limits().maxStorageBufferRange;
@@ -4540,12 +4568,16 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
     {
         auto assets = (*self.assets)->lock().unwrap();
         auto ready = rstd_try(assets->warm({ .color_format = format }));
-        auto target_format = target_override ? vk::ToVkType(target_override->texture().description().format) : format;
+        auto target_format = vk::ToVkType(target_override ? target_override->texture().description().format : scene_format);
         if (target_format != format)
             ready &= rstd_try(assets->warm({ .color_format = target_format }));
         if (!ready)
             return Err(Error { Stage::Pending, VK_NOT_READY });
     }
+    if (bitmap)
+        bitmap->insert(rstd_try(Bitmap::make({ raster_extent.width, raster_extent.height }),
+                                Err(Error { _e == licolor::PixelError::LimitExceeded ? Stage::FrameResourceLimit
+                                                                                    : Stage::Allocation })));
     self.trim_retained_images();
     self.acknowledge_uploads();
     {
@@ -4702,7 +4734,8 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         }
         const bool local = !same_rect(area, { {}, frame.extent });
         const auto use = i == usize() || i == scene_target ? target_use : TargetUse::Transient;
-        auto target = rstd_try(self.frame_resources->lock().unwrap()->target(*self.textures, area.extent, vrento::TextureFormat::RGBA8_SRGB, use, 1, target_purpose(i)));
+        const auto color = i == usize() || i == scene_target ? scene_format : vrento::TextureFormat::RGBA8_SRGB;
+        auto target = rstd_try(self.frame_resources->lock().unwrap()->target(*self.textures, area.extent, color, use, 1, target_purpose(i)));
         target.origin = area.offset;
         target.surface_coordinates = local;
         frame.gpu_mut().targets.push(rstd::move(target));
@@ -4731,6 +4764,13 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<tex::Tex
         }
     }
     rstd_try(segment_draws(frame, prep, *self.textures, *(*self.assets)->lock().unwrap(), coverage.as_slice(), target_override ? load : rg::AttachmentLoad::Clear, gradients, max_words));
+    if (bitmap) {
+        auto target = rstd_try(self.frame_resources->lock().unwrap()->transient_target(*self.textures, frame.extent));
+        frame.output.color_target = add_effect_target(frame, rstd::move(target));
+        auto quad = effect_quad(frame);
+        quad.color[3] = 1;
+        append_effect(prep, DrawKind::Composite, quad, frame.output.color_target, { 0, prep.scratch.final_versions[usize()] });
+    }
     rstd_try(prepare_images(frame, prep, self.images, *self.textures));
     auto &segments = prep.scratch.segments;
     bool backdrop {}, layers {};
@@ -5367,11 +5407,12 @@ auto Renderer::submit_impl() -> Result<Serial, Error> {
     auto recorded = frame.execution.program->record(work);
     if (recorded.is_err())
         return Err(Error::graph(recorded.unwrap_err()));
-    auto source = vk::native_texture(frame.gpu->targets[usize()].image);
+    const auto &color = frame.gpu->targets[usize(frame.output.color_target)];
+    auto source = vk::native_texture(color.image);
     if (source.is_err())
         return Err(Error { Stage::Record, VkResult(source.unwrap_err().native) });
     const bool draw_presentation = bool(frame.output.presentation_pipeline);
-    auto used = work.commands()->UseTexture({ frame.gpu->targets[usize()].view,
+    auto used = work.commands()->UseTexture({ color.view,
                                               draw_presentation ? tex::Access::Sampled : tex::Access::TransferSource,
                                               draw_presentation ? tex::Stages::Fragment : tex::Stages::Transfer });
     if (used.is_err())
@@ -5591,6 +5632,26 @@ auto Renderer::take_resident_image_results() -> MemoryVector<ImageResidentResult
     return rstd::exchange(frame->resident_results,
                           ImageVector<ImageResidentResult> { image_allocator(ImageMemoryKind::Control) });
 }
+auto Renderer::rasterize(FramePlan plan) -> Result<Bitmap, Error> {
+    auto &self = *impl_;
+    Option<Bitmap> bitmap;
+    rstd_try(prepare_owned(rstd::move(plan), {}, &bitmap));
+    auto submitted = submit();
+    if (!submitted) {
+        if (self.state == Impl::State::Prepared && self.lock_frame()->recyclable)
+            (void)discard_prepared();
+        return Err(submitted.unwrap_err());
+    }
+    (void)rstd_try(wait(5'000'000'000));
+    auto copied = self.lock_frame()->read_pixels([&](slice<unsigned char> bytes) {
+        rstd::mem::memcpy(bitmap->data(), bytes.as_raw_ptr(), bytes.len());
+    });
+    auto status = self.observe_result(rstd::move(copied));
+    if (self.state == Impl::State::Complete)
+        rstd_try(release_completed_frame());
+    rstd_try(rstd::move(status));
+    return Ok(bitmap.unwrap());
+}
 auto Renderer::readback() -> Result<Pixels, Error> {
     if (impl_->is_lost())
         return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
@@ -5604,22 +5665,12 @@ auto Renderer::readback_impl() -> Result<Pixels, Error> {
         return Err(Error { Stage::State });
     auto owned = self.lock_frame();
     auto &frame = *owned;
-    auto memory = frame.gpu->readback.allocation();
-    auto mapped = memory.map();
-    if (mapped.is_err())
-        return Err(Error { Stage::Readback, mapped.unwrap_err().api_result });
-    auto mapping = mapped.unwrap();
-    auto invalidated = memory.invalidate();
-    if (invalidated.is_err())
-        return Err(Error { Stage::Readback, invalidated.unwrap_err().api_result });
+    if (frame.output.color_target)
+        return Err(Error { Stage::State });
     Pixels pixels { frame.extent.width, frame.extent.height };
-    auto count = usize(frame.extent.width) * usize(frame.extent.height) * usize(4);
-    pixels.rgba.reserve(count);
-    const auto *bytes = static_cast<const unsigned char *>(mapping.data());
-    for (usize i {}; i < count; ++i)
-        pixels.rgba.push(static_cast<unsigned char>(bytes[i.to_primitive()]));
+    rstd_try(frame.read_pixels([&](slice<unsigned char> bytes) { pixels.rgba.extend_from_slice(bytes); }));
     if (self.windowed && self.device().swapchain().format() == VK_FORMAT_B8G8R8A8_SRGB)
-        for (usize i {}; i < count; i += usize(4))
+        for (usize i {}; i < pixels.rgba.len(); i += usize(4))
             rstd::swap(pixels.rgba[i], pixels.rgba[i + usize(2)]);
     return Ok(rstd::move(pixels));
 }

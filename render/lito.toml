@@ -19,12 +19,16 @@ enables = ["vrento/compute"]
 [features.vulkan]
 default = true
 
+[features.svg]
+default = false
+enables = ["vui/svg"]
+
 [features.webgpu]
 default = false
 enables = ["vui/webgpu"]
 
 [dependencies]
-licolor = { workspace = true }
+licolor = { workspace = true, pub = true }
 lito-spirv = { version = "0.1.0", condition = "(feature.vulkan && !feature.webgpu) || feature.compute" }
 spirvto = { version = "0.1.2", condition = "feature.vulkan && !feature.webgpu" }
 vectext = { workspace = true, condition = "feature.webgpu || feature.cpu || feature.compute" }

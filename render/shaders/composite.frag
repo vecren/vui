@@ -13,5 +13,10 @@ void main() {
     } else {
         color = texelFetch(source, ivec2(surface_pixel() - pc.color.xy), 0);
     }
+    if (pc.color.w != 0) {
+        // The bitmap target is cleared and its sRGB attachment encodes linear RGB.
+        result = color.a > 0 ? vec4(color.rgb / color.a, color.a) : vec4(0);
+        return;
+    }
     result = color * pc.params.y * clip_coverage();
 }
