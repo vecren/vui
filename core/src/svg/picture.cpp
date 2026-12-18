@@ -1,3 +1,5 @@
+module;
+#include <rstd/macro.hpp>
 module vui.svg;
 import :picture;
 import vui;
@@ -448,6 +450,17 @@ auto Picture::Data::draw_ops(Canvas &canvas, slice<vecsvg::DrawCommand> commands
         }
     }
     return Ok(empty {});
+}
+
+auto rasterize_icon(const Picture &picture, Index extent, DrawOptions options) -> Result<cpu::Surface, UiError> {
+    if (!extent)
+        return Err(UiError::InvalidValue);
+    DisplayListRecorder recorder;
+    rstd_try(draw(recorder, picture, { 0, 0, Scalar(extent), Scalar(extent) }, options));
+    auto list = rstd_try(rstd::move(recorder).finish(), Err(UiError::PaintFailed));
+    return cpu::Surface::render_paths(list, { extent, extent }).map_err([](auto error) {
+        return error.kind == cpu::ErrorKind::Limit ? UiError::Limit : UiError::PaintFailed;
+    });
 }
 
 auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions options) -> Result<empty, UiError> {

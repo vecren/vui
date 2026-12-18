@@ -2,6 +2,7 @@ export module vui:cpu;
 import :frame.types;
 import :memory;
 import :paint.path;
+import :paint.display_list;
 import :types;
 import rstd;
 
@@ -18,6 +19,7 @@ enum class ErrorKind { InvalidTransform,
                        InvalidFillRule,
                        InvalidStroke,
                        InvalidColor,
+                       Unsupported,
                        Limit };
 
 struct Limit {
@@ -60,6 +62,8 @@ class Surface {
     auto operator=(Surface &&other) noexcept -> Surface &;
 
     static auto create(PixelSize size) -> rstd::Result<Surface, Error>;
+    // Solid paths with transforms and normal opacity groups. Other drawing operations fail.
+    static auto render_paths(const DisplayList &, PixelSize) -> rstd::Result<Surface, Error>;
     auto size() const -> PixelSize { return size_; }
     // Top-to-bottom, tightly packed linear premultiplied RGBA.
     auto pixels() const -> rstd::slice<Color> { return pixels_.as_slice(); }

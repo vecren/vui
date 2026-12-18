@@ -268,6 +268,63 @@ auto Surface::create(PixelSize size) -> Result<Surface, Error> {
     return Ok(Surface(size, rstd::move(pixels)));
 }
 
+auto Surface::render_paths(const DisplayList &list, PixelSize size) -> Result<Surface, Error> {
+    struct Scope {
+        Transform transform;
+        Option<Surface> parent;
+        float opacity { 1 };
+    };
+    Vec<Scope> stack;
+    Transform transform;
+    auto surface = rstd_try(create(size));
+    const auto count = surface.pixels_.len().to_primitive();
+    Index layers {};
+    for (const auto &op : list.operations()) {
+        if (op.is_Save()) {
+            stack.push({ transform });
+        } else if (op.is_SaveLayer()) {
+            const auto &paint = op.as_SaveLayer().paint;
+            if (paint.blend != LayerBlend::Normal || paint.mask != MaskMode::None || paint.filter || paint.region)
+                return Err(Error { ErrorKind::Unsupported });
+            if (count > max_pixels / (++layers + 1))
+                return Err(limit_error("cpu_surface_pixels"_str, Scalar(count) * (layers + 1), max_pixels));
+            stack.push({ transform, Some(rstd::move(surface)), float(paint.opacity) });
+            surface = rstd_try(create(size));
+        } else if (op.is_Restore()) {
+            auto saved = stack.pop().unwrap();
+            transform = saved.transform;
+            if (saved.parent) {
+                --layers;
+                for (usize i; i < surface.pixels_.len(); ++i) {
+                    const auto src = surface.pixels_[i].opacity(saved.opacity);
+                    auto &dst = saved.parent->pixels_[i];
+                    const auto remaining = 1 - src.a;
+                    dst = { src.r + dst.r * remaining, src.g + dst.g * remaining, src.b + dst.b * remaining, src.a + dst.a * remaining };
+                }
+                surface = rstd::move(saved.parent).unwrap();
+            }
+        } else if (op.is_Transform()) {
+            transform = transform * op.as_Transform().value;
+        } else if (op.is_Clip()) {
+            const auto &clip = op.as_Clip().value;
+            if (transform != Transform {} || clip.kind != ShapeKind::Rectangle ||
+                clip.bounds != Rect { 0, 0, Scalar(size.width), Scalar(size.height) })
+                return Err(Error { ErrorKind::Unsupported });
+        } else if (op.is_Path()) {
+            const auto &path = op.as_Path();
+            if (path.gradient || path.color_source != DrawColorSource::Fixed)
+                return Err(Error { ErrorKind::Unsupported });
+            PathOptions options { .transform = transform, .rule = path.rule };
+            if (path.stroke)
+                options.stroke = Some(path.stroke->clone());
+            rstd_try(surface.draw_path(path.path, path.color, options));
+        } else {
+            return Err(Error { ErrorKind::Unsupported });
+        }
+    }
+    return Ok(rstd::move(surface));
+}
+
 auto Surface::clear() -> void {
     for (usize i {}; i < pixels_.len(); ++i)
         pixels_[i] = transparent;

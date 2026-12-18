@@ -4,16 +4,27 @@ import :platform.wayland.connection;
 import :platform.wayland.ffi;
 import :window;
 import rstd;
+import licolor;
 
 using namespace rstd::prelude;
 
 namespace vui::host::detail {
 namespace {
-auto icon_buffer(ffi::wl_shm *shm, const WindowIconBitmap &image) -> ffi::wl_buffer * {
+auto argb(Color color) -> rstd::uint32_t {
+    if (!color.a)
+        return 0;
+    const auto straight = licolor::unpremultiply(licolor::Premultiplied<licolor::SrgbPrimaries> {
+        { f64(color.r), f64(color.g), f64(color.b) }, f64(color.a) });
+    const auto pixel = licolor::encode_srgba8({ licolor::to_encoded(straight.color), straight.alpha });
+    const auto alpha = rstd::uint32_t(pixel.a.to_primitive());
+    auto channel = [alpha](u8 value) { return (value.to_primitive() * alpha + 127) / 255; };
+    return (alpha << 24) | (channel(pixel.r) << 16) | (channel(pixel.g) << 8) | channel(pixel.b);
+}
+
+auto icon_buffer(ffi::wl_shm *shm, Index size, auto pixels, auto convert) -> ffi::wl_buffer * {
     constexpr auto max_i32 = rstd::i32::MAX.to_primitive();
-    const auto count = rstd::uint64_t(image.size) * image.size;
-    if (!count || !image.scale || image.scale > Index(max_i32) || count != image.pixels.len().to_primitive() ||
-        count > rstd::uint64_t(max_i32) / sizeof(rstd::uint32_t))
+    const auto count = rstd::uint64_t(size) * size;
+    if (!count || count != pixels.len().to_primitive() || count > rstd::uint64_t(max_i32) / sizeof(rstd::uint32_t))
         return nullptr;
 
     const auto bytes = rstd::int32_t(count * sizeof(rstd::uint32_t));
@@ -30,15 +41,15 @@ auto icon_buffer(ffi::wl_shm *shm, const WindowIconBitmap &image) -> ffi::wl_buf
         return nullptr;
     }
     auto *destination = static_cast<rstd::uint32_t *>(mapping);
-    for (auto pixel : image.pixels)
-        *destination++ = pixel;
+    for (auto pixel : pixels)
+        *destination++ = convert(pixel);
     ffi::munmap(mapping, bytes);
 
     auto *pool = ffi::wl_shm_pool_create(shm, fd, bytes);
     ffi::close(fd);
     if (!pool)
         return nullptr;
-    auto *buffer = ffi::wl_shm_argb_buffer(pool, 0, rstd::int32_t(image.size), rstd::int32_t(image.size));
+    auto *buffer = ffi::wl_shm_argb_buffer(pool, 0, rstd::int32_t(size), rstd::int32_t(size));
     ffi::wl_shm_pool_destroy(pool);
     return buffer;
 }
@@ -46,7 +57,7 @@ auto icon_buffer(ffi::wl_shm *shm, const WindowIconBitmap &image) -> ffi::wl_buf
 
 void set_toplevel_icon(WaylandConnection &connection, ffi::xdg_toplevel *toplevel, WindowIcon image) {
     const bool named = image.name && *image.name;
-    if (!named && image.bitmaps.is_empty())
+    if (!named && image.bitmaps.is_empty() && !image.rasterize)
         return;
     auto *manager = connection.bind_toplevel_icon_manager();
     if (!manager)
@@ -56,10 +67,28 @@ void set_toplevel_icon(WaylandConnection &connection, ffi::xdg_toplevel *topleve
         if (named)
             ffi::set_name(icon, image.name);
         Vec<ffi::wl_buffer *> buffers;
+        if (image.rasterize) {
+            constexpr Index sizes[] { 16, 24, 32, 48, 64, 128, 256 };
+            for (auto size : sizes) {
+                auto surface = image.rasterize(size);
+                if (!surface || surface->size() != PixelSize { size, size })
+                    continue;
+                connection.with_shm([&](auto *shm) {
+                    if (auto *buffer = icon_buffer(shm, size, surface->pixels(), argb)) {
+                        ffi::add_buffer(icon, buffer, 1);
+                        if (size >= 32)
+                            ffi::add_buffer(icon, buffer, 2);
+                        buffers.push(rstd::move(buffer));
+                    }
+                });
+            }
+        }
         if (!image.bitmaps.is_empty()) {
             connection.with_shm([&](auto *shm) {
                 for (const auto &bitmap : image.bitmaps) {
-                    if (auto *buffer = icon_buffer(shm, bitmap)) {
+                    if (!bitmap.scale || bitmap.scale > Index(rstd::i32::MAX.to_primitive()))
+                        continue;
+                    if (auto *buffer = icon_buffer(shm, bitmap.size, bitmap.pixels, [](auto pixel) { return pixel; })) {
                         ffi::add_buffer(icon, buffer, rstd::int32_t(bitmap.scale));
                         buffers.push(rstd::move(buffer));
                     }

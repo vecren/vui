@@ -81,6 +81,8 @@ class Picture {
     auto geometry(usize index, Rect target) const -> Result<ShapeGeometry, UiError>;
 };
 
+// CPU icon rendering supports solid fills, strokes and opacity groups.
+auto rasterize_icon(const Picture &, Index extent, DrawOptions = {}) -> Result<cpu::Surface, UiError>;
 auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError>;
 auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions options = {}) -> Result<empty, UiError>;
 }

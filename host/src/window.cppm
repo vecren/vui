@@ -35,6 +35,7 @@ enum class WindowPositionResult { Requested,
 enum class WindowMode { Windowed,
                         Fullscreen };
 struct WindowIconBitmap {
+    // Physical pixel extent. Scale is independent of the buffer dimensions.
     Index size {}, scale { 1 };
     // Row-major premultiplied native-endian 0xAARRGGBB pixels for a square image.
     slice<rstd::uint32_t> pixels;
@@ -42,6 +43,8 @@ struct WindowIconBitmap {
 struct WindowIcon {
     const char *name {};
     slice<WindowIconBitmap> bitmaps;
+    // Called synchronously during open only on backends accepting icon pixels.
+    Option<cpu::Surface> (*rasterize)(Index extent) {};
 };
 enum class WindowModeError { Unavailable,
                              Unsupported,
