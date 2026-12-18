@@ -70,6 +70,7 @@ inline constexpr auto alias_PropertyNewValue = PropertyNewValue;
 inline constexpr auto alias_PropertyNotify = PropertyNotify;
 inline constexpr auto alias_QueuedAfterReading = QueuedAfterReading;
 inline constexpr auto alias_RevertToPointerRoot = RevertToPointerRoot;
+inline constexpr auto alias_RevertToParent = RevertToParent;
 inline constexpr auto alias_SelectionNotify = SelectionNotify;
 inline constexpr auto alias_SelectionRequest = SelectionRequest;
 inline constexpr auto alias_ShiftMask = ShiftMask;
@@ -145,6 +146,7 @@ inline constexpr auto alias_XNFilterEvents = XNFilterEvents;
 #undef PropertyNotify
 #undef QueuedAfterReading
 #undef RevertToPointerRoot
+#undef RevertToParent
 #undef SelectionNotify
 #undef SelectionRequest
 #undef ShiftMask
@@ -258,6 +260,7 @@ inline constexpr auto PropertyNewValue = alias_PropertyNewValue;
 inline constexpr auto PropertyNotify = alias_PropertyNotify;
 inline constexpr auto QueuedAfterReading = alias_QueuedAfterReading;
 inline constexpr auto RevertToPointerRoot = alias_RevertToPointerRoot;
+inline constexpr auto RevertToParent = alias_RevertToParent;
 inline constexpr auto SelectionNotify = alias_SelectionNotify;
 inline constexpr auto SelectionRequest = alias_SelectionRequest;
 inline constexpr auto ShiftMask = alias_ShiftMask;
@@ -370,6 +373,7 @@ class XlibDispatch {
     decltype(&::XDisplayString) XDisplayString {};
     decltype(&::XPending) XPending {};
     decltype(&::XResizeWindow) XResizeWindow {};
+    decltype(&::XGetGeometry) XGetGeometry {};
     decltype(&::XRootWindow) XRootWindow {};
     decltype(&::XSelectInput) XSelectInput {};
     decltype(&::XSendEvent) XSendEvent {};

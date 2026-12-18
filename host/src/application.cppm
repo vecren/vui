@@ -22,6 +22,8 @@ struct ApplicationOptions {
     // Linux: draw for an embedder listening on this Unix socket instead of opening a window.
     // Title, size, decoration and icon are ignored; the embedder configures the surface.
     const char *embed_socket {};
+    // Native parent window (an X11 window ID) for embedding into another application.
+    Serial embed_parent {};
 };
 struct WindowDriver {
     Window &window;

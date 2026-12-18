@@ -187,6 +187,11 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
         unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||
         unsigned(shadow) > unsigned(ClientShadow::None) || !detail::valid_client_corner_radius(client_corner_radius))
         return Err(gpu::Error { gpu::Stage::State });
+    if (embed_parent_) {
+        if (backend == WindowBackend::Wayland)
+            return Err(gpu::Error { gpu::Stage::Surface });
+        backend = WindowBackend::X11;
+    }
     if (backend == WindowBackend::Automatic) {
         auto session = rstd::env::var("XDG_SESSION_TYPE"_str);
         if (session.is_ok()) {
@@ -222,7 +227,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     }
     auto window = detail::WindowOwner<detail::X11Window>();
     window->set_input_tracing(impl_->trace_input);
-    auto opened = window->open(title, width, height, nullptr, decoration, app_id, shadow, client_corner_radius, transparency, icon);
+    auto opened = window->open(title, width, height, nullptr, decoration, app_id, shadow, client_corner_radius, transparency, icon, ffi::Window(embed_parent_));
     if (opened.is_err())
         return Err(gpu::Error { gpu::Stage::Surface });
     impl_->x11 = Some(rstd::move(window));
