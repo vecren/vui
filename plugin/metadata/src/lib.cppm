@@ -2,6 +2,44 @@ export module vui.compose.metadata;
 export import bindgento;
 import std;
 
+// Same encoding as std::quoted with the default '"' delimiter and '\\' escape.
+// libstdc++ 15.3 does not make the _Quoted_string stream operators reachable
+// through `import std;`, so the metadata host tool fails to compile with Clang 22.
+namespace vui::metadata::detail {
+inline void put_quoted(std::ostream &o, const std::string &v) {
+    o << '"';
+    for (char c : v) {
+        if (c == '"' || c == '\\')
+            o << '\\';
+        o << c;
+    }
+    o << '"';
+}
+inline auto get_quoted(std::istream &i, std::string &v) -> std::istream & {
+    v.clear();
+    char c;
+    if (!(i >> c))
+        return i;
+    if (c != '"') {
+        i.setstate(std::ios::failbit);
+        return i;
+    }
+    while (i.get(c)) {
+        if (c == '\\') {
+            if (!i.get(c))
+                break;
+            v.push_back(c);
+            continue;
+        }
+        if (c == '"')
+            return i;
+        v.push_back(c);
+    }
+    i.setstate(std::ios::failbit);
+    return i;
+}
+}
+
 export namespace vui::metadata {
 enum class Role { Value,
                   Action,
@@ -38,9 +76,11 @@ auto write(const std::filesystem::path &file, const bindgento::Unit &unit, const
         if (it == components.end())
             return false;
         const auto &component = it->second;
-        out << std::quoted(component.props) << ' ' << component.fields.size() << '\n';
+        detail::put_quoted(out, component.props);
+        out << ' ' << component.fields.size() << '\n';
         for (const auto &field : component.fields) {
-            out << std::quoted(field.name) << ' ' << unsigned(field.role) << ' ';
+            detail::put_quoted(out, field.name);
+            out << ' ' << unsigned(field.role) << ' ';
             if (!bindgento::write_type(out, field.type))
                 return false;
             out << field.initialized << '\n';
@@ -62,12 +102,12 @@ auto read(std::istream &in, Components &components) -> bindgento::Result<bindgen
             continue;
         Component component;
         std::size_t count;
-        if (!(in >> std::quoted(component.props) >> count) || count > 65536)
+        if (!(detail::get_quoted(in, component.props) >> count) || count > 65536)
             return std::unexpected("invalid Vui component: " + bindgento::location(decl));
         for (std::size_t i = 0; i < count; ++i) {
             auto &field = component.fields.emplace_back();
             unsigned role;
-            if (!(in >> std::quoted(field.name) >> role) || role > unsigned(Role::Content) ||
+            if (!(detail::get_quoted(in, field.name) >> role) || role > unsigned(Role::Content) ||
                 !bindgento::read_type(in, field.type) || !(in >> field.initialized))
                 return std::unexpected("invalid Vui field: " + bindgento::location(decl));
             field.role = Role(role);
