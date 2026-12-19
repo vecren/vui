@@ -359,7 +359,17 @@ struct View {
     auto layout(UiDocument &document, Scalar width) const -> Result<Rc<veccss::Layout>, UiError> {
         const CssTextBackend adapter { document };
         const auto &data = *source.data_;
-        auto result = veccss::layout(data.html.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref(), { .inline_boxes = false });
+        const auto lookup = [this](ref<str> url) -> Option<veccss::Size> {
+            if (auto image = images.get(url)) {
+                const auto size = (*image)->natural_size();
+                return Some(veccss::Size { size.width, size.height });
+            }
+            return None();
+        };
+        veccss::LayoutOptions options { .inline_boxes = false };
+        if (!images.is_empty())
+            options.image_size = Some(veccss::LayoutOptions::ImageSize::from_ref(lookup).as_ref());
+        auto result = veccss::layout(data.html.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref(), options);
         if (result.is_err())
             return Err(result.unwrap_err() == veccss::Error::Limit ? UiError::Limit : UiError::LayoutFailed);
         return Ok(rstd::rc::make_rc<veccss::Layout>(result.unwrap()));
