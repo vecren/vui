@@ -1,3 +1,10 @@
+<release version="0.1.5" date="2026-12-19">
+  <description>
+    <ul>
+      <li>Use the natural dimensions of loaded images when laying out RichText.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.4" date="2026-12-19">
   <description>
     <ul>
