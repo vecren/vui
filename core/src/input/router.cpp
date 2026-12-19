@@ -2262,7 +2262,8 @@ auto EventRouter::focus_neighbor(FocusDirection direction, bool wrap, Option<UiI
     }
     if (!found || wrap) {
         auto target = backwards ? last : first;
-        return target ? target : within ? None<UiId>() : focus_;
+        return target ? target : within ? None<UiId>()
+                                        : focus_;
     }
     return None();
 }
@@ -2318,9 +2319,11 @@ auto EventRouter::move_focus_within(UiId root, FocusStep step) -> Result<empty, 
     if (focus_captured_)
         return Ok(empty {});
     const auto direction = step == FocusStep::Previous || step == FocusStep::Last
-                               ? FocusDirection::Previous : FocusDirection::Next;
+                               ? FocusDirection::Previous
+                               : FocusDirection::Next;
     auto target = step == FocusStep::First || step == FocusStep::Last
-                      ? focus_group_descendant(root, direction) : focus_neighbor(direction, true, Some(root));
+                      ? focus_group_descendant(root, direction)
+                      : focus_neighbor(direction, true, Some(root));
     return navigate_focus(target, direction);
 }
 
@@ -2631,8 +2634,7 @@ auto EventRouter::synchronize_snapshot(InputSnapshot update, bool defer_hover) -
         else if (focus_ && previous_focus_scope != scopes_.focus_scope())
             scopes_.remember_focus(*update_, *focus_);
     }
-    scopes_.resolve_focus(*update_, window_focused_, [&](UiId target, Option<UiId> scope, FocusRequestTarget kind)
-                              -> Result<empty, InputError> {
+    scopes_.resolve_focus(*update_, window_focused_, [&](UiId target, Option<UiId> scope, FocusRequestTarget kind) -> Result<empty, InputError> {
         if (kind == FocusRequestTarget::FirstDescendant) {
             auto first = focus_group_descendant(target, FocusDirection::Next);
             if (!first)

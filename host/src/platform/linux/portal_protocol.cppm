@@ -10,7 +10,9 @@ auto appearance_reply(const dbusto::Message &) -> DesktopAppearanceResult;
 auto appearance_changed(const dbusto::Message &, DesktopAppearance current) -> Option<DesktopAppearance>;
 auto appearance_match() -> ref<str>;
 auto response_match() -> ref<str>;
-enum class OwnerChange { Acquired, Lost, Replaced };
+enum class OwnerChange { Acquired,
+                         Lost,
+                         Replaced };
 auto owner_change_match() -> ref<str>;
 auto desktop_owner_change(const dbusto::Message &) -> Option<OwnerChange>;
 auto version_call(ref<str> interface) -> dbusto::Message;

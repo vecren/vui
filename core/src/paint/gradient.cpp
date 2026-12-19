@@ -36,9 +36,11 @@ auto Gradient::mapping(Transform to_target) const -> Option<GradientMapping> {
                                   spread() == GradientSpread::Repeat &&
                                   f64(distance_squared - radius_squared).abs().to_primitive() <= 1e-12 * radius_squared;
     return Some(GradientMapping {
-        { inverse->a / scale, inverse->b / scale, inverse->c / scale, inverse->d / scale,
-          (inverse->tx - origin.x) / scale, (inverse->ty - origin.y) / scale },
-        { x, y }, radius0, radius1, tangent_periodic });
+        { inverse->a / scale, inverse->b / scale, inverse->c / scale, inverse->d / scale, (inverse->tx - origin.x) / scale, (inverse->ty - origin.y) / scale },
+        { x, y },
+        radius0,
+        radius1,
+        tangent_periodic });
 }
 
 auto Gradient::create(GradientKind kind, Point start, Scalar start_radius, Point end, Scalar end_radius,

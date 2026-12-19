@@ -40,8 +40,7 @@ auto popup_focus(UiSession &session, UiId root, const PopupOptions &options, con
     lifetime = session.document().bindings().make([owner] {
         return owner.alive();
     });
-    auto requested = session.input().focus_when_ready(target ? *target : root, scope.id(), lifetime.guard(),
-        target ? FocusRequestTarget::Node : FocusRequestTarget::FirstDescendant);
+    auto requested = session.input().focus_when_ready(target ? *target : root, scope.id(), lifetime.guard(), target ? FocusRequestTarget::Node : FocusRequestTarget::FirstDescendant);
     if (requested.is_err())
         return Err(ControlError { {}, Some(requested.unwrap_err()) });
     return Ok(empty {});
@@ -187,14 +186,14 @@ auto Popup::State::connect_outside() -> Result<empty, ControlError> {
 auto Popup::State::observe_window() -> Result<Binding, ControlError> {
     auto &input = session.input();
     auto changed = input.on_input_availability_changed(root,
-        [weak = self, focused = input.input_availability(root).window_focused](const InputAvailability &state) mutable {
-            const auto previous = rstd::exchange(focused, state.window_focused);
-            if (!previous || state.window_focused || !state.mounted)
-                return;
-            auto live = weak.upgrade();
-            if (live && live->get()->opened && live->get()->options.input.dismiss_on_window_blur)
-                live->get()->requested.emit(PopupCloseReason::WindowFocusLost).unwrap();
-        });
+                                                       [weak = self, focused = input.input_availability(root).window_focused](const InputAvailability &state) mutable {
+                                                           const auto previous = rstd::exchange(focused, state.window_focused);
+                                                           if (!previous || state.window_focused || !state.mounted)
+                                                               return;
+                                                           auto live = weak.upgrade();
+                                                           if (live && live->get()->opened && live->get()->options.input.dismiss_on_window_blur)
+                                                               live->get()->requested.emit(PopupCloseReason::WindowFocusLost).unwrap();
+                                                       });
     if (!changed)
         return Err(ControlError { {}, Some(changed.unwrap_err()) });
     return Ok(changed.unwrap());

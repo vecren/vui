@@ -25,8 +25,7 @@ struct DesktopSettings {
 inline auto desktop_settings() -> DesktopSettings {
     DesktopSettings result;
     DWORD light {}, size = sizeof(light);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS)
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS)
         result.light = light != 0;
     HIGHCONTRASTW contrast {};
     contrast.cbSize = sizeof(contrast);
@@ -39,8 +38,15 @@ inline auto desktop_settings() -> DesktopSettings {
     return result;
 }
 
-enum class ShellResult { Success, Cancelled, Invalid, Unavailable, Failed };
-enum class ShellTarget { Uri, File, Folder, Reveal };
+enum class ShellResult { Success,
+                         Cancelled,
+                         Invalid,
+                         Unavailable,
+                         Failed };
+enum class ShellTarget { Uri,
+                         File,
+                         Folder,
+                         Reveal };
 
 struct ShellApartment {
     const HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

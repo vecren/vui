@@ -162,7 +162,7 @@ auto sync_popup(PopupSlot &slot) -> ComposeResult<empty> {
     if (!slot.popup)
         return Ok(empty {});
     const auto open = slot.position->point ? bool(slot.position->from_window)
-                                          : !slot.position->calculate || (slot.anchor_visible && slot.position->anchor);
+                                           : !slot.position->calculate || (slot.anchor_visible && slot.position->anchor);
     if (open == slot.popup->is_open())
         return Ok(empty {});
     auto result = open ? slot.popup->open() : slot.popup->close();

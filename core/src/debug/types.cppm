@@ -49,7 +49,10 @@ struct Visual {
     Option<Rect> layout_slot;
     bool hit_test_visible {};
 };
-enum class Dispatch { NotStarted, Handled, Rejected, Unknown };
+enum class Dispatch { NotStarted,
+                      Handled,
+                      Rejected,
+                      Unknown };
 struct Reply {
     String error;
     Serial window {}, sample {}, revision {}, generation {}, cursor {}, barrier {};

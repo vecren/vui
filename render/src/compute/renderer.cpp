@@ -20,8 +20,7 @@ auto submit(vk::ComputeImage &kernel, const Scene &scene, const tex::TextureView
     const auto size = scene.size();
     const auto words = scene.words();
     const vk::ComputeInput inputs[] { { words.as_raw_ptr(), words.len().to_primitive() * sizeof(Index) } };
-    return kernel.dispatch(target, slice<vk::ComputeInput>::from_array(inputs), {},
-                            (size.width + 7) / 8, (size.height + 7) / 8);
+    return kernel.dispatch(target, slice<vk::ComputeInput>::from_array(inputs), {}, (size.width + 7) / 8, (size.height + 7) / 8);
 }
 
 } // namespace
@@ -31,8 +30,7 @@ auto Compute::render(const Scene &scene) -> Result<tex::TextureViewRef, tex::Err
         return Err(tex::Error { tex::ErrorKind::Invalid });
     const auto size = scene.size();
     if (!texture_) {
-        auto kernel = vk::ComputeImage::create(session_, slice<unsigned>::from_array(gpu::shaders::canvas_texture.words), 1, 0,
-                                               vrento::TextureFormat::RGBA16F);
+        auto kernel = vk::ComputeImage::create(session_, slice<unsigned>::from_array(gpu::shaders::canvas_texture.words), 1, 0, vrento::TextureFormat::RGBA16F);
         if (!kernel)
             return Err(kernel.unwrap_err());
         texture_.insert(kernel.unwrap());
@@ -76,7 +74,7 @@ auto PendingBitmap::wait(tex::Serial timeout_ns) -> Result<Bitmap, tex::Error> {
     auto bitmap = Bitmap::make({ transfer_.width(), transfer_.height() });
     if (!bitmap)
         return Err(tex::Error::from_backend({ "allocate canvas bitmap"_Str,
-            vk::BackendCause::Capacity(transfer_.size_bytes().to_primitive()) }));
+                                              vk::BackendCause::Capacity(transfer_.size_bytes().to_primitive()) }));
     if (auto copied = transfer_.copy_to(bitmap->bytes_mut()); !copied)
         return Err(copied.unwrap_err());
     return Ok(bitmap.unwrap());

@@ -61,7 +61,9 @@ class DesktopEvent {
 } // namespace vui::host
 
 namespace vui::host::detail {
-enum class DesktopPathAction { File, Folder, Reveal };
+enum class DesktopPathAction { File,
+                               Folder,
+                               Reveal };
 
 auto contains_nul(slice<u8> bytes) -> bool {
     for (auto byte : bytes)

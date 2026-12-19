@@ -10,38 +10,40 @@ struct MenuNavigation {
             auto &input = context.session().input();
             const auto target = context.target();
             auto keys = context.document().bindings().make();
-            auto registered = input.on(target, EventType::KeyDown, keys.guard(),
-                [&input, target](EventContext &event, const RoutedEvent &key) {
-                    if (key.input.modifiers != Modifiers {} || event.default_prevented())
-                        return;
-                    FocusStep step;
-                    switch (key.input.key) {
-                    case vui::Key::Home:
-                        step = FocusStep::First;
-                        break;
-                    case vui::Key::End:
-                        step = FocusStep::Last;
-                        break;
-                    case vui::Key::Up:
-                        step = FocusStep::Previous;
-                        break;
-                    case vui::Key::Down:
-                        step = FocusStep::Next;
-                        break;
-                    default:
-                        return;
-                    }
-                    if (input.move_focus_within(target, step)) {
-                        event.prevent_default();
-                        event.stop_propagation();
-                    }
-                }, RoutePhase::Capture);
+            auto registered = input.on(target, EventType::KeyDown, keys.guard(), [&input, target](EventContext &event, const RoutedEvent &key) {
+                if (key.input.modifiers != Modifiers {} || event.default_prevented())
+                    return;
+                FocusStep step;
+                switch (key.input.key) {
+                case vui::Key::Home:
+                    step = FocusStep::First;
+                    break;
+                case vui::Key::End:
+                    step = FocusStep::Last;
+                    break;
+                case vui::Key::Up:
+                    step = FocusStep::Previous;
+                    break;
+                case vui::Key::Down:
+                    step = FocusStep::Next;
+                    break;
+                default:
+                    return;
+                }
+                if (input.move_focus_within(target, step)) {
+                    event.prevent_default();
+                    event.stop_propagation();
+                }
+            },
+                                       RoutePhase::Capture);
             if (!registered) {
                 ComposeError error(ComposeStage::Effect);
                 error.input = Some(registered.unwrap_err());
                 return Err(rstd::move(error));
             }
-            return Ok(EffectLease([keys = rstd::move(keys)]() mutable { keys.disconnect(); }));
+            return Ok(EffectLease([keys = rstd::move(keys)]() mutable {
+                keys.disconnect();
+            }));
         }
     };
     auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
@@ -72,7 +74,6 @@ auto menu_navigation(Element panel) -> Element {
 }
 
 auto menu_item(Element control, String label) -> Element {
-    return rstd::move(control).behavior(MenuHover {}).behavior(semantics({
-        .role = Some(SemanticsRole::MenuItem), .label = Some(rstd::move(label)), .merge_descendants = true }));
+    return rstd::move(control).behavior(MenuHover {}).behavior(semantics({ .role = Some(SemanticsRole::MenuItem), .label = Some(rstd::move(label)), .merge_descendants = true }));
 }
 }

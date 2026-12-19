@@ -69,8 +69,7 @@ struct Raster {
     static auto premultiply(Span c, bool encoded) -> Span {
         if (encoded) {
             auto linear = [](V v) {
-                return v.simd_le(splat(.04045f)).select(v / splat(12.92f),
-                    ((v + splat(.055f)) / splat(1.055f)).max(V {}).powf(f32(2.4f)));
+                return v.simd_le(splat(.04045f)).select(v / splat(12.92f), ((v + splat(.055f)) / splat(1.055f)).max(V {}).powf(f32(2.4f)));
             };
             c = { linear(c.r), linear(c.g), linear(c.b), c.a };
         }
@@ -102,7 +101,9 @@ struct Raster {
         const float a = square(dx) + square(dy) - square(dr);
         const auto b = -(p.x * splat(dx) + p.y * splat(dy)) - splat(r0 * dr);
         const auto c = square(p.x) + square(p.y) - splat(square(r0));
-        auto valid = [&](V value) { return value.mul_add(splat(dr), splat(r0)).simd_ge(V {}); };
+        auto valid = [&](V value) {
+            return value.mul_add(splat(dr), splat(r0)).simd_ge(V {});
+        };
         if (a == 0) {
             const auto nonzero = b.simd_ne(V {});
             t = -c / nonzero.select(splat(2) * b, splat(1));

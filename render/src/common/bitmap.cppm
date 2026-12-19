@@ -35,8 +35,7 @@ class Bitmap {
 
     auto into_image(Scalar density = 1) && -> Result<ImageData, ImageError> {
         auto buffer = rstd::move(pixels_);
-        return ImageData::rgba8_srgb_owned(buffer.width().to_primitive(), buffer.height().to_primitive(),
-            rstd::bytes::Bytes::from_vec(rstd::move(buffer).into_bytes()), density);
+        return ImageData::rgba8_srgb_owned(buffer.width().to_primitive(), buffer.height().to_primitive(), rstd::bytes::Bytes::from_vec(rstd::move(buffer).into_bytes()), density);
     }
 };
 }

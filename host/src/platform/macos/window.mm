@@ -174,13 +174,15 @@ struct MacosWindow {
             NSString *match = [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
             value.dark = [match isEqualToString:NSAppearanceNameDarkAqua];
             auto read_accent = ^{
-                NSColor *color = [[NSColor controlAccentColor] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
-                if (color) {
-                    auto channel = [](CGFloat component) { return uint32_t(fmin(1, fmax(0, component)) * 255 + .5); };
-                    value.accent = (channel(color.redComponent) << 16) | (channel(color.greenComponent) << 8) |
-                                   channel(color.blueComponent);
-                    value.has_accent = true;
-                }
+              NSColor *color = [[NSColor controlAccentColor] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+              if (color) {
+                  auto channel = [](CGFloat component) {
+                      return uint32_t(fmin(1, fmax(0, component)) * 255 + .5);
+                  };
+                  value.accent = (channel(color.redComponent) << 16) | (channel(color.greenComponent) << 8) |
+                                 channel(color.blueComponent);
+                  value.has_accent = true;
+              }
             };
             if (@available(macOS 11.0, *))
                 [appearance performAsCurrentDrawingAppearance:read_accent];
@@ -758,9 +760,9 @@ void macos_watch_appearance(MacosWindow *window) {
                                                      name:NSSystemColorsDidChangeNotification
                                                    object:nil];
         [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:window->delegate
-                                                              selector:@selector(appearanceChanged:)
-                                                                  name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
-                                                                object:nil];
+                                                               selector:@selector(appearanceChanged:)
+                                                                   name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                                                                 object:nil];
         window->appearance_changed();
     }
 }
@@ -843,7 +845,8 @@ void finish_files(MacosWindow *window, uint64_t request, NSSavePanel *panel, NSM
         return;
     }
     NSArray<NSURL *> *urls = [panel isKindOfClass:[NSOpenPanel class]] ? ((NSOpenPanel *)panel).URLs
-                                : panel.URL ? @[ panel.URL ] : @[];
+                             : panel.URL                               ? @[ panel.URL ]
+                                                                       : @[];
     auto *values = new (std::nothrow_t {}) MacosBytes[urls.count];
     if (!values) {
         emit(window->context, request, MacosStatus::Failed, nullptr, 0);
@@ -898,9 +901,10 @@ auto macos_choose_files(MacosWindow *window, uint64_t request, const MacosChoose
         }
         window->chooser = panel;
         window->requests[@(request)] = panel;
-        [panel beginSheetModalForWindow:window->window completionHandler:^(NSModalResponse response) {
-            finish_files(delegate->data_, request, panel, response);
-        }];
+        [panel beginSheetModalForWindow:window->window
+                      completionHandler:^(NSModalResponse response) {
+                        finish_files(delegate->data_, request, panel, response);
+                      }];
         return MacosStatus::Success;
     }
 }
@@ -923,14 +927,15 @@ void open_item(VuiMacosDelegate *delegate, uint64_t request, NSObject *token, Ma
         finish_open(delegate->data_, request, token, opened ? MacosStatus::Success : MacosStatus::Failed);
     } else if (@available(macOS 10.15, *)) {
         [workspace openURL:url
-             configuration:[NSWorkspaceOpenConfiguration configuration]
-         completionHandler:^(NSRunningApplication *, NSError *error) {
-            auto status = !error ? MacosStatus::Success
-                                 : error.code == NSUserCancelledError ? MacosStatus::Cancelled : MacosStatus::Failed;
-            dispatch_async(dispatch_get_main_queue(), ^{
+                configuration:[NSWorkspaceOpenConfiguration configuration]
+            completionHandler:^(NSRunningApplication *, NSError *error) {
+              auto status = !error                               ? MacosStatus::Success
+                            : error.code == NSUserCancelledError ? MacosStatus::Cancelled
+                                                                 : MacosStatus::Failed;
+              dispatch_async(dispatch_get_main_queue(), ^{
                 finish_open(delegate->data_, request, token, status);
-            });
-        }];
+              });
+            }];
     } else {
         bool opened = [workspace openURL:url];
         finish_open(delegate->data_, request, token, opened ? MacosStatus::Success : MacosStatus::Failed);
@@ -953,22 +958,22 @@ auto macos_open_item(MacosWindow *window, uint64_t request, MacosOpen action, Ma
         window->requests[@(request)] = token;
         VuiMacosDelegate *delegate = window->delegate;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            @autoreleasepool {
-                auto status = MacosStatus::Success;
-                if (action != MacosOpen::Uri) {
-                    BOOL directory = NO;
-                    if (![[NSFileManager defaultManager] fileExistsAtPath:text isDirectory:&directory])
-                        status = MacosStatus::Failed;
-                    else if (action != MacosOpen::Reveal && bool(directory) != (action == MacosOpen::Folder))
-                        status = MacosStatus::InvalidArgument;
-                }
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (status != MacosStatus::Success)
-                        finish_open(delegate->data_, request, token, status);
-                    else
-                        open_item(delegate, request, token, action, url);
-                });
-            }
+          @autoreleasepool {
+              auto status = MacosStatus::Success;
+              if (action != MacosOpen::Uri) {
+                  BOOL directory = NO;
+                  if (![[NSFileManager defaultManager] fileExistsAtPath:text isDirectory:&directory])
+                      status = MacosStatus::Failed;
+                  else if (action != MacosOpen::Reveal && bool(directory) != (action == MacosOpen::Folder))
+                      status = MacosStatus::InvalidArgument;
+              }
+              dispatch_async(dispatch_get_main_queue(), ^{
+                if (status != MacosStatus::Success)
+                    finish_open(delegate->data_, request, token, status);
+                else
+                    open_item(delegate, request, token, action, url);
+              });
+          }
         });
         return MacosStatus::Success;
     }
@@ -1020,8 +1025,8 @@ auto macos_cancel_request(MacosWindow *window, uint64_t request) -> bool {
 @implementation VuiMacosDelegate
 - (void)appearanceChanged:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->data_)
-            self->data_->appearance_changed();
+      if (self->data_)
+          self->data_->appearance_changed();
     });
 }
 - (void)fileFilterChanged:(NSPopUpButton *)sender {

@@ -12,7 +12,10 @@ enum class FocusDirection { Next,
                             Down,
                             Enter,
                             Exit };
-enum class FocusStep { First, Previous, Next, Last };
+enum class FocusStep { First,
+                       Previous,
+                       Next,
+                       Last };
 enum class Focusability { Inherit,
                           Always,
                           SystemDefined,

@@ -133,8 +133,8 @@ struct Render {
                 cx::require(!body.is_Object() || title.is_String(), "custom button content requires a label"_str);
                 auto label = vm.text(title.is_Undefined() ? body : title);
                 auto button = body.is_Object()
-                    ? cx::button(single(body).hit_test_visible(false), props.click(), {}, options)
-                    : cx::button(label.as_str(), props.click(), {}, options);
+                                  ? cx::button(single(body).hit_test_visible(false), props.click(), {}, options)
+                                  : cx::button(label.as_str(), props.click(), {}, options);
                 if (item)
                     return cx::menu_item(rstd::move(button).style(NodeStyleBuilder {}.enabled(enabled).build()), rstd::move(label));
                 if (body.is_Object())

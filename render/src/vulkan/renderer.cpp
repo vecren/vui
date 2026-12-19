@@ -4577,7 +4577,7 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<Bitmap> 
     if (bitmap)
         bitmap->insert(rstd_try(Bitmap::make({ raster_extent.width, raster_extent.height }),
                                 Err(Error { _e == licolor::PixelError::LimitExceeded ? Stage::FrameResourceLimit
-                                                                                    : Stage::Allocation })));
+                                                                                     : Stage::Allocation })));
     self.trim_retained_images();
     self.acknowledge_uploads();
     {
@@ -5668,7 +5668,9 @@ auto Renderer::readback_impl() -> Result<Pixels, Error> {
     if (frame.output.color_target)
         return Err(Error { Stage::State });
     Pixels pixels { frame.extent.width, frame.extent.height };
-    rstd_try(frame.read_pixels([&](slice<unsigned char> bytes) { pixels.rgba.extend_from_slice(bytes); }));
+    rstd_try(frame.read_pixels([&](slice<unsigned char> bytes) {
+        pixels.rgba.extend_from_slice(bytes);
+    }));
     if (self.windowed && self.device().swapchain().format() == VK_FORMAT_B8G8R8A8_SRGB)
         for (usize i {}; i < pixels.rgba.len(); i += usize(4))
             rstd::swap(pixels.rgba[i], pixels.rgba[i + usize(2)]);

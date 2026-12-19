@@ -49,7 +49,8 @@ enum class FocusRequestStatus { Applied,
                                 Rejected,
                                 Cancelled,
                                 Pending };
-enum class FocusRequestTarget { Node, FirstDescendant };
+enum class FocusRequestTarget { Node,
+                                FirstDescendant };
 struct ScopeRestore;
 using ScopeId = Identity<struct ScopeTag>;
 using FocusRequestId = Identity<struct FocusRequestTag>;

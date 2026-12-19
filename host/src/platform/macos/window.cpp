@@ -165,7 +165,8 @@ auto chooser_result(ffi::MacosStatus status, const ffi::MacosBytes *uris, size_t
         if (!uris[i].data || !uris[i].size)
             return Err(DesktopPortalError::Failed);
         auto text = rstd::str_::from_utf8(slice<u8>::from_raw_parts(
-            reinterpret_cast<const rstd::byte *>(uris[i].data), usize(uris[i].size)));
+            reinterpret_cast<const rstd::byte *>(uris[i].data),
+            usize(uris[i].size)));
         if (!text)
             return Err(DesktopPortalError::Failed);
         files.push(String::make(*text));
@@ -448,9 +449,16 @@ auto MacosWindow::open(const char *title, Index width, Index height, WindowDecor
     else if (decoration == WindowDecoration::Frameless)
         native_decoration = ffi::MacosDecoration::Frameless;
     ffi::MacosCallbacks callbacks {
-        Impl::event, Impl::geometry, Impl::transaction, Impl::can_drag,
-        [](const void *context) { return static_cast<const Impl *>(context)->is_active(); },
-        Impl::appearance, Impl::files, Impl::opened
+        Impl::event,
+        Impl::geometry,
+        Impl::transaction,
+        Impl::can_drag,
+        [](const void *context) {
+            return static_cast<const Impl *>(context)->is_active();
+        },
+        Impl::appearance,
+        Impl::files,
+        Impl::opened
     };
     impl_.get()->native = ffi::macos_open(title, width, height, native_decoration, impl_.get(), callbacks);
     if (!impl_->native) {
@@ -616,11 +624,7 @@ auto MacosWindow::choose_files(Serial request, const FileChooserOptions &options
             patterns.push(ffi::MacosPattern { bytes(pattern.pattern.as_str()),
                                               pattern.kind == FileChooserFilterKind::MimeType });
     }
-    return desktop_status(ffi::macos_choose_files(impl_->native, request, {
-        options.mode == FileChooserMode::Save, options.mode == FileChooserMode::Directory, options.multiple,
-        bytes(options.title.as_str()), bytes(options.accept_label.as_str()), bytes(options.current_name.as_str()),
-        bytes(options.current_folder.as_slice()), filters.as_slice().as_raw_ptr(), filters.len().to_primitive(),
-        patterns.as_slice().as_raw_ptr() }));
+    return desktop_status(ffi::macos_choose_files(impl_->native, request, { options.mode == FileChooserMode::Save, options.mode == FileChooserMode::Directory, options.multiple, bytes(options.title.as_str()), bytes(options.accept_label.as_str()), bytes(options.current_name.as_str()), bytes(options.current_folder.as_slice()), filters.as_slice().as_raw_ptr(), filters.len().to_primitive(), patterns.as_slice().as_raw_ptr() }));
 }
 auto MacosWindow::open_uri(Serial request, const OpenUriOptions &options) -> Result<empty, DesktopPortalError> {
     if (auto ready = impl_->can_request(request); !ready)
@@ -637,9 +641,9 @@ auto MacosWindow::open_path(Serial request, DesktopPathAction action, ref<rstd::
         return ready;
     if (auto valid = validate_local_path(path); !valid)
         return valid;
-    auto kind = action == DesktopPathAction::Folder ? ffi::MacosOpen::Folder
-              : action == DesktopPathAction::Reveal ? ffi::MacosOpen::Reveal
-                                                    : ffi::MacosOpen::File;
+    auto kind = action == DesktopPathAction::Folder   ? ffi::MacosOpen::Folder
+                : action == DesktopPathAction::Reveal ? ffi::MacosOpen::Reveal
+                                                      : ffi::MacosOpen::File;
     return desktop_status(ffi::macos_open_item(impl_->native, request, kind, bytes(path.as_os_str().as_encoded_bytes())));
 }
 auto MacosWindow::cancel_desktop_request(Serial request) -> bool {

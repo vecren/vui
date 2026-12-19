@@ -22,7 +22,9 @@ inline auto bitmap_frame(const Picture &picture, PixelSize size, DrawOptions opt
     if (!list)
         return Err(canvas::RenderError(list.unwrap_err()));
     return canvas::plan(list.unwrap(), { extent }, options.current_color)
-        .map_err([](canvas::Error e) { return canvas::RenderError(e); });
+        .map_err([](canvas::Error e) {
+            return canvas::RenderError(e);
+        });
 }
 
 export template <class Backend>
@@ -40,7 +42,9 @@ inline auto bitmap_scene(const Picture &picture, PixelSize size, DrawOptions opt
     auto frame = bitmap_frame(picture, size, options);
     if (!frame)
         return Err(frame.unwrap_err());
-    return canvas::encode(*frame).map_err([](canvas::Error e) { return canvas::RenderError(e); });
+    return canvas::encode(*frame).map_err([](canvas::Error e) {
+        return canvas::RenderError(e);
+    });
 }
 
 export inline auto rasterize_async(canvas::Compute &backend, const Picture &picture, PixelSize size, DrawOptions options = {})
@@ -48,7 +52,9 @@ export inline auto rasterize_async(canvas::Compute &backend, const Picture &pict
     auto scene = bitmap_scene(picture, size, options);
     if (!scene)
         return Err(scene.unwrap_err());
-    return backend.pixels_async(*scene).map_err([](auto e) { return canvas::RenderError(rstd::move(e)); });
+    return backend.pixels_async(*scene).map_err([](auto e) {
+        return canvas::RenderError(rstd::move(e));
+    });
 }
 
 export inline auto render_texture(canvas::Compute &backend, const Picture &picture, PixelSize size, DrawOptions options = {})
@@ -56,7 +62,9 @@ export inline auto render_texture(canvas::Compute &backend, const Picture &pictu
     auto scene = bitmap_scene(picture, size, options);
     if (!scene)
         return Err(scene.unwrap_err());
-    return backend.render(*scene).map_err([](auto e) { return canvas::RenderError(rstd::move(e)); });
+    return backend.render(*scene).map_err([](auto e) {
+        return canvas::RenderError(rstd::move(e));
+    });
 }
 #endif
 }

@@ -476,8 +476,7 @@ auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions optio
     canvas.clip(Shape::rectangle(target));
     canvas.transform(mapping);
     Index tiles {};
-    auto painted = picture.data_->draw_ops(canvas, picture.data_->document.draws(), placement.user_size,
-                                          options.current_color, 0, tiles);
+    auto painted = picture.data_->draw_ops(canvas, picture.data_->document.draws(), placement.user_size, options.current_color, 0, tiles);
     canvas.restore();
     return painted;
 }
@@ -485,6 +484,8 @@ auto draw(Canvas &canvas, const Picture &picture, Rect target, DrawOptions optio
 auto record(const Picture &picture, Rect target, DrawOptions options) -> Result<DisplayList, UiError> {
     DisplayListRecorder recorder;
     rstd_try(draw(recorder, picture, target, options));
-    return rstd::move(recorder).finish().map_err([](auto) { return UiError::PaintFailed; });
+    return rstd::move(recorder).finish().map_err([](auto) {
+        return UiError::PaintFailed;
+    });
 }
 }

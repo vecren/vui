@@ -1,3 +1,19 @@
+<release version="0.1.4" date="2026-12-19">
+  <description>
+    <ul>
+      <li>Render canvas display lists and SVG pictures to a Bitmap with the SIMD CPU, Vulkan compute or Vulkan graphics backend. Enable cpu or compute in vui-render to use the new backends.</li>
+      <li>Compute per-pixel coverage for axis-aligned rectangles in Vulkan and WebGPU.</li>
+      <li>Use vui.debug and vui-mcp for UI automation over TCP and Unix sockets.</li>
+      <li>Handle context menu requests in Compose and TSX. Position popups at window coordinates and add keyboard navigation to custom menus.</li>
+      <li>Load embedded VecJS packages and snapshots with Page::load_package, track source files with PageInputs and reuse LazyColumn content through NativeProps::lazy_content. The js feature requires Lito 0.8.22 or later.</li>
+      <li>Generate VecJS useMessages bindings and TypeScript declarations from ARB files with vui-arb --js.</li>
+      <li>Use CssTextBackend and CssPaintSink from vui.rich_text for caret placement, selection, hit testing and painting. Support inline boxes, font fallback lists, gradients, cropped images and vector images.</li>
+      <li>Open files and folders, show file choosers and track appearance changes on desktop hosts. Use Window::capabilities to hide unsupported caption buttons.</li>
+      <li>Support scalable Wayland window icons and rasterize SVG icons with an offscreen Vulkan renderer.</li>
+      <li>Preserve masonry lane assignments when the available width changes.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.3" date="2026-12-16">
   <description>
     <ul>

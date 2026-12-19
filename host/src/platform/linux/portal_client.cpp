@@ -267,7 +267,7 @@ auto issue_request(Arc<PortalClientState> state, Option<dbusto::Connection> conn
     -> async::coro<empty> {
     if (call.local) {
         auto work = async::spawn_blocking([target = OpenPath { call.local->action,
-                                          rstd::path::PathBuf::from(call.local->path.as_path()) }] {
+                                                               rstd::path::PathBuf::from(call.local->path.as_path()) }] {
             return open_target(target);
         });
         if (!work) {
@@ -279,8 +279,7 @@ auto issue_request(Arc<PortalClientState> state, Option<dbusto::Connection> conn
             finish_request(state, token.as_str(), Err(opened ? opened->unwrap_err() : DesktopPortalError::Failed));
             co_return empty {};
         }
-        call.message = portal::open_path_call(rstd::move(call.parent), token.as_str(), call.local->action,
-                                             rstd::move(*opened).unwrap());
+        call.message = portal::open_path_call(rstd::move(call.parent), token.as_str(), call.local->action, rstd::move(*opened).unwrap());
     }
 
     Option<DesktopPortalError> error;
@@ -631,8 +630,7 @@ auto LinuxPortal::choose_files(Serial id, String parent, FileChooserOptions opti
     auto call = portal::file_chooser_call(parent.as_str(), token->as_str(), options);
     if (call.is_err())
         return Err(call.unwrap_err());
-    return state_->enqueue(id, RequestKind::Files, rstd::move(token).unwrap(),
-                           { rstd::move(call).unwrap(), options.mode == FileChooserMode::Directory ? 3u : 0u });
+    return state_->enqueue(id, RequestKind::Files, rstd::move(token).unwrap(), { rstd::move(call).unwrap(), options.mode == FileChooserMode::Directory ? 3u : 0u });
 }
 
 auto LinuxPortal::open_uri(Serial id, String parent, OpenUriOptions options) -> Result<empty, DesktopPortalError> {
@@ -642,9 +640,7 @@ auto LinuxPortal::open_uri(Serial id, String parent, OpenUriOptions options) -> 
     auto call = portal::open_uri_call(parent.as_str(), token->as_str(), options);
     if (call.is_err())
         return Err(call.unwrap_err());
-    return state_->enqueue(id, RequestKind::Uri, rstd::move(token).unwrap(),
-                           { rstd::move(call).unwrap(), options.ask ? 3u : 0u, {}, {},
-                             options.ask ? String::make() : rstd::move(options.uri) });
+    return state_->enqueue(id, RequestKind::Uri, rstd::move(token).unwrap(), { rstd::move(call).unwrap(), options.ask ? 3u : 0u, {}, {}, options.ask ? String::make() : rstd::move(options.uri) });
 }
 
 auto LinuxPortal::open_path(Serial id, String parent, OpenPath target) -> Result<empty, DesktopPortalError> {
@@ -655,8 +651,7 @@ auto LinuxPortal::open_path(Serial id, String parent, OpenPath target) -> Result
     if (!token)
         return Err(token.unwrap_err());
     const auto version = target.action == DesktopPathAction::Reveal ? 3u : 2u;
-    return state_->enqueue(id, RequestKind::Uri, rstd::move(token).unwrap(),
-                           { {}, version, Some(rstd::move(target)), rstd::move(parent) });
+    return state_->enqueue(id, RequestKind::Uri, rstd::move(token).unwrap(), { {}, version, Some(rstd::move(target)), rstd::move(parent) });
 }
 
 auto LinuxPortal::cancel(Serial id) -> bool {

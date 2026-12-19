@@ -34,18 +34,22 @@ auto accent_rgb(const Value &value) -> Option<u32> {
     if (!rgb)
         return None();
     const auto r = rgb->get<0>(), g = rgb->get<1>(), b = rgb->get<2>();
-    auto valid = [](double c) { return c >= 0 && c <= 1; };
+    auto valid = [](double c) {
+        return c >= 0 && c <= 1;
+    };
     if (!valid(r) || !valid(g) || !valid(b))
         return None();
-    auto byte = [](double c) { return static_cast<unsigned>(c * 255 + 0.5); };
+    auto byte = [](double c) {
+        return static_cast<unsigned>(c * 255 + 0.5);
+    };
     return Some(u32((byte(r) << 16) | (byte(g) << 8) | byte(b)));
 }
 
 auto apply_setting(DesktopAppearance &view, ref<str> key, const Value &value) -> bool {
     if (key == color_scheme && value.is_UInt32()) {
         const auto mode = value.as_UInt32().value;
-        view.color_scheme = mode == u32(1) ? DesktopColorScheme::Dark :
-                            mode == u32(2) ? DesktopColorScheme::Light : DesktopColorScheme::NoPreference;
+        view.color_scheme = mode == u32(1) ? DesktopColorScheme::Dark : mode == u32(2) ? DesktopColorScheme::Light
+                                                                                       : DesktopColorScheme::NoPreference;
     } else if (key == "accent-color"_str) {
         view.accent_rgb = accent_rgb(value);
     } else if (key == "contrast"_str && value.is_UInt32()) {
@@ -130,7 +134,7 @@ auto appearance_reply(const dbusto::Message &message) -> DesktopAppearanceResult
     const auto values = payload->get<0>().get(String::make(appearance));
     DesktopAppearance snapshot;
     if (values) {
-        for (auto key : {color_scheme, "accent-color"_str, "contrast"_str}) {
+        for (auto key : { color_scheme, "accent-color"_str, "contrast"_str }) {
             const auto value = (*values)->get(String::make(key));
             if (value && !apply_setting(snapshot, key, **value) && key == color_scheme)
                 return Err(DesktopPortalError::Failed);
@@ -261,8 +265,7 @@ auto open_path_call(String parent, ref<str> token, DesktopPathAction action, rst
     add_option(args, "handle_token"_str, Value::Text(String::make(token)));
     // OpenDirectory reveals the target in its parent. OpenFile opens the directory itself.
     const auto method = action == DesktopPathAction::Reveal ? "OpenDirectory"_str : "OpenFile"_str;
-    return dbusto::method_call(desktop, desktop_path, "org.freedesktop.portal.OpenURI"_str, method,
-                               dbusto::pack(rstd::move(parent), dbusto::UnixFd(rstd::move(fd)), rstd::move(args)));
+    return dbusto::method_call(desktop, desktop_path, "org.freedesktop.portal.OpenURI"_str, method, dbusto::pack(rstd::move(parent), dbusto::UnixFd(rstd::move(fd)), rstd::move(args)));
 }
 
 auto file_manager_call(ref<rstd::path::Path> path, DesktopPathAction action) -> dbusto::Message {
@@ -283,8 +286,7 @@ auto file_manager_call(ref<rstd::path::Path> path, DesktopPathAction action) -> 
     locations.push(rstd::move(uri));
     constexpr auto manager = "org.freedesktop.FileManager1"_str;
     const auto method = action == DesktopPathAction::Reveal ? "ShowItems"_str : "ShowFolders"_str;
-    return dbusto::method_call(manager, "/org/freedesktop/FileManager1"_str, manager, method,
-                               dbusto::pack(rstd::move(locations), String {}));
+    return dbusto::method_call(manager, "/org/freedesktop/FileManager1"_str, manager, method, dbusto::pack(rstd::move(locations), String {}));
 }
 
 auto request_handle(const dbusto::Message &message) -> Result<String, DesktopPortalError> {

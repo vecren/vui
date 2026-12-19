@@ -41,7 +41,9 @@ inline auto rasterize(Cpu, const FramePlan &frame) -> Result<Bitmap, RenderError
     auto scene = encode(frame);
     if (!scene)
         return Err(RenderError(scene.unwrap_err()));
-    return render_cpu(*scene).map_err([](Error e) { return RenderError(e); });
+    return render_cpu(*scene).map_err([](Error e) {
+        return RenderError(e);
+    });
 }
 #endif
 #if LITO_FEAT_COMPUTE
@@ -49,12 +51,16 @@ inline auto rasterize(Compute &backend, const FramePlan &frame) -> Result<Bitmap
     auto scene = encode(frame);
     if (!scene)
         return Err(RenderError(scene.unwrap_err()));
-    return backend.pixels(*scene).map_err([](auto e) { return RenderError(rstd::move(e)); });
+    return backend.pixels(*scene).map_err([](auto e) {
+        return RenderError(rstd::move(e));
+    });
 }
 #endif
 #if LITO_FEAT_VULKAN && !LITO_FEAT_WEBGPU
 inline auto rasterize(gpu::Renderer &backend, FramePlan frame) -> Result<Bitmap, RenderError> {
-    return backend.rasterize(rstd::move(frame)).map_err([](auto e) { return RenderError(rstd::move(e)); });
+    return backend.rasterize(rstd::move(frame)).map_err([](auto e) {
+        return RenderError(rstd::move(e));
+    });
 }
 #endif
 

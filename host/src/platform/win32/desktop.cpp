@@ -141,9 +141,15 @@ auto Win32Desktop::choose(const FileChooserOptions &options) -> FileChooserResul
         filters.push({ strings[end - usize(2)].as_slice().as_raw_ptr(), strings[end - usize(1)].as_slice().as_raw_ptr() });
     }
     ffi::ShellChooser args {
-        options.mode == FileChooserMode::Save, options.mode == FileChooserMode::Directory, options.multiple,
-        optional_text(title), optional_text(label), optional_text(name), optional_text(folder),
-        static_cast<unsigned>(filters.len().to_primitive()), filters.as_slice().as_raw_ptr()
+        options.mode == FileChooserMode::Save,
+        options.mode == FileChooserMode::Directory,
+        options.multiple,
+        optional_text(title),
+        optional_text(label),
+        optional_text(name),
+        optional_text(folder),
+        static_cast<unsigned>(filters.len().to_primitive()),
+        filters.as_slice().as_raw_ptr()
     };
     Vec<String> uris;
     auto ready = [&] {

@@ -13,7 +13,9 @@ namespace vui::host::detail {
 namespace {
 auto argb(licolor::Srgba8 pixel) -> rstd::uint32_t {
     const auto alpha = rstd::uint32_t(pixel.a.to_primitive());
-    auto channel = [alpha](u8 value) { return (value.to_primitive() * alpha + 127) / 255; };
+    auto channel = [alpha](u8 value) {
+        return (value.to_primitive() * alpha + 127) / 255;
+    };
     return (alpha << 24) | (channel(pixel.r) << 16) | (channel(pixel.g) << 8) | channel(pixel.b);
 }
 
@@ -81,8 +83,7 @@ void set_toplevel_icon(WaylandConnection &connection, ffi::xdg_toplevel *topleve
                     const auto bytes = bitmap->bytes();
                     auto pixel = [bytes](usize i) {
                         const auto offset = i * usize(4);
-                        return argb(licolor::Srgba8 { bytes[offset], bytes[offset + usize(1)],
-                                                     bytes[offset + usize(2)], bytes[offset + usize(3)] });
+                        return argb(licolor::Srgba8 { bytes[offset], bytes[offset + usize(1)], bytes[offset + usize(2)], bytes[offset + usize(3)] });
                     };
                     connection.with_shm([&](auto *shm) {
                         if (auto *buffer = icon_buffer(shm, size, bytes.len() / usize(4), pixel)) {
@@ -100,8 +101,9 @@ void set_toplevel_icon(WaylandConnection &connection, ffi::xdg_toplevel *topleve
                 for (const auto &bitmap : image.bitmaps) {
                     if (!bitmap.scale || bitmap.scale > Index(rstd::i32::MAX.to_primitive()))
                         continue;
-                    if (auto *buffer = icon_buffer(shm, bitmap.size, bitmap.pixels.len(),
-                                                   [&](usize i) { return bitmap.pixels[i]; })) {
+                    if (auto *buffer = icon_buffer(shm, bitmap.size, bitmap.pixels.len(), [&](usize i) {
+                            return bitmap.pixels[i];
+                        })) {
                         ffi::add_buffer(icon, buffer, rstd::int32_t(bitmap.scale));
                         buffers.push(rstd::move(buffer));
                     }

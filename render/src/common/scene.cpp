@@ -17,15 +17,19 @@ constexpr Index max_clips = 64;
 constexpr Index max_extent = 16384;
 constexpr Index max_pixels = 64 * 1024 * 1024;
 using Bounds = FrameClipBounds;
-enum class Op : Index { Fill = 1, Shadow, Image, Begin, Mask, End };
+enum class Op : Index { Fill = 1,
+                        Shadow,
+                        Image,
+                        Begin,
+                        Mask,
+                        End };
 
 auto unite(Bounds lhs, Bounds rhs) -> Bounds {
     if (lhs.empty())
         return rhs;
     if (rhs.empty())
         return lhs;
-    return { rstd::cmp::min(lhs.left, rhs.left), rstd::cmp::min(lhs.top, rhs.top),
-             rstd::cmp::max(lhs.right, rhs.right), rstd::cmp::max(lhs.bottom, rhs.bottom) };
+    return { rstd::cmp::min(lhs.left, rhs.left), rstd::cmp::min(lhs.top, rhs.top), rstd::cmp::max(lhs.right, rhs.right), rstd::cmp::max(lhs.bottom, rhs.bottom) };
 }
 
 auto extent(Rect r, Transform t) -> Bounds {
@@ -346,8 +350,7 @@ struct Encoder {
         if (failure || geometry.bounds.empty())
             return {};
         const auto g = paint.gradient ? gradient(*paint.gradient, transform) : 0;
-        command(Op::Fill, geometry.bounds, clipping, geometry.address,
-                paint.gradient ? paint.gradient->modulation : paint.color, g);
+        command(Op::Fill, geometry.bounds, clipping, geometry.address, paint.gradient ? paint.gradient->modulation : paint.color, g);
         return geometry.bounds;
     }
 
@@ -450,8 +453,7 @@ struct Encoder {
             bitmap = pack(data.pixels(), bitmap.width, bitmap.height, 0);
             images.insert(data.id(), bitmap.pixels);
         }
-        return sample(bitmap, destination, value.source, value.sampling == ImageSampling::Linear, value.tint,
-                      t, clipping, value.clamp_source);
+        return sample(bitmap, destination, value.source, value.sampling == ImageSampling::Linear, value.tint, t, clipping, value.clamp_source);
     }
 
     auto glyph(const vectext::FontInstance &font, GlyphKey key) -> EncodedImage {
@@ -466,8 +468,7 @@ struct Encoder {
                 return {};
             }
             if (auto bitmap = rstd::move(resolved).unwrap()) {
-                result = pack(bitmap->rgba.as_slice(), bitmap->width, bitmap->height, 2,
-                              { bitmap->origin.x, bitmap->origin.y });
+                result = pack(bitmap->rgba.as_slice(), bitmap->width, bitmap->height, 2, { bitmap->origin.x, bitmap->origin.y });
             }
         }
         if (!result.mode) {
@@ -477,8 +478,7 @@ struct Encoder {
                 return {};
             }
             const auto bitmap = rstd::move(resolved).unwrap();
-            result = pack(bitmap.coverage.as_slice(), bitmap.width, bitmap.height, 1,
-                          { bitmap.origin.x, bitmap.origin.y });
+            result = pack(bitmap.coverage.as_slice(), bitmap.width, bitmap.height, 1, { bitmap.origin.x, bitmap.origin.y });
         }
         glyphs.insert(slot, CachedGlyph { key, result });
         return result;
@@ -520,7 +520,9 @@ struct Encoder {
                 GlyphKey key { font.id(), item.glyph, bitmap_scale, {}, {}, color };
                 if (color && font.color_uses_foreground(item.glyph)) {
                     const auto c = licolor::to_encoded(licolor::LinearSrgb {
-                        f64(ink.r / ink.a), f64(ink.g / ink.a), f64(ink.b / ink.a) });
+                        f64(ink.r / ink.a),
+                        f64(ink.g / ink.a),
+                        f64(ink.b / ink.a) });
                     const auto bytes = licolor::encode_srgba8({ c, f64(1) });
                     key.foreground = { bytes.r.to_primitive(), bytes.g.to_primitive(), bytes.b.to_primitive() };
                 }
@@ -548,8 +550,7 @@ struct Encoder {
                     continue;
                 if (bitmap.mode == 2)
                     ink = { ink.a, ink.a, ink.a, ink.a };
-                const Rect dest { anchor.x + bitmap.origin.x / basis.x, anchor.y + bitmap.origin.y / basis.y,
-                                  bitmap.width / basis.x, bitmap.height / basis.y };
+                const Rect dest { anchor.x + bitmap.origin.x / basis.x, anchor.y + bitmap.origin.y / basis.y, bitmap.width / basis.x, bitmap.height / basis.y };
                 const Rect source { 0, 0, Scalar(bitmap.width), Scalar(bitmap.height) };
                 bounds = unite(bounds, sample(bitmap, dest, source, true, ink, t, clipping));
             }
@@ -676,9 +677,7 @@ auto encode(const FramePlan &frame) -> Result<Scene, Error> {
         return Err(Error { ErrorKind::Invalid });
     if (raster.width > max_extent || raster.height > max_extent || raster.width * raster.height > max_pixels)
         return Err(Error { ErrorKind::Limit });
-    Encoder encoder { frame, { Index(raster.width), Index(raster.height) },
-                      { raster.width / logical.width, 0, 0, raster.height / logical.height },
-                      { 0, 0, raster.width, raster.height } };
+    Encoder encoder { frame, { Index(raster.width), Index(raster.height) }, { raster.width / logical.width, 0, 0, raster.height / logical.height }, { 0, 0, raster.width, raster.height } };
     auto result = encoder.run();
     if (result.is_err())
         return Err(rstd::move(result).unwrap_err());

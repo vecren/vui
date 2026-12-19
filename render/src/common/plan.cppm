@@ -5,7 +5,10 @@ import rstd;
 using namespace rstd::prelude;
 
 export namespace vui::canvas {
-enum class ErrorKind { Invalid, Unsupported, Limit, Text };
+enum class ErrorKind { Invalid,
+                       Unsupported,
+                       Limit,
+                       Text };
 struct Error {
     ErrorKind kind;
     Index pass {}, draw {};

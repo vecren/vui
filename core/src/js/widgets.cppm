@@ -126,11 +126,13 @@ auto popup(cx::Element panel, const Props &props, cx::CompositionContext &scope)
     options.content_insets = { inset, inset, inset, inset };
     if (auto position = NativeProps(props).optional<Point, PointShape>("position"_str)) {
         options.point_placement = Some(cx::PopupPointPlacement {
-            *position, cx::read_locale(scope).layout_direction == cx::LayoutDirection::RightToLeft });
+            *position,
+            cx::read_locale(scope).layout_direction == cx::LayoutDirection::RightToLeft });
     }
     return cx::popup(rstd::move(panel), [dismiss = props.click("onDismiss"_str)](PopupCloseReason) {
         return dismiss();
-    }, rstd::move(options));
+    },
+                     rstd::move(options));
 }
 }
 

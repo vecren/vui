@@ -32,8 +32,7 @@ auto WindowCaption::update(Size surface, Scalar caption_height) -> Size {
     auto &window = app_.window();
     const auto decoration = window.decoration().unwrap_or(requested_);
     const auto visible = decoration == WindowDecoration::Client && window.mode() != Some(WindowMode::Fullscreen);
-    const WindowCaptionState next { visible, visible ? window.maximized() : None<bool>(),
-                                    visible ? window.capabilities() : WindowCapabilities {} };
+    const WindowCaptionState next { visible, visible ? window.maximized() : None<bool>(), visible ? window.capabilities() : WindowCapabilities {} };
     if (current_ != next) {
         if (next.visible && !current_.visible) {
             bar_ = {};

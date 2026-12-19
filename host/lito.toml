@@ -34,7 +34,7 @@ system-libraries = ["android", "log"]
 
 [dependencies]
 licolor = { workspace = true, condition = '!feature.webgpu && target.os == "linux"' }
-dbusto = { version = "0.1.0", condition = '!feature.webgpu && target.os == "linux"' }
+dbusto = { version = "0.1.2", condition = '!feature.webgpu && target.os == "linux"' }
 rstd-dlopn = { version = "0.1.11", condition = '!feature.webgpu && target.os == "linux"' }
 vvk = { version = "0.1.2", pub = true, condition = "!feature.webgpu" }
 vui = { workspace = true, pub = true }

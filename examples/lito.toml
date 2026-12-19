@@ -22,7 +22,7 @@ vui-examples = { path = "common" }
 vui-compose-plugin = { path = "../plugin" }
 vui-host = { path = "../host" }
 vui = { path = "../core" }
-vectext = { version = "0.1.2" }
+vectext = { version = "0.1.3" }
 rstd-nostd = { version = "0.1.5" }
 wasmto = "0.1.1"
 wasmto-plugin = "0.1.1"

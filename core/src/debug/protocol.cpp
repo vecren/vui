@@ -389,7 +389,7 @@ auto discover(bool current) -> Json {
     auto result = object();
     auto info = object();
     info["name"_str] = text("vui-debug"_str);
-    info["version"_str] = text("0.1.3"_str);
+    info["version"_str] = text("0.1.4"_str);
     if (current) {
         result["supportedVersions"_str] = versions();
         result["_meta"_str]["io.modelcontextprotocol/serverInfo"_str] = rstd::move(info);
@@ -492,10 +492,14 @@ auto inspection_data(const Reply &reply, Json &out) -> void {
 }
 auto dispatch_name(Dispatch status) -> Name {
     switch (status) {
-    case Dispatch::Handled: return "handled"_str;
-    case Dispatch::Rejected: return "rejected"_str;
-    case Dispatch::Unknown: return "unknown"_str;
-    case Dispatch::NotStarted: return "not_started"_str;
+    case Dispatch::Handled:
+        return "handled"_str;
+    case Dispatch::Rejected:
+        return "rejected"_str;
+    case Dispatch::Unknown:
+        return "unknown"_str;
+    case Dispatch::NotStarted:
+        return "not_started"_str;
     }
     return "unknown"_str;
 }

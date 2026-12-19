@@ -90,8 +90,8 @@ struct Message {
     template <auto Fn, class... Args, rstd::size_t... I>
     static constexpr auto bind(ref<str> name, String (*)(ref<str>, Args...), rstd::mtp::index_sequence<I...>) -> Message {
         return { name, sizeof...(Args), [](ref<str> locale, slice<vecjs::Value> args) {
-            return Fn(locale, argument<Args>(args[usize(I)])...);
-        } };
+                    return Fn(locale, argument<Args>(args[usize(I)])...);
+                } };
     }
     template <auto Fn, class... Args>
     static constexpr auto bind(ref<str> name, String (*)(ref<str>, Args...)) -> Message {

@@ -132,7 +132,7 @@ struct TextAdapter {
                              .size = Some(Scalar(style.font_size)),
                              .weight = Some(unsigned(style.font_weight)),
                              .family = different_family ? Some(ref<str>(face)) : None<ref<str>>(),
-                             .fallback_families = different_family ? style.font_fallbacks : slice<String>{} });
+                             .fallback_families = different_family ? style.font_fallbacks : slice<String> {} });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
@@ -155,7 +155,7 @@ struct TextAdapter {
             image_indices.push(static_cast<veccss::Index>(image_index.to_primitive()));
             const auto &image = request.images[image_index++];
             const auto ascent = image.vertical_align == veccss::VerticalAlign::Middle ? image.size.height * .6
-                              : rstd::cmp::max(0., rstd::cmp::min(image.size.height, image.ascent()));
+                                                                                      : rstd::cmp::max(0., rstd::cmp::min(image.size.height, image.ascent()));
             const auto descent = image.size.height - ascent;
             objects.push({ { image.range.begin, image.range.end }, image.size.width, ascent, descent, { 0, -ascent, image.size.width, image.size.height } });
         }
@@ -178,7 +178,8 @@ struct TextAdapter {
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
             .line_advance = request.line_height > 0 && request.images.is_empty()
-                ? vectext::TextLineAdvance::FixedHeight : vectext::TextLineAdvance::LineBox,
+                                ? vectext::TextLineAdvance::FixedHeight
+                                : vectext::TextLineAdvance::LineBox,
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
             .weight = Some(unsigned(request.style.font_weight)),
             .fallback_families = request.style.font_fallbacks,
@@ -269,7 +270,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::fill(veccss::Rect rect, veccss:
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLayout &paragraph,
-                                                    veccss::Point point) const {
+                                                      veccss::Point point) const {
     if (!paragraph.data)
         return;
     auto data = rstd::any::downcast_ref<Paragraph>(paragraph.data->deref());
@@ -283,9 +284,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
         canvas.save();
         canvas.clip(vui::Shape::rectangle(clip));
     }
-    canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {},
-                vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations),
-                vui::TextInlineImages((*data)->inline_images));
+    canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations), vui::TextInlineImages((*data)->inline_images));
     if (paragraph.clip)
         canvas.restore();
 }
@@ -297,8 +296,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         stops.reserve(image.stops.len());
         for (const auto &stop : image.stops)
             stops.push({ stop.offset, canvas_color(stop.current ? image.current : stop.color) });
-        auto gradient = vui::Gradient::linear({ image.start.x, image.start.y }, { image.end.x, image.end.y },
-                                              stops.as_slice(), vui::GradientSpread::Pad, vui::GradientInterpolation::Srgb);
+        auto gradient = vui::Gradient::linear({ image.start.x, image.start.y }, { image.end.x, image.end.y }, stops.as_slice(), vui::GradientSpread::Pad, vui::GradientInterpolation::Srgb);
         if (gradient)
             self().canvas.fill(vui::Shape::rectangle(canvas_rect(rect)),
                                vui::GradientPaint { gradient.unwrap(), {}, { 1, 1, 1, static_cast<float>(paint.opacity) } });
@@ -334,7 +332,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         const vui::Rect region { x, y, rstd::cmp::min(crop.width * width, width - x), rstd::cmp::min(crop.height * height, height - y) };
         const auto sampling = paint.rendering == veccss::ImageRendering::Auto ? vui::ImageSampling::Linear : vui::ImageSampling::Nearest;
         if (region.width > 0 && region.height > 0)
-            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, vui::Color{ 1, 1, 1, 1 }.opacity(static_cast<float>(paint.opacity)));
+            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, vui::Color { 1, 1, 1, 1 }.opacity(static_cast<float>(paint.opacity)));
     }
 }
 }

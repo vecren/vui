@@ -48,15 +48,15 @@ auto bind_messages(Engine &vm, MessageBundle bundle) -> vecjs::HostModuleExport 
     vm.bundles.push(rstd::move(stored));
     constexpr auto hook = "useMessages"_str;
     return { name(hook), host(vm, hook, 0, [id](Engine &engine, slice<Value> args) {
-        cx::require(args.is_empty(), "useMessages expects no arguments"_str);
-        auto locale = cx::read_locale(*cx::compiler::context());
-        auto &binding = engine.bundles[id];
-        auto supported = binding.messages.locales;
-        auto index = l10n::message_locale_index(supported, locale.message_locale.as_str());
-        auto &cached = binding.cache[index];
-        if (!cached)
-            cached = Some(messages(engine, binding.messages, supported[index]));
-        return cached->value();
-    }) };
+                 cx::require(args.is_empty(), "useMessages expects no arguments"_str);
+                 auto locale = cx::read_locale(*cx::compiler::context());
+                 auto &binding = engine.bundles[id];
+                 auto supported = binding.messages.locales;
+                 auto index = l10n::message_locale_index(supported, locale.message_locale.as_str());
+                 auto &cached = binding.cache[index];
+                 if (!cached)
+                     cached = Some(messages(engine, binding.messages, supported[index]));
+                 return cached->value();
+             }) };
 }
 }

@@ -10,7 +10,7 @@ auto connect_session(Window &window, UiSession &session) -> Result<empty, gpu::E
         return Err(gpu::Error { gpu::Stage::State });
     }
     session.input().set_context_menu_trigger(window.backend() == WindowBackend::Win32 ? ContextMenuTrigger::Release
-                                                                                     : ContextMenuTrigger::Press);
+                                                                                      : ContextMenuTrigger::Press);
     session.input().set_native_capture(
         [&window](PointerKind kind, bool enabled) {
             return window.capture(kind, enabled);
@@ -103,9 +103,7 @@ auto Application::observe_impl(detail::RunObserver callbacks) -> Option<Observat
 auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> {
     if (opened_ || finished_)
         return Err(gpu::Error { gpu::Stage::State });
-    auto opened = window_.open(options.title, options.width, options.height, options.backend, options.decoration,
-                               options.client_shadow, options.client_corner_radius, options.transparency, options.app_id,
-                               options.icon.rasterize ? WindowIcon {} : options.icon);
+    auto opened = window_.open(options.title, options.width, options.height, options.backend, options.decoration, options.client_shadow, options.client_corner_radius, options.transparency, options.app_id, options.icon.rasterize ? WindowIcon {} : options.icon);
     if (opened.is_err())
         return opened;
     auto initialized = renderer_.initialize(window_, options.validation, options.readback);
