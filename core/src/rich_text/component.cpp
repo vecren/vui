@@ -80,23 +80,11 @@ auto canvas_color(veccss::Color color) -> Color {
 auto css_rect(vectext::Rect rect) -> veccss::Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 auto canvas_rect(veccss::Rect rect) -> Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 
-auto text_alignment(veccss::TextAlign value, veccss::Direction base) -> TextAlignment {
-    // CSS direction sets the paragraph's start edge, not the direction of every glyph run.
-    const bool rtl = base == veccss::Direction::Rtl;
-    switch (value) {
-    case veccss::TextAlign::Center:
+auto text_alignment(const veccss::TextRequest &request, bool overflow) -> TextAlignment {
+    const auto align = veccss::line_alignment(request.alignment, request.direction, overflow);
+    if (align == veccss::LineAlignment::Center)
         return TextAlignment::Center;
-    case veccss::TextAlign::End:
-        return rtl ? TextAlignment::Left : TextAlignment::End;
-    case veccss::TextAlign::Left:
-        return TextAlignment::Left;
-    case veccss::TextAlign::Right:
-        return TextAlignment::Right;
-    case veccss::TextAlign::Justify:
-    case veccss::TextAlign::Start:
-        return rtl ? TextAlignment::Right : TextAlignment::Start;
-    }
-    return TextAlignment::Start;
+    return align == veccss::LineAlignment::Right ? TextAlignment::Right : TextAlignment::Left;
 }
 
 struct Paragraph {
@@ -174,7 +162,7 @@ struct TextAdapter {
             .width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width)),
             .wrap = unwrapped ? TextWrap::None : TextWrap::WordOrCharacter,
             .italic = request.style.italic,
-            .alignment = text_alignment(request.alignment, request.direction),
+            .alignment = text_alignment(request, false),
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
             .line_advance = request.line_height > 0 && request.images.is_empty()
@@ -183,6 +171,7 @@ struct TextAdapter {
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
             .weight = Some(unsigned(request.style.font_weight)),
             .fallback_families = request.style.font_fallbacks,
+            .overflow_alignment = Some(text_alignment(request, true)),
         });
         if (!laid_out)
             return Err(veccss::Error::Backend);
