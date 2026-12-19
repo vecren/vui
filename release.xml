@@ -1,3 +1,11 @@
+<release version="0.1.6" date="2026-12-19">
+  <description>
+    <ul>
+      <li>Support word hit testing in CssTextBackend.</li>
+      <li>Paint inline SVG elements with CssPaintSink::local_vector.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.5" date="2026-12-19">
   <description>
     <ul>

@@ -55,7 +55,7 @@ vectext = { workspace = true, pub = true }
 vecjs = { version = "0.1.3", condition = "feature.js" }
 vecjs-host = { version = "0.1.3", condition = "feature.js" }
 vecsvg = { version = "0.1.2", pub = true, condition = "feature.svg" }
-veccss = { version = "0.1.1", features = ["html"], pub = true, condition = "feature.rich-text" }
+veccss = { version = "0.1.2", features = ["html"], pub = true, condition = "feature.rich-text" }
 rstd-log = { workspace = true }
 rstd-macro = { workspace = true }
 rstd-std = { workspace = true, pub = true }
