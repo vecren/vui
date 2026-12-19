@@ -77,8 +77,8 @@ struct Application::Execution {
     ThreadedFrames frames;
     SessionRunner<ThreadedFrames> runner;
 
-    Execution(UiSession &session, Option<FrameWaker> waker, gpu::DrawOptions draw, bool diagnostics)
-        : frames(session, true, rstd::move(waker), draw, diagnostics), runner(session, frames, { diagnostics }) {}
+    Execution(UiSession &session, bool windowed, Option<FrameWaker> waker, gpu::DrawOptions draw, bool diagnostics)
+        : frames(session, windowed, rstd::move(waker), draw, diagnostics), runner(session, frames, { diagnostics }) {}
 };
 
 Application::Application() = default;
@@ -103,6 +103,10 @@ auto Application::observe_impl(detail::RunObserver callbacks) -> Option<Observat
 auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> {
     if (opened_ || finished_)
         return Err(gpu::Error { gpu::Stage::State });
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (options.embed_socket)
+        return open_embedded(options);
+#endif
     auto opened = window_.open(options.title, options.width, options.height, options.backend, options.decoration, options.client_shadow, options.client_corner_radius, options.transparency, options.app_id, options.icon.rasterize ? WindowIcon {} : options.icon);
     if (opened.is_err())
         return opened;
@@ -116,6 +120,44 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
     if (options.icon.rasterize)
         window_.set_gpu_icon(options.icon, renderer_);
 #endif
+    return start(options, true);
+}
+
+auto Application::open_embedded(const ApplicationOptions &options) -> Result<empty, gpu::Error> {
+#if defined(__linux__) && !defined(__ANDROID__)
+    auto opened = window_.open_embedded(options.embed_socket);
+    if (opened.is_err())
+        return opened;
+    vrento::vulkan::Extension extensions[] { { true, "VK_KHR_external_memory_fd"_str },
+                                             { true, "VK_EXT_external_memory_dma_buf"_str },
+                                             { false, "VK_EXT_image_drm_format_modifier"_str } };
+    vrento::vulkan::DeviceSessionOptions device;
+    device.device_extensions = slice<vrento::vulkan::Extension>::from_raw_parts(extensions, usize(3));
+    device.validation = options.validation;
+    auto created = vrento::vulkan::DeviceSession::create(device, None(), Some(memory_allocator(MemoryKind::VulkanHost)), memory_allocator(MemoryKind::RenderCache));
+    if (created.is_err()) {
+        window_.close();
+        return Err(gpu::Error::session(created.unwrap_err()));
+    }
+    auto session = created.unwrap();
+    auto output = window_.make_embedded_output(vrento::vulkan::DeviceSession(session));
+    auto initialized = renderer_.initialize(rstd::move(session), options.readback);
+    if (initialized.is_ok())
+        initialized = renderer_.set_output(rstd::move(output));
+    if (initialized.is_err()) {
+        (void)renderer_.shutdown(5'000'000'000);
+        window_.close();
+        return initialized;
+    }
+    return start(options, false);
+#else
+    (void)options;
+    return Err(gpu::Error { gpu::Stage::Unsupported });
+#endif
+}
+
+auto Application::start(const ApplicationOptions &opened, bool windowed) -> Result<empty, gpu::Error> {
+    auto options = opened;
     auto connected = connect_session(window_, session_);
     if (connected.is_err()) {
         (void)renderer_.shutdown(5'000'000'000);
@@ -130,7 +172,7 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
         else if (value == "uniform"_str)
             options.draw.glyph_coverage = gpu::GlyphCoverageMode::UniformContrast;
     }
-    execution_ = Some(Box<Execution>::make(session_, window_.make_waker(detail::WindowWake::Renderer), options.draw, options.diagnostics));
+    execution_ = Some(Box<Execution>::make(session_, windowed, window_.make_waker(detail::WindowWake::Renderer), options.draw, options.diagnostics));
     (*execution_)->frames.set_frame_interval(frame_interval_ns_);
     (void)(*execution_)->frames.set_present_mode(presentation_);
     opened_ = true;

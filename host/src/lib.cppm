@@ -15,6 +15,7 @@ export import :android_application;
 #else
 export import :window;
 export import :application;
+export import :embed_protocol;
 #endif
 #if LITO_FEAT_DEBUG
 export import :debug;

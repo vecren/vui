@@ -96,6 +96,7 @@ struct Window::Impl {
     WindowBackend selected { WindowBackend::Automatic };
     Option<detail::WindowOwner<detail::WaylandWindow>> wayland;
     Option<detail::WindowOwner<detail::X11Window>> x11;
+    Option<detail::WindowOwner<detail::EmbeddedWindow>> embedded;
     Option<rstd::sync::Arc<WakeState>> wake;
     Option<Box<detail::LinuxPortal>> portal;
     // Wayland exports the parent asynchronously on the window event queue.
@@ -119,6 +120,9 @@ struct Window::Impl {
             return (*wayland)->portal_parent();
         if (x11)
             return Ok(Some(rstd::format("x11:{:x}", (*x11)->window())));
+        // The embedder's window is not known; portals accept an empty parent.
+        if (embedded)
+            return Ok(Some(String::make(""_str)));
         return Err(DesktopPortalError::Unavailable);
     }
     auto request_portal(PortalRequest request) -> Result<empty, DesktopPortalError> {
@@ -176,7 +180,8 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
                   ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *app_id,
                   WindowIcon icon)
     -> Result<empty, gpu::Error> {
-    if (impl_->wayland.is_some() || impl_->x11.is_some() || !title || !width || !height || width > 32768 ||
+    if (impl_->wayland.is_some() || impl_->x11.is_some() || impl_->embedded.is_some() || !title || !width ||
+        !height || width > 32768 ||
         height > 32768 || unsigned(backend) > unsigned(WindowBackend::X11) ||
         unsigned(decoration) > unsigned(WindowDecoration::Frameless) ||
         unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||
@@ -227,6 +232,38 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     impl_->observed_display_revision = 0;
     return Ok(empty {});
 }
+auto Window::open_embedded(const char *socket) -> Result<empty, gpu::Error> {
+    if (impl_->wayland.is_some() || impl_->x11.is_some() || impl_->embedded.is_some() || !socket)
+        return Err(gpu::Error { gpu::Stage::State });
+    auto wake_fd = ffi::eventfd(0, ffi::event_flags);
+    if (wake_fd < 0)
+        return Err(gpu::Error { gpu::Stage::Surface });
+    auto wake = rstd::sync::Arc<WakeState>::make(wake_fd);
+    auto window = detail::WindowOwner<detail::EmbeddedWindow>();
+    if (!window->open(socket))
+        return Err(gpu::Error { gpu::Stage::Surface });
+    // Frames need a size, so the first Configure completes opening.
+    auto started = rstd::time::Instant::now();
+    while (!window->configured()) {
+        if (window->close_requested() || window->wait_for_events(100, wake->fd, false).is_err() ||
+            started.elapsed().as_millis().to_primitive() > 10'000)
+            return Err(gpu::Error { gpu::Stage::Surface });
+    }
+    impl_->embedded = Some(rstd::move(window));
+    impl_->selected = WindowBackend::Embedded;
+    impl_->wake = Some(rstd::move(wake));
+    impl_->observed_revision = 0;
+    impl_->observed_display_revision = 0;
+    return Ok(empty {});
+}
+auto Window::make_embedded_output(vrento::vulkan::DeviceSession session) -> Option<vrento::ExSwapchainOwner> {
+    if (impl_->embedded.is_none())
+        return None();
+    auto link = (*impl_->embedded)->link();
+    if (link.is_none())
+        return None();
+    return Some(detail::make_embed_output(rstd::move(session), rstd::move(*link)));
+}
 void Window::close() {
     impl_->pending_portal.clear();
     impl_->desktop_events.clear();
@@ -238,8 +275,11 @@ void Window::close() {
         (*impl_->x11)->deactivate();
     if (impl_->wayland.is_some())
         (*impl_->wayland)->deactivate();
+    if (impl_->embedded.is_some())
+        (*impl_->embedded)->deactivate();
     impl_->wayland = None();
     impl_->x11 = None();
+    impl_->embedded = None();
     impl_->selected = WindowBackend::Automatic;
     impl_->actual_transparency = None();
 }
@@ -264,6 +304,8 @@ auto Window::set_chrome_regions(slice<WindowChromeRegion> regions, Serial genera
 auto Window::configured() const -> bool {
     if (impl_->wayland.is_some())
         return (*impl_->wayland)->configured();
+    if (impl_->embedded.is_some())
+        return (*impl_->embedded)->configured();
     return impl_->x11.is_some() && (*impl_->x11)->window() != 0;
 }
 auto Window::actual_transparency() const -> Option<WindowTransparency> {
@@ -282,6 +324,8 @@ auto Window::synchronize() -> Result<empty, gpu::Error> {
         auto &native = *impl_->x11;
         if (native->synchronize().is_ok())
             return Ok(empty {});
+    } else if (impl_->embedded.is_some()) {
+        return Ok(empty {});
     }
     return Err(gpu::Error { gpu::Stage::Surface });
 }
@@ -358,6 +402,9 @@ auto Window::capture(PointerKind kind, bool enabled) -> NativeCaptureResult {
         return (*impl_->x11)->capture(enabled);
     if (impl_->wayland.is_some())
         return (*impl_->wayland)->input().capture(enabled);
+    // The embedder's pointer grab already follows a pressed button.
+    if (impl_->embedded.is_some())
+        return NativeCaptureResult::Succeeded;
     return NativeCaptureResult::Failed;
 }
 void Window::set_pointer_cursor(Option<PointerCursorState> state) {
@@ -365,12 +412,16 @@ void Window::set_pointer_cursor(Option<PointerCursorState> state) {
         (*impl_->wayland)->input().set_pointer_cursor(state);
     if (impl_->x11)
         (*impl_->x11)->set_pointer_cursor(state);
+    if (impl_->embedded)
+        (*impl_->embedded)->set_pointer_cursor(state);
 }
 auto Window::set_text_input(Option<TextInputState> state) -> NativeTextInputResult {
     if (impl_->wayland.is_some())
         return (*impl_->wayland)->input().set_text_input(rstd::move(state));
     if (impl_->x11.is_some())
         return (*impl_->x11)->set_text_input(rstd::move(state));
+    if (impl_->embedded.is_some())
+        return (*impl_->embedded)->set_text_input(rstd::move(state));
     return state.is_some() ? NativeTextInputResult::Failed : NativeTextInputResult::Succeeded;
 }
 auto Window::request_clipboard(Serial id) -> Result<empty, ClipboardError> {
@@ -413,6 +464,8 @@ auto Window::logical_size() const -> Option<Size> {
         return Some(Size { Scalar((*impl_->wayland)->width()), Scalar((*impl_->wayland)->height()) });
     if (impl_->x11.is_some() && (*impl_->x11)->window())
         return Some(Size { Scalar((*impl_->x11)->width()), Scalar((*impl_->x11)->height()) });
+    if (impl_->embedded.is_some())
+        return (*impl_->embedded)->logical_size();
     return None();
 }
 auto Window::set_minimum_size(Index width, Index height) -> Result<empty, gpu::Error> {
@@ -426,6 +479,9 @@ auto Window::set_minimum_size(Index width, Index height) -> Result<empty, gpu::E
         return Ok(empty {});
     }
     if (impl_->x11.is_some() && (*impl_->x11)->set_minimum_size(width, height).is_ok())
+        return Ok(empty {});
+    // The embedder lays out the embedded area.
+    if (impl_->embedded.is_some())
         return Ok(empty {});
     return Err(gpu::Error { gpu::Stage::State });
 }
@@ -574,6 +630,10 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
         auto result = (*impl_->x11)->wait_for_events(timeout, wake->fd, impl_->observed_display_revision, redraw);
         if (result.is_err())
             return Err(result.unwrap_err());
+    } else if (impl_->embedded.is_some()) {
+        auto result = (*impl_->embedded)->wait_for_events(timeout, wake->fd, redraw);
+        if (result.is_err())
+            return Err(result.unwrap_err());
     } else {
         return Err(gpu::Error { gpu::Stage::State });
     }
@@ -586,6 +646,12 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
         auto &native = *impl_->wayland;
         if (native->failed())
             return Err(gpu::Error { gpu::Stage::Surface });
+        revision = native->revision();
+        close_requested = native->close_requested();
+        input = native->take_input();
+        dropped = native->take_dropped_input();
+    } else if (impl_->embedded.is_some()) {
+        auto &native = *impl_->embedded;
         revision = native->revision();
         close_requested = native->close_requested();
         input = native->take_input();
@@ -604,8 +670,9 @@ auto Window::wait(Index milliseconds) -> Result<WindowEvents, gpu::Error> {
                                                      : Serial {};
     redraw = redraw || display_revision != impl_->observed_display_revision;
     impl_->observed_display_revision = display_revision;
-    const auto surface = impl_->wayland ? (*impl_->wayland)->surface_info()
-                                        : (*impl_->x11)->surface_info();
+    const auto surface = impl_->wayland    ? (*impl_->wayland)->surface_info()
+                         : impl_->embedded ? (*impl_->embedded)->surface_info()
+                                           : (*impl_->x11)->surface_info();
     return Ok(WindowEvents {
         rstd::move(input),
         surface,
@@ -639,6 +706,8 @@ auto Window::pixel_extent() const -> VkExtent2D {
         return (*impl_->wayland)->buffer_extent();
     if (impl_->x11.is_some())
         return (*impl_->x11)->buffer_extent();
+    if (impl_->embedded.is_some())
+        return (*impl_->embedded)->buffer_extent();
     return {};
 }
 auto Window::preferred_composite_alpha() const -> VkCompositeAlphaFlagBitsKHR {

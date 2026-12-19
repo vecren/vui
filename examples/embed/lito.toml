@@ -1,0 +1,22 @@
+[package]
+name = "vui-embed-example"
+version.workspace = true
+license.workspace = true
+target = { os = ["linux"] }
+
+[[bin]]
+name = "vui-embed-viewer"
+sources = ["viewer.cpp"]
+link-stdlib = false
+
+[dependencies]
+vui-host = { workspace = true }
+rstd-std = { workspace = true }
+rstd-nostd = { workspace = true, usage = "link" }
+
+[external-dependencies.pkg-config]
+wayland-client = { module = "wayland-client" }
+xkbcommon = { module = "xkbcommon" }
+
+[build-tools.wayland-scanner]
+path = "wayland-scanner"

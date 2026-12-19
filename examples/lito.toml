@@ -1,7 +1,7 @@
 [workspace]
 name = "vui-examples"
-members = ["common", "gallery", "2048", "interaction", "composition", "js", "canvas"]
-default-members = ["common", "gallery", "2048", "interaction", "composition", "js"]
+members = ["common", "gallery", "2048", "interaction", "composition", "js", "canvas", "embed"]
+default-members = ["common", "gallery", "2048", "interaction", "composition", "js", "embed"]
 
 [workspace.package]
 version = "0.1.0"
