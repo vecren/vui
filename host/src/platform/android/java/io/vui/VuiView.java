@@ -195,10 +195,16 @@ public final class VuiView extends SurfaceView implements SurfaceHolder.Callback
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (handle != 0) accessibility.attach();
+        if (handle == 0) return;
+        accessibility.attach();
+        // A view added after the window gained focus may miss the original callbacks.
+        nativeFocus(handle, isFocused());
+        nativeWindowFocus(handle, hasWindowFocus());
+        schedulePump();
     }
 
     @Override protected void onDetachedFromWindow() {
+        if (handle != 0) nativeWindowFocus(handle, false);
         accessibility.detach();
         super.onDetachedFromWindow();
     }

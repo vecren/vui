@@ -14,6 +14,7 @@ import android.window.OnBackInvokedDispatcher;
 
 public class VuiActivity extends Activity {
     private VuiView view;
+    private boolean resumed;
     private OnBackInvokedCallback backCallback;
 
     @Override
@@ -21,9 +22,19 @@ public class VuiActivity extends Activity {
         super.onCreate(state);
         getWindow().requestFeature(Window.FEATURE_NO_TITLE);
         enableEdgeToEdge();
+        onCreateContent();
+    }
+
+    protected void onCreateContent() {
+        attachVuiView();
+    }
+
+    protected final void attachVuiView() {
+        if (view != null) return;
         view = new VuiView(this);
         if (getIntent().getBooleanExtra("vui.diagnostics", false)) view.setDiagnosticsEnabled(true);
         setContentView(view);
+        if (resumed) view.setActive(true);
     }
 
     @SuppressWarnings("deprecation")
@@ -57,11 +68,13 @@ public class VuiActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         if (view != null) view.setActive(true);
     }
 
     @Override
     protected void onPause() {
+        resumed = false;
         if (view != null) {
             view.cancelBackGesture();
             view.setActive(false);
@@ -69,13 +82,20 @@ public class VuiActivity extends Activity {
         super.onPause();
     }
 
+    protected final void detachVuiView() {
+        if (view == null) return;
+        setBackEnabled(false);
+        view.cancelBackGesture();
+        if (resumed) view.setActive(false);
+        view.close();
+        if (view.getParent() instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup) view.getParent()).removeView(view);
+        view = null;
+    }
+
     @Override
     protected void onDestroy() {
-        setBackEnabled(false);
-        if (view != null) {
-            view.close();
-            view = null;
-        }
+        detachVuiView();
         super.onDestroy();
     }
 
