@@ -159,7 +159,7 @@ struct TextAdapter {
         auto width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width));
         if (minimum)
             width = Some(Scalar(0));
-        auto laid_out = document.shape_text({
+        TextRequest shape {
             .text = request.text,
             .family = base_family,
             .size = request.style.font_size,
@@ -178,7 +178,9 @@ struct TextAdapter {
             .weight = Some(unsigned(request.style.font_weight)),
             .fallback_families = request.style.font_fallbacks,
             .overflow_alignment = Some(text_alignment(request, true)),
-        });
+        };
+        const bool ellipsis = request.text_overflow == veccss::TextOverflow::Ellipsis;
+        auto laid_out = document.shape_text(ellipsis ? TextRequest(shape) : rstd::move(shape));
         if (!laid_out)
             return Err(veccss::Error::Backend);
         auto layout = laid_out.unwrap();
@@ -252,11 +254,35 @@ struct TextAdapter {
         };
         if (!append_boxes(request.links, result.links, false) || !append_boxes(request.inlines, result.inlines, true))
             return Err(veccss::Error::Backend);
+        // Scroll extents and inline boxes describe the full line even when its paint is elided.
+        if (ellipsis && layout.lines().len() == usize(1) && layout.lines()[usize()].logical.width > request.width) {
+            shape.max_lines = 1;
+            shape.overflow = vectext::TextOverflow::EllipsisIfSuffixExceedsWidth;
+            shape.alignment = text_alignment(request, true);
+            auto visible = document.shape_text(rstd::move(shape));
+            if (!visible)
+                return Err(veccss::Error::Backend);
+            if (!visible->lines().is_empty() && visible->lines()[usize()].byte_end > 0)
+                layout = visible.unwrap();
+        }
         result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap() }));
         return Ok(rstd::move(result));
     }
 };
 
+}
+
+void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect> viewport,
+                              Option<ref<veccss::Layout::FramePaint>> frames,
+                              Option<ref<veccss::Layout::BorderPaint>> borders) const {
+    using Clips = veccss::Layout::ClipPaint;
+    const auto push = [&](const veccss::RoundedClip &clip) {
+        canvas.save();
+        canvas.clip(Shape::rounded_rect(rich_text_detail::canvas_rect(clip.bounds), clip.radius));
+    };
+    const auto pop = [&] { canvas.restore(); };
+    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders,
+                 Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }));
 }
 
 namespace rstd {
@@ -279,15 +305,21 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
     if (!data)
         return;
     auto &canvas = self().canvas;
+    const auto scale = paragraph.paint_scale;
+    if (paragraph.clip || scale != 1)
+        canvas.save();
+    if (scale != 1) {
+        canvas.transform({ scale, 0, 0, scale, point.x, point.y });
+        point = {};
+    }
     if (paragraph.clip) {
         auto clip = canvas_rect(*paragraph.clip);
         clip.x += point.x;
         clip.y += point.y;
-        canvas.save();
         canvas.clip(vui::Shape::rectangle(clip));
     }
     canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations), vui::TextInlineImages((*data)->inline_images));
-    if (paragraph.clip)
+    if (paragraph.clip || scale != 1)
         canvas.restore();
 }
 
@@ -498,7 +530,7 @@ struct RichTextPaint {
             return None();
         };
         const CssPaintSink adapter { canvas, Some(CssPaintSink::ImageLookup::from_ref(lookup).as_ref()) };
-        (*view->placed)->paint(dyn<veccss::PaintSink>::from_ref(adapter).as_ref(), Some(veccss::Rect { 0, 0, content.width, content.height }));
+        adapter.paint(**view->placed, Some(veccss::Rect { 0, 0, content.width, content.height }));
         canvas.restore();
         return Ok(empty {});
     }
