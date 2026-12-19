@@ -24,11 +24,11 @@ inherits = "release"
 lto = false
 
 [workspace.dependencies]
-vui = "0.1.3"
-vui-compose-metadata = "0.1.3"
-vui-compose-plugin = "0.1.3"
-vui-render = "0.1.3"
-vui-host = "0.1.3"
+vui = { version = "0.1.3", path = "core" }
+vui-compose-metadata = { version = "0.1.3", path = "plugin/metadata" }
+vui-compose-plugin = { version = "0.1.3", path = "plugin" }
+vui-render = { version = "0.1.3", path = "render" }
+vui-host = { version = "0.1.3", path = "host" }
 bindgento = "0.1.0"
 rstd-std = { version = "0.1.22" }
 rstd-macro = { version = "0.1.22" }
