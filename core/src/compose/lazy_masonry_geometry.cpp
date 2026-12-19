@@ -15,24 +15,24 @@ auto LazyMasonryGeometry::priority(Index index) -> Index {
 
 void LazyMasonryGeometry::update(Index index) {
     auto &node = at(index);
-    node.sum = sum(node.left) + node.delta + sum(node.right);
+    node.sum = sum(node.left) + node.value + sum(node.right);
 }
 
-auto LazyMasonryGeometry::correct(Index root, Index item, Scalar delta) -> Index {
+auto LazyMasonryGeometry::correct(Index root, Index item, Contribution value) -> Index {
     if (root == none) {
         const auto index = Index(corrections_.len().to_primitive());
-        corrections_.push(Correction { .item = item, .delta = delta, .sum = delta });
+        corrections_.push(Correction { .item = item, .value = value, .sum = value });
         return index;
     }
     if (at(root).item == item) {
-        at(root).delta = delta;
+        at(root).value = value;
         update(root);
         return root;
     }
     const auto left = item < at(root).item;
     const auto side = left ? &Correction::left : &Correction::right;
     const auto other = left ? &Correction::right : &Correction::left;
-    const auto child = correct(at(root).*side, item, delta);
+    const auto child = correct(at(root).*side, item, value);
     at(root).*side = child;
     if (priority(at(child).item) < priority(at(root).item)) {
         update(root);
@@ -46,32 +46,30 @@ auto LazyMasonryGeometry::correct(Index root, Index item, Scalar delta) -> Index
 }
 
 void LazyMasonryGeometry::record(Index item, const Measurement &value) {
-    // Unmeasured entries are implicit. Each lane stores only deviations from its estimated stride.
+    // Keep measured strides independent of the width-dependent estimate for unmeasured items.
     const auto estimated_lane = item % lane_count();
-    auto &root = roots_[usize(value.lane)];
-    if (value.lane == estimated_lane) {
-        root = correct(root, item, value.extent - estimate_);
-    } else {
+    if (value.lane != estimated_lane) {
         auto &previous = roots_[usize(estimated_lane)];
-        previous = correct(previous, item, -(estimate_ + spacing_));
-        root = correct(root, item, value.extent + spacing_);
+        previous = correct(previous, item, { .replaced = 1 });
     }
+    auto &root = roots_[usize(value.lane)];
+    root = correct(root, item, { value.extent + spacing_, Index(value.lane == estimated_lane) });
 }
 
 auto LazyMasonryGeometry::lane_prefix(Index lane, Index item) const -> Scalar {
     const auto estimated_items = item > lane ? (item - lane - 1) / lane_count() + 1 : Index {};
-    auto prefix = Scalar(estimated_items) * (estimate_ + spacing_);
+    Contribution prefix;
     auto root = roots_[usize(lane)];
     while (root != none) {
         const auto &node = at(root);
         if (node.item >= item)
             root = node.left;
         else {
-            prefix += sum(node.left) + node.delta;
+            prefix = prefix + sum(node.left) + node.value;
             root = node.right;
         }
     }
-    return prefix;
+    return prefix.measured + Scalar(estimated_items - prefix.replaced) * (estimate_ + spacing_);
 }
 
 auto LazyMasonryGeometry::shortest_before(Index item) const -> Index {
@@ -92,7 +90,7 @@ auto LazyMasonryGeometry::configure(Index next, Index lanes, Scalar estimate, Sc
     if (!lanes || !finite(estimate) || estimate <= 0 || !finite(spacing) || spacing < 0 ||
         !finite((estimate + spacing) * Scalar(next)))
         return Err(UiError::InvalidValue);
-    if (lane_count() != lanes || estimate_ != estimate || spacing_ != spacing) {
+    if (lane_count() != lanes || spacing_ != spacing) {
         measured_ = {};
         corrections_.clear();
         roots_.clear();
@@ -136,14 +134,13 @@ auto LazyMasonryGeometry::measure(Index index, Scalar extent) -> Result<bool, Ui
     if (index >= count() || !finite(extent) || extent < 0 ||
         !finite((extent + spacing_) * Scalar(count())))
         return Err(UiError::InvalidValue);
-    const auto before = item(index).unwrap();
     const auto lane = measurement_lane(index);
-    const bool changed = before.extent != extent || before.lane != lane;
     const Measurement value { lane, extent };
-    (void)measured_.insert(index, value);
-    if (changed)
-        record(index, value);
-    return Ok(changed);
+    const auto previous = measured_.insert(index, value);
+    if (previous && previous->extent == extent)
+        return Ok(false);
+    record(index, value);
+    return Ok(previous.is_some() || lane != index % lane_count() || extent != estimate_);
 }
 
 auto LazyMasonryGeometry::item(Index index) const -> Option<MasonryPlacement> {

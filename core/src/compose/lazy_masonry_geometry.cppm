@@ -13,9 +13,16 @@ struct MasonryPlacement {
 
 class LazyMasonryGeometry {
     static constexpr Index none = ~Index {};
+    struct Contribution {
+        Scalar measured {};
+        Index replaced {};
+        auto operator+(Contribution other) const -> Contribution {
+            return { measured + other.measured, replaced + other.replaced };
+        }
+    };
     struct Correction {
         Index item, left { none }, right { none };
-        Scalar delta {}, sum {};
+        Contribution value, sum;
     };
     struct Measurement {
         Index lane;
@@ -30,9 +37,9 @@ class LazyMasonryGeometry {
     static auto priority(Index index) -> Index;
     auto at(Index index) const -> const Correction & { return corrections_[usize(index)]; }
     auto at(Index index) -> Correction & { return corrections_[usize(index)]; }
-    auto sum(Index index) const -> Scalar { return index == none ? 0 : at(index).sum; }
+    auto sum(Index index) const -> Contribution { return index == none ? Contribution {} : at(index).sum; }
     void update(Index index);
-    auto correct(Index root, Index item, Scalar delta) -> Index;
+    auto correct(Index root, Index item, Contribution value) -> Index;
     void record(Index item, const Measurement &value);
     auto lane_prefix(Index lane, Index item) const -> Scalar;
     auto shortest_before(Index item) const -> Index;

@@ -2114,8 +2114,7 @@ class LazyRuntime {
             masonry_lane_anchors_.clear();
         }
         if (!masonry_ || !masonry || grid_ != grid || options_.cross_spacing != options.cross_spacing ||
-            options_.spacing != options.spacing || options_.estimated_extent != options.estimated_extent ||
-            options_.masonry_estimate_aspect_ratio != options.masonry_estimate_aspect_ratio) {
+            options_.spacing != options.spacing) {
             masonry_stable_prefix_ = 0;
         } else if (content_changed) {
             auto prefix = rstd::cmp::min(masonry_stable_prefix_, content.count());
@@ -2571,8 +2570,6 @@ class LazyRuntime {
                 slots_ = rstd::move(slots);
             }
             if (masonry_) {
-                if (cross_ != available || !cross_bounded_)
-                    masonry_stable_prefix_ = 0;
                 masonry_estimate_ = options_.estimated_extent;
                 if (options_.masonry_estimate_aspect_ratio) {
                     const auto mean_width = slots_.extent(0, slots_.count()) -
