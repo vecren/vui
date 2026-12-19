@@ -58,6 +58,8 @@ class X11Window {
     ffi::XlibAppearance appearance_;
     ffi::Colormap colormap_ {};
     ffi::Window window_ {};
+    // Set when the window is created inside a foreign window (XEmbed-style embedding).
+    ffi::Window parent_ {};
     ffi::Atom protocols_ {}, delete_window_ {}, supported_atom_ {}, state_atom_ {}, fullscreen_atom_ {};
     ffi::Atom maximized_horizontal_atom_ {}, maximized_vertical_atom_ {}, move_resize_atom_ {};
     ffi::Atom frame_extents_atom_ {};
@@ -129,8 +131,11 @@ class X11Window {
     auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr,
               WindowDecoration decoration = WindowDecoration::System, const char *app_id = nullptr,
               ClientShadow shadow = ClientShadow::Default, Scalar corner_radius = 0,
-              WindowTransparency transparency = WindowTransparency::Default)
+              WindowTransparency transparency = WindowTransparency::Default, ffi::Window parent = 0)
         -> Result<empty, X11WindowError>;
+    auto embedded() const -> bool { return parent_ != 0; }
+    // Embedded windows do not get focus from a window manager; take it on press.
+    void focus_embedded(rstd::uint32_t time);
     auto resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto position() const -> Option<Point>;

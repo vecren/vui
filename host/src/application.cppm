@@ -19,6 +19,8 @@ struct ApplicationOptions {
     const char *app_id {};
     bool diagnostics {};
     WindowIcon icon;
+    // Native parent window (an X11 window ID) for embedding into another application.
+    Serial embed_parent {};
 };
 struct WindowDriver {
     Window &window;
