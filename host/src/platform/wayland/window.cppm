@@ -219,6 +219,9 @@ class WaylandWindow {
     auto surface_info() const -> SurfaceInfo;
     auto buffer_extent() const -> VkExtent2D;
     void prepare_frame(SurfaceInfo info);
+    auto observes_presentation() -> bool { return connection_.presentation() != nullptr; }
+    auto observe_present(FrameIdentity frame) -> bool;
+    auto poll_observations() -> Vec<gpu::PresentationSample>;
     void accept_frame(SurfaceInfo info);
     void reject_frame(SurfaceInfo info);
     auto frame_opportunity() const -> Option<Serial>;

@@ -754,6 +754,10 @@ auto Window::prepare_presentation(VkCompositeAlphaFlagBitsKHR alpha) -> gpu::Sur
         .present_rejected = Some(native.bind_presentation(&detail::WaylandWindow::reject_frame)),
         .present_accepted = Some(native.bind_presentation(&detail::WaylandWindow::accept_frame)),
     };
+    if (native->observes_presentation()) {
+        preparation.observe_present = Some(native.bind_presentation(&detail::WaylandWindow::observe_present));
+        preparation.poll_observations = Some(native.bind_presentation(&detail::WaylandWindow::poll_observations));
+    }
     if (native->uses_client_appearance() && preferred_composite_alpha() == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) {
         auto changed = native.bind_presentation(&detail::WaylandWindow::composite_alpha_changed);
         preparation.alpha_changed = Some(Box<dyn<rstd::FnMut<void(VkCompositeAlphaFlagBitsKHR)>>>::make(

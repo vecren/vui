@@ -3,6 +3,7 @@ import :platform.wayland.connection;
 import :platform.wayland.ffi;
 import :platform.wayland.input;
 import :platform.wayland.outputs;
+import :platform.wayland.presentation;
 import :desktop;
 import :window;
 import rstd;
@@ -64,6 +65,8 @@ void WaylandConnection::global(void *data, ffi::wl_registry *registry, rstd::uin
         self.input_.bind_cursor(registry, name);
     if (*text == "wl_output"_str)
         self.outputs_.bind(registry, name, version);
+    if (*text == "wp_presentation"_str && self.presentation_)
+        (*self.presentation_)->bind(registry, name);
     if (*text == "zxdg_output_manager_v1"_str)
         self.outputs_.bind_manager(registry, name, version);
     if (*text == "wp_fractional_scale_manager_v1"_str && !self.fractional_) {
@@ -99,6 +102,8 @@ void WaylandConnection::removed(void *data, ffi::wl_registry *, rstd::uint32_t n
     auto &self = *static_cast<WaylandConnection *>(data);
     self.outputs_.remove_manager(name);
     self.outputs_.remove(name);
+    if (self.presentation_)
+        (*self.presentation_)->remove(name);
     self.input_.remove(name);
     if (self.activation_ && self.activation_name_ == name)
         self.clear_activation();
@@ -222,6 +227,9 @@ auto WaylandConnection::open(const char *name) -> Result<empty, WaylandConnectio
     display_ = ffi::wl_display_connect(name);
     if (!display_)
         return fail(WaylandConnectionError::Connect);
+    const auto observe = rstd::env::var("VUI_WAYLAND_PRESENTATION"_str);
+    if (observe && observe->as_str() == "1"_str)
+        presentation_ = Some(Box<WaylandPresentation>::make());
     registry_ = ffi::wl_display_get_registry(display_);
     if (!registry_ || ffi::wl_registry_add_listener(registry_, &registry_listener_, this) != 0)
         return fail(WaylandConnectionError::Registry);
@@ -235,6 +243,7 @@ auto WaylandConnection::open(const char *name) -> Result<empty, WaylandConnectio
 }
 
 void WaylandConnection::close() {
+    presentation_ = None();
     input_.close();
     outputs_.close();
     clear_activation();

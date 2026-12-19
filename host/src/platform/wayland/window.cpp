@@ -2,6 +2,7 @@ module vui.host;
 import :platform.wayland.window;
 import :platform.window_owner;
 import :platform.wayland.connection;
+import :platform.wayland.presentation;
 import :platform.wayland.resize_border;
 import :platform.wayland.toplevel_icon;
 import :platform.linux.poll;
@@ -512,7 +513,20 @@ void WaylandWindow::prepare_frame(SurfaceInfo info) {
     }
 }
 
+auto WaylandWindow::observe_present(FrameIdentity frame) -> bool {
+    auto pacing = frame_pacing_.lock().unwrap();
+    if (pacing->generation && pacing->generation != frame.surface_generation)
+        return false;
+    return connection_.presentation()->request(surface_, frame);
+}
+
+auto WaylandWindow::poll_observations() -> Vec<gpu::PresentationSample> {
+    return connection_.presentation()->poll();
+}
+
 void WaylandWindow::accept_frame(SurfaceInfo info) {
+    if (auto feedback = connection_.presentation())
+        feedback->finish(true);
     auto geometry = committed_geometry_.lock().unwrap();
     if (info.presentation) {
         const auto insets = info.presentation->insets;
@@ -526,6 +540,8 @@ void WaylandWindow::accept_frame(SurfaceInfo info) {
 
 void WaylandWindow::reject_frame(SurfaceInfo info) {
     auto pacing = frame_pacing_.lock().unwrap();
+    if (auto feedback = connection_.presentation())
+        feedback->finish(false);
     if (pacing->generation && pacing->generation == info.generation && pacing->callback)
         pacing->rejected = true;
 }
@@ -853,7 +869,8 @@ auto WaylandWindow::set_minimum_size(rstd::uint32_t width, rstd::uint32_t height
     if (!manages_surface_geometry()) {
         auto pacing = frame_pacing_.lock().unwrap();
         // Leave pending frame callbacks for the WSI buffer commit.
-        if (!pacing->callback)
+        auto feedback = connection_.presentation();
+        if (!pacing->callback && !(feedback && feedback->committing()))
             ffi::wl_surface_commit(surface_);
         else
             configure_redraw_ = true;

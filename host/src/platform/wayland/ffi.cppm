@@ -1,4 +1,5 @@
 module;
+#include <time.h>
 #include <wayland-client-core.h>
 
 namespace ffi {
@@ -65,6 +66,8 @@ static auto vui_wayland_api() -> const WaylandFunctions &;
 #define wp_fractional_scale_v1_interface vui_wp_fractional_scale_v1_interface
 #define wp_viewporter_interface vui_wp_viewporter_interface
 #define wp_viewport_interface vui_wp_viewport_interface
+#define wp_presentation_interface vui_wp_presentation_interface
+#define wp_presentation_feedback_interface vui_wp_presentation_feedback_interface
 #define zxdg_output_manager_v1_interface vui_zxdg_output_manager_v1_interface
 #define zxdg_output_v1_interface vui_zxdg_output_v1_interface
 #define zxdg_decoration_manager_v1_interface vui_zxdg_decoration_manager_v1_interface
@@ -137,6 +140,11 @@ extern "C" {
 #include <viewporter-protocol.inc>
 #undef types
 
+#include <presentation-time-client-protocol.h>
+#define types vui_presentation_time_types
+#include <presentation-time-protocol.inc>
+#undef types
+
 #include <tablet-v2-client-protocol.h>
 #define types vui_tablet_v2_types
 #include <tablet-v2-protocol.inc>
@@ -206,6 +214,8 @@ inline constexpr auto alias_WL_TOUCH_RELEASE_SINCE_VERSION = WL_TOUCH_RELEASE_SI
 #undef wp_fractional_scale_v1_interface
 #undef wp_viewporter_interface
 #undef wp_viewport_interface
+#undef wp_presentation_interface
+#undef wp_presentation_feedback_interface
 #undef zxdg_output_manager_v1_interface
 #undef zxdg_output_v1_interface
 #undef zxdg_decoration_manager_v1_interface
@@ -735,6 +745,24 @@ void rectangle(::zwp_text_input_v3 *t, int32_t x, int32_t y, int32_t w, int32_t 
     ::zwp_text_input_v3_set_cursor_rectangle(t, x, y, w, h);
 }
 void commit(::zwp_text_input_v3 *t) { ::zwp_text_input_v3_commit(t); }
+
+using ::wp_presentation;
+using ::wp_presentation_listener;
+using ::wp_presentation_feedback_listener;
+using PresentationFeedback = struct ::wp_presentation_feedback;
+inline constexpr auto monotonic_clock = CLOCK_MONOTONIC;
+inline const auto &wp_presentation_interface = ::vui_wp_presentation_interface;
+auto add_listener(wp_presentation *manager, const wp_presentation_listener *listener, void *data) -> int {
+    return ::wp_presentation_add_listener(manager, listener, data);
+}
+auto presentation_feedback(wp_presentation *manager, wl_surface *surface) -> PresentationFeedback * {
+    return ::wp_presentation_feedback(manager, surface);
+}
+auto add_listener(PresentationFeedback *feedback, const wp_presentation_feedback_listener *listener, void *data) -> int {
+    return ::wp_presentation_feedback_add_listener(feedback, listener, data);
+}
+void destroy(PresentationFeedback *feedback) { ::wp_presentation_feedback_destroy(feedback); }
+void destroy_manager(wp_presentation *manager) { ::wp_presentation_destroy(manager); }
 
 using ::wp_fractional_scale_manager_v1;
 inline const auto &wp_fractional_scale_manager_v1_interface = ::vui_wp_fractional_scale_manager_v1_interface;

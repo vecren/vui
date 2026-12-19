@@ -97,11 +97,19 @@ struct Pixels {
 };
 using SurfaceLifetime = vrento::vulkan::SurfaceLifetime;
 using NativeSurface = vrento::vulkan::SessionSurface;
+struct PresentationSample {
+    FrameIdentity frame;
+    bool presented {};
+    // Set only when the presentation timestamp shares the platform monotonic clock.
+    Option<Serial> presented_ns;
+};
 struct SurfacePreparation {
     Option<Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>> before_present;
     Option<Box<dyn<rstd::FnMut<void(VkCompositeAlphaFlagBitsKHR)>>>> alpha_changed;
     Option<Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>> present_rejected;
     Option<Box<dyn<rstd::FnMut<void(SurfaceInfo)>>>> present_accepted;
+    Option<Box<dyn<rstd::FnMut<bool(FrameIdentity)>>>> observe_present;
+    Option<Box<dyn<rstd::FnMut<Vec<PresentationSample>()>>>> poll_observations;
 };
 class SurfaceHost {
   public:
@@ -140,12 +148,8 @@ struct PresentResult {
     PresentStatus status {};
     bool timing_pending {};
     Option<PresentDamage> damage;
-};
-struct PresentationSample {
-    FrameIdentity frame;
-    bool presented {};
-    // Set only when the presentation timestamp shares the platform monotonic clock.
-    Option<Serial> presented_ns;
+    // A passive observation must never add a dependency to frame scheduling.
+    bool observation_pending {};
 };
 struct TextCacheLimits {
     // Coverage and color atlases each have their own budget.

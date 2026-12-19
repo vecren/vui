@@ -29,10 +29,10 @@ class WindowOwner {
     }
 
     // A presentation callback retains the storage for its specific operation.
-    template <class Arg>
-    auto bind_presentation(void (T::*operation)(Arg)) const -> Box<dyn<rstd::FnMut<void(Arg)>>> {
-        return Box<dyn<rstd::FnMut<void(Arg)>>>::make([storage = storage_.clone(), operation](Arg value) {
-            (storage->window.*operation)(rstd::move(value));
+    template <class R, class... Args>
+    auto bind_presentation(R (T::*operation)(Args...)) const -> Box<dyn<rstd::FnMut<R(Args...)>>> {
+        return Box<dyn<rstd::FnMut<R(Args...)>>>::make([storage = storage_.clone(), operation](Args... args) {
+            return (storage->window.*operation)(rstd::move(args)...);
         });
     }
 };

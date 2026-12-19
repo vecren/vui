@@ -2,6 +2,7 @@ module vui.host:platform.wayland.connection;
 import :platform.wayland.ffi;
 import :platform.wayland.input;
 import :platform.wayland.outputs;
+import :platform.wayland.presentation;
 import :desktop;
 import :window;
 import rstd;
@@ -43,6 +44,7 @@ class WaylandConnection {
     bool listener_failed_ {};
     WaylandInput input_;
     WaylandOutputs outputs_;
+    Option<Box<WaylandPresentation>> presentation_;
 
     static void ping(void *, ffi::xdg_wm_base *shell, rstd::uint32_t serial) { ffi::xdg_wm_base_pong(shell, serial); }
     static void global(void *data, ffi::wl_registry *registry, rstd::uint32_t name, const char *interface,
@@ -88,6 +90,7 @@ class WaylandConnection {
     auto input() -> WaylandInput & { return input_; }
     auto outputs() -> WaylandOutputs & { return outputs_; }
     auto outputs() const -> const WaylandOutputs & { return outputs_; }
+    auto presentation() -> WaylandPresentation * { return presentation_ ? &**presentation_ : nullptr; }
     void set_scaling_callback(void *sink, void (*callback)(void *)) {
         scaling_sink_ = sink;
         scaling_changed_ = callback;

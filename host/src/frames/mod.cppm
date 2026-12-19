@@ -137,6 +137,7 @@ class FrameExecutor {
         FrameIdentity frame;
         Serial request, submission, queued_ns;
         Option<Serial> platform_frame_id;
+        bool passive {};
     };
     Backend &renderer_;
     bool windowed_;
@@ -172,8 +173,13 @@ class FrameExecutor {
         return windowed_ && generation_ && frame.surface_generation != generation_;
     }
     auto presentation_limited() const -> bool {
-        return paced_ && !feedback_delayed_ && presentation_ == gpu::PresentMode::Fifo &&
-               presentations_.len() >= usize(2);
+        if (!paced_ || feedback_delayed_ || presentation_ != gpu::PresentMode::Fifo || presentations_.len() < usize(2))
+            return false;
+        unsigned active {};
+        for (const auto &pending : presentations_)
+            if (!pending.passive && ++active == 2)
+                return true;
+        return false;
     }
     void observe_presentation(const PendingPresentation &pending, bool presented, Option<Serial> presented_ns) {
         FrameEvent event { pending.request, FrameEventType::PresentationComplete, Some(FrameIdentity(pending.frame)), pending.submission };
@@ -189,7 +195,8 @@ class FrameExecutor {
                     if (pending.frame != sample.frame)
                         return true;
                     observe_presentation(pending, sample.presented, sample.presented_ns);
-                    feedback_delayed_ = !sample.presented;
+                    if (!pending.passive)
+                        feedback_delayed_ = !sample.presented;
                     return false;
                 });
             }
@@ -199,7 +206,8 @@ class FrameExecutor {
                 if (now < pending.queued_ns || now - pending.queued_ns < feedback_timeout_ns)
                     return true;
                 observe_presentation(pending, false, {});
-                feedback_delayed_ = true;
+                if (!pending.passive)
+                    feedback_delayed_ = true;
                 return false;
             });
         }
@@ -321,8 +329,11 @@ class FrameExecutor {
             surface_invalid_ |= status == gpu::PresentStatus::OutOfDate;
             surface_check_ |= status == gpu::PresentStatus::Suboptimal;
             if constexpr (requires { result.timing_pending; }) {
-                if (result.timing_pending)
-                    presentations_.push({ active_->frame, active_->request, active_->submission, *last_submission_ns_, active_->timing.platform_frame_id });
+                bool passive {};
+                if constexpr (requires { result.observation_pending; })
+                    passive = result.observation_pending;
+                if (result.timing_pending || passive)
+                    presentations_.push({ active_->frame, active_->request, active_->submission, *last_submission_ns_, active_->timing.platform_frame_id, passive });
             }
         }
         return Ok(empty {});

@@ -43,6 +43,9 @@ class PresentationTiming {
     void reset();
     void configure(const vrento::vulkan::Device &, bool enabled);
     auto available() const -> bool { return accepting_ && ((get_ext_ && clock_.is_some()) || get_google_); }
+    auto monotonic() const -> bool {
+        return available() && (get_google_ || clock_->type == VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR);
+    }
     void stop_requests() { accepting_ = false; }
     void prepare(VkPresentInfoKHR &, PresentationRequest &, Option<Serial> target_ns);
     void queued(Serial id, FrameIdentity frame);

@@ -5761,8 +5761,6 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
         if (*target_present_ns <= now)
             target_present_ns = None();
     }
-    PresentationRequest request;
-    self.presentation_timing.prepare(info, request, target_present_ns);
     const bool measure_damage = frame.options.measure_damage || frame.options.present_damage_hint;
     Option<PresentDamage> damage;
     bool measure_matches_extent = false;
@@ -5798,11 +5796,18 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
         info.pNext = &regions;
         damage->hinted = true;
     }
+    const auto identity = frame.plan.identity();
+    PresentationRequest request;
+    bool observing {};
     {
         CpuSample present(frame.metric(&FrameTimings::present));
         auto access = self.session->queue_access();
         if (self.surface_preparation.before_present)
             (**self.surface_preparation.before_present)(frame.plan.surface());
+        if (self.surface_preparation.observe_present && !self.presentation_timing.monotonic())
+            observing = (**self.surface_preparation.observe_present)(identity);
+        if (!observing)
+            self.presentation_timing.prepare(info, request, target_present_ns);
         result = device.Dispatch().vkQueuePresentKHR(*self.device().present_queue().handle, &info);
     }
     if ((result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) && self.surface_preparation.present_accepted)
@@ -5823,7 +5828,8 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
     const bool rejected = result == VK_ERROR_OUT_OF_DATE_KHR || timing_queue_full;
     if (timing_queue_full)
         self.presentation_timing.stop_requests();
-    if (rejected && self.surface_preparation.present_rejected)
+    if ((rejected || (observing && result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)) &&
+        self.surface_preparation.present_rejected)
         (**self.surface_preparation.present_rejected)(frame.plan.surface());
     if (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY)
         return Err(Error { Stage::Present, result });
@@ -5844,13 +5850,13 @@ auto Renderer::present_impl(Option<Serial> target_present_ns) -> Result<PresentR
         self.accept_visible_images(frame);
     }
     self.trim_retained_images();
-    const auto identity = frame.plan.identity();
-    const bool timing_pending = request.id && !rejected;
-    if (timing_pending)
+    if (request.id && !rejected)
         self.presentation_timing.queued(request.id, identity);
+    // A native timestamp replacing Vulkan's local clock preserves FIFO backpressure.
+    const bool timing_pending = !rejected && (request.id || (observing && self.presentation_timing.available()));
     if (status != PresentStatus::Queued)
         damage = None();
-    return Ok(PresentResult { identity, status, timing_pending, rstd::move(damage) });
+    return Ok(PresentResult { identity, status, timing_pending, rstd::move(damage), observing && !timing_pending && !rejected });
 }
 auto Renderer::presentation_timing_available() const -> bool {
     return impl_->windowed && impl_->session && impl_->state != Impl::State::Unavailable &&
@@ -5860,7 +5866,11 @@ auto Renderer::poll_presentations() -> Vec<PresentationSample> {
     if (!impl_->windowed || !impl_->session || impl_->state == Impl::State::Unavailable ||
         impl_->state == Impl::State::Closed || impl_->is_lost())
         return {};
-    return impl_->presentation_timing.poll(impl_->device());
+    auto result = impl_->presentation_timing.poll(impl_->device());
+    if (impl_->surface_preparation.poll_observations)
+        for (auto &sample : (**impl_->surface_preparation.poll_observations)())
+            result.push(rstd::move(sample));
+    return result;
 }
 auto Renderer::discard_prepared(Serial timeout_nanoseconds) -> Result<empty, Error> {
     if (impl_->is_lost())

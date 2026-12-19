@@ -11,6 +11,7 @@ local protocols = {
   { "text-input-unstable-v3", "text-input-v3" },
   { "fractional-scale-v1", "fractional-scale-v1" },
   { "viewporter", "viewporter" },
+  { "presentation-time", "presentation-time" },
   { "xdg-output-unstable-v1", "xdg-output-unstable-v1" },
   { "xdg-decoration-unstable-v1", "xdg-decoration-unstable-v1" },
   { "tablet-v2", "tablet-v2" },
