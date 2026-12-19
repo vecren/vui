@@ -155,14 +155,20 @@ struct TextAdapter {
             return Err(veccss::Error::Backend);
         const auto unwrapped = request.white_space == veccss::WhiteSpace::Pre ||
                                request.white_space == veccss::WhiteSpace::NoWrap;
+        const bool minimum = request.intrinsic && request.intrinsic_width == veccss::IntrinsicWidth::MinContent && !unwrapped;
+        auto width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width));
+        if (minimum)
+            width = Some(Scalar(0));
         auto laid_out = document.shape_text({
             .text = request.text,
             .family = base_family,
             .size = request.style.font_size,
-            .width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width)),
-            .wrap = unwrapped ? TextWrap::None : TextWrap::WordOrCharacter,
+            .width = width,
+            .wrap = unwrapped ? TextWrap::None : minimum ? TextWrap::Word : TextWrap::WordOrCharacter,
             .italic = request.style.italic,
             .alignment = text_alignment(request, false),
+            .whitespace = minimum && request.white_space == veccss::WhiteSpace::Normal
+                              ? vectext::TextWhitespace::TrimWrap : vectext::TextWhitespace::Preserve,
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
             .line_advance = request.line_height > 0 && request.images.is_empty()
