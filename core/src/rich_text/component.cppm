@@ -17,11 +17,13 @@ struct CssTextBackend {
 struct CssPaintSink {
     using ImageLookup = dyn<rstd::Fn<Option<ImageData>(ref<str>)>>;
     using LocalImageLookup = dyn<rstd::Fn<Option<ImageData>(veccss::NodeHandle)>>;
+    using LocalVectorImage = dyn<rstd::Fn<void(Canvas &, veccss::NodeHandle, Rect)>>;
     using VectorImage = dyn<rstd::Fn<void(Canvas &, ref<str>, Rect)>>;
     Canvas &canvas;
     Option<ref<ImageLookup>> lookup;
     Option<ref<LocalImageLookup>> local;
     Option<ref<VectorImage>> vector;
+    Option<ref<LocalVectorImage>> local_vector;
 };
 
 enum class RichTextError { InvalidInput,

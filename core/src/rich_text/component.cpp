@@ -215,6 +215,13 @@ struct TextAdapter {
                 }
                 return None();
             };
+            result.word = [](const veccss::ParagraphLayout &line, veccss::Index at) -> Option<veccss::TextRange> {
+                if (line.data)
+                    if (auto paragraph = rstd::any::downcast_ref<Paragraph>(line.data->deref()))
+                        if (auto word = (*paragraph)->layout.boundaries().word_at(at))
+                            return Some(veccss::TextRange { word->range.start, word->range.end });
+                return None();
+            };
             if (request.selection.begin != request.selection.end) {
                 auto boxes = layout.range_boxes({ request.selection.begin, request.selection.end });
                 if (!boxes)
@@ -312,15 +319,22 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         auto lookup = *self().lookup;
         pixels = (*lookup)(source);
     }
-    if (!pixels && !paint.local && self().vector && paint.crop.width > 0 && paint.crop.height > 0) {
+    const bool vector = paint.local ? self().local_vector.is_some() : self().vector.is_some();
+    if (!pixels && vector && paint.crop.width > 0 && paint.crop.height > 0) {
         auto &canvas = self().canvas;
         const auto width = rect.width / paint.crop.width, height = rect.height / paint.crop.height;
         canvas.save();
         canvas.clip(vui::Shape::rectangle(canvas_rect(rect)));
         if (paint.opacity < 1)
             canvas.save_layer({ .opacity = static_cast<float>(paint.opacity) });
-        auto draw = *self().vector;
-        (*draw)(canvas, source, canvas_rect({ rect.x - width * paint.crop.x, rect.y - height * paint.crop.y, width, height }));
+        const auto target = canvas_rect({ rect.x - width * paint.crop.x, rect.y - height * paint.crop.y, width, height });
+        if (paint.local) {
+            auto draw = *self().local_vector;
+            (*draw)(canvas, *paint.local, target);
+        } else {
+            auto draw = *self().vector;
+            (*draw)(canvas, source, target);
+        }
         if (paint.opacity < 1)
             canvas.restore();
         canvas.restore();
