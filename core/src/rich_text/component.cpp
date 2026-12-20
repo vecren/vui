@@ -165,6 +165,9 @@ struct TextAdapter {
         auto width = request.intrinsic ? None<Scalar>() : Some(Scalar(request.width));
         if (minimum)
             width = Some(Scalar(0));
+        MemoryVector<vectext::TextLineBand> line_bands { allocator.clone() };
+        for (const auto &band : request.line_bands)
+            line_bands.push({ band.bottom, band.left, band.right });
         TextRequest shape {
             .text = request.text,
             .family = base_family,
@@ -187,6 +190,10 @@ struct TextAdapter {
             .weight = Some(unsigned(request.style.font_weight)),
             .fallback_families = request.style.font_fallbacks,
             .overflow_alignment = Some(text_alignment(request, true)),
+            .line_bands = line_bands.as_slice(),
+            .first_line_indent = request.intrinsic ? 0. : request.text_indent,
+            .indent_right = request.direction == veccss::Direction::Rtl,
+            .trailing_empty_line = request.editable,
         };
         const bool ellipsis = request.text_overflow == veccss::TextOverflow::Ellipsis;
         auto laid_out = document.shape_text(ellipsis ? TextRequest(shape) : rstd::move(shape));
