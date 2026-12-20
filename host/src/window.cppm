@@ -13,6 +13,22 @@ enum class WindowBackend { Automatic,
                            Cocoa,
                            // Drawn offscreen for another process; see Window::open_embedded.
                            Embedded };
+enum class OpenStage { State,
+                       Wake,
+                       Display,
+                       Window,
+                       Renderer,
+                       Session };
+struct OpenError : gpu::Error {
+    OpenStage origin;
+    WindowBackend display;
+    OpenError(OpenStage origin, WindowBackend display = WindowBackend::Automatic)
+        : gpu::Error(origin == OpenStage::State ? gpu::Stage::State : gpu::Stage::Surface),
+          origin(origin), display(display) {}
+    OpenError(OpenStage origin, WindowBackend display, gpu::Error cause)
+        : gpu::Error(rstd::move(cause)), origin(origin), display(display) {}
+    auto message() const -> String;
+};
 enum class WindowDecoration { System,
                               Client,
                               Frameless };
@@ -114,7 +130,7 @@ class Window final : public gpu::SurfaceHost {
               Scalar client_corner_radius = default_client_corner_radius,
               WindowTransparency transparency = WindowTransparency::Default, const char *app_id = nullptr,
               WindowIcon icon = {}, bool presentation_feedback = false)
-        -> Result<empty, gpu::Error>;
+        -> Result<empty, OpenError>;
 #if defined(__linux__) && !defined(__ANDROID__)
     // Connects to an embedder listening on a SOCK_SEQPACKET Unix socket instead of opening a
     // native window. The embedder owns size, scale and input; frames leave as DMA-BUF images.

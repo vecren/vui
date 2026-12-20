@@ -73,18 +73,18 @@ Window::~Window() { close(); }
 auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
                   ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *,
                   WindowIcon, bool)
-    -> Result<empty, gpu::Error> {
+    -> Result<empty, OpenError> {
     if (embed_parent_ || !detail::MacosWindow::on_main_thread() || impl_->native.is_some() || !title || !width || !height ||
         width > 32768 || height > 32768 || (backend != WindowBackend::Automatic && backend != WindowBackend::Cocoa) ||
         unsigned(decoration) > unsigned(WindowDecoration::Frameless) ||
         unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||
         unsigned(shadow) > unsigned(ClientShadow::None) || !detail::valid_client_corner_radius(client_corner_radius))
-        return Err(gpu::Error { gpu::Stage::State });
+        return Err(OpenError { OpenStage::State, backend });
     detail::MacosWindow::drain_retired();
     auto native = detail::WindowOwner<detail::MacosWindow>();
     native->tracing(impl_->trace_input);
     if (!native->open(title, width, height, decoration))
-        return Err(gpu::Error { gpu::Stage::Surface });
+        return Err(OpenError { OpenStage::Window, WindowBackend::Cocoa });
     impl_->native = Some(rstd::move(native));
     impl_->wake = Some(rstd::sync::Arc<WakeState>::make());
     impl_->observed_revision = 0;

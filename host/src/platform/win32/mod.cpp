@@ -83,22 +83,22 @@ Window::~Window() { close(); }
 auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
                   ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *,
                   WindowIcon, bool)
-    -> Result<empty, gpu::Error> {
+    -> Result<empty, OpenError> {
     if (embed_parent_ || impl_->native.is_some() || !title || !width || !height || width > 32768 || height > 32768 ||
         (backend != WindowBackend::Automatic && backend != WindowBackend::Win32) ||
         unsigned(decoration) > unsigned(WindowDecoration::Frameless) ||
         unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||
         unsigned(shadow) > unsigned(ClientShadow::None) || !detail::valid_client_corner_radius(client_corner_radius))
-        return Err(gpu::Error { gpu::Stage::State });
+        return Err(OpenError { OpenStage::State, backend });
     auto event = ffi::CreateEventW(nullptr, true, false, nullptr);
     if (!event)
-        return Err(gpu::Error { gpu::Stage::Surface });
+        return Err(OpenError { OpenStage::Wake, backend });
     auto wake = rstd::sync::Arc<WakeState>::make(event);
     auto native = rstd::sync::Arc<detail::Win32Window>::make();
     auto mutable_native = native.get_mut().unwrap();
     mutable_native->tracing(impl_->trace_input);
     if (!mutable_native->open(title, width, height, decoration, client_corner_radius, transparency == WindowTransparency::Transparent))
-        return Err(gpu::Error { gpu::Stage::Surface });
+        return Err(OpenError { OpenStage::Window, WindowBackend::Win32 });
     impl_->native = Some(rstd::move(native));
     impl_->wake = Some(rstd::move(wake));
     impl_->observed_revision = 0;

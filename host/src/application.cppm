@@ -46,8 +46,8 @@ class Application {
     using WakeCallback = dyn<rstd::FnMut<Result<bool, UiError>(const HostEvents &)>>;
     using ErrorCallback = dyn<rstd::FnMut<void(const RunError &)>>;
     auto observe_impl(detail::RunObserver callbacks) -> Option<ObservationLease>;
-    auto open_embedded(const ApplicationOptions &options) -> Result<empty, gpu::Error>;
-    auto start(const ApplicationOptions &options, bool windowed) -> Result<empty, gpu::Error>;
+    auto open_embedded(const ApplicationOptions &options) -> Result<empty, OpenError>;
+    auto start(const ApplicationOptions &options, bool windowed) -> Result<empty, OpenError>;
     auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake, mut_ref<ErrorCallback> before_error_close)
         -> Result<RunStats, RunError>;
 
@@ -71,7 +71,7 @@ class Application {
     auto frame_waker() const -> Option<FrameWaker> { return window_.frame_waker(); }
     auto backend() const -> WindowBackend { return window_.backend(); }
     auto resize(Index width, Index height) -> Result<empty, gpu::Error> { return window_.resize(width, height); }
-    auto open(ApplicationOptions options = {}) -> Result<empty, gpu::Error>;
+    auto open(ApplicationOptions options = {}) -> Result<empty, OpenError>;
     // The render thread calls this once and drops the callback with its captures on exit.
     auto set_render_thread_init(RenderThreadInit init) -> bool {
         if (!opened_ || running_ || finished_ || render_thread_init_)

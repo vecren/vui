@@ -179,17 +179,17 @@ Window::~Window() { close(); }
 auto Window::open(const char *title, Index width, Index height, WindowBackend backend, WindowDecoration decoration,
                   ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *app_id,
                   WindowIcon icon, bool presentation_feedback)
-    -> Result<empty, gpu::Error> {
+    -> Result<empty, OpenError> {
     if (impl_->wayland.is_some() || impl_->x11.is_some() || impl_->embedded.is_some() || !title || !width ||
         !height || width > 32768 ||
         height > 32768 || unsigned(backend) > unsigned(WindowBackend::X11) ||
         unsigned(decoration) > unsigned(WindowDecoration::Frameless) ||
         unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||
         unsigned(shadow) > unsigned(ClientShadow::None) || !detail::valid_client_corner_radius(client_corner_radius))
-        return Err(gpu::Error { gpu::Stage::State });
+        return Err(OpenError { OpenStage::State, backend });
     if (embed_parent_) {
         if (backend == WindowBackend::Wayland)
-            return Err(gpu::Error { gpu::Stage::Surface });
+            return Err(OpenError { OpenStage::State, backend });
         backend = WindowBackend::X11;
     }
     if (backend == WindowBackend::Automatic) {
@@ -203,9 +203,10 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     }
     auto wake_fd = ffi::eventfd(0, ffi::event_flags);
     if (wake_fd < 0)
-        return Err(gpu::Error { gpu::Stage::Surface });
+        return Err(OpenError { OpenStage::Wake, backend });
     auto wake = rstd::sync::Arc<WakeState>::make(wake_fd);
     impl_->transparency = transparency;
+    bool wayland_window_failed = false;
     if (backend == WindowBackend::Automatic || backend == WindowBackend::Wayland) {
         auto window = detail::WindowOwner<detail::WaylandWindow>();
         window->input().set_input_tracing(impl_->trace_input);
@@ -222,14 +223,20 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
             impl_->observed_display_revision = 0;
             return Ok(empty {});
         }
+        wayland_window_failed = opened.unwrap_err() != detail::WaylandWindowError::Connection;
         if (backend == WindowBackend::Wayland)
-            return Err(gpu::Error { gpu::Stage::Surface });
+            return Err(OpenError { wayland_window_failed ? OpenStage::Window : OpenStage::Display, backend });
     }
     auto window = detail::WindowOwner<detail::X11Window>();
     window->set_input_tracing(impl_->trace_input);
     auto opened = window->open(title, width, height, nullptr, decoration, app_id, shadow, client_corner_radius, transparency, icon, ffi::Window(embed_parent_));
-    if (opened.is_err())
-        return Err(gpu::Error { gpu::Stage::Surface });
+    if (opened.is_err()) {
+        if (opened.unwrap_err() != detail::X11WindowError::Connection)
+            return Err(OpenError { OpenStage::Window, WindowBackend::X11 });
+        if (wayland_window_failed)
+            return Err(OpenError { OpenStage::Window, WindowBackend::Wayland });
+        return Err(OpenError { OpenStage::Display, backend });
+    }
     impl_->x11 = Some(rstd::move(window));
     impl_->selected = WindowBackend::X11;
     impl_->wake = Some(rstd::move(wake));

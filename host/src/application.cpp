@@ -100,9 +100,33 @@ auto Application::observe_impl(detail::RunObserver callbacks) -> Option<Observat
     return (*execution_)->runner.observe(rstd::move(callbacks));
 }
 
-auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> {
+auto OpenError::message() const -> String {
+    if (origin == OpenStage::State)
+        return "Invalid window configuration or application state"_Str;
+    if (origin == OpenStage::Wake)
+        return "Cannot create the window event signal"_Str;
+    if (origin == OpenStage::Display) {
+        if (display == WindowBackend::Wayland)
+            return "Cannot connect to Wayland. Check WAYLAND_DISPLAY, XDG_RUNTIME_DIR and desktop session access"_Str;
+        if (display == WindowBackend::X11)
+            return "Cannot connect to X11. Check DISPLAY and desktop session access"_Str;
+        return "Cannot connect to Wayland or X11. Check WAYLAND_DISPLAY, XDG_RUNTIME_DIR, DISPLAY and desktop session access"_Str;
+    }
+    if (origin == OpenStage::Window) {
+        if (display == WindowBackend::Wayland)
+            return "Cannot create the Wayland window"_Str;
+        if (display == WindowBackend::X11)
+            return "Cannot create the X11 window"_Str;
+        return "Cannot create the native window"_Str;
+    }
+    if (origin == OpenStage::Session)
+        return "Cannot connect the window to the UI session"_Str;
+    return rstd::format("Cannot initialize the renderer: GPU stage={} vk={}", unsigned(stage), int(result));
+}
+
+auto Application::open(ApplicationOptions options) -> Result<empty, OpenError> {
     if (opened_ || finished_)
-        return Err(gpu::Error { gpu::Stage::State });
+        return Err(OpenError { OpenStage::State });
 #if defined(__linux__) && !defined(__ANDROID__)
     if (options.embed_socket)
         return open_embedded(options);
@@ -111,11 +135,12 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
     auto opened = window_.open(options.title, options.width, options.height, options.backend, options.decoration, options.client_shadow, options.client_corner_radius, options.transparency, options.app_id, options.icon.rasterize ? WindowIcon {} : options.icon, options.presentation_feedback);
     if (opened.is_err())
         return opened;
+    const auto display = window_.backend();
     auto initialized = renderer_.initialize(window_, options.validation, options.readback);
     if (initialized.is_err()) {
         (void)renderer_.shutdown(5'000'000'000);
         window_.close();
-        return initialized;
+        return Err(OpenError { OpenStage::Renderer, display, initialized.unwrap_err() });
     }
 #if defined(__linux__) && !defined(__ANDROID__)
     if (options.icon.rasterize)
@@ -124,11 +149,11 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
     return start(options, true);
 }
 
-auto Application::open_embedded(const ApplicationOptions &options) -> Result<empty, gpu::Error> {
+auto Application::open_embedded(const ApplicationOptions &options) -> Result<empty, OpenError> {
 #if defined(__linux__) && !defined(__ANDROID__)
     auto opened = window_.open_embedded(options.embed_socket);
     if (opened.is_err())
-        return opened;
+        return Err(OpenError { OpenStage::Window, WindowBackend::Embedded, opened.unwrap_err() });
     vrento::vulkan::Extension extensions[] { { true, "VK_KHR_external_memory_fd"_str },
                                              { true, "VK_EXT_external_memory_dma_buf"_str },
                                              { false, "VK_EXT_image_drm_format_modifier"_str } };
@@ -138,7 +163,7 @@ auto Application::open_embedded(const ApplicationOptions &options) -> Result<emp
     auto created = vrento::vulkan::DeviceSession::create(device, None(), Some(memory_allocator(MemoryKind::VulkanHost)), memory_allocator(MemoryKind::RenderCache));
     if (created.is_err()) {
         window_.close();
-        return Err(gpu::Error::session(created.unwrap_err()));
+        return Err(OpenError { OpenStage::Renderer, WindowBackend::Embedded, gpu::Error::session(created.unwrap_err()) });
     }
     auto session = created.unwrap();
     auto output = window_.make_embedded_output(vrento::vulkan::DeviceSession(session));
@@ -148,22 +173,23 @@ auto Application::open_embedded(const ApplicationOptions &options) -> Result<emp
     if (initialized.is_err()) {
         (void)renderer_.shutdown(5'000'000'000);
         window_.close();
-        return initialized;
+        return Err(OpenError { OpenStage::Renderer, WindowBackend::Embedded, initialized.unwrap_err() });
     }
     return start(options, false);
 #else
     (void)options;
-    return Err(gpu::Error { gpu::Stage::Unsupported });
+    return Err(OpenError { OpenStage::State, WindowBackend::Embedded, gpu::Error { gpu::Stage::Unsupported } });
 #endif
 }
 
-auto Application::start(const ApplicationOptions &opened, bool windowed) -> Result<empty, gpu::Error> {
+auto Application::start(const ApplicationOptions &opened, bool windowed) -> Result<empty, OpenError> {
     auto options = opened;
+    const auto display = window_.backend();
     auto connected = connect_session(window_, session_);
     if (connected.is_err()) {
         (void)renderer_.shutdown(5'000'000'000);
         window_.close();
-        return connected;
+        return Err(OpenError { OpenStage::Session, display, connected.unwrap_err() });
     }
     const auto glyph_coverage = rstd::env::var("VUI_GLYPH_COVERAGE"_str);
     if (glyph_coverage) {
