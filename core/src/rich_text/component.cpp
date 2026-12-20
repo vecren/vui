@@ -164,11 +164,13 @@ struct TextAdapter {
             .family = base_family,
             .size = request.style.font_size,
             .width = width,
-            .wrap = unwrapped ? TextWrap::None : minimum ? TextWrap::Word : TextWrap::WordOrCharacter,
+            .wrap = unwrapped ? TextWrap::None : minimum ? TextWrap::Word
+                                                         : TextWrap::WordOrCharacter,
             .italic = request.style.italic,
             .alignment = text_alignment(request, false),
             .whitespace = minimum && request.white_space == veccss::WhiteSpace::Normal
-                              ? vectext::TextWhitespace::TrimWrap : vectext::TextWhitespace::Preserve,
+                              ? vectext::TextWhitespace::TrimWrap
+                              : vectext::TextWhitespace::Preserve,
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
             .line_advance = request.line_height > 0 && request.images.is_empty()
@@ -280,9 +282,10 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
         canvas.save();
         canvas.clip(Shape::rounded_rect(rich_text_detail::canvas_rect(clip.bounds), clip.radius));
     };
-    const auto pop = [&] { canvas.restore(); };
-    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders,
-                 Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }));
+    const auto pop = [&] {
+        canvas.restore();
+    };
+    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }));
 }
 
 namespace rstd {
