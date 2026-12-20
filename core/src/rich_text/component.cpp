@@ -104,6 +104,10 @@ struct TextAdapter {
         MemoryVector<TextColorSpan> colors { allocator.clone() };
         MemoryVector<TextDecorationSpan> decorations { allocator.clone() };
         const auto family = [](const veccss::TextStyle &style) {
+            if (style.font_family == "serif"_str)
+                return "Times New Roman"_str;
+            if (style.font_family == "sans-serif"_str)
+                return "Arial"_str;
             return style.font_family->is_empty() ? "sans"_str : style.font_family;
         };
         const auto base_family = family(request.style);
@@ -175,6 +179,7 @@ struct TextAdapter {
                               : vectext::TextWhitespace::Preserve,
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
+            .line_metrics = request.primary_font_metrics ? vectext::TextLineMetrics::RoundedPrimaryFont : vectext::TextLineMetrics::RoundedFonts,
             .line_advance = request.line_height > 0 && request.images.is_empty()
                                 ? vectext::TextLineAdvance::ExactHeight
                                 : vectext::TextLineAdvance::LineBox,
@@ -197,6 +202,10 @@ struct TextAdapter {
             return Err(veccss::Error::Backend);
         const auto bounds = layout.logical_bounds();
         veccss::ParagraphLayout result { .size = { bounds.width, bounds.height } };
+        const auto widths = layout.primary_widths();
+        result.average_char_width = widths.average;
+        result.max_char_width = widths.maximum;
+        result.zero_width = widths.zero;
         if (!layout.lines().is_empty())
             result.last_baseline = Some(veccss::Scalar(layout.lines()[layout.lines().len() - usize(1)].baseline));
         if (request.editable) {
@@ -287,7 +296,20 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
     const auto pop = [&] {
         canvas.restore();
     };
-    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }));
+    const auto mask = [&](veccss::Layout::MaskOp op) {
+        switch (op) {
+        case veccss::Layout::MaskOp::BeginLayer:
+            canvas.save_layer({ .mask = MaskMode::Alpha });
+            break;
+        case veccss::Layout::MaskOp::BeginMask:
+            canvas.begin_layer_mask();
+            break;
+        case veccss::Layout::MaskOp::EndLayer:
+            canvas.restore();
+            break;
+        }
+    };
+    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()));
 }
 
 namespace rstd {
@@ -342,16 +364,18 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         return;
     }
     Option<vui::ImageData> pixels;
+    const auto &image_lookup = paint.mask && self().mask_lookup ? self().mask_lookup : self().lookup;
+    const auto &vector_lookup = paint.mask && self().mask_vector ? self().mask_vector : self().vector;
     if (paint.local) {
         if (self().local) {
             auto lookup = *self().local;
             pixels = (*lookup)(*paint.local);
         }
-    } else if (self().lookup) {
-        auto lookup = *self().lookup;
+    } else if (image_lookup) {
+        auto lookup = *image_lookup;
         pixels = (*lookup)(source);
     }
-    const bool vector = paint.local ? self().local_vector.is_some() : self().vector.is_some();
+    const bool vector = paint.local ? self().local_vector.is_some() : vector_lookup.is_some();
     if (!pixels && vector && paint.crop.width > 0 && paint.crop.height > 0) {
         auto &canvas = self().canvas;
         const auto width = rect.width / paint.crop.width, height = rect.height / paint.crop.height;
@@ -364,7 +388,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
             auto draw = *self().local_vector;
             (*draw)(canvas, *paint.local, target);
         } else {
-            auto draw = *self().vector;
+            auto draw = *vector_lookup;
             (*draw)(canvas, source, target);
         }
         if (paint.opacity < 1)

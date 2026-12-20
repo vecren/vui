@@ -18,18 +18,22 @@ bool axis_aligned(vec2 row0, vec2 row1) {
     return (row0.y == 0 && row1.x == 0) || (row0.x == 0 && row1.y == 0);
 }
 
+bool rectangular(float kind, vec4 radii) {
+    return kind == 0 || (kind == 1 && all(equal(radii, vec4(0))));
+}
+
+float rect_coverage(vec2 q, vec2 size, vec2 pixel) {
+    // A distance derivative across a corner mixes two independent edges.
+    vec2 overlap = min(min(q, size - q) + 0.5 * pixel, size);
+    vec2 alpha = clamp(overlap / pixel, 0, 1);
+    return alpha.x * alpha.y;
+}
+
 float shape_coverage(vec2 p, vec4 rect, float kind, vec4 radii, bool aligned) {
     if (any(lessThanEqual(rect.zw, vec2(0))))
         return 0;
-    if (aligned && (kind == 0 || (kind == 1 && all(equal(radii, vec4(0)))))) {
-        // A distance derivative across a corner mixes two independent edges.
-        vec2 pixel = max(fwidth(p), vec2(1e-6));
-        vec2 q = p - rect.xy;
-        // Computing both endpoints in local space loses precision inside large fills.
-        vec2 overlap = min(min(q, rect.zw - q) + 0.5 * pixel, rect.zw);
-        vec2 alpha = clamp(overlap / pixel, 0, 1);
-        return alpha.x * alpha.y;
-    }
+    if (aligned && rectangular(kind, radii))
+        return rect_coverage(p - rect.xy, rect.zw, max(fwidth(p), vec2(1e-6)));
     vec2 half_size = rect.zw * 0.5;
     vec2 delta = p - rect.xy - half_size;
     vec2 distance_to_center = abs(delta);
@@ -45,5 +49,16 @@ float shape_coverage(vec2 p, vec4 rect, float kind, vec4 radii, bool aligned) {
 }
 
 float shape_coverage(vec2 p, vec4 rect, float kind, vec4 radii) {
-    return shape_coverage(p, rect, kind, radii, axis_aligned(pc.row0.xy, pc.row1.xy));
+    bool aligned = axis_aligned(pc.row0.xy, pc.row1.xy);
+    if (aligned && rectangular(kind, radii)) {
+        if (any(lessThanEqual(rect.zw, vec2(0))))
+            return 0;
+        // Interpolating local coordinates can leak the background at pixel-aligned edges.
+        vec2 scale = vec2(pc.row0.w, pc.row1.w);
+        vec3 origin = vec3(rect.xy, 1);
+        vec2 start = vec2(dot(pc.row0.xyz, origin), dot(pc.row1.xyz, origin)) * scale;
+        vec2 extent = vec2(dot(pc.row0.xy, rect.zw), dot(pc.row1.xy, rect.zw)) * scale;
+        return rect_coverage((surface_pixel() - start) * sign(extent), abs(extent), vec2(1));
+    }
+    return shape_coverage(p, rect, kind, radii, aligned);
 }

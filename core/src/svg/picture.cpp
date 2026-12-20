@@ -180,6 +180,22 @@ auto Picture::geometry(usize index, Rect target) const -> Result<ShapeGeometry, 
     return Ok(ShapeGeometry { shape.path, mapping, shape.rule, style.unwrap() });
 }
 
+static auto prepare_path(slice<vecsvg::PathCommand> source, MemoryVector<PathCommand> &commands) -> Result<Path, UiError> {
+    commands.clear();
+    commands.reserve(source.len());
+    for (const auto &command : source)
+        commands.push({ verb(command.verb), point(command.end), point(command.control1), point(command.control2) });
+    auto path = Path::create(commands.as_slice());
+    if (path.is_err())
+        return Err(path.unwrap_err() == PathError::Limit ? UiError::Limit : UiError::InvalidValue);
+    return Ok(path.unwrap());
+}
+
+auto prepare_path(slice<vecsvg::PathCommand> source) -> Result<Path, UiError> {
+    MemoryVector<PathCommand> commands { memory_allocator(MemoryKind::DisplayList) };
+    return prepare_path(source, commands);
+}
+
 auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
     auto paint = [](const vecsvg::Paint &source) -> Result<Picture::Paint, UiError> {
         const auto color = source.color;
@@ -206,14 +222,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
     }
     MemoryVector<PathCommand> commands { allocator.clone() };
     auto make_path = [&](slice<vecsvg::PathCommand> source) -> Result<Path, UiError> {
-        commands.clear();
-        commands.reserve(source.len());
-        for (const auto &command : source)
-            commands.push({ verb(command.verb), point(command.end), point(command.control1), point(command.control2) });
-        auto path = Path::create(commands.as_slice());
-        if (path.is_err())
-            return Err(path.unwrap_err() == PathError::Limit ? UiError::Limit : UiError::InvalidValue);
-        return Ok(path.unwrap());
+        return prepare_path(source, commands);
     };
     MemoryVector<PathClip> clips { allocator.clone() };
     clips.reserve(document.clips().len());

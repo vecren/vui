@@ -706,6 +706,55 @@ auto append_stroke(EdgeList &edges, const Path &path, Transform to_pixels, const
 }
 } // namespace
 
+struct PathMeasure::Data {
+    MeasuredPath measured;
+    Option<Point> origin;
+};
+
+PathMeasure::PathMeasure(Box<Data> data) : data_(rstd::move(data)) {}
+PathMeasure::PathMeasure(PathMeasure &&) = default;
+auto PathMeasure::operator=(PathMeasure &&) -> PathMeasure & = default;
+PathMeasure::~PathMeasure() = default;
+
+auto PathMeasure::create(const Path &path) -> Result<PathMeasure, Error> {
+    EdgeList edges;
+    ArcMeasure measure { edges, 0.001 };
+    auto data = Box<Data>::make(Data {});
+    if (!data->measured.load(path, {}, measure))
+        return Err(rstd::move(edges.failure).unwrap());
+    if (!path.commands().is_empty())
+        data->origin = Some(Point(path.commands()[usize()].end));
+    return Ok(PathMeasure(rstd::move(data)));
+}
+
+auto PathMeasure::length() const -> Scalar { return data_->measured.length; }
+
+auto PathMeasure::point_at_length(Scalar distance) const -> Option<Point> {
+    if (!finite(distance))
+        return None();
+    const auto &path = data_->measured;
+    auto at = rstd::cmp::max(0., rstd::cmp::min(distance, path.length));
+    for (const auto &subpath : path.subpaths) {
+        if (at > subpath.length) {
+            at -= subpath.length;
+            continue;
+        }
+        for (const auto &segment : path.segments.as_slice().subslice(subpath.first, subpath.count)) {
+            if (at > segment.position + segment.length)
+                continue;
+            EdgeList edges;
+            ArcMeasure measure { edges, 0.001 };
+            const auto t = measure.parameter(segment.curve, at - segment.position, segment.length);
+            StrokeCurve left, right;
+            segment.curve.split(t, left, right);
+            return Some(Point(left.end));
+        }
+    }
+    if (!path.segments.is_empty())
+        return Some(Point(path.segments[path.segments.len() - usize(1)].curve.end));
+    return data_->origin;
+}
+
 auto flatten(const Path &path, Transform to_pixels, const Option<PathStroke> &stroke, Scalar raster_x, Scalar raster_y)
     -> Result<Geometry, Error> {
     EdgeList list;
