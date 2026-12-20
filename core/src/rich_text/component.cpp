@@ -176,7 +176,7 @@ struct TextAdapter {
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
             .line_advance = request.line_height > 0 && request.images.is_empty()
-                                ? vectext::TextLineAdvance::FixedHeight
+                                ? vectext::TextLineAdvance::ExactHeight
                                 : vectext::TextLineAdvance::LineBox,
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
             .weight = Some(unsigned(request.style.font_weight)),
