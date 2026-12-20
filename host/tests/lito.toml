@@ -1,0 +1,15 @@
+[package]
+name = "vui-host-tests"
+target = { os = ["linux"] }
+
+[dependencies]
+vui-host = { path = ".." }
+rstd-test = { version = "0.1.7" }
+
+[[test]]
+name = "vui-host"
+sources = ["main.cpp"]
+
+[[test.attach]]
+package = "vui-host"
+sources = ["x11_icon.cpp"]

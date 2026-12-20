@@ -217,7 +217,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
     }
     auto window = detail::WindowOwner<detail::X11Window>();
     window->set_input_tracing(impl_->trace_input);
-    auto opened = window->open(title, width, height, nullptr, decoration, app_id, shadow, client_corner_radius, transparency);
+    auto opened = window->open(title, width, height, nullptr, decoration, app_id, shadow, client_corner_radius, transparency, icon);
     if (opened.is_err())
         return Err(gpu::Error { gpu::Stage::Surface });
     impl_->x11 = Some(rstd::move(window));
@@ -247,6 +247,8 @@ auto Window::backend() const -> WindowBackend { return impl_->selected; }
 void Window::set_gpu_icon(WindowIcon icon, const gpu::Renderer &renderer) {
     if (impl_->wayland)
         (*impl_->wayland)->set_icon(icon, &renderer);
+    else if (impl_->x11)
+        (*impl_->x11)->set_icon(icon, &renderer);
 }
 auto Window::decoration() const -> Option<WindowDecoration> {
     if (impl_->wayland.is_some())

@@ -1,5 +1,6 @@
 module vui.host:platform.wayland.toplevel_icon;
 import :platform.linux.ffi;
+import :platform.linux.icon;
 import :platform.wayland.connection;
 import :platform.wayland.ffi;
 import :window;
@@ -66,36 +67,20 @@ void set_toplevel_icon(WaylandConnection &connection, ffi::xdg_toplevel *topleve
         if (named)
             ffi::set_name(icon, image.name);
         Vec<ffi::wl_buffer *> buffers;
-        if (image.rasterize) {
-            gpu::Renderer offscreen;
-            auto initialize = [&] {
-                if (!renderer)
-                    return offscreen.initialize().is_ok();
-                auto session = renderer->device_session();
-                return session && offscreen.initialize(session.unwrap()).is_ok();
+        rasterize_icon(image, renderer, [&](Index size, auto bytes) {
+            auto pixel = [bytes](usize i) {
+                const auto offset = i * usize(4);
+                return argb(licolor::Srgba8 { bytes[offset], bytes[offset + usize(1)], bytes[offset + usize(2)], bytes[offset + usize(3)] });
             };
-            if (initialize()) {
-                constexpr Index sizes[] { 16, 24, 32, 48, 64, 128, 256 };
-                for (auto size : sizes) {
-                    auto bitmap = image.rasterize(offscreen, size);
-                    if (!bitmap || bitmap->size() != PixelSize { size, size })
-                        continue;
-                    const auto bytes = bitmap->bytes();
-                    auto pixel = [bytes](usize i) {
-                        const auto offset = i * usize(4);
-                        return argb(licolor::Srgba8 { bytes[offset], bytes[offset + usize(1)], bytes[offset + usize(2)], bytes[offset + usize(3)] });
-                    };
-                    connection.with_shm([&](auto *shm) {
-                        if (auto *buffer = icon_buffer(shm, size, bytes.len() / usize(4), pixel)) {
-                            ffi::add_buffer(icon, buffer, 1);
-                            if (size >= 32)
-                                ffi::add_buffer(icon, buffer, 2);
-                            buffers.push(rstd::move(buffer));
-                        }
-                    });
+            connection.with_shm([&](auto *shm) {
+                if (auto *buffer = icon_buffer(shm, size, bytes.len() / usize(4), pixel)) {
+                    ffi::add_buffer(icon, buffer, 1);
+                    if (size >= 32)
+                        ffi::add_buffer(icon, buffer, 2);
+                    buffers.push(rstd::move(buffer));
                 }
-            }
-        }
+            });
+        });
         if (!image.bitmaps.is_empty()) {
             connection.with_shm([&](auto *shm) {
                 for (const auto &bitmap : image.bitmaps) {

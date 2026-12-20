@@ -60,6 +60,7 @@ class X11Window {
     ffi::Window window_ {};
     ffi::Atom protocols_ {}, delete_window_ {}, supported_atom_ {}, state_atom_ {}, fullscreen_atom_ {};
     ffi::Atom maximized_horizontal_atom_ {}, maximized_vertical_atom_ {}, move_resize_atom_ {};
+    ffi::Atom icon_atom_ {};
     ffi::Atom frame_extents_atom_ {};
     WindowDecoration decoration_policy_ { WindowDecoration::System };
     ClientShadow shadow_style_ { ClientShadow::Default };
@@ -129,8 +130,9 @@ class X11Window {
     auto open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display = nullptr,
               WindowDecoration decoration = WindowDecoration::System, const char *app_id = nullptr,
               ClientShadow shadow = ClientShadow::Default, Scalar corner_radius = 0,
-              WindowTransparency transparency = WindowTransparency::Default)
+              WindowTransparency transparency = WindowTransparency::Default, WindowIcon icon = {})
         -> Result<empty, X11WindowError>;
+    void set_icon(const WindowIcon &icon, const gpu::Renderer *renderer = nullptr);
     auto resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto set_minimum_size(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError>;
     auto position() const -> Option<Point>;
