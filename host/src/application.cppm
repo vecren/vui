@@ -39,6 +39,7 @@ class Application {
     gpu::Renderer renderer_;
     UiSession session_;
     Option<Box<Execution>> execution_;
+    Option<RenderThreadInit> render_thread_init_;
     Serial frame_interval_ns_ {};
     gpu::PresentMode presentation_ { gpu::PresentMode::Fifo };
     bool opened_ {}, running_ {}, finished_ {};
@@ -71,6 +72,13 @@ class Application {
     auto backend() const -> WindowBackend { return window_.backend(); }
     auto resize(Index width, Index height) -> Result<empty, gpu::Error> { return window_.resize(width, height); }
     auto open(ApplicationOptions options = {}) -> Result<empty, gpu::Error>;
+    // The render thread calls this once and drops the callback with its captures on exit.
+    auto set_render_thread_init(RenderThreadInit init) -> bool {
+        if (!opened_ || running_ || finished_ || render_thread_init_)
+            return false;
+        render_thread_init_ = Some(rstd::move(init));
+        return true;
+    }
     // Register between open and run. The last callback receives nullptr on normal close.
     template <class After, class Frame, class End>
     auto observe(After after, Frame frame, End end) -> Option<ObservationLease> {

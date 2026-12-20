@@ -7,6 +7,8 @@ export namespace vui::host {
 // Apply VUI_DAMAGE=1 (measure) or VUI_DAMAGE=present (measure and hint). Other values leave options unchanged.
 void configure_damage_from_env(gpu::DrawOptions &draw);
 
+using RenderThreadInit = Box<dyn<rstd::FnMut<void()>>>;
+
 enum class FrameEventType {
     Submitted,
     PresentQueued,

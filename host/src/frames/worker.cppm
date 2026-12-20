@@ -422,11 +422,14 @@ class ThreadedFrames {
     ThreadedFrames(const ThreadedFrames &) = delete;
     ~ThreadedFrames();
     template <class Backend>
-    auto start(Backend &renderer) -> Result<empty, gpu::Error> {
+    auto start(Backend &renderer, Option<RenderThreadInit> init = {}) -> Result<empty, gpu::Error> {
         if (worker_.is_some() || closing_)
             return Err(gpu::Error { gpu::Stage::State });
         auto spawned =
-            rstd::thread::spawn([&renderer, windowed = windowed_, draw = draw_, channel = channel_.clone()]() mutable {
+            rstd::thread::spawn([&renderer, windowed = windowed_, draw = draw_, channel = channel_.clone(), hook = rstd::move(init)]() mutable {
+                auto lifetime = rstd::move(hook);
+                if (lifetime)
+                    (**lifetime)();
                 execute(renderer, windowed, draw, rstd::move(channel));
             });
         if (spawned.is_err())

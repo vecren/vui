@@ -261,7 +261,7 @@ auto Application::run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallb
     if (!opened_ || running_ || finished_)
         return Err(RunError { RunStage::State });
     auto &execution = **execution_;
-    auto started = execution.frames.start(renderer_);
+    auto started = execution.frames.start(renderer_, render_thread_init_.take());
     if (started.is_err()) {
         RunError error { RunStage::Frame, {}, Some(started.unwrap_err()) };
         execution.runner.end_observation(&error);
