@@ -7,16 +7,21 @@ export namespace vui::jsx {
 inline constexpr auto runtime_name = "vui/jsx-runtime"_str;
 inline constexpr auto runtime = R"JS(
     const tags = new WeakMap()
-    export function native(name) {
-        const component = props => jsx(name, props, 0)
-        tags.set(component, name)
+    export function native(name, annotate) {
+        const component = props => jsx(component, props, 0)
+        tags.set(component, { name, annotate })
         return component
     }
     export function jsx(type, props, site) {
-        const tag = tags.get(type) ?? type
-        if (!Object.hasOwn(props, "key")) return { type: tag, props, site }
-        const { key, ...values } = props
-        return { type: tag, props: values, key, site }
+        const native = tags.get(type)
+        const element = { type: native?.name ?? type, props, site }
+        if (Object.hasOwn(props, "key")) {
+            const { key, ...values } = props
+            element.key = key
+            element.props = values
+        }
+        if (native?.annotate) native.annotate(element.props, site)
+        return element
     }
 )JS"_str;
 
