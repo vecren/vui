@@ -1,6 +1,7 @@
 export module vui.js:engine;
 import :native;
 import vui.compose;
+import vui.jsx;
 import vecjs;
 import vecjs.host;
 using namespace rstd::prelude;
@@ -55,7 +56,7 @@ struct Engine {
 
     explicit Engine(vecjs::RunOptions options) : run_options(options) {}
     Engine(JsString directory, vecjs::RunOptions options, vecjs::host::BuildInputs *inputs)
-        : run_options(options), loader(rstd::move(directory), "vui/jsx-runtime"_str, inputs) {}
+        : run_options(options), loader(rstd::move(directory), jsx::runtime_name, inputs) {}
     auto pin(Value value) -> Root;
     auto field(const Value &object, const JsString &property) -> Value;
     auto length(Value array) -> Index;

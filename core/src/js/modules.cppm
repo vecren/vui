@@ -6,6 +6,7 @@ import :hooks;
 import vecjs;
 import vecjs.host;
 import vui.compose;
+import vui.jsx;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -50,27 +51,15 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
         return parsed.unwrap();
     };
     // Script uses non-atomic Rc. Each page still links fresh bindings in its own realm.
-    static thread_local const auto jsx = parse("vui/jsx-runtime"_str, R"JS(
-        const tags = new WeakMap()
-        export function native(name) {
-            const component = props => jsx(name, props, 0)
-            tags.set(component, name)
-            return component
-        }
-        export function jsx(type, props, site) {
-            const tag = tags.get(type) ?? type
-            if (!Object.hasOwn(props, "key")) return { type: tag, props, site }
-            const { key, ...values } = props
-            return { type: tag, props: values, key, site }
-        }
-    )JS"_str);
+    static thread_local const auto factory = parse(jsx::runtime_name, jsx::runtime);
+    static thread_local const auto layout = parse("vui:layout"_str, jsx::layout);
     static thread_local const auto ui = parse("vui"_str, R"JS(
         import { jsx, native } from "vui/jsx-runtime"
         import { create, read } from "vui:hooks"
+        export { Column, Row, Stack, Text, modifier } from "vui:layout"
         export { state, remember, effect, useLocale } from "vui:hooks"
 
-        export const Column = native("Column"), Row = native("Row"), Stack = native("Stack")
-        export const Text = native("Text"), Button = native("Button"), Slot = native("Slot")
+        export const Button = native("Button"), Slot = native("Slot")
         export const LazyColumn = native("LazyColumn"), ScrollView = native("ScrollView")
         export const PopupHost = native("PopupHost"), Popup = native("Popup")
 
@@ -81,18 +70,8 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
             }
             return { Provider, read: () => read(token, fallback) }
         }
-
-        function chain(ops) {
-            return {
-                ops,
-                padding: value => chain([...ops, ["padding", value]]),
-                background: value => chain([...ops, ["background", value]]),
-                clip: value => chain([...ops, ["clip", value]])
-            }
-        }
-        export function modifier() { return chain([]) }
     )JS"_str);
-    for (const auto *script : { &jsx, &ui }) {
+    for (const auto *script : { &factory, &layout, &ui }) {
         auto registered = loader.register_builtin(name(script->source().name()), *script);
         if (registered.is_err())
             diagnostic(registered.unwrap_err());
