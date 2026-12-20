@@ -113,14 +113,16 @@ struct TextAdapter {
             const auto color = canvas_color(style.color);
             const auto face = family(style);
             const bool different_family = face != base_family || style.font_fallbacks != request.style.font_fallbacks;
+            const auto min_height = style.line_height > request.line_height ? style.line_height : 0.;
             if (different_family || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
-                style.font_size != request.style.font_size) {
+                style.font_size != request.style.font_size || min_height > 0) {
                 fonts.push({ .range = range,
                              .italic = Some(bool(style.italic)),
                              .size = Some(Scalar(style.font_size)),
                              .weight = Some(unsigned(style.font_weight)),
                              .family = different_family ? Some(ref<str>(face)) : None<ref<str>>(),
-                             .fallback_families = different_family ? style.font_fallbacks : slice<String> {} });
+                             .fallback_families = different_family ? style.font_fallbacks : slice<String> {},
+                             .min_line_height = min_height });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
