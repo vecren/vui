@@ -31,6 +31,8 @@ struct ImageReadOptions {
     Serial max_source_pixels {};
     // Total inflated scanline bytes, including filter bytes. Zero uses max_working_bytes.
     Serial max_png_image_bytes {};
+    // When false, ignore trailing bytes after a complete JPEG end-of-image marker.
+    bool require_jpeg_eof { true };
     auto operator==(const ImageReadOptions &) const -> bool = default;
 };
 struct ImageCoverTarget {

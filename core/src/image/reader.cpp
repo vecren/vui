@@ -48,7 +48,7 @@ auto read_limits(Serial input_size, const ImageReadOptions &options)
                                 .max_png_image_bytes = png,
                                 .max_working_bytes = working,
                                 .max_jpeg_coefficient_bytes = working,
-                                .require_jpeg_eof = true,
+                                .require_jpeg_eof = options.require_jpeg_eof,
                                 .account_fixed_working_bytes = true });
 }
 

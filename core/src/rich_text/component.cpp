@@ -80,6 +80,59 @@ auto canvas_color(veccss::Color color) -> Color {
 auto css_rect(vectext::Rect rect) -> veccss::Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 auto canvas_rect(veccss::Rect rect) -> Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 
+auto border_path(const veccss::SolidBorder &border) -> Result<Path, PathError> {
+    auto commands = Vec<PathCommand>::with_capacity(usize(border.segment ? 5 : 20));
+    const auto append = [&](Point a, Point b, Point c, Point d) {
+        commands.push({ PathVerb::Move, a });
+        commands.push({ PathVerb::Line, b });
+        commands.push({ PathVerb::Line, c });
+        if (c != d)
+            commands.push({ PathVerb::Line, d });
+        commands.push({ PathVerb::Close });
+    };
+    if (const auto &edge = border.segment) {
+        const auto point = [](veccss::Point p) {
+            return Point { p.x, p.y };
+        };
+        append(point(edge->outer_start), point(edge->outer_end), point(edge->inner_end), point(edge->inner_start));
+    } else {
+        const auto [x, y, w, h] = border.bounds;
+        const auto d = rstd::cmp::min(w, h) / 2;
+        const Point outer[] { { x, y }, { x + w, y }, { x + w, y + h }, { x, y + h } };
+        const Point inner[] { { x + d, y + d }, { x + w - d, y + d }, { x + w - d, y + h - d }, { x + d, y + h - d } };
+        for (unsigned i {}; i < 4; ++i) {
+            if (!(border.sides & (1u << i)))
+                continue;
+            const auto j = (i + 1) % 4;
+            append(outer[i], outer[j], inner[j], inner[i]);
+        }
+    }
+    return Path::create(commands.as_slice());
+}
+
+void paint_border(Canvas &canvas, const veccss::SolidBorder &border) {
+    if (border.bounds.width <= 0 || border.bounds.height <= 0)
+        return;
+    canvas.save();
+    if (border.clip)
+        canvas.clip(Shape::rectangle(canvas_rect(*border.clip)));
+    const auto color = canvas_color(border.color);
+    if (border.segment || border.sides != 15) {
+        auto path = border_path(border);
+        if (!path) {
+            canvas.restore();
+            return;
+        }
+        if (border.segment)
+            canvas.fill_path(rstd::move(path).unwrap(), color);
+        else
+            canvas.clip_path(rstd::move(path).unwrap());
+    }
+    if (!border.segment)
+        canvas.border(Shape::rounded_rect(canvas_rect(border.bounds), border.radius), border.width, color);
+    canvas.restore();
+}
+
 auto text_alignment(const veccss::TextRequest &request, bool overflow) -> TextAlignment {
     const auto align = veccss::line_alignment(request.alignment, request.direction, overflow);
     if (align == veccss::LineAlignment::Center)
@@ -142,7 +195,8 @@ struct TextAdapter {
             if (space_index < request.spaces.len() &&
                 (image_index == request.images.len() || request.spaces[space_index].range.begin < request.images[image_index].range.begin)) {
                 const auto &space = request.spaces[space_index++];
-                objects.push({ { space.range.begin, space.range.end }, space.advance, 0, 0, {} });
+                const auto edge = space.edge == veccss::InlineEdge::Start ? vectext::TextInlineEdge::Start : vectext::TextInlineEdge::End;
+                objects.push({ .range = { space.range.begin, space.range.end }, .advance = space.advance, .edge = edge });
                 image_indices.push(veccss::Index(veccss::no_node));
                 continue;
             }
@@ -173,8 +227,8 @@ struct TextAdapter {
             .family = base_family,
             .size = request.style.font_size,
             .width = width,
-            .wrap = unwrapped ? TextWrap::None : minimum ? TextWrap::Word
-                                                         : TextWrap::WordOrCharacter,
+            .wrap = unwrapped ? TextWrap::None : request.emergency_wrap() ? TextWrap::WordOrCharacter
+                                                                          : TextWrap::Word,
             .italic = request.style.italic,
             .alignment = text_alignment(request, false),
             .whitespace = minimum && request.white_space == veccss::WhiteSpace::Normal
@@ -295,6 +349,27 @@ struct TextAdapter {
 void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect> viewport,
                               Option<ref<veccss::Layout::FramePaint>> frames,
                               Option<ref<veccss::Layout::BorderPaint>> borders) const {
+    const auto border = [&](const veccss::SolidBorder &edge) {
+        rich_text_detail::paint_border(canvas, edge);
+    };
+    if (!borders)
+        borders = Some(veccss::Layout::BorderPaint::from_ref(border).as_ref());
+    const auto local = canvas.local_transform();
+    const auto snap = [&](veccss::Rect rect) -> veccss::Rect {
+        // Adjacent fills must round the same shared edge, independent of each box's width.
+        const auto edge = [](Scalar value, Scalar offset, Scalar scale) {
+            return f64((value + offset) * scale + 0.5).floor().to_primitive() / scale - offset;
+        };
+        const auto x = edge(rect.x, local.tx, pixel_scale->x);
+        const auto y = edge(rect.y, local.ty, pixel_scale->y);
+        const auto right = edge(rect.x + rect.width, local.tx, pixel_scale->x);
+        const auto bottom = edge(rect.y + rect.height, local.ty, pixel_scale->y);
+        return { x, y, right - x, bottom - y };
+    };
+    Option<ref<veccss::Layout::SnapBackground>> snap_background;
+    if (pixel_scale && pixel_scale->x > 0 && pixel_scale->y > 0 && finite(pixel_scale->x) && finite(pixel_scale->y) &&
+        local.a == 1 && local.b == 0 && local.c == 0 && local.d == 1)
+        snap_background = Some(veccss::Layout::SnapBackground::from_ref(snap).as_ref());
     using Clips = veccss::Layout::ClipPaint;
     const auto push = [&](const veccss::RoundedClip &clip) {
         canvas.save();
@@ -316,7 +391,7 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
             break;
         }
     };
-    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()));
+    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background);
 }
 
 namespace rstd {
@@ -358,6 +433,15 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::Rect rect, veccss::ImagePaint paint) const {
+    if (paint.reversed) {
+        auto &canvas = self().canvas;
+        canvas.save();
+        canvas.transform({ -1, 0, 0, -1, 2 * rect.x + rect.width, 2 * rect.y + rect.height });
+        paint.reversed = false;
+        image(source, rect, paint);
+        canvas.restore();
+        return;
+    }
     if (paint.gradient) {
         const auto &image = *paint.gradient;
         Vec<vui::GradientStop> stops;

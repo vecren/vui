@@ -26,6 +26,7 @@ struct CssPaintSink {
     Option<ref<LocalVectorImage>> local_vector;
     Option<ref<ImageLookup>> mask_lookup;
     Option<ref<VectorImage>> mask_vector;
+    Option<Point> pixel_scale;
     void paint(const veccss::Layout &layout, Option<veccss::Rect> viewport = {},
                Option<ref<veccss::Layout::FramePaint>> frames = {},
                Option<ref<veccss::Layout::BorderPaint>> borders = {}) const;
