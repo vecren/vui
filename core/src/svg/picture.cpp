@@ -382,7 +382,25 @@ auto Picture::Data::tile(Canvas &canvas, const Paint &paint, const Shape &shape,
 auto Picture::Data::draw_ops(Canvas &canvas, slice<vecsvg::DrawCommand> commands, vecsvg::Size viewport, Color current,
                              Index depth, Index &tiles) const -> Result<empty, UiError> {
     Vec<bool> pending_masks;
-    for (const auto &command : commands) {
+    for (usize i {}; i < commands.len(); ++i) {
+        auto command = commands[i];
+        float opacity = 1;
+        // A single solid paint can absorb group opacity. Fill and stroke together must composite first.
+        if (command.kind == vecsvg::DrawKind::BeginLayer && i + usize(2) < commands.len() &&
+            commands[i + usize(1)].kind == vecsvg::DrawKind::Shape && commands[i + usize(2)].kind == vecsvg::DrawKind::EndLayer) {
+            const auto &source = document.layers()[command.index];
+            const auto &single = shapes[commands[i + usize(1)].index];
+            const bool fill = single.fill.kind != vecsvg::PaintKind::None;
+            const bool stroke = single.stroke.kind != vecsvg::PaintKind::None && single.style.width > 0;
+            const auto kind = fill ? single.fill.kind : single.stroke.kind;
+            if (source.opacity < 1 && source.blend == vecsvg::BlendMode::Normal && !source.clip && !source.filter &&
+                !source.region && source.mask == vecsvg::MaskMode::None && fill != stroke &&
+                (kind == vecsvg::PaintKind::Color || kind == vecsvg::PaintKind::CurrentColor)) {
+                opacity = float(source.opacity);
+                command = commands[i + usize(1)];
+                i += usize(2);
+            }
+        }
         switch (command.kind) {
         case vecsvg::DrawKind::BeginLayer: {
             const auto &source = document.layers()[command.index];
@@ -431,7 +449,7 @@ auto Picture::Data::draw_ops(Canvas &canvas, slice<vecsvg::DrawCommand> commands
                 if (auto value = gradient.unwrap())
                     record(rstd::move(value).unwrap());
             } else {
-                const auto color = paint.base_color(current).modulate(opacity_tint(paint.opacity));
+                const auto color = paint.base_color(current).modulate(opacity_tint(paint.opacity * opacity));
                 if (color.a > 0)
                     record(color);
             }
