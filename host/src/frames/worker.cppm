@@ -31,7 +31,7 @@ class ThreadedFrames {
     struct ChannelState {
         Control control;
         Option<FramePacket> packet;
-        Serial request {};
+        detail::FrameRequest request;
         Option<Serial> working;
         MemoryVector<FrameEvent> events { memory_allocator(MemoryKind::Host) };
         MemoryVector<Serial> released { memory_allocator(MemoryKind::Host) };
@@ -56,7 +56,7 @@ class ThreadedFrames {
     UiSession &session_;
     rstd::sync::Arc<Channel> channel_;
     Option<rstd::thread::JoinHandle<void>> worker_;
-    Option<Serial> pending_;
+    Option<detail::FrameRequest> pending_;
     Serial next_request_ {}, next_capture_ {};
     struct Lease {
         Serial request;
@@ -119,7 +119,8 @@ class ThreadedFrames {
         Serial next_maintenance_ns {};
         MemoryVector<FrameEvent> events { memory_allocator(MemoryKind::Host) };
         Option<FramePacket> packet;
-        Serial request {}, revision {}, surface_completed {};
+        detail::FrameRequest request;
+        Serial revision {}, surface_completed {};
         Option<Serial> image_retention_bytes;
         Option<Serial> diagnostics_after_request;
         Option<CaptureRequest> capture;
@@ -139,7 +140,7 @@ class ThreadedFrames {
                     packet = rstd::move(locked->packet);
                     locked->packet = None();
                     request = locked->request;
-                    locked->working = Some(request);
+                    locked->working = Some(request.id);
                     locked->ready = false;
                     enqueued = false;
                 }
@@ -204,7 +205,7 @@ class ThreadedFrames {
             if (control.close)
                 frames.close();
             if (packet.is_some() && !enqueued && !control.close && !changing_surface) {
-                (void)frames.request(Some(request));
+                (void)frames.enqueue(request);
                 enqueued = true;
             }
             if ((capacity && !changing_surface) || control.close) {
@@ -235,12 +236,12 @@ class ThreadedFrames {
             if (packet.is_some() && changed_surface) {
                 bool terminal {};
                 for (const auto &event : events)
-                    terminal |= event.request == request && detail::is_terminal_frame_event(event.type);
+                    terminal |= event.request == request.id && detail::is_terminal_frame_event(event.type);
                 if (!terminal)
-                    events.push({ request, FrameEventType::Cancelled });
+                    events.push(request.event(FrameEventType::Cancelled, Some(packet->plan.identity())));
             }
             if (packet.is_some() && !enqueued && control.close) {
-                events.push({ request, FrameEventType::Cancelled });
+                events.push(request.event(FrameEventType::Cancelled, Some(packet->plan.identity())));
                 enqueued = true;
             }
             const FrameEvent *completed {};
@@ -277,13 +278,10 @@ class ThreadedFrames {
                          completed->frame->ui_revision >= capture->selection->min_ui_revision &&
                          completed->present != Some(gpu::PresentStatus::OutOfDate) &&
                          completed->present != Some(gpu::PresentStatus::Rejected)))) {
-                FrameEvent result;
-                result.type = FrameEventType::CaptureReady;
+                auto pixels = renderer.readback();
+                auto result = request.event(FrameEventType::CaptureReady, completed->frame, completed->submission);
                 result.capture = capture->id;
                 capture = None();
-                result.request = completed->request;
-                result.frame = completed->frame;
-                auto pixels = renderer.readback();
                 if (pixels.is_ok())
                     result.pixels = Some(rstd::move(pixels).unwrap());
                 else
@@ -332,13 +330,13 @@ class ThreadedFrames {
                     release_pending = false;
                     // The UI lease remains alive after this worker reference is dropped.
                     packet = None();
-                    released = Some(request);
+                    released = Some(request.id);
                 } else {
                     auto error = release.unwrap_err();
                     // Acquire completion is independent of GPU submission completion.
                     if (error.stage != gpu::Stage::Timeout || error.result != VK_TIMEOUT) {
                         release_pending = false;
-                        FrameEvent failed { request, FrameEventType::Failed };
+                        auto failed = request.event(FrameEventType::Failed, Some(packet->plan.identity()));
                         failed.error = Some(rstd::move(error));
                         events.push(rstd::move(failed));
                         frames.close();
@@ -352,8 +350,8 @@ class ThreadedFrames {
             bool stopped = status.closed;
             if (stopped) {
                 packet = None();
-                if (request)
-                    released = Some(request);
+                if (request.id)
+                    released = Some(request.id);
                 if (capture.is_some())
                     events.push(capture_failed(capture->id, status.fault.clone()));
             }

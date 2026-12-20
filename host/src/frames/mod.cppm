@@ -52,7 +52,8 @@ struct FrameEvent {
     Option<FrameError> plan_error;
     PresentationFeedback presentation { PresentationFeedback::Unsupported };
     Option<InputTimings> inputs;
-    Option<rstd::time::Instant> observed;
+    // Producer time. The platform's display time, when known, is reported separately.
+    Option<rstd::time::Instant> observed { Some(rstd::time::Instant::now()) };
     Serial earlier_unselected_input_batches {};
     Serial capture {};
     Option<gpu::Pixels> pixels;
@@ -62,6 +63,9 @@ struct FrameEvent {
     Option<gpu::PresentDamage> damage;
     // Attempts observed in this completed frame, not in a dropped, rejected or obsolete frame.
     MemoryVector<ImageResidentResult> resident_images;
+    Option<rstd::time::Instant> requested;
+    bool feedback_pending {};
+    Option<Serial> expected_present_ns, deadline_ns;
     auto completed_view() const -> Option<UiFrame> {
         if (type != FrameEventType::GpuComplete || !view || present == Some(gpu::PresentStatus::OutOfDate) ||
             present == Some(gpu::PresentStatus::Rejected))
@@ -95,10 +99,21 @@ inline auto plan_frame_packet(UiSession &session, bool culling = true, MemoryVec
     return Ok(FramePacket { frame->plan(), session.last_successful_input_timings(), false, Some(rstd::move(*frame)) });
 }
 
-inline void finish_pending_request(Option<Serial> &pending, MemoryVector<FrameEvent> &events, FrameEventType outcome) {
+struct FrameRequest {
+    Serial id {};
+    rstd::time::Instant at {};
+
+    auto event(FrameEventType type, Option<FrameIdentity> frame = {}, Serial submission = {}) const -> FrameEvent {
+        FrameEvent result { id, type, frame, submission };
+        result.requested = Some(rstd::time::Instant(at));
+        return result;
+    }
+};
+
+inline void finish_pending_request(Option<FrameRequest> &pending, MemoryVector<FrameEvent> &events, FrameEventType outcome) {
     if (pending.is_none())
         return;
-    events.push({ *pending, outcome });
+    events.push(pending->event(outcome));
     pending = None();
 }
 
@@ -124,7 +139,7 @@ export namespace vui::host {
 template <class Backend = gpu::Renderer>
 class FrameExecutor {
     struct Active {
-        Serial request;
+        detail::FrameRequest request;
         FrameIdentity frame;
         Serial submission {};
         Option<InputTimings> inputs;
@@ -135,15 +150,16 @@ class FrameExecutor {
     };
     struct PendingPresentation {
         FrameIdentity frame;
-        Serial request, submission, queued_ns;
-        Option<Serial> platform_frame_id;
+        detail::FrameRequest request;
+        Serial submission, queued_ns;
+        FrameTiming timing;
         bool passive {};
     };
     Backend &renderer_;
     bool windowed_;
     gpu::DrawOptions options_;
     Option<Active> active_;
-    Option<Serial> pending_;
+    Option<detail::FrameRequest> pending_;
     MemoryVector<FrameEvent> events_ { memory_allocator(MemoryKind::Host) };
     MemoryVector<PendingPresentation> presentations_ { memory_allocator(MemoryKind::Host) };
     Serial frame_period_ns_ { 16'666'667 };
@@ -182,11 +198,19 @@ class FrameExecutor {
         return false;
     }
     void observe_presentation(const PendingPresentation &pending, bool presented, Option<Serial> presented_ns) {
-        FrameEvent event { pending.request, FrameEventType::PresentationComplete, Some(FrameIdentity(pending.frame)), pending.submission };
+        auto event = pending.request.event(FrameEventType::PresentationComplete, Some(FrameIdentity(pending.frame)), pending.submission);
         event.presentation = presented ? PresentationFeedback::Presented : PresentationFeedback::Unavailable;
         event.presented_ns = presented_ns;
-        event.platform_frame_id = pending.platform_frame_id;
+        event.platform_frame_id = pending.timing.platform_frame_id;
+        event.expected_present_ns = pending.timing.expected_present_ns;
+        event.deadline_ns = pending.timing.deadline_ns;
         events_.push(rstd::move(event));
+    }
+    void cancel_presentations() {
+        for (const auto &pending : presentations_)
+            observe_presentation(pending, false, {});
+        presentations_.clear();
+        feedback_delayed_ = false;
     }
     void collect_presentations(Serial now) {
         if constexpr (requires { renderer_.poll_presentations(); }) {
@@ -222,10 +246,8 @@ class FrameExecutor {
         }();
         if (configured.is_ok()) {
             if (surface_invalid_ || configured_extent_.width != extent_.width ||
-                configured_extent_.height != extent_.height || configured_presentation_ != presentation_) {
-                presentations_.clear();
-                feedback_delayed_ = false;
-            }
+                configured_extent_.height != extent_.height || configured_presentation_ != presentation_)
+                cancel_presentations();
             configured_extent_ = extent_;
             configured_presentation_ = presentation_;
             surface_invalid_ = surface_check_ = false;
@@ -239,10 +261,15 @@ class FrameExecutor {
         return elapsed < frame_interval_ns_ ? frame_interval_ns_ - elapsed : 0;
     }
     void notify(FrameEventType type, Option<gpu::Error> error = None(), Option<gpu::PresentStatus> present = None(),
-                Option<gpu::PresentDamage> damage = None()) {
-        FrameEvent event { active_->request, type, Some(active_->frame), active_->submission, present, rstd::move(error) };
+                Option<gpu::PresentDamage> damage = None(), bool feedback_pending = false) {
+        auto event = active_->request.event(type, Some(active_->frame), active_->submission);
+        event.error = rstd::move(error);
+        event.present = present;
+        event.feedback_pending = feedback_pending;
         event.damage = rstd::move(damage);
         event.platform_frame_id = active_->timing.platform_frame_id;
+        event.expected_present_ns = active_->timing.expected_present_ns;
+        event.deadline_ns = active_->timing.deadline_ns;
         if (active_->view)
             event.view = Some(UiFrame(*active_->view));
         if (type == FrameEventType::GpuComplete) {
@@ -266,7 +293,6 @@ class FrameExecutor {
         }
         if (active_->inputs.is_some()) {
             event.inputs = Some(InputTimings(*active_->inputs));
-            event.observed = Some(rstd::time::Instant::now());
             event.earlier_unselected_input_batches = active_->earlier_unselected_input_batches;
         }
         events_.push(rstd::move(event));
@@ -325,18 +351,33 @@ class FrameExecutor {
             if constexpr (requires { result.damage; })
                 if (status == gpu::PresentStatus::Queued)
                     damage = rstd::move(result.damage);
-            notify(rejected ? FrameEventType::PresentRejected : FrameEventType::PresentQueued, None(), Some(status), rstd::move(damage));
+            bool passive {}, pending {};
+            if constexpr (requires { result.observation_pending; })
+                passive = result.observation_pending;
+            if constexpr (requires { result.timing_pending; })
+                pending = result.timing_pending;
+            notify(rejected ? FrameEventType::PresentRejected : FrameEventType::PresentQueued, None(), Some(status), rstd::move(damage), pending || passive);
             surface_invalid_ |= status == gpu::PresentStatus::OutOfDate;
             surface_check_ |= status == gpu::PresentStatus::Suboptimal;
-            if constexpr (requires { result.timing_pending; }) {
-                bool passive {};
-                if constexpr (requires { result.observation_pending; })
-                    passive = result.observation_pending;
-                if (result.timing_pending || passive)
-                    presentations_.push({ active_->frame, active_->request, active_->submission, *last_submission_ns_, active_->timing.platform_frame_id, passive });
-            }
+            if (pending || passive)
+                presentations_.push({ active_->frame, active_->request, active_->submission, *last_submission_ns_, active_->timing, passive });
         }
         return Ok(empty {});
+    }
+
+    auto enqueue(detail::FrameRequest request) -> Result<Serial, FrameRequestError> {
+        if (closing_ || closed_)
+            return Err(FrameRequestError::Closing);
+        if (fault_.is_some())
+            return Err(FrameRequestError::Faulted);
+        if (backpressure())
+            return Err(FrameRequestError::Busy);
+        if (request.id <= next_request_)
+            return Err(FrameRequestError::Limit);
+        detail::finish_pending_request(pending_, events_, FrameEventType::Skipped);
+        next_request_ = request.id;
+        pending_ = Some(request);
+        return Ok(next_request_);
     }
 
   public:
@@ -347,38 +388,21 @@ class FrameExecutor {
     FrameExecutor(const FrameExecutor &) = delete;
     auto operator=(const FrameExecutor &) -> FrameExecutor & = delete;
     auto request(Option<Serial> identity = {}) -> Result<Serial, FrameRequestError> {
-        if (closing_ || closed_)
-            return Err(FrameRequestError::Closing);
-        if (fault_.is_some())
-            return Err(FrameRequestError::Faulted);
-        if (backpressure())
-            return Err(FrameRequestError::Busy);
-        if (next_request_ == ~Serial {})
-            return Err(FrameRequestError::Limit);
-        if (identity.is_some() && *identity <= next_request_)
-            return Err(FrameRequestError::Limit);
-        detail::finish_pending_request(pending_, events_, FrameEventType::Skipped);
-        next_request_ = identity.unwrap_or(next_request_ + 1);
-        pending_ = Some(next_request_);
-        return Ok(next_request_);
+        return enqueue({ identity.unwrap_or(next_request_ + 1), rstd::time::Instant::now() });
     }
     void set_surface(VkExtent2D extent, Serial generation) {
         if (!windowed_ || closing_ || closed_)
             return;
-        if (generation_ != generation || extent_.width != extent.width || extent_.height != extent.height) {
-            presentations_.clear();
-            feedback_delayed_ = false;
-        }
+        if (generation_ != generation || extent_.width != extent.width || extent_.height != extent.height)
+            cancel_presentations();
         extent_ = extent;
         generation_ = generation;
     }
     void set_suspended(bool value) {
         if (closing_ || closed_)
             return;
-        if (value && !externally_suspended_) {
-            presentations_.clear();
-            feedback_delayed_ = false;
-        }
+        if (value && !externally_suspended_)
+            cancel_presentations();
         surface_check_ |= externally_suspended_ && !value;
         externally_suspended_ = value;
     }
@@ -405,8 +429,8 @@ class FrameExecutor {
 
   public:
     auto status() const -> FrameLoopStatus {
-        return { active_.is_some() ? Some(Serial(active_->request)) : None<Serial>(),
-                 pending_,
+        return { active_.is_some() ? Some(Serial(active_->request.id)) : None<Serial>(),
+                 pending_ ? Some(Serial(pending_->id)) : None<Serial>(),
                  active_.is_some() && active_->submission != 0,
                  configure_needed(),
                  suspended(),
@@ -441,10 +465,8 @@ class FrameExecutor {
     auto set_present_mode(gpu::PresentMode mode) -> Result<empty, gpu::Error> {
         if (!windowed_ || closing_ || closed_ || unsigned(mode) > unsigned(gpu::PresentMode::FifoRelaxed))
             return Err(gpu::Error { gpu::Stage::State });
-        if (presentation_ != mode) {
-            presentations_.clear();
-            feedback_delayed_ = false;
-        }
+        if (presentation_ != mode)
+            cancel_presentations();
         presentation_ = mode;
         return Ok(empty {});
     }
@@ -460,8 +482,7 @@ class FrameExecutor {
             active_ = None();
         }
         detail::finish_pending_request(pending_, events_, FrameEventType::Cancelled);
-        presentations_.clear();
-        feedback_delayed_ = false;
+        cancel_presentations();
         extent_ = configured_extent_ = {};
         surface_invalid_ = surface_check_ = false;
         return Ok(empty {});
@@ -570,14 +591,16 @@ class FrameExecutor {
             return submit_active(clock);
         if (pending_.is_none())
             return Ok(empty {});
-        auto id = *pending_;
+        auto request = *pending_;
         auto plan = produce();
         if (plan.is_err()) {
             if (plan.unwrap_err() == FrameError::Busy) {
                 waiting_ = true;
                 return Ok(empty {});
             }
-            events_.push({ id, FrameEventType::Failed, {}, 0, {}, {}, Some(plan.unwrap_err()) });
+            auto event = request.event(FrameEventType::Failed);
+            event.plan_error = Some(plan.unwrap_err());
+            events_.push(rstd::move(event));
             pending_ = None();
             return Ok(empty {});
         }
@@ -587,13 +610,9 @@ class FrameExecutor {
         auto reject_obsolete = [&] {
             if (!obsolete(identity))
                 return false;
-            events_.push({ id,
-                           packet.frozen ? FrameEventType::Skipped : FrameEventType::Failed,
-                           Some(identity),
-                           0,
-                           {},
-                           {},
-                           Some(FrameError::InvalidSurface) });
+            auto event = request.event(packet.frozen ? FrameEventType::Skipped : FrameEventType::Failed, Some(identity));
+            event.plan_error = Some(FrameError::InvalidSurface);
+            events_.push(rstd::move(event));
             pending_ = None();
             return true;
         };
@@ -628,13 +647,15 @@ class FrameExecutor {
             const bool limited = error.is_frame_limit();
             if (limited)
                 limit_warnings_.record(error, timing.now_ns);
-            events_.push({ id, limited ? FrameEventType::Skipped : FrameEventType::Failed, Some(identity), 0, {}, Some(gpu::Error(error)) });
+            auto event = request.event(limited ? FrameEventType::Skipped : FrameEventType::Failed, Some(identity));
+            event.error = Some(gpu::Error(error));
+            events_.push(rstd::move(event));
             pending_ = None();
             if (error.result == VK_ERROR_DEVICE_LOST)
                 return fail(error);
             return Ok(empty {});
         }
-        active_ = Some(Active { id, identity, 0, rstd::move(inputs), 0, rstd::move(packet.view), {}, packet.timing });
+        active_ = Some(Active { request, identity, 0, rstd::move(inputs), 0, rstd::move(packet.view), {}, packet.timing });
         pending_ = None();
         synchronize();
         if (closing_ || suspended() || configure_needed() || obsolete(identity))

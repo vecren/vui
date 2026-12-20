@@ -108,7 +108,7 @@ auto Application::open(ApplicationOptions options) -> Result<empty, gpu::Error> 
         return open_embedded(options);
 #endif
     window_.set_embed_parent(options.embed_parent);
-    auto opened = window_.open(options.title, options.width, options.height, options.backend, options.decoration, options.client_shadow, options.client_corner_radius, options.transparency, options.app_id, options.icon.rasterize ? WindowIcon {} : options.icon);
+    auto opened = window_.open(options.title, options.width, options.height, options.backend, options.decoration, options.client_shadow, options.client_corner_radius, options.transparency, options.app_id, options.icon.rasterize ? WindowIcon {} : options.icon, options.presentation_feedback);
     if (opened.is_err())
         return opened;
     auto initialized = renderer_.initialize(window_, options.validation, options.readback);

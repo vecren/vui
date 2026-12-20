@@ -214,7 +214,7 @@ void WaylandConnection::clear_activation() {
     activation_name_ = 0;
 }
 
-auto WaylandConnection::open(const char *name) -> Result<empty, WaylandConnectionError> {
+auto WaylandConnection::open(const char *name, bool presentation_feedback) -> Result<empty, WaylandConnectionError> {
     if (display_)
         return Err(WaylandConnectionError::State);
     listener_failed_ = false;
@@ -228,7 +228,7 @@ auto WaylandConnection::open(const char *name) -> Result<empty, WaylandConnectio
     if (!display_)
         return fail(WaylandConnectionError::Connect);
     const auto observe = rstd::env::var("VUI_WAYLAND_PRESENTATION"_str);
-    if (observe && observe->as_str() == "1"_str)
+    if (observe ? observe->as_str() == "1"_str : presentation_feedback)
         presentation_ = Some(Box<WaylandPresentation>::make());
     registry_ = ffi::wl_display_get_registry(display_);
     if (!registry_ || ffi::wl_registry_add_listener(registry_, &registry_listener_, this) != 0)

@@ -53,6 +53,7 @@ auto UiSession::begin_input_timings(slice<InputEvent> events) -> Option<InputTim
         }
         result.samples.push({ i, *events[i].stamp, {}, {}, false });
         auto &sample = result.samples[result.samples.len() - usize(1)];
+        sample.type = events[i].type;
         sample.sample_time = events[i].sample_time;
         sample.age_at_receipt_ns = events[i].age_at_receipt_ns;
         sample.history_count = events[i].history.len().to_primitive();

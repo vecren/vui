@@ -73,6 +73,7 @@ struct InputSample {
     Option<Serial> age_at_receipt_ns;
     Serial history_count {}, history_lost {};
     InputWork work;
+    EventType type {};
 };
 struct InputBatchTiming {
     Serial document {}, sequence {}, successful_sequence {}, scene_session {}, ui_revision {}, render_revision {};

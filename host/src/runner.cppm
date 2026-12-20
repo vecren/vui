@@ -69,12 +69,21 @@ enum class RunStage { State,
                       Shutdown,
                       Host };
 struct RunError {
+    struct FrameFailure {
+        Serial request, submission;
+        Option<FrameIdentity> frame;
+        Option<rstd::time::Instant> requested, observed;
+        explicit FrameFailure(const FrameEvent &event)
+            : request(event.request), submission(event.submission), frame(event.frame),
+              requested(event.requested), observed(event.observed) {}
+    };
     RunStage stage;
     Option<SessionError> session;
     Option<gpu::Error> gpu;
     Option<UiError> callback;
     Option<FrameError> frame;
     Option<FrameRequestError> request;
+    Option<FrameFailure> failed_frame;
 };
 struct RunStats {
     Serial gpu_completed {}, dropped_input {};
@@ -210,7 +219,7 @@ class SessionRunner {
         auto dispatch_frames = [&]() -> Result<empty, RunError> {
             for (const auto &event : frames_.poll_events()) {
                 if (event.type == FrameEventType::Failed)
-                    return Err(RunError { RunStage::Frame, {}, event.error.clone(), {}, event.plan_error });
+                    return Err(RunError { RunStage::Frame, {}, event.error.clone(), {}, event.plan_error, {}, Some(RunError::FrameFailure(event)) });
                 if (event.type == FrameEventType::PresentRejected)
                     dirty_ = true;
                 if (event.type == FrameEventType::Skipped && event.plan_error == Some(FrameError::InvalidSurface))
@@ -360,6 +369,13 @@ class SessionRunner {
                                           wake);
             if (result.is_err()) {
                 auto error = result.unwrap_err();
+                // A faulted worker can fail the pump before the frame queue is dispatched.
+                if (error.stage == RunStage::Frame && !error.failed_frame)
+                    for (const auto &event : frames_.poll_events())
+                        if (event.type == FrameEventType::Failed) {
+                            error.failed_frame = Some(RunError::FrameFailure(event));
+                            break;
+                        }
                 before_error_close(static_cast<const RunError &>(error));
                 end_observation(&error);
                 (void)session_.close();

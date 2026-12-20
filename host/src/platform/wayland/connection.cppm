@@ -67,7 +67,7 @@ class WaylandConnection {
     auto operator=(const WaylandConnection &) -> WaylandConnection & = delete;
     ~WaylandConnection() { close(); }
 
-    auto open(const char *name = nullptr) -> Result<empty, WaylandConnectionError>;
+    auto open(const char *name = nullptr, bool presentation_feedback = false) -> Result<empty, WaylandConnectionError>;
     void close();
     auto request_activation(ffi::wl_surface *surface, ref<str> token) -> Result<empty, WindowActionError>;
     auto export_toplevel(ffi::wl_surface *surface) const -> Result<ffi::zxdg_exported_v2 *, DesktopPortalError>;

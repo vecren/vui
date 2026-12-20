@@ -24,6 +24,7 @@ struct ApplicationOptions {
     const char *embed_socket {};
     // Native parent window (an X11 window ID) for embedding into another application.
     Serial embed_parent {};
+    bool presentation_feedback {};
 };
 struct WindowDriver {
     Window &window;

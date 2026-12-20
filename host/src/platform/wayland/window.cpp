@@ -291,7 +291,7 @@ void WaylandWindow::capabilities(void *data, ffi::xdg_toplevel *, ffi::wl_array 
 
 auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display,
                          WindowDecoration decoration, ClientShadow shadow, Scalar client_corner_radius,
-                         const char *app_id, WindowIcon icon)
+                         const char *app_id, WindowIcon icon, bool presentation_feedback)
     -> Result<empty, WaylandWindowError> {
     if (surface_)
         return Err(WaylandWindowError::State);
@@ -304,7 +304,7 @@ auto WaylandWindow::open(const char *title, rstd::uint32_t width, rstd::uint32_t
     connection_.set_scaling_callback(this, [](void *data) {
         static_cast<WaylandWindow *>(data)->setup_fractional();
     });
-    auto connected = connection_.open(display);
+    auto connected = connection_.open(display, presentation_feedback);
     if (connected.is_err())
         return Err(WaylandWindowError::Connection);
     width_ = incoming_.width = width;

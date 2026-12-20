@@ -113,7 +113,7 @@ class Window final : public gpu::SurfaceHost {
               WindowDecoration decoration = WindowDecoration::System, ClientShadow shadow = ClientShadow::Default,
               Scalar client_corner_radius = default_client_corner_radius,
               WindowTransparency transparency = WindowTransparency::Default, const char *app_id = nullptr,
-              WindowIcon icon = {})
+              WindowIcon icon = {}, bool presentation_feedback = false)
         -> Result<empty, gpu::Error>;
 #if defined(__linux__) && !defined(__ANDROID__)
     // Connects to an embedder listening on a SOCK_SEQPACKET Unix socket instead of opening a

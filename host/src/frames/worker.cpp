@@ -145,7 +145,7 @@ auto ThreadedFrames::request() -> Result<Serial, FrameRequestError> {
     if (next_request_ == ~Serial {})
         return Err(FrameRequestError::Limit);
     detail::finish_pending_request(pending_, events_, FrameEventType::Skipped);
-    pending_ = Some(++next_request_);
+    pending_ = Some(detail::FrameRequest { ++next_request_, rstd::time::Instant::now() });
     return Ok(next_request_);
 }
 
@@ -158,8 +158,8 @@ auto ThreadedFrames::change_surface(gpu::SurfaceHost *host, Serial generation) -
     if (locked->stopped || locked->control.surface_request == ~Serial {})
         return Err(gpu::Error { gpu::Stage::State });
     if (locked->packet.is_some()) {
-        locked->events.push({ locked->request, FrameEventType::Cancelled });
-        locked->released.push(Serial(locked->request));
+        locked->events.push(locked->request.event(FrameEventType::Cancelled, Some(locked->packet->plan.identity())));
+        locked->released.push(Serial(locked->request.id));
         locked->packet = None();
     }
     auto request = ++locked->control.surface_request;
@@ -329,23 +329,21 @@ auto ThreadedFrames::pump_pending(FrameTiming timing) -> Result<empty, gpu::Erro
         auto error = planned.unwrap_err();
         if (error == FrameError::Busy)
             return Ok(empty {});
-        events_.push({ *pending_, FrameEventType::Failed, {}, 0, {}, {}, Some(error) });
+        auto event = pending_->event(FrameEventType::Failed);
+        event.plan_error = Some(error);
+        events_.push(rstd::move(event));
         pending_ = None();
         return Ok(empty {});
     }
     auto packet = rstd::move(planned).unwrap();
     if (!packet.plan.concurrent_rendering()) {
-        events_.push({ *pending_,
-                       FrameEventType::Failed,
-                       Some(packet.plan.identity()),
-                       0,
-                       {},
-                       {},
-                       Some(FrameError::ThreadUnsafe) });
+        auto event = pending_->event(FrameEventType::Failed, Some(packet.plan.identity()));
+        event.plan_error = Some(FrameError::ThreadUnsafe);
+        events_.push(rstd::move(event));
         pending_ = None();
         return Ok(empty {});
     }
-    auto id = *pending_;
+    auto id = pending_->id;
     if (paced_) {
         consumed_opportunity_ = opportunity_;
         opportunity_request_ = id;
@@ -356,7 +354,7 @@ auto ThreadedFrames::pump_pending(FrameTiming timing) -> Result<empty, gpu::Erro
     {
         auto locked = channel_->state.lock().unwrap();
         locked->packet = Some(rstd::move(packet));
-        locked->request = id;
+        locked->request = *pending_;
         locked->ready = false;
     }
     pending_ = None();
@@ -385,12 +383,12 @@ auto ThreadedFrames::status() -> FrameLoopStatus {
     {
         auto locked = channel_->state.lock().unwrap();
         if (locked->packet.is_some())
-            result.pending = Some(Serial(locked->request));
+            result.pending = Some(Serial(locked->request.id));
         else if (locked->working.is_some() && result.active.is_none())
             result.pending = locked->working;
     }
     if (pending_.is_some())
-        result.pending = pending_;
+        result.pending = Some(Serial(pending_->id));
     result.closing |= closing_;
     return result;
 }
