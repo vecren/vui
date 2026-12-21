@@ -86,6 +86,7 @@ auto lazy_column(const Props &props) -> cx::Element {
     options.spacing = props.number("spacing"_str, options.spacing);
     options.estimated_extent = props.number("estimatedExtent"_str, options.estimated_extent);
     options.reverse_layout = props.boolean("reverseLayout"_str, options.reverse_layout);
+    options.main_arrangement = lazy_arrangement(props);
     options.user_scroll_enabled = props.boolean("userScrollEnabled"_str, options.user_scroll_enabled);
     options.prefetch = props.boolean("prefetch"_str, options.prefetch);
     return cx::lazy_column(rstd::move(options), rstd::move(content));

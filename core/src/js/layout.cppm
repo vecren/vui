@@ -11,6 +11,7 @@ export namespace vui::js::detail {
 auto create_node_ref(Engine &, slice<Value>) -> Value;
 auto styled_layout(cx::Element, const Props &, cx::CompositionContext &) -> cx::Element;
 auto layout_container(const JsString &, const Props &, Vec<cx::Element>) -> cx::Element;
+auto lazy_arrangement(const Props &) -> cx::LazyArrangement;
 auto anchor_popup(cx::PopupOptions &, const Props &, cx::CompositionContext &) -> void;
 }
 
@@ -25,10 +26,12 @@ struct LayoutEnums {
     static constexpr auto describe(Alignment *) {
         return NativeEnum<NativeCase<Alignment::Start, "start">, NativeCase<Alignment::Center, "center">, NativeCase<Alignment::End, "end">, NativeCase<Alignment::Stretch, "stretch">> {};
     }
-    static constexpr auto describe(MainAxisArrangement *) {
-        using A = MainAxisArrangement;
+    template <class A>
+    static constexpr auto arrangement() {
         return NativeEnum<NativeCase<A::Start, "start">, NativeCase<A::Center, "center">, NativeCase<A::End, "end">, NativeCase<A::SpaceBetween, "spaceBetween">, NativeCase<A::SpaceAround, "spaceAround">, NativeCase<A::SpaceEvenly, "spaceEvenly">> {};
     }
+    static constexpr auto describe(MainAxisArrangement *) { return arrangement<MainAxisArrangement>(); }
+    static constexpr auto describe(cx::LazyArrangement *) { return arrangement<cx::LazyArrangement>(); }
     static constexpr auto describe(CursorShape *) {
         return NativeEnum<NativeCase<CursorShape::Arrow, "arrow">, NativeCase<CursorShape::Grab, "grab">, NativeCase<CursorShape::Grabbing, "grabbing">, NativeCase<CursorShape::PointingHand, "pointingHand">> {};
     }
@@ -197,6 +200,10 @@ auto styled_layout(cx::Element value, const Props &props, cx::CompositionContext
     if (p.has("modifier"_str))
         value = rstd::move(value).modifier(p.required<cx::Modifier>("modifier"_str));
     return value;
+}
+
+auto lazy_arrangement(const Props &props) -> cx::LazyArrangement {
+    return enum_prop<cx::LazyArrangement>(NativeProps(props), "arrangement"_str).unwrap_or(cx::LazyArrangement::Default);
 }
 
 auto layout_container(const JsString &tag, const Props &props, Vec<cx::Element> children) -> cx::Element {

@@ -32,5 +32,7 @@ declare module "vui" {
   export function createLazyState(): LazyState
   export interface LazyColumnProps<T> {
     state?: LazyState
+    /** Position a short list within its viewport. The default follows reverseLayout. */
+    arrangement?: MainAxisArrangement
   }
 }
