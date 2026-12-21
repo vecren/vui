@@ -133,11 +133,133 @@ void paint_border(Canvas &canvas, const veccss::SolidBorder &border) {
     canvas.restore();
 }
 
+auto shadow_cutout(Rect area, veccss::RoundedClip hole) -> Result<Path, PathError> {
+    const auto [x, y, width, height] = hole.bounds;
+    const auto right = x + width, bottom = y + height;
+    const auto left = rstd::cmp::min(x, area.x), top = rstd::cmp::min(y, area.y);
+    const auto end = rstd::cmp::max(right, area.x + area.width), base = rstd::cmp::max(bottom, area.y + area.height);
+    const auto r = hole.radius;
+    const auto k = r * (1 - 0.5522847498307936);
+    const PathCommand outline[] {
+        { PathVerb::Move, { left, top } },
+        { PathVerb::Line, { end, top } },
+        { PathVerb::Line, { end, base } },
+        { PathVerb::Line, { left, base } },
+        { PathVerb::Close },
+        { PathVerb::Move, { x + r, y } },
+        { PathVerb::Line, { right - r, y } },
+        { PathVerb::Cubic, { right, y + r }, { right - k, y }, { right, y + k } },
+        { PathVerb::Line, { right, bottom - r } },
+        { PathVerb::Cubic, { right - r, bottom }, { right, bottom - k }, { right - k, bottom } },
+        { PathVerb::Line, { x + r, bottom } },
+        { PathVerb::Cubic, { x, bottom - r }, { x + k, bottom }, { x, bottom - k } },
+        { PathVerb::Line, { x, y + r } },
+        { PathVerb::Cubic, { x + r, y }, { x, y + k }, { x + k, y } },
+        { PathVerb::Close },
+    };
+    return Path::create(slice<PathCommand>::from_array(outline));
+}
+
+auto blur_filter(Scalar sigma) -> Option<LayerFilter> {
+    if (sigma <= 0)
+        return None();
+    const FilterStep blur[] { { .kind = FilterKind::Blur, .x = sigma, .y = sigma } };
+    auto filter = LayerFilter::create(slice<FilterStep>::from_array(blur));
+    return filter ? Some(filter.unwrap()) : None<LayerFilter>();
+}
+
+void paint_shadow(Canvas &canvas, const veccss::PaintedShadow &shadow) {
+    const auto bounds = canvas_rect(shadow.box.bounds);
+    const auto box = Shape::rounded_rect(bounds, shadow.box.radius);
+    const auto caster = Shape::rounded_rect(canvas_rect(shadow.caster.bounds), shadow.caster.radius);
+    const auto color = canvas_color(shadow.color);
+    canvas.save();
+    if (shadow.clip)
+        canvas.clip(Shape::rectangle(canvas_rect(*shadow.clip)));
+    const auto thickness = (bounds.width - caster.bounds.width) / 2;
+    if (shadow.inset && caster.empty())
+        canvas.fill(box, color);
+    else if (shadow.inset && shadow.sigma == 0 && thickness >= 0 && box.inset(thickness) == caster.normalized())
+        canvas.border(box, thickness, color);
+    else if (shadow.inset) {
+        canvas.clip(box);
+        const auto edge = shadow.sigma * 3;
+        const Rect area { bounds.x - edge, bounds.y - edge, bounds.width + edge * 2, bounds.height + edge * 2 };
+        if (auto path = shadow_cutout(area, shadow.caster)) {
+            if (shadow.sigma > 0)
+                canvas.save_layer({ .filter = blur_filter(shadow.sigma), .region = Some(Rect(area)) });
+            canvas.fill_path(path.unwrap(), color, PathFillRule::EvenOdd);
+            if (shadow.sigma > 0)
+                canvas.restore();
+        }
+    } else if (bounds.width == caster.bounds.width && bounds.height == caster.bounds.height) {
+        canvas.shadow(box, { color, { caster.bounds.x - bounds.x, caster.bounds.y - bounds.y }, shadow.sigma, true });
+    } else if (auto clip = shadow_cutout(canvas_rect(shadow.ink), shadow.box)) {
+        // Spread changes the caster, but the original border box still occludes the shadow.
+        canvas.clip_path(clip.unwrap(), PathFillRule::EvenOdd);
+        canvas.shadow(caster, { color, {}, shadow.sigma });
+    }
+    canvas.restore();
+}
+
 auto text_alignment(const veccss::TextRequest &request, bool overflow) -> TextAlignment {
     const auto align = veccss::line_alignment(request.alignment, request.direction, overflow);
     if (align == veccss::LineAlignment::Center)
         return TextAlignment::Center;
     return align == veccss::LineAlignment::Right ? TextAlignment::Right : TextAlignment::Left;
+}
+
+struct GlyphShadow {
+    Point offset;
+    Scalar sigma;
+    Color color;
+    TextColors spans;
+};
+
+auto glyph_shadows(const veccss::TextRequest &request, veccss::ParagraphLayout &result) -> MemoryVector<GlyphShadow> {
+    MemoryVector<GlyphShadow> shadows { memory_allocator(MemoryKind::Text) };
+    if (request.intrinsic)
+        return shadows;
+    const auto end = Index(request.text->len().to_primitive());
+    Scalar left {}, top {}, right {}, bottom {};
+    const auto append = [&](TextRange range, const veccss::TextStyle &style) {
+        for (auto i = style.shadows.len(); i != usize();) {
+            const auto &value = style.shadows[--i];
+            const auto color = canvas_color(value.color ? *value.color : style.color);
+            if (color.a == 0)
+                continue;
+            const Point offset { value.offset.x, value.offset.y };
+            const auto sigma = value.blur / 2;
+            GlyphShadow shadow { offset, sigma, color };
+            if (range.start || range.end != end) {
+                const TextColorSpan span[] { { range, color } };
+                auto colors = TextColors::create(request.text, slice<TextColorSpan>::from_array(span));
+                if (!colors)
+                    continue;
+                shadow.spans = colors.unwrap();
+            }
+            shadows.push(rstd::move(shadow));
+            left = rstd::cmp::min(left, offset.x - 3 * sigma);
+            top = rstd::cmp::min(top, offset.y - 3 * sigma);
+            right = rstd::cmp::max(right, offset.x + 3 * sigma);
+            bottom = rstd::cmp::max(bottom, offset.y + 3 * sigma);
+        }
+    };
+    if (request.spans.is_empty())
+        append({ 0, end }, request.style);
+    for (usize i {}; i < request.spans.len();) {
+        const auto &span = request.spans[i++];
+        if (span.style.shadows.is_empty())
+            continue;
+        TextRange range { span.range.begin, span.range.end };
+        while (i < request.spans.len() && request.spans[i].range.begin == range.end && request.spans[i].style.color == span.style.color &&
+               request.spans[i].style.shadows == span.style.shadows)
+            range.end = request.spans[i++].range.end;
+        append(range, span.style);
+    }
+    if (!shadows.is_empty())
+        result.ink = Some(veccss::Rect { left, top, result.size.width + right - left, result.size.height + bottom - top });
+    return shadows;
 }
 
 struct Paragraph {
@@ -146,6 +268,7 @@ struct Paragraph {
     TextColors colors;
     TextDecorations decorations;
     TextInlineImages inline_images;
+    MemoryVector<GlyphShadow> shadows;
 };
 
 struct TextAdapter {
@@ -172,14 +295,15 @@ struct TextAdapter {
             const bool different_family = face != base_family || style.font_fallbacks != request.style.font_fallbacks;
             const auto min_height = style.line_height > request.line_height ? style.line_height : 0.;
             if (different_family || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
-                style.font_size != request.style.font_size || min_height > 0) {
+                style.font_size != request.style.font_size || style.letter_spacing != request.style.letter_spacing || min_height > 0) {
                 fonts.push({ .range = range,
                              .italic = Some(bool(style.italic)),
                              .size = Some(Scalar(style.font_size)),
                              .weight = Some(unsigned(style.font_weight)),
                              .family = different_family ? Some(ref<str>(face)) : None<ref<str>>(),
                              .fallback_families = different_family ? style.font_fallbacks : slice<String> {},
-                             .min_line_height = min_height });
+                             .min_line_height = min_height,
+                             .character_spacing = Some(Scalar(style.letter_spacing)) });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
@@ -236,6 +360,8 @@ struct TextAdapter {
                               : vectext::TextWhitespace::Preserve,
             .inline_objects = inline_objects.unwrap(),
             .font_spans = font_spans.unwrap(),
+            .character_spacing = request.style.letter_spacing,
+            .spacing = { .policy = vectext::TextSpacingPolicy::Web },
             .line_metrics = request.primary_font_metrics ? vectext::TextLineMetrics::RoundedPrimaryFont : vectext::TextLineMetrics::RoundedFonts,
             .line_advance = request.line_height > 0 && request.images.is_empty()
                                 ? vectext::TextLineAdvance::ExactHeight
@@ -339,7 +465,7 @@ struct TextAdapter {
             if (!visible->lines().is_empty() && visible->lines()[usize()].byte_end > 0)
                 layout = visible.unwrap();
         }
-        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap() }));
+        result.data = Some(Arc<dyn<rstd::any::Any>>::make_in(rstd::move(allocator), Paragraph { rstd::move(layout), canvas_color(request.style.color), text_colors.unwrap(), text_decorations.unwrap(), pending_images.unwrap(), glyph_shadows(request, result) }));
         return Ok(rstd::move(result));
     }
 };
@@ -391,7 +517,10 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
             break;
         }
     };
-    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background);
+    const auto shadow = [&](const veccss::PaintedShadow &value) {
+        rich_text_detail::paint_shadow(canvas, value);
+    };
+    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()));
 }
 
 namespace rstd {
@@ -426,6 +555,17 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
         clip.x += point.x;
         clip.y += point.y;
         canvas.clip(vui::Shape::rectangle(clip));
+    }
+    for (const auto &shadow : (*data)->shadows) {
+        if (shadow.sigma > 0)
+            canvas.save_layer({ .filter = blur_filter(shadow.sigma) });
+        constexpr vui::Color clear { 0, 0, 0, 0 };
+        if (shadow.spans.spans().is_empty())
+            canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, clear, { .shadow_offset = shadow.offset, .shadow_color = shadow.color });
+        else
+            canvas.text(vui::TextLayout((*data)->layout), { point.x + shadow.offset.x, point.y + shadow.offset.y }, clear, {}, vui::TextColors(shadow.spans));
+        if (shadow.sigma > 0)
+            canvas.restore();
     }
     canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations), vui::TextInlineImages((*data)->inline_images));
     if (paragraph.clip || scale != 1)
