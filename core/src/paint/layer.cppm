@@ -40,6 +40,11 @@ enum class MaskMode { None,
                       Luminance };
 enum class LayerColorSpace { LinearRgb,
                              Srgb };
+struct BackdropBlurOptions {
+    Scalar opacity { 1 };
+    bool mirror {};
+    LayerColorSpace color_space { LayerColorSpace::LinearRgb };
+};
 enum class FilterKind { Blur,
                         Offset,
                         ColorMatrix,

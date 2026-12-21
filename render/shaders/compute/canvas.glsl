@@ -237,6 +237,15 @@ vec4 shade(uvec2 xy) {
             }
             source = color * scalar(cmd+7);
             color = back[depth];
+            if (data[cmd+11] != 0) {
+                source *= alpha;
+                if (source.a == 0.0) continue;
+                source.rgb = encode_srgb(source.rgb / source.a) * source.a;
+                if (color.a > 0.0) color.rgb = encode_srgb(color.rgb / color.a) * color.a;
+                color = source + color * (1.0 - source.a);
+                color.rgb = decode_srgb(color.rgb / color.a) * color.a;
+                continue;
+            }
         } else {
             if (alpha == 0) continue;
             uint shape = data[cmd+2];

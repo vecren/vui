@@ -273,7 +273,7 @@ auto prepare(const vecsvg::Document &document) -> Result<Picture, UiError> {
                                                                          : Option<LayerFilter> {},
                       .region = source.region ? Some(rect(*source.region)) : Option<Rect> {},
                       .effect_transform = transform(source.transform),
-                      .blend_space = layer_space(source.blend_space),
+                      .blend_space = source.blend == vecsvg::BlendMode::Normal ? LayerColorSpace::LinearRgb : layer_space(source.blend_space),
                       .mask_space = layer_space(source.mask_space) });
     }
     auto source = document.shapes();

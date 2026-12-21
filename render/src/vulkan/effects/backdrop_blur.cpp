@@ -61,8 +61,25 @@ auto BackdropBlur::plan(const DrawData &draw, Scalar sigma, Size logical, VkExte
     }
 
     BackdropBlur result;
-    auto roi = [](double first, double last, double deviation, Index limit, Index &origin) {
-        auto margin = f64(3 * deviation).ceil().to_primitive() + 4;
+    result.mirror = draw.uv[2] != 0;
+    result.srgb = draw.uv[3] != 0;
+    if (result.mirror) {
+        // The culling quad includes AA guards. Mirror the input at the actual mask edges.
+        const auto axis = [&](const float *row, double &low, double &high, Index limit) {
+            const double start = row[0] * draw.rect[0] + row[1] * draw.rect[1] + row[2];
+            const double x = row[0] * draw.rect[2], y = row[1] * draw.rect[3];
+            const auto center = (start + (x + y) * .5) * row[3];
+            const auto radius = (__builtin_fabs(x) + __builtin_fabs(y)) * .5 * row[3];
+            low = f64(center - radius + .5).floor().max(f64(0)).to_primitive();
+            high = f64(center + radius + .5).floor().min(f64(limit)).to_primitive();
+        };
+        axis(draw.row0, bounds.left, bounds.right, target.width);
+        axis(draw.row1, bounds.top, bounds.bottom, target.height);
+        if (bounds.empty())
+            return None();
+    }
+    auto roi = [mirror = result.mirror](double first, double last, double deviation, Index limit, Index &origin) {
+        auto margin = mirror ? 0. : f64(3 * deviation).ceil().to_primitive() + 4;
         origin = static_cast<Index>(f64(first - margin).floor().max(f64(0)).to_primitive());
         return static_cast<Index>(f64(last + margin).ceil().min(f64(limit)).to_primitive()) - origin;
     };
@@ -106,6 +123,8 @@ auto backdrop_snapshot(VkExtent2D extent, Index x, Index y) -> DrawData {
 void BackdropBlur::filter(DrawData &draw, bool vertical_pass) const {
     cover(draw, filtered);
     const auto kernel = vertical_pass ? vertical : horizontal;
+    draw.uv[2] = mirror;
+    draw.uv[3] = srgb;
     draw.uv[0] = vertical_pass ? 1 : float(capture.width) / filtered.width;
     draw.uv[1] = vertical_pass ? 1 : float(capture.height) / filtered.height;
     draw.color[0] = vertical_pass ? 0 : draw.uv[0];

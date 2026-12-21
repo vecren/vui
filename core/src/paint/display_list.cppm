@@ -45,7 +45,7 @@ class DrawOp {
               (Shape, (vui::Shape shape; Color color; Scalar border_width; DrawColorSource color_source;
                        Option<GradientPaint> gradient{};)),
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color; bool outer{};)),
-              (BackdropBlur, (vui::Shape mask; Scalar sigma;)),
+              (BackdropBlur, (vui::Shape mask; Scalar sigma; BackdropBlurOptions options {};)),
               (BackdropEffect, (vui::Shape mask; vui::BackdropEffect effect;)),
               (Effect, (EffectProgram program; EffectParams params; vui::Shape shape;
                         Option<BackdropSampling> backdrop; Vec<EffectTexture> inputs;)),
@@ -168,7 +168,7 @@ class Canvas {
     void border(Shape shape, Scalar width, Color color, DrawColorSource color_source = DrawColorSource::Fixed);
     void rect(Rect bounds, Color color, Scalar radius = 0, DrawColorSource color_source = DrawColorSource::Fixed);
     void shadow(Shape shape, ShapeShadow shadow);
-    void backdrop_blur(Shape mask, Scalar sigma);
+    void backdrop_blur(Shape mask, Scalar sigma, BackdropBlurOptions options = {});
     void texture_effect(Rect dst, const EffectProgram &, const EffectParams &, slice<EffectTexture> inputs);
     void backdrop_effect(Shape mask, const EffectProgram &, const EffectParams &, BackdropSampling input,
                          slice<EffectTexture> extra = {});

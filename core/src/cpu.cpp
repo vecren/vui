@@ -6,6 +6,7 @@ import :frame.types;
 import :memory;
 import :paint.path;
 import :types;
+import licolor;
 import rstd;
 import vui.path_geometry;
 
@@ -273,6 +274,7 @@ auto Surface::render_paths(const DisplayList &list, PixelSize size) -> Result<Su
         Transform transform;
         Option<Surface> parent;
         float opacity { 1 };
+        LayerColorSpace blend_space { LayerColorSpace::LinearRgb };
     };
     Vec<Scope> stack;
     Transform transform;
@@ -288,7 +290,7 @@ auto Surface::render_paths(const DisplayList &list, PixelSize size) -> Result<Su
                 return Err(Error { ErrorKind::Unsupported });
             if (count > max_pixels / (++layers + 1))
                 return Err(limit_error("cpu_surface_pixels"_str, Scalar(count) * (layers + 1), max_pixels));
-            stack.push({ transform, Some(rstd::move(surface)), float(paint.opacity) });
+            stack.push({ transform, Some(rstd::move(surface)), float(paint.opacity), paint.blend_space });
             surface = rstd_try(create(size));
         } else if (op.is_Restore()) {
             auto saved = stack.pop().unwrap();
@@ -298,7 +300,23 @@ auto Surface::render_paths(const DisplayList &list, PixelSize size) -> Result<Su
                 for (usize i; i < surface.pixels_.len(); ++i) {
                     const auto src = surface.pixels_[i].opacity(saved.opacity);
                     auto &dst = saved.parent->pixels_[i];
+                    if (src.a == 0)
+                        continue;
                     const auto remaining = 1 - src.a;
+                    if (saved.blend_space == LayerColorSpace::Srgb && remaining > 0 && dst.a > 0) {
+                        const auto encoded = [](Color c) {
+                            return licolor::to_encoded(licolor::LinearSrgb { f64(c.r / c.a), f64(c.g / c.a), f64(c.b / c.a) });
+                        };
+                        const auto s = encoded(src), d = encoded(dst);
+                        const auto a = src.a + dst.a * remaining;
+                        const auto ratio = f64(src.a / a);
+                        const auto channel = [ratio](f64 fore, f64 back) {
+                            return back + (fore - back) * ratio;
+                        };
+                        const auto rgb = licolor::to_linear(licolor::Srgb { channel(s.r, d.r), channel(s.g, d.g), channel(s.b, d.b) });
+                        dst = { float(rgb.r.to_primitive()) * a, float(rgb.g.to_primitive()) * a, float(rgb.b.to_primitive()) * a, a };
+                        continue;
+                    }
                     dst = { src.r + dst.r * remaining, src.g + dst.g * remaining, src.b + dst.b * remaining, src.a + dst.a * remaining };
                 }
                 surface = rstd::move(saved.parent).unwrap();

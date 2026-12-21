@@ -391,7 +391,15 @@ struct Raster {
                 --depth;
                 if (const auto mask = words[cmd + 8])
                     result = layers.content[depth].opacity(mask_alpha(result, mask, words[cmd + 10]));
-                result = over(result.opacity(v(cmd + 7)).opacity(clip(words[cmd + 1], x, y)), layers.backdrop[depth]);
+                const auto src = result.opacity(v(cmd + 7)).opacity(clip(words[cmd + 1], x, y));
+                const auto dst = layers.backdrop[depth];
+                if (words[cmd + 11]) {
+                    auto encoded = [](Span c) {
+                        return premultiply(straight(c, true), false);
+                    };
+                    result = premultiply(straight(over(encoded(src), encoded(dst)), false), true);
+                } else
+                    result = over(src, dst);
                 continue;
             }
             const auto g = words[cmd + 2];

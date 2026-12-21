@@ -11,7 +11,7 @@ static_assert(unsigned(LayerColorSpace::LinearRgb) == 0 && unsigned(LayerColorSp
 static_assert(unsigned(FilterKind::Blur) == 0 && unsigned(FilterKind::Merge) == 6);
 static_assert(unsigned(FilterComposite::Over) == 0 && unsigned(FilterComposite::Arithmetic) == 5);
 
-constexpr auto filter_shader = R"wgsl(
+constexpr auto filter_colors = R"wgsl(
 fn fx_straight(c: vec4f) -> vec3f {
     if (c.a <= 0.0) { return vec3f(0.0); }
     return clamp(c.rgb / c.a, vec3f(0.0), vec3f(1.0));
@@ -27,6 +27,9 @@ fn fx_output(c: vec4f, srgb: bool) -> vec4f {
     return c;
 }
 
+)wgsl"_str;
+
+constexpr auto filter_shader = R"wgsl(
 fn fx_lum(c: vec3f) -> f32 {
     return dot(c, vec3f(0.3, 0.59, 0.11));
 }
@@ -138,9 +141,25 @@ fn fx_sample(p: vec2f, srgb: bool, backdrop: bool) -> vec4f {
     return mix(mix(a, b, weights.x), mix(c, d, weights.x), weights.y);
 }
 
-fn fx_gaussian(p: vec2f, kernel: vec4f, srgb: bool, backdrop: bool) -> vec4f {
-    var result = fx_sample(p, srgb, backdrop);
+fn fx_mirror(p: vec2f, bounds: vec4f) -> vec2f {
+    if (bounds.z <= 0.0) { return p; }
+    let period = (p - bounds.xy) / (2.0 * bounds.zw);
+    let folded = (1.0 - abs(2.0 * fract(period) - 1.0)) * bounds.zw;
+    return bounds.xy + clamp(folded, vec2f(0.5), bounds.zw - 0.5);
+}
+fn fx_gaussian(p: vec2f, kernel: vec4f, srgb: bool, backdrop: bool, bounds: vec4f) -> vec4f {
+    var result = fx_sample(fx_mirror(p, bounds), srgb, backdrop);
     if (kernel.z <= 0.0 || kernel.w < 1.0) { return result; }
+    let span = dot(abs(kernel.xy), bounds.zw);
+    if (span > 0.0 && kernel.z >= 2.0 * span) {
+        let count = clamp(round(span), 1.0, 512.0);
+        var mean = vec4f(0.0);
+        for (var i = 0u; i < u32(count); ++i) {
+            let point = bounds.xy + bounds.zw * ((f32(i) + 0.5) / count);
+            mean += fx_sample(select(p, point, kernel.xy != vec2f(0.0)), srgb, backdrop);
+        }
+        return mean / count;
+    }
     var ratio = exp(-0.5 / (kernel.z * kernel.z));
     let decay = ratio * ratio;
     let radius = u32(kernel.w);
@@ -162,7 +181,7 @@ fn fx_gaussian(p: vec2f, kernel: vec4f, srgb: bool, backdrop: bool) -> vec4f {
             tap++;
         }
         let delta = distance * kernel.xy;
-        result += scale * (fx_sample(p - delta, srgb, backdrop) + fx_sample(p + delta, srgb, backdrop));
+        result += scale * (fx_sample(fx_mirror(p - delta, bounds), srgb, backdrop) + fx_sample(fx_mirror(p + delta, bounds), srgb, backdrop));
         total += 2.0 * scale;
     }
     return result / total;
@@ -175,7 +194,7 @@ fn filter_color(v: Varyings, item: Item) -> vec4f {
     let p = v.position.xy - item.b.zw;
     if (kind == 3u) { return item.color; }
     if (kind == 0u || kind == 8u) {
-        return fx_output(fx_gaussian(p, item.color, srgb, kind == 8u), srgb);
+        return fx_output(fx_gaussian(p, item.color, srgb, kind == 8u, item.d), srgb);
     }
     if (kind == 1u) { return fx_output(fx_sample(p - item.b.xy, srgb, false), srgb); }
     let a = fx_texel(tex0, samp0, p, srgb);
@@ -205,7 +224,7 @@ fn composite_color(v: Varyings, item: Item) -> vec4f {
     }
     s *= item.color.a;
     let mode = u32(item.a.x);
-    if (mode == 0u || s.a <= 0.0) { return s; }
+    if ((mode == 0u && item.a.z == 0.0) || s.a <= 0.0) { return s; }
     let uv = v.position.xy / vec2f(textureDimensions(tex2));
     let d = textureSampleLevel(tex2, samp2, uv, 0.0);
     let srgb = item.a.z != 0.0;

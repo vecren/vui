@@ -12,6 +12,7 @@ struct BackdropBlur {
     VkExtent2D capture {}, filtered {};
     Index x {}, y {};
     Kernel horizontal, vertical;
+    bool mirror {}, srgb {};
 
     static auto plan(const DrawData &, Scalar sigma, Size logical, VkExtent2D target, slice<GpuClip> clips,
                      slice<visibility::ClipCoverage> coverage, Index clip) -> Option<BackdropBlur>;

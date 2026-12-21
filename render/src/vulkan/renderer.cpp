@@ -1734,6 +1734,9 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                     return Ok(empty {});
                 item.kind = DrawKind::BackdropComposite;
                 item.sigma = value.sigma;
+                item.data.params[1] = static_cast<float>(value.options.opacity);
+                item.data.uv[2] = value.options.mirror;
+                item.data.uv[3] = value.options.color_space == LayerColorSpace::Srgb;
                 shape_values(item.data.rect, item.data.radial, item.data.params[0], value.mask);
                 transform_values(item.data, resolved.transform);
             } else if (draw.is_BackdropEffect()) {
@@ -1762,9 +1765,10 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 prep.scratch.custom_effects.push(FrameDraw::Effect(value.program, value.params, value.shape, transform, item.clip, value.node, value.backdrop, rstd::move(inputs)));
             } else if (draw.is_Composite()) {
                 const auto &value = draw.as_Composite();
-                item.kind = value.blend != LayerBlend::Normal ? DrawKind::LayerBlend
-                            : value.mask != MaskMode::None    ? DrawKind::LayerMask
-                                                              : DrawKind::Composite;
+                const bool backdrop = value.blend != LayerBlend::Normal || value.blend_space == LayerColorSpace::Srgb;
+                item.kind = backdrop                       ? DrawKind::LayerBlend
+                            : value.mask != MaskMode::None ? DrawKind::LayerMask
+                                                           : DrawKind::Composite;
                 item.source_target = value.source_pass - first_pass;
                 if (value.mask_pass != no_clip)
                     item.mask_target = value.mask_pass - first_pass;

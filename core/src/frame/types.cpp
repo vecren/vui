@@ -181,7 +181,7 @@ auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDr
     }
     if (draw.is_BackdropBlur()) {
         const auto &v = draw.as_BackdropBlur();
-        return FrameDraw::BackdropBlur(v.mask, v.sigma, v.transform, v.clip, v.node);
+        return FrameDraw::BackdropBlur(v.mask, v.sigma, v.transform, v.clip, v.node, v.options);
     }
     if (draw.is_BackdropEffect()) {
         const auto &v = draw.as_BackdropEffect();
@@ -1183,7 +1183,7 @@ auto FramePlanner::append_node(SaveStack &stack, const RenderScene &scene, Rende
         } else if (op.is_BackdropBlur()) {
             const auto &value = op.as_BackdropBlur();
             output_.passes[usize(target)].draws.push(
-                FrameDraw::BackdropBlur(value.mask, value.sigma, state.transform, state.clip, id));
+                FrameDraw::BackdropBlur(value.mask, value.sigma, state.transform, state.clip, id, value.options));
         } else if (op.is_BackdropEffect()) {
             const auto &value = op.as_BackdropEffect();
             output_.passes[usize(target)].draws.push(

@@ -146,7 +146,7 @@ class FrameDraw {
                        Index clip; RenderId node; Option<GradientPaint> gradient{};)),
               (ShapeShadow, (vui::Shape shape; Rect bounds; Scalar sigma; Color color;
                              Transform transform; Index clip; RenderId node; bool outer{};)),
-              (BackdropBlur, (vui::Shape mask; Scalar sigma; Transform transform; Index clip; RenderId node;)),
+              (BackdropBlur, (vui::Shape mask; Scalar sigma; Transform transform; Index clip; RenderId node; BackdropBlurOptions options {};)),
               (BackdropEffect, (vui::Shape mask; vui::BackdropEffect effect; Transform transform; Index clip; RenderId node;)),
               (Effect, (EffectProgram program; EffectParams params; vui::Shape shape; Transform transform;
                         Index clip; RenderId node; Option<BackdropSampling> backdrop;

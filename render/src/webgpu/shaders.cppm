@@ -306,7 +306,8 @@ constexpr auto backdrop_shader = R"wgsl(
     let uv = v.point / item.origin.zw;
     let blurred = textureSampleLevel(tex0,samp0,uv,0.0);
     let original = textureSampleLevel(tex1,samp1,uv,0.0);
-    return mix(original,blurred,mask);
+    let srgb = item.color.z != 0.0;
+    return fx_output(mix(fx_input(original,srgb),fx_input(blurred,srgb),mask * item.color.a),srgb);
 }
 )wgsl"_str;
 
@@ -379,6 +380,7 @@ auto shader_source(Shader kind, const Option<EffectProgram> &effect) -> String {
         code.push_str(present_shader);
         break;
     case Shader::BackdropBlur:
+        code.push_str(filter_colors);
         code.push_str(backdrop_shader);
         break;
     case Shader::Effect:
@@ -387,6 +389,7 @@ auto shader_source(Shader kind, const Option<EffectProgram> &effect) -> String {
         break;
     case Shader::Composite:
     case Shader::Filter:
+        code.push_str(filter_colors);
         code.push_str(filter_shader);
         code.push_str(R"wgsl(
 @fragment fn fs_main(v: Varyings) -> @location(0) vec4f {

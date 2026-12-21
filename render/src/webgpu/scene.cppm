@@ -186,7 +186,7 @@ struct FrameEncoder {
         mat.samples.push({ other });
         return intermediate(item, rstd::move(mat), pixels);
     }
-    auto blur(ImageSlot source, Point dx, Point dy, Item dest, bool backdrop, bool srgb) -> Result<ImageSlot, JsError> {
+    auto blur(ImageSlot source, Point dx, Point dy, Item dest, bool backdrop, bool srgb, Row mirror = {}) -> Result<ImageSlot, JsError> {
         const auto kernel = detail::BlurKernel::make(dx, dy);
         if (!kernel)
             return Err(wg::error("Invalid WebGPU filter radius"_str));
@@ -205,6 +205,7 @@ struct FrameEncoder {
                 item = quad({ dest.origin.x, dest.origin.y - margin, dest.shape.x, dest.shape.y + 2 * margin }, {}, canvas());
             }
             item.a = { backdrop ? 8. : 0., 0, srgb ? 1. : 0., 0 };
+            item.d = mirror;
             item.color = { pass.direction.x, pass.direction.y, pass.sigma, pass.radius };
             source = filter(item, source, source);
         }
@@ -271,12 +272,13 @@ struct FrameEncoder {
         if (draw.filter)
             source = rstd_try(filtered(source, draw));
         auto item = quad(full(), t, clip);
-        if (draw.blend == LayerBlend::Normal && draw.mask == MaskMode::None) {
+        const bool backdrop = draw.blend != LayerBlend::Normal || draw.blend_space == LayerColorSpace::Srgb;
+        if (!backdrop && draw.mask == MaskMode::None) {
             item.color = { draw.opacity, draw.opacity, draw.opacity, draw.opacity };
             image_params(item);
             emit(layer, item, image_material({ source }));
         } else {
-            const auto destination = draw.blend == LayerBlend::Normal ? source : snapshot(layer);
+            const auto destination = backdrop ? snapshot(layer) : source;
             Material mat { Shader::Composite };
             mat.samples.push({ source });
             mat.samples.push({ draw.mask == MaskMode::None ? source : outputs[usize(draw.mask_pass)] });
@@ -448,14 +450,22 @@ struct FrameEncoder {
             if (clip.empty() || !t.is_invertible() || d.sigma <= 0)
                 return Ok(empty {});
             auto shape = d.mask.normalized();
-            auto area = geometry::map_bounds(shape.bounds, t).intersect(clip.bounds);
+            const auto bounds = geometry::map_bounds(shape.bounds, t);
+            auto area = bounds.intersect(clip.bounds);
             if (area.empty())
                 return Ok(empty {});
             const Rect domain { area.left - 1 / sx, area.top - 1 / sy, area.right - area.left + 2 / sx, area.bottom - area.top + 2 / sy };
             auto source = snapshot(layer);
-            auto blurred = rstd_try(blur(source, { d.sigma * sx, 0 }, { 0, d.sigma * sy }, quad(domain, {}, canvas()), true, false));
+            Row mirror;
+            if (d.options.mirror) {
+                const auto left = max(0., bounds.left * sx), top = max(0., bounds.top * sy);
+                mirror = { left, top, max(1., min(bounds.right * sx, Scalar(pixels.width)) - left), max(1., min(bounds.bottom * sy, Scalar(pixels.height)) - top) };
+            }
+            auto blurred = rstd_try(blur(source, { d.sigma * sx, 0 }, { 0, d.sigma * sy }, quad(domain, {}, canvas()), true, d.options.color_space == LayerColorSpace::Srgb, mirror));
             auto item = quad(shape.bounds, t, clip);
             outline(item, shape);
+            item.color.z = d.options.color_space == LayerColorSpace::Srgb;
+            item.color.w = float(d.options.opacity);
             Material mat { Shader::BackdropBlur };
             mat.samples.push({ blurred, ImageSampling::Nearest });
             mat.samples.push({ source, ImageSampling::Nearest });

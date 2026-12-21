@@ -77,6 +77,18 @@ auto canvas_color(veccss::Color color) -> Color {
     return Color::from_srgba8(color.red, color.green, color.blue, color.alpha).unwrap();
 }
 
+auto translucent(Color color) -> bool {
+    return color.a > 0 && color.a < 1;
+}
+
+void paint_color(Canvas &canvas, bool composite, auto paint) {
+    if (composite)
+        canvas.save_layer({ .blend_space = LayerColorSpace::Srgb });
+    paint();
+    if (composite)
+        canvas.restore();
+}
+
 auto css_rect(vectext::Rect rect) -> veccss::Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 auto canvas_rect(veccss::Rect rect) -> Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 
@@ -176,6 +188,9 @@ void paint_shadow(Canvas &canvas, const veccss::PaintedShadow &shadow) {
     canvas.save();
     if (shadow.clip)
         canvas.clip(Shape::rectangle(canvas_rect(*shadow.clip)));
+    const bool composite = color.a < 1 || shadow.sigma > 0;
+    if (composite)
+        canvas.save_layer({ .region = Some(canvas_rect(shadow.ink)), .blend_space = LayerColorSpace::Srgb });
     const auto thickness = (bounds.width - caster.bounds.width) / 2;
     if (shadow.inset && caster.empty())
         canvas.fill(box, color);
@@ -199,6 +214,8 @@ void paint_shadow(Canvas &canvas, const veccss::PaintedShadow &shadow) {
         canvas.clip_path(clip.unwrap(), PathFillRule::EvenOdd);
         canvas.shadow(caster, { color, {}, shadow.sigma });
     }
+    if (composite)
+        canvas.restore();
     canvas.restore();
 }
 
@@ -287,6 +304,19 @@ struct TextAdapter {
             return style.font_family->is_empty() ? "sans"_str : style.font_family;
         };
         const auto base_family = family(request.style);
+        MemoryVector<MemoryVector<vectext::FontFeature>> settings { allocator.clone() };
+        const auto features = [&](const veccss::TextStyle &style) -> slice<vectext::FontFeature> {
+            if (style.font_features.is_empty())
+                return {};
+            MemoryVector<vectext::FontFeature> list { allocator.clone() };
+            list.reserve(style.font_features.len());
+            for (const auto &f : style.font_features)
+                list.push({ f.tag, f.value });
+            settings.push(rstd::move(list));
+            return settings[settings.len() - usize(1)].as_slice();
+        };
+        if (request.spans.is_empty() && !request.style.font_features.is_empty() && !request.text->is_empty())
+            fonts.push({ .range = { 0, Index(request.text->len().to_primitive()) }, .features = features(request.style) });
         for (const auto &span : request.spans) {
             const TextRange range { span.range.begin, span.range.end };
             const auto &style = span.style;
@@ -295,7 +325,7 @@ struct TextAdapter {
             const bool different_family = face != base_family || style.font_fallbacks != request.style.font_fallbacks;
             const auto min_height = style.line_height > request.line_height ? style.line_height : 0.;
             if (different_family || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
-                style.font_size != request.style.font_size || style.letter_spacing != request.style.letter_spacing || min_height > 0) {
+                style.font_size != request.style.font_size || style.letter_spacing != request.style.letter_spacing || !style.font_features.is_empty() || min_height > 0) {
                 fonts.push({ .range = range,
                              .italic = Some(bool(style.italic)),
                              .size = Some(Scalar(style.font_size)),
@@ -303,7 +333,8 @@ struct TextAdapter {
                              .family = different_family ? Some(ref<str>(face)) : None<ref<str>>(),
                              .fallback_families = different_family ? style.font_fallbacks : slice<String> {},
                              .min_line_height = min_height,
-                             .character_spacing = Some(Scalar(style.letter_spacing)) });
+                             .character_spacing = Some(Scalar(style.letter_spacing)),
+                             .features = features(style) });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
@@ -476,7 +507,9 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
                               Option<ref<veccss::Layout::FramePaint>> frames,
                               Option<ref<veccss::Layout::BorderPaint>> borders) const {
     const auto border = [&](const veccss::SolidBorder &edge) {
-        rich_text_detail::paint_border(canvas, edge);
+        rich_text_detail::paint_color(canvas, edge.color.alpha > 0 && edge.color.alpha < 255, [&] {
+            rich_text_detail::paint_border(canvas, edge);
+        });
     };
     if (!borders)
         borders = Some(veccss::Layout::BorderPaint::from_ref(border).as_ref());
@@ -517,10 +550,17 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
             break;
         }
     };
+    const auto backdrop = [&](const veccss::PaintedBackdrop &value) {
+        canvas.save();
+        if (value.clip)
+            canvas.clip(Shape::rectangle(rich_text_detail::canvas_rect(*value.clip)));
+        canvas.backdrop_blur(Shape::rounded_rect(rich_text_detail::canvas_rect(value.box.bounds), value.box.radius), value.sigma, { .opacity = value.opacity, .mirror = true, .color_space = LayerColorSpace::Srgb });
+        canvas.restore();
+    };
     const auto shadow = [&](const veccss::PaintedShadow &value) {
         rich_text_detail::paint_shadow(canvas, value);
     };
-    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()));
+    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()), Some(veccss::Layout::BackdropPaint::from_ref(backdrop).as_ref()));
 }
 
 namespace rstd {
@@ -532,7 +572,10 @@ auto Impl<veccss::TextBackend, vui::CssTextBackend>::layout(const veccss::TextRe
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::fill(veccss::Rect rect, veccss::Color color, veccss::Scalar radius) const {
-    self().canvas.rect(canvas_rect(rect), canvas_color(color), radius);
+    const auto value = canvas_color(color);
+    paint_color(self().canvas, translucent(value), [&] {
+        self().canvas.rect(canvas_rect(rect), value, radius);
+    });
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLayout &paragraph,
@@ -557,17 +600,23 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
         canvas.clip(vui::Shape::rectangle(clip));
     }
     for (const auto &shadow : (*data)->shadows) {
-        if (shadow.sigma > 0)
-            canvas.save_layer({ .filter = blur_filter(shadow.sigma) });
+        const bool composite = shadow.sigma > 0 || shadow.color.a < 1;
+        if (composite)
+            canvas.save_layer({ .filter = blur_filter(shadow.sigma), .blend_space = vui::LayerColorSpace::Srgb });
         constexpr vui::Color clear { 0, 0, 0, 0 };
         if (shadow.spans.spans().is_empty())
             canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, clear, { .shadow_offset = shadow.offset, .shadow_color = shadow.color });
         else
             canvas.text(vui::TextLayout((*data)->layout), { point.x + shadow.offset.x, point.y + shadow.offset.y }, clear, {}, vui::TextColors(shadow.spans));
-        if (shadow.sigma > 0)
+        if (composite)
             canvas.restore();
     }
-    canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations), vui::TextInlineImages((*data)->inline_images));
+    bool composite = translucent((*data)->base);
+    for (const auto &span : (*data)->colors.spans())
+        composite |= translucent(span.color);
+    paint_color(canvas, composite, [&] {
+        canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations), vui::TextInlineImages((*data)->inline_images));
+    });
     if (paragraph.clip || scale != 1)
         canvas.restore();
 }

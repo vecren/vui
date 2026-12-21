@@ -29,15 +29,15 @@ void main() {
     layer *= pc.params.y * coverage;
     if (layer.a == 0) discard;
     uint mode = uint(pc.params.x);
-    if (mode == 0) {
+    if (mode == 0 && pc.uv.z == 0) {
         result = layer;
         return;
     }
     vec4 backdrop = texelFetch(backdrop_image, ivec2(pixel - pc.color.xy), 0);
     if (pc.uv.z != 0) {
-        backdrop.rgb = linear_to_srgb(straight_rgb(backdrop)) * backdrop.a;
-        layer.rgb = linear_to_srgb(straight_rgb(layer)) * layer.a;
+        backdrop = encode_premultiplied(backdrop);
+        layer = encode_premultiplied(layer);
     }
     result = blend_over(backdrop, layer, mode);
-    if (pc.uv.z != 0) result.rgb = srgb_to_linear(straight_rgb(result)) * result.a;
+    if (pc.uv.z != 0) result = decode_premultiplied(result);
 }

@@ -320,18 +320,19 @@ void Canvas::shadow(Shape shape, ShapeShadow shadow) {
     operations_.push(DrawOp::ShapeShadow(shadow.outer ? shape : caster, bounds, shadow.sigma, shadow.color, shadow.outer));
 }
 
-void Canvas::backdrop_blur(Shape mask, Scalar sigma) {
+void Canvas::backdrop_blur(Shape mask, Scalar sigma, BackdropBlurOptions options) {
     if (!active())
         return;
-    if (!mask.valid() || !finite(sigma) || sigma < 0) {
+    if (!mask.valid() || !finite(sigma) || sigma < 0 || !finite(options.opacity) || options.opacity < 0 || options.opacity > 1 ||
+        unsigned(options.color_space) > unsigned(LayerColorSpace::Srgb)) {
         reject(RecordingError::InvalidValue);
         return;
     }
-    if (sigma == 0 || mask.empty())
+    if (sigma == 0 || options.opacity == 0 || mask.empty())
         return;
     include(mask.bounds);
     local_replay_ = false;
-    operations_.push(DrawOp::BackdropBlur(mask.normalized(), sigma));
+    operations_.push(DrawOp::BackdropBlur(mask.normalized(), sigma, options));
 }
 
 void Canvas::text(TextLayout layout, Point origin, Color color, TextEffects effects, TextColors colors,
