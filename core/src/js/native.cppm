@@ -1,4 +1,5 @@
 export module vui.js:native;
+export import vui.js.inputs;
 import vui.compose;
 import vecjs;
 import vecjs.host;
@@ -8,6 +9,33 @@ using namespace rstd::literals;
 export namespace vui::js::detail {
 struct Props;
 struct Engine;
+
+struct BoundCallback {
+    mutable rstd::rc::Rc<Engine> owner;
+    vecjs::Root function;
+    rstd::rc::Weak<compose::ComposeSignal> signal;
+    bool callable;
+
+    BoundCallback(const Props &, ref<str>, vecjs::Value, bool content, compose::CompositionContext &scope = *compose::compiler::context());
+    BoundCallback(const BoundCallback &);
+    auto operator=(const BoundCallback &) -> BoundCallback &;
+    auto operator=(BoundCallback &&) noexcept -> BoundCallback &;
+    BoundCallback(BoundCallback &&) noexcept;
+    ~BoundCallback();
+    auto runtime() -> vecjs::Runtime &;
+    auto active() const -> bool;
+    auto checked(Result<vecjs::Execution, vecjs::Diagnostic> result) -> vecjs::Root;
+    auto invoke(rstd::initializer_list<vecjs::Value> args) -> compose::ComposeResult<empty>;
+    void report(compose::ComposeError error) const;
+    auto render(compose::CompositionContext &scope, rstd::initializer_list<vecjs::Value> args) -> compose::Element;
+    template <class Policy, class T>
+    auto argument(const T &value) -> vecjs::Root {
+        ref<str> path {};
+        if constexpr (requires { Policy::path(0); })
+            path = Policy::path(0);
+        return checked(vecjs::host::encode_native<T, Policy>(runtime(), value, path));
+    }
+};
 }
 
 export namespace vui::js {
@@ -15,40 +43,98 @@ class NativeProps {
     const detail::Props &props_;
     auto runtime() const -> vecjs::Runtime &;
     auto read(ref<str> name) const -> vecjs::Execution;
-    auto bind_action(ref<str> name, vecjs::Value value) const -> compose::Action<compose::ComposeResult<empty>()>;
-    auto bind_content(vecjs::Value value) const -> compose::Content;
+    auto decode(compose::Modifier *, const vecjs::Value &) const -> compose::Modifier;
+    auto decode(compose::NodeRef *, const vecjs::Value &) const -> compose::NodeRef;
+    auto decode(compose::LazyState *, const vecjs::Value &) const -> compose::LazyState;
+    auto decode(compose::ScrollState *, const vecjs::Value &) const -> compose::ScrollState;
+    auto decode(TextFieldBinding *, const vecjs::Value &) const -> TextFieldBinding;
+
+    template <class... Policy, class R, class... A>
+    auto bind(compose::Action<R(A...)> *, ref<str> name, vecjs::Value value) const -> compose::Action<R(A...)> {
+        static_assert(rstd::mtp::same_as<R, void> || rstd::mtp::same_as<R, compose::ComposeResult<empty>>);
+        return [fn = detail::BoundCallback(props_, name, rstd::move(value), false)](A... args) mutable -> R {
+            auto send = [&]() -> compose::ComposeResult<empty> {
+                if (!fn.active())
+                    return Ok(empty {});
+                try {
+                    if constexpr (!sizeof...(Policy) || !sizeof...(A))
+                        return fn.invoke({ fn.template argument<void>(args).value()... });
+                    else
+                        return fn.invoke({ fn.template argument<Policy>(args).value()... });
+                } catch (compose::ComposeError &failure) {
+                    failure.stage = compose::ComposeStage::Action;
+                    return Err(rstd::move(failure));
+                }
+            };
+            auto result = send();
+            if constexpr (rstd::mtp::same_as<R, void>) {
+                if (!result)
+                    fn.report(result.unwrap_err());
+            } else
+                return result;
+        };
+    }
+
+    template <class... Policy, class... A>
+    auto bind(compose::ContentFor<A...> *, ref<str> name, vecjs::Value value) const -> compose::ContentFor<A...> {
+        return [fn = detail::BoundCallback(props_, name, rstd::move(value), true)](compose::CompositionContext &scope, A... args) mutable {
+            compose::require(fn.active(), "expired JS content"_str);
+            if (!fn.callable)
+                return fn.render(scope, {});
+            if constexpr (!sizeof...(Policy) || !sizeof...(A))
+                return fn.render(scope, { fn.template argument<void>(args).value()... });
+            else
+                return fn.render(scope, { fn.template argument<Policy>(args).value()... });
+        };
+    }
+
+    template <class... Policy, class S>
+    auto bind(compose::OptionalAction<S> *, ref<str> name, vecjs::Value value) const -> compose::OptionalAction<S> {
+        return bind<Policy...>(static_cast<compose::Action<S> *>(nullptr), name, rstd::move(value));
+    }
+    template <class... Policy, class... A>
+    auto bind(compose::OptionalContentFor<A...> *, ref<str> name, vecjs::Value value) const -> compose::OptionalContentFor<A...> {
+        return bind<Policy...>(static_cast<compose::ContentFor<A...> *>(nullptr), name, rstd::move(value));
+    }
+    template <class T, class Policy = void>
+    auto decode_value(ref<str> name, const vecjs::Value &value) const -> T {
+        if constexpr (requires { Policy::path(0); })
+            name = Policy::path(0);
+        auto decoded = vecjs::host::decode_native<T, Policy>(runtime(), value, name);
+        if (decoded.is_err())
+            compose::require(false, decoded.unwrap_err().as_str());
+        return decoded.unwrap();
+    }
 
   public:
     explicit NativeProps(const detail::Props &props) : props_(props) {}
     NativeProps(const NativeProps &) = delete;
-    template <class T, class Policy = void>
+    template <class T, class... Policy>
     auto optional(ref<str> name) const -> Option<T> {
         auto execution = read(name);
         const auto &value = execution.completion().value();
         if (!value || value->is_Undefined())
             return None<T>();
-        if constexpr (rstd::mtp::same_as<T, compose::Action<compose::ComposeResult<empty>()>>)
-            return Some(bind_action(name, *value));
-        else if constexpr (rstd::mtp::same_as<T, compose::Content>)
-            return Some(bind_content(*value));
-        else {
-            auto path = name;
-            if constexpr (requires { Policy::path(0); })
-                path = Policy::path(0);
-            auto decoded = vecjs::host::decode_native<T, Policy>(runtime(), *value, path);
-            if (decoded.is_err())
-                compose::require(false, decoded.unwrap_err().as_str());
-            return Some(decoded.unwrap());
-        }
+        auto type = static_cast<T *>(nullptr);
+        if constexpr (requires { bind<Policy...>(type, name, *value); })
+            return Some(bind<Policy...>(type, name, *value));
+        else if constexpr (requires { decode(type, *value); })
+            return Some(decode(type, *value));
+        else
+            return Some(decode_value<T, Policy...>(name, *value));
     }
 
-    template <class T, class Policy = void>
+    template <class T, class... Policy>
     auto required(ref<str> name) const -> T {
-        auto value = optional<T, Policy>(name);
+        auto value = optional<T, Policy...>(name);
         if (!value)
             compose::require(false, rstd::format("missing property {}", name).as_str());
         return value.unwrap();
     }
+    // Apply to a single component root. Composite editors route keys and focus to their editor.
+    auto styled(compose::Element, compose::CompositionContext &) const -> compose::Element;
+    auto styled_outer(compose::Element, compose::CompositionContext &) const -> compose::Element;
+    auto text_field(compose::CompositionContext &) const -> TextFieldProps;
     auto has(ref<str> name) const -> bool;
     auto string(ref<str> name) const -> String;
     auto integer(ref<str> name) const -> i32;

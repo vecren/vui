@@ -12,7 +12,7 @@ attributes = ["vui::compose", "vui::content"]
 sources = ["src/lib.cppm", "src/lib.cpp", "src/plugin.cpp"]
 
 [plugin.outputs]
-components = { extension = "vui", version = 4 }
+components = { extension = "vui", version = 5 }
 
 [dependencies]
 bindgento = { workspace = true, features = ["clang"] }

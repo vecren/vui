@@ -6,21 +6,13 @@ import vecjs;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
-using rstd::rc::Rc;
 
 export namespace vui::js::detail {
-struct Callback {
-    mutable Rc<Engine> owner;
-    Root function;
-    rstd::rc::Weak<cx::ComposeSignal> signal;
-
+struct Callback : BoundCallback {
     Callback(const Props &props, ref<str> key, cx::CompositionContext &scope)
-        : owner(props.engine.clone()), function(owner.get()->pin(props.get(key))), signal(scope.signal()) {
-        cx::require(owner.get()->callable(function.value()), "expected an event handler"_str);
-    }
+        : BoundCallback(props, key, props.get(key), false, scope) {}
     auto invoke(auto arguments) const -> bool {
-        auto live = signal.upgrade();
-        if (!live || live->get()->closed || owner->closed)
+        if (!active())
             return false;
         try {
             auto &vm = *owner.get();
@@ -30,7 +22,7 @@ struct Callback {
             return answer.is_Boolean() && answer.as_Boolean().value;
         } catch (cx::ComposeError &failure) {
             failure.stage = cx::ComposeStage::Action;
-            live->get()->report(rstd::move(failure));
+            report(rstd::move(failure));
             return true;
         }
     }
@@ -41,7 +33,8 @@ struct Callback {
     }
 };
 
-auto interactions(cx::Element, const Props &, cx::CompositionContext &) -> cx::Element;
+auto with_hover(cx::Element, const Props &, cx::CompositionContext &) -> cx::Element;
+auto input_events(const Props &, cx::CompositionContext &) -> cx::Modifier;
 auto button_style(const Props &) -> ButtonStyle;
 auto clipboard(cx::Element, const Props &, cx::CompositionContext &) -> cx::Element;
 auto animated(const Props &, cx::CompositionContext &) -> cx::Element;
@@ -148,18 +141,25 @@ struct Listener {
 };
 }
 
-auto interactions(cx::Element node, const Props &props, cx::CompositionContext &scope) -> cx::Element {
+auto with_hover(cx::Element node, const Props &props, cx::CompositionContext &scope) -> cx::Element {
+    if (props.get("onHoverChange"_str).is_Undefined())
+        return node;
+    auto callback = Callback(props, "onHoverChange"_str, scope);
+    return rstd::move(node).behavior(Listener<EventType::PointerEnter> { callback }).behavior(Listener<EventType::PointerLeave> { callback });
+}
+
+auto input_events(const Props &props, cx::CompositionContext &scope) -> cx::Modifier {
+    cx::Modifier input;
     auto add = [&]<EventType... types>(ref<str> key) {
         if (!props.get(key).is_Undefined()) {
             auto callback = Callback(props, key, scope);
-            ((node = rstd::move(node).behavior(Listener<types> { callback })), ...);
+            ((input = rstd::move(input).then(Listener<types> { callback })), ...);
         }
     };
-    add.template operator()<EventType::PointerEnter, EventType::PointerLeave>("onHoverChange"_str);
     add.template operator()<EventType::FocusGained, EventType::FocusLost>("onFocusChange"_str);
     add.template operator()<EventType::KeyDown>("onKeyDown"_str);
     add.template operator()<EventType::KeyUp>("onKeyUp"_str);
-    return node;
+    return input;
 }
 
 auto button_style(const Props &props) -> ButtonStyle {
@@ -204,6 +204,6 @@ auto animated(const Props &props, cx::CompositionContext &scope) -> cx::Element 
         options.on_end = [callback = Callback(props, "onEnd"_str, scope)](const cx::ContentTransitionEvent &event) {
             callback.notify(event.reason == AnimationEndReason::Finished);
         };
-    return cx::animated_content(props.engine.get()->key(props.get("target"_str)), props.content(), options);
+    return cx::animated_content(props.engine.get()->key(props.get("target"_str)), NativeProps(props).content(), options);
 }
 }

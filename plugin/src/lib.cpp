@@ -92,29 +92,44 @@ auto record_name(clang::QualType type) -> std::string {
     return record ? record->getQualifiedNameAsString() : std::string {};
 }
 
-auto field_role(clang::QualType type) -> vui::metadata::Role {
-    type = type.getCanonicalType();
-    auto name = record_name(type);
-    if (auto *spec = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(type->getAsCXXRecordDecl())) {
-        auto args = spec->getTemplateArgs().asArray();
-        if (name == "vui::compose::ContentFor" && args.size() == 1 &&
-            args[0].getKind() == clang::TemplateArgument::Pack && !args[0].pack_size())
-            return vui::metadata::Role::Content;
-        if (name == "vui::compose::Action" && args.size() == 1 && args[0].getKind() == clang::TemplateArgument::Type) {
-            auto *signature = args[0].getAsType()->getAs<clang::FunctionProtoType>();
-            if (signature && !signature->getNumParams() && !signature->isVariadic()) {
-                auto *result = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
-                    signature->getReturnType()->getAsCXXRecordDecl());
-                if (result && result->getQualifiedNameAsString() == "rstd::result::Result") {
-                    auto values = result->getTemplateArgs().asArray();
-                    if (values.size() == 2 && record_name(values[0].getAsType()) == "rstd::empty" &&
-                        record_name(values[1].getAsType()) == "vui::compose::ComposeError")
-                        return vui::metadata::Role::Action;
-                }
-            }
+auto action_result(clang::QualType type) -> bool {
+    if (type->isVoidType())
+        return true;
+    auto *result = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(type->getAsCXXRecordDecl());
+    if (!result || result->getQualifiedNameAsString() != "rstd::result::Result")
+        return false;
+    auto values = result->getTemplateArgs().asArray();
+    return values.size() == 2 && record_name(values[0].getAsType()) == "rstd::empty" &&
+           record_name(values[1].getAsType()) == "vui::compose::ComposeError";
+}
+
+auto component_field(const clang::FieldDecl &field, bindgento::frontend::Collector &collector) -> vui::metadata::Field {
+    const auto type = field.getType().getCanonicalType();
+    vui::metadata::Field result { field.getNameAsString(), collector.type(field.getType()), field.hasInClassInitializer() };
+    auto *spec = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(type->getAsCXXRecordDecl());
+    if (!spec || type.hasQualifiers())
+        return result;
+    auto args = spec->getTemplateArgs().asArray();
+    if (args.size() != 1)
+        return result;
+    const auto name = spec->getSpecializedTemplate()->getQualifiedNameAsString();
+    if ((name == "vui::compose::ContentFor" || name == "vui::compose::OptionalContentFor") &&
+        args[0].getKind() == clang::TemplateArgument::Pack) {
+        result.role = vui::metadata::Role::Content;
+        result.optional_callback = name == "vui::compose::OptionalContentFor";
+        for (const auto &arg : args[0].pack_elements())
+            result.parameters.push_back(collector.type(arg.getAsType()));
+    } else if ((name == "vui::compose::Action" || name == "vui::compose::OptionalAction") &&
+               args[0].getKind() == clang::TemplateArgument::Type) {
+        auto *signature = args[0].getAsType()->getAs<clang::FunctionProtoType>();
+        if (signature && !signature->isVariadic() && action_result(signature->getReturnType())) {
+            result.role = vui::metadata::Role::Action;
+            result.optional_callback = name == "vui::compose::OptionalAction";
+            for (auto parameter : signature->param_types())
+                result.parameters.push_back(collector.type(parameter));
         }
     }
-    return vui::metadata::Role::Value;
+    return result;
 }
 
 auto component(const clang::FunctionDecl &function, bindgento::frontend::Collector &collector)
@@ -130,7 +145,7 @@ auto component(const clang::FunctionDecl &function, bindgento::frontend::Collect
         return decl;
     decl.props = props->getQualifiedNameAsString();
     for (const auto *field : props->fields())
-        decl.fields.push_back({ field->getNameAsString(), collector.type(field->getType()), field->hasInClassInitializer(), field_role(field->getType()) });
+        decl.fields.push_back(component_field(*field, collector));
     return decl;
 }
 

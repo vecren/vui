@@ -10,23 +10,79 @@ using Status = bindgento::Result<void>;
 
 namespace js = bindgento::js;
 
+constexpr std::string_view editor_input = "TextFieldInputProps";
+
+auto runtime_type(const bindgento::Type &type) -> std::string_view {
+    if (type.kind != bindgento::Kind::Record)
+        return {};
+    if (type.module == "vui.compose") {
+        if (type.spelling == "vui::compose::Modifier")
+            return "Modifier";
+        if (type.spelling == "vui::compose::NodeRef")
+            return "NodeRef";
+        if (type.spelling == "vui::compose::ScrollState")
+            return "ScrollState";
+        if (type.spelling == "vui::compose::LazyState")
+            return "LazyState";
+    } else if (type.module == "vui.js.inputs") {
+        if (type.spelling == "vui::js::TextFieldBinding")
+            return "TextFieldState";
+        if (type.spelling == "vui::js::TextFieldProps")
+            return editor_input;
+    }
+    return {};
+}
+
+constexpr std::string_view layout_fields[] {
+    "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "weight", "fillWidth", "fillHeight", "alignX", "alignY", "gap", "padding", "modifier", "nodeRef", "cursor", "captureCursor", "onContextMenu", "onKeyDown", "onKeyUp", "onFocusChange", "onHoverChange", "dragData", "onDragStart", "onDragMove", "onDragEnd", "onDragCancel", "onDragEnter", "onDragOver", "onDragLeave", "onDrop"
+};
+constexpr std::string_view editor_fields[] {
+    "state", "label", "placeholder", "readOnly", "minLines", "maxLines", "selectAllOnFocus", "blurOnSubmit", "onChange", "onSubmit"
+};
+
 struct Property {
     std::string field, name;
-    bool initialized;
+    bool optional;
     Role role;
-    js::ValueUse value;
+    std::string_view runtime;
+    std::vector<js::ValueUse> values;
+
+    auto parameters(js::Api &api, const bindgento::Selected &item, std::span<const bindgento::Type> types) -> Status {
+        using bindgento::Kind;
+        for (const auto &type : types) {
+            const auto &argument = type.kind == Kind::ConstRef ? type.arguments.front() : type;
+            if (argument.kind == Kind::Bool || argument.kind == Kind::String || bindgento::numeric(argument.kind)) {
+                values.push_back({ argument, "void" });
+                continue;
+            }
+            // Incoming property converters do not apply to values sent back to JS.
+            const bindgento::Field parameter { name + ".arg" + std::to_string(values.size()), argument };
+            auto use = js::resolve_inputs(api, *item.owner, std::span(&parameter, 1), item.alias);
+            if (!use)
+                return std::unexpected(use.error());
+            values.push_back(std::move(use->front()));
+        }
+        return {};
+    }
 
     auto typescript(const js::TypeNames &names) const -> std::string {
-        if (role == Role::Action)
-            return "() => void";
-        if (role == Role::Content)
-            return "Content | (() => Content)";
-        return names.ts(value.exposed);
+        if (!runtime.empty())
+            return std::string(runtime);
+        if (role == Role::Value)
+            return names.ts(values.front().exposed);
+        std::string signature = "(";
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            if (i)
+                signature += ", ";
+            signature += "arg" + std::to_string(i) + ": " + names.ts(values[i].exposed);
+        }
+        return role == Role::Content ? "Content | (" + signature + ") => Content)" : signature + ") => void";
     }
 };
 
 struct View {
     std::string alias, renderer, function, props;
+    bool styled, editor {};
     std::vector<Property> fields;
 
     void emit(std::ostream &cpp, std::ostream &ts, const js::TypeNames &names) const {
@@ -35,19 +91,29 @@ struct View {
             return;
         }
         cpp << "auto render_" << renderer
-            << "(const NativeProps &input, vui::compose::CompositionContext &) -> vui::compose::Element {\n";
-        ts << "  export function " << alias << "(props: {\n";
+            << "(const NativeProps &input, vui::compose::CompositionContext &" << (styled || editor ? "scope" : "")
+            << ") -> vui::compose::Element {\n";
+        ts << "  export function " << alias << "(props: ";
+        if (styled)
+            ts << "LayoutProps & ";
+        if (editor)
+            ts << editor_input << " & ";
+        ts << "{\n";
         std::ostringstream required, defaults;
         std::size_t index = 0;
         for (const auto &field : fields) {
-            ts << "    " << field.name << (field.initialized ? "?: " : ": ") << field.typescript(names) << "\n";
             auto local = "value" + std::to_string(index++);
-            cpp << "    auto " << local << " = input." << (field.initialized ? "optional" : "required")
-                << "<decltype(::" << props << "::" << field.field << ")";
-            if (field.role == Role::Value)
-                cpp << ", " << field.value.policy;
-            cpp << ">(\"" << field.name << "\"_str);\n";
-            if (field.initialized)
+            cpp << "    auto " << local << " = input.";
+            if (field.runtime == editor_input) {
+                cpp << "text_field(scope);\n";
+            } else {
+                ts << "    " << field.name << (field.optional ? "?: " : ": ") << field.typescript(names) << "\n";
+                cpp << (field.optional ? "optional" : "required") << "<decltype(::" << props << "::" << field.field << ")";
+                for (const auto &value : field.values)
+                    cpp << ", " << value.policy;
+                cpp << ">(\"" << field.name << "\"_str);\n";
+            }
+            if (field.optional)
                 defaults << "    if (" << local << ") props." << field.field << " = " << local << ".unwrap();\n";
             else
                 required << "        ." << field.field << " = rstd::move(" << local << "),\n";
@@ -55,20 +121,23 @@ struct View {
         cpp << "    ::" << props << " props {\n"
             << required.str() << "    };\n"
             << defaults.str();
-        cpp << "    return ::" << function << "(rstd::move(props));\n}\n";
+        cpp << "    return ";
+        if (styled)
+            cpp << (editor ? "input.styled_outer(" : "input.styled(");
+        cpp << "::" << function << "(rstd::move(props))" << (styled ? ", scope)" : "") << ";\n}\n";
         ts << "  }): Element\n";
     }
 };
 
 struct Generator {
     using Properties = std::map<std::string, std::string>;
-    std::map<std::tuple<Key, Properties, std::vector<std::string>>, std::string> renderers;
+    std::map<std::tuple<Key, Properties, std::vector<std::string>, bool>, std::string> renderers;
     std::set<std::string> imports;
-    std::set<std::string> reserved;
+    std::set<std::string> reserved, types { "Content", "Element" };
     std::vector<View> views;
 
     auto component(js::Api &api, const js::Converters &converters, const bindgento::Selected &item,
-                   const Component &props, std::string_view fields) -> Status {
+                   const Component &props, std::string_view fields, bool styled) -> Status {
         const auto &decl = item.declaration;
         const auto &alias = item.alias;
         if (!qualified(props.props, "::"))
@@ -89,22 +158,42 @@ struct Generator {
             fields.remove_prefix(end + 1);
         }
         auto key = Key { std::string(item.module), decl.identity };
-        auto [renderer, fresh] = renderers.try_emplace({ key, selected, converters.identity(alias) }, alias);
-        auto &view = views.emplace_back(View { alias, renderer->second, decl.name, props.props, {} });
+        auto [renderer, fresh] = renderers.try_emplace({ key, selected, converters.identity(alias), styled }, alias);
+        auto &view = views.emplace_back(View { alias, renderer->second, decl.name, props.props, styled });
         if (!fresh)
             return {};
+        if (styled) {
+            types.emplace("LayoutProps");
+            for (auto name : layout_fields)
+                if (public_names.contains(std::string(name)))
+                    return std::unexpected("property conflicts with LayoutProps: " + std::string(name));
+        }
         std::vector<bindgento::Field> inputs;
         for (const auto &field : props.fields) {
             auto found = selected.find(field.name);
             if (found == selected.end()) {
-                if (field.initialized)
+                if (field.omittable())
                     continue;
                 return std::unexpected("missing required property: " + field.name);
             }
-            Property property { field.name, std::move(found->second), field.initialized, field.role, {} };
+            Property property { field.name, std::move(found->second), field.omittable(), field.role, runtime_type(field.type) };
             selected.erase(found);
-            if (field.role == Role::Value)
+            if (!property.runtime.empty()) {
+                types.emplace(property.runtime);
+                if (property.runtime == editor_input) {
+                    if (view.editor || property.name != field.name)
+                        return std::unexpected("expected a single unaliased TextFieldProps field");
+                    view.editor = true;
+                    property.optional = false;
+                    public_names.erase(property.name);
+                    for (auto name : editor_fields)
+                        if (public_names.contains(std::string(name)))
+                            return std::unexpected("property conflicts with TextFieldInputProps: " + std::string(name));
+                }
+            } else if (field.role == Role::Value) {
                 inputs.push_back({ property.name, field.type });
+            } else if (auto status = property.parameters(api, item, field.parameters); !status)
+                return status;
             view.fields.push_back(std::move(property));
         }
         if (!selected.empty())
@@ -114,8 +203,8 @@ struct Generator {
             return std::unexpected(uses.error());
         auto use = uses->begin();
         for (auto &field : view.fields)
-            if (field.role == Role::Value)
-                field.value = std::move(*use++);
+            if (field.role == Role::Value && field.runtime.empty())
+                field.values.push_back(std::move(*use++));
         return {};
     }
 
@@ -124,6 +213,11 @@ struct Generator {
         if (!bindgento::cpp_module(module) || !qualified(space, "::"))
             return std::unexpected("invalid module or namespace");
         imports.insert(api.imports.begin(), api.imports.end());
+        if (!views.empty())
+            for (const auto &name : types) {
+                if (!reserved.emplace(name).second)
+                    return std::unexpected("export conflicts with imported Vui type: " + name);
+            }
         std::ofstream cpp(args[1]), ts(args[2]);
         cpp << "export module " << module << ";\nimport vui.js;\n";
         for (const auto &source : imports)
@@ -131,14 +225,16 @@ struct Generator {
         cpp << "using namespace rstd::prelude;\nusing namespace rstd::literals;\nusing namespace vui::js;\n"
             << "namespace " << space << " {\n"
             << js::native_types(api, "::vui::js::");
-        std::ostringstream types;
+        std::ostringstream declarations;
         if (!views.empty()) {
-            reserved.insert({ "Content", "Element" });
-            types << "  import type { Content, Element } from \"vui\"\n";
+            declarations << "  import type { ";
+            for (const auto &name : types)
+                declarations << (name == *types.begin() ? "" : ", ") << name;
+            declarations << " } from \"vui\"\n";
         }
         const js::TypeNames names(api, std::move(reserved));
         for (const auto &view : views)
-            view.emit(cpp, types, names);
+            view.emit(cpp, declarations, names);
         cpp << "export auto vecjs_module() -> NativeModule {\n";
         if (!views.empty()) {
             cpp << "    static const NativeComponent components[] {\n";
@@ -150,7 +246,7 @@ struct Generator {
             << "    return { \"" << api.module << "\"_str, "
             << (views.empty() ? "{}" : "slice<NativeComponent>::from_array(components)") << ", "
             << (api.functions.empty() ? "{}" : "slice<NativeFunction>::from_array(functions)") << " };\n}\n}\n";
-        ts << js::declarations(api, names, types.view());
+        ts << js::declarations(api, names, declarations.view());
         cpp.close();
         ts.close();
         if (!cpp || !ts)
@@ -165,9 +261,16 @@ auto run(std::span<char *> args) -> Status {
     std::vector<bindgento::Export> exports;
     std::vector<js::ConverterSpec> specs;
     std::vector<std::string> inputs;
+    std::set<std::string> styled;
     std::vector<std::optional<std::string_view>> fields;
     for (auto rest = args.subspan(6); !rest.empty();) {
         std::string_view option(rest.front());
+        if (option == "--styled") {
+            if (rest.size() < 2 || !*rest[1] || !styled.emplace(rest[1]).second)
+                return std::unexpected("expected --styled COMPONENT once per component");
+            rest = rest.subspan(2);
+            continue;
+        }
         if (option == "--input") {
             if (rest.size() < 2 || !*rest[1])
                 return std::unexpected("expected --input DIR");
@@ -183,7 +286,7 @@ auto run(std::span<char *> args) -> Status {
         bool component = option == "--component";
         unsigned count = component ? 4 : 3;
         if ((!component && option != "--function") || rest.size() < count)
-            return std::unexpected("expected --component CXX NAME FIELDS, --function CXX NAME, --input DIR or --converter EXPORT DECODE ENCODE");
+            return std::unexpected("expected --component CXX NAME FIELDS, --styled NAME, --function CXX NAME, --input DIR or --converter EXPORT DECODE ENCODE");
         exports.push_back({ rest[1], rest[2] });
         fields.push_back(component ? std::optional<std::string_view>(rest[3]) : std::nullopt);
         rest = rest.subspan(count);
@@ -211,6 +314,7 @@ auto run(std::span<char *> args) -> Status {
     for (std::size_t i = 0; i < selected->size(); ++i) {
         const auto &item = (*selected)[i];
         generator.imports.emplace(item.module);
+        generator.reserved.insert(item.alias);
         if (fields[i])
             continue;
         if (item.declaration.extension == compose)
@@ -230,11 +334,12 @@ auto run(std::span<char *> args) -> Status {
         auto it = components.find({ std::string(item.module), decl.identity });
         if (it == components.end())
             return std::unexpected(location(decl) + ": expected an Element component taking one aggregate props argument");
-        generator.reserved.insert(item.alias);
-        auto status = generator.component(*api, *converters, item, it->second, *fields[i]);
+        auto status = generator.component(*api, *converters, item, it->second, *fields[i], styled.erase(item.alias) != 0);
         if (!status)
             return std::unexpected(location(decl) + ": " + status.error());
     }
+    if (!styled.empty())
+        return std::unexpected("unknown styled component: " + *styled.begin());
     return generator.write(args, *api);
 }
 }

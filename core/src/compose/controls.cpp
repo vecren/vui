@@ -314,6 +314,18 @@ void ButtonClickSlot::invoke(EventContext &event, const ClickEvent &click) {
     }
 }
 
+auto BasicTextFieldOptions::with_input(TextFieldInputOptions input) && -> BasicTextFieldOptions {
+    secure = input.secure;
+    propagate_escape = input.propagate_escape;
+    obfuscation = input.obfuscation;
+    select_all_on_focus = input.select_all_on_focus;
+    blur_on_submit = input.blur_on_submit;
+    blur_on_cancel = input.blur_on_cancel;
+    wheel_scroll = input.wheel_scroll;
+    submit_on_enter = input.submit_on_enter;
+    return rstd::move(*this);
+}
+
 auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options, rstd::source_location source) -> Element {
     return focusable(element(BasicTextFieldElement { rstd::rc::make_rc<BasicTextFieldConfig>(model, rstd::move(options)) },
                              {},
@@ -388,7 +400,7 @@ auto ScrollElement::prepare(PrepareContext &context, Option<UiId> previous, Node
                    ? ComposeResult<empty>(Ok(empty {}))
                    : ComposeResult<empty>(Err(ComposeError(ComposeStage::Prepare, Some(result.unwrap_err()))));
     });
-    context.behavior<ScrollState>(prepared.node);
+    context.behavior<vui::ScrollState>(prepared.node);
     auto target = context.target();
     auto lifetime = context.document().lifetime();
     auto document = &context.document();

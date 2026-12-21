@@ -182,11 +182,6 @@ struct Props {
     auto number(ref<str> name, Scalar fallback = 0) const -> Scalar;
     auto boolean(ref<str> name, bool fallback) const -> bool;
     auto label() const -> String;
-    auto click(ref<str> property = "onClick"_str) const -> cx::Action<cx::ComposeResult<empty>()>;
-    auto bind_action(ref<str> property, Value function) const -> cx::Action<cx::ComposeResult<empty>()>;
-    auto content(ref<str> name = "children"_str) const -> cx::Content;
-    auto bind_content(Value child) const -> cx::Content;
-    auto styled(cx::Element value, cx::CompositionContext &scope) const -> cx::Element;
 };
 
 auto rgb(Scalar n) -> Color;

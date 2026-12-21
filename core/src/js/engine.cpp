@@ -183,32 +183,6 @@ auto Props::label() const -> String {
     return engine.get()->text(label.is_Undefined() ? get("children"_str) : label);
 }
 
-auto Props::click(ref<str> property) const -> cx::Action<cx::ComposeResult<empty>()> {
-    return bind_action(property, get(property));
-}
-
-auto Props::bind_action(ref<str> property, Value function) const -> cx::Action<cx::ComposeResult<empty>()> {
-    if (!engine.get()->callable(function))
-        error(rstd::format("expected a function for {}", property));
-    return [owner = engine.clone(), callback = engine.get()->pin(function)]() mutable -> cx::ComposeResult<empty> {
-        return owner.get()->call_action(callback.value(), {});
-    };
-}
-
-auto Props::content(ref<str> property) const -> cx::Content {
-    return bind_content(get(property));
-}
-
-auto Props::bind_content(Value value) const -> cx::Content {
-    return [owner = engine.clone(), child = engine.get()->pin(value)](cx::CompositionContext &scope) mutable {
-        auto &vm = *owner.get();
-        if (vm.callable(child.value())) {
-            auto result = vm.call(child.value(), {});
-            return vm.render(result.value(), scope);
-        }
-        return vm.render(child.value(), scope);
-    };
-}
 }
 
 namespace vui::js {
@@ -224,11 +198,50 @@ auto NativeProps::read(ref<str> name) const -> vecjs::Execution {
         engine.checked(execution, rstd::format("getter for {} threw", name).as_str());
     return execution;
 }
-auto NativeProps::bind_action(ref<str> name, vecjs::Value value) const -> compose::Action<compose::ComposeResult<empty>()> {
-    return props_.bind_action(name, rstd::move(value));
+auto NativeProps::decode(compose::NodeRef *, const vecjs::Value &value) const -> compose::NodeRef {
+    return detail::get_handle<compose::NodeRef>(*props_.engine.get(), value, "invalid nodeRef"_str);
 }
-auto NativeProps::bind_content(vecjs::Value value) const -> compose::Content {
-    return props_.bind_content(rstd::move(value));
+auto NativeProps::decode(compose::LazyState *, const vecjs::Value &value) const -> compose::LazyState {
+    return detail::get_handle<compose::LazyState>(*props_.engine.get(), value, "expected a LazyState"_str);
+}
+auto NativeProps::decode(compose::ScrollState *, const vecjs::Value &value) const -> compose::ScrollState {
+    return detail::get_handle<compose::ScrollState>(*props_.engine.get(), value, "expected a ScrollState"_str);
+}
+detail::BoundCallback::BoundCallback(const Props &props, ref<str> name, vecjs::Value value, bool content, compose::CompositionContext &scope)
+    : owner(props.engine.clone()), function(owner.get()->pin(rstd::move(value))), signal(scope.signal()),
+      callable(owner.get()->callable(function.value())) {
+    if (!content && !callable)
+        error(rstd::format("expected a function for {}", name));
+}
+detail::BoundCallback::BoundCallback(const BoundCallback &) = default;
+detail::BoundCallback::BoundCallback(BoundCallback &&) noexcept = default;
+auto detail::BoundCallback::operator=(const BoundCallback &) -> BoundCallback & = default;
+auto detail::BoundCallback::operator=(BoundCallback &&) noexcept -> BoundCallback & = default;
+detail::BoundCallback::~BoundCallback() = default;
+auto detail::BoundCallback::runtime() -> vecjs::Runtime & { return owner.get()->runtime; }
+auto detail::BoundCallback::active() const -> bool {
+    auto live = signal.upgrade();
+    return live && !live->get()->closed && !owner->closed;
+}
+auto detail::BoundCallback::checked(Result<vecjs::Execution, vecjs::Diagnostic> result) -> vecjs::Root {
+    if (result.is_err())
+        detail::diagnostic(result.unwrap_err());
+    return owner.get()->pin(owner.get()->checked(*result, "cannot encode callback argument"_str));
+}
+auto detail::BoundCallback::invoke(rstd::initializer_list<vecjs::Value> args) -> compose::ComposeResult<empty> {
+    return owner.get()->call_action(function.value(), args);
+}
+void detail::BoundCallback::report(compose::ComposeError error) const {
+    if (auto live = signal.upgrade(); live && !live->get()->closed)
+        live->get()->report(rstd::move(error));
+}
+auto detail::BoundCallback::render(compose::CompositionContext &scope, rstd::initializer_list<vecjs::Value> args)
+    -> compose::Element {
+    auto &vm = *owner.get();
+    if (!callable)
+        return vm.render(function.value(), scope);
+    auto result = vm.call(function.value(), args);
+    return vm.render(result.value(), scope);
 }
 auto NativeProps::has(ref<str> name) const -> bool { return !props_.get(name).is_Undefined(); }
 auto NativeProps::string(ref<str> name) const -> String {
@@ -249,7 +262,9 @@ auto NativeProps::number(ref<str> name, Scalar fallback) const -> Scalar {
 }
 auto NativeProps::boolean(ref<str> name, bool fallback) const -> bool { return props_.boolean(name, fallback); }
 auto NativeProps::action(ref<str> name) const -> compose::Action<compose::ComposeResult<empty>()> {
-    return props_.click(name);
+    return bind(static_cast<compose::Action<compose::ComposeResult<empty>()> *>(nullptr), name, props_.get(name));
 }
-auto NativeProps::content(ref<str> name) const -> compose::Content { return props_.content(name); }
+auto NativeProps::content(ref<str> name) const -> compose::Content {
+    return bind(static_cast<compose::Content *>(nullptr), name, props_.get(name));
+}
 }

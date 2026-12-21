@@ -1,6 +1,7 @@
 export module vui.js:editor;
 import :engine;
 import :native;
+import :events;
 import vui.compose;
 import vecjs;
 import vecjs.host;
@@ -94,18 +95,13 @@ auto handler(const Props &props, cx::CompositionContext &scope, ref<str> propert
     auto function = props.get(property);
     if (function.is_Undefined())
         return {};
-    if (!props.engine.get()->callable(function))
-        error(rstd::format("expected a function for {}", property));
-    return [owner = props.engine.clone(), callback = props.engine.get()->pin(function), signal = scope.signal(), with_text](
+    return [callback = BoundCallback(props, property, rstd::move(function), false, scope), with_text](
                const TextEditState &value) mutable {
-        auto live = signal.upgrade();
-        if (!live || live->get()->closed || owner->closed)
+        if (!callback.active())
             return;
-        auto result = with_text
-                          ? owner.get()->call_action(callback.value(), { Value::String(name(value.text.text())) })
-                          : owner.get()->call_action(callback.value(), {});
+        auto result = with_text ? callback.invoke({ Value::String(name(value.text.text())) }) : callback.invoke({});
         if (result.is_err())
-            live->get()->report(result.unwrap_err());
+            callback.report(result.unwrap_err());
     };
 }
 }
@@ -147,10 +143,43 @@ auto create_text_field_state(Engine &vm, slice<Value> args) -> Value {
     return object.value();
 }
 
+}
+
+namespace vui::js {
+auto NativeProps::decode(TextFieldBinding *, const vecjs::Value &value) const -> TextFieldBinding {
+    auto &field = detail::editor(*props_.engine.get(), value);
+    return { field.edit.clone(), field.focus, field.secure };
+}
+
+auto NativeProps::text_field(compose::CompositionContext &scope) const -> TextFieldProps {
+    auto state = required<TextFieldBinding>("state"_str);
+    const bool single = state.model.options().single_line;
+    auto submitted = detail::handler(props_, scope, "onSubmit"_str, false);
+    const compose::TextFieldInputOptions input {
+        .secure = state.secure,
+        .select_all_on_focus = boolean("selectAllOnFocus"_str),
+        .blur_on_submit = boolean("blurOnSubmit"_str),
+        .wheel_scroll = !single,
+        .submit_on_enter = bool(submitted),
+    };
+    return { .state = rstd::move(state),
+             .label = optional<String>("label"_str).unwrap_or(String {}),
+             .placeholder = optional<String>("placeholder"_str).unwrap_or(String {}),
+             .read_only = boolean("readOnly"_str),
+             .min_lines = detail::unsigned_number(props_.get("minLines"_str), 1),
+             .max_lines = detail::unsigned_number(props_.get("maxLines"_str), single ? 1 : 0),
+             .input = input,
+             .submitted = rstd::move(submitted),
+             .edited = detail::handler(props_, scope, "onChange"_str, true),
+             .editor_modifier = detail::input_events(props_, scope) };
+}
+}
+
+export namespace vui::js::detail {
 auto text_field(const Props &props, cx::CompositionContext &scope) -> cx::Element {
-    auto &field = editor(*props.engine.get(), props.get("state"_str));
-    const bool single = field.edit.options().single_line;
     NativeProps values(props);
+    auto field = values.text_field(scope);
+    const bool single = field.state.model.options().single_line;
     auto family = values.optional<String>("family"_str);
     auto appearance = TextFieldStyle {};
     if (family)
@@ -166,25 +195,20 @@ auto text_field(const Props &props, cx::CompositionContext &scope) -> cx::Elemen
     appearance.placeholder = prop_color(props, "placeholderColor"_str, appearance.placeholder);
     appearance.caret = prop_color(props, "caretColor"_str, appearance.text);
     appearance.composition = appearance.text;
-    auto placeholder = values.optional<String>("placeholder"_str).unwrap_or(String {});
-    auto label = values.optional<String>("label"_str).unwrap_or(placeholder.clone());
-    auto submitted = handler(props, scope, "onSubmit"_str, false);
-    const bool submit_on_enter = bool(submitted);
-    auto element = cx::basic_text_field(field.edit, {
-                                                        .appearance = rstd::move(appearance),
-                                                        .placeholder = rstd::move(placeholder),
-                                                        .semantic_label = rstd::move(label),
-                                                        .read_only = props.boolean("readOnly"_str, false),
-                                                        .min_lines = unsigned_number(props.get("minLines"_str), 1),
-                                                        .max_lines = unsigned_number(props.get("maxLines"_str), single ? 1 : 0),
-                                                        .select_all_on_focus = props.boolean("selectAllOnFocus"_str, false),
-                                                        .blur_on_submit = props.boolean("blurOnSubmit"_str, false),
-                                                        .submitted = rstd::move(submitted),
-                                                        .edited = handler(props, scope, "onChange"_str, true),
-                                                        .secure = field.secure,
-                                                        .wheel_scroll = !single,
-                                                        .submit_on_enter = submit_on_enter,
-                                                    });
-    return cx::focus_requester(rstd::move(element), field.focus);
+    if (field.label.is_empty())
+        field.label = field.placeholder.clone();
+    auto options = cx::BasicTextFieldOptions {
+        .appearance = rstd::move(appearance),
+        .placeholder = rstd::move(field.placeholder),
+        .semantic_label = rstd::move(field.label),
+        .read_only = field.read_only,
+        .min_lines = field.min_lines,
+        .max_lines = field.max_lines,
+        .submitted = rstd::move(field.submitted),
+        .edited = rstd::move(field.edited),
+    }
+                       .with_input(field.input);
+    auto element = cx::basic_text_field(field.state.model, rstd::move(options));
+    return cx::focus_requester(rstd::move(element), field.state.focus).modifier(field.editor_modifier);
 }
 }

@@ -12,6 +12,9 @@ struct Field {
     bindgento::Type type;
     bool initialized {};
     Role role { Role::Value };
+    bool optional_callback {};
+    std::vector<bindgento::Type> parameters;
+    auto omittable() const -> bool { return initialized || optional_callback; }
     auto operator==(const Field &) const -> bool = default;
 };
 
@@ -24,7 +27,8 @@ struct Component {
 using Key = std::pair<std::string, std::string>;
 using Components = std::map<Key, Component>;
 inline constexpr std::string_view compose = "vui.compose";
-inline constexpr std::string_view format = "vui-components-v4";
+inline constexpr std::string_view format = "vui-components-v5";
+inline constexpr std::size_t max_parameters = 1024;
 
 auto write(const std::filesystem::path &file, const bindgento::Unit &unit, const Components &components) -> bool {
     std::ofstream out(file, std::ios::binary);
@@ -41,9 +45,13 @@ auto write(const std::filesystem::path &file, const bindgento::Unit &unit, const
         out << std::quoted(component.props) << ' ' << component.fields.size() << '\n';
         for (const auto &field : component.fields) {
             out << std::quoted(field.name) << ' ' << unsigned(field.role) << ' ';
-            if (!bindgento::write_type(out, field.type))
+            if (!bindgento::write_type(out, field.type) || field.parameters.size() > max_parameters)
                 return false;
-            out << field.initialized << '\n';
+            out << field.initialized << ' ' << field.optional_callback << ' ' << field.parameters.size() << ' ';
+            for (const auto &parameter : field.parameters)
+                if (!bindgento::write_type(out, parameter))
+                    return false;
+            out << '\n';
         }
     }
     out.close();
@@ -67,10 +75,15 @@ auto read(std::istream &in, Components &components) -> bindgento::Result<bindgen
         for (std::size_t i = 0; i < count; ++i) {
             auto &field = component.fields.emplace_back();
             unsigned role;
+            std::size_t parameters;
             if (!(in >> std::quoted(field.name) >> role) || role > unsigned(Role::Content) ||
-                !bindgento::read_type(in, field.type) || !(in >> field.initialized))
+                !bindgento::read_type(in, field.type) || !(in >> field.initialized >> field.optional_callback >> parameters) ||
+                parameters > max_parameters || (Role(role) == Role::Value && (field.optional_callback || parameters)))
                 return std::unexpected("invalid Vui field: " + bindgento::location(decl));
             field.role = Role(role);
+            for (std::size_t j = 0; j < parameters; ++j)
+                if (!bindgento::read_type(in, field.parameters.emplace_back()))
+                    return std::unexpected("invalid Vui parameter: " + bindgento::location(decl));
         }
         auto [it, inserted] = components.try_emplace(Key { unit->module, decl.identity }, std::move(component));
         if (!inserted && it->second != component)

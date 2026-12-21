@@ -33,14 +33,24 @@ auto Engine::component(Value function, Value props) -> cx::Element {
     });
 }
 
-auto Props::styled(cx::Element value, cx::CompositionContext &scope) const -> cx::Element {
-    auto request = get("onContextMenu"_str);
-    if (!request.is_Undefined())
-        value = with_context_menu(rstd::move(value), *this, rstd::move(request), scope);
-    value = styled_layout(rstd::move(value), *this, scope);
-    value = with_drag(rstd::move(value), *this, scope);
-    return interactions(rstd::move(value), *this, scope);
 }
+
+namespace vui::js {
+auto NativeProps::styled_outer(compose::Element value, compose::CompositionContext &scope) const -> compose::Element {
+    auto request = props_.get("onContextMenu"_str);
+    if (!request.is_Undefined())
+        value = detail::with_context_menu(rstd::move(value), props_, rstd::move(request), scope);
+    value = detail::styled_layout(rstd::move(value), props_, scope);
+    value = detail::with_drag(rstd::move(value), props_, scope);
+    return detail::with_hover(rstd::move(value), props_, scope);
+}
+
+auto NativeProps::styled(compose::Element value, compose::CompositionContext &scope) const -> compose::Element {
+    return styled_outer(rstd::move(value), scope).modifier(detail::input_events(props_, scope));
+}
+}
+
+namespace vui::js::detail {
 
 namespace {
 auto text_element(String label, Scalar size = 14) -> cx::Element {
@@ -70,7 +80,7 @@ struct Render {
     auto native(const JsString &tag, Props props, cx::CallIdentity identity, unsigned depth) -> cx::Element {
         if (tag == name("Slot"_str)) {
             cx::require(vm.callable(props.get("children"_str)), "Slot expects a content function"_str);
-            return props.content().compose(cx::Key { 0 }).identity(rstd::move(identity));
+            return NativeProps(props).content().compose(cx::Key { 0 }).identity(rstd::move(identity));
         }
         if (tag == name("Provider"_str)) {
             auto &local = vm.local(props.get("token"_str));
@@ -81,7 +91,7 @@ struct Render {
         if (tag == name("LazyColumn"_str))
             return cx::component<LazyColumnTag>(rstd::move(identity),
                                                 [props = rstd::move(props)](cx::CompositionContext &scope) {
-                                                    return props.styled(lazy_column(props), scope);
+                                                    return NativeProps(props).styled(lazy_column(props), scope);
                                                 });
         if (tag == name("Text"_str))
             return styled_text(rstd::move(props), rstd::move(identity), scope);
@@ -96,23 +106,24 @@ struct Render {
         if (tag == name("Popup"_str))
             return popup(single(body), props, scope).identity(rstd::move(identity));
         auto role = props.get("role"_str);
+        NativeProps input(props);
         auto build = [&]() -> cx::Element {
             if (tag == name("Button"_str)) {
                 auto enabled = props.boolean("enabled"_str, true);
                 const bool item = !role.is_Undefined();
                 cx::require(!item || (role.is_String() && role.as_String().value == name("menuitem"_str)),
                             "unsupported button role"_str);
-                const ButtonOptions options { .focus_on_press = item, .activation_enabled = enabled };
+                const ButtonOptions options { .focus_on_press = item };
                 auto title = props.get("label"_str);
                 cx::require(!body.is_Object() || title.is_String(), "custom button content requires a label"_str);
                 auto label = vm.text(title.is_Undefined() ? body : title);
                 auto style = button_style(props);
                 auto button = body.is_Object()
-                                  ? cx::button(single(body).hit_test_visible(false), props.click(), style, options)
-                                  : cx::button(label.as_str(), props.click(), style, options);
-                button = clipboard(rstd::move(button), props, scope);
+                                  ? cx::button(single(body).hit_test_visible(false), input.action("onClick"_str), style, options)
+                                  : cx::button(label.as_str(), input.action("onClick"_str), style, options);
+                button = clipboard(rstd::move(button).style(NodeStyleBuilder {}.enabled(enabled).build()), props, scope);
                 if (item)
-                    return cx::menu_item(rstd::move(button).style(NodeStyleBuilder {}.enabled(enabled).build()), rstd::move(label));
+                    return cx::menu_item(rstd::move(button), rstd::move(label));
                 if (body.is_Object())
                     return rstd::move(button).behavior(cx::semantics({ .label = Some(rstd::move(label)) }));
                 return button;
@@ -131,7 +142,7 @@ struct Render {
                 return layout_container(tag, props, children(body, depth));
             error(rstd::format("unknown JSX tag {}", tag.to_utf8_lossy().as_str()));
         };
-        auto element = props.styled(build(), scope);
+        auto element = tag == name("TextField"_str) ? input.styled_outer(build(), scope) : input.styled(build(), scope);
         if (!role.is_Undefined() && tag != name("Button"_str)) {
             cx::require(role.is_String() && role.as_String().value == name("menu"_str), "unsupported container role"_str);
             element = cx::menu_navigation(rstd::move(element));

@@ -27,18 +27,11 @@ declare module "vui" {
   /** Keep the returned state in remember or in the owner of the draft. */
   export function createTextFieldState(initial?: string, options?: TextFieldStateOptions): TextFieldState
 
-  export interface TextFieldProps extends LayoutProps {
+  export interface TextFieldInputProps {
     state: TextFieldState
     placeholder?: string
     label?: string
     readOnly?: boolean
-    family?: string
-    size?: number
-    /** Logical line height for both layout and the minLines/maxLines viewport. */
-    lineHeight?: number
-    color?: number
-    placeholderColor?: number
-    caretColor?: number
     minLines?: number
     maxLines?: number
     selectAllOnFocus?: boolean
@@ -47,6 +40,15 @@ declare module "vui" {
     onChange?: (text: string) => void
     /** In multiline fields this enables Enter to submit and Shift+Enter to insert a newline. */
     onSubmit?: () => void
+  }
+  export interface TextFieldProps extends LayoutProps, TextFieldInputProps {
+    family?: string
+    size?: number
+    /** Logical line height for both layout and the minLines/maxLines viewport. */
+    lineHeight?: number
+    color?: number
+    placeholderColor?: number
+    caretColor?: number
   }
   export function TextField(props: TextFieldProps): Element
 }

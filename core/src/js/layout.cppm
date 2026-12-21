@@ -188,17 +188,15 @@ auto styled_layout(cx::Element value, const Props &props, cx::CompositionContext
         value = rstd::move(value).align_y(Alignment::Stretch);
     else if (auto align = enum_prop<Alignment>(p, "alignY"_str))
         value = rstd::move(value).align_y(*align);
-    auto node = props.get("nodeRef"_str);
-    if (!node.is_Undefined())
-        value = rstd::move(value).reference(get_handle<cx::NodeRef>(*props.engine.get(), node, "invalid nodeRef"_str));
+    if (p.has("nodeRef"_str))
+        value = rstd::move(value).reference(p.required<cx::NodeRef>("nodeRef"_str));
     auto hover = enum_prop<CursorShape>(p, "cursor"_str);
     auto capture = enum_prop<CursorShape>(p, "captureCursor"_str);
     if (hover || capture)
         value = cx::with_pointer_cursors(rstd::move(value), { hover, capture });
-    auto modifier = props.get("modifier"_str);
-    if (modifier.is_Undefined())
-        return value;
-    return rstd::move(value).modifier(modifier_chain(*props.engine.get(), rstd::move(modifier)));
+    if (p.has("modifier"_str))
+        value = rstd::move(value).modifier(p.required<cx::Modifier>("modifier"_str));
+    return value;
 }
 
 auto layout_container(const JsString &tag, const Props &props, Vec<cx::Element> children) -> cx::Element {
@@ -219,14 +217,14 @@ auto layout_container(const JsString &tag, const Props &props, Vec<cx::Element> 
 
 auto anchor_popup(cx::PopupOptions &options, const Props &props, cx::CompositionContext &scope) -> void {
     const NativeProps p(props);
-    const auto anchor = props.get("anchor"_str);
-    if (anchor.is_Undefined()) {
+    auto anchor = p.optional<cx::NodeRef>("anchor"_str);
+    if (!anchor) {
         cx::require(!p.has("placement"_str) && !p.has("anchorGap"_str) && !p.has("matchAnchorWidth"_str),
                     "popup placement options require an anchor"_str);
         return;
     }
     cx::require(!options.point_placement, "Popup accepts either anchor or position"_str);
-    auto trigger = get_handle<cx::NodeRef>(*props.engine.get(), anchor, "invalid popup anchor"_str);
+    auto trigger = anchor.unwrap();
     auto placement = enum_prop<Placement>(p, "placement"_str).unwrap_or(Placement::BelowStart);
     bool above = placement == Placement::AboveStart || placement == Placement::AboveEnd;
     bool end = placement == Placement::AboveEnd || placement == Placement::BelowEnd;
@@ -244,4 +242,8 @@ auto anchor_popup(cx::PopupOptions &options, const Props &props, cx::Composition
         anchored.match_width = Some(cx::PopupAnchorWidth {});
     options.placement = Some(rstd::move(anchored));
 }
+}
+
+auto vui::js::NativeProps::decode(compose::Modifier *, const vecjs::Value &value) const -> compose::Modifier {
+    return detail::modifier_chain(*props_.engine.get(), value);
 }

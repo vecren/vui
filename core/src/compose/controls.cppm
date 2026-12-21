@@ -101,6 +101,15 @@ auto pressable(Element content,
 }
 using TextFieldSubmitAction = Action<void(const TextEditState &)>;
 using TextFieldEditedAction = Action<void(const TextEditState &)>;
+struct TextFieldInputOptions {
+    // Secure input requires a single-line TextEdit.
+    bool secure {};
+    // Let ancestors handle Escape when no IME composition is active.
+    bool propagate_escape {};
+    TextObfuscationMode obfuscation { TextObfuscationMode::Hidden };
+    bool select_all_on_focus {}, blur_on_submit {}, blur_on_cancel {};
+    bool wheel_scroll {}, submit_on_enter {};
+};
 struct BasicTextFieldOptions {
     TextFieldStyle appearance;
     String placeholder, semantic_label;
@@ -116,6 +125,7 @@ struct BasicTextFieldOptions {
     bool blur_on_cancel {};
     bool wheel_scroll {};
     bool submit_on_enter {};
+    auto with_input(TextFieldInputOptions input) && -> BasicTextFieldOptions;
 };
 auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options = {},
                       rstd::source_location source = rstd::source_location::current()) -> Element;

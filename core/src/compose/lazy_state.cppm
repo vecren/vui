@@ -1,4 +1,5 @@
 export module vui.compose:lazy_state;
+import :scroll_state;
 import :types;
 import vui;
 using rstd::rc::Rc;
@@ -60,10 +61,7 @@ struct LazyScrollPosition {
     Scalar offset {};
 };
 
-struct LazyScrollAvailability {
-    bool can_scroll_forward {}, can_scroll_backward {};
-    friend auto operator==(const LazyScrollAvailability &, const LazyScrollAvailability &) -> bool = default;
-};
+using LazyScrollAvailability = ScrollAvailability;
 
 struct LazyScrollAnchor {
     Index index {};
