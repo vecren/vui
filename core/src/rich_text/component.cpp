@@ -4,7 +4,7 @@ module;
 module vui.rich_text;
 import :component;
 import vui;
-import veccss.html;
+import veccss;
 import rstd;
 
 using namespace rstd::prelude;
@@ -26,15 +26,15 @@ auto rich_text_error(veccss::Error error) -> RichTextError {
 }
 
 struct RichTextDocument::Data {
-    veccss::html::HtmlDocument html;
+    veccss::Document tree;
     Vec<veccss::ComputedStyle> styles;
     Serial revision;
     MemoryVector<ref<str>> image_sources { memory_allocator(MemoryKind::Text) };
 
-    Data(veccss::html::HtmlDocument html, Vec<veccss::ComputedStyle> styles, Serial revision)
-        : html(rstd::move(html)), styles(rstd::move(styles)), revision(revision) {
+    Data(veccss::Document tree, Vec<veccss::ComputedStyle> styles, Serial revision)
+        : tree(rstd::move(tree)), styles(rstd::move(styles)), revision(revision) {
         auto seen = HashSet<ref<str>>::make();
-        for (const auto &node : this->html.tree.nodes()) {
+        for (const auto &node : this->tree.nodes()) {
             if (node.role != veccss::ContentRole::Image || node.resource.is_empty())
                 continue;
             if (seen.insert(node.resource.as_str()))
@@ -66,7 +66,7 @@ auto RichTextDocument::from_html(ref<str> source) -> Result<RichTextDocument, Ri
     if (revision == ~Serial {})
         rstd::panic("rich text document revision exhausted");
     return Ok(RichTextDocument(Arc<Data>::make_in(memory_allocator(MemoryKind::Text),
-                                                  rstd::move(parsed),
+                                                  rstd::move(parsed.tree),
                                                   styles.unwrap(),
                                                   revision)));
 }
@@ -719,7 +719,7 @@ struct View {
         veccss::LayoutOptions options { .inline_boxes = false };
         if (!images.is_empty())
             options.image_size = Some(veccss::LayoutOptions::ImageSize::from_ref(lookup).as_ref());
-        auto result = veccss::layout(data.html.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref(), options);
+        auto result = veccss::layout(data.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref(), options);
         if (result.is_err())
             return Err(result.unwrap_err() == veccss::Error::Limit ? UiError::Limit : UiError::LayoutFailed);
         return Ok(rstd::rc::make_rc<veccss::Layout>(result.unwrap()));

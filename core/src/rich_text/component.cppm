@@ -1,6 +1,7 @@
 export module vui.rich_text:component;
 export import vui.compose;
 export import veccss;
+import rstd;
 
 using namespace rstd::prelude;
 
