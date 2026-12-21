@@ -212,6 +212,10 @@ struct FrameEncoder {
         return Ok(rstd::move(source));
     }
     auto filtered(ImageSlot source, const auto &draw) -> Result<ImageSlot, JsError> {
+        if (draw.filter->precision() == FilterPrecision::Float16)
+            return Err(wg::error("WebGPU layer filters do not support float16 targets"_str));
+        if (draw.filter->steps().len() > usize(LayerFilter::max_steps))
+            return Err(wg::error("WebGPU layer filter exceeds the pass limit"_str));
         ImageSlot slots[LayerFilter::max_steps + 2] { source };
         bool has_alpha {};
         Index next = 2;
@@ -233,6 +237,8 @@ struct FrameEncoder {
             auto second = first;
             item.a = { Scalar(unsigned(step.kind)), 0, step.srgb ? 1. : 0., 0 };
             switch (step.kind) {
+            case FilterKind::Shader:
+                return Err(wg::error("WebGPU does not support custom layer shaders"_str));
             case FilterKind::Blur:
                 slots[next++] = rstd_try(blur(first, space.pixel_vector(step.x, 0), space.pixel_vector(0, step.y), item, false, step.srgb));
                 continue;

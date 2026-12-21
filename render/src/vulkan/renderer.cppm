@@ -268,10 +268,11 @@ class Renderer {
     auto device_lost() const -> bool;
     auto device_epoch() const -> Serial;
     auto device_session() const -> Result<vrento::vulkan::DeviceSession, Error>;
-    auto prepare_effect(const EffectProgram &) -> Result<empty, Error>;
+    auto prepare_effect(const EffectProgram &, FilterPrecision = FilterPrecision::Default) -> Result<empty, Error>;
     auto prepare(FramePlan plan, DrawOptions options = {}) -> Result<empty, Error>;
     // Offscreen only. Resolves straight alpha on the device and retires the frame after the copy.
     auto rasterize(FramePlan plan) -> Result<Bitmap, Error>;
+    // The caller owns submission and target. RGBA16F keeps linear premultiplied output on the device.
     auto record(vrento::texture::Submission &, FramePlan, vrento::texture::TextureViewRef,
                 vrento::vulkan::AttachmentLoad load = vrento::vulkan::AttachmentLoad::Load, DrawOptions options = {})
         -> Result<empty, Error>;

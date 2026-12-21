@@ -181,7 +181,8 @@ struct EffectPacket {
     Index count {};
     Serial geometry_offset {}, params_offset {};
     Index geometry_size {}, params_size {};
-    rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry> pipeline, composite;
+    rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry> pipeline;
+    Option<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>> composite;
 };
 struct PassDrawSources {
     Index sampled_count {};
@@ -472,6 +473,7 @@ struct FrameLayer {
 struct PassSample {
     Index target { no_clip };
     Index version { 1 };
+    VkExtent2D coverage {};
 };
 struct DrawLists {
     using List = MemoryVector<PaintItem>;
@@ -605,6 +607,7 @@ using RetainedLayer = layers::Entry<RetainedLayerTarget, DrawData>;
 struct LayerUse {
     Option<RetainedLayer> entry;
     bool hit {};
+    bool float16 {};
     Option<VkRect2D> damage;
 };
 struct OwnedFrame {
@@ -1100,7 +1103,7 @@ auto UiExecutor::record(VkCommandBuffer command, const RecordContext &context, c
         }
         const auto *effect = draw.effect == no_clip ? nullptr : &gpu.effects[usize(draw.effect)];
         const bool user_shader = draw.kind == DrawKind::Effect;
-        const auto pipeline = effect ? *(user_shader ? effect->pipeline : effect->composite)->pipeline.handle
+        const auto pipeline = effect ? *(user_shader ? effect->pipeline : *effect->composite)->pipeline.handle
                               : draw.kind == DrawKind::Image || draw.kind == DrawKind::External
                                   ? (draw.blend == ImageBlend::Plus          ? context.plus
                                      : draw.blend == ImageBlend::AdditiveRgb ? context.additive_rgb
@@ -1193,11 +1196,15 @@ struct UiAssets {
     using Recipes = MemoryVector<vrento::resource::PipelineRecipeHandle>;
     Recipes recipes = cache_vector<vrento::resource::PipelineRecipeHandle>();
     Option<vrento::resource::PipelineRecipeHandle> presentation_recipe;
+    bool float16 {};
+    struct EffectVariant {
+        Option<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>> pipeline;
+        bool failed {};
+    };
     struct EffectRecipe {
         Serial program;
         vrento::resource::PipelineRecipeHandle recipe;
-        Option<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>> pipeline;
-        bool failed {};
+        EffectVariant standard, high;
     };
     MemoryVector<EffectRecipe> effect_recipes = cache_vector<EffectRecipe>();
     Option<vrento::resource::PipelineRecipeHandle> effect_composite_recipes[4][2];
@@ -1252,7 +1259,7 @@ struct UiAssets {
     auto descriptor() const -> vvk::DescriptorSetKey { return descriptor_layout; }
     auto initialize(vk::PipelinePreparationMode) -> Result<empty, Error>;
     auto custom_layout() -> Result<empty, Error>;
-    auto custom_pipeline(const EffectProgram &)
+    auto custom_pipeline(const EffectProgram &, vrento::TextureFormat)
         -> Result<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>, Error>;
     auto custom_composite(const vk::RenderPassResourceDesc &, bool replace)
         -> Result<vrento::resource_registry::PipelineResourceResult, Error>;
@@ -1773,6 +1780,8 @@ auto resolve_items(OwnedFrame &frame, DrawPreparation &prep, DrawBlockCache &ret
                 if (value.mask_pass != no_clip)
                     item.mask_target = value.mask_pass - first_pass;
                 if (value.filter) {
+                    frame.retained_layers[usize(item.source_target)].float16 =
+                        value.filter->precision() == FilterPrecision::Float16;
                     item.resource_index = static_cast<Index>(prep.scratch.layers.len().to_primitive() + 1);
                     prep.scratch.layers.push({ LayerFilter(*value.filter), value.region, value.effect_transform });
                 }
@@ -2327,7 +2336,15 @@ auto effect_quad(const OwnedFrame &frame, const Option<Rect> &region = {}, Trans
     return data;
 }
 
-auto layer_filter(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &textures, const FrameLayer &layer, PassSample source,
+auto effect_format(FilterPrecision precision) -> vrento::TextureFormat {
+    return precision == FilterPrecision::Float16 ? vrento::TextureFormat::RGBA16F : vrento::TextureFormat::RGBA8_SRGB;
+}
+
+auto layer_shader(OwnedFrame &, DrawPreparation &, vk::TextureContext &, UiAssets &, const FrameLayer &,
+                  const FilterShader &, slice<PassSample>) -> Result<PassSample, Error>;
+
+auto layer_filter(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &textures, UiAssets &assets,
+                  const FrameLayer &layer, PassSample source,
                   MemoryVector<GradientWord> &constants, usize max_words) -> Result<PassSample, Error> {
     const auto steps = layer.filter.steps();
     auto &inputs = prep.scratch.filter_inputs;
@@ -2366,7 +2383,10 @@ auto layer_filter(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &
         if (!area.extent.width || !area.extent.height)
             area = { {}, { 1, 1 } };
         const bool local = !same_rect(area, { {}, frame.extent });
-        auto target = rstd_try(frame.gpu->resources->lock().unwrap()->transient_target(textures, area.extent));
+        auto target = rstd_try(frame.gpu->resources->lock().unwrap()->transient_target(
+            textures,
+            area.extent,
+            effect_format(layer.filter.precision())));
         target.origin = area.offset;
         target.surface_coordinates = local;
         const auto destination = add_effect_target(frame, rstd::move(target));
@@ -2393,6 +2413,16 @@ auto layer_filter(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &
         const FilterSpace space { layer.effect_transform, data.row0[3], data.row1[3] };
         auto output = first;
         switch (step.kind) {
+        case FilterKind::Shader: {
+            const auto &shader = *step.shader;
+            PassSample samples[max_effect_inputs];
+            for (Index i {}; i < shader.inputs.count(); ++i)
+                samples[i] = rstd_try(input(shader.inputs[i]));
+            output = rstd_try(layer_shader(frame, prep, textures, assets, layer, shader, slice<PassSample>::from_raw_parts(samples, usize(shader.inputs.count()))));
+            if (output.target == no_clip)
+                return Ok(PassSample {});
+            break;
+        }
         case FilterKind::Blur: {
             const auto kernel = BlurKernel::make(space.pixel_vector(step.x, 0), space.pixel_vector(0, step.y));
             if (!kernel)
@@ -2779,7 +2809,69 @@ auto append_custom_pass(OwnedFrame &frame, DrawPreparation &prep, UiAssets &asse
     const auto index = filter.resource_index = Index(frame.gpu->effects.len().to_primitive());
     frame.gpu_mut().effects.push(rstd::move(packet));
     append_single(prep, target, rstd::move(filter));
+    const auto extent = frame.gpu->targets[usize(target)].extent;
+    frame.stats.effect_filter_pixels += Serial(extent.width) * extent.height;
+    ++frame.stats.effect_passes;
     return index;
+}
+
+auto shader_domain(Transform to_px, Rect bounds) -> Rect {
+    const auto origin = to_px.map({ bounds.x, bounds.y });
+    const auto xx = to_px.a * bounds.width, xy = to_px.b * bounds.width;
+    const auto yx = to_px.c * bounds.height, yy = to_px.d * bounds.height;
+    return { origin.x + rstd::cmp::min(xx, Scalar(0)) + rstd::cmp::min(yx, Scalar(0)),
+             origin.y + rstd::cmp::min(xy, Scalar(0)) + rstd::cmp::min(yy, Scalar(0)),
+             rstd::f64(xx).abs().to_primitive() + rstd::f64(yx).abs().to_primitive(),
+             rstd::f64(xy).abs().to_primitive() + rstd::f64(yy).abs().to_primitive() };
+}
+
+auto layer_shader(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &textures, UiAssets &assets,
+                  const FrameLayer &layer, const FilterShader &shader, slice<PassSample> inputs)
+    -> Result<PassSample, Error> {
+    const auto size = frame.plan.surface().logical_size;
+    const auto dx = frame.extent.width / size.width, dy = frame.extent.height / size.height;
+    const auto domain = layer.region ? shader_domain(Transform { dx, 0, 0, dy } * layer.effect_transform, *layer.region)
+                                     : Rect { 0, 0, Scalar(frame.extent.width), Scalar(frame.extent.height) };
+    if (!domain.valid() || !finite(float(domain.width / dx)) || !finite(float(domain.height / dy)))
+        return Err(Error { Stage::Unsupported });
+    const auto roi = effect_roi({ domain.x, domain.y, domain.x + domain.width, domain.y + domain.height }, frame.extent);
+    if (!roi.width || !roi.height || !domain.width || !domain.height)
+        return Ok(PassSample {});
+    const auto area = raster_area(roi);
+    auto extent = area.extent;
+    if (shader.scale == EffectScale::Half)
+        extent = { (extent.width + 1) / 2, (extent.height + 1) / 2 };
+    const auto format = effect_format(layer.filter.precision());
+    auto pipeline = rstd_try(assets.custom_pipeline(shader.program, format));
+    EffectPacket packet { .count = shader.inputs.count(), .pipeline = rstd::move(pipeline) };
+    if (!effect_mapping(packet.roi, { roi.width / domain.width, 0, 0, roi.height / domain.height, (roi.x - domain.x) / domain.width, (roi.y - domain.y) / domain.height }))
+        return Err(Error { Stage::Unsupported });
+    EffectGeometry geometry {};
+    geometry.output[0] = float(domain.width / dx);
+    geometry.output[1] = float(domain.height / dy);
+    for (Index i {}; i < packet.count; ++i) {
+        const auto sample = inputs[usize(i)];
+        const auto &target = frame.gpu->targets[usize(sample.target)];
+        const auto coverage = sample.coverage.width ? sample.coverage : target.extent;
+        packet.inputs[i] = { DrawKind::BackdropFilter, sample.target, sample.version };
+        auto &info = geometry.inputs[i];
+        if (!effect_mapping(info.uv, { domain.width / coverage.width, 0, 0, domain.height / coverage.height, (domain.x - target.origin.x) / coverage.width, (domain.y - target.origin.y) / coverage.height }))
+            return Err(Error { Stage::Unsupported });
+        info.bounds[2] = info.bounds[3] = 1;
+        info.extent[0] = float(target.extent.width);
+        info.extent[1] = float(target.extent.height);
+        info.extent[2] = 1.f / info.extent[0];
+        info.extent[3] = 1.f / info.extent[1];
+    }
+    auto target = rstd_try(frame.gpu->resources->lock().unwrap()->transient_target(textures, extent, format));
+    target.origin = area.offset;
+    const auto destination = add_effect_target(frame, rstd::move(target));
+    append_custom_pass(frame, prep, assets, destination, rstd::move(packet), geometry, shader.program, shader.params);
+    return Ok(PassSample { destination, 1, area.extent });
+}
+
+auto shader_format(vrento::TextureFormat parent) -> vrento::TextureFormat {
+    return parent == vrento::TextureFormat::RGBA16F ? parent : vrento::TextureFormat::RGBA8_SRGB;
 }
 
 auto append_custom_effect(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext &textures, UiAssets &assets,
@@ -2811,14 +2903,14 @@ auto append_custom_effect(OwnedFrame &frame, DrawPreparation &prep, vk::TextureC
     if (half)
         filtered = { (filtered.width + 1) / 2, (filtered.height + 1) / 2 };
     const auto capture_pixels = backdrop ? Serial(capture.width) * Serial(capture.height) : 0;
-    const auto filter_pixels = Serial(filtered.width) * filtered.height;
     const auto &rect = effect.shape.bounds;
     const auto effect_to_px = Transform { data.row0[3], 0, 0, data.row1[3] } * effect.transform *
                               Transform { rect.width, 0, 0, rect.height, rect.x, rect.y };
     const auto px_to_effect = effect_to_px.inverse();
     if (!px_to_effect)
         return Ok(empty {});
-    auto pipeline = assets.custom_pipeline(effect.program);
+    const auto format = shader_format(frame.gpu->targets[usize(segment.target)].image.description().format);
+    auto pipeline = assets.custom_pipeline(effect.program, format);
     if (pipeline.is_err()) {
         auto error = pipeline.unwrap_err();
         if (assets.session.lost())
@@ -2846,7 +2938,7 @@ auto append_custom_effect(OwnedFrame &frame, DrawPreparation &prep, vk::TextureC
     geometry.output[1] = rect.height;
     EffectPacket packet { .count = effect.program.layout().sampler_count,
                           .pipeline = pipeline.unwrap(),
-                          .composite = composite.unwrap().pipeline };
+                          .composite = Some(composite.unwrap().pipeline) };
     if (!effect_mapping(packet.roi, *px_to_effect * Transform { output.width, 0, 0, output.height, output.x, output.y }))
         return Ok(empty {});
     if (backdrop) {
@@ -2885,7 +2977,7 @@ auto append_custom_effect(OwnedFrame &frame, DrawPreparation &prep, vk::TextureC
         }
         snapshot = Some(target.unwrap());
     }
-    auto result = frame.gpu->resources->lock().unwrap()->transient_target(textures, filtered);
+    auto result = frame.gpu->resources->lock().unwrap()->transient_target(textures, filtered, format);
     if (result.is_err()) {
         if (snapshot)
             frame.gpu->resources->lock().unwrap()->release(snapshot.take().unwrap(), true);
@@ -2923,8 +3015,6 @@ auto append_custom_effect(OwnedFrame &frame, DrawPreparation &prep, vk::TextureC
     paint.original_target = original;
     prep.lists[list].push(rstd::move(paint));
     frame.stats.effect_capture_pixels += capture_pixels;
-    frame.stats.effect_filter_pixels += filter_pixels;
-    ++frame.stats.effect_passes;
     return Ok(empty {});
 }
 
@@ -2944,14 +3034,7 @@ auto append_backdrop_chain(OwnedFrame &frame, DrawPreparation &prep, vk::Texture
     const auto dx = Scalar(paint.data.row0[3]), dy = Scalar(paint.data.row1[3]);
     const auto to_px = Transform { dx, 0, 0, dy } * draw.transform;
     const auto bounds = draw.mask.bounds;
-    const auto origin = to_px.map({ bounds.x - capture.padding_x, bounds.y - capture.padding_y });
-    const auto width = bounds.width + 2 * capture.padding_x, height = bounds.height + 2 * capture.padding_y;
-    const auto xx = to_px.a * width, xy = to_px.b * width;
-    const auto yx = to_px.c * height, yy = to_px.d * height;
-    const Rect domain { origin.x + rstd::cmp::min(xx, Scalar(0)) + rstd::cmp::min(yx, Scalar(0)),
-                        origin.y + rstd::cmp::min(xy, Scalar(0)) + rstd::cmp::min(yy, Scalar(0)),
-                        rstd::f64(xx).abs().to_primitive() + rstd::f64(yx).abs().to_primitive(),
-                        rstd::f64(xy).abs().to_primitive() + rstd::f64(yy).abs().to_primitive() };
+    const auto domain = shader_domain(to_px, { bounds.x - capture.padding_x, bounds.y - capture.padding_y, bounds.width + 2 * capture.padding_x, bounds.height + 2 * capture.padding_y });
     if (!domain.valid() || !finite(float(domain.x)) || !finite(float(domain.y)) || !finite(float(domain.width)) ||
         !finite(float(domain.height)) || domain.width <= 0 || domain.height <= 0)
         return Ok(empty {});
@@ -2967,11 +3050,7 @@ auto append_backdrop_chain(OwnedFrame &frame, DrawPreparation &prep, vk::Texture
     };
     const VkExtent2D visible { Index(output.width), Index(output.height) };
     VkExtent2D extents[1 + max_backdrop_passes] { { capture_extent(domain.width), capture_extent(domain.height) } };
-    const auto pixels = [](VkExtent2D size) -> Serial {
-        return Serial(size.width) * size.height;
-    };
-    const auto capture_pixels = pixels(extents[0]);
-    Serial filtered_pixels {};
+    const auto capture_pixels = Serial(extents[0].width) * extents[0].height;
     for (usize i {}; i < passes.len(); ++i) {
         auto &size = extents[i.to_primitive() + 1];
         if (i + usize(1) == passes.len()) {
@@ -2984,7 +3063,6 @@ auto append_backdrop_chain(OwnedFrame &frame, DrawPreparation &prep, vk::Texture
             }
             size = { round_extent(resolution.width * dx), round_extent(resolution.height * dy) };
         }
-        filtered_pixels += pixels(size);
     }
     auto unavailable = [&](Error error) -> Result<empty, Error> {
         if (assets.session.lost())
@@ -3012,13 +3090,13 @@ auto append_backdrop_chain(OwnedFrame &frame, DrawPreparation &prep, vk::Texture
     rstd::vec::SmallVec<EffectPacket, max_backdrop_passes> packets;
     for (usize i {}; i < passes.len(); ++i) {
         const auto &pass = passes[i];
-        auto pipeline = assets.custom_pipeline(pass.program);
+        auto pipeline = assets.custom_pipeline(pass.program, shader_format(format));
         if (pipeline.is_err())
             return unavailable(pipeline.unwrap_err());
         EffectPacket packet {
             .count = pass.program.layout().sampler_count,
             .pipeline = pipeline.unwrap(),
-            .composite = replace.clone()
+            .composite = Some(replace.clone())
         };
         if (!effect_mapping(packet.roi, i + usize(1) == passes.len() ? final_roi : Transform {}))
             return Ok(empty {});
@@ -3029,7 +3107,7 @@ auto append_backdrop_chain(OwnedFrame &frame, DrawPreparation &prep, vk::Texture
     rstd::vec::SmallVec<Target, max_backdrop_passes + 2> targets;
     for (usize i {}; i < passes.len() + usize(2); ++i) {
         auto target = i == usize() ? frame.gpu->resources->lock().unwrap()->transient_target(textures, visible, format)
-                                   : frame.gpu->resources->lock().unwrap()->transient_target(textures, extents[(i - usize(1)).to_primitive()]);
+                                   : frame.gpu->resources->lock().unwrap()->transient_target(textures, extents[(i - usize(1)).to_primitive()], shader_format(format));
         if (target.is_err()) {
             while (!targets.is_empty())
                 frame.gpu->resources->lock().unwrap()->release(targets.pop().unwrap(), true);
@@ -3098,8 +3176,6 @@ auto append_backdrop_chain(OwnedFrame &frame, DrawPreparation &prep, vk::Texture
     paint.original_target = original;
     prep.lists[list].push(rstd::move(paint));
     frame.stats.effect_capture_pixels += capture_pixels;
-    frame.stats.effect_filter_pixels += filtered_pixels;
-    frame.stats.effect_passes += passes.len().to_primitive();
     return Ok(empty {});
 }
 
@@ -3172,7 +3248,9 @@ auto segment_draws(OwnedFrame &frame, DrawPreparation &prep, vk::TextureContext 
             if ((paint.kind == DrawKind::Composite || layer_composite(paint.kind)) && paint.resource_index) {
                 const auto &layer = prep.scratch.layers[usize(paint.resource_index - 1)];
                 const auto source =
-                    rstd_try(layer_filter(frame, prep, textures, layer, { paint.source_target, paint.source_version }, constants, max_words));
+                    rstd_try(layer_filter(frame, prep, textures, assets, layer, { paint.source_target, paint.source_version }, constants, max_words));
+                if (source.target == no_clip)
+                    continue;
                 paint.source_target = source.target;
                 paint.source_version = source.version;
                 composite_area(frame, paint);
@@ -3703,8 +3781,11 @@ auto UiAssets::custom_layout() -> Result<empty, Error> {
     return Ok(empty {});
 }
 
-auto UiAssets::custom_pipeline(const EffectProgram &program)
+auto UiAssets::custom_pipeline(const EffectProgram &program, vrento::TextureFormat color)
     -> Result<rstd::sync::Arc<vrento::resource_registry::PipelineResourceEntry>, Error> {
+    const bool high = color == vrento::TextureFormat::RGBA16F;
+    if (high && !float16)
+        return Err(Error { Stage::Unsupported });
     rstd_try(custom_layout());
     const auto id = program.id();
     usize index {};
@@ -3725,14 +3806,15 @@ auto UiAssets::custom_pipeline(const EffectProgram &program)
             return Err(Error { Stage::Pipeline });
         effect_recipes.push({ id, recipe.unwrap() });
     }
-    auto &entry = effect_recipes[index];
+    auto &recipe = effect_recipes[index];
+    auto &entry = high ? recipe.high : recipe.standard;
     if (entry.pipeline)
         return Ok(entry.pipeline->clone());
     if (entry.failed)
         return Err(Error { Stage::Pipeline });
     vk::RenderPassResourceDesc signature;
-    signature.color_format = format;
-    auto result = pipelines.TryEnsureRecipe(session.device(), entry.recipe, signature, passes, layouts);
+    signature.color_format = vk::ToVkType(color);
+    auto result = pipelines.TryEnsureRecipe(session.device(), recipe.recipe, signature, passes, layouts);
     if (result.is_err()) {
         entry.failed = !session.lost();
         return Err(Error::resource(Stage::Pipeline, result.unwrap_err()));
@@ -4437,12 +4519,14 @@ auto Renderer::device_session() const -> Result<vk::DeviceSession, Error> {
         return Err(Error { Stage::State });
     return Ok(vk::DeviceSession(*impl_->session));
 }
-auto Renderer::prepare_effect(const EffectProgram &program) -> Result<empty, Error> {
+auto Renderer::prepare_effect(const EffectProgram &program, FilterPrecision precision) -> Result<empty, Error> {
     (void)rstd_try(device_session());
     if (!program.valid() || !impl_->assets)
         return Err(Error { Stage::Shader });
+    if (precision != FilterPrecision::Default && precision != FilterPrecision::Float16)
+        return Err(Error { Stage::Unsupported });
     auto assets = (*impl_->assets)->lock().unwrap();
-    (void)rstd_try(assets->custom_pipeline(program));
+    (void)rstd_try(assets->custom_pipeline(program, effect_format(precision)));
     vk::RenderPassResourceDesc signature;
     signature.color_format = format;
     (void)rstd_try(assets->custom_composite(signature, false));
@@ -4460,16 +4544,14 @@ auto Renderer::finish_initialize() -> Result<empty, Error> {
     if ((features & (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) !=
         (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))
         return Err(Error { Stage::Unsupported });
-    if (!self.windowed && self.readback_enabled) {
-        // Keep low-alpha RGB in floating point until the final unpremultiply.
-        constexpr auto required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
-                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
-                                  VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
-        const auto high = vrento::TextureFormat::RGBA16F;
-        const auto flags = self.device().gpu().GetFormatProperties(vk::ToVkType(high)).optimalTilingFeatures;
-        if ((flags & required) == required)
-            self.bitmap_scene_format = high;
-    }
+    constexpr auto required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
+                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    const auto high = vrento::TextureFormat::RGBA16F;
+    const auto flags = self.device().gpu().GetFormatProperties(vk::ToVkType(high)).optimalTilingFeatures;
+    const bool float16 = (flags & required) == required;
+    // Keep low-alpha RGB in floating point until the final unpremultiply.
+    if (!self.windowed && self.readback_enabled && float16 && (flags & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT))
+        self.bitmap_scene_format = high;
     if (self.windowed) {
         if (self.maintenance())
             self.release_images =
@@ -4488,6 +4570,7 @@ auto Renderer::finish_initialize() -> Result<empty, Error> {
         self.frame_resources->lock().unwrap()->set_window_extent(self.device().swapchain().extent());
     }
     auto assets = Arc<Mutex<UiAssets>>::make_in(memory_allocator(MemoryKind::RenderCache), *self.session);
+    assets->lock().unwrap()->float16 = float16;
     rstd_try(assets->lock().unwrap()->initialize(self.pipeline_mode));
     self.assets = Some(rstd::move(assets));
     self.initialized = true;
@@ -4573,6 +4656,18 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<Bitmap> 
     if (auto extent = rstd::cmp::max(width, height); extent > max_extent)
         return Err(Error::limit_exceeded("frame_extent"_str, extent, max_extent));
     const VkExtent2D raster_extent { static_cast<unsigned>(width), static_cast<unsigned>(height) };
+    if (target_override) {
+        const auto &view = *target_override;
+        if (!view.valid())
+            return Err(Error { Stage::State });
+        const auto &desc = view.texture().description();
+        const auto extent = tex::mip_extent(desc, view.description().range.first_mip);
+        if (extent.width != raster_extent.width || extent.height != raster_extent.height ||
+            (desc.format != vrento::TextureFormat::RGBA8 && desc.format != vrento::TextureFormat::RGBA8_SRGB &&
+             desc.format != vrento::TextureFormat::RGBA16F) ||
+            desc.samples != 1)
+            return Err(Error { Stage::Unsupported });
+    }
     const auto scene_format = bitmap ? self.bitmap_scene_format : vrento::TextureFormat::RGBA8_SRGB;
     if (plan.pass_count() >= usize(no_clip))
         return Err(Error::limit_exceeded("frame_pass_index"_str, plan.pass_count(), no_clip - 1));
@@ -4580,8 +4675,12 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<Bitmap> 
     const auto max_clips = rstd::cmp::min(usize(max_storage_bytes / sizeof(GpuClip)), usize((1u << 24) + 1));
     if (plan.clips().len() > max_clips)
         return Err(Error::limit_exceeded("frame_clips"_str, plan.clips().len(), max_clips));
+    bool float16 {};
     {
         auto assets = (*self.assets)->lock().unwrap();
+        float16 = assets->float16;
+        if (target_override && target_override->texture().description().format == vrento::TextureFormat::RGBA16F && !float16)
+            return Err(Error { Stage::Unsupported });
         auto ready = rstd_try(assets->warm({ .color_format = format }));
         auto target_format = vk::ToVkType(target_override ? target_override->texture().description().format : scene_format);
         if (target_format != format)
@@ -4704,17 +4803,6 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<Bitmap> 
     rstd_try(prepare_gradients(prep, gradients, max_words));
     resolve.pause();
     rstd_try(prepare_atlases(frame, prep.lists, self.glyph_cache, self.color_glyph_cache, *self.textures));
-    if (target_override) {
-        const auto &view = *target_override;
-        if (!view.valid())
-            return Err(Error { Stage::State });
-        const auto &desc = view.texture().description();
-        auto extent = tex::mip_extent(desc, view.description().range.first_mip);
-        if (extent.width != frame.extent.width || extent.height != frame.extent.height ||
-            (desc.format != vrento::TextureFormat::RGBA8 && desc.format != vrento::TextureFormat::RGBA8_SRGB) ||
-            desc.samples != 1)
-            return Err(Error { Stage::Unsupported });
-    }
     const auto logical_passes = prep.lists.logical.len();
     frame.reserve_targets(logical_passes);
     const auto scene_target = usize(scene_pass - first_pass);
@@ -4737,7 +4825,10 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<Bitmap> 
             continue;
         }
         const auto area = areas[i];
-        if (i != usize() && i != scene_target) {
+        const auto high = frame.retained_layers[i].float16;
+        if (high && !float16)
+            return Err(Error { Stage::Unsupported });
+        if (i != usize() && i != scene_target && !high) {
             auto &retained = frame.retained_layers[i];
             if (layer_budget.slots && !retained.hit)
                 rstd_try(prepare_retained_layer(frame, prep.lists.logical[i].as_slice(), i, first_pass, area, self.retained_layers.as_slice(), *self.textures, layer_budget));
@@ -4749,7 +4840,9 @@ auto Renderer::prepare_impl(FramePlan plan, DrawOptions options, Option<Bitmap> 
         }
         const bool local = !same_rect(area, { {}, frame.extent });
         const auto use = i == usize() || i == scene_target ? target_use : TargetUse::Transient;
-        const auto color = i == usize() || i == scene_target ? scene_format : vrento::TextureFormat::RGBA8_SRGB;
+        const auto color = high                                ? vrento::TextureFormat::RGBA16F
+                           : i == usize() || i == scene_target ? scene_format
+                                                               : vrento::TextureFormat::RGBA8_SRGB;
         auto target = rstd_try(self.frame_resources->lock().unwrap()->target(*self.textures, area.extent, color, use, 1, target_purpose(i)));
         target.origin = area.offset;
         target.surface_coordinates = local;

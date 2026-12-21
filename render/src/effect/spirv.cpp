@@ -272,7 +272,7 @@ auto check_interface(SpirvEffectAsset asset, const spirvto::Reflection &reflecti
             }
         }
         if (b >= 2 && !is_sampler(binding))
-            return Some(reject(asset, "bindings 2-5 must be consecutive combined sampler2D descriptors"_str, EffectError::InvalidBindings));
+            return Some(reject(asset, "expected consecutive combined sampler2D descriptors starting at binding 2"_str, EffectError::InvalidBindings));
     }
     return None();
 }

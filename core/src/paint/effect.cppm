@@ -114,20 +114,21 @@ struct BackdropCapture {
     friend auto operator==(const BackdropCapture &, const BackdropCapture &) -> bool = default;
 };
 
+class EffectInputs {
+    Index count_ {};
+    Index slots_[max_effect_inputs] {};
+
+  public:
+    constexpr EffectInputs() = default;
+    template <class... I>
+        requires(sizeof...(I) < max_effect_inputs)
+    constexpr EffectInputs(Index first, I... rest) : count_(1 + sizeof...(I)), slots_ { first, Index(rest)... } {}
+    constexpr auto count() const -> Index { return count_; }
+    constexpr auto operator[](Index i) const -> Index { return slots_[i]; }
+};
+
 struct BackdropPass {
-    class Inputs {
-        Index count_ {};
-        Index slots_[max_effect_inputs] {};
-
-      public:
-        constexpr Inputs() = default;
-        template <class... I>
-            requires(sizeof...(I) < max_effect_inputs)
-        constexpr Inputs(Index first, I... rest) : count_(1 + sizeof...(I)), slots_ { first, Index(rest)... } {}
-        constexpr auto count() const -> Index { return count_; }
-        constexpr auto operator[](Index i) const -> Index { return slots_[i]; }
-    };
-
+    using Inputs = EffectInputs;
     EffectProgram program;
     EffectParams params;
     Size resolution; // Logical texture extent; empty for the final pass.
