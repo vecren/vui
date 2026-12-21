@@ -442,6 +442,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         canvas.restore();
         return;
     }
+    const auto modulation = vui::Color { 1, 1, 1, 1 }.opacity(static_cast<float>(paint.opacity));
     if (paint.gradient) {
         const auto &image = *paint.gradient;
         Vec<vui::GradientStop> stops;
@@ -450,8 +451,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
             stops.push({ stop.offset, canvas_color(stop.current ? image.current : stop.color) });
         auto gradient = vui::Gradient::linear({ image.start.x, image.start.y }, { image.end.x, image.end.y }, stops.as_slice(), vui::GradientSpread::Pad, vui::GradientInterpolation::Srgb);
         if (gradient)
-            self().canvas.fill(vui::Shape::rectangle(canvas_rect(rect)),
-                               vui::GradientPaint { gradient.unwrap(), {}, { 1, 1, 1, static_cast<float>(paint.opacity) } });
+            self().canvas.fill(vui::Shape::rectangle(canvas_rect(rect)), vui::GradientPaint { gradient.unwrap(), {}, modulation });
         return;
     }
     Option<vui::ImageData> pixels;
@@ -493,7 +493,7 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         const vui::Rect region { x, y, rstd::cmp::min(crop.width * width, width - x), rstd::cmp::min(crop.height * height, height - y) };
         const auto sampling = paint.rendering == veccss::ImageRendering::Auto ? vui::ImageSampling::Linear : vui::ImageSampling::Nearest;
         if (region.width > 0 && region.height > 0)
-            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, vui::Color { 1, 1, 1, 1 }.opacity(static_cast<float>(paint.opacity)));
+            self().canvas.image(pixels.unwrap(), canvas_rect(rect), region, sampling, modulation);
     }
 }
 }
