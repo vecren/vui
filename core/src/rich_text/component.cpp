@@ -404,7 +404,7 @@ struct TextAdapter {
             .line_bands = line_bands.as_slice(),
             .first_line_indent = request.intrinsic ? 0. : request.text_indent,
             .indent_right = request.direction == veccss::Direction::Rtl,
-            .trailing_empty_line = request.editable,
+            .trailing_empty_line = request.trailing_empty_line || request.editable,
         };
         const bool ellipsis = request.text_overflow == veccss::TextOverflow::Ellipsis;
         auto laid_out = document.shape_text(ellipsis ? TextRequest(shape) : rstd::move(shape));
@@ -716,7 +716,7 @@ struct View {
             }
             return None();
         };
-        veccss::LayoutOptions options { .inline_boxes = false };
+        veccss::LayoutOptions options { .inline_boxes = false, .static_controls = true };
         if (!images.is_empty())
             options.image_size = Some(veccss::LayoutOptions::ImageSize::from_ref(lookup).as_ref());
         auto result = veccss::layout(data.tree, data.styles.as_slice(), width, dyn<veccss::TextBackend>::from_ref(adapter).as_ref(), options);
