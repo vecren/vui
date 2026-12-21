@@ -157,6 +157,8 @@ auto NativeProps::text_field(compose::CompositionContext &scope) const -> TextFi
     auto submitted = detail::handler(props_, scope, "onSubmit"_str, false);
     const compose::TextFieldInputOptions input {
         .secure = state.secure,
+        .propagate_escape = boolean("propagateEscape"_str),
+        .obfuscation = boolean("revealPassword"_str) ? TextObfuscationMode::Visible : TextObfuscationMode::Hidden,
         .select_all_on_focus = boolean("selectAllOnFocus"_str),
         .blur_on_submit = boolean("blurOnSubmit"_str),
         .wheel_scroll = !single,

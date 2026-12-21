@@ -123,7 +123,11 @@ auto with_context_menu(cx::Element value, const Props &props, Value handler, cx:
 auto popup(cx::Element panel, const Props &props, cx::CompositionContext &scope) -> cx::Element {
     cx::PopupOptions options;
     options.presentation = cx::PopupPresentation::Overlay;
-    options.backdrop = { 0, 0, 0, 0 };
+    const auto alpha = props.number("backdropAlpha"_str, 0);
+    cx::require(alpha >= 0 && alpha <= 1, "expected backdropAlpha between 0 and 1"_str);
+    options.backdrop = prop_color(props, "backdropColor"_str, rgb(0)).opacity(float(alpha));
+    if (!props.boolean("dismissOnOutsidePress"_str, true))
+        options.outside_press = OutsidePressPolicy::Ignore;
     options.modal = props.boolean("modal"_str, options.modal);
     options.input.focus_first = props.boolean("focusFirst"_str, false);
     options.input.dismiss_on_window_blur = props.boolean("dismissOnWindowBlur"_str, false);

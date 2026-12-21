@@ -36,6 +36,10 @@ declare module "vui" {
     maxLines?: number
     selectAllOnFocus?: boolean
     blurOnSubmit?: boolean
+    /** Leave Escape to an ancestor when there is no active IME composition. */
+    propagateEscape?: boolean
+    /** Display a secure field without changing its input, copy or history policies. */
+    revealPassword?: boolean
     /** User edits only. Programmatic writes to state.text do not call this handler. */
     onChange?: (text: string) => void
     /** In multiline fields this enables Enter to submit and Shift+Enter to insert a newline. */

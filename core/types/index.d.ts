@@ -87,6 +87,11 @@ declare module "vui" {
     modal?: boolean
     focusFirst?: boolean
     dismissOnWindowBlur?: boolean
+    /** Outside presses remain blocked by a modal even when dismissal is disabled. */
+    dismissOnOutsidePress?: boolean
+    /** RGB scrim behind this panel. Alpha defaults to zero. */
+    backdropColor?: number
+    backdropAlpha?: number
     onDismiss: () => void
     children: Element
   }
