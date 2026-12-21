@@ -59,9 +59,15 @@ struct ButtonStyle {
     Color pressed { 0.03, 0.1, 0.2, 1 };
     Color focused { 0.12, 0.35, 0.65, 1 };
     Scalar radius { 4 };
+    Option<Color> hovered;
+    auto background(ButtonStatus status) const -> Color {
+        return status.pressed ? pressed : status.focused          ? focused
+                                      : status.hovered && hovered ? *hovered
+                                                                  : normal;
+    }
     friend auto operator==(const ButtonStyle &, const ButtonStyle &) -> bool = default;
     auto valid() const -> bool {
-        return normal.valid() && pressed.valid() && focused.valid() && finite(radius) && radius >= 0;
+        return normal.valid() && pressed.valid() && focused.valid() && (!hovered || hovered->valid()) && finite(radius) && radius >= 0;
     }
 };
 

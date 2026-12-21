@@ -1,5 +1,9 @@
 export module vui.js:hooks;
 import :engine;
+import :layout;
+import :scroll;
+import :editor;
+import :media;
 import :l10n;
 import vui.compose;
 import vecjs;
@@ -118,6 +122,13 @@ auto hooks(Engine &vm) -> Vec<vecjs::HostModuleExport> {
         exports.push({ name(label), host(vm, label, length, fn) });
     };
     add("state"_str, 1, state);
+    add("createNodeRef"_str, 0, create_node_ref);
+    add("createLazyState"_str, 0, create_lazy_state);
+    add("createScrollState"_str, 0, create_scroll_state);
+    add("createTextFieldState"_str, 0, create_text_field_state);
+    add("createSvg"_str, 1, create_svg);
+    add("createImage"_str, 3, create_image);
+    add("svgAvailable"_str, 0, svg_available);
     add("remember"_str, 2, remember);
     add("effect"_str, 2, effect);
     add("create"_str, 0, create_local);

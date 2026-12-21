@@ -1035,7 +1035,7 @@ void TextFieldState::handle(EventContext &context, const RoutedEvent &event) {
     else if (input.key == Key::Delete)
         changed = accept(edit_.erase_forwards());
     else if (input.key == Key::Enter) {
-        if (!single_line && !value.composing)
+        if (!single_line && (!options_.submit_on_enter || input.modifiers.shift) && !value.composing)
             changed = accept(edit_.insert("\n"_str));
         else if (!value.composing && !input.repeat) {
             submitted_.emit(context, value).unwrap();

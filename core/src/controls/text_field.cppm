@@ -36,6 +36,8 @@ struct TextFieldOptions {
     bool secure {};
     TextObfuscationMode obfuscation { TextObfuscationMode::Hidden };
     bool wheel_scroll {};
+    // Multiline fields may submit on Enter while Shift+Enter still inserts a newline.
+    bool submit_on_enter {};
     auto valid() const -> bool {
         return min_lines > 0 && (!max_lines || max_lines >= min_lines) && valid_text_input_action(input_action) &&
                (obfuscation == TextObfuscationMode::Hidden || obfuscation == TextObfuscationMode::Visible);

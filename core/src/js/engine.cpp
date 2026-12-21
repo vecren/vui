@@ -7,6 +7,25 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::js::detail {
+void Engine::sweep_handles() {
+    handles.retain([&](const auto &, const auto &entry) {
+        return runtime.heap().host_object_id(Value::Object(entry.object), handle_brand).is_some();
+    });
+    new_handles = 0;
+}
+
+auto rgb(Scalar n) -> Color {
+    cx::require(n >= 0 && n <= 0xffffff && Scalar(unsigned(n)) == n, "expected a 24-bit RGB color"_str);
+    const auto color = unsigned(n);
+    return Color::from_srgba8(color >> 16, (color >> 8) & 255, color & 255).unwrap();
+}
+
+auto prop_color(const Props &props, ref<str> key, Color fallback) -> Color {
+    if (props.get(key).is_Undefined())
+        return fallback;
+    return rgb(props.number(key));
+}
+
 [[noreturn]] void error(String message) {
     auto failure = cx::ComposeError(cx::ComposeStage::Evaluation);
     failure.operation = rstd::move(message);

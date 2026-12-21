@@ -1,0 +1,52 @@
+declare module "vui" {
+  export interface TextFieldStateOptions {
+    multiline?: boolean
+    /** A secure state is single-line and retains no undo history. */
+    secure?: boolean
+    historyLimit?: number
+    /** Maximum UTF-16 length of the committed text. Zero leaves it unbounded. */
+    maxLength?: number
+  }
+
+  /** Offsets use JavaScript UTF-16 units and must fall on grapheme boundaries. */
+  export interface TextSelection {
+    readonly anchor: number
+    readonly cursor: number
+  }
+
+  export interface TextFieldState {
+    readonly __vuiTextFieldState: unique symbol
+    text: string
+    selection: TextSelection
+    readonly composing: boolean
+    /** Returns false if no active field can receive focus. */
+    requestFocus(): boolean
+    selectAll(): void
+  }
+
+  /** Keep the returned state in remember or in the owner of the draft. */
+  export function createTextFieldState(initial?: string, options?: TextFieldStateOptions): TextFieldState
+
+  export interface TextFieldProps extends LayoutProps {
+    state: TextFieldState
+    placeholder?: string
+    label?: string
+    readOnly?: boolean
+    family?: string
+    size?: number
+    /** Logical line height for both layout and the minLines/maxLines viewport. */
+    lineHeight?: number
+    color?: number
+    placeholderColor?: number
+    caretColor?: number
+    minLines?: number
+    maxLines?: number
+    selectAllOnFocus?: boolean
+    blurOnSubmit?: boolean
+    /** User edits only. Programmatic writes to state.text do not call this handler. */
+    onChange?: (text: string) => void
+    /** In multiline fields this enables Enter to submit and Shift+Enter to insert a newline. */
+    onSubmit?: () => void
+  }
+  export function TextField(props: TextFieldProps): Element
+}

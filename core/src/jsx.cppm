@@ -33,8 +33,12 @@ inline constexpr auto layout = R"JS(
         return {
             ops,
             padding: value => chain([...ops, ["padding", value]]),
-            background: value => chain([...ops, ["background", value]]),
-            clip: value => chain([...ops, ["clip", value]])
+            background: (rgb, radius = 0) => chain([...ops, ["background", rgb, radius]]),
+            clip: value => chain([...ops, ["clip", value]]),
+            border: (width, rgb, radius = 0) => chain([...ops, ["border", width, rgb, radius]]),
+            opacity: alpha => chain([...ops, ["opacity", alpha]]),
+            shadow: options => chain([...ops, ["shadow", options]]),
+            animateContentSize: () => chain([...ops, ["animateContentSize"]])
         }
     }
     export function modifier() { return chain([]) }

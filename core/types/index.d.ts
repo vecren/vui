@@ -1,3 +1,9 @@
+/// <reference path="./layout.d.ts" />
+/// <reference path="./editor.d.ts" />
+/// <reference path="./scroll.d.ts" />
+/// <reference path="./media.d.ts" />
+/// <reference path="./drag.d.ts" />
+
 declare module "vui" {
   export type Key = string | number
   export interface Element {
@@ -40,7 +46,20 @@ declare module "vui" {
     readonly localY: number
     readonly keyboard: boolean
   }
+  export interface KeyboardEvent {
+    readonly key: string
+    readonly repeat: boolean
+    readonly shift: boolean
+    readonly control: boolean
+    readonly alt: boolean
+    readonly meta: boolean
+  }
   export interface LayoutProps {
+    /** Return true to consume the event before the control's default action. */
+    onKeyDown?: (event: KeyboardEvent) => boolean | void
+    onKeyUp?: (event: KeyboardEvent) => boolean | void
+    onFocusChange?: (focused: boolean) => void
+    onHoverChange?: (hovered: boolean) => void
     key?: Key
     width?: number
     height?: number
@@ -58,7 +77,8 @@ declare module "vui" {
   export function Column(props: ContainerProps): Element
   export function Row(props: ContainerProps): Element
   export function Stack(props: ContainerProps): Element
-  export function ScrollView(props: ContainerProps & { children: Element, fitHeight?: boolean }): Element
+  export interface ScrollViewProps extends ContainerProps { children: Element, fitHeight?: boolean }
+  export function ScrollView(props: ScrollViewProps): Element
   export function PopupHost(props: { children: Element }): Element
   export interface PopupProps {
     /** A point in window coordinates. Omit to center the panel. */
@@ -72,18 +92,50 @@ declare module "vui" {
   }
   /** Render a single panel inside PopupHost. The caller controls its lifetime. */
   export function Popup(props: PopupProps): Element
-  export interface TextProps extends LayoutProps {
+  export interface TextRun {
+    text: string
     size?: number
-    children: string | number
+    color?: number
+    bold?: boolean
+    italic?: boolean
+    /** Delivered unmodified to onLink. */
+    link?: string
   }
+  export type TextProps = LayoutProps & {
+    size?: number
+    color?: number
+    family?: string
+    fontWeight?: number
+    bold?: boolean
+    italic?: boolean
+    lineHeight?: number
+    textAlign?: "start" | "center" | "end"
+    overflow?: "clip" | "ellipsis"
+    wrap?: boolean
+    maxLines?: number
+  } & ({ children: string | number, selectable?: boolean, onLink?: never } |
+    { children: readonly (string | number | TextRun)[], selectable?: false, onLink?: (link: string) => void })
   export function Text(props: TextProps): Element
   export type ButtonProps = LayoutProps & {
+    background?: number
+    pressedBackground?: number
+    focusedBackground?: number
+    hoveredBackground?: number
+    radius?: number
+    copyText?: string
+    onCopyResult?: (success: boolean) => void
     role?: "menuitem"
     enabled?: boolean
     onClick: () => void
   } & ({ label: string, children?: Element } | { children: string, label?: never })
   export function Button(props: ButtonProps): Element
   export function Slot(props: { children: () => Element }): Element
+  export function AnimatedContent(props: LayoutProps & {
+    target: Key
+    durationMs?: number
+    onEnd?: (finished: boolean) => void
+    children: Element
+  }): Element
   export interface LazyColumnProps<T> extends LayoutProps {
     items: readonly T[]
     itemKey?: (value: T, index: number) => Key

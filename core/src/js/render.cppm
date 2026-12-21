@@ -2,6 +2,13 @@ export module vui.js:render;
 import :engine;
 import :native;
 import :widgets;
+import :layout;
+import :events;
+import :scroll;
+import :editor;
+import :media;
+import :drag;
+import :typography;
 import vui.compose;
 import vecjs;
 
@@ -30,42 +37,9 @@ auto Props::styled(cx::Element value, cx::CompositionContext &scope) const -> cx
     auto request = get("onContextMenu"_str);
     if (!request.is_Undefined())
         value = with_context_menu(rstd::move(value), *this, rstd::move(request), scope);
-    if (!get("width"_str).is_Undefined())
-        value = rstd::move(value).width(number("width"_str));
-    if (!get("height"_str).is_Undefined())
-        value = rstd::move(value).height(number("height"_str));
-    if (!get("gap"_str).is_Undefined())
-        value = rstd::move(value).gap(number("gap"_str));
-    if (!get("padding"_str).is_Undefined())
-        value = rstd::move(value).padding(number("padding"_str));
-    auto modifier = get("modifier"_str);
-    if (modifier.is_Undefined())
-        return value;
-    auto &vm = *engine.get();
-    auto ops = vm.field(modifier, name("ops"_str));
-    auto count = vm.length(ops);
-    cx::require(count <= 1024, "too many modifiers"_str);
-    cx::Modifier chain;
-    for (Index i {}; i < count; ++i) {
-        auto op = vm.at(ops, i);
-        auto tag = vm.at(op, 0);
-        auto amount = vm.at(op, 1);
-        cx::require(tag.is_String() && amount.is_Number(), "invalid modifier"_str);
-        auto &kind = tag.as_String().value;
-        auto n = amount.as_Number().value;
-        cx::require(finite(n) && n >= 0, "invalid modifier argument"_str);
-        if (kind == name("padding"_str))
-            chain = rstd::move(chain).padding(n);
-        else if (kind == name("clip"_str))
-            chain = rstd::move(chain).clip(n);
-        else if (kind == name("background"_str)) {
-            cx::require(n <= 0xffffff && double(Index(n)) == n, "expected a 24-bit RGB color"_str);
-            auto rgb = Index(n);
-            chain = rstd::move(chain).background(Color::from_srgba8(rgb >> 16, (rgb >> 8) & 255, rgb & 255).unwrap());
-        } else
-            error(String::make("unknown modifier"_str));
-    }
-    return rstd::move(value).modifier(chain);
+    value = styled_layout(rstd::move(value), *this, scope);
+    value = with_drag(rstd::move(value), *this, scope);
+    return interactions(rstd::move(value), *this, scope);
 }
 
 namespace {
@@ -110,7 +84,7 @@ struct Render {
                                                     return props.styled(lazy_column(props), scope);
                                                 });
         if (tag == name("Text"_str))
-            return props.styled(text_element(props.label(), props.number("size"_str, 14)), scope).identity(rstd::move(identity));
+            return styled_text(rstd::move(props), rstd::move(identity), scope);
         auto single = [&](Value body) {
             cx::require(body.is_Object() && !vm.runtime.heap().is_array(body).unwrap_or(false),
                         "expected one child element"_str);
@@ -132,23 +106,29 @@ struct Render {
                 auto title = props.get("label"_str);
                 cx::require(!body.is_Object() || title.is_String(), "custom button content requires a label"_str);
                 auto label = vm.text(title.is_Undefined() ? body : title);
+                auto style = button_style(props);
                 auto button = body.is_Object()
-                                  ? cx::button(single(body).hit_test_visible(false), props.click(), {}, options)
-                                  : cx::button(label.as_str(), props.click(), {}, options);
+                                  ? cx::button(single(body).hit_test_visible(false), props.click(), style, options)
+                                  : cx::button(label.as_str(), props.click(), style, options);
+                button = clipboard(rstd::move(button), props, scope);
                 if (item)
                     return cx::menu_item(rstd::move(button).style(NodeStyleBuilder {}.enabled(enabled).build()), rstd::move(label));
                 if (body.is_Object())
                     return rstd::move(button).behavior(cx::semantics({ .label = Some(rstd::move(label)) }));
                 return button;
             }
+            if (tag == name("TextField"_str))
+                return text_field(props, scope);
+            if (tag == name("Svg"_str) || tag == name("Image"_str))
+                return media_element(tag, props);
             if (tag == name("ScrollView"_str))
-                return cx::scroll_view(single(body), { .viewport_layout = { .fit_height = props.boolean("fitHeight"_str, false) } });
-            if (tag == name("Column"_str))
-                return cx::column(children(body, depth));
-            if (tag == name("Row"_str))
-                return cx::row(children(body, depth));
-            if (tag == name("Stack"_str))
-                return cx::stack(children(body, depth));
+                return scroll_view(single(body), props);
+            if (tag == name("AnimatedContent"_str))
+                return animated(props, scope);
+            if (tag == name("WithConstraints"_str))
+                return layout_container(tag, props, {});
+            if (tag == name("Column"_str) || tag == name("Row"_str) || tag == name("Stack"_str))
+                return layout_container(tag, props, children(body, depth));
             error(rstd::format("unknown JSX tag {}", tag.to_utf8_lossy().as_str()));
         };
         auto element = props.styled(build(), scope);

@@ -115,6 +115,7 @@ struct BasicTextFieldOptions {
     // Escape first cancels preedit, then releases focus without changing the committed text.
     bool blur_on_cancel {};
     bool wheel_scroll {};
+    bool submit_on_enter {};
 };
 auto basic_text_field(const TextEdit &model, BasicTextFieldOptions options = {},
                       rstd::source_location source = rstd::source_location::current()) -> Element;

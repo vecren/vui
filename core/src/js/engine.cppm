@@ -40,6 +40,15 @@ struct Engine {
     };
     rstd::collections::HashMap<usize, Control> controls;
     vecjs::Runtime runtime;
+    struct Handle {
+        vecjs::ObjectId object;
+        Box<rstd::dyn<rstd::any::Any>> data;
+    };
+    vecjs::HostBrand handle_brand;
+    rstd::collections::HashMap<usize, Handle> handles;
+    unsigned new_handles {};
+    Serial link_serial {};
+    void sweep_handles();
     const vecjs::RunOptions run_options;
     FileModuleLoader loader;
     Option<vecjs::LinkedModuleGraph> linked;
@@ -94,7 +103,7 @@ template <class F>
 auto page_callback(Engine &vm, F function) {
     return [weak = vm.weak, function = rstd::move(function)](
                vecjs::HostContext context,
-               Value,
+               Value receiver,
                slice<Value>
                    arguments,
                slice<Value>) -> Result<vecjs::Completion, vecjs::Diagnostic> {
@@ -102,7 +111,7 @@ auto page_callback(Engine &vm, F function) {
         if (!owner || (*owner)->closed)
             return Ok(context->type_error("page is closed"_str));
         try {
-            return function(*owner->get(), context, arguments);
+            return function(*owner->get(), context, receiver, arguments);
         } catch (cx::ComposeError &failure) {
             return Ok(context->type_error(failure.operation.is_empty() ? cx::compose_operation_name(failure.stage) : failure.operation.as_str()));
         } catch (...) {
@@ -113,12 +122,57 @@ auto page_callback(Engine &vm, F function) {
 
 template <class F>
 auto host(Engine &vm, ref<str> label, unsigned length, F function) -> Root {
-    auto callback = page_callback(vm, [function = rstd::move(function)](Engine &engine, vecjs::HostContext, slice<Value> args) -> Result<vecjs::Completion, vecjs::Diagnostic> {
-        return Ok(vecjs::Completion::normal(function(engine, args)));
+    auto callback = page_callback(vm, [function = rstd::move(function)](Engine &engine, vecjs::HostContext, const Value &self, slice<Value> args) -> Result<vecjs::Completion, vecjs::Diagnostic> {
+        if constexpr (requires { function(engine, self, args); })
+            return Ok(vecjs::Completion::normal(function(engine, self, args)));
+        else
+            return Ok(vecjs::Completion::normal(function(engine, args)));
     });
     auto result = vm.runtime.make_host_function(label, length, rstd::move(callback));
     cx::require(result.is_ok(), "cannot bind JS function"_str);
     return result.unwrap();
+}
+
+// The table borrows object identities, never JS roots. Reclaim stale entries after
+// explicit collection and during allocation even when VecJS collects internally.
+template <class T>
+auto make_handle(Engine &vm, T state) -> Root {
+    if (++vm.new_handles >= 32)
+        vm.sweep_handles();
+    auto object = vm.runtime.heap().make_host_object(vm.handle_brand, 0);
+    cx::require(object.is_ok(), "cannot create VUI handle"_str);
+    auto id = object->value().as_Object().id;
+    (void)vm.handles.insert(id.slot, Engine::Handle { id, Box<rstd::dyn<rstd::any::Any>>::make(rstd::move(state)) });
+    return object.unwrap();
+}
+
+template <class T>
+auto get_handle(Engine &vm, const Value &self, ref<str> diagnostic) -> T & {
+    cx::require(vm.runtime.heap().host_object_id(self, vm.handle_brand).is_some(), diagnostic);
+    auto id = self.as_Object().id;
+    auto found = vm.handles.get_mut(id.slot);
+    cx::require(found && (*found)->object == id, diagnostic);
+    auto typed = rstd::any::downcast_mut<T>((*found)->data.deref_mut());
+    cx::require(typed.is_some(), diagnostic);
+    return **typed;
+}
+
+template <class F>
+void handle_method(Engine &vm, const Root &object, ref<str> key, unsigned arity, F fn) {
+    auto method = host(vm, key, arity, rstd::move(fn));
+    cx::require(vm.runtime.heap().define_data_property(object.value().as_Object().id,
+                                                       { name(key), method.value(), false, false, false })
+                    .unwrap_or(false),
+                "cannot define handle method"_str);
+}
+
+template <class F>
+void handle_property(Engine &vm, const Root &object, ref<str> key, F fn, bool writable = false) {
+    auto accessor = host(vm, key, 0, rstd::move(fn));
+    cx::require(vm.runtime.heap().define_accessor_property(object.value().as_Object().id,
+                                                           { name(key), accessor.value(), writable ? accessor.value() : Value {}, true, false })
+                    .unwrap_or(false),
+                "cannot define handle property"_str);
 }
 
 struct Props {
@@ -135,6 +189,8 @@ struct Props {
     auto styled(cx::Element value, cx::CompositionContext &scope) const -> cx::Element;
 };
 
+auto rgb(Scalar n) -> Color;
+auto prop_color(const Props &, ref<str> key, Color fallback) -> Color;
 [[noreturn]] void error(String message);
 [[noreturn]] void diagnostic(const vecjs::Diagnostic &failure);
 }

@@ -38,7 +38,8 @@ struct BasicTextFieldConfig {
                  .input_action = options.input_action,
                  .secure = options.secure,
                  .obfuscation = options.obfuscation,
-                 .wheel_scroll = options.wheel_scroll };
+                 .wheel_scroll = options.wheel_scroll,
+                 .submit_on_enter = options.submit_on_enter };
     }
 };
 

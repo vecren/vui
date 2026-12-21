@@ -1,5 +1,7 @@
 export module vui.js:widgets;
 import :engine;
+import :scroll;
+import :layout;
 import :native;
 import vui.compose;
 import vecjs;
@@ -79,6 +81,9 @@ auto lazy_content(const Props &props) -> cx::LazyContent {
 auto lazy_column(const Props &props) -> cx::Element {
     auto content = lazy_content(props);
     cx::LazyOptions options;
+    auto state = props.get("state"_str);
+    if (!state.is_Undefined())
+        options.state = get_handle<cx::LazyState>(*props.engine.get(), state, "expected a LazyState"_str);
     options.spacing = props.number("spacing"_str, options.spacing);
     options.estimated_extent = props.number("estimatedExtent"_str, options.estimated_extent);
     options.reverse_layout = props.boolean("reverseLayout"_str, options.reverse_layout);
@@ -129,6 +134,7 @@ auto popup(cx::Element panel, const Props &props, cx::CompositionContext &scope)
             *position,
             cx::read_locale(scope).layout_direction == cx::LayoutDirection::RightToLeft });
     }
+    anchor_popup(options, props, scope);
     return cx::popup(rstd::move(panel), [dismiss = props.click("onDismiss"_str)](PopupCloseReason) {
         return dismiss();
     },

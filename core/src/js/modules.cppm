@@ -33,7 +33,7 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
         if (bindings.messages)
             exports.push(bind_messages(*this, *bindings.messages));
         auto added = bindings.host.install_with(runtime, loader, rstd::move(exports), [this](NativeFunction::Invoke invoke) {
-            return page_callback(*this, [invoke](Engine &, vecjs::HostContext context, slice<Value> args) {
+            return page_callback(*this, [invoke](Engine &, vecjs::HostContext context, const Value &, slice<Value> args) {
                 return invoke(context, args);
             });
         });
@@ -57,7 +57,12 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
         import { jsx, native } from "vui/jsx-runtime"
         import { create, read } from "vui:hooks"
         export { Column, Row, Stack, Text, modifier } from "vui:layout"
-        export { state, remember, effect, useLocale } from "vui:hooks"
+        export { state, remember, effect, useLocale, createNodeRef, createTextFieldState } from "vui:hooks"
+        export const TextField = native("TextField"), WithConstraints = native("WithConstraints")
+        export { createLazyState, createScrollState } from "vui:hooks"
+        export { createSvg, createImage, svgAvailable } from "vui:hooks"
+        export const Svg = native("Svg"), Image = native("Image")
+        export const AnimatedContent = native("AnimatedContent")
 
         export const Button = native("Button"), Slot = native("Slot")
         export const LazyColumn = native("LazyColumn"), ScrollView = native("ScrollView")

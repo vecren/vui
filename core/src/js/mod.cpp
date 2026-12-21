@@ -77,8 +77,12 @@ void Page::collect() {
     if (cleared.is_err())
         detail::diagnostic(cleared.unwrap_err());
     runtime.heap().collect();
+    engine_.get()->sweep_handles();
 }
-void Page::close() { engine_.get()->closed = true; }
+void Page::close() {
+    engine_.get()->closed = true;
+    engine_.get()->handles.clear();
+}
 auto Page::take_cleanup_error() -> String { return rstd::exchange(engine_.get()->cleanup_error, String {}); }
 }
 #endif
