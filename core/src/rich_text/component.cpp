@@ -407,6 +407,10 @@ struct TextAdapter {
             .indent_right = request.direction == veccss::Direction::Rtl,
             .trailing_empty_line = request.trailing_empty_line || request.editable,
         };
+        if (request.max_lines) {
+            shape.max_lines = request.max_lines;
+            shape.overflow = vectext::TextOverflow::Ellipsis;
+        }
         const bool ellipsis = request.text_overflow == veccss::TextOverflow::Ellipsis;
         auto laid_out = document.shape_text(ellipsis ? TextRequest(shape) : rstd::move(shape));
         if (!laid_out)
@@ -599,6 +603,12 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
         clip.x += point.x;
         clip.y += point.y;
         canvas.clip(vui::Shape::rectangle(clip));
+    }
+    if (paragraph.glyph_mask) {
+        canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, vui::Color { 1, 1, 1, 1 });
+        if (paragraph.clip || scale != 1)
+            canvas.restore();
+        return;
     }
     for (const auto &shadow : (*data)->shadows) {
         const bool composite = shadow.sigma > 0 || shadow.color.a < 1;
