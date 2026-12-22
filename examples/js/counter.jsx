@@ -6,13 +6,14 @@ function CountLabel({ title, count }) {
 
 function Counter({ title }) {
     const count = state("count", 0)
-    const card = modifier().clip(16).background(0xffffff).padding(20)
+    const card = modifier().width(256).clip(16).background(0xffffff).padding(20)
+    const action = modifier().size({ width: 100, height: 40 })
     return (
-        <Column width={256} gap={16} modifier={card}>
+        <Column gap={16} modifier={card}>
             <CountLabel title={title} count={count} />
             <Row gap={8}>
-                <Button width={100} height={40} onClick={() => count.value--}>{title + " −"}</Button>
-                <Button width={100} height={40} onClick={() => count.value++}>{title + " +"}</Button>
+                <Button modifier={action} onClick={() => count.value--}>{title + " −"}</Button>
+                <Button modifier={action} onClick={() => count.value++}>{title + " +"}</Button>
             </Row>
         </Column>
     )
@@ -20,7 +21,7 @@ function Counter({ title }) {
 
 export default function App() {
     return (
-        <Column padding={32} gap={24}>
+        <Column modifier={modifier().padding(32)} gap={24}>
             <Text size={32}>Two counters</Text>
             <Row gap={16}>
                 <Counter key="first" title="First" />

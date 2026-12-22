@@ -1,5 +1,6 @@
 module vui;
 import :document.edit;
+import :layout.container;
 import :document.interface;
 import :document.memory;
 using namespace rstd::prelude;
@@ -825,6 +826,8 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
             });
         if (auto old = resolve(entry.id)) {
             entry.relation_changed = old->parent != entry.parent;
+            if (entry.relation_changed && !entry.parent_data && !edit.entries_[i].parent_data)
+                entry.parent_data = Some(ParentData {});
             entry.children_changed = old->children.len() != entry.children.len();
             for (usize child {}; !entry.children_changed && child < entry.children.len(); ++child)
                 entry.children_changed = old->children[child] != entry.children[child];
@@ -1028,6 +1031,7 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
     for (auto id : edit.retired_) {
         auto node = resolve(id);
         node->parent = None();
+        node->parent_data = {};
         remount(id);
         ++node->relation_generation;
         invalidate_input_eligibility(id);
@@ -1058,8 +1062,17 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
             changed(false, Some(entry.id));
         } else if (entry.text_links_only)
             changed(false, Some(entry.id));
-        if (entry.parent_data)
-            changed(bool(entry.parent), entry.parent ? entry.parent : Some(UiId(entry.id)), "publish.parent_data");
+        if (entry.parent_data) {
+            auto parent = entry.parent ? resolve(*entry.parent) : nullptr;
+            const auto &after = resolve(entry.id)->parent_data;
+            if (parent && !parent->layout_strategy &&
+                !ContainerLayout::measurement_changed(parent->kind, *entry.parent_data, after)) {
+                dirty_arrange(*entry.parent);
+                mark_layout_dirty(entry.parent, "publish.alignment");
+                changed(false, entry.parent);
+            } else
+                changed(bool(entry.parent), entry.parent ? entry.parent : Some(UiId(entry.id)), "publish.parent_data");
+        }
         if (entry.updated && !entry.created)
             ++report.updated;
     }

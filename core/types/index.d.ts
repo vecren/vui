@@ -30,13 +30,6 @@ declare module "vui" {
   }
   export function useLocale(): LocaleContext
 
-  export interface Modifier {
-    padding(value: number): Modifier
-    background(rgb: number): Modifier
-    clip(radius: number): Modifier
-  }
-  export function modifier(): Modifier
-
   export interface ContextMenuEvent {
     /** Logical coordinates relative to the window. */
     readonly x: number
@@ -54,40 +47,26 @@ declare module "vui" {
     readonly alt: boolean
     readonly meta: boolean
   }
-  export interface LayoutProps {
+  export interface RootProps {
     /** Return true to consume the event before the control's default action. */
     onKeyDown?: (event: KeyboardEvent) => boolean | void
     onKeyUp?: (event: KeyboardEvent) => boolean | void
     onFocusChange?: (focused: boolean) => void
     onHoverChange?: (hovered: boolean) => void
     key?: Key
-    width?: LayoutSize
-    height?: LayoutSize
-    gap?: number
-    padding?: number
     modifier?: Modifier
     /** Return false to offer the request to an ancestor. */
     onContextMenu?: (event: ContextMenuEvent) => boolean | void
   }
-  export interface ContainerProps extends LayoutProps {
-    /** Cycle through focusable descendants with Up, Down, Home and End. */
-    role?: "menu"
-    children?: Content
-  }
-  export function Column(props: ContainerProps): Element
-  export function Row(props: ContainerProps): Element
-  export function Stack(props: ContainerProps): Element
-  export interface ScrollViewProps extends ContainerProps {
+  export interface ScrollViewProps extends RootProps {
     children: Element
-    /** Size the viewport to the measured content within the available width. */
-    fitWidth?: boolean
-    fitHeight?: boolean
+    axis?: "horizontal" | "vertical"
   }
   export function ScrollView(props: ScrollViewProps): Element
   export function PopupHost(props: { children: Element }): Element
   export interface PopupProps {
-    /** A point in window coordinates. Omit to center the panel. */
-    position?: { readonly x: number, readonly y: number }
+    /** Defaults to center. The host clamps the panel to its available area. */
+    placement?: PopupPlacement
     inset?: number
     modal?: boolean
     focusFirst?: boolean
@@ -111,7 +90,7 @@ declare module "vui" {
     /** Delivered unmodified to onLink. */
     link?: string
   }
-  export type TextProps = LayoutProps & {
+  export type TextProps = RootProps & {
     size?: number
     color?: number
     family?: string
@@ -126,7 +105,7 @@ declare module "vui" {
   } & ({ children: string | number, selectable?: boolean, onLink?: never } |
     { children: readonly (string | number | TextRun)[], selectable?: false, onLink?: (link: string) => void })
   export function Text(props: TextProps): Element
-  export type ButtonProps = LayoutProps & {
+  export type ButtonProps = RootProps & {
     background?: number
     pressedBackground?: number
     focusedBackground?: number
@@ -140,13 +119,13 @@ declare module "vui" {
   } & ({ label: string, children?: Element } | { children: string, label?: never })
   export function Button(props: ButtonProps): Element
   export function Slot(props: { children: () => Element }): Element
-  export function AnimatedContent(props: LayoutProps & {
+  export function AnimatedContent(props: RootProps & {
     target: Key
     durationMs?: number
     onEnd?: (finished: boolean) => void
     children: Element
   }): Element
-  export interface LazyColumnProps<T> extends LayoutProps {
+  export interface LazyColumnProps<T> extends RootProps {
     items: readonly T[]
     itemKey?: (value: T, index: number) => Key
     item: (value: T, index: number) => Element

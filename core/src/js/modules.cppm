@@ -56,7 +56,7 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
     static thread_local const auto ui = parse("vui"_str, R"JS(
         import { jsx, native } from "vui/jsx-runtime"
         import { create, read } from "vui:hooks"
-        export { Column, Row, Stack, Text, modifier } from "vui:layout"
+        export { Column, Row, Stack, RowItem, ColumnItem, StackItem, loose, Text, modifier } from "vui:layout"
         export { state, remember, effect, useLocale, createNodeRef, createTextFieldState } from "vui:hooks"
         export const TextField = native("TextField"), WithConstraints = native("WithConstraints")
         export { createLazyState, createScrollState } from "vui:hooks"

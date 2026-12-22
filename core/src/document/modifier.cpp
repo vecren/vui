@@ -8,30 +8,15 @@ struct UiDocument::ModifierMeasure final : DocumentModifierMeasure {
     UiDocument &document;
     UiId id;
     usize index;
-    MeasureMode mode;
-    bool called {};
     ModifierMeasure(UiDocument &owner, UiId target, usize position, MeasureMode pass)
-        : DocumentModifierMeasure(owner.measure_padding_), document(owner), id(target), index(position), mode(pass) {}
+        : DocumentModifierMeasure(owner.measure_padding_, pass), document(owner), id(target), index(position) {}
     auto node_id() const -> UiId override { return id; }
     auto role() const -> NodeStateKey override { return document.resolve(id)->modifiers[index].role; }
     auto measuring_intrinsics() const -> bool override { return mode != MeasureMode::Normal; }
-    auto measure_content(LayoutConstraints constraints) -> Result<Size, UiError> override {
-        if (called || !constraints.valid()) {
-            error = Some(UiError::InvalidValue);
-            return Err(*error);
-        }
-        called = true;
-        auto result = document.measure_modifier(id, index + usize(1), constraints, mode);
-        if (result.is_err()) {
-            error = Some(result.unwrap_err());
-            return Err(*error);
-        }
-        if (mode == MeasureMode::Normal) {
-            auto &node = *document.resolve(id);
-            node.modifiers[index].content_desired = *result;
-            node.modifier_fixed_width |= fixed_width_;
-            node.modifier_fixed_height |= fixed_height_;
-        }
+    auto next_modifier(LayoutConstraints constraints, MeasureMode pass) -> Result<Size, UiError> override {
+        auto result = document.measure_modifier(id, index + usize(1), constraints, pass);
+        if (result && pass == MeasureMode::Normal)
+            document.resolve(id)->modifiers[index].content_desired = *result;
         return result;
     }
 };
@@ -40,7 +25,7 @@ auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constr
     -> Result<Size, UiError> {
     auto &node = *resolve(id);
     if (index == node.modifiers.len())
-        return measure_content(id, constraints, mode);
+        return measure_frame(id, constraints, mode);
     auto &entry = node.modifiers[index];
     if (!entry.binding.alive())
         return Err(UiError::Cancelled);
@@ -80,7 +65,8 @@ struct UiDocument::ModifierArrange final : ModifierArrangeContext {
         return Ok(empty {});
     }
     auto place_content(LayoutPlacement placement) -> Result<empty, UiError> override {
-        if (called || !placement.valid() || placement.local_to_slot.inverse().is_none()) {
+        if (called || !placement.valid() || placement.local_size != desired_content() ||
+            placement.local_to_slot.inverse().is_none()) {
             error = Some(UiError::InvalidValue);
             return Err(*error);
         }
@@ -105,8 +91,12 @@ auto UiDocument::arrange_modifier(UiId id, usize index, Size size, Transform map
     auto &node = *resolve(id);
     if (!size.valid() || !mapping.valid() || mapping.inverse().is_none())
         return Some(UiError::InvalidValue);
-    if (index == node.modifiers.len())
-        return arrange_content(id, size, 0, mapping);
+    if (index == node.modifiers.len()) {
+        const auto inset = effective_style(node).layout.padding;
+        const auto x = rstd::cmp::min(inset, size.width / 2);
+        const auto y = rstd::cmp::min(inset, size.height / 2);
+        return arrange_content(id, node.modifier_content_desired, 0, mapping * Transform { 1, 0, 0, 1, x, y });
+    }
     auto &entry = node.modifiers[index];
     if (!entry.binding.alive())
         return Some(UiError::Cancelled);
@@ -186,8 +176,15 @@ auto UiDocument::paint_modifier(UiId id, Node &node, usize index, DisplayListRec
             break;
         ++index;
     }
-    if (index == node.modifiers.len())
+    if (index == node.modifiers.len()) {
+        if (mapping != node.modifier_content_transform) {
+            auto inverse = mapping.inverse();
+            if (!inverse)
+                return Some(UiError::InvalidValue);
+            recorder.transform(*inverse * node.modifier_content_transform);
+        }
         return paint_content(id, node, recorder, repaint);
+    }
     auto &entry = node.modifiers[index];
     ModifierDraw context(*this, id, node, index, recorder, mapping, repaint);
     if (entry.graphics_layer)
@@ -214,10 +211,7 @@ auto UiDocument::register_modifier(UiId id, NodeStateKey role, BindingGuard bind
     for (const auto &entry : node->modifiers)
         if (entry.binding.alive() && entry.role == role)
             return Err(UiError::InvalidValue);
-    // Custom layout sees padding in its style only when there is no modifier chain.
-    const bool padding_exposed = node->modifiers.is_empty() && node->layout_strategy &&
-                                 effective_style(*node).layout.padding != 0;
-    bool remeasure = receiver->layout() || padding_exposed;
+    bool remeasure = receiver->layout() || effective_style(*node).layout.padding != 0;
     for (usize i {}; i < node->modifiers.len();) {
         auto &entry = node->modifiers[i];
         if (!entry.binding.alive()) {

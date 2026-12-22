@@ -15,6 +15,10 @@ auto locale_local() -> const CompositionLocal<StableValue<LocaleContext>> & {
 }
 }
 
+auto layout_direction_rtl(const CompositionEnvironment &environment, Option<LocalRead> &read) -> bool {
+    return environment.observe(locale_local(), read).value().value.layout_direction == LayoutDirection::RightToLeft;
+}
+
 auto read_locale(CompositionContext &scope) -> LocaleContext {
     return require(scope.read(locale_local())).value().value.clone();
 }

@@ -230,10 +230,8 @@ struct PaintingPainter {
 } // namespace
 
 auto painting_canvas(CanvasPaintingOptions options) -> cx::Element {
-    auto artwork = cx::native(LayoutKind::Leaf).style(fill().hit_test_visible(false).build())
-        .behavior(PaintingArtwork{});
-    auto strokes = cx::native(LayoutKind::Leaf).style(fill().build())
-        .behavior(PaintingPainter{options});
-    return cx::Stack{rstd::move(artwork), rstd::move(strokes)}.style(fill().hit_self(false).build());
+    auto artwork = cx::native(LayoutKind::Leaf).hit_test_visible(false).modifier(fill_size()).behavior(PaintingArtwork {});
+    auto strokes = cx::native(LayoutKind::Leaf).modifier(fill_size()).behavior(PaintingPainter { options });
+    return cx::Stack { rstd::move(artwork), rstd::move(strokes) }.hit_self(false).modifier(fill_size());
 }
 } // namespace examples::gallery::detail

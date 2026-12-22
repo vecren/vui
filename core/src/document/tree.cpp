@@ -306,6 +306,7 @@ auto UiDocument::attach(UiId parent, UiId child, const UiTreeAccess &access) -> 
         });
     }
     ++c->relation_generation;
+    c->parent_data = {};
     c->parent = Some(parent);
     p->children.push(UiId(child));
     invalidate_children(parent);
@@ -351,6 +352,7 @@ auto UiDocument::detach(UiId id, const UiTreeAccess &access) -> Result<empty, Ui
     remount(id);
     if (node->parent.is_some()) {
         ++node->relation_generation;
+        node->parent_data = {};
         invalidate_children(*node->parent);
         dirty_measure(*node->parent);
         resolve(*node->parent)->children.retain([&](UiId child) {

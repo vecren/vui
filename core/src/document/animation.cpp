@@ -57,10 +57,10 @@ void UiDocument::end_animation(usize index, AnimationEndReason reason, bool clea
                 node->style.opacity = value.as_Number().value;
                 break;
             case AnimationProperty::Width:
-                node->style.layout.width = Some(Scalar(value.as_Number().value));
+                node->style.layout.size.width.prefer = value.as_Number().value;
                 break;
             case AnimationProperty::Height:
-                node->style.layout.height = Some(Scalar(value.as_Number().value));
+                node->style.layout.size.height.prefer = value.as_Number().value;
                 break;
             case AnimationProperty::Background:
                 node->style.background = value.as_Tint().value;
@@ -108,14 +108,14 @@ auto UiDocument::start_animation(UiId id, AnimationProperty property, AnimationV
         from = AnimationValue::Tint(style.background);
         break;
     case AnimationProperty::Width:
-        if (style.layout.width.is_none() && layout_dirty_)
+        if (style.layout.size.width.prefer.kind != sizing::Preferred::Kind::Exact && layout_dirty_)
             return Err(AnimationError::LayoutPending);
-        from = AnimationValue::Number(style.layout.width.is_some() ? *style.layout.width : node->measured.width);
+        from = AnimationValue::Number(style.layout.size.width.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.width.prefer.length : node->measured.width);
         break;
     case AnimationProperty::Height:
-        if (style.layout.height.is_none() && layout_dirty_)
+        if (style.layout.size.height.prefer.kind != sizing::Preferred::Kind::Exact && layout_dirty_)
             return Err(AnimationError::LayoutPending);
-        from = AnimationValue::Number(style.layout.height.is_some() ? *style.layout.height : node->measured.height);
+        from = AnimationValue::Number(style.layout.size.height.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.height.prefer.length : node->measured.height);
         break;
     }
     for (usize i {}; i < animations_.len(); ++i)

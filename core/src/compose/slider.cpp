@@ -22,6 +22,10 @@ struct SliderLayout {
             available.max_width = Some(rstd::cmp::max(Scalar(0), *available.max_width - thumb->width));
         if (axis == SliderAxis::Vertical && available.max_height)
             available.max_height = Some(rstd::cmp::max(Scalar(0), *available.max_height - thumb->height));
+        if (axis == SliderAxis::Horizontal)
+            available.min_width = rstd::cmp::max(Scalar(0), constraints.min_width - thumb->width);
+        else
+            available.min_height = rstd::cmp::max(Scalar(0), constraints.min_height - thumb->height);
         auto track = context.measure_child(usize(0), available);
         if (track.is_err())
             return Err(track.unwrap_err());
@@ -56,7 +60,7 @@ struct SliderLayout {
             track_slot = { (size.width - track_width) / 2, handle.height / 2, track_width, travel };
             thumb_slot = { (size.width - handle.width) / 2, position * travel, handle.width, handle.height };
         }
-        auto placed = context.place_child(usize(0), { track_slot, { track_slot.width, track_slot.height }, {} });
+        auto placed = context.place_child(usize(0), { track_slot, { track->width, track->height }, {} });
         if (placed.is_err())
             return placed;
         placed = context.place_child(usize(1), { thumb_slot, handle, {} });

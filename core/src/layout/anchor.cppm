@@ -44,7 +44,8 @@ class AnchorLayout {
         return Ok(empty {});
     }
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
-        parameters_.retain(context);
+        if (!context.measuring_intrinsics())
+            parameters_.retain(context);
         Size desired;
         for (usize i {}; i < context.child_count(); ++i) {
             auto stored = parameters_.get(context.child_relation(i).unwrap());

@@ -40,8 +40,6 @@ auto caption_button(const cx::WindowCaptionButton &button) -> cx::Element {
                      .color(ink)
                      .format(TextFormatBuilder{}.family("Noto Sans"_str).size(17).build())
                      .style(NodeStyleBuilder{}
-                                .horizontal(Alignment::Center)
-                                .vertical(Alignment::Center)
                                 .hit_test_visible(false)
                                 .build());
     const auto highlight =
@@ -49,7 +47,8 @@ auto caption_button(const cx::WindowCaptionButton &button) -> cx::Element {
     auto style = ButtonStyleBuilder{}.normal({0, 0, 0, 0}).pressed(highlight).focused(highlight).radius(5).build();
     auto action =
         cx::button(rstd::move(title), button.activate, style)
-            .style(NodeStyleBuilder{}.width(38).height(28).vertical(Alignment::Center).enabled(button.enabled).build());
+            .style(NodeStyleBuilder {}.enabled(button.enabled).build())
+            .modifier(cx::Modifier {}.size(38, 28));
     if (button.reference)
         action = rstd::move(action).reference(*button.reference);
     auto semantics = Button::default_semantics();
@@ -68,17 +67,12 @@ auto caption_view(cx::Borrowed<host::WindowCaption> caption) -> cx::Element {
         buttons.push(caption_button(button));
     auto title = cx::text("vui gallery"_str)
                      .color(Color::from_srgba8(246, 246, 246).unwrap())
-                     .format(TextFormatBuilder{}.family("Noto Sans"_str).size(13).bold(true).build())
-                     .style(NodeStyleBuilder{}
-                                .horizontal(Alignment::Stretch)
-                                .vertical(Alignment::Center)
-                                .padding(8)
-                                .hit_test_visible(false)
-                                .build())
-                     .weight(1);
-    return cx::Row{rstd::move(title), cx::Row{rstd::move(buttons)}.gap(1).reference(controls.buttons_region)}
-        .style(
-            NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(caption_height).padding(3).hit_self(false).build())
+                     .format(TextFormatBuilder {}.family("Noto Sans"_str).size(13).bold(true).build())
+                     .hit_test_visible(false)
+                     .modifier(cx::Modifier {}.padding(8));
+    return cx::row({ .align = cx::Align::Center }, { cx::row_item({ .weight = 1 }, rstd::move(title)), cx::row({ .gap = 1 }, rstd::move(buttons)).reference(controls.buttons_region) })
+        .hit_self(false)
+        .modifier(cx::Modifier {}.width(cx::Fill).height(caption_height).padding(3))
         .reference(controls.drag_region);
 }
 

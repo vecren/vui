@@ -33,7 +33,8 @@ enum class UiError {
     LayoutFailed,
     PaintFailed,
     PropertyOwned,
-    StaleBase
+    StaleBase,
+    UnsupportedIntrinsic
 };
 
 inline auto finite(Scalar value) -> bool { return rstd::f64(value).is_finite(); }

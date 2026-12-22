@@ -311,6 +311,8 @@ struct ComposeInstance {
     Vec<Rc<AttachedBehaviorSlot>> attached;
     Vec<UiId> roots;
     Vec<UiId> overlays;
+    Option<LocalRead> layout_locale;
+    bool rtl {};
     MemoryVector<LocalRead> inherited_reads { composition_allocator() };
     Vec<usize> movable_children;
     bool owns_children {};
@@ -399,6 +401,8 @@ struct ComposeDraft {
     Option<CompositionEnvironment> detached_environment;
     Option<CompositionEnvironment> layout_subcompose_environment;
     CompositionEnvironment modifier_environment;
+    Option<LocalRead> layout_locale;
+    bool rtl {};
     bool fresh {}, reused {}, sparse {}, replaces_children {}, roots_unchanged {}, overlays_unchanged {}, owns_children {},
         subcompose_slots {}, promoted {}, precompose_failed {}, precompose_reserved {}, saveable_read_only {};
 };
@@ -432,6 +436,12 @@ class DetachedChildren {
 };
 
 class ComposeBuild {
+    struct ItemScope {
+        LayoutKind parent { LayoutKind::Item };
+        const LayoutItem *item {};
+        bool changed {};
+    };
+    ItemScope item_scope_;
     struct Observation {
         vui::state::GraphView graph;
         vui::state::ObservationBatch batch;
@@ -473,8 +483,8 @@ class ComposeBuild {
                          SavedScopeCursor) -> ComposeResult<ReconcileStart>;
     auto evaluate_call(ComposeDraft &, bool &, const CompositionEnvironment &, SavedScopeCursor, Vec<Element> &)
         -> ComposeResult<empty>;
-    auto prepare_output(ComposeDraft &, bool, Vec<Element> &) -> ComposeResult<empty>;
-    auto prepare_bindings(ComposeDraft &, const CompositionEnvironment &) -> ComposeResult<empty>;
+    auto prepare_output(ComposeDraft &, bool, Vec<Element> &, const CompositionEnvironment &) -> ComposeResult<empty>;
+    auto prepare_bindings(ComposeDraft &, const CompositionEnvironment &, const ItemScope &) -> ComposeResult<empty>;
     auto reconcile_children(ComposeDraft &, const Vec<usize> &, CompositionEnvironment, SavedScopeCursor)
         -> ComposeResult<empty>;
     auto replace_children(ComposeDraft &, const Vec<Element> &, bool force,

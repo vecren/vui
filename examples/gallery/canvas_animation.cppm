@@ -18,8 +18,7 @@ template <class OnChange>
 auto damping_slider(Scalar initial, OnChange changed) -> cx::Element {
     return native_part([initial, changed](UiSession &session, UiId parent) -> Result<empty, UiError> {
         auto &ui = session.document();
-        auto slider = Slider::create(session, fill().build(),
-            {.minimum = 2, .maximum = 32, .step = .25, .keyboard_step = 1}, "Damping"_str);
+        auto slider = Slider::create(session, NodeStyleBuilder {}.width(cx::Fill).height(cx::Fill).build(), { .minimum = 2, .maximum = 32, .step = .25, .keyboard_step = 1 }, "Damping"_str);
         if (slider.is_err()) return Err(slider.unwrap_err().ui.unwrap_or(UiError::InvalidValue));
         auto control = slider.unwrap();
         auto attached = ui.attach(parent, control);
@@ -256,7 +255,6 @@ struct AnimationPainter {
 } // namespace
 
 auto animation_canvas(CanvasAnimationOptions options) -> cx::Element {
-    return cx::native(LayoutKind::Leaf).style(fill().hit_test_visible(false).build())
-        .behavior(AnimationPainter{options});
+    return cx::native(LayoutKind::Leaf).hit_test_visible(false).modifier(fill_size()).behavior(AnimationPainter { options });
 }
 } // namespace examples::gallery::detail

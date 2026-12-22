@@ -15,7 +15,7 @@ declare module "vui" {
   export interface DragEndEvent extends DragEvent {
     readonly dropped: boolean
   }
-  export interface LayoutProps {
+  export interface RootProps {
     /** Any value except undefined enables dragging after the native movement threshold. */
     dragData?: unknown
     onDragStart?: (event: DragEvent) => void

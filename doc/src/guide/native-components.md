@@ -55,7 +55,7 @@ local output = lito.run({
     "@INPUT:1@", "@OUTPUT:1@", "@OUTPUT:2@",
     "app.bindings:generated", "app::bindings", "app/controls",
     "--component", "app::checkbox", "Checkbox", "label,checked,on_change=onChange",
-    "--styled", "Checkbox",
+    "--root", "Checkbox",
   },
 })
 lito.target_add_generated_source(target, output.outputs[1])
@@ -80,10 +80,13 @@ export function Settings() {
 
 ## Layout and input ownership
 
-Opt in to `--styled` when the component has one root to receive `LayoutProps`.
-It applies the same layout, modifier, node reference, cursor, drag, context
+See [Layout in Compose and TSX](layout.md) for the sizing rules and the
+order in which the root applies its modifier chain.
+
+Opt in to `--root` when the component has one root to receive `RootProps`.
+It binds the same modifier, node reference, cursor, drag, context
 menu and input behavior as built-in components. Leave providers and fragments
-unstyled. A handwritten native view can use `NativeProps::styled` directly.
+unstyled. A handwritten native view can use `NativeProps::bind_root` directly.
 
 Import `vui.js.inputs` in component declarations that need the text input
 types. This keeps the JS runtime out of the component interface. The full
@@ -93,8 +96,8 @@ A composite editor can include a selected `vui::js::TextFieldProps` field.
 The generator expands it into the shared `TextFieldInputProps` at the top
 level. Pass the model and focus requester to the actual editor, apply the
 input options with `BasicTextFieldOptions::with_input`, and attach
-`editor_modifier` there. With `--styled`, the outer component receives
-`styled_outer` so that key and focus handlers run only at the editor.
+`editor_modifier` there. With `--root`, the outer component receives
+`bind_outer` so that key and focus handlers run only at the editor.
 `createTextFieldState` retains text, selection, composition and undo history.
 Its `maxLength` counts UTF-16 code units. A visual character counter may use
 a different unit and does not constrain edits.

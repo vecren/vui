@@ -107,6 +107,13 @@ class CompositionEnvironment {
     auto resolve(const LocalBinding &) const -> const LocalBinding &;
 
   public:
+    template <class T>
+    auto observe(const CompositionLocal<T> &local, Option<LocalRead> &read) const -> LocalSnapshot<T> {
+        auto fallback = local.fallback();
+        auto value = resolve(fallback);
+        read = Some(LocalRead { rstd::move(fallback), value });
+        return LocalSnapshot<T>(value.value_.clone());
+    }
     auto extended(slice<LocalBinding>) const -> ComposeResult<CompositionEnvironment>;
     auto changed(slice<LocalRead>) const -> bool;
 };

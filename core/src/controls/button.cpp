@@ -240,13 +240,21 @@ void ButtonState::draw_background(PaintContext &paint) {
     paint.canvas().rect({ 0, 0, size.width, size.height }, color, style_.radius);
 }
 
-auto ButtonState::configured_style(NodeStyle style) const -> NodeStyle {
-    if (!positioned_ && options_.appearance == ButtonAppearance::Default) {
-        style.background = style_.background(status());
-        style.radius = style_.radius;
+namespace {
+void configure_button(NodeStyle &style, const ButtonStyle &appearance, ButtonOptions options,
+                      ButtonStatus status, bool positioned) {
+    style.container.stack_alignment = { Alignment::Center, Alignment::Center };
+    if (!positioned && options.appearance == ButtonAppearance::Default) {
+        style.background = appearance.background(status);
+        style.radius = appearance.radius;
     }
-    if (!positioned_)
+    if (!positioned)
         style.focusable = true;
+}
+}
+
+auto ButtonState::configured_style(NodeStyle style) const -> NodeStyle {
+    configure_button(style, style_, options_, status(), positioned_);
     return style;
 }
 
@@ -424,13 +432,7 @@ auto Button::prepare(UiDocument &document, UiEditBatch &edit, Option<UiId> previ
     auto state = previous.is_some() ? document.state<ButtonState>(*previous) : nullptr;
     if (previous.is_some() && !state)
         return Err(ControlError { Some(UiError::InvalidId), {} });
-    if (!positioned && options.appearance == ButtonAppearance::Default) {
-        auto status = state ? state->status() : ButtonStatus {};
-        style.background = appearance.background(status);
-        style.radius = appearance.radius;
-    }
-    if (!positioned)
-        style.focusable = true;
+    configure_button(style, appearance, options, state ? state->status() : ButtonStatus {}, positioned);
     auto node = previous.is_some() ? edit.existing(*previous) : edit.create(LayoutKind::Stack, style);
     if (state && before.is_some())
         edit.style(node, NodeStylePatch::difference(state->configured_style(*before), style));
@@ -469,11 +471,7 @@ auto Button::create(UiSession &session, NodeStyle style, ButtonStyle appearance,
         return Err(ControlError { Some(UiError::InvalidValue), {} });
     auto original_background = style.background;
     auto original_radius = style.radius;
-    if (options.appearance == ButtonAppearance::Default) {
-        style.background = appearance.normal;
-        style.radius = appearance.radius;
-    }
-    style.focusable = true;
+    configure_button(style, appearance, options, {}, false);
     auto &document = session.document();
     auto created = document.create<Stack>(style);
     if (created.is_err())

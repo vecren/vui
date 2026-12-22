@@ -126,10 +126,11 @@ auto draw_swatches(ModifierDrawContext &context, const Vec<Gradient> &gradients,
 
 auto gradient_canvas(CanvasGradientOptions options) -> cx::Element {
     return cx::native(LayoutKind::Leaf)
-        .style(fill().hit_test_visible(false).build())
-        .modifier(cx::Modifier {}.then(cx::draw_with_cache(
-            BuildGradients { options.perceptual }, [turns = options.turns](ModifierDrawContext &context, const Vec<Gradient> &gradients) {
+        .hit_test_visible(false)
+        .modifier(fill_size().then(cx::Modifier {}.then(cx::draw_with_cache(
+            BuildGradients { options.perceptual },
+            [turns = options.turns](ModifierDrawContext &context, const Vec<Gradient> &gradients) {
                 return draw_swatches(context, gradients, turns);
-            })));
+            }))));
 }
 } // namespace examples::gallery::detail

@@ -256,65 +256,66 @@ auto image_layer_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<Mot
     auto progress = cx::state(FadeProgress{});
     const auto current = progress.get();
     auto player = cx::remember([progress] { return rstd::rc::make_rc<FadePlayback>(FadePlayback{progress}); });
-    auto play = finished_button(button_label(current.playing ? "Pause"_str : "Play"_str),
-                                [session, player]() mutable { player.get()->play_or_pause(session.get()); }, button_style())
-                    .style(NodeStyleBuilder{}.width(76).height(42).build());
+    auto play = finished_button(button_label(current.playing ? "Pause"_str : "Play"_str), [session, player]() mutable {
+                    player.get()->play_or_pause(session.get());
+                },
+                                button_style())
+                    .modifier(cx::Modifier {}.size(76, 42));
     auto track = cx::native(LayoutKind::Leaf)
-                     .style(NodeStyleBuilder{}
-                                .horizontal(Alignment::Stretch)
-                                .height(4)
-                                .vertical(Alignment::Center)
-                                .radius(2)
-                                .background(white(.19f))
-                                .hit_test_visible(false)
-                                .build());
+                     .style(NodeStyleBuilder {}.radius(2).background(white(.19f)).build())
+                     .hit_test_visible(false)
+                     .modifier(cx::Modifier {}.width(cx::Fill).height(4));
     auto thumb = cx::native(LayoutKind::Leaf)
-                     .style(NodeStyleBuilder{}
-                                .width(15)
-                                .height(15)
-                                .radius(7.5)
-                                .background(foreground)
-                                .hit_test_visible(false)
-                                .build());
+                     .style(NodeStyleBuilder {}.radius(7.5).background(foreground).build())
+                     .hit_test_visible(false)
+                     .modifier(cx::Modifier {}.size(15, 15));
     auto seek = control_finish(cx::slider(
-                                   rstd::move(track), rstd::move(thumb), current.fraction,
-                                   [progress](Scalar fraction) { return progress.set(FadeProgress{fraction, false}); },
-                                   {.minimum = 0, .maximum = 1, .keyboard_step = .05}, "Layer progress"_str)
-                                   .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(42).build())
-                                   .weight(1),
+                                   rstd::move(track),
+                                   rstd::move(thumb),
+                                   current.fraction,
+                                   [progress](Scalar fraction) {
+                                       return progress.set(FadeProgress { fraction, false });
+                                   },
+                                   { .minimum = 0, .maximum = 1, .keyboard_step = .05 },
+                                   "Layer progress"_str)
+                                   .modifier(cx::Modifier {}.height(42)),
                                false);
     const auto t = current.fraction;
     const auto amount = t * t * (3 - 2 * t);
     const auto layer_width = rstd::cmp::max(Scalar(0), rstd::cmp::min(Scalar(264), width - 2 * panel_padding - 48));
     constexpr Scalar layer_height = 120;
     auto picture = cx::image(demo->picture)
-                       .style(fill().hit_test_visible(false).build())
+                       .hit_test_visible(false)
+                       .modifier(fill_size())
                        .reference(image);
     const auto clicks = cx::state(0u);
     const auto count = clicks.get();
     const auto caption = rstd::format("Layer · {}", count);
-    auto marker = finished_button(button_label(caption.as_str()),
-                                  [clicks] { return clicks.update([](unsigned value) { return value + 1; }); },
+    auto marker = finished_button(button_label(caption.as_str()), [clicks] {
+                      return clicks.update([](unsigned value) {
+                          return value + 1;
+                      });
+                  },
                                   button_style())
-                      .style(NodeStyleBuilder {}.width(104).height(34).vertical(Alignment::End).build());
-    auto layer = cx::Stack { rstd::move(picture), rstd::move(marker) }
-                     .style(NodeStyleBuilder {}.width(layer_width).height(layer_height).hit_self(false).build())
-                     .modifier(cx::Modifier {}.then(cx::graphics_layer({
+                      .modifier(cx::Modifier {}.size(104, 34));
+    auto layer = cx::Stack { rstd::move(picture), cx::stack_item({ .align = { .y = cx::Align::End } }, rstd::move(marker)) }
+                     .hit_self(false)
+                     .modifier(cx::Modifier {}.size(layer_width, layer_height).then(cx::Modifier {}.then(cx::graphics_layer({
                          .transform = { 1, 0, 0, 1, 44 * amount, 0 },
                          .opacity = 1 - .7 * amount,
                          .clip = { true, { 0, 0, layer_width, layer_height }, 10 },
-                     })));
+                     }))));
     auto surface = cx::Stack { rstd::move(layer) }
-                       .style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).height(layer_height).hit_self(false).build())
-                       .modifier(cx::Modifier {}.background(field_surface, 10));
+                       .hit_self(false)
+                       .modifier(cx::Modifier {}.width(cx::Fill).height(layer_height).then(cx::Modifier {}.background(field_surface, 10)));
     return glass(LayoutKind::Column, cx::elements({
                                          label("Graphics layer"_str, 16, foreground, true),
-                                         cx::Row{rstd::move(play), rstd::move(seek)}.gap(10),
+                                         cx::row({ .gap = 10 }, { rstd::move(play), cx::row_item({ .weight = 1 }, rstd::move(seek)) }),
                                          rstd::move(surface),
                                      }))
-        .style(panel().build())
-        .gap(8)
-        .behavior(FadeDriver{player});
+        .style(NodeStyleBuilder {}.gap(8).radius(panel_radius).build())
+        .modifier(cx::Modifier {}.width(cx::Fill).padding(panel_padding))
+        .behavior(FadeDriver { player });
 }
 } // namespace
 
@@ -329,7 +330,7 @@ auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) ->
                          controller.get()->reset(context.document());
                      },
                      button_style())
-                     .style(NodeStyleBuilder{}.width(120).height(44).build());
+                     .modifier(cx::Modifier {}.size(120, 44));
     auto drag = cx::with_semantics(
         control_finish(cx::element(TileElement{tile}, cx::elements({button_label("Drag"_str)}))
                            .style(NodeStyleBuilder{examples::block(104, 56, control_surface, 8)}
@@ -341,37 +342,23 @@ auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) ->
          .merge_descendants = true});
     constexpr Scalar canvas_height = 176;
     auto canvas_width = rstd::cmp::max(Scalar(0), width - 2 * panel_padding);
-    auto lens = glass(LayoutKind::Stack, {}, {.blur = 8, .tint = {0, 0, 0, .16f}})
-                    .style(NodeStyleBuilder{}
-                               .width(rstd::min(Scalar(136), canvas_width * .38))
-                               .height(96)
-                               .horizontal(Alignment::End)
-                               .vertical(Alignment::Center)
-                               .radius(panel_radius)
-                               .hit_test_visible(false)
-                               .build());
-    auto lens_area = cx::Stack{rstd::move(lens)}.style(fill().padding(12).hit_test_visible(false).build());
+    auto lens = glass(LayoutKind::Stack, {}, { .blur = 8, .tint = { 0, 0, 0, .16f } })
+                    .style(NodeStyleBuilder {}.radius(panel_radius).build())
+                    .hit_test_visible(false)
+                    .modifier(cx::Modifier {}.width(rstd::min(Scalar(136), canvas_width * .38)).height(96));
+    auto lens_area = cx::stack({ .align = { .x = cx::Align::End, .y = cx::Align::Center } }, { rstd::move(lens) }).hit_test_visible(false).modifier(fill_size().padding(12));
     auto drag_card =
         glass(LayoutKind::Column, cx::elements({
-                                      cx::Row{label("Drag"_str, 16, foreground, true), rstd::move(reset)}.gap(12),
-                                      cx::element(Arena{}, cx::elements({rstd::move(drag), rstd::move(lens_area)}))
-                                          .style(NodeStyleBuilder{}
-                                                     .horizontal(Alignment::Stretch)
-                                                     .height(canvas_height)
-                                                     .background({0, 0, 0, .52f})
-                                                     .radius(9)
-                                                     .clip({true, {0, 0, canvas_width, canvas_height}, 9})
-                                                     .build())
-                                          .reference(canvas),
+                                      cx::row({ .gap = 12 }, { label("Drag"_str, 16, foreground, true), rstd::move(reset) }),
+                                      cx::element(Arena {}, cx::elements({ rstd::move(drag), rstd::move(lens_area) })).style(NodeStyleBuilder {}.background({ 0, 0, 0, .52f }).radius(9).clip({ true, { 0, 0, canvas_width, canvas_height }, 9 }).build()).modifier(cx::Modifier {}.width(cx::Fill).height(canvas_height)).reference(canvas),
                                   }))
-            .style(panel().build())
-            .gap(12);
+            .style(NodeStyleBuilder {}.gap(12).radius(panel_radius).build())
+            .modifier(cx::Modifier {}.width(cx::Fill).padding(panel_padding));
     auto image_card = image_layer_card(session, image, demo, width);
-    return cx::scroll_view(cx::Column{rstd::move(drag_card), rstd::move(image_card)}
-                               .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build())
-                               .gap(12),
+    return cx::scroll_view(cx::column({ .gap = 12 }, { rstd::move(drag_card), rstd::move(image_card) })
+                               .modifier(cx::Modifier {}.width(cx::Fill)),
                            touch_scroll())
-        .style(fill().build());
+        .modifier(fill_size());
 }
 
 } // namespace examples::gallery::detail

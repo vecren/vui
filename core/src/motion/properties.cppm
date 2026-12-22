@@ -1,5 +1,6 @@
 export module vui:motion.properties;
 import :animation.types;
+import :layout.types;
 import :binding.scope;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
@@ -33,7 +34,7 @@ struct PropertyWrite {
     AnimationValue value { AnimationValue::Number(0) };
     vui::Clip clip;
     Point point;
-    bool automatic_size {};
+    Option<sizing::Preferred> size_preference;
 };
 class PresentationBatch {
     Vec<PropertyWrite> writes_;
@@ -54,10 +55,10 @@ class PresentationBatch {
         writes_.push({ { id, PresentationProperty::Height }, AnimationValue::Number(value) });
     }
     void reset_width(UiId id) {
-        writes_.push({ { id, PresentationProperty::Width }, AnimationValue::Number(0), {}, {}, true });
+        writes_.push({ { id, PresentationProperty::Width }, AnimationValue::Number(0), {}, {}, Some(sizing::Preferred {}) });
     }
     void reset_height(UiId id) {
-        writes_.push({ { id, PresentationProperty::Height }, AnimationValue::Number(0), {}, {}, true });
+        writes_.push({ { id, PresentationProperty::Height }, AnimationValue::Number(0), {}, {}, Some(sizing::Preferred {}) });
     }
     void background(UiId id, Color value) {
         writes_.push({ { id, PresentationProperty::Background }, AnimationValue::Tint(value) });

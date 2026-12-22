@@ -5,6 +5,8 @@ using namespace rstd::literals;
 using rstd::rc::Rc;
 
 export namespace vui {
+enum class IntrinsicAxis : unsigned char { Width,
+                                           Height };
 enum class Alignment { Start,
                        Center,
                        End,
@@ -21,12 +23,11 @@ enum class MainAxisArrangement { Start,
                                  SpaceEvenly };
 struct LinearLayoutOptions {
     MainAxisArrangement arrangement { MainAxisArrangement::Start };
-    // When set, overrides the children's alignment on the cross axis only.
     Option<Alignment> cross_axis_alignment;
     friend auto operator==(const LinearLayoutOptions &, const LinearLayoutOptions &) -> bool = default;
     auto valid() const -> bool {
         return arrangement >= MainAxisArrangement::Start && arrangement <= MainAxisArrangement::SpaceEvenly &&
-               (!cross_axis_alignment || valid_alignment(*cross_axis_alignment));
+               (!cross_axis_alignment || (valid_alignment(*cross_axis_alignment) && *cross_axis_alignment != Alignment::Stretch));
     }
 };
 struct LayoutConstraints {
@@ -63,28 +64,115 @@ class LayoutMeasurements {
         return true;
     }
 };
-enum class IntrinsicSize : unsigned char { Auto,
-                                           Max };
-struct LayoutStyle {
-    Option<Scalar> width, height;
-    Scalar gap {}, padding {};
-    Scalar min_width {}, min_height {};
-    Option<Scalar> max_width, max_height;
+namespace sizing {
+struct Preferred {
+    enum class Kind : unsigned char { Auto,
+                                      Fill,
+                                      MaxContent,
+                                      Exact };
+    Kind kind { Kind::Auto };
+    Scalar length {};
+    constexpr Preferred() = default;
+    constexpr explicit Preferred(Kind mode) : kind(mode) {}
+    constexpr Preferred(Scalar value) : kind(Kind::Exact), length(value) {}
+    auto operator==(const Preferred &) const -> bool = default;
+};
+
+inline constexpr Preferred Auto {}, Fill { Preferred::Kind::Fill }, MaxContent { Preferred::Kind::MaxContent };
+
+struct Axis {
+    struct Maximum {
+        Option<Scalar> value;
+        Maximum() = default;
+        Maximum(Scalar length) : value(Some(length)) {}
+        Maximum(Option<Scalar> bound) : value(bound) {}
+        auto operator==(const Maximum &) const -> bool = default;
+    };
+    Scalar min {};
+    Maximum max {};
+    Preferred prefer {};
+    auto operator==(const Axis &) const -> bool = default;
+    auto valid() const -> bool {
+        return finite(min) && min >= 0 && (!max.value || (finite(*max.value) && *max.value >= min)) &&
+               prefer.kind <= Preferred::Kind::Exact && finite(prefer.length) && prefer.length >= 0;
+    }
+};
+
+struct SizeSpec {
+    Axis width {}, height {};
+    auto operator==(const SizeSpec &) const -> bool = default;
+};
+
+template <class Query>
+auto resolve(const SizeSpec &spec, LayoutConstraints limits, Option<IntrinsicAxis> axis, Query &&query)
+    -> Result<LayoutConstraints, UiError> {
+    using rstd::cmp::min;
+    using rstd::cmp::max;
+    struct Range {
+        Scalar &low;
+        Option<Scalar> &high;
+        auto bound(Scalar value) const -> Scalar { return max(low, min(value, high.unwrap_or(value))); }
+        auto tight() const -> bool { return high && low == *high; }
+        void fix(Scalar value) {
+            low = bound(value);
+            high = Some(low);
+        }
+        void project(const Axis &axis, bool queried) {
+            low = bound(axis.min);
+            if (axis.max.value)
+                high = Some(bound(*axis.max.value));
+            if (axis.prefer.kind == Preferred::Kind::Exact)
+                fix(axis.prefer.length);
+            else if (!queried && axis.prefer == Fill && high)
+                low = *high;
+        }
+    };
+
+    const bool query_width = axis == Some(IntrinsicAxis::Width);
+    const bool query_height = axis == Some(IntrinsicAxis::Height);
+    Range width { limits.min_width, limits.max_width };
+    Range height { limits.min_height, limits.max_height };
+    width.project(spec.width, query_width);
+    height.project(spec.height, query_height);
+    if ((query_width && width.tight()) || (query_height && height.tight()))
+        return Ok(limits);
+    if ((query_width || spec.width.prefer == MaxContent) && !width.tight()) {
+        auto demand = query(IntrinsicAxis::Width, limits);
+        if (!demand)
+            return Err(demand.unwrap_err());
+        width.fix(*demand);
+    }
+    if (!query_width && (query_height || spec.height.prefer == MaxContent) && !height.tight()) {
+        auto demand = query(IntrinsicAxis::Height, limits);
+        if (!demand)
+            return Err(demand.unwrap_err());
+        height.fix(*demand);
+    }
+    return Ok(limits);
+}
+}
+struct StackAlignment {
     Alignment horizontal { Alignment::Start }, vertical { Alignment::Start };
+    auto operator==(const StackAlignment &) const -> bool = default;
+};
+struct ContainerOptions {
+    Scalar gap {};
     LinearLayoutOptions linear;
-    // Only Row and Column consume weight. Unused space from a non-filling child stays free.
-    Scalar weight {};
-    bool weight_fill { true };
-    // A numeric dimension takes precedence, including while an animation is active.
-    IntrinsicSize intrinsic_width { IntrinsicSize::Auto }, intrinsic_height { IntrinsicSize::Auto };
+    StackAlignment stack_alignment;
+    bool rtl {};
+    auto operator==(const ContainerOptions &) const -> bool = default;
+    auto valid() const -> bool {
+        return finite(gap) && gap >= 0 && linear.valid() &&
+               valid_alignment(stack_alignment.horizontal) && stack_alignment.horizontal != Alignment::Stretch &&
+               valid_alignment(stack_alignment.vertical) && stack_alignment.vertical != Alignment::Stretch;
+    }
+};
+struct LayoutStyle {
+    sizing::SizeSpec size;
+    Scalar padding {};
     friend auto operator==(const LayoutStyle &, const LayoutStyle &) -> bool = default;
     auto valid() const -> bool {
-        return intrinsic_width <= IntrinsicSize::Max && intrinsic_height <= IntrinsicSize::Max &&
-               (width.is_none() || (finite(*width) && *width >= 0)) &&
-               (height.is_none() || (finite(*height) && *height >= 0)) && finite(gap) && finite(padding) && gap >= 0 &&
-               padding >= 0 && LayoutConstraints { max_width, max_height, min_width, min_height }.valid() &&
-               valid_alignment(horizontal) && valid_alignment(vertical) && linear.valid() && finite(weight) &&
-               weight >= 0;
+        return size.width.valid() && size.height.valid() && finite(padding) && padding >= 0;
     }
 };
 enum class LayoutIssue { ConstraintConflict,

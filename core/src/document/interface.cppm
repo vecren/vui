@@ -317,18 +317,10 @@ class UiDocument {
     auto measure(UiId id, LayoutConstraints available) -> Option<UiError>;
     auto measure_intrinsic(UiId, LayoutConstraints, MeasureMode = MeasureMode::Intrinsic) -> Result<Size, UiError>;
     auto measure_node(UiId, LayoutConstraints, MeasureMode) -> Result<Size, UiError>;
+    auto measure_frame(UiId, LayoutConstraints, MeasureMode) -> Result<Size, UiError>;
     template <bool Draft>
-    auto measure_node_impl(UiId, LayoutConstraints, MeasureMode, MeasureDraft *) -> Result<Size, UiError>;
-    static auto aligned_offset(Scalar remaining, Alignment align) -> Scalar {
-        return align == Alignment::Center ? remaining / 2 : align == Alignment::End ? remaining
-                                                                                    : 0;
-    }
-    static auto aligned_position(Point origin, Size available, Size measured, const LayoutStyle &style) -> Point {
-        return { origin.x + aligned_offset(available.width - measured.width, style.horizontal),
-                 origin.y + aligned_offset(available.height - measured.height, style.vertical) };
-    }
-    auto arrange(UiId id, Rect slot, Option<LayoutPlacement> mapped = {},
-                 Option<DocumentCrossAlignment> cross_alignment = {}) -> Option<UiError>;
+    auto measure_frame_impl(UiId, LayoutConstraints, MeasureMode, MeasureDraft *) -> Result<Size, UiError>;
+    auto arrange(UiId id, Rect slot, Option<LayoutPlacement> mapped = {}) -> Option<UiError>;
     static auto text_origin(const Node &node) -> Point {
         const auto &text = **node.text;
         auto bounds = text.layout->logical_bounds();

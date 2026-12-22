@@ -83,11 +83,7 @@ auto button(ref<str> title,
             ButtonStyle appearance = {},
             ButtonOptions options = { .focus_on_press = false },
             rstd::source_location source = rstd::source_location::current()) -> Element {
-    auto label = with_semantics(text(title).style(NodeStyleBuilder {}
-                                                      .hit_test_visible(false)
-                                                      .horizontal(Alignment::Center)
-                                                      .vertical(Alignment::Center)
-                                                      .build()),
+    auto label = with_semantics(text(title).hit_test_visible(false),
                                 { .role = SemanticsRole::Text, .label = String::make(title) });
     return button(rstd::move(label), rstd::move(clicked), appearance, options, source);
 }

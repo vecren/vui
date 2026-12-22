@@ -16,6 +16,7 @@ auto overlay_portal(Element content, rstd::source_location source = rstd::source
 
 struct PopupAnchorWidth {
     Option<Scalar> maximum;
+    bool at_least {};
     friend auto operator==(const PopupAnchorWidth &, const PopupAnchorWidth &) -> bool = default;
 };
 struct PopupPointPlacement {
@@ -103,8 +104,6 @@ auto popup_with_overlays(Element panel, Vec<Element> overlays,
                      .background(options.backdrop)
                      .visible(false)
                      .hit_self(options.input.pointer_boundary(options.modal) == PointerBoundary::BlockOutside)
-                     .horizontal(Alignment::Stretch)
-                     .vertical(Alignment::Stretch)
                      .build();
     const auto presentation = options.presentation;
     auto root = element(PopupElement { rstd::rc::make_rc<PopupFunction>(rstd::move(on_close_requested)), rstd::move(options) },

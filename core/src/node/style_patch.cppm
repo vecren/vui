@@ -6,14 +6,7 @@ export namespace vui {
 enum class NodeStyleField {
     Width,
     Height,
-    Gap,
     Padding,
-    MinWidth,
-    MinHeight,
-    MaxWidth,
-    MaxHeight,
-    Horizontal,
-    Vertical,
     Background,
     Radius,
     Transform,
@@ -29,8 +22,7 @@ enum class NodeStyleField {
     PaintColor,
     ZIndex,
     TextInputAction,
-    LinearLayout,
-    Weight,
+    Container,
     RetainDrawChildren,
     Count
 };
@@ -62,36 +54,19 @@ class NodeStylePatch {
     static auto layout(LayoutStyle value) -> NodeStylePatch {
         NodeStylePatch patch;
         patch.value_.layout = rstd::move(value);
-        patch.fields_ = (bit(NodeStyleField::Background) - 1) |
-                        bit(NodeStyleField::LinearLayout) | bit(NodeStyleField::Weight);
+        patch.fields_ = bit(NodeStyleField::Background) - 1;
         return patch;
     }
     static auto difference(const NodeStyle &before, NodeStyle value) -> NodeStylePatch {
         NodeStylePatch patch;
-        if (before.layout.width != value.layout.width || before.layout.intrinsic_width != value.layout.intrinsic_width)
+        if (before.layout.size.width != value.layout.size.width)
             patch.fields_ |= bit(NodeStyleField::Width);
-        if (before.layout.height != value.layout.height || before.layout.intrinsic_height != value.layout.intrinsic_height)
+        if (before.layout.size.height != value.layout.size.height)
             patch.fields_ |= bit(NodeStyleField::Height);
-        if (before.layout.gap != value.layout.gap)
-            patch.fields_ |= bit(NodeStyleField::Gap);
         if (before.layout.padding != value.layout.padding)
             patch.fields_ |= bit(NodeStyleField::Padding);
-        if (before.layout.min_width != value.layout.min_width)
-            patch.fields_ |= bit(NodeStyleField::MinWidth);
-        if (before.layout.min_height != value.layout.min_height)
-            patch.fields_ |= bit(NodeStyleField::MinHeight);
-        if (before.layout.max_width != value.layout.max_width)
-            patch.fields_ |= bit(NodeStyleField::MaxWidth);
-        if (before.layout.max_height != value.layout.max_height)
-            patch.fields_ |= bit(NodeStyleField::MaxHeight);
-        if (before.layout.horizontal != value.layout.horizontal)
-            patch.fields_ |= bit(NodeStyleField::Horizontal);
-        if (before.layout.vertical != value.layout.vertical)
-            patch.fields_ |= bit(NodeStyleField::Vertical);
-        if (before.layout.linear != value.layout.linear)
-            patch.fields_ |= bit(NodeStyleField::LinearLayout);
-        if (before.layout.weight != value.layout.weight || before.layout.weight_fill != value.layout.weight_fill)
-            patch.fields_ |= bit(NodeStyleField::Weight);
+        if (before.container != value.container)
+            patch.fields_ |= bit(NodeStyleField::Container);
         if (before.background != value.background)
             patch.fields_ |= bit(NodeStyleField::Background);
         if (before.radius != value.radius)
@@ -133,36 +108,14 @@ class NodeStylePatch {
         return unsigned(field) < unsigned(NodeStyleField::Count) && (fields_ & bit(field));
     }
     auto apply(NodeStyle current) const -> NodeStyle {
-        if (contains(NodeStyleField::Width)) {
-            current.layout.width = value_.layout.width;
-            current.layout.intrinsic_width = value_.layout.intrinsic_width;
-        }
-        if (contains(NodeStyleField::Height)) {
-            current.layout.height = value_.layout.height;
-            current.layout.intrinsic_height = value_.layout.intrinsic_height;
-        }
-        if (contains(NodeStyleField::Gap))
-            current.layout.gap = value_.layout.gap;
+        if (contains(NodeStyleField::Width))
+            current.layout.size.width = value_.layout.size.width;
+        if (contains(NodeStyleField::Height))
+            current.layout.size.height = value_.layout.size.height;
         if (contains(NodeStyleField::Padding))
             current.layout.padding = value_.layout.padding;
-        if (contains(NodeStyleField::MinWidth))
-            current.layout.min_width = value_.layout.min_width;
-        if (contains(NodeStyleField::MinHeight))
-            current.layout.min_height = value_.layout.min_height;
-        if (contains(NodeStyleField::MaxWidth))
-            current.layout.max_width = value_.layout.max_width;
-        if (contains(NodeStyleField::MaxHeight))
-            current.layout.max_height = value_.layout.max_height;
-        if (contains(NodeStyleField::Horizontal))
-            current.layout.horizontal = value_.layout.horizontal;
-        if (contains(NodeStyleField::Vertical))
-            current.layout.vertical = value_.layout.vertical;
-        if (contains(NodeStyleField::LinearLayout))
-            current.layout.linear = value_.layout.linear;
-        if (contains(NodeStyleField::Weight)) {
-            current.layout.weight = value_.layout.weight;
-            current.layout.weight_fill = value_.layout.weight_fill;
-        }
+        if (contains(NodeStyleField::Container))
+            current.container = value_.container;
         if (contains(NodeStyleField::Background))
             current.background = value_.background;
         if (contains(NodeStyleField::Radius))

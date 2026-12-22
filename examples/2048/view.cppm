@@ -244,8 +244,7 @@ class View {
     template <class F>
     static auto button(ref<str> title, Point origin, F clicked, bool visible = true,
                        Scalar height = 48) -> cx::Element {
-        return cx::button(label(title, 17, {}, true, { 1, 1, 1, 1 })
-                              .style(NodeStyleBuilder {}.horizontal(Alignment::Center).vertical(Alignment::Center).hit_test_visible(false).build()),
+        return cx::button(label(title, 17, {}, true, { 1, 1, 1, 1 }),
                           rstd::move(clicked),
                           ButtonStyleBuilder {}.normal(ink).pressed({ .01, .025, .05, 1 }).focused({ .035, .12, .26, 1 }).radius(10).build())
             .style(NodeStyleBuilder {}.width(210).height(height).transform({ 1, 0, 0, 1, origin.x, origin.y }).visible(visible).build());
@@ -279,17 +278,9 @@ class View {
                                            : value.value < 16384  ? 28
                                                                   : 19;
         auto tint = value.value == 32 || value.value == 64 || value.value > 2048 ? Color { 1, 1, 1, 1 } : ink;
-        return cx::Stack { label(number.as_str(), size, {}, true, tint)
-                               .style(NodeStyleBuilder {}
-                                          .horizontal(Alignment::Center)
-                                          .vertical(Alignment::Center)
-                                          .hit_test_visible(false)
-                                          .build()) }
-            .style(NodeStyleBuilder { examples::block(cell, cell, color(value.value), 10) }
-                       .transform(position(value.cell))
-                       .hit_test_visible(false)
-                       .build())
-            .reference(value.node);
+        auto style = NodeStyleBuilder { examples::block(cell, cell, color(value.value), 10) }.transform(position(value.cell)).hit_test_visible(false).build();
+        style.container.stack_alignment = { Alignment::Center, Alignment::Center };
+        return cx::Stack { label(number.as_str(), size, {}, true, tint) }.style(style).reference(value.node);
     }
     [[vui::compose]]
     static auto content(cx::Borrowed<View> owner, state::Value<Rc<Model>> source, bool wide) -> cx::Element {
@@ -411,12 +402,7 @@ class View {
         auto message = model.over ? "没有可移动的方块了，再来一局吧。"_str
                                   : "合成了 2048！还想挑战更大的数字吗？"_str;
         constexpr Size panel_size { 420, 224 };
-        auto prompt = cx::Column { label(model.won ? "合成了 2048！"_str : "游戏结束"_str, 28, {}, true),
-                                   label(message, 16),
-                                   cx::Row { rstd::move(actions) }.gap(12) }
-                          .style(examples::block(panel_size.width, panel_size.height, background, 16))
-                          .padding(24)
-                          .gap(14);
+        auto prompt = cx::column({ .modifier = cx::Modifier {}.size(panel_size).background(background, 16).padding(24), .gap = 14 }, { label(model.won ? "合成了 2048！"_str : "游戏结束"_str, 28, {}, true), label(message, 16), cx::row({ .gap = 12 }, rstd::move(actions)) });
         auto panel = cx::element(Canvas { ReferenceCanvas { panel_size, CanvasFit::Contain, { .5, .5 }, true, Some(Scalar(1)) } },
                                  cx::elements({ rstd::move(prompt) }))
                          .style(NodeStyleBuilder {}.width(panel_size.width).height(panel_size.height).hit_self(false).build());
@@ -567,7 +553,7 @@ class View {
                                              .style(NodeStyleBuilder {}.width(size.width).height(size.height).build());
                                      }))
             .unwrap();
-        auto overlay = ui().append<Stack>(background_, NodeStyleBuilder {}.hit_self(false).horizontal(Alignment::Stretch).vertical(Alignment::Stretch).build()).unwrap();
+        auto overlay = ui().append<Stack>(background_, NodeStyleBuilder {}.width(cx::Fill).height(cx::Fill).hit_self(false).build()).unwrap();
         dialogs_ = Some(cx::Composition::create(session_, overlay).unwrap());
         dialogs_->set_content(result_dialog(cx::borrow(*this), model_.value(), dialog_insets_.value())).unwrap();
     }

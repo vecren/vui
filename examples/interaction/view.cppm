@@ -396,7 +396,7 @@ auto Panel::content(rstd::rc::Weak<Panel> weak) -> cx::Element {
         rows.push(cx::Stack { label(title.as_str(), { 16, 14 }, 14) }.style(
             examples::block(rstd::cmp::max(Scalar(0), size.width - 60), 48, theme::canvas, 8)));
     }
-    auto viewport = cx::native(LayoutKind::Viewport, cx::elements({ cx::Column { rstd::move(rows) }.gap(10) }))
+    auto viewport = cx::native(LayoutKind::Viewport, cx::elements({ cx::column({ .gap = 10 }, rstd::move(rows)) }))
                         .style(NodeStyleBuilder {
                             examples::block(rstd::cmp::max(Scalar(0), size.width - 60), height - 120, { 0, 0, 0, 0 }) }
                                    .transform({ 1, 0, 0, 1, 30, 76 })

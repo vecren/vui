@@ -2,6 +2,7 @@ export module vui.compose:locale;
 import :callables;
 import :compiler;
 import :runtime;
+import :environment;
 import :types;
 import vui;
 using namespace rstd::prelude;
@@ -29,6 +30,10 @@ auto current_locale() -> LocaleContext;
 auto read_locale(CompositionContext &scope) -> LocaleContext;
 auto with_locale(LocaleContext locale, Element content) -> Element;
 auto with_locale(LocaleContext locale, Content content) -> Element;
+}
+
+namespace vui::compose {
+auto layout_direction_rtl(const CompositionEnvironment &, Option<LocalRead> &) -> bool;
 }
 
 export extern template struct vui::compose::compiler::NamedCall<&vui::compose::current_locale>;

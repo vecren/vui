@@ -1,5 +1,5 @@
 declare module "vui" {
-  export type Alignment = "start" | "center" | "end" | "stretch"
+  export type Alignment = "start" | "center" | "end"
   export type MainAxisArrangement = "start" | "center" | "end" | "spaceBetween" | "spaceAround" | "spaceEvenly"
   export type CursorShape = "arrow" | "grab" | "grabbing" | "pointingHand"
 
@@ -9,33 +9,41 @@ declare module "vui" {
   /** Retain with remember in the component owning the target. Unmount closes the reference. */
   export function createNodeRef(): NodeRef
 
-  /** max-content measures the natural extent, then fixes it within parent and min/max constraints. */
-  export type LayoutSize = number | "max-content"
-  export interface LayoutProps {
-    /** Share the remaining main-axis space of a bounded row or column. */
-    weight?: number
-    /** Defaults to true. Set false to allow a weighted child to use less than its share. */
-    weightFill?: boolean
-    minWidth?: number
-    maxWidth?: number
-    minHeight?: number
-    maxHeight?: number
-    /** Stretch to the available slot unless the width is explicit. */
-    fillWidth?: boolean
-    /** Stretch to the available slot unless the height is explicit. */
-    fillHeight?: boolean
-    alignX?: Alignment
-    alignY?: Alignment
+  export type Preferred = number | "auto" | "fill" | "max-content"
+  export type Axis = Preferred | { min?: number, max?: number, prefer?: Preferred }
+  export interface RootProps {
     nodeRef?: NodeRef
     cursor?: CursorShape
     captureCursor?: CursorShape
   }
-  export interface ContainerProps {
-    /** Row and Column only. */
+  export interface LinearProps extends RootProps {
+    children?: Content
+    gap?: number
     arrangement?: MainAxisArrangement
-    /** Override the cross-axis alignment of every child in a Row or Column. */
-    crossAxisAlignment?: Alignment
+    align?: Alignment
+    /** Cycle through focusable descendants with Up, Down, Home and End. */
+    role?: "menu"
   }
+  export function Row(props: LinearProps): Element
+  export function Column(props: LinearProps): Element
+  export interface StackAlignment { x?: Alignment, y?: Alignment }
+  export function Stack(props: RootProps & {
+    children?: Content, align?: StackAlignment, role?: "menu"
+  }): Element
+
+  export interface LooseWeight { readonly __loose: unique symbol }
+  /** Request at most this share. The container keeps unused space. */
+  export function loose(value: number): LooseWeight
+  export interface LinearItemProps {
+    children: Element
+    weight?: number | LooseWeight
+    align?: Alignment
+  }
+  export function RowItem(props: LinearItemProps): Element
+  export function ColumnItem(props: LinearItemProps): Element
+  export function StackItem(props: { children: Element } & (
+    { matchParent: true, align?: never } | { matchParent?: false, align?: StackAlignment }
+  )): Element
 
   export interface LayoutConstraints {
     readonly minWidth: number
@@ -44,7 +52,7 @@ declare module "vui" {
     readonly maxWidth?: number
     readonly maxHeight?: number
   }
-  export function WithConstraints(props: LayoutProps & {
+  export function WithConstraints(props: RootProps & {
     children: (constraints: LayoutConstraints) => Element
   }): Element
 
@@ -56,7 +64,14 @@ declare module "vui" {
     right?: number
     bottom?: number
   }
+  export function modifier(): Modifier
   export interface Modifier {
+    then(inner: Modifier): Modifier
+    width(axis: Axis): Modifier
+    height(axis: Axis): Modifier
+    size(spec: { width?: Axis, height?: Axis }): Modifier
+    padding(value: number): Modifier
+    clip(radius: number): Modifier
     /** Explicit edge values override horizontal and vertical defaults. */
     padding(insets: Insets): Modifier
     background(rgb: number, radius?: number): Modifier
@@ -69,11 +84,9 @@ declare module "vui" {
     animateContentSize(): Modifier
   }
 
-  export interface PopupProps {
-    /** Use an anchor instead of position to follow the trigger as it moves. */
-    anchor?: NodeRef
-    placement?: "belowStart" | "belowEnd" | "aboveStart" | "aboveEnd"
-    anchorGap?: number
-    matchAnchorWidth?: boolean
-  }
+  export type PopupPlacement =
+    | { kind: "center" }
+    | { kind: "point", x: number, y: number }
+    | { kind: "anchor", anchor: NodeRef, side?: "belowStart" | "belowEnd" | "aboveStart" | "aboveEnd",
+        gap?: number, widthPolicy?: "content" | "anchor" | "atLeastAnchor" }
 }

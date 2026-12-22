@@ -71,7 +71,7 @@ struct IntrinsicInset {
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
         if (context.child_count() != usize(1))
             return Err(UiError::InvalidValue);
-        auto natural = context.measure_intrinsic_child(usize());
+        auto natural = context.probe_child(usize());
         if (!natural)
             return Err(natural.unwrap_err());
         const auto content_width = options.ceil_content_width ? Scalar(f64(natural->width).ceil().to_primitive())

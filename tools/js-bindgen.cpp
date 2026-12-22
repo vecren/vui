@@ -33,8 +33,8 @@ auto runtime_type(const bindgento::Type &type) -> std::string_view {
     return {};
 }
 
-constexpr std::string_view layout_fields[] {
-    "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "weight", "weightFill", "fillWidth", "fillHeight", "alignX", "alignY", "gap", "padding", "modifier", "nodeRef", "cursor", "captureCursor", "onContextMenu", "onKeyDown", "onKeyUp", "onFocusChange", "onHoverChange", "dragData", "onDragStart", "onDragMove", "onDragEnd", "onDragCancel", "onDragEnter", "onDragOver", "onDragLeave", "onDrop"
+constexpr std::string_view root_fields[] {
+    "modifier", "nodeRef", "cursor", "captureCursor", "onContextMenu", "onKeyDown", "onKeyUp", "onFocusChange", "onHoverChange", "dragData", "onDragStart", "onDragMove", "onDragEnd", "onDragCancel", "onDragEnter", "onDragOver", "onDragLeave", "onDrop"
 };
 constexpr std::string_view editor_fields[] {
     "state", "label", "placeholder", "readOnly", "minLines", "maxLines", "selectAllOnFocus", "blurOnSubmit", "onChange", "onSubmit"
@@ -82,7 +82,7 @@ struct Property {
 
 struct View {
     std::string alias, renderer, function, props;
-    bool styled, editor {};
+    bool root, editor {};
     std::vector<Property> fields;
 
     void emit(std::ostream &cpp, std::ostream &ts, const js::TypeNames &names) const {
@@ -91,11 +91,11 @@ struct View {
             return;
         }
         cpp << "auto render_" << renderer
-            << "(const NativeProps &input, vui::compose::CompositionContext &" << (styled || editor ? "scope" : "")
+            << "(const NativeProps &input, vui::compose::CompositionContext &" << (root || editor ? "scope" : "")
             << ") -> vui::compose::Element {\n";
         ts << "  export function " << alias << "(props: ";
-        if (styled)
-            ts << "LayoutProps & ";
+        if (root)
+            ts << "RootProps & ";
         if (editor)
             ts << editor_input << " & ";
         ts << "{\n";
@@ -122,9 +122,9 @@ struct View {
             << required.str() << "    };\n"
             << defaults.str();
         cpp << "    return ";
-        if (styled)
-            cpp << (editor ? "input.styled_outer(" : "input.styled(");
-        cpp << "::" << function << "(rstd::move(props))" << (styled ? ", scope)" : "") << ";\n}\n";
+        if (root)
+            cpp << (editor ? "input.bind_outer(" : "input.bind_root(");
+        cpp << "::" << function << "(rstd::move(props))" << (root ? ", scope)" : "") << ";\n}\n";
         ts << "  }): Element\n";
     }
 };
@@ -137,7 +137,7 @@ struct Generator {
     std::vector<View> views;
 
     auto component(js::Api &api, const js::Converters &converters, const bindgento::Selected &item,
-                   const Component &props, std::string_view fields, bool styled) -> Status {
+                   const Component &props, std::string_view fields, bool root) -> Status {
         const auto &decl = item.declaration;
         const auto &alias = item.alias;
         if (!qualified(props.props, "::"))
@@ -158,15 +158,15 @@ struct Generator {
             fields.remove_prefix(end + 1);
         }
         auto key = Key { std::string(item.module), decl.identity };
-        auto [renderer, fresh] = renderers.try_emplace({ key, selected, converters.identity(alias), styled }, alias);
-        auto &view = views.emplace_back(View { alias, renderer->second, decl.name, props.props, styled });
+        auto [renderer, fresh] = renderers.try_emplace({ key, selected, converters.identity(alias), root }, alias);
+        auto &view = views.emplace_back(View { alias, renderer->second, decl.name, props.props, root });
         if (!fresh)
             return {};
-        if (styled) {
-            types.emplace("LayoutProps");
-            for (auto name : layout_fields)
+        if (root) {
+            types.emplace("RootProps");
+            for (auto name : root_fields)
                 if (public_names.contains(std::string(name)))
-                    return std::unexpected("property conflicts with LayoutProps: " + std::string(name));
+                    return std::unexpected("property conflicts with RootProps: " + std::string(name));
         }
         std::vector<bindgento::Field> inputs;
         for (const auto &field : props.fields) {
@@ -261,13 +261,13 @@ auto run(std::span<char *> args) -> Status {
     std::vector<bindgento::Export> exports;
     std::vector<js::ConverterSpec> specs;
     std::vector<std::string> inputs;
-    std::set<std::string> styled;
+    std::set<std::string> root;
     std::vector<std::optional<std::string_view>> fields;
     for (auto rest = args.subspan(6); !rest.empty();) {
         std::string_view option(rest.front());
-        if (option == "--styled") {
-            if (rest.size() < 2 || !*rest[1] || !styled.emplace(rest[1]).second)
-                return std::unexpected("expected --styled COMPONENT once per component");
+        if (option == "--root") {
+            if (rest.size() < 2 || !*rest[1] || !root.emplace(rest[1]).second)
+                return std::unexpected("expected --root COMPONENT once per component");
             rest = rest.subspan(2);
             continue;
         }
@@ -286,7 +286,7 @@ auto run(std::span<char *> args) -> Status {
         bool component = option == "--component";
         unsigned count = component ? 4 : 3;
         if ((!component && option != "--function") || rest.size() < count)
-            return std::unexpected("expected --component CXX NAME FIELDS, --styled NAME, --function CXX NAME, --input DIR or --converter EXPORT DECODE ENCODE");
+            return std::unexpected("expected --component CXX NAME FIELDS, --root NAME, --function CXX NAME, --input DIR or --converter EXPORT DECODE ENCODE");
         exports.push_back({ rest[1], rest[2] });
         fields.push_back(component ? std::optional<std::string_view>(rest[3]) : std::nullopt);
         rest = rest.subspan(count);
@@ -334,12 +334,12 @@ auto run(std::span<char *> args) -> Status {
         auto it = components.find({ std::string(item.module), decl.identity });
         if (it == components.end())
             return std::unexpected(location(decl) + ": expected an Element component taking one aggregate props argument");
-        auto status = generator.component(*api, *converters, item, it->second, *fields[i], styled.erase(item.alias) != 0);
+        auto status = generator.component(*api, *converters, item, it->second, *fields[i], root.erase(item.alias) != 0);
         if (!status)
             return std::unexpected(location(decl) + ": " + status.error());
     }
-    if (!styled.empty())
-        return std::unexpected("unknown styled component: " + *styled.begin());
+    if (!root.empty())
+        return std::unexpected("unknown root component: " + *root.begin());
     return generator.write(args, *api);
 }
 }

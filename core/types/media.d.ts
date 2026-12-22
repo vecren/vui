@@ -6,7 +6,7 @@ declare module "vui" {
   export function svgAvailable(): boolean
   /** Prepare a reusable picture. Throws if SVG is unavailable or the source is unsupported. */
   export function createSvg(source: string): SvgPicture
-  export interface SvgProps extends LayoutProps {
+  export interface SvgProps extends RootProps {
     picture: SvgPicture
     /** RGB value for SVG currentColor. Defaults to black. */
     color?: number
@@ -20,7 +20,7 @@ declare module "vui" {
   }
   /** Snapshot tightly packed sRGB RGBA8 pixels, with exactly four bytes per pixel. */
   export function createImage(width: number, height: number, rgba: Uint8Array): ImageSource
-  export interface ImageProps extends LayoutProps {
+  export interface ImageProps extends RootProps {
     source: ImageSource
     fit?: "contain" | "cover" | "fill"
   }

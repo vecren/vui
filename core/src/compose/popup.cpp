@@ -58,7 +58,8 @@ struct PopupLayout {
             if (position->match_width->maximum)
                 width = min(width, *position->match_width->maximum);
             limits.min_width = width;
-            limits.max_width = Some(Scalar(width));
+            if (!position->match_width->at_least)
+                limits.max_width = Some(Scalar(width));
         }
         auto panel = context.measure_child(usize(), limits);
         if (panel.is_err())
@@ -201,9 +202,9 @@ auto anchor_bounds(const Option<RelativeGeometry> &geometry) -> Option<Rect> {
     return rect.valid() ? Some(rect) : None<Rect>();
 }
 
-void placement_changed(PopupSlot &slot, UiDocument &ui) {
-    auto invalidated = ui.defer(slot.root, slot.anchor_geometry.guard(), [root = slot.root](UiDocument &document) {
-        return document.invalidate_layout(root);
+void placement_changed(PopupSlot &slot, UiDocument &ui, bool resize = false) {
+    auto invalidated = ui.defer(slot.root, slot.anchor_geometry.guard(), [root = slot.root, resize](UiDocument &document) {
+        return resize ? document.invalidate_layout(root) : document.invalidate_placement(root);
     });
     if (invalidated.is_err()) {
         report_popup_error(slot, ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
@@ -227,9 +228,10 @@ auto configure_placement(Rc<PopupSlot> &receiver, const PopupOptions &options, C
     }
     const auto match_width = placement ? placement->match_width : None<PopupAnchorWidth>();
     const auto anchor_modifier = placement ? placement->anchor_modifier : None<NodeStateKey>();
+    const bool width_changed = match_width != slot->position->match_width;
     const auto changed = bool(placement) != bool(slot->position->calculate) ||
                          (placement && !placement->position.same_instance(*slot->position->calculate)) ||
-                         match_width != slot->position->match_width || options.point_placement != slot->position->point;
+                         width_changed || options.point_placement != slot->position->point;
     if (target != slot->anchor || anchor_modifier != slot->anchor_modifier ||
         bool(options.point_placement) != bool(slot->position->point)) {
         Binding geometry, visibility;
@@ -262,8 +264,10 @@ auto configure_placement(Rc<PopupSlot> &receiver, const PopupOptions &options, C
                 auto bounds = anchor_bounds(value);
                 if (bounds == slot.position->anchor)
                     return;
+                const bool resize = slot.position->match_width &&
+                                    (!bounds || !slot.position->anchor || bounds->width != slot.position->anchor->width);
                 slot.position.get()->anchor = bounds;
-                placement_changed(slot, ui);
+                placement_changed(slot, ui, resize);
             });
             if (observed.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(observed.unwrap_err())));
@@ -296,7 +300,7 @@ auto configure_placement(Rc<PopupSlot> &receiver, const PopupOptions &options, C
         slot->position.get()->calculate = placement ? Some(Action(placement->position)) : None();
         slot->position.get()->match_width = match_width;
         if (slot->popup) {
-            auto invalidated = ui.invalidate_layout(slot->root);
+            auto invalidated = width_changed ? ui.invalidate_layout(slot->root) : ui.invalidate_placement(slot->root);
             if (invalidated.is_err())
                 return Err(ComposeError(ComposeStage::Effect, Some(invalidated.unwrap_err())));
         }
@@ -472,12 +476,12 @@ auto popup_host(Element body, Vec<Element> overlays, rstd::source_location sourc
 }
 
 auto window_popup_host(Element body, Vec<Element> overlays, rstd::source_location source) -> Element {
-    auto stretch = NodeStyleBuilder {}.horizontal(Alignment::Stretch).vertical(Alignment::Stretch).hit_self(false).build();
+    auto host_style = NodeStyleBuilder {}.hit_self(false).build();
     Vec<Element> children;
-    children.push(stack({ rstd::move(body) }, source).style(stretch));
+    children.push(stack({ rstd::move(body) }, source).style(host_style));
     for (auto &overlay : overlays)
         children.push(rstd::move(overlay));
-    return set_overlay_role(element(WindowPopupHost {}, rstd::move(children), source).style(stretch), OverlayRole::Host);
+    return set_overlay_role(element(WindowPopupHost {}, rstd::move(children), source).style(host_style), OverlayRole::Host);
 }
 
 auto overlay_portal(Element content, rstd::source_location source) -> Element {

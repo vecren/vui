@@ -103,13 +103,9 @@ struct ChoiceMark {
 auto mark(Mark kind, bool checked = false, Color color = foreground) -> cx::Element {
     const bool leading_control = kind == Mark::Switch || kind == Mark::Checkbox || kind == Mark::Radio;
     return cx::native(LayoutKind::Leaf)
-        .style(NodeStyleBuilder{}
-                   .width(leading_control ? 32 : 18)
-                   .height(20)
-                   .vertical(Alignment::Center)
-                   .hit_test_visible(false)
-                   .build())
-        .behavior(ChoiceMark{kind, checked, color});
+        .hit_test_visible(false)
+        .modifier(cx::Modifier {}.width(leading_control ? 32 : 18).height(20))
+        .behavior(ChoiceMark { kind, checked, color });
 }
 
 auto close_choice(cx::Borrowed<ChoiceState> state, const Rc<ChoiceRequest> &request) -> void {
@@ -171,16 +167,12 @@ auto choice_trigger(cx::Key key, ref<str> name, Option<ref<str>> value, Vec<Choi
         auto local = cx::read(gallery_choice_state);
         const bool enabled = local && !choices->is_empty();
         auto content =
-            value ? cx::Element{cx::Row{
-                        cx::Column{label(name, 11, muted), label(*value, 14, foreground, true)}.gap(1).weight(1),
-                        mark(Mark::Chevron, false, muted),
-                    }
-                                    .gap(8)
-                                    .style(NodeStyleBuilder{}
-                                               .horizontal(Alignment::Stretch)
-                                               .padding(5)
-                                               .hit_test_visible(false)
-                                               .build())}
+            value ? cx::Element { cx::row({ .gap = 8 }, {
+                                                            cx::row_item({ .weight = 1 }, cx::column({ .gap = 1 }, { label(name, 11, muted), label(*value, 14, foreground, true) })),
+                                                            mark(Mark::Chevron, false, muted),
+                                                        })
+                                      .hit_test_visible(false)
+                                      .modifier(cx::Modifier {}.width(cx::Fill).padding(5)) }
                   : mark(Mark::Dots, false, muted);
         auto click = [local, anchor, choices] {
             if (local) {
@@ -200,13 +192,9 @@ auto choice_trigger(cx::Key key, ref<str> name, Option<ref<str>> value, Vec<Choi
                                       .radius(6)
                                       .build();
         return cx::with_semantics(
-            finished_button(rstd::move(content), rstd::move(click), appearance, bool(value), {.focus_on_press = true})
-                .style(NodeStyleBuilder{}
-                           .width(value ? 146 : 36)
-                           .height(value ? select_height : 36)
-                           .vertical(Alignment::Center)
-                           .enabled(enabled)
-                           .build())
+            finished_button(rstd::move(content), rstd::move(click), appearance, bool(value), { .focus_on_press = true })
+                .style(NodeStyleBuilder {}.enabled(enabled).build())
+                .modifier(cx::Modifier {}.width(value ? 146 : 36).height(value ? select_height : 36))
                 .reference(anchor),
             rstd::move(properties));
     });
@@ -225,10 +213,9 @@ auto toggle_control(ref<str> title, bool checked, SemanticsRole role, cx::Action
     const auto kind = role == SemanticsRole::RadioButton ? Mark::Radio
                       : role == SemanticsRole::Switch    ? Mark::Switch
                                                          : Mark::Checkbox;
-    auto content = cx::Row{mark(kind, checked, checked ? foreground : muted), label(title)}
-                       .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).vertical(Alignment::Center)
-                                  .padding(4).hit_test_visible(false).build())
-                       .gap(7);
+    auto content = cx::row({ .gap = 7, .align = cx::Align::Center }, { mark(kind, checked, checked ? foreground : muted), label(title) })
+                       .hit_test_visible(false)
+                       .modifier(cx::Modifier {}.width(cx::Fill).padding(4));
     auto properties = Button::default_semantics();
     properties.role = role;
     properties.label = String::make(title);
@@ -237,7 +224,7 @@ auto toggle_control(ref<str> title, bool checked, SemanticsRole role, cx::Action
         ButtonStyleBuilder{}.normal(white(0)).pressed(pressed_surface).focused(control_surface).radius(6).build();
     return cx::with_semantics(
         finished_button(rstd::move(content), rstd::move(change), appearance, false)
-            .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).min_height(36).build()),
+            .modifier(cx::Modifier {}.width(cx::Fill).height({ .min = 36 })),
         rstd::move(properties));
 }
 
@@ -264,32 +251,30 @@ auto choice_overlay(cx::Borrowed<ChoiceState> state, state::Value<Scalar> height
         cx::NodeRef node;
         if (item.enabled && (!initial || item.selected))
             initial = Some(cx::NodeRef(node));
-        auto title = label(item.label, 14, item.enabled ? foreground : muted)
-                         .style(label_style().horizontal(Alignment::Stretch).build())
-                         .weight(1);
+        auto title = label(item.label, 14, item.enabled ? foreground : muted);
         auto check = mark(Mark::Check, false, item.selected ? foreground : white(0));
-        auto content = cx::Row{rstd::move(title), rstd::move(check)}.gap(8).style(
-            NodeStyleBuilder{}.horizontal(Alignment::Stretch).padding(8).hit_test_visible(false).build());
+        auto content = cx::row({ .gap = 8, .align = cx::Align::Center }, { cx::row_item({ .weight = 1 }, rstd::move(title)), rstd::move(check) }).hit_test_visible(false).modifier(cx::Modifier {}.width(cx::Fill).padding(8));
         auto button = finished_button(
                           rstd::move(content),
                           [state, request, action = item.action] {
                               close_choice(state, request);
                               action();
                           },
-                          button_style(item.selected), false)
-                          .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(menu_row_height)
-                                     .enabled(item.enabled).build())
+                          button_style(item.selected),
+                          false)
+                          .style(NodeStyleBuilder {}.enabled(item.enabled).build())
+                          .modifier(cx::Modifier {}.width(cx::Fill).height(menu_row_height))
                           .reference(node)
-                          .behavior(ChoiceKeys{targets, request, i});
+                          .behavior(ChoiceKeys { targets, request, i });
         auto properties = Button::default_semantics();
         properties.label = String::make(item.label);
         properties.selected = item.selected ? Some(true) : None<bool>();
         rows.push(cx::focus_requester(cx::with_semantics(rstd::move(button), rstd::move(properties)), (*targets)[i]));
     }
-    auto items = cx::Column{rstd::move(rows)}.style(
-        NodeStyleBuilder{}.horizontal(Alignment::Stretch).padding(menu_padding).build());
+    auto items = cx::Column { rstd::move(rows) }.modifier(cx::Modifier {}.width(cx::Fill).padding(menu_padding));
     auto panel = cx::scroll_view(rstd::move(items), touch_scroll())
-                     .style(NodeStyleBuilder{}.width(174).height(extent).background(panel_surface).radius(9).build());
+                     .style(NodeStyleBuilder {}.background(panel_surface).radius(9).build())
+                     .modifier(cx::Modifier {}.size(174, extent));
     cx::PopupOptions options;
     options.backdrop = white(0);
     options.content_insets = {menu_margin, menu_margin, menu_margin, menu_margin};

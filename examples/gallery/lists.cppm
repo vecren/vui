@@ -110,8 +110,15 @@ auto detail_button(cx::State<bool> expanded, bool open, Serial id) -> cx::Elemen
     auto appearance = ButtonStyleBuilder{button_style()}.normal(white(0)).focused(white(0)).build();
     auto button = finished_button(
                       button_label(glyph, muted),
-                      [expanded] { expanded.update([](bool visible) { return !visible; }).unwrap(); }, appearance, false)
-                      .style(NodeStyleBuilder{}.width(36).height(36).vertical(Alignment::Center).build());
+                      [expanded] {
+                          expanded.update([](bool visible) {
+                                      return !visible;
+                                  })
+                              .unwrap();
+                      },
+                      appearance,
+                      false)
+                      .modifier(cx::Modifier {}.size(36, 36));
     auto semantics = Button::default_semantics();
     semantics.label = rstd::format("{} Level {:04} details", open ? "Collapse"_str : "Expand"_str, id);
     return cx::with_semantics(rstd::move(button), rstd::move(semantics));
@@ -129,22 +136,19 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
             auto name = level_title(level.id);
             auto title = label(name.as_str(), 14, foreground, true);
             if (open)
-                title = cx::Column{rstd::move(title),
-                                   label(level.bonus ? "Bonus stage"_str : "Standard stage"_str, 12, muted)}
-                            .style(NodeStyleBuilder{}.vertical(Alignment::Center).hit_test_visible(false).build())
-                            .gap(2);
-            auto check = label(active ? "✓"_str : ""_str, 15, foreground, true).style(label_style().width(15).build());
-            auto heading = cx::Row{rstd::move(check), rstd::move(title)}
-                               .gap(5)
-                               .align_y(Alignment::Center)
+                title = cx::column({ .gap = 2 }, { rstd::move(title), label(level.bonus ? "Bonus stage"_str : "Standard stage"_str, 12, muted) })
+                            .hit_test_visible(false);
+            auto check = label(active ? "✓"_str : ""_str, 15, foreground, true).style(label_style().build()).modifier(cx::Modifier {}.width(15));
+            auto heading = cx::row({ .gap = 5, .align = cx::Align::Center }, { rstd::move(check), rstd::move(title) })
                                .hit_test_visible(false);
             auto select = finished_button(
-                              rstd::move(heading), [rows, id = level.id] { rows->select(id); },
-                              ButtonStyleBuilder{button_style()}.normal(white(0)).focused(white(0)).build(), false)
-                              .align_x(Alignment::Stretch)
-                              .min_height(42)
-                              .padding(6)
-                              .weight(1);
+                              rstd::move(heading),
+                              [rows, id = level.id] {
+                                  rows->select(id);
+                              },
+                              ButtonStyleBuilder { button_style() }.normal(white(0)).focused(white(0)).build(),
+                              false)
+                              .modifier(cx::Modifier {}.height({ .min = 42 }).padding(6));
             auto semantics = Button::default_semantics();
             semantics.label = rstd::move(name);
             semantics.selected = Some(bool(active));
@@ -153,15 +157,7 @@ auto level_item(cx::Borrowed<LevelRows> rows, Level level, Option<Serial> previo
                           previous.is_some()});
             actions.push({"Move down"_str, [rows, id = level.id, next] { move_level(rows, id, next, true); },
                           next.is_some()});
-            return cx::Row{cx::with_semantics(rstd::move(select), rstd::move(semantics)),
-                           detail_button(expanded, open, level.id),
-                           action_menu(cx::Key{level.id}, "Level actions"_str, rstd::move(actions))}
-                .style(NodeStyleBuilder{}.background(active ? selected_surface : white(.014f)).radius(8).build())
-                .align_x(Alignment::Stretch)
-                .min_height(44)
-                .padding(3)
-                .gap(3)
-                .hit_self(false);
+            return cx::row({ .modifier = cx::Modifier {}.width(cx::Fill).height({ .min = 44 }).background(active ? selected_surface : white(.014f), 8).padding(3), .gap = 3, .align = cx::Align::Center, .hit_self = false }, { cx::row_item({ .weight = 1 }, cx::with_semantics(rstd::move(select), rstd::move(semantics))), detail_button(expanded, open, level.id), action_menu(cx::Key { level.id }, "Level actions"_str, rstd::move(actions)) });
         });
 }
 
@@ -196,12 +192,10 @@ auto level_content(cx::Borrowed<LevelRows> rows, state::ValueSnapshot<Vec<Level>
 
             auto title = rstd::format("Levels {:04}-{:04}", section + 1, end);
             auto key = cx::Key{title.as_str()};
-            list.sticky_header({.key = Some(rstd::move(key))}, [title = rstd::move(title)] {
-                return cx::Stack{label(title.as_str(), 13, foreground, true)}
-                    .style(NodeStyleBuilder{}.background(field_surface).radius(6).build())
-                    .align_x(Alignment::Stretch)
-                    .height(section_header_height)
-                    .padding(8);
+            list.sticky_header({ .key = Some(rstd::move(key)) }, [title = rstd::move(title)] {
+                return cx::Stack { label(title.as_str(), 13, foreground, true) }
+                    .style(NodeStyleBuilder {}.background(field_surface).radius(6).build())
+                    .modifier(cx::Modifier {}.width(cx::Fill).height(section_header_height).padding(8));
             });
             auto level_at = [levels, items = visible.to_const(), first_match](Index index) {
                 return levels.value()[usize((*items)[first_match + usize(index)].model)];
@@ -259,9 +253,12 @@ auto mode_button(cx::Borrowed<LevelRows> rows, LevelMode current, LevelMode targ
     properties.label = String::make(title);
     properties.checked = Some(bool(active));
     const auto appearance = ButtonStyleBuilder{}.normal(white(0)).focused(white(0)).pressed(pressed_surface).radius(6).build();
-    auto button = finished_button(button_label(title, active ? foreground : muted),
-                                  [rows, target] { rows->mode.set(target).unwrap(); }, appearance, false)
-                      .style(NodeStyleBuilder{}.width(segment_width).height(segment_height).build());
+    auto button = finished_button(button_label(title, active ? foreground : muted), [rows, target] {
+                      rows->mode.set(target).unwrap();
+                  },
+                                  appearance,
+                                  false)
+                      .modifier(cx::Modifier {}.size(segment_width, segment_height));
     return cx::with_semantics(rstd::move(button), rstd::move(properties));
 }
 
@@ -280,16 +277,18 @@ auto mode_switch(cx::Borrowed<LevelRows> rows, LevelMode mode) -> cx::Element {
         return Ok(empty {});
     });
     auto highlight = cx::native(LayoutKind::Leaf)
-                         .style(NodeStyleBuilder{}.width(segment_width).height(segment_height).background(selected_surface)
-                                    .radius(6).hit_test_visible(false).build())
+                         .style(NodeStyleBuilder {}.background(selected_surface).radius(6).build())
+                         .hit_test_visible(false)
+                         .modifier(cx::Modifier {}.size(segment_width, segment_height))
                          .reference(indicator);
     auto buttons = cx::Row{
         mode_button(rows, mode, LevelMode::List, "List"_str),
         mode_button(rows, mode, LevelMode::Grid, "Grid"_str),
     }.hit_self(false);
     return cx::Stack { rstd::move(highlight), rstd::move(buttons) }
-        .style(NodeStyleBuilder{}.height(segment_height + 2 * segment_inset).padding(segment_inset)
-                   .background(panel_surface).radius(10).hit_self(false).build());
+        .style(NodeStyleBuilder {}.background(panel_surface).radius(10).build())
+        .hit_self(false)
+        .modifier(cx::Modifier {}.height(segment_height + 2 * segment_inset).padding(segment_inset));
 }
 
 auto level_search(const TextEdit &model) -> cx::Element {
@@ -301,15 +300,8 @@ auto level_search(const TextEdit &model) -> cx::Element {
     appearance.composition = muted;
     appearance.selection = selected_surface;
     constexpr Scalar radius = 8;
-    auto field = cx::basic_text_field(model, {.appearance = appearance,
-                                              .placeholder = String::make("Find a level"_str),
-                                              .semantic_label = String::make("Find a level"_str),
-                                              .input_action = TextInputAction::Search})
-                     .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(40).build());
-    return rstd::move(field).modifier(cx::Modifier {}
-        .then(ControlFinish { .radius = Some(Scalar(radius)) })
-        .background(panel_surface, radius)
-        .padding(10));
+    return cx::basic_text_field(model, { .appearance = appearance, .placeholder = String::make("Find a level"_str), .semantic_label = String::make("Find a level"_str), .input_action = TextInputAction::Search })
+        .modifier(cx::Modifier {}.width(cx::Fill).height(40).then(ControlFinish { .radius = Some(Scalar(radius)) }).background(panel_surface, radius).padding(10));
 }
 
 [[vui::compose]]
@@ -343,42 +335,42 @@ auto level_view(cx::Borrowed<LevelRows> rows, String filter) -> cx::Element {
                     [state, lazy = content.lazy, matches = content.matches]() mutable {
                         jump_levels(state, lazy, matches->as_slice());
                     },
-                    button_style(), false)
-                    .style(NodeStyleBuilder{}.width(100).height(38).vertical(Alignment::Center).enabled(can_jump).build());
-    auto spacer = cx::Stack{}.weight(1).hit_self(false);
-    auto toolbar = cx::Row{mode_switch(rows, mode), rstd::move(spacer), rstd::move(jump)}
-                       .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build())
-                       .gap(4);
+                    button_style(),
+                    false)
+                    .style(NodeStyleBuilder {}.enabled(can_jump).build())
+                    .modifier(cx::Modifier {}.size(100, 38));
+    auto spacer = cx::Stack {}.hit_self(false);
+    auto toolbar = cx::row({ .gap = 4, .align = cx::Align::Center }, { mode_switch(rows, mode), cx::row_item({ .weight = 1 }, rstd::move(spacer)), rstd::move(jump) })
+                       .hit_self(false)
+                       .modifier(cx::Modifier {}.width(cx::Fill));
 
     const cx::LazyOptions options{.state = state, .spacing = 4, .cross_spacing = 6, .estimated_extent = 48};
     auto viewport = mode == LevelMode::Grid
                         ? cx::lazy_vertical_grid(cx::GridCells::adaptive(190), options, rstd::move(content.lazy))
                         : cx::lazy_column(options, rstd::move(content.lazy));
-    viewport = rstd::move(viewport).style(fill().build()).reference(view).weight(1);
+    viewport = rstd::move(viewport).modifier(fill_size()).reference(view);
 
     auto thumb_surface = cx::native(LayoutKind::Leaf)
-                            .style(NodeStyleBuilder{}.width(scrollbar_thumb_width).horizontal(Alignment::Center)
-                                       .vertical(Alignment::Stretch).background(muted).radius(scrollbar_thumb_width / 2)
-                                       .hit_test_visible(false).build());
-    auto thumb = cx::Stack { rstd::move(thumb_surface) }.hit_self(false);
+                             .style(NodeStyleBuilder {}.background(muted).radius(scrollbar_thumb_width / 2).build())
+                             .hit_test_visible(false)
+                             .modifier(cx::Modifier {}.width(scrollbar_thumb_width).height(cx::Fill));
+    auto thumb = cx::stack({ .align = { .x = cx::Align::Center } }, { rstd::move(thumb_surface) }).hit_self(false);
     auto scrollbar = control_finish(
         cx::scrollbar(rstd::move(thumb),
-                      {.axis = ScrollbarAxis::Vertical, .minimum_handle = 36, .focus_on_press = false})
-            .style(NodeStyleBuilder{}
-                       .width(scrollbar_width)
-                       .vertical(Alignment::Stretch)
-                       .radius(scrollbar_width / 2)
-                       .visible(has_matches)
-                       .build())
+                      { .axis = ScrollbarAxis::Vertical, .minimum_handle = 36, .focus_on_press = false })
+            .style(NodeStyleBuilder {}.radius(scrollbar_width / 2).visible(has_matches).build())
+            .modifier(cx::Modifier {}.width(scrollbar_width).height(cx::Fill))
             .reference(rail),
         false);
-    auto body = cx::Row{rstd::move(viewport), rstd::move(scrollbar)}.style(fill().hit_self(false).build()).gap(4);
+    auto body = cx::row({ .gap = 4 }, { cx::row_item({ .weight = 1 }, rstd::move(viewport)), rstd::move(scrollbar) }).hit_self(false).modifier(fill_size());
     auto empty = label("No matching levels"_str, 14, muted)
-                     .style(label_style().horizontal(Alignment::Center).visible(!has_matches).build());
-    auto list_panel = glass(LayoutKind::Stack, cx::elements({rstd::move(body), rstd::move(empty)}), {.opacity = .74f})
-                          .style(fill().padding(6).radius(panel_radius).hit_self(false).build())
-                          .weight(1);
-    return cx::Column{rstd::move(toolbar), rstd::move(list_panel)}.style(fill().hit_self(false).build()).gap(10);
+                     .style(label_style().visible(!has_matches).build());
+    auto overlay = cx::stack({ .modifier = fill_size(), .align = { .x = cx::Align::Center, .y = cx::Align::Center }, .hit_test_visible = false }, { rstd::move(empty) });
+    auto list_panel = glass(LayoutKind::Stack, cx::elements({ rstd::move(body), rstd::move(overlay) }), { .opacity = .74f })
+                          .style(NodeStyleBuilder {}.radius(panel_radius).build())
+                          .hit_self(false)
+                          .modifier(fill_size().padding(6));
+    return cx::column({ .gap = 10 }, { rstd::move(toolbar), cx::column_item({ .weight = 1 }, rstd::move(list_panel)) }).hit_self(false).modifier(fill_size());
 }
 } // namespace
 
@@ -388,8 +380,8 @@ auto lists(cx::Borrowed<LevelRows> rows) -> cx::Element {
     auto filter = String::make(search.value().text.text().trim());
     filter.as_mut_str().make_ascii_lowercase();
     auto content = level_view(rows, rstd::move(filter));
-    return cx::Column{level_search(rows->search), rstd::move(content).weight(1)}
-        .style(fill().hit_self(false).build())
-        .gap(10);
+    return cx::column({ .gap = 10 }, { level_search(rows->search), cx::column_item({ .weight = 1 }, rstd::move(content)) })
+        .hit_self(false)
+        .modifier(fill_size());
 }
 } // namespace examples::gallery::detail

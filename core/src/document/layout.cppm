@@ -17,6 +17,27 @@ enum class MeasureMode : unsigned char { Normal,
                                          MaxWidth,
                                          MaxHeight };
 
+inline auto query_axis(MeasureMode mode) -> Option<IntrinsicAxis> {
+    if (mode == MeasureMode::MaxWidth)
+        return Some(IntrinsicAxis::Width);
+    if (mode == MeasureMode::MaxHeight)
+        return Some(IntrinsicAxis::Height);
+    return None();
+}
+inline auto query_mode(IntrinsicAxis axis) -> MeasureMode {
+    return axis == IntrinsicAxis::Width ? MeasureMode::MaxWidth : MeasureMode::MaxHeight;
+}
+inline auto query_limits(LayoutConstraints limits, IntrinsicAxis axis) -> LayoutConstraints {
+    if (axis == IntrinsicAxis::Width) {
+        limits.min_width = 0;
+        limits.max_width = None();
+    } else {
+        limits.min_height = 0;
+        limits.max_height = None();
+    }
+    return limits;
+}
+
 class DocumentPadding {
     struct Entry {
         Rc<Entry> parent;
@@ -84,7 +105,35 @@ struct DocumentMeasureContext : Base {
 };
 
 struct DocumentModifierMeasure : DocumentMeasureContext<ModifierMeasureContext> {
-    using DocumentMeasureContext::DocumentMeasureContext;
+    MeasureMode mode;
+    bool called {};
+    DocumentModifierMeasure(DocumentPadding &environment, MeasureMode pass)
+        : DocumentMeasureContext(environment), mode(pass) {}
+    virtual auto next_modifier(LayoutConstraints constraints, MeasureMode pass) -> Result<Size, UiError> = 0;
+    auto intrinsic_axis() const -> Option<IntrinsicAxis> override { return query_axis(mode); }
+    auto query_content(IntrinsicAxis axis, LayoutConstraints limits) -> Result<Scalar, UiError> override {
+        if (called || !limits.valid() || axis > IntrinsicAxis::Height) {
+            error = Some(UiError::InvalidValue);
+            return Err(*error);
+        }
+        // Queries may depend on consumed padding even when the final measure doesn't.
+        reads_padding = true;
+        auto result = next_modifier(query_limits(limits, axis), query_mode(axis));
+        if (!result)
+            return Err(result.unwrap_err());
+        return Ok(Scalar(axis == IntrinsicAxis::Width ? result->width : result->height));
+    }
+    auto measure_content(LayoutConstraints limits) -> Result<Size, UiError> override {
+        if (called || !limits.valid()) {
+            error = Some(UiError::InvalidValue);
+            return Err(*error);
+        }
+        called = true;
+        auto result = next_modifier(limits, mode);
+        if (result.is_err())
+            error = Some(result.unwrap_err());
+        return result;
+    }
     auto measure_content_consuming(LayoutConstraints limits, Insets value) -> Result<Size, UiError> override {
         const auto prior = consumed_window_insets();
         const auto total = prior + value;
@@ -97,11 +146,6 @@ struct DocumentModifierMeasure : DocumentMeasureContext<ModifierMeasureContext> 
         DocumentPaddingScope scope(padding, padding.extend(None(), total));
         return measure_content(limits);
     }
-};
-
-struct DocumentCrossAlignment {
-    Option<Alignment> horizontal, vertical;
-    auto operator==(const DocumentCrossAlignment &) const -> bool = default;
 };
 
 class DocumentLayoutDiagnostics {

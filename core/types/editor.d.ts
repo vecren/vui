@@ -45,7 +45,7 @@ declare module "vui" {
     /** In multiline fields this enables Enter to submit and Shift+Enter to insert a newline. */
     onSubmit?: () => void
   }
-  export interface TextFieldProps extends LayoutProps, TextFieldInputProps {
+  export interface TextFieldProps extends RootProps, TextFieldInputProps {
     family?: string
     size?: number
     /** Logical line height for both layout and the minLines/maxLines viewport. */

@@ -133,19 +133,14 @@ struct EffectPainter {
 auto effect_canvas(Scalar width) -> cx::Element {
     const auto extent = rstd::cmp::max(Scalar(0), rstd::min(preview_width, width));
     auto caption = [extent](ref<str> text) {
-        return cx::Stack{label(text, 14, muted).style(label_style().horizontal(Alignment::Center).build())}.style(
-            NodeStyleBuilder{}.width(extent / 2).build());
+        return cx::stack({ .modifier = cx::Modifier {}.width(extent / 2), .align = { .x = cx::Align::Center } }, { label(text, 14, muted) });
     };
     auto artwork = cx::native(LayoutKind::Leaf)
-                       .style(NodeStyleBuilder{}
-                                  .width(extent)
-                                  .height(extent / preview_width * panel_height)
-                                  .hit_test_visible(false)
-                                  .build())
-                       .behavior(EffectPainter{});
-    auto preview = cx::Column{cx::Row{caption("Texture"_str), caption("Backdrop"_str)}, rstd::move(artwork)}
-                       .style(NodeStyleBuilder{}.width(extent).horizontal(Alignment::Center).build())
-                       .gap(8);
-    return cx::Stack{rstd::move(preview)}.style(fill().hit_self(false).build());
+                       .hit_test_visible(false)
+                       .modifier(cx::Modifier {}.width(extent).height(extent / preview_width * panel_height))
+                       .behavior(EffectPainter {});
+    auto preview = cx::column({ .gap = 8 }, { cx::Row { caption("Texture"_str), caption("Backdrop"_str) }, rstd::move(artwork) })
+                       .modifier(cx::Modifier {}.width(extent));
+    return cx::stack({ .align = { .x = cx::Align::Center } }, { rstd::move(preview) }).hit_self(false).modifier(fill_size());
 }
 } // namespace examples::gallery::detail

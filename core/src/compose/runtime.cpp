@@ -3,6 +3,7 @@ import :inputs;
 import :modifier.chain;
 import :types;
 import :runtime;
+import :locale;
 import :element;
 import :statistics;
 using namespace rstd::prelude;
@@ -1079,6 +1080,8 @@ static auto refresh_subtree(ComposeInstance &group) -> bool {
                 return;
         reads.push(LocalRead(read));
     };
+    if (!data.precompose && group.layout_locale)
+        append(*group.layout_locale);
     if (!data.precompose && group.scope)
         for (const auto &read : group.scope->local_reads)
             append(read);
@@ -1222,6 +1225,8 @@ auto CompositionRuntime::commit(ComposeDraft &draft, MemoryVector<OldScope> &old
         }
     }
     instance.element = draft.element;
+    instance.layout_locale = rstd::move(draft.layout_locale);
+    instance.rtl = draft.rtl;
     instance.native = rstd::move(draft.native);
     instance.attached.clear();
     for (auto &behavior : draft.attached) {
@@ -2481,6 +2486,10 @@ void ComposeBuild::trace_lazy_slot(const SubcomposeSlot &slot, const ComposeDraf
     trace_.lazy_slots.push(rstd::move(entry));
 }
 
+static auto same_item(const ElementData &a, const ElementData &b) -> bool {
+    return a.item.get() == b.item.get() || (a.item && b.item && *a.item == *b.item);
+}
+
 auto ComposeBuild::stage_child(ComposeDraft &draft, const Element &declaration, Rc<ComposeInstance> old, usize position,
                                bool force, bool subcomposed, const CompositionEnvironment &environment,
                                SavedScopeCursor saved, Vec<ComposeRoot> &descendants, Vec<ComposeRoot> &overlays,
@@ -2497,8 +2506,9 @@ auto ComposeBuild::stage_child(ComposeDraft &draft, const Element &declaration, 
     const bool shared = old && &child == &element_data(old->element);
     const bool retained = shared && child.reuse_when_shared && !draft.promoted && !old->detached && !saved.item &&
                           !saved.read_only && !old->saveable_read_only;
-    const bool child_force = subcomposed ? !shared || draft.promoted
-                                         : (force && !retained) || (old && old->subcompose_index && !shared);
+    const bool edge_changed = item_scope_.changed || (old && !same_item(child, element_data(old->element)));
+    const bool child_force = edge_changed || (subcomposed ? !shared || draft.promoted
+                                                          : (force && !retained) || (old && old->subcompose_index && !shared));
     if (old && !child_force && (shared || (child.precompose == element_data(old->element).precompose && child.retain_native == element_data(old->element).retain_native && child.premeasure == element_data(old->element).premeasure && compatible(child, element_data(old->element)))) &&
         !needs_visit(*old, environment)) {
         auto claimed = claim_reused(old);
@@ -2543,6 +2553,13 @@ auto ComposeBuild::stage_child(ComposeDraft &draft, const Element &declaration, 
 auto ComposeBuild::route_children(ComposeDraft &draft, Vec<ComposeRoot> roots, Vec<ComposeRoot> overlays)
     -> ComposeResult<empty> {
     const auto &data = element_data(draft.element);
+    if (data.item && data.kind != ElementKind::Native && data.kind != ElementKind::Custom &&
+        (roots.len() != usize(1) || data.overlay == OverlayRole::Portal)) {
+        auto error = ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue));
+        error.operation = String::make("layout item requires exactly one direct layout root"_str);
+        error.source = data.source;
+        return Err(rstd::move(error));
+    }
     if (data.kind == ElementKind::Observer) {
         if (!roots.is_empty() || !overlays.is_empty() || draft.output)
             return Err(ComposeError(ComposeStage::Type));
@@ -2844,7 +2861,8 @@ auto ComposeBuild::evaluate_call(ComposeDraft &draft, bool &force, const Composi
     return Ok(empty {});
 }
 
-auto ComposeBuild::prepare_output(ComposeDraft &draft, bool force, Vec<Element> &children) -> ComposeResult<empty> {
+auto ComposeBuild::prepare_output(ComposeDraft &draft, bool force, Vec<Element> &children,
+                                  const CompositionEnvironment &environment) -> ComposeResult<empty> {
     const auto &data = element_data(draft.element);
     if (data.kind != ElementKind::Custom)
         for (const auto &child : data.children)
@@ -2861,13 +2879,23 @@ auto ComposeBuild::prepare_output(ComposeDraft &draft, bool force, Vec<Element> 
         children[usize()] = modified.unwrap();
     }
     if (data.kind == ElementKind::Native) {
-        if (force || draft.fresh) {
-            auto node = draft.fresh ? edit.create(data.layout, data.style) : edit.existing(*draft.instance->id);
+        const bool container = data.layout == LayoutKind::Row || data.layout == LayoutKind::Column || data.layout == LayoutKind::Stack;
+        if (container)
+            draft.rtl = layout_direction_rtl(environment, draft.layout_locale);
+        if (force || draft.fresh || draft.rtl != draft.instance->rtl) {
+            auto style = data.style;
+            if (container)
+                style.container.rtl = draft.rtl;
+            auto node = draft.fresh ? edit.create(data.layout, style) : edit.existing(*draft.instance->id);
             draft.node = Some(node);
-            if (draft.fresh)
-                edit.style(node, data.style);
-            else
-                edit.style(node, NodeStylePatch::difference(element_data(draft.instance->element).style, data.style));
+            if (draft.fresh) {
+                edit.style(node, style);
+            } else {
+                auto previous = element_data(draft.instance->element).style;
+                if (container)
+                    previous.container.rtl = draft.instance->rtl;
+                edit.style(node, NodeStylePatch::difference(previous, style));
+            }
             if (data.text.is_some()) {
                 if (draft.fresh)
                     edit.text(node, UiTextValue(*data.text));
@@ -2908,7 +2936,8 @@ auto ComposeBuild::prepare_output(ComposeDraft &draft, bool force, Vec<Element> 
     return Ok(empty {});
 }
 
-auto ComposeBuild::prepare_bindings(ComposeDraft &draft, const CompositionEnvironment &environment) -> ComposeResult<empty> {
+auto ComposeBuild::prepare_bindings(ComposeDraft &draft, const CompositionEnvironment &environment,
+                                    const ItemScope &scope) -> ComposeResult<empty> {
     const auto &data = element_data(draft.element);
     if (!data.behaviors.is_empty() || !draft.instance->attached.is_empty())
         draft.modifier_environment = environment;
@@ -2916,7 +2945,7 @@ auto ComposeBuild::prepare_bindings(ComposeDraft &draft, const CompositionEnviro
     auto reconciled = reconcile_modifiers(draft, draft.instance->attached, data.behaviors.as_slice(), input_order);
     if (reconciled.is_err())
         return Err(reconciled.unwrap_err());
-    if (!draft.attached.is_empty() || !draft.instance->attached.is_empty()) {
+    if (scope.item || scope.changed || !draft.attached.is_empty() || !draft.instance->attached.is_empty()) {
         auto reading = acquire_read();
         if (reading.is_err())
             return Err(ComposeError(ComposeStage::Prepare, Some(reading.unwrap_err())));
@@ -2926,6 +2955,8 @@ auto ComposeBuild::prepare_bindings(ComposeDraft &draft, const CompositionEnviro
             draft.attached[i - usize(1)].element->modify_parent_data(parent_data);
         if (!draft.node)
             draft.node = Some(edit.existing(*draft.instance->id));
+        if (scope.item)
+            parent_data.merge(scope.item->data);
         edit.parent_data(*draft.node, rstd::move(parent_data));
         if (layout_drafting) {
             Vec<UiLayoutModifier> modifiers;
@@ -3052,7 +3083,8 @@ auto ComposeBuild::begin_reconcile(const Element &value, Rc<ComposeInstance> pre
     if (draft.promoted && (data.kind == ElementKind::Custom || previous->detached_parent))
         force = true;
     if (previous)
-        force |= data.retain_native != element_data(previous->element).retain_native ||
+        force |= relocating_movable || item_scope_.changed || !same_item(data, element_data(previous->element)) ||
+                 data.retain_native != element_data(previous->element).retain_native ||
                  data.premeasure != element_data(previous->element).premeasure ||
                  (previous->subcompose_index && !same_declaration);
     if (previous && !force && !draft.promoted && !needs_visit(*previous, environment)) {
@@ -3076,6 +3108,20 @@ auto ComposeBuild::begin_reconcile(const Element &value, Rc<ComposeInstance> pre
 auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> prior, bool forced,
                              CompositionEnvironment environment, SavedScopeCursor cursor)
     -> ComposeResult<Rc<ComposeDraft>> {
+    const auto &declaration = element_data(value);
+    if (declaration.item && (item_scope_.item || item_scope_.parent != declaration.item->parent ||
+                             declaration.overlay == OverlayRole::Portal || declaration.invalid)) {
+        auto error = ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue));
+        const auto role = declaration.item->parent == LayoutKind::Row ? "RowItem"_str : declaration.item->parent == LayoutKind::Column ? "ColumnItem"_str
+                                                                                                                                       : "StackItem"_str;
+        const auto parent = item_scope_.parent == LayoutKind::Row ? "Row"_str : item_scope_.parent == LayoutKind::Column ? "Column"_str
+                                                                            : item_scope_.parent == LayoutKind::Stack    ? "Stack"_str
+                                                                                                                         : "non-container"_str;
+        error.operation = rstd::format("invalid or nested {} under {}", role, parent);
+        error.source = declaration.source;
+        return Err(rstd::move(error));
+    }
+    const auto *previous_parent = prior.get();
     auto started = begin_reconcile(value, rstd::move(prior), forced, environment, cursor);
     if (started.is_err())
         return Err(started.unwrap_err());
@@ -3085,6 +3131,18 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> prior, bool forc
     auto &draft = *plan.get();
     const auto *previous = draft.fresh ? nullptr : draft.instance.get();
     const auto &data = element_data(draft.element);
+    struct RestoreScope {
+        ItemScope &target;
+        ItemScope saved;
+        ~RestoreScope() { target = saved; }
+    } restore { item_scope_, item_scope_ };
+    auto scope = item_scope_;
+    if (data.item)
+        scope.item = data.item.get();
+    if (previous && (previous_parent != previous || !same_item(data, element_data(previous->element))))
+        scope.changed = true;
+    const bool native = data.kind == ElementKind::Native || data.kind == ElementKind::Custom;
+    item_scope_ = native ? ItemScope { data.layout } : scope;
     const bool same_declaration = previous && &data == &element_data(previous->element);
     const InvalidationRoute *route = nullptr;
     if (same_declaration)
@@ -3143,7 +3201,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> prior, bool forc
         if (data.precompose)
             return Ok(rstd::move(plan));
     } else {
-        auto prepared = prepare_output(draft, force, children);
+        auto prepared = prepare_output(draft, force, children, environment);
         if (prepared.is_err())
             return Err(prepared.unwrap_err());
     }
@@ -3175,7 +3233,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> prior, bool forc
     if (replaced.is_err())
         return Err(replaced.unwrap_err());
     if (data.kind == ElementKind::Native || data.kind == ElementKind::Custom) {
-        auto bindings = prepare_bindings(draft, environment);
+        auto bindings = prepare_bindings(draft, environment, scope);
         if (bindings.is_err())
             return Err(bindings.unwrap_err());
     }

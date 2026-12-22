@@ -2537,7 +2537,7 @@ class LazyRuntime {
         auto constraints = item_constraints(index, *cell);
         if (constraints.is_err())
             return None();
-        return Some(LayoutConstraints { constraints->max_width, constraints->max_height });
+        return Some(*constraints);
     }
 
     auto saved_item(Element item, const Key &key) const -> Element {
@@ -2555,7 +2555,8 @@ class LazyRuntime {
         const auto minimum = horizontal_ ? limits.min_height : limits.min_width;
         const auto requested_cross = cross_limit ? *cross_limit : minimum;
         const auto available = larger(0, requested_cross - cross_start() - cross_end());
-        const auto parent_bounds = grid_ ? None<LayoutConstraints>() : context.parent_viewport_constraints();
+        const auto viewport = context.parent_viewport_constraints();
+        const auto parent_bounds = grid_ ? None<LayoutConstraints>() : viewport;
         if (!geometry_ready_ || cross_ != available || cross_bounded_ != cross_limit.is_some() ||
             parent_bounds_ != parent_bounds ||
             (has_main_axis_fill_ && previous_main_padding != start_padding() + end_padding())) {
@@ -2643,7 +2644,8 @@ class LazyRuntime {
         if (!cross_limit)
             for (const auto &placement : placements_)
                 across = larger(across, placement.cross + cross_start() + cross_end());
-        return Ok(size(extent_, across));
+        const auto minimum_extent = viewport ? (horizontal_ ? viewport->min_width : viewport->min_height) : 0;
+        return Ok(size(larger(extent_, minimum_extent), across));
     }
 
     auto arrange_inactive(LayoutArrangeContext &context) -> Result<empty, UiError> {
@@ -2665,7 +2667,7 @@ struct LazyLayout {
     Rc<LazyRuntime> runtime;
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
         if (context.measuring_intrinsics())
-            return Err(UiError::InvalidValue);
+            return Err(UiError::UnsupportedIntrinsic);
         return runtime.get()->measure(context, limits);
     }
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
@@ -2752,6 +2754,36 @@ struct LazyElement {
     }
 };
 
+struct LazySlotLayout {
+    auto operator==(const LazySlotLayout &) const -> bool = default;
+    auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {
+        return Ok(context.layout_adapter(previous, style, *this));
+    }
+    auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
+        // Items using with_constraints need the exact grid and viewport minima.
+        Size size { limits.min_width, limits.min_height };
+        for (usize i {}; i < context.child_count(); ++i) {
+            auto root = context.measure_child(i, limits);
+            if (!root)
+                return Err(root.unwrap_err());
+            size.width = larger(size.width, root->width);
+            size.height = larger(size.height, root->height);
+        }
+        return Ok(size);
+    }
+    auto arrange(LayoutArrangeContext &context, Size) -> Result<empty, UiError> {
+        for (usize i {}; i < context.child_count(); ++i) {
+            auto root = context.desired_child(i);
+            if (!root)
+                return Err(root.unwrap_err());
+            auto placed = context.arrange_child(i, { 0, 0, root->width, root->height });
+            if (!placed)
+                return placed;
+        }
+        return Ok(empty {});
+    }
+};
+
 auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &content, const LazySlot &slot,
                        rstd::source_location source) -> Element {
     Vec<Element> contents;
@@ -2784,7 +2816,7 @@ auto make_lazy_wrapper(const Rc<LazyRuntime> &runtime, const LazyContent &conten
             item = runtime->saved_item(rstd::move(item), *slot.saved_key);
         contents.push(rstd::move(item));
     }
-    auto wrapper = stack(rstd::move(contents), source).key(Key(slot.id));
+    auto wrapper = element(LazySlotLayout {}, rstd::move(contents), source).key(Key(slot.id));
     if (slot.kind != LazySlot::Kind::Spare) {
         auto data = make_composition_rc<ElementData>(element_data(wrapper));
         data.get()->locals.push(lazy_parent_pin.provides(runtime->pin_context(runtime, slot.key)));
@@ -2843,12 +2875,7 @@ static auto make_lazy_layout(LazyOptions options, LazyContent content, bool hori
     auto body = element(LazyElement { rstd::move(runtime), content, options, horizontal, grid, masonry, rstd::move(state), rstd::move(parent_pin) },
                         {},
                         source);
-    auto style = NodeStyleBuilder {};
-    if (horizontal)
-        style.horizontal(Alignment::Stretch);
-    else
-        style.vertical(Alignment::Stretch);
-    auto body_style = style.build();
+    NodeStyle body_style;
     body_style.retain_draw_children = true;
     auto actions = semantics_action_mask(SemanticsAction::Focus);
     if (options.user_scroll_enabled)
@@ -2860,7 +2887,8 @@ static auto make_lazy_layout(LazyOptions options, LazyContent content, bool hori
         collection.rows = Some(horizontal ? Index(1) : content.count());
         collection.columns = Some(horizontal ? content.count() : Index(1));
     }
-    auto viewport = scroll_view(rstd::move(body).style(body_style), scroll, source);
+    auto viewport = scroll_view(rstd::move(body).style(body_style), scroll, source)
+                        .modifier(horizontal ? Modifier {}.width(Fill) : Modifier {}.height(Fill));
     if (reference)
         viewport = rstd::move(viewport).reference(rstd::move(*reference));
     return with_semantics(

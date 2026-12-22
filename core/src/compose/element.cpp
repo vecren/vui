@@ -41,7 +41,7 @@ ElementData::ElementData() = default;
 ElementData::~ElementData() = default;
 
 ElementData::ElementData(const ElementData &other)
-    : kind(other.kind), layout(other.layout), style(other.style),
+    : kind(other.kind), layout(other.layout), style(other.style), item(other.item),
       key(other.key.is_some() ? Some(Key(*other.key)) : None<Key>()),
       identity(other.identity.is_some() ? Some(CallIdentity(*other.identity)) : None<CallIdentity>()),
       text(other.text.is_some() ? Some(UiTextValue(*other.text)) : None<UiTextValue>()),
@@ -124,90 +124,8 @@ auto Element::style(NodeStyle value) && -> Element {
 template <ModifierKind Kind, class T, class Style>
 auto Element::with_style_field(T Style::*field, T value) && -> Element {
     return rstd::move(*this).with_style_update<Kind>([&](NodeStyle &style) {
-        if constexpr (rstd::mtp::same_as<Style, LinearLayoutOptions>)
-            style.layout.linear.*field = rstd::move(value);
-        else if constexpr (rstd::mtp::same_as<Style, LayoutStyle>)
-            style.layout.*field = rstd::move(value);
-        else
-            style.*field = rstd::move(value);
+        style.*field = rstd::move(value);
     });
-}
-
-auto Element::layout(LayoutStyle value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::Layout>(&NodeStyle::layout, rstd::move(value));
-}
-
-auto Element::linear_layout(LinearLayoutOptions value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::LinearLayout>(&LayoutStyle::linear, rstd::move(value));
-}
-
-auto Element::arrangement(MainAxisArrangement value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::Arrangement>(&LinearLayoutOptions::arrangement, value);
-}
-
-auto Element::cross_axis_alignment(Option<Alignment> value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::CrossAxisAlignment>(
-        &LinearLayoutOptions::cross_axis_alignment,
-        value);
-}
-
-auto Element::weight(Scalar value, bool fill) && -> Element {
-    return rstd::move(*this).with_style_update<ModifierKind::Weight>([&](NodeStyle &style) {
-        style.layout.weight = value;
-        style.layout.weight_fill = fill;
-    });
-}
-
-auto Element::width(Option<Scalar> value) && -> Element {
-    return rstd::move(*this).with_style_update<ModifierKind::Width>([&](NodeStyle &style) {
-        style.layout.width = value;
-        style.layout.intrinsic_width = IntrinsicSize::Auto;
-    });
-}
-
-auto Element::width(IntrinsicSize value) && -> Element {
-    return rstd::move(*this).with_style_update<ModifierKind::Width>([&](NodeStyle &style) {
-        style.layout.width = None();
-        style.layout.intrinsic_width = value;
-    });
-}
-
-auto Element::height(Option<Scalar> value) && -> Element {
-    return rstd::move(*this).with_style_update<ModifierKind::Height>([&](NodeStyle &style) {
-        style.layout.height = value;
-        style.layout.intrinsic_height = IntrinsicSize::Auto;
-    });
-}
-
-auto Element::height(IntrinsicSize value) && -> Element {
-    return rstd::move(*this).with_style_update<ModifierKind::Height>([&](NodeStyle &style) {
-        style.layout.height = None();
-        style.layout.intrinsic_height = value;
-    });
-}
-
-auto Element::min_width(Scalar value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::MinWidth>(&LayoutStyle::min_width, value);
-}
-
-auto Element::min_height(Scalar value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::MinHeight>(&LayoutStyle::min_height, value);
-}
-
-auto Element::max_width(Option<Scalar> value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::MaxWidth>(&LayoutStyle::max_width, value);
-}
-
-auto Element::max_height(Option<Scalar> value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::MaxHeight>(&LayoutStyle::max_height, value);
-}
-
-auto Element::align_x(Alignment value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::AlignX>(&LayoutStyle::horizontal, value);
-}
-
-auto Element::align_y(Alignment value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::AlignY>(&LayoutStyle::vertical, value);
 }
 
 auto Element::background(Color value) && -> Element {
@@ -220,14 +138,6 @@ auto Element::hit_self(bool value) && -> Element {
 
 auto Element::hit_test_visible(bool value) && -> Element {
     return rstd::move(*this).with_style_field<ModifierKind::HitTestVisible>(&NodeStyle::hit_test_visible, value);
-}
-
-auto Element::gap(Scalar value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::Gap>(&LayoutStyle::gap, value);
-}
-
-auto Element::padding(Scalar value) && -> Element {
-    return rstd::move(*this).with_style_field<ModifierKind::Padding>(&LayoutStyle::padding, value);
 }
 
 auto Element::format(TextFormat value) && -> Element {
@@ -375,45 +285,42 @@ auto native(LayoutKind kind, Vec<Element> children, rstd::source_location source
 }
 
 namespace {
-template <class T>
-struct ChildPlacement {
-    struct Node {};
-    const ParentDataKey<T> *key;
-    T value;
-    auto create() const -> ComposeResult<Node> { return Ok(Node {}); }
-    auto update(Node &, BehaviorContext &) const -> ComposeResult<empty> { return Ok(empty {}); }
-    auto operator==(const ChildPlacement &) const -> bool = default;
-    void modify_parent_data(ParentData &data) const {
-        // Parent data is collected inside-out. The last scoped request wins.
-        if (!data.get(*key))
-            data.set(*key, T(value));
+auto alignment(Align value) -> Alignment {
+    switch (value) {
+    case Align::Start:
+        return Alignment::Start;
+    case Align::Center:
+        return Alignment::Center;
+    case Align::End:
+        return Alignment::End;
     }
-};
+    return static_cast<Alignment>(-1);
+}
 
-struct ChildWeight : ChildPlacement<Scalar> {
-    const ParentDataKey<bool> *fill_key;
-    bool fill;
-    auto operator==(const ChildWeight &) const -> bool = default;
-    void modify_parent_data(ParentData &data) const {
-        if (!data.get(*key)) {
-            data.set(*key, value);
-            data.set(*fill_key, fill);
-        }
+auto item_alignment(ItemAlign axis) -> Option<Alignment> {
+    return axis.value ? Some(alignment(*axis.value)) : None<Alignment>();
+}
+
+auto linear_item(LayoutKind kind, LinearItemOptions options, Element child) -> Element {
+    ParentData data;
+    bool valid = true;
+    bool row = kind == LayoutKind::Row;
+    if (auto weight = options.weight.value) {
+        valid &= finite(*weight) && *weight > 0;
+        data.set(row ? row_child_weight : column_child_weight, *weight);
+        data.set(row ? row_child_weight_fill : column_child_weight_fill, options.weight.fill);
     }
-};
+    if (auto align = item_alignment(options.align)) {
+        valid &= valid_alignment(*align);
+        data.set(row ? row_child_alignment : column_child_alignment, *align);
+    }
+    return ElementAccess::item(rstd::move(child), kind, rstd::move(data), valid);
+}
 
-auto child_weight(const ParentDataKey<Scalar> &key, const ParentDataKey<bool> &fill_key, Scalar value, bool fill) -> Modifier {
-    require(finite(value) && value > 0, "child weight must be finite and positive"_str);
-    return Modifier {}.then(ChildWeight { { &key, value }, &fill_key, fill });
-}
-auto child_alignment(const ParentDataKey<Alignment> &key, Alignment value) -> Modifier {
-    require(valid_alignment(value), "invalid child alignment"_str);
-    return Modifier {}.then(ChildPlacement<Alignment> { &key, value });
-}
-auto describe_container(LayoutKind kind, const auto &options, LayoutStyle layout, MemoryVector<Element> children,
+auto describe_container(LayoutKind kind, const auto &options, ContainerOptions layout, MemoryVector<Element> children,
                         rstd::source_location source) -> Element {
     NodeStyle style;
-    style.layout = layout;
+    style.container = layout;
     style.hit_self = options.hit_self;
     style.hit_test_visible = options.hit_test_visible;
     return detail::apply_native_options(detail::native_with_children(kind, rstd::move(children), source),
@@ -423,26 +330,41 @@ auto describe_container(LayoutKind kind, const auto &options, LayoutStyle layout
 }
 }
 
-auto RowScope::weight(Scalar value, bool fill) const -> Modifier {
-    return child_weight(row_child_weight, row_child_weight_fill, value, fill);
+auto ElementAccess::item(Element child, LayoutKind parent, ParentData options, bool valid) -> Element {
+    auto result = rstd::move(child).owned();
+    auto &data = *result.data_.get();
+    data.invalid |= !valid || bool(data.item);
+    data.item = make_composition_rc<LayoutItem>(LayoutItem { parent, rstd::move(options) });
+    return result;
 }
-auto ColumnScope::weight(Scalar value, bool fill) const -> Modifier {
-    return child_weight(column_child_weight, column_child_weight_fill, value, fill);
+auto row_item(LinearItemOptions options, Element child) -> RowChild {
+    return linear_item(LayoutKind::Row, options, rstd::move(child));
 }
-auto RowScope::align(Alignment value) const -> Modifier { return child_alignment(row_child_alignment, value); }
-auto ColumnScope::align(Alignment value) const -> Modifier { return child_alignment(column_child_alignment, value); }
-auto StackScope::align(Alignment horizontal, Alignment vertical) const -> Modifier {
-    require(valid_alignment(horizontal) && valid_alignment(vertical), "invalid stack alignment"_str);
-    return Modifier {}.then(ChildPlacement<StackChildAlignment> { &stack_child_alignment, { horizontal, vertical } });
+auto column_item(LinearItemOptions options, Element child) -> ColumnChild {
+    return linear_item(LayoutKind::Column, options, rstd::move(child));
 }
+auto stack_item(StackItemOptions options, Element child) -> StackChild {
+    auto x = item_alignment(options.align.x), y = item_alignment(options.align.y);
+    bool valid = (!x || valid_alignment(*x)) && (!y || valid_alignment(*y));
+    ParentData data;
+    if (options.match_parent) {
+        valid &= !x && !y;
+        data.set(stack_child_match_parent, true);
+    } else if (x || y) {
+        data.set(stack_child_alignment, StackChildAlignment { x, y });
+    }
+    return ElementAccess::item(rstd::move(child), LayoutKind::Stack, rstd::move(data), valid);
+}
+
 auto detail::container_element(const RowOptions &options, MemoryVector<Element> children, rstd::source_location source) -> Element {
-    return describe_container(LayoutKind::Row, options, { .gap = options.gap, .linear = { options.arrangement, options.vertical } }, rstd::move(children), source);
+    return describe_container(LayoutKind::Row, options, { .gap = options.gap, .linear = { options.arrangement, Some(alignment(options.align)) } }, rstd::move(children), source);
 }
 auto detail::container_element(const ColumnOptions &options, MemoryVector<Element> children, rstd::source_location source) -> Element {
-    return describe_container(LayoutKind::Column, options, { .gap = options.gap, .linear = { options.arrangement, options.horizontal } }, rstd::move(children), source);
+    return describe_container(LayoutKind::Column, options, { .gap = options.gap, .linear = { options.arrangement, Some(alignment(options.align)) } }, rstd::move(children), source);
 }
 auto detail::container_element(const StackOptions &options, MemoryVector<Element> children, rstd::source_location source) -> Element {
-    return describe_container(LayoutKind::Stack, options, {}, rstd::move(children), source);
+    auto x = item_alignment(options.align.x), y = item_alignment(options.align.y);
+    return describe_container(LayoutKind::Stack, options, { .stack_alignment = { x.unwrap_or(Alignment::Start), y.unwrap_or(Alignment::Start) } }, rstd::move(children), source);
 }
 auto native(LayoutKind kind, NativeOptions options, Vec<Element> children, rstd::source_location source) -> Element {
     return detail::apply_native_options(native(kind, rstd::move(children), source), options.style, options.modifier, options.reference);
@@ -544,47 +466,6 @@ auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> Compose
         case ModifierKind::Style:
             value = rstd::move(value).style(modifier.style);
             break;
-        case ModifierKind::Layout:
-            value = rstd::move(value).layout(modifier.style.layout);
-            break;
-        case ModifierKind::LinearLayout:
-            value = rstd::move(value).linear_layout(modifier.style.layout.linear);
-            break;
-        case ModifierKind::Arrangement:
-            value = rstd::move(value).arrangement(modifier.style.layout.linear.arrangement);
-            break;
-        case ModifierKind::CrossAxisAlignment:
-            value = rstd::move(value).cross_axis_alignment(modifier.style.layout.linear.cross_axis_alignment);
-            break;
-        case ModifierKind::Weight:
-            value = rstd::move(value).weight(modifier.style.layout.weight, modifier.style.layout.weight_fill);
-            break;
-        case ModifierKind::Width:
-            value = modifier.style.layout.width ? rstd::move(value).width(modifier.style.layout.width)
-                                                : rstd::move(value).width(modifier.style.layout.intrinsic_width);
-            break;
-        case ModifierKind::Height:
-            value = modifier.style.layout.height ? rstd::move(value).height(modifier.style.layout.height)
-                                                 : rstd::move(value).height(modifier.style.layout.intrinsic_height);
-            break;
-        case ModifierKind::MinWidth:
-            value = rstd::move(value).min_width(modifier.style.layout.min_width);
-            break;
-        case ModifierKind::MinHeight:
-            value = rstd::move(value).min_height(modifier.style.layout.min_height);
-            break;
-        case ModifierKind::MaxWidth:
-            value = rstd::move(value).max_width(modifier.style.layout.max_width);
-            break;
-        case ModifierKind::MaxHeight:
-            value = rstd::move(value).max_height(modifier.style.layout.max_height);
-            break;
-        case ModifierKind::AlignX:
-            value = rstd::move(value).align_x(modifier.style.layout.horizontal);
-            break;
-        case ModifierKind::AlignY:
-            value = rstd::move(value).align_y(modifier.style.layout.vertical);
-            break;
         case ModifierKind::Background:
             value = rstd::move(value).background(modifier.style.background);
             break;
@@ -593,12 +474,6 @@ auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> Compose
             break;
         case ModifierKind::HitTestVisible:
             value = rstd::move(value).hit_test_visible(modifier.style.hit_test_visible);
-            break;
-        case ModifierKind::Gap:
-            value = rstd::move(value).gap(modifier.style.layout.gap);
-            break;
-        case ModifierKind::Padding:
-            value = rstd::move(value).padding(modifier.style.layout.padding);
             break;
         case ModifierKind::Format:
             value = rstd::move(value).format(modifier.text->format());

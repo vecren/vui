@@ -53,10 +53,6 @@ struct PhaseDecorationDescriptor {
     }
 };
 
-auto card(cx::Element value, cx::NodeRef target) -> cx::Element {
-    return rstd::move(value).width(234).height(158).max_height(158).reference(rstd::move(target));
-}
-
 struct Arrangement {
     bool reversed {}, show_last { true };
     auto operator==(const Arrangement &) const -> bool = default;
@@ -86,27 +82,25 @@ auto Screen() -> cx::Element {
         { theme::local_accent.provides(accent) },
         [phase, theme_choice, accent, dialog_shown, moved, order, is_moved, moving, is_dialog_shown]() -> cx::Element {
             const auto arrangement = order.get();
-            auto repeated = cx::row([&](cx::Children &children) {
-                                for (int id = 1; id <= 2; ++id) {
-                                    const auto group = cx::group(cx::Key { Serial(id) });
-                                    auto target = cx::node();
-                                    children.add(
-                                        cx::Stack { card(Counter(id, target), target) }
-                                            .behavior(PhaseDecorationDescriptor { phase.value() }));
-                                }
-                            })
-                                .gap(16);
-            auto keyed = cx::row([&](cx::Children &children) {
-                             for (int position = 0; position < 3; ++position) {
-                                 const auto id = arrangement.reversed ? 5 - position : 3 + position;
-                                 if (id != 5 || arrangement.show_last) {
-                                     const auto group = cx::group(cx::Key { Serial(id) });
-                                     auto target = cx::node();
-                                     children.add(card(Counter(id, target), target));
-                                 }
-                             }
-                         })
-                             .gap(16);
+            auto repeated = cx::row({ .gap = 16 }, [&](cx::Children &children) {
+                for (int id = 1; id <= 2; ++id) {
+                    const auto group = cx::group(cx::Key { Serial(id) });
+                    auto target = cx::node();
+                    children.add(
+                        cx::Stack { Counter(id, target, cx::Modifier {}.size(234, 158)) }
+                            .behavior(PhaseDecorationDescriptor { phase.value() }));
+                }
+            });
+            auto keyed = cx::row({ .gap = 16 }, [&](cx::Children &children) {
+                for (int position = 0; position < 3; ++position) {
+                    const auto id = arrangement.reversed ? 5 - position : 3 + position;
+                    if (id != 5 || arrangement.show_last) {
+                        const auto group = cx::group(cx::Key { Serial(id) });
+                        auto target = cx::node();
+                        children.add(Counter(id, target, cx::Modifier {}.size(234, 158)));
+                    }
+                }
+            });
             auto reverse_button = cx::button(
                                       action_label("Reverse"_str, theme::surface),
                                       [order] {
@@ -116,8 +110,7 @@ auto Screen() -> cx::Element {
                                           });
                                       },
                                       theme::button_style(true))
-                                      .width(112)
-                                      .height(36);
+                                      .modifier(cx::Modifier {}.size(112, 36));
             auto toggle_button = cx::button(
                                      action_label(arrangement.show_last ? "Hide 05"_str : "Show 05"_str),
                                      [order] {
@@ -127,8 +120,7 @@ auto Screen() -> cx::Element {
                                          });
                                      },
                                      theme::button_style())
-                                     .width(112)
-                                     .height(36);
+                                     .modifier(cx::Modifier {}.size(112, 36));
             auto phase_button = cx::button(
                                     theme::button_label("Shift"_str),
                                     [phase] {
@@ -137,7 +129,7 @@ auto Screen() -> cx::Element {
                                         });
                                     },
                                     theme::button_style())
-                                    .style(NodeStyleBuilder {}.width(80).height(34).build());
+                                    .modifier(cx::Modifier {}.size(80, 34));
             auto theme_button = cx::button(
                                     theme::button_label("Accent"_str),
                                     [theme_choice] {
@@ -146,33 +138,27 @@ auto Screen() -> cx::Element {
                                         });
                                     },
                                     theme::button_style())
-                                    .style(NodeStyleBuilder {}.width(80).height(34).build());
-            auto appearance = cx::Column {
-                label("Appearance"_str, 12, theme::muted),
-                cx::native(LayoutKind::Leaf).style(examples::block(172, 40, accent, 8)),
-                cx::Row { rstd::move(phase_button), rstd::move(theme_button) }.gap(12),
-            }
-                                  .style(examples::block(234, 158, theme::surface, 12))
-                                  .gap(9)
-                                  .padding(18);
+                                    .modifier(cx::Modifier {}.size(80, 34));
+            auto appearance = cx::column(
+                { .modifier = cx::Modifier {}.size(234, 158).background(theme::surface, 12).padding(18), .gap = 9 },
+                {
+                    label("Appearance"_str, 12, theme::muted),
+                    cx::native(LayoutKind::Leaf).style(examples::block(172, 40, accent, 8)),
+                    cx::row({ .gap = 12 }, { rstd::move(phase_button), rstd::move(theme_button) }),
+                });
             auto mobile = moving();
-            auto destinations = cx::Row {
-                cx::stack([&](cx::Children &children) {
-                    if (!is_moved)
-                        children.add(mobile);
-                })
-                    .style(examples::block(144, 52, theme::canvas, 8))
-                    .padding(8)
-                    .key(cx::Key { 1 }),
-                cx::column([&](cx::Children &children) {
-                    if (is_moved)
-                        children.add(mobile);
-                })
-                    .style(examples::block(144, 52, theme::canvas, 8))
-                    .padding(8)
-                    .key(cx::Key { 2 }),
-            }
-                                    .gap(16);
+            auto destinations = cx::row(
+                { .gap = 16 },
+                {
+                    cx::stack({ .modifier = cx::Modifier {}.size(144, 52).background(theme::canvas, 8).padding(8), .align = { .x = cx::Align::Center } }, [&](cx::Children &children) {
+                        if (!is_moved)
+                            children.add(mobile);
+                    }).key(cx::Key { 1 }),
+                    cx::column({ .modifier = cx::Modifier {}.size(144, 52).background(theme::canvas, 8).padding(8), .align = cx::Align::Center }, [&](cx::Children &children) {
+                        if (is_moved)
+                            children.add(mobile);
+                    }).key(cx::Key { 2 }),
+                });
             auto move_button = cx::button(
                                    theme::button_label("Move"_str),
                                    [moved] {
@@ -181,19 +167,14 @@ auto Screen() -> cx::Element {
                                        });
                                    },
                                    theme::button_style())
-                                   .style(NodeStyleBuilder {}.width(112).height(36).build());
+                                   .modifier(cx::Modifier {}.size(112, 36));
             auto open = cx::button(
                             theme::button_label("Open dialog"_str),
                             [dialog_shown] {
                                 return dialog_shown.set(true);
                             },
                             theme::button_style())
-                            .style(
-                                NodeStyleBuilder {}
-                                    .width(124)
-                                    .height(36)
-                                    .vertical(Alignment::Center)
-                                    .build());
+                            .modifier(cx::Modifier {}.size(124, 36));
             Vec<cx::Element> overlays;
             if (is_dialog_shown) {
                 auto close = cx::button(
@@ -202,54 +183,46 @@ auto Screen() -> cx::Element {
                                      return dialog_shown.set(false);
                                  },
                                  theme::button_style(true))
-                                 .style(NodeStyleBuilder {}.width(112).height(36).build());
-                auto panel = cx::Column {
-                    theme::label("Dialog"_str, 22, theme::ink, true),
-                    rstd::move(close),
-                }
-                                 .style(examples::block(320, 152, theme::surface, 12))
-                                 .padding(24)
-                                 .gap(24);
+                                 .modifier(cx::Modifier {}.size(112, 36));
+                auto panel = cx::column(
+                    { .modifier = cx::Modifier {}.size(320, 152).background(theme::surface, 12).padding(24), .gap = 24 },
+                    {
+                        theme::label("Dialog"_str, 22, theme::ink, true),
+                        rstd::move(close),
+                    });
                 overlays.push(cx::dialog(rstd::move(panel), [dialog_shown](PopupCloseReason) {
                     return dialog_shown.set(false);
                 }));
             }
-            auto body = cx::Column {
-                cx::Row { Title("vui composition"_Str).width(598), rstd::move(open) }.gap(12),
-                cx::Row { rstd::move(repeated), rstd::move(appearance) }.gap(16),
-                cx::Column {
-                    cx::Row {
-                        theme::label("Reorder"_str, 18, theme::ink, true)
-                            .width(486)
-                            .align_y(Alignment::Center),
-                        rstd::move(reverse_button),
-                        rstd::move(toggle_button),
-                    }
-                        .gap(12),
-                    rstd::move(keyed),
-                }
-                    .gap(10),
-                cx::Column {
-                    cx::Row {
-                        theme::label("Movable content"_str, 18, theme::ink, true)
-                            .style(
-                                NodeStyleBuilder {}
-                                    .width(570)
-                                    .vertical(Alignment::Center)
-                                    .hit_test_visible(false)
-                                    .build()),
-                        rstd::move(move_button),
-                    }
-                        .gap(12),
-                    rstd::move(destinations),
-                }
-                    .style(examples::block(734, 140, theme::surface, 12))
-                    .padding(20)
-                    .gap(12),
-            }
-                            .style(NodeStyleBuilder {}.width(800).height(720).build())
-                            .gap(24)
-                            .padding(32);
+            auto body = cx::column(
+                { .modifier = cx::Modifier {}.size(800, 720).padding(32), .gap = 24 },
+                {
+                    cx::row({ .gap = 12, .align = cx::Align::Center }, { Title("vui composition"_Str, cx::Modifier {}.width(598)), rstd::move(open) }),
+                    cx::row({ .gap = 16 }, { rstd::move(repeated), rstd::move(appearance) }),
+                    cx::column(
+                        { .gap = 10 },
+                        {
+                            cx::row(
+                                { .gap = 12, .align = cx::Align::Center },
+                                {
+                                    cx::row_item({ .weight = 1 }, theme::label("Reorder"_str, 18, theme::ink, true)),
+                                    rstd::move(reverse_button),
+                                    rstd::move(toggle_button),
+                                }),
+                            rstd::move(keyed),
+                        }),
+                    cx::column(
+                        { .modifier = cx::Modifier {}.size(734, 140).background(theme::surface, 12).padding(20), .gap = 12 },
+                        {
+                            cx::row(
+                                { .gap = 12, .align = cx::Align::Center },
+                                {
+                                    cx::row_item({ .weight = 1 }, theme::label("Movable content"_str, 18, theme::ink, true).hit_test_visible(false)),
+                                    rstd::move(move_button),
+                                }),
+                            rstd::move(destinations),
+                        }),
+                });
             return cx::popup_host(rstd::move(body), rstd::move(overlays));
         });
 }

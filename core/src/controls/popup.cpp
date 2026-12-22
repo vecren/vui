@@ -296,8 +296,8 @@ auto Popup::create(UiSession &session, UiId parent, UiId content, PopupOptions o
         return Err(ControlError { Some(UiError::InvalidValue), {} });
     auto previous = ui.parent_relation(content).unwrap();
     NodeStyle style;
-    style.layout.horizontal = Alignment::Stretch;
-    style.layout.vertical = Alignment::Stretch;
+    style.layout.size.width.prefer = sizing::Fill;
+    style.layout.size.height.prefer = sizing::Fill;
     style.background = options.backdrop;
     style.hit_self = options.input.pointer_boundary(options.modal) == PointerBoundary::BlockOutside;
     style.visible = false;

@@ -22,16 +22,12 @@ inline const auto muted = Color::from_srgba8(161, 161, 161).unwrap();
 constexpr Scalar panel_radius = 16;
 constexpr Scalar panel_padding = 14;
 
-auto fill() -> NodeStyleBuilder {
-    return NodeStyleBuilder{}.horizontal(Alignment::Stretch).vertical(Alignment::Stretch);
-}
-
-auto panel() -> NodeStyleBuilder {
-    return NodeStyleBuilder{}.horizontal(Alignment::Stretch).padding(panel_padding).radius(panel_radius);
+auto fill_size() -> cx::Modifier {
+    return cx::Modifier {}.size(cx::SizeSpec { .width = { .prefer = cx::Fill }, .height = { .prefer = cx::Fill } });
 }
 
 auto label_style() -> NodeStyleBuilder {
-    return NodeStyleBuilder{}.vertical(Alignment::Center).hit_test_visible(false);
+    return NodeStyleBuilder {}.hit_test_visible(false);
 }
 
 auto text_format(Scalar size, bool bold = false, bool digits = false) -> TextFormat {
@@ -45,7 +41,7 @@ auto label(ref<str> text, Scalar size = 14, Color color = foreground, bool bold 
 }
 
 auto button_label(ref<str> text, Color color = foreground) -> cx::Element {
-    return label(text, 14, color, true).style(label_style().horizontal(Alignment::Center).build());
+    return label(text, 14, color, true);
 }
 
 auto button_style(bool active = false) -> ButtonStyle {
@@ -130,8 +126,7 @@ struct SliderTrackPaint {
 };
 
 auto divider() -> cx::Element {
-    return cx::native(LayoutKind::Leaf).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch)
-        .height(1).background(edge).hit_test_visible(false).build());
+    return cx::native(LayoutKind::Leaf).style(NodeStyleBuilder {}.background(edge).build()).hit_test_visible(false).modifier(cx::Modifier {}.width(cx::Fill).height(1));
 }
 
 auto touch_scroll() -> ScrollStyle {

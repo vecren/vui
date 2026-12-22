@@ -43,14 +43,14 @@ auto authoring_smoke() -> int {
 
     auto third = test.find("Counter 03"_str, Some(SemanticsRole::Generic)).unwrap();
     auto fifth = test.find("Counter 05"_str, Some(SemanticsRole::Generic)).unwrap();
-    auto style = session.document().base_style(third.node).unwrap();
-    if (!check(style.layout.width == Some(Scalar(234)) && style.layout.height == Some(Scalar(158)) &&
-                   style.layout.max_height == Some(Scalar(158)) && style.layout.padding == 18 && style.layout.gap == 9 &&
-                   style.background == examples::theme::surface && style.radius == 12,
-               "size modifiers preserve the counter's background, radius and spacing"_str))
+    const auto content = session.document().content_geometry(third.node).unwrap();
+    auto first_layout = test.snapshot();
+    const auto bounds = first_layout.get(third)->bounds;
+    if (!check(bounds.width == 234 && bounds.height == 158 && content.size == Size { 198, 122 } &&
+                   content.local_to_node.tx == 18 && content.local_to_node.ty == 18,
+               "counter padding is inside the caller's requested size"_str))
         return 1;
 
-    auto first_layout = test.snapshot();
     if (!check(first_layout.get(third)->bounds.x < first_layout.get(fifth)->bounds.x, "initial counter order"_str) ||
         !check(activate("Increase counter 03"_str) && activate("Increase counter 05"_str), "increment counters"_str) ||
         !check(activate("Reverse"_str), "reverse counters through the deferred slot"_str))

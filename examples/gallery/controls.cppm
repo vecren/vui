@@ -53,47 +53,47 @@ struct MeterPaint {
 
 auto meter_track(Scalar fraction) -> cx::Element {
     return cx::native(LayoutKind::Leaf)
-        .style(fill().height(12).hit_test_visible(false).build())
-        .behavior(MeterPaint{fraction});
+        .hit_test_visible(false)
+        .modifier(cx::Modifier {}.width(cx::Fill).height(12))
+        .behavior(MeterPaint { fraction });
 }
 
 auto value_heading(ref<str> name, Scalar value) -> cx::Element {
     auto number = rstd::format("{}%", unsigned(value));
-    return cx::Stack{label(name, 14, foreground, true), cx::text(number.as_str())
-                                                            .format(text_format(14, false, true))
-                                                            .color(muted)
-                                                            .style(label_style().horizontal(Alignment::End).build())}
-        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(22).hit_self(false).build());
+    return cx::stack(
+        { .modifier = cx::Modifier {}.width(cx::Fill).height(22), .align = { .y = cx::Align::Center }, .hit_self = false },
+        {
+            label(name, 14, foreground, true),
+            cx::stack_item({ .align = { .x = cx::Align::End } }, cx::text(number.as_str()).format(text_format(14, false, true)).color(muted).style(label_style().build())),
+        });
 }
 
 auto power_input(Scalar value, cx::State<ControlSettings> settings) -> cx::Element {
     auto thumb = cx::native(LayoutKind::Leaf)
-                     .style(NodeStyleBuilder{}
-                                .width(16)
-                                .height(16)
-                                .radius(8)
-                                .background(foreground)
-                                .hit_test_visible(false)
-                                .build());
+                     .style(NodeStyleBuilder {}.radius(8).background(foreground).build())
+                     .hit_test_visible(false)
+                     .modifier(cx::Modifier {}.size(16, 16));
     auto slider =
         control_finish(cx::slider(
-                           meter_track(value / max_power), rstd::move(thumb), value,
+                           meter_track(value / max_power),
+                           rstd::move(thumb),
+                           value,
                            [settings](Scalar next) {
                                return settings.update([next](ControlSettings current) {
                                    current.power = next;
                                    return current;
                                });
                            },
-                           {.maximum = max_power, .step = 5}, "Power"_str)
-                           .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(36).radius(6).build()),
+                           { .maximum = max_power, .step = 5 },
+                           "Power"_str)
+                           .style(NodeStyleBuilder {}.radius(6).build())
+                           .modifier(cx::Modifier {}.width(cx::Fill).height(36)),
                        false);
-    return cx::Column{value_heading("Power"_str, value), rstd::move(slider)}.style(
-        NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build());
+    return cx::Column { value_heading("Power"_str, value), rstd::move(slider) }.hit_self(false).modifier(cx::Modifier {}.width(cx::Fill));
 }
 
 auto output_meter(Scalar value) -> cx::Element {
-    auto body = cx::Column{value_heading("Output"_str, value), meter_track(value / max_power)}.style(
-        NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_test_visible(false).build());
+    auto body = cx::Column { value_heading("Output"_str, value), meter_track(value / max_power) }.hit_test_visible(false).modifier(cx::Modifier {}.width(cx::Fill));
     return cx::with_semantics(rstd::move(body), {.role = SemanticsRole::ProgressBar,
                                                  .label = String::make("Output"_str),
                                                  .merge_descendants = true,
@@ -212,11 +212,8 @@ auto text_input(const TextEdit &edit) -> cx::Element {
     appearance.caret = foreground;
     appearance.composition = muted;
     appearance.selection = white(.22f);
-    return cx::basic_text_field(edit, {.appearance = appearance,
-                                       .placeholder = String::make("Enter a name"_str),
-                                       .semantic_label = String::make("Text input"_str)})
-        .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(44).build())
-        .modifier(cx::Modifier {}.then(FieldChrome { 7 }).padding(field_inset));
+    return cx::basic_text_field(edit, { .appearance = appearance, .placeholder = String::make("Enter a name"_str), .semantic_label = String::make("Text input"_str) })
+        .modifier(cx::Modifier {}.width(cx::Fill).height(44).then(cx::Modifier {}.then(FieldChrome { 7 }).padding(field_inset)));
 }
 
 struct CaptureDemoState {
@@ -352,15 +349,14 @@ struct CaptureShortcuts {
 
 auto action_button(ref<str> name, bool primary, auto action, bool enabled = true,
                    ButtonOptions options = {.focus_on_press = false}) -> cx::Element {
-    return finished_button(button_label(name, enabled ? foreground : muted), rstd::move(action), button_style(primary),
-                           primary && enabled, options)
-        .style(NodeStyleBuilder{}.height(44).enabled(enabled).build())
-        .modifier(cx::Modifier {}.then(cx::semantics({ .label = Some(String::make(name)) })));
+    return finished_button(button_label(name, enabled ? foreground : muted), rstd::move(action), button_style(primary), primary && enabled, options)
+        .style(NodeStyleBuilder {}.enabled(enabled).build())
+        .modifier(cx::Modifier {}.height(44).then(cx::Modifier {}.then(cx::semantics({ .label = Some(String::make(name)) }))));
 }
 
 auto settings_panel(ref<str> name, Vec<cx::Element> items, Scalar width) -> cx::Element {
     items.insert(usize(), label(name, 18, foreground, true));
-    return glass(LayoutKind::Column, rstd::move(items)).style(panel().width(width).build()).gap(10);
+    return glass(LayoutKind::Column, rstd::move(items)).style(NodeStyleBuilder {}.gap(10).radius(panel_radius).build()).modifier(cx::Modifier {}.width(width).padding(panel_padding));
 }
 
 struct OrderLayoutProbe {
@@ -398,23 +394,29 @@ auto order_preview(ref<str> name, const cx::Modifier &frame, bool padding_first)
         }));
     const auto padding = cx::Modifier {}.padding(Insets { 16, 12, 16, 12 });
     const auto chain = frame.then(padding_first ? padding.then(fill_and_click) : fill_and_click.then(padding));
-    auto target = cx::Stack { button_label(caption.as_str()).align_y(Alignment::Center) }
-                      .style(NodeStyleBuilder {}.height(64).horizontal(Alignment::Stretch).hit_self(false).build())
-                      .modifier(chain);
-    return cx::Column {
-        label(name, 12, muted),
-        rstd::move(target),
-    }.gap(5).weight(1).hit_self(false);
+    auto target = cx::stack({ .align = { .x = cx::Align::Center, .y = cx::Align::Center } }, { button_label(caption.as_str()) })
+                      .hit_self(false)
+                      .modifier(cx::Modifier {}.width(cx::Fill).height(64).then(chain));
+    return cx::column(
+               { .gap = 5 },
+               {
+                   label(name, 12, muted),
+                   rstd::move(target),
+               })
+        .hit_self(false);
 }
 
 [[vui::compose]]
 auto modifier_order_panel(Scalar width) -> cx::Element {
     const auto frame = cx::Modifier {}.clip(10).background(field_surface);
     return settings_panel("Modifier order"_str,
-                          cx::elements({ cx::Row {
-                              order_preview("Fill + click first"_str, frame, false),
-                              order_preview("Padding first"_str, frame, true),
-                          }.gap(10).hit_self(false) }),
+                          cx::elements({ cx::row(
+                                             { .gap = 10 },
+                                             {
+                                                 cx::row_item({ .weight = 1 }, order_preview("Fill + click first"_str, frame, false)),
+                                                 cx::row_item({ .weight = 1 }, order_preview("Padding first"_str, frame, true)),
+                                             })
+                                             .hit_self(false) }),
                           width);
 }
 
@@ -489,17 +491,20 @@ auto modifier_context_panel(Scalar width) -> cx::Element {
     const auto at_end = swapped.get();
     const auto shared = cx::Modifier {}.then(MountedColor {});
     auto chip = [&](ref<str> text, Color color, bool end, Scalar inset) {
-        auto body = cx::Stack { button_label(text) }
-                        .style(NodeStyleBuilder {}.width(96).height(34).hit_self(false).build())
-                        .modifier(shared.then(cx::parent_data(chip_at_end, end)).then(cx::parent_data(chip_inset, inset)));
+        auto body = cx::stack({ .align = { .x = cx::Align::Center, .y = cx::Align::Center } }, { button_label(text) })
+                        .hit_self(false)
+                        .modifier(cx::Modifier {}.size(96, 34).then(shared.then(cx::parent_data(chip_at_end, end)).then(cx::parent_data(chip_inset, inset))));
         return cx::provide({ local_chip_color.provides(color) }, rstd::move(body));
     };
     auto pair = layout_part(ChipLayout {}, cx::elements({
-                                             chip("Cool"_str, { .04, .20, .28, 1 }, at_end, 4),
-                                             chip("Warm"_str, { .34, .12, .06, 1 }, !at_end, 8),
-                                         }))
-                    .style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).hit_self(false).build());
-    auto swap = action_button("Swap positions"_str, false, [swapped, at_end] { (void)swapped.set(!at_end); }).width(128);
+                                               chip("Cool"_str, { .04, .20, .28, 1 }, at_end, 4),
+                                               chip("Warm"_str, { .34, .12, .06, 1 }, !at_end, 8),
+                                           }))
+                    .hit_self(false)
+                    .modifier(cx::Modifier {}.width(cx::Fill));
+    auto swap = action_button("Swap positions"_str, false, [swapped, at_end] {
+                    (void)swapped.set(!at_end);
+                }).modifier(cx::Modifier {}.width(128));
     return settings_panel("Modifier context"_str, cx::elements({ rstd::move(pair), rstd::move(swap) }), width);
 }
 
@@ -507,16 +512,8 @@ auto modifier_context_panel(Scalar width) -> cx::Element {
 auto input_panel(const TextEdit &edit, Scalar width) -> cx::Element {
     auto state = cx::state(CaptureDemoState {});
     const auto view = state.get();
-    auto meter = meter_track(view.position)
-                     .style(fill().height(12).vertical(Alignment::Center).hit_test_visible(false).build());
-    auto drag = cx::Stack { rstd::move(meter) }
-                    .style(NodeStyleBuilder {}
-                               .horizontal(Alignment::Stretch)
-                               .height(38)
-                               .padding(8)
-                               .radius(6)
-                               .background(view.dragging ? pressed_surface : control_surface)
-                               .build());
+    auto meter = meter_track(view.position);
+    auto drag = cx::stack({ .modifier = cx::Modifier {}.width(cx::Fill).height(38).background(view.dragging ? pressed_surface : control_surface, 6).padding(8), .align = { .y = cx::Align::Center } }, { rstd::move(meter) });
     if (view.capture)
         drag = rstd::move(drag).behavior(DragCapture { state });
     const auto status = rstd::format("Observer {} ({})  ·  Drag {} ({})",
@@ -524,10 +521,17 @@ auto input_panel(const TextEdit &edit, Scalar width) -> cx::Element {
                                      view.observer_cancels,
                                      view.capture ? "on"_str : "off"_str,
                                      view.drag_cancels);
-    auto fields = cx::Column {
-        text_input(edit), label("Ctrl+O Observer · Ctrl+D Drag"_str, 11, muted), label(status.as_str(), 12, muted), rstd::move(drag),
-    }.style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).hit_self(false).build())
-        .gap(10).behavior(CaptureShortcuts { state, view.observe });
+    auto fields = cx::column(
+                      { .gap = 10 },
+                      {
+                          text_input(edit),
+                          label("Ctrl+O Observer · Ctrl+D Drag"_str, 11, muted),
+                          label(status.as_str(), 12, muted),
+                          rstd::move(drag),
+                      })
+                      .hit_self(false)
+                      .modifier(cx::Modifier {}.width(cx::Fill))
+                      .behavior(CaptureShortcuts { state, view.observe });
     return settings_panel("Text input"_str, cx::elements({ rstd::move(fields) }), width);
 }
 } // namespace
@@ -591,33 +595,34 @@ auto controls(cx::Borrowed<state::Cell<bool>> dialog_open, const TextEdit &edit,
 
     auto preview =
         cx::native(LayoutKind::Leaf)
-            .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).height(64).hit_test_visible(false).build())
-            .behavior(PreviewPaint{view});
-    auto actions = cx::Row{
-        action_button("Open dialog"_str, true,
-                      [dialog_open] { dialog_open->set(true).unwrap(); }, true, {.focus_on_press = true}).weight(1.6),
-        action_button(
-            "Reset"_str, false, [settings, edit = edit.clone()]() mutable {
-                settings.set(ControlSettings{}).unwrap();
-                edit.set_text(""_str).unwrap();
-            }).weight(1),
-    }.style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).hit_self(false).build()).gap(8);
+            .hit_test_visible(false)
+            .modifier(cx::Modifier {}.width(cx::Fill).height(64))
+            .behavior(PreviewPaint { view });
+    auto actions = cx::row(
+                       { .gap = 8 },
+                       {
+                           cx::row_item({ .weight = 1.6 }, action_button("Open dialog"_str, true, [dialog_open] {
+                                            dialog_open->set(true).unwrap();
+                                        },
+                                                                         true,
+                                                                         { .focus_on_press = true })),
+                           cx::row_item({ .weight = 1 }, action_button("Reset"_str, false, [settings, edit = edit.clone()]() mutable {
+                                            settings.set(ControlSettings {}).unwrap();
+                                            edit.set_text(""_str).unwrap();
+                                        })),
+                       })
+                       .hit_self(false)
+                       .modifier(cx::Modifier {}.width(cx::Fill));
     auto selection = settings_panel(
         "Selection"_str,
         cx::elements(
-            {divider(), rstd::move(effects), rstd::move(grid), rstd::move(preview),
-             label("Difficulty"_str, 14, muted, true),
-             cx::Column{rstd::move(modes)}.style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()).gap(2),
-             divider(), rstd::move(actions)}),
+            { divider(), rstd::move(effects), rstd::move(grid), rstd::move(preview), label("Difficulty"_str, 14, muted, true), cx::column({ .gap = 2 }, rstd::move(modes)).modifier(cx::Modifier {}.width(cx::Fill)), divider(), rstd::move(actions) }),
         right_width);
 
-    auto fields = cx::Column { rstd::move(adjustments), modifier_order_panel(left_width),
-                               modifier_context_panel(left_width), rstd::move(input) }.gap(column_gap);
+    auto fields = cx::column({ .gap = column_gap }, { rstd::move(adjustments), modifier_order_panel(left_width), modifier_context_panel(left_width), rstd::move(input) });
     auto items = cx::elements({rstd::move(fields), rstd::move(selection)});
-    auto columns = cx::native(wide ? LayoutKind::Row : LayoutKind::Column, rstd::move(items))
-                       .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build())
-                       .gap(column_gap);
-    return cx::scroll_view(rstd::move(columns), touch_scroll()).style(fill().build());
+    auto columns = wide ? cx::row({ .modifier = cx::Modifier {}.width(cx::Fill), .gap = column_gap, .hit_self = false }, rstd::move(items)) : cx::column({ .modifier = cx::Modifier {}.width(cx::Fill), .gap = column_gap, .hit_self = false }, rstd::move(items));
+    return cx::scroll_view(rstd::move(columns), touch_scroll()).modifier(fill_size());
 }
 
 [[vui::compose]]
@@ -630,21 +635,26 @@ auto controls_dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets>
     const auto text = cx::snapshot(edit.value());
     const auto can_clear = !text.value().text.text()->is_empty();
     auto cancel_ref = cx::node();
-    auto cancel = action_button("Cancel"_str, false, [shown] { shown->set(false).unwrap(); }).width(88).reference(cancel_ref);
+    auto cancel = action_button("Cancel"_str, false, [shown] {
+                      shown->set(false).unwrap();
+                  }).modifier(cx::Modifier {}.width(88))
+                      .reference(cancel_ref);
     auto clear = action_button(
-        "Clear"_str, true,
-        [shown, edit = edit.clone()]() mutable {
-            edit.set_text(""_str).unwrap();
-            shown->set(false).unwrap();
-        },
-        can_clear).width(88);
+                     "Clear"_str,
+                     true,
+                     [shown, edit = edit.clone()]() mutable {
+                         edit.set_text(""_str).unwrap();
+                         shown->set(false).unwrap();
+                     },
+                     can_clear)
+                     .modifier(cx::Modifier {}.width(88));
     auto panel = cx::with_semantics(glass(LayoutKind::Column,
-                                          cx::elements({label("Clear text?"_str, 20, foreground, true),
-                                                        cx::Row{rstd::move(cancel), rstd::move(clear)}.gap(8)}),
-                                          {.blur = 12, .tint = Color::from_srgba8(16, 16, 16, 168).unwrap()})
-                                        .style(NodeStyleBuilder{}.width(280).padding(18).radius(panel_radius).build())
-                                        .gap(14),
-                                    {.role = SemanticsRole::Dialog, .label = String::make("Clear text?"_str)});
+                                          cx::elements({ label("Clear text?"_str, 20, foreground, true),
+                                                         cx::row({ .gap = 8 }, { rstd::move(cancel), rstd::move(clear) }) }),
+                                          { .blur = 12, .tint = Color::from_srgba8(16, 16, 16, 168).unwrap() })
+                                        .style(NodeStyleBuilder {}.radius(panel_radius).gap(14).build())
+                                        .modifier(cx::Modifier {}.width(280).padding(18)),
+                                    { .role = SemanticsRole::Dialog, .label = String::make("Clear text?"_str) });
     cx::PopupOptions options;
     options.initial_focus = Some(rstd::move(cancel_ref));
     options.backdrop = {0, 0, 0, .32f};

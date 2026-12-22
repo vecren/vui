@@ -54,15 +54,16 @@ struct GalleryLayout {
         const auto width = limits.max_width.unwrap_or(620);
         const auto height = limits.max_height.unwrap_or(480);
         const auto navigation_width = wide(width) ? sidebar : width;
-        auto navigation = context.measure_child(usize(0), {Some(Scalar(navigation_width)), Some(Scalar(height))});
+        auto navigation = context.measure_child(usize(0), { Some(Scalar(navigation_width)), Some(Scalar(height)), navigation_width, wide(width) ? height : 0 });
         if (navigation.is_err()) return Err(navigation.unwrap_err());
         const auto top = (wide(width) ? 0 : navigation->height) + inset(width);
         const auto remaining = rstd::cmp::max(Scalar(0), height - top - inset(width));
         const auto content = content_width(width);
-        auto title = context.measure_child(usize(1), {Some(Scalar(content)), Some(Scalar(remaining))});
+        auto title = context.measure_child(usize(1), { Some(Scalar(content)), Some(Scalar(remaining)), content });
         if (title.is_err()) return Err(title.unwrap_err());
+        const auto pages_height = rstd::cmp::max(Scalar(0), remaining - title->height - gap);
         auto pages = context.measure_child(usize(2),
-            {Some(Scalar(content)), Some(rstd::cmp::max(Scalar(0), remaining - title->height - gap))});
+                                           { Some(Scalar(content)), Some(Scalar(pages_height)), content, pages_height });
         if (pages.is_err()) return Err(pages.unwrap_err());
         return Ok(Size{width, height});
     }
@@ -111,7 +112,7 @@ struct TabLayout {
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
         const auto width = limits.max_width.unwrap_or(GalleryLayout::sidebar);
         for (usize i {}; i < context.child_count(); ++i) {
-            auto measured = context.measure_child(i, {Some(item_width(width)), Some(Scalar(height))});
+            auto measured = context.measure_child(i, { Some(item_width(width)), Some(Scalar(height)), item_width(width), height });
             if (!measured) return Err(measured.unwrap_err());
         }
         return Ok(Size{width, vertical ? tab_count * height + (tab_count - 1) * gap : height});
@@ -169,15 +170,18 @@ struct TabKeys {
 auto tab(cx::Borrowed<Tabs> tabs, const TabButtons &buttons, Page page, bool selected, bool desktop)
     -> cx::Element {
     const auto normal = selected ? selected_surface : white(0);
-    auto title = label(page_title(page), 14, selected ? foreground : muted, true)
-        .style(label_style().horizontal(desktop ? Alignment::Start : Alignment::Center).build());
+    auto title = label(page_title(page), 14, selected ? foreground : muted, true);
     if (desktop)
-        title = cx::Stack{rstd::move(title)}.style(fill().padding(12).hit_test_visible(false).build());
+        title = cx::stack({ .modifier = fill_size().padding(12), .align = { .y = cx::Align::Center }, .hit_test_visible = false }, { rstd::move(title) });
     auto appearance = ButtonStyleBuilder{}.normal(normal).pressed(pressed_surface).focused(normal).radius(22).build();
-    return finished_button(rstd::move(title), [tabs, page] { tabs->selected.set(page).unwrap(); }, appearance, selected)
-        .style(NodeStyleBuilder{}.height(TabLayout::height).horizontal(Alignment::Stretch).build())
+    return finished_button(rstd::move(title), [tabs, page] {
+               tabs->selected.set(page).unwrap();
+           },
+                           appearance,
+                           selected)
+        .modifier(cx::Modifier {}.width(cx::Fill).height(TabLayout::height))
         .reference(buttons.nodes[unsigned(page)])
-        .behavior(TabKeys{tabs, buttons, page, desktop});
+        .behavior(TabKeys { tabs, buttons, page, desktop });
 }
 
 [[vui::compose]]
@@ -195,16 +199,16 @@ auto tab_list(cx::Borrowed<Tabs> tabs, Page current, bool desktop, bool show_wor
     auto group = cx::element(TabLayout{desktop}, rstd::move(items));
     Vec<cx::Element> sections;
     if (show_wordmark)
-        sections.push(label("vui gallery"_str, 20, foreground, true)
-                          .style(label_style().horizontal(desktop ? Alignment::Start : Alignment::Center).build()));
-    sections.push(rstd::move(group).style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).build()));
-    return cx::Column{rstd::move(sections)}
-        .style(fill().padding(padding).background(navigation_surface).build())
-        .gap(desktop ? 26 : 10);
+        sections.push(label("vui gallery"_str, 20, foreground, true));
+    sections.push(rstd::move(group).modifier(cx::Modifier {}.width(cx::Fill)));
+    return cx::column({ .modifier = cx::Modifier {}.background(navigation_surface).padding(padding),
+                        .gap = desktop ? Scalar(26) : Scalar(10),
+                        .align = desktop ? cx::Align::Start : cx::Align::Center },
+                      rstd::move(sections));
 }
 
 auto tab_panel(Page page, Page current, cx::Element content) -> cx::Element {
-    return cx::Stack{rstd::move(content)}.style(fill().hit_self(false).visible(page == current).build());
+    return cx::Stack { rstd::move(content) }.style(NodeStyleBuilder {}.visible(page == current).build()).hit_self(false).modifier(fill_size());
 }
 
 [[vui::compose]]
@@ -230,24 +234,26 @@ auto gallery_content(cx::Borrowed<Tabs> tabs, cx::Borrowed<LevelRows> rows, cx::
     if (current == Page::Text)
         text_examples = text_page(content_width);
     auto panels =
-        cx::Stack{
+        cx::Stack {
             tab_panel(Page::Controls, current, controls_page),
             tab_panel(Page::Lists, current, lists_page),
             tab_panel(Page::Motion, current, motion_page),
             tab_panel(Page::Canvas, current, rstd::move(canvas_page)),
             tab_panel(Page::Text, current, rstd::move(text_examples)),
         }
-            .style(fill().hit_self(false).build());
+            .hit_self(false)
+            .modifier(fill_size());
     auto navigation = tab_list(tabs, current, GalleryLayout::wide(available), show_wordmark);
-    auto body = layout_part(GalleryLayout{}, cx::elements({
-                                                 rstd::move(navigation),
-                                                 label(page_title(current), 30, foreground, true),
-                                                 rstd::move(panels),
-                                             }))
-                    .style(fill().hit_self(false).build());
+    auto body = layout_part(GalleryLayout {}, cx::elements({
+                                                  rstd::move(navigation),
+                                                  label(page_title(current), 30, foreground, true),
+                                                  rstd::move(panels),
+                                              }))
+                    .hit_self(false)
+                    .modifier(fill_size());
     auto menu = choice_overlay(choices, height);
     auto dialog = controls_dialog(dialog_open, insets, controls_edit);
-    auto host = cx::popup_host(rstd::move(body), {menu, dialog}).style(fill().hit_self(false).build());
+    auto host = cx::popup_host(rstd::move(body), { menu, dialog }).hit_self(false).modifier(fill_size());
     return cx::provide({gallery_choice_state.provides(Some(choices))}, rstd::move(host));
 }
 } // namespace
@@ -296,7 +302,7 @@ class View {
 
     auto mount(Option<cx::Element> caption = {}) -> Result<empty, UiError> {
         auto &ui = session_.document();
-        auto background = ui.create<Stack>(fill().background(canvas).hit_self(false).build());
+        auto background = ui.create<Stack>(NodeStyleBuilder {}.background(detail::canvas).hit_self(false).build());
         if (background.is_err()) return Err(background.unwrap_err());
         background_ = background.unwrap();
         auto painted = ui.install_paint(background_, BackdropPaint{});
@@ -304,11 +310,11 @@ class View {
         auto top = ui.append<Rectangle>(background_, NodeStyleBuilder{}.background(navigation_surface).hit_test_visible(false).build());
         if (top.is_err()) return Err(top.unwrap_err());
         top_bar_ = top.unwrap();
-        auto root = ui.append<Stack>(background_, fill().hit_self(false).build());
+        auto root = ui.append<Stack>(background_, NodeStyleBuilder {}.hit_self(false).build());
         if (root.is_err()) return Err(root.unwrap_err());
         root_ = root.unwrap();
         if (caption) {
-            auto chrome = ui.append<Stack>(background_, fill().hit_self(false).build());
+            auto chrome = ui.append<Stack>(background_, NodeStyleBuilder {}.hit_self(false).build());
             if (chrome.is_err())
                 return Err(chrome.unwrap_err());
             caption_root_ = Some(chrome.unwrap());

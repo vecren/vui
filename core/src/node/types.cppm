@@ -32,7 +32,7 @@ struct ScrollAxes {
     friend auto operator==(const ScrollAxes &, const ScrollAxes &) -> bool = default;
 };
 struct ViewportLayoutOptions {
-    bool fit_width {}, fit_height {}, clip_when_fits { true };
+    bool clip_when_fits { true };
     friend auto operator==(const ViewportLayoutOptions &, const ViewportLayoutOptions &) -> bool = default;
 };
 enum class ViewportBoundary { Clamped,
@@ -66,6 +66,7 @@ struct Stack {
 };
 struct NodeStyle {
     LayoutStyle layout;
+    ContainerOptions container;
     Color background { 0, 0, 0, 0 };
     Scalar radius {};
     Transform transform;
@@ -81,7 +82,7 @@ struct NodeStyle {
     bool retain_draw_children {};
     friend auto operator==(const NodeStyle &, const NodeStyle &) -> bool = default;
     auto valid() const -> bool {
-        return layout.valid() && background.valid() && content_tint.valid() && paint_color.valid() && finite(radius) &&
+        return layout.valid() && container.valid() && background.valid() && content_tint.valid() && paint_color.valid() && finite(radius) &&
                radius >= 0 && finite(z_index) && RenderProperties { transform, {}, clip, opacity, visible }.valid() &&
                (text_input_area.is_none() || text_input_area->valid()) && valid_text_input_action(text_input_action);
     }

@@ -117,9 +117,9 @@ auto rich_text_sample() -> cx::Element {
     const auto selection = cx::snapshot(activated);
     auto status = selection.value().is_empty() ? "HTML 4 · CSS"_Str
                                                : rstd::format("Activated {}", selection.value().as_str());
-    auto content = cx::rich_text(rstd::move(document), options).align_x(Alignment::Stretch);
-    return cx::Column { label("Rich Text"_str, 20, foreground, true), label(status.as_str(), 13, muted), rstd::move(content) }
-        .style(NodeStyleBuilder {}.horizontal(Alignment::Stretch).hit_self(false).build())
-        .gap(8);
+    auto content = cx::rich_text(rstd::move(document), options).modifier(cx::Modifier {}.width(cx::Fill));
+    return cx::column({ .gap = 8 }, { label("Rich Text"_str, 20, foreground, true), label(status.as_str(), 13, muted), rstd::move(content) })
+        .hit_self(false)
+        .modifier(cx::Modifier {}.width(cx::Fill));
 }
 } // namespace examples::gallery::detail

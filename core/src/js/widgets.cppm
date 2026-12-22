@@ -17,12 +17,6 @@ auto popup(cx::Element, const Props &, cx::CompositionContext &) -> cx::Element;
 
 namespace vui::js::detail {
 namespace {
-struct PointShape {
-    static constexpr auto describe(Point *) {
-        return NativeRecord<NativeMember<&Point::x, "x">, NativeMember<&Point::y, "y">> {};
-    }
-};
-
 struct LazyItems {
     rstd::rc::Rc<Engine> engine;
     Root items, item, item_key;
@@ -133,12 +127,7 @@ auto popup(cx::Element panel, const Props &props, cx::CompositionContext &scope)
     options.input.dismiss_on_window_blur = props.boolean("dismissOnWindowBlur"_str, false);
     auto inset = props.number("inset"_str);
     options.content_insets = { inset, inset, inset, inset };
-    if (auto position = NativeProps(props).optional<Point, PointShape>("position"_str)) {
-        options.point_placement = Some(cx::PopupPointPlacement {
-            *position,
-            cx::read_locale(scope).layout_direction == cx::LayoutDirection::RightToLeft });
-    }
-    anchor_popup(options, props, scope);
+    popup_placement(options, props, scope);
     return cx::popup(rstd::move(panel), [dismiss = NativeProps(props).action("onDismiss"_str)](PopupCloseReason) {
         return dismiss();
     },

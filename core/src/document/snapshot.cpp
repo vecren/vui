@@ -521,7 +521,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, detail::DocumentVect
             auto error = [&] {
                 layout_measuring_root_ = true;
                 LayoutScope measuring { layout_measuring_root_ };
-                return measure(*root_, { Some(viewport.width), Some(viewport.height) });
+                return measure(*root_, { Some(viewport.width), Some(viewport.height), viewport.width, viewport.height });
             }();
             // Arrangement and collection can only see committed nodes.
             if (!layout_subcomposition_staged_.is_empty()) {

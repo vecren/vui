@@ -49,7 +49,18 @@ struct ScrollbarLayout {
         return rstd::cmp::min(desired, track);
     }
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
-        return context.measure_child(usize(), constraints);
+        Size track { constraints.min_width, constraints.min_height };
+        if (constraints.max_width != Some(track.width) || constraints.max_height != Some(track.height)) {
+            auto natural = context.probe_child(usize(), constraints);
+            if (!natural)
+                return Err(natural.unwrap_err());
+            track = *natural;
+        }
+        auto rect = bounds(track);
+        auto thumb = context.measure_child(usize(), { Some(rect.width), Some(rect.height), rect.width, rect.height });
+        if (!thumb)
+            return Err(thumb.unwrap_err());
+        return Ok(track);
     }
     auto bounds(Size size) const -> Rect;
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {

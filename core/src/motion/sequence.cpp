@@ -53,9 +53,9 @@ auto RunState::write_from(const AnimationTrack &track) -> Result<empty, UiError>
             return Err(style.unwrap_err());
         auto layout = style.unwrap().layout;
         if (track.property == AnimationProperty::Width)
-            layout.width = Some(Scalar(value.as_Number().value));
+            layout.size.width.prefer = value.as_Number().value;
         else
-            layout.height = Some(Scalar(value.as_Number().value));
+            layout.size.height.prefer = value.as_Number().value;
         return document->set_layout(track.target, layout);
     }
     case AnimationProperty::Background: {

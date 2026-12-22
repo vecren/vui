@@ -6,32 +6,17 @@ using namespace rstd::prelude;
 
 export namespace vui {
 class ModifierMeasureContext : public PaddingContext {
-  protected:
-    bool fixed_width_ {}, fixed_height_ {};
-
   public:
     virtual ~ModifierMeasureContext() = default;
     virtual auto node_id() const -> UiId = 0;
     virtual auto role() const -> NodeStateKey = 0;
     virtual auto measuring_intrinsics() const -> bool { return false; }
-    virtual auto measure_content(LayoutConstraints) -> Result<Size, UiError> = 0;
-    // Explicit axes keep their measured extent when the parent stretches children.
-    auto measure_sized_content(LayoutConstraints limits, Option<Scalar> width, Option<Scalar> height)
-        -> Result<Size, UiError> {
-        if (!limits.valid() || !Size { width.unwrap_or(0), height.unwrap_or(0) }.valid())
-            return Err(UiError::InvalidValue);
-        auto tighten = [](Scalar value, Scalar &minimum, Option<Scalar> &maximum) {
-            minimum = rstd::cmp::max(minimum, rstd::cmp::min(value, maximum.unwrap_or(value)));
-            maximum = Some(minimum);
-        };
-        fixed_width_ = width.is_some();
-        fixed_height_ = height.is_some();
-        if (width)
-            tighten(*width, limits.min_width, limits.max_width);
-        if (height)
-            tighten(*height, limits.min_height, limits.max_height);
-        return measure_content(limits);
+    virtual auto intrinsic_axis() const -> Option<IntrinsicAxis> { return None(); }
+    // A query starts at the next modifier, with the requested axis unbounded.
+    virtual auto query_content(IntrinsicAxis, LayoutConstraints) -> Result<Scalar, UiError> {
+        return Err(UiError::InvalidValue);
     }
+    virtual auto measure_content(LayoutConstraints) -> Result<Size, UiError> = 0;
     virtual auto measure_content_consuming(LayoutConstraints, Insets) -> Result<Size, UiError> {
         return Err(UiError::InvalidValue);
     }
@@ -93,7 +78,8 @@ auto measure_modifier_step(Context &context, LayoutConstraints constraints, Meas
     if (result.is_err())
         return result;
     auto size = result.unwrap();
-    if (!context.called || !size.valid() || size.width < constraints.min_width || size.height < constraints.min_height ||
+    if ((!context.called && !context.intrinsic_axis()) || !size.valid() ||
+        size.width < constraints.min_width || size.height < constraints.min_height ||
         (constraints.max_width && size.width > *constraints.max_width) ||
         (constraints.max_height && size.height > *constraints.max_height))
         return Err(UiError::InvalidValue);

@@ -2164,6 +2164,19 @@ auto ScrollView::retarget_offset(UiDocument &ui, UiId id, const ScrollAnimation 
     return state->interaction_.get()->retarget_offset(animation, value);
 }
 
+namespace {
+struct ScrollHostLayout {
+    auto measure(LayoutMeasureContext &context, LayoutConstraints bounds) -> Result<Size, UiError> {
+        if (context.child_count() != usize(1))
+            return Err(UiError::MissingChild);
+        return context.measure_child(usize(), bounds);
+    }
+    auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
+        return context.arrange_child(usize(), { 0, 0, size.width, size.height });
+    }
+};
+}
+
 auto ScrollView::prepare(UiDocument &ui, UiEditBatch &edit, Option<UiId> previous, NodeStyle style, ScrollStyle scroll,
                          Option<NodeStyle> before) -> Result<Prepared, UiError> {
     if (!scroll.valid())
@@ -2171,7 +2184,9 @@ auto ScrollView::prepare(UiDocument &ui, UiEditBatch &edit, Option<UiId> previou
     auto state = previous.is_some() ? ui.state<ScrollState>(*previous) : nullptr;
     if (previous.is_some() && !state)
         return Err(UiError::InvalidId);
-    auto node = previous.is_some() ? edit.existing(*previous) : edit.create(LayoutKind::Stack, style);
+    auto node = previous.is_some() ? edit.existing(*previous) : edit.create(LayoutKind::Custom, style);
+    if (!previous)
+        edit.layout(node, ScrollHostLayout {});
     if (before.is_some()) {
         edit.style(node, NodeStylePatch::difference(*before, style));
     } else
@@ -2215,7 +2230,7 @@ auto ScrollView::create(UiSession &session, UiId content, NodeStyle style, Scrol
     if (!ui.valid(content))
         return Err(ControlError { Some(UiError::InvalidId), {} });
     style.focusable = true;
-    auto root = ui.create<Stack>(style);
+    auto root = ui.create<CustomLayout>(style);
     if (root.is_err())
         return Err(ControlError { Some(root.unwrap_err()), {} });
     auto id = root.unwrap();
@@ -2223,6 +2238,9 @@ auto ScrollView::create(UiSession &session, UiId content, NodeStyle style, Scrol
         ui.destroy(id);
         return Err(ControlError { Some(error), {} });
     };
+    auto layout = ui.install_layout(id, ScrollHostLayout {});
+    if (!layout)
+        return failure(layout.unwrap_err());
     auto viewport = ui.append<Viewport>(id);
     if (viewport.is_err())
         return failure(viewport.unwrap_err());

@@ -63,7 +63,8 @@ auto svg_element(const Props &props) -> cx::Element {
     auto extent = size ? Size { *size, *size } : picture->intrinsic_size().unwrap_or(Size { 24, 24 });
     auto color = prop_color(props, "color"_str, rgb(0));
     return cx::native(LayoutKind::Leaf)
-        .style(NodeStyleBuilder {}.width(extent.width).height(extent.height).hit_test_visible(false).build())
+        .hit_test_visible(false)
+        .modifier(cx::Modifier {}.size(extent))
         .behavior(SvgPaint { rstd::move(picture), size, color });
 }
 #else

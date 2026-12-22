@@ -12,20 +12,18 @@ class LayoutStyleBuilder {
     explicit LayoutStyleBuilder(LayoutStyle value) : value_(rstd::move(value)) {}
 
     auto width(Option<Scalar> value) & -> LayoutStyleBuilder & {
-        value_.width = rstd::move(value);
-        value_.intrinsic_width = IntrinsicSize::Auto;
+        value_.size.width.prefer = value ? sizing::Preferred(*value) : sizing::Auto;
         return *this;
     }
     auto width(Option<Scalar> value) && -> LayoutStyleBuilder {
         width(rstd::move(value));
         return rstd::move(*this);
     }
-    auto width(IntrinsicSize value) & -> LayoutStyleBuilder & {
-        value_.width = None();
-        value_.intrinsic_width = value;
+    auto width(sizing::Preferred value) & -> LayoutStyleBuilder & {
+        value_.size.width.prefer = value;
         return *this;
     }
-    auto width(IntrinsicSize value) && -> LayoutStyleBuilder {
+    auto width(sizing::Preferred value) && -> LayoutStyleBuilder {
         width(value);
         return rstd::move(*this);
     }
@@ -38,20 +36,18 @@ class LayoutStyleBuilder {
         return rstd::move(*this);
     }
     auto height(Option<Scalar> value) & -> LayoutStyleBuilder & {
-        value_.height = rstd::move(value);
-        value_.intrinsic_height = IntrinsicSize::Auto;
+        value_.size.height.prefer = value ? sizing::Preferred(*value) : sizing::Auto;
         return *this;
     }
     auto height(Option<Scalar> value) && -> LayoutStyleBuilder {
         height(rstd::move(value));
         return rstd::move(*this);
     }
-    auto height(IntrinsicSize value) & -> LayoutStyleBuilder & {
-        value_.height = None();
-        value_.intrinsic_height = value;
+    auto height(sizing::Preferred value) & -> LayoutStyleBuilder & {
+        value_.size.height.prefer = value;
         return *this;
     }
-    auto height(IntrinsicSize value) && -> LayoutStyleBuilder {
+    auto height(sizing::Preferred value) && -> LayoutStyleBuilder {
         height(value);
         return rstd::move(*this);
     }
@@ -63,14 +59,6 @@ class LayoutStyleBuilder {
         height(rstd::move(value));
         return rstd::move(*this);
     }
-    auto gap(Scalar value) & -> LayoutStyleBuilder & {
-        value_.gap = rstd::move(value);
-        return *this;
-    }
-    auto gap(Scalar value) && -> LayoutStyleBuilder {
-        gap(rstd::move(value));
-        return rstd::move(*this);
-    }
     auto padding(Scalar value) & -> LayoutStyleBuilder & {
         value_.padding = rstd::move(value);
         return *this;
@@ -80,7 +68,7 @@ class LayoutStyleBuilder {
         return rstd::move(*this);
     }
     auto min_width(Scalar value) & -> LayoutStyleBuilder & {
-        value_.min_width = rstd::move(value);
+        value_.size.width.min = rstd::move(value);
         return *this;
     }
     auto min_width(Scalar value) && -> LayoutStyleBuilder {
@@ -88,7 +76,7 @@ class LayoutStyleBuilder {
         return rstd::move(*this);
     }
     auto min_height(Scalar value) & -> LayoutStyleBuilder & {
-        value_.min_height = rstd::move(value);
+        value_.size.height.min = rstd::move(value);
         return *this;
     }
     auto min_height(Scalar value) && -> LayoutStyleBuilder {
@@ -96,7 +84,7 @@ class LayoutStyleBuilder {
         return rstd::move(*this);
     }
     auto max_width(Option<Scalar> value) & -> LayoutStyleBuilder & {
-        value_.max_width = rstd::move(value);
+        value_.size.width.max = rstd::move(value);
         return *this;
     }
     auto max_width(Option<Scalar> value) && -> LayoutStyleBuilder {
@@ -112,7 +100,7 @@ class LayoutStyleBuilder {
         return rstd::move(*this);
     }
     auto max_height(Option<Scalar> value) & -> LayoutStyleBuilder & {
-        value_.max_height = rstd::move(value);
+        value_.size.height.max = rstd::move(value);
         return *this;
     }
     auto max_height(Option<Scalar> value) && -> LayoutStyleBuilder {
@@ -125,22 +113,6 @@ class LayoutStyleBuilder {
     }
     auto max_height(Scalar value) && -> LayoutStyleBuilder {
         max_height(rstd::move(value));
-        return rstd::move(*this);
-    }
-    auto horizontal(Alignment value) & -> LayoutStyleBuilder & {
-        value_.horizontal = rstd::move(value);
-        return *this;
-    }
-    auto horizontal(Alignment value) && -> LayoutStyleBuilder {
-        horizontal(rstd::move(value));
-        return rstd::move(*this);
-    }
-    auto vertical(Alignment value) & -> LayoutStyleBuilder & {
-        value_.vertical = rstd::move(value);
-        return *this;
-    }
-    auto vertical(Alignment value) && -> LayoutStyleBuilder {
-        vertical(rstd::move(value));
         return rstd::move(*this);
     }
     auto build() const & -> LayoutStyle { return value_; }
@@ -163,20 +135,18 @@ class NodeStyleBuilder {
         return rstd::move(*this);
     }
     auto width(Option<Scalar> value) & -> NodeStyleBuilder & {
-        value_.layout.width = rstd::move(value);
-        value_.layout.intrinsic_width = IntrinsicSize::Auto;
+        value_.layout.size.width.prefer = value ? sizing::Preferred(*value) : sizing::Auto;
         return *this;
     }
     auto width(Option<Scalar> value) && -> NodeStyleBuilder {
         width(rstd::move(value));
         return rstd::move(*this);
     }
-    auto width(IntrinsicSize value) & -> NodeStyleBuilder & {
-        value_.layout.width = None();
-        value_.layout.intrinsic_width = value;
+    auto width(sizing::Preferred value) & -> NodeStyleBuilder & {
+        value_.layout.size.width.prefer = value;
         return *this;
     }
-    auto width(IntrinsicSize value) && -> NodeStyleBuilder {
+    auto width(sizing::Preferred value) && -> NodeStyleBuilder {
         width(value);
         return rstd::move(*this);
     }
@@ -189,20 +159,18 @@ class NodeStyleBuilder {
         return rstd::move(*this);
     }
     auto height(Option<Scalar> value) & -> NodeStyleBuilder & {
-        value_.layout.height = rstd::move(value);
-        value_.layout.intrinsic_height = IntrinsicSize::Auto;
+        value_.layout.size.height.prefer = value ? sizing::Preferred(*value) : sizing::Auto;
         return *this;
     }
     auto height(Option<Scalar> value) && -> NodeStyleBuilder {
         height(rstd::move(value));
         return rstd::move(*this);
     }
-    auto height(IntrinsicSize value) & -> NodeStyleBuilder & {
-        value_.layout.height = None();
-        value_.layout.intrinsic_height = value;
+    auto height(sizing::Preferred value) & -> NodeStyleBuilder & {
+        value_.layout.size.height.prefer = value;
         return *this;
     }
-    auto height(IntrinsicSize value) && -> NodeStyleBuilder {
+    auto height(sizing::Preferred value) && -> NodeStyleBuilder {
         height(value);
         return rstd::move(*this);
     }
@@ -215,7 +183,7 @@ class NodeStyleBuilder {
         return rstd::move(*this);
     }
     auto gap(Scalar value) & -> NodeStyleBuilder & {
-        value_.layout.gap = rstd::move(value);
+        value_.container.gap = rstd::move(value);
         return *this;
     }
     auto gap(Scalar value) && -> NodeStyleBuilder {
@@ -231,7 +199,7 @@ class NodeStyleBuilder {
         return rstd::move(*this);
     }
     auto min_width(Scalar value) & -> NodeStyleBuilder & {
-        value_.layout.min_width = rstd::move(value);
+        value_.layout.size.width.min = rstd::move(value);
         return *this;
     }
     auto min_width(Scalar value) && -> NodeStyleBuilder {
@@ -239,7 +207,7 @@ class NodeStyleBuilder {
         return rstd::move(*this);
     }
     auto min_height(Scalar value) & -> NodeStyleBuilder & {
-        value_.layout.min_height = rstd::move(value);
+        value_.layout.size.height.min = rstd::move(value);
         return *this;
     }
     auto min_height(Scalar value) && -> NodeStyleBuilder {
@@ -247,7 +215,7 @@ class NodeStyleBuilder {
         return rstd::move(*this);
     }
     auto max_width(Option<Scalar> value) & -> NodeStyleBuilder & {
-        value_.layout.max_width = rstd::move(value);
+        value_.layout.size.width.max = rstd::move(value);
         return *this;
     }
     auto max_width(Option<Scalar> value) && -> NodeStyleBuilder {
@@ -263,7 +231,7 @@ class NodeStyleBuilder {
         return rstd::move(*this);
     }
     auto max_height(Option<Scalar> value) & -> NodeStyleBuilder & {
-        value_.layout.max_height = rstd::move(value);
+        value_.layout.size.height.max = rstd::move(value);
         return *this;
     }
     auto max_height(Option<Scalar> value) && -> NodeStyleBuilder {
@@ -276,22 +244,6 @@ class NodeStyleBuilder {
     }
     auto max_height(Scalar value) && -> NodeStyleBuilder {
         max_height(rstd::move(value));
-        return rstd::move(*this);
-    }
-    auto horizontal(Alignment value) & -> NodeStyleBuilder & {
-        value_.layout.horizontal = rstd::move(value);
-        return *this;
-    }
-    auto horizontal(Alignment value) && -> NodeStyleBuilder {
-        horizontal(rstd::move(value));
-        return rstd::move(*this);
-    }
-    auto vertical(Alignment value) & -> NodeStyleBuilder & {
-        value_.layout.vertical = rstd::move(value);
-        return *this;
-    }
-    auto vertical(Alignment value) && -> NodeStyleBuilder {
-        vertical(rstd::move(value));
         return rstd::move(*this);
     }
     auto background(Color value) & -> NodeStyleBuilder & {

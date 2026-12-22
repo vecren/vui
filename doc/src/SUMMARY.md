@@ -2,6 +2,7 @@
 
 - [Vui](index.md)
 - [Guide](guide/index.md)
+  - [Layout in Compose and TSX](guide/layout.md)
   - [Debug a window](guide/debugging.md)
   - [Native components in TSX](guide/native-components.md)
 - [Reference](reference/index.md)

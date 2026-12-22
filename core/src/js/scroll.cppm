@@ -140,8 +140,13 @@ auto create_scroll_state(Engine &vm, slice<Value> args) -> Value {
 
 auto scroll_view(cx::Element child, const Props &props) -> cx::Element {
     ScrollStyle style;
-    style.viewport_layout.fit_width = props.boolean("fitWidth"_str, false);
-    style.viewport_layout.fit_height = props.boolean("fitHeight"_str, false);
+    const NativeProps input(props);
+    if (input.has("axis"_str)) {
+        auto axis = input.string("axis"_str);
+        cx::require(axis.as_str() == "horizontal"_str || axis.as_str() == "vertical"_str,
+                    "expected horizontal or vertical scroll axis"_str);
+        style.axes = { axis.as_str() == "horizontal"_str, axis.as_str() == "vertical"_str };
+    }
     style.user_scroll_enabled = props.boolean("userScrollEnabled"_str, true);
     auto state = NativeProps(props).optional<cx::ScrollState>("state"_str);
     return state ? cx::scroll_view(rstd::move(child), style, *state)

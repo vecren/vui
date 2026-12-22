@@ -37,8 +37,12 @@ class LayoutMeasureContext : public PaddingContext {
     // Retain a hidden child without measuring its subtree.
     virtual auto skip_hidden_child(usize) -> Result<empty, UiError> { return Err(UiError::InvalidValue); }
     virtual auto measuring_intrinsics() const -> bool { return false; }
+    virtual auto intrinsic_axis() const -> Option<IntrinsicAxis> { return None(); }
+    virtual auto query_child(usize, IntrinsicAxis, LayoutConstraints = {}) -> Result<Scalar, UiError> {
+        return Err(UiError::InvalidValue);
+    }
     // Probe the child's size with these constraints independently of its final measurement.
-    virtual auto measure_intrinsic_child(usize, LayoutConstraints = {}) -> Result<Size, UiError> {
+    virtual auto probe_child(usize, LayoutConstraints = {}) -> Result<Size, UiError> {
         return Err(UiError::InvalidValue);
     }
     virtual auto subcompose_measurements(LayoutMeasurements) -> Result<empty, UiError> {

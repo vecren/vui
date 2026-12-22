@@ -14,8 +14,8 @@ auto label(ref<str> value, Scalar size, Color color = theme::ink) -> cx::Element
 }
 
 [[vui::compose]]
-auto Title(String value) -> cx::Element {
-    return theme::label(value, 28, theme::ink, true);
+auto Title(String value, cx::Modifier modifier) -> cx::Element {
+    return theme::label(value, 28, theme::ink, true).modifier(modifier);
 }
 
 [[vui::compose]]
@@ -37,9 +37,7 @@ auto MakeMovingBadge() -> cx::MovableContent {
                        });
                    },
                    ButtonStyleBuilder { theme::button_style(true) }.normal(accent).build())
-            .width(112)
-            .height(36)
-            .align_x(Alignment::Center);
+            .modifier(cx::Modifier {}.size(112, 36));
     });
 }
 
@@ -58,18 +56,7 @@ void log_counter_lifetime(int id, cx::NodeRef target) {
         if (resolved.is_err())
             return Err(resolved.unwrap_err());
         auto node = resolved.unwrap();
-        auto configured = context.session().document().base_style(node);
-        if (configured.is_err())
-            return Err(cx::ComposeError(cx::ComposeStage::Effect, Some(configured.unwrap_err())));
-        auto style = configured.unwrap();
-        rstd::io::eprintln("composition mounted id={} slot={} generation={} padding={} gap={} width={} height={}",
-                           id,
-                           node.slot,
-                           node.generation,
-                           style.layout.padding,
-                           style.layout.gap,
-                           style.layout.width.unwrap_or(0),
-                           style.layout.height.unwrap_or(0));
+        rstd::io::eprintln("composition mounted id={} slot={} generation={}", id, node.slot, node.generation);
         return Ok(cx::EffectLease([id, node] {
             rstd::io::eprintln("composition released id={} slot={} generation={}", id, node.slot, node.generation);
         }));
@@ -77,7 +64,7 @@ void log_counter_lifetime(int id, cx::NodeRef target) {
 }
 
 [[vui::compose]]
-auto Counter(int id, cx::NodeRef target) -> cx::Element {
+auto Counter(int id, cx::NodeRef target, cx::Modifier modifier) -> cx::Element {
     auto accent = current_accent();
     auto count = cx::state(0);
     const auto value = count.get();
@@ -90,21 +77,18 @@ auto Counter(int id, cx::NodeRef target) -> cx::Element {
                      });
                  },
                             theme::button_style())
-                     .style(NodeStyleBuilder {}.width(80).height(34).build());
+                     .modifier(cx::Modifier {}.size(80, 34));
     auto plus_label = cx::with_semantics(theme::button_label("+"_str, theme::surface, 20),
                                          { .role = SemanticsRole::Text, .label = rstd::format("Increase counter {:02}", id) });
     auto plus = cx::button(rstd::move(plus_label), MakeIncrement(count), ButtonStyleBuilder { theme::button_style(true) }.normal(accent).build())
-                    .width(80)
-                    .height(34);
-    auto panel = cx::Column {
-        label(title.as_str(), 12, theme::muted),
-        theme::label(number.as_str(), 32, theme::ink, true),
-        cx::Row { rstd::move(minus), rstd::move(plus) }.gap(12),
-    }
-                     .style(NodeStyleBuilder {}.radius(12).build())
-                     .background(theme::surface)
-                     .gap(9)
-                     .padding(18);
+                    .modifier(cx::Modifier {}.size(80, 34));
+    auto panel = cx::column(
+        { .modifier = modifier.background(theme::surface, 12).padding(18), .gap = 9, .reference = Some(cx::NodeRef(target)) },
+        {
+            label(title.as_str(), 12, theme::muted),
+            theme::label(number.as_str(), 32, theme::ink, true),
+            cx::row({ .gap = 12 }, { rstd::move(minus), rstd::move(plus) }),
+        });
     return cx::with_semantics(rstd::move(panel), { .label = rstd::move(title), .value = rstd::move(number) });
 }
 } // namespace composition_example

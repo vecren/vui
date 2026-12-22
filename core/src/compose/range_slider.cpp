@@ -41,6 +41,8 @@ struct RangeSliderLayout {
         auto &limit = axis == SliderAxis::Horizontal ? track_limits.max_width : track_limits.max_height;
         if (limit)
             limit = Some(max(Scalar(0), *limit - handle));
+        (axis == SliderAxis::Horizontal ? track_limits.min_width : track_limits.min_height) =
+            max(Scalar(0), (axis == SliderAxis::Horizontal ? constraints.min_width : constraints.min_height) - handle);
         const auto track = rstd_try(context.measure_child(usize(0), track_limits));
         const auto main = extent(axis, track) + handle;
         const auto cross = max(cross_extent(axis, track), max(cross_extent(axis, start), cross_extent(axis, end)));
@@ -59,7 +61,7 @@ struct RangeSliderLayout {
         const auto travel = main - 2 * inset;
         const auto track_cross = min(cross, cross_extent(axis, track));
         const auto track_rect = rect(axis, inset, (cross - track_cross) / 2, travel, track_cross);
-        rstd_try(context.place_child(usize(0), { track_rect, { track_rect.width, track_rect.height }, {} }));
+        rstd_try(context.place_child(usize(0), { track_rect, track, {} }));
         const auto state_ratios = state->status().ratios;
         const auto reversed = state->options().reversed;
         auto place = [&](usize index, Size desired, Scalar ratio) -> Result<empty, UiError> {

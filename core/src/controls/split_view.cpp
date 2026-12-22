@@ -157,6 +157,9 @@ struct SplitState {
             main_min = host_layout_extent(host(context.node_id()), *main_max);
             main_max = Some(main_min);
         }
+        auto cross_max = horizontal() ? content.max_height : content.max_width;
+        if (cross_max)
+            (horizontal() ? content.min_height : content.min_width) = *cross_max;
         Size natural {};
         if (context.child_count() == usize(1)) {
             auto measured = context.measure_child(usize(0), content);

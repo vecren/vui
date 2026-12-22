@@ -132,8 +132,8 @@ class NativeProps {
         return value.unwrap();
     }
     // Apply to a single component root. Composite editors route keys and focus to their editor.
-    auto styled(compose::Element, compose::CompositionContext &) const -> compose::Element;
-    auto styled_outer(compose::Element, compose::CompositionContext &) const -> compose::Element;
+    auto bind_root(compose::Element, compose::CompositionContext &) const -> compose::Element;
+    auto bind_outer(compose::Element, compose::CompositionContext &) const -> compose::Element;
     auto text_field(compose::CompositionContext &) const -> TextFieldProps;
     auto has(ref<str> name) const -> bool;
     auto string(ref<str> name) const -> String;

@@ -644,8 +644,7 @@ struct TransitionHost {
         auto child = ghost ? element(SnapshotElement { rstd::move(ghost) }, {}, source) : page.content.compose(page.key);
         auto node = element(TransitionLayerLayout {}, elements({ rstd::move(child) }), source)
                         .key(rstd::move(page.key))
-                        .style(NodeStyle { .layout = { .horizontal = Alignment::Stretch, .vertical = Alignment::Stretch },
-                                           .visible = visible,
+                        .style(NodeStyle { .visible = visible,
                                            .hit_test_visible = live,
                                            .enabled = live,
                                            .hit_self = false,
@@ -688,8 +687,7 @@ struct TransitionHost {
                        rstd::move(layers),
                        source)
             .key(Key { identity })
-            .style(NodeStyle { .layout = { .horizontal = Alignment::Stretch, .vertical = Alignment::Stretch },
-                               .hit_self = false });
+            .style(NodeStyle { .hit_self = false });
     }
 
     auto prepare(PrepareContext &context, Option<UiId> previous, NodeStyle style) -> ComposeResult<UiNodeRef> {

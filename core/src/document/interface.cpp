@@ -12,9 +12,9 @@ auto UiDocument::validate_style(Node &node, const NodeStylePatch &patch) -> Resu
     if (!value.valid() || (node.viewport.is_some() && value.clip.enabled))
         return Err(UiError::InvalidValue);
     const auto &old = node.style;
-    if (((value.layout.width != old.layout.width || value.layout.intrinsic_width != old.layout.intrinsic_width) &&
+    if (((value.layout.size.width != old.layout.size.width) &&
          property_occupied(node, PresentationProperty::Width)) ||
-        ((value.layout.height != old.layout.height || value.layout.intrinsic_height != old.layout.intrinsic_height) &&
+        ((value.layout.size.height != old.layout.size.height) &&
          property_occupied(node, PresentationProperty::Height)) ||
         (value.transform != old.transform && property_occupied(node, PresentationProperty::Transform)) ||
         (value.opacity != old.opacity && property_occupied(node, PresentationProperty::Opacity)) ||
@@ -56,17 +56,8 @@ void UiDocument::style_changed(UiId id, Node &node, const NodeStyle &base) {
     if (before.background != after.background || before.radius != after.radius ||
         before.layout.padding != after.layout.padding)
         node.paint_dirty = true;
-    if (before.layout != after.layout) {
-        auto dimensions = before.layout;
-        dimensions.horizontal = after.layout.horizontal;
-        dimensions.vertical = after.layout.vertical;
-        dimensions.linear = after.layout.linear;
-        const auto stretch = Some(Alignment::Stretch);
-        if (dimensions == after.layout && before.layout.horizontal != Alignment::Stretch &&
-            after.layout.horizontal != Alignment::Stretch && before.layout.vertical != Alignment::Stretch &&
-            after.layout.vertical != Alignment::Stretch &&
-            (before.layout.linear.cross_axis_alignment == stretch) ==
-                (after.layout.linear.cross_axis_alignment == stretch)) {
+    if (before.layout != after.layout || before.container != after.container) {
+        if (before.layout == after.layout && before.container.gap == after.container.gap) {
             dirty_arrange(id);
             mark_layout_dirty(Some(id), "style_changed.arrange");
             changed(false, Some(id));
@@ -203,13 +194,13 @@ auto UiDocument::read_property(UiId id, Node &node, PresentationProperty propert
         result.value = AnimationValue::Number(style.opacity);
         break;
     case PresentationProperty::Width:
-        result.value = AnimationValue::Number(style.layout.width.is_some() ? *style.layout.width : node.measured.width);
-        result.automatic_size = style.layout.width.is_none();
+        result.value = AnimationValue::Number(style.layout.size.width.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.width.prefer.length : node.measured.width);
+        result.size_preference = Some(style.layout.size.width.prefer);
         break;
     case PresentationProperty::Height:
         result.value =
-            AnimationValue::Number(style.layout.height.is_some() ? *style.layout.height : node.measured.height);
-        result.automatic_size = style.layout.height.is_none();
+            AnimationValue::Number(style.layout.size.height.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.height.prefer.length : node.measured.height);
+        result.size_preference = Some(style.layout.size.height.prefer);
         break;
     case PresentationProperty::Background:
         result.value = AnimationValue::Tint(style.background);
@@ -245,8 +236,9 @@ auto UiDocument::valid_property(const PropertyWrite &write, const Node &node) co
     auto property = write.key.property;
     if (property_index(property) >= static_cast<unsigned>(PresentationProperty::Count))
         return false;
-    if (write.automatic_size)
-        return property == PresentationProperty::Width || property == PresentationProperty::Height;
+    if (write.size_preference)
+        return (property == PresentationProperty::Width || property == PresentationProperty::Height) &&
+               sizing::Axis { .prefer = *write.size_preference }.valid();
     if (property == PresentationProperty::ContentTint || property == PresentationProperty::PaintColor)
         return write.value.is_Tint() && write.value.as_Tint().value.valid();
     if (property == PresentationProperty::CharacterSpacing)
@@ -273,10 +265,10 @@ void UiDocument::apply_property(Node &node, const PropertyWrite &write) {
         node.style.opacity = write.value.as_Number().value;
         break;
     case PresentationProperty::Width:
-        node.style.layout.width = write.automatic_size ? None<Scalar>() : Some(Scalar(write.value.as_Number().value));
+        node.style.layout.size.width.prefer = write.size_preference ? *write.size_preference : sizing::Preferred(write.value.as_Number().value);
         break;
     case PresentationProperty::Height:
-        node.style.layout.height = write.automatic_size ? None<Scalar>() : Some(Scalar(write.value.as_Number().value));
+        node.style.layout.size.height.prefer = write.size_preference ? *write.size_preference : sizing::Preferred(write.value.as_Number().value);
         break;
     case PresentationProperty::Background:
         node.style.background = write.value.as_Tint().value;
@@ -818,9 +810,9 @@ auto UiDocument::effective_style(const Node &node, NodeStyle result) -> NodeStyl
     if (node.animated.opacity.is_some())
         result.opacity = *node.animated.opacity;
     if (node.animated.width.is_some())
-        result.layout.width = node.animated.width;
+        result.layout.size.width.prefer = *node.animated.width;
     if (node.animated.height.is_some())
-        result.layout.height = node.animated.height;
+        result.layout.size.height.prefer = *node.animated.height;
     if (node.animated.background.is_some())
         result.background = *node.animated.background;
     return result;

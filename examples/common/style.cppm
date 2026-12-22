@@ -32,8 +32,7 @@ auto label(ref<str> value, Scalar size = 14, Color color = ink, bool bold = fals
         .style(NodeStyleBuilder{}.hit_test_visible(false).build());
 }
 auto button_label(ref<str> value, Color color = ink, Scalar size = 14) -> compose::Element {
-    return label(value, size, color).style(NodeStyleBuilder{}
-        .horizontal(Alignment::Center).vertical(Alignment::Center).hit_test_visible(false).build());
+    return label(value, size, color);
 }
 auto button_style(bool primary = false) -> ButtonStyle {
     return ButtonStyleBuilder{}.normal(primary ? accent : tint)

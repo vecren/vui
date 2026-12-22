@@ -66,29 +66,14 @@ enum class ElementKind { Native,
                          Movable };
 enum class ModifierKind {
     Style,
-    Layout,
     HitSelf,
     HitTestVisible,
-    Gap,
-    Padding,
     Format,
     Color,
     Reference,
     Behavior,
     OuterChain,
     Focus,
-    LinearLayout,
-    Arrangement,
-    CrossAxisAlignment,
-    Weight,
-    Width,
-    Height,
-    MinWidth,
-    MinHeight,
-    MaxWidth,
-    MaxHeight,
-    AlignX,
-    AlignY,
     Background
 };
 struct ElementModifier {
@@ -154,57 +139,12 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto source() const -> rstd::source_location;
     auto style(NodeStyle) const & -> Element;
     auto style(NodeStyle) && -> Element;
-    // Replaces the root layout without changing its other style fields.
-    auto layout(LayoutStyle) const & -> Element;
-    auto layout(LayoutStyle) && -> Element;
-    auto linear_layout(LinearLayoutOptions) const & -> Element;
-    auto linear_layout(LinearLayoutOptions) && -> Element;
-    auto arrangement(MainAxisArrangement) const & -> Element;
-    auto arrangement(MainAxisArrangement) && -> Element;
-    auto cross_axis_alignment(Option<Alignment>) const & -> Element;
-    auto cross_axis_alignment(Option<Alignment>) && -> Element;
-    auto cross_axis_alignment(Alignment) const & -> Element;
-    auto cross_axis_alignment(Alignment) && -> Element;
-    auto weight(Scalar, bool fill = true) const & -> Element;
-    auto weight(Scalar, bool fill = true) && -> Element;
-    auto width(Option<Scalar>) const & -> Element;
-    auto width(Option<Scalar>) && -> Element;
-    auto width(IntrinsicSize) const & -> Element;
-    auto width(IntrinsicSize) && -> Element;
-    auto width(Scalar) const & -> Element;
-    auto width(Scalar) && -> Element;
-    auto height(Option<Scalar>) const & -> Element;
-    auto height(Option<Scalar>) && -> Element;
-    auto height(IntrinsicSize) const & -> Element;
-    auto height(IntrinsicSize) && -> Element;
-    auto height(Scalar) const & -> Element;
-    auto height(Scalar) && -> Element;
-    auto min_width(Scalar) const & -> Element;
-    auto min_width(Scalar) && -> Element;
-    auto min_height(Scalar) const & -> Element;
-    auto min_height(Scalar) && -> Element;
-    auto max_width(Option<Scalar>) const & -> Element;
-    auto max_width(Option<Scalar>) && -> Element;
-    auto max_width(Scalar) const & -> Element;
-    auto max_width(Scalar) && -> Element;
-    auto max_height(Option<Scalar>) const & -> Element;
-    auto max_height(Option<Scalar>) && -> Element;
-    auto max_height(Scalar) const & -> Element;
-    auto max_height(Scalar) && -> Element;
-    auto align_x(Alignment) const & -> Element;
-    auto align_x(Alignment) && -> Element;
-    auto align_y(Alignment) const & -> Element;
-    auto align_y(Alignment) && -> Element;
     auto background(Color) const & -> Element;
     auto background(Color) && -> Element;
     auto hit_self(bool) const & -> Element;
     auto hit_self(bool) && -> Element;
     auto hit_test_visible(bool) const & -> Element;
     auto hit_test_visible(bool) && -> Element;
-    auto gap(Scalar) const & -> Element;
-    auto gap(Scalar) && -> Element;
-    auto padding(Scalar) const & -> Element;
-    auto padding(Scalar) && -> Element;
     auto format(TextFormat) const & -> Element;
     auto format(TextFormat) && -> Element;
     auto color(Color) const & -> Element;
@@ -262,10 +202,16 @@ struct MovableIdentity {
 }
 
 namespace vui::compose {
+struct LayoutItem {
+    LayoutKind parent;
+    ParentData data;
+    bool operator==(const LayoutItem &) const = default;
+};
 struct ElementData {
     ElementKind kind { ElementKind::Fragment };
     LayoutKind layout { LayoutKind::Item };
     NodeStyle style;
+    Rc<LayoutItem> item;
     Option<Key> key;
     Option<CallIdentity> identity;
     MemoryVector<ElementModifier> modifiers { composition_allocator() };
@@ -303,6 +249,7 @@ struct ElementData {
     }
 };
 struct ElementAccess {
+    static auto item(Element, LayoutKind, ParentData, bool valid) -> Element;
     static auto read(const Element &value) -> const ElementData & { return *value.data_.get(); }
     static auto make(Rc<ElementData> data) -> Element { return Element(rstd::move(data)); }
 };
@@ -313,42 +260,9 @@ export namespace vui::compose {
 auto set_overlay_role(Element, OverlayRole) -> Element;
 inline auto Element::source() const -> rstd::source_location { return data_->source; }
 inline auto Element::style(NodeStyle value) const & -> Element { return copy().style(value); }
-inline auto Element::layout(LayoutStyle value) const & -> Element { return copy().layout(value); }
-inline auto Element::linear_layout(LinearLayoutOptions value) const & -> Element { return copy().linear_layout(value); }
-inline auto Element::arrangement(MainAxisArrangement value) const & -> Element { return copy().arrangement(value); }
-inline auto Element::cross_axis_alignment(Option<Alignment> value) const & -> Element {
-    return copy().cross_axis_alignment(value);
-}
-inline auto Element::cross_axis_alignment(Alignment value) const & -> Element {
-    return cross_axis_alignment(Some(value));
-}
-inline auto Element::cross_axis_alignment(Alignment value) && -> Element {
-    return rstd::move(*this).cross_axis_alignment(Some(value));
-}
-inline auto Element::weight(Scalar value, bool fill) const & -> Element { return copy().weight(value, fill); }
-inline auto Element::width(Option<Scalar> value) const & -> Element { return copy().width(value); }
-inline auto Element::width(IntrinsicSize value) const & -> Element { return copy().width(value); }
-inline auto Element::width(Scalar value) const & -> Element { return width(Some(value)); }
-inline auto Element::width(Scalar value) && -> Element { return rstd::move(*this).width(Some(value)); }
-inline auto Element::height(Option<Scalar> value) const & -> Element { return copy().height(value); }
-inline auto Element::height(IntrinsicSize value) const & -> Element { return copy().height(value); }
-inline auto Element::height(Scalar value) const & -> Element { return height(Some(value)); }
-inline auto Element::height(Scalar value) && -> Element { return rstd::move(*this).height(Some(value)); }
-inline auto Element::min_width(Scalar value) const & -> Element { return copy().min_width(value); }
-inline auto Element::min_height(Scalar value) const & -> Element { return copy().min_height(value); }
-inline auto Element::max_width(Option<Scalar> value) const & -> Element { return copy().max_width(value); }
-inline auto Element::max_width(Scalar value) const & -> Element { return max_width(Some(value)); }
-inline auto Element::max_width(Scalar value) && -> Element { return rstd::move(*this).max_width(Some(value)); }
-inline auto Element::max_height(Option<Scalar> value) const & -> Element { return copy().max_height(value); }
-inline auto Element::max_height(Scalar value) const & -> Element { return max_height(Some(value)); }
-inline auto Element::max_height(Scalar value) && -> Element { return rstd::move(*this).max_height(Some(value)); }
-inline auto Element::align_x(Alignment value) const & -> Element { return copy().align_x(value); }
-inline auto Element::align_y(Alignment value) const & -> Element { return copy().align_y(value); }
 inline auto Element::background(Color value) const & -> Element { return copy().background(value); }
 inline auto Element::hit_self(bool value) const & -> Element { return copy().hit_self(value); }
 inline auto Element::hit_test_visible(bool value) const & -> Element { return copy().hit_test_visible(value); }
-inline auto Element::gap(Scalar value) const & -> Element { return copy().gap(value); }
-inline auto Element::padding(Scalar value) const & -> Element { return copy().padding(value); }
 inline auto Element::format(TextFormat value) const & -> Element { return copy().format(value); }
 inline auto Element::color(Color value) const & -> Element { return copy().color(value); }
 inline auto Element::key(Key value) const & -> Element { return copy().key(rstd::move(value)); }
@@ -402,11 +316,67 @@ struct NativeOptions {
 auto native(LayoutKind kind, NativeOptions options, Vec<Element> children,
             rstd::source_location source = rstd::source_location::current()) -> Element;
 
+enum class Align { Start,
+                   Center,
+                   End };
+struct ItemAlign {
+    Option<Align> value;
+    ItemAlign() = default;
+    ItemAlign(Align alignment) : value(Some(alignment)) {}
+};
+struct StackAlign {
+    ItemAlign x {}, y {};
+};
+struct Weight {
+    Option<Scalar> value;
+    bool fill { true };
+    Weight() = default;
+    Weight(Scalar amount) : value(Some(amount)) {}
+};
+inline auto loose(Scalar value) -> Weight {
+    Weight result(value);
+    result.fill = false;
+    return result;
+}
+struct LinearItemOptions {
+    Weight weight {};
+    ItemAlign align {};
+};
+struct StackItemOptions {
+    StackAlign align {};
+    bool match_parent {};
+};
+
+template <LayoutKind Parent>
+class LayoutChild {
+    Element child_;
+
+  public:
+    LayoutChild(Element child) : child_(rstd::move(child)) {}
+    auto into_element() const & -> Element { return child_; }
+    auto into_element() && -> Element { return rstd::move(child_); }
+    auto key(Key key) && -> LayoutChild { return rstd::move(child_).key(rstd::move(key)); }
+};
+using RowChild = LayoutChild<LayoutKind::Row>;
+using ColumnChild = LayoutChild<LayoutKind::Column>;
+using StackChild = LayoutChild<LayoutKind::Stack>;
+auto row_item(LinearItemOptions, Element) -> RowChild;
+auto column_item(LinearItemOptions, Element) -> ColumnChild;
+auto stack_item(StackItemOptions, Element) -> StackChild;
+namespace detail {
+template <LayoutKind Parent>
+auto composition_elements(initializer_list<LayoutChild<Parent>> items) -> MemoryVector<Element> {
+    auto values = MemoryVector<Element>::with_capacity_in(usize(items.size()), composition_allocator());
+    for (const auto &item : items)
+        values.push(item.into_element());
+    return values;
+}
+}
 struct RowOptions {
     Modifier modifier {};
     Scalar gap {};
     MainAxisArrangement arrangement { MainAxisArrangement::Start };
-    Option<Alignment> vertical {};
+    Align align { Align::Start };
     bool hit_self { true }, hit_test_visible { true };
     Option<NodeRef> reference {};
 };
@@ -414,12 +384,13 @@ struct ColumnOptions {
     Modifier modifier {};
     Scalar gap {};
     MainAxisArrangement arrangement { MainAxisArrangement::Start };
-    Option<Alignment> horizontal {};
+    Align align { Align::Start };
     bool hit_self { true }, hit_test_visible { true };
     Option<NodeRef> reference {};
 };
 struct StackOptions {
     Modifier modifier {};
+    StackAlign align {};
     bool hit_self { true }, hit_test_visible { true };
     Option<NodeRef> reference {};
 };
@@ -445,23 +416,21 @@ class RowScope final : public Children {
     RowScope() = default;
 
   public:
-    auto weight(Scalar value, bool fill = true) const -> Modifier;
-    auto align(Alignment value) const -> Modifier;
+    void add(RowChild item) { Children::add(rstd::move(item).into_element()); }
 };
 class ColumnScope final : public Children {
     friend struct detail::BuildChildren;
     ColumnScope() = default;
 
   public:
-    auto weight(Scalar value, bool fill = true) const -> Modifier;
-    auto align(Alignment value) const -> Modifier;
+    void add(ColumnChild item) { Children::add(rstd::move(item).into_element()); }
 };
 class StackScope final : public Children {
     friend struct detail::BuildChildren;
     StackScope() = default;
 
   public:
-    auto align(Alignment horizontal, Alignment vertical) const -> Modifier;
+    void add(StackChild item) { Children::add(rstd::move(item).into_element()); }
 };
 
 namespace detail {
@@ -486,7 +455,7 @@ inline auto row(const RowOptions &options, Vec<Element> children,
                 rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::into_composition_vector(rstd::move(children)), source);
 }
-inline auto row(const RowOptions &options, initializer_list<Element> children,
+inline auto row(const RowOptions &options, initializer_list<RowChild> children,
                 rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::composition_elements(children), source);
 }
@@ -499,7 +468,7 @@ auto row(const RowOptions &options, [[clang::annotate("vui.compose.synchronous.v
 inline auto row(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
     return native(LayoutKind::Row, rstd::move(children), source);
 }
-inline auto row(initializer_list<Element> children,
+inline auto row(initializer_list<RowChild> children,
                 rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::native_with_children(LayoutKind::Row, detail::composition_elements(children), source);
 }
@@ -514,7 +483,7 @@ inline auto column(const ColumnOptions &options, Vec<Element> children,
                    rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::into_composition_vector(rstd::move(children)), source);
 }
-inline auto column(const ColumnOptions &options, initializer_list<Element> children,
+inline auto column(const ColumnOptions &options, initializer_list<ColumnChild> children,
                    rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::composition_elements(children), source);
 }
@@ -527,7 +496,7 @@ auto column(const ColumnOptions &options, [[clang::annotate("vui.compose.synchro
 inline auto column(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
     return native(LayoutKind::Column, rstd::move(children), source);
 }
-inline auto column(initializer_list<Element> children,
+inline auto column(initializer_list<ColumnChild> children,
                    rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::native_with_children(LayoutKind::Column, detail::composition_elements(children), source);
 }
@@ -542,7 +511,7 @@ inline auto stack(const StackOptions &options, Vec<Element> children,
                   rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::into_composition_vector(rstd::move(children)), source);
 }
-inline auto stack(const StackOptions &options, initializer_list<Element> children,
+inline auto stack(const StackOptions &options, initializer_list<StackChild> children,
                   rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::container_element(options, detail::composition_elements(children), source);
 }
@@ -555,7 +524,7 @@ auto stack(const StackOptions &options, [[clang::annotate("vui.compose.synchrono
 inline auto stack(Vec<Element> children, rstd::source_location source = rstd::source_location::current()) -> Element {
     return native(LayoutKind::Stack, rstd::move(children), source);
 }
-inline auto stack(initializer_list<Element> children,
+inline auto stack(initializer_list<StackChild> children,
                   rstd::source_location source = rstd::source_location::current()) -> Element {
     return detail::native_with_children(LayoutKind::Stack, detail::composition_elements(children), source);
 }
@@ -566,19 +535,19 @@ auto stack([[clang::annotate("vui.compose.synchronous.v1")]] F &&body,
     return detail::native_with_children(LayoutKind::Stack, detail::BuildChildren::collect<StackScope>(body), source);
 }
 struct Row final : Element {
-    explicit Row(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
+    explicit Row(initializer_list<RowChild> children, rstd::source_location source = rstd::source_location::current())
         : Element(row(children, source)) {}
     explicit Row(Vec<Element> children, rstd::source_location source = rstd::source_location::current())
         : Element(row(rstd::move(children), source)) {}
 };
 struct Column final : Element {
-    explicit Column(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
+    explicit Column(initializer_list<ColumnChild> children, rstd::source_location source = rstd::source_location::current())
         : Element(column(children, source)) {}
     explicit Column(Vec<Element> children, rstd::source_location source = rstd::source_location::current())
         : Element(column(rstd::move(children), source)) {}
 };
 struct Stack final : Element {
-    explicit Stack(initializer_list<Element> children, rstd::source_location source = rstd::source_location::current())
+    explicit Stack(initializer_list<StackChild> children, rstd::source_location source = rstd::source_location::current())
         : Element(stack(children, source)) {}
     explicit Stack(Vec<Element> children, rstd::source_location source = rstd::source_location::current())
         : Element(stack(rstd::move(children), source)) {}

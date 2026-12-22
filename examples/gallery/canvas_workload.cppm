@@ -40,10 +40,10 @@ struct CanvasLayout {
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
         const auto width = limits.max_width.unwrap_or(440);
         const auto height = limits.max_height.unwrap_or(360);
-        auto toolbar = context.measure_child(usize(0), {Some(Scalar(width)), Some(Scalar(height))});
+        auto toolbar = context.measure_child(usize(0), { Some(Scalar(width)), Some(Scalar(height)), width });
         if (toolbar.is_err()) return Err(toolbar.unwrap_err());
         const auto top = rstd::min(height, toolbar->height + scene_gap);
-        auto scene = context.measure_child(usize(1), {Some(Scalar(width)), Some(height - top)});
+        auto scene = context.measure_child(usize(1), { Some(Scalar(width)), Some(height - top), width, height - top });
         if (scene.is_err()) return Err(scene.unwrap_err());
         return Ok(Size{width, height});
     }
@@ -70,7 +70,7 @@ struct CanvasToolbarSlots {
             row_height = 0;
         }
         const auto height = rstd::cmp::max(item.height, CanvasLayout::button_height);
-        const Rect slot{x, y, item.width, height};
+        const Rect slot { x, y + (height - item.height) / 2, item.width, item.height };
         x += item.width + column_gap;
         row_height = rstd::cmp::max(row_height, height);
         return slot;
@@ -234,7 +234,7 @@ struct CanvasPainter {
 
 auto workload_button(ref<str> title, Scalar width, auto action) -> cx::Element {
     return finished_button(button_label(title), rstd::move(action), button_style())
-        .style(NodeStyleBuilder{}.width(width).height(CanvasLayout::button_height).build());
+        .modifier(cx::Modifier {}.width(width).height(CanvasLayout::button_height));
 }
 
 template <class Value> struct CanvasChoice {
@@ -340,12 +340,10 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
     case CanvasScene::Particles: {
         auto count = canvas_menu("Count"_str, particle_counts, options.particles,
                                  [apply](Index count) { apply([count](auto &value) { value.particles = count; }); });
-        controls = cx::Row{
-            rstd::move(count), playback(options.particles_playing, button_width(4), [](auto &value) {
-                value.particles_playing = !value.particles_playing;
-            })}.gap(gap);
-        scene = cx::native(LayoutKind::Leaf).style(fill().hit_test_visible(false).build())
-            .behavior(CanvasPainter{options.particles, options.particles_playing, recording});
+        controls = cx::row({ .gap = gap }, { rstd::move(count), playback(options.particles_playing, button_width(4), [](auto &value) {
+                                                 value.particles_playing = !value.particles_playing;
+                                             }) });
+        scene = cx::native(LayoutKind::Leaf).hit_test_visible(false).modifier(fill_size()).behavior(CanvasPainter { options.particles, options.particles_playing, recording });
         break;
     }
     case CanvasScene::Fourier: {
@@ -353,33 +351,31 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         auto harmonics = canvas_menu("Harmonics"_str, harmonic_counts, options.epicycles.circles, [apply](Index count) {
             apply([count](auto &value) { value.epicycles.circles = count; });
         });
-        controls = cx::Row{
-            rstd::move(harmonics),
-            playback(options.epicycles.playing, width,
-                     [](auto &value) { value.epicycles.playing = !value.epicycles.playing; }),
-            action("Reset"_str, width, [](auto &value) {
-                ++value.epicycles.preset_revision;
-            })}.gap(gap);
+        controls = cx::row({ .gap = gap }, { rstd::move(harmonics), playback(options.epicycles.playing, width, [](auto &value) {
+                                                 value.epicycles.playing = !value.epicycles.playing;
+                                             }),
+                                             action("Reset"_str, width, [](auto &value) {
+                                                 ++value.epicycles.preset_revision;
+                                             }) });
         scene = fourier_canvas(options.epicycles, recording);
         break;
     }
     case CanvasScene::Cube: {
         const auto width = button_width(3);
         controls =
-            cx::Row{
-                playback(options.cube.playing, width, [](auto &value) { value.cube.playing = !value.cube.playing; }),
-                action("Scramble"_str, width,
-                       [](auto &value) {
-                           ++value.cube.scramble;
-                           value.cube.playing = true;
-                       }),
-                action("Reset"_str, width,
-                       [](auto &value) {
-                           ++value.cube.reset;
-                           value.cube.playing = false;
-                       }),
-            }
-                .gap(gap);
+            cx::row({ .gap = gap }, {
+                                        playback(options.cube.playing, width, [](auto &value) {
+                                            value.cube.playing = !value.cube.playing;
+                                        }),
+                                        action("Scramble"_str, width, [](auto &value) {
+                                            ++value.cube.scramble;
+                                            value.cube.playing = true;
+                                        }),
+                                        action("Reset"_str, width, [](auto &value) {
+                                            ++value.cube.reset;
+                                            value.cube.playing = false;
+                                        }),
+                                    });
         scene = cube_canvas(options.cube, recording);
         break;
     }
@@ -389,18 +385,20 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
         constexpr Scalar label_width = 82;
         const auto track = rstd::min(Scalar(156), rstd::cmp::max(Scalar(0), width - 2 * button - label_width - 3 * gap));
         controls =
-            cx::Row{
-                action("Move"_str, button,
-                       [](auto &value) { value.animation.target = (value.animation.target + 1) % 3; }),
-                playback(options.animation.playing, button,
-                         [](auto &value) { value.animation.playing = !value.animation.playing; }),
-                label(damping, 13, muted).style(label_style().width(label_width).build()),
-                damping_slider(
-                    options.animation.damping,
-                    [apply](Scalar damping) { apply([damping](auto &value) { value.animation.damping = damping; }); })
-                    .style(NodeStyleBuilder{}.width(track).height(CanvasLayout::button_height).build()),
-            }
-                .gap(gap);
+            cx::row({ .gap = gap }, {
+                                        action("Move"_str, button, [](auto &value) {
+                                            value.animation.target = (value.animation.target + 1) % 3;
+                                        }),
+                                        playback(options.animation.playing, button, [](auto &value) {
+                                            value.animation.playing = !value.animation.playing;
+                                        }),
+                                        label(damping, 13, muted).style(label_style().build()).modifier(cx::Modifier {}.width(label_width)),
+                                        damping_slider(options.animation.damping, [apply](Scalar damping) {
+                                            apply([damping](auto &value) {
+                                                value.animation.damping = damping;
+                                            });
+                                        }).modifier(cx::Modifier {}.width(track).height(CanvasLayout::button_height)),
+                                    });
         scene = animation_canvas(options.animation);
         break;
     }
@@ -409,10 +407,9 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
             canvas_menu("Color space"_str, color_spaces, options.gradient.perceptual, [apply](bool perceptual) {
                 apply([perceptual](auto &value) { value.gradient.perceptual = perceptual; });
             });
-        controls = cx::Row{
-            rstd::move(space), action("Rotate 45°"_str, 96, [](auto &value) {
-                value.gradient.turns = (value.gradient.turns + 1) % 8;
-            })}.gap(gap);
+        controls = cx::row({ .gap = gap }, { rstd::move(space), action("Rotate 45°"_str, 96, [](auto &value) {
+                                                 value.gradient.turns = (value.gradient.turns + 1) % 8;
+                                             }) });
         scene = gradient_canvas(options.gradient);
         break;
     }
@@ -429,18 +426,17 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
             auto items = cx::elements({rstd::move(stroke), rstd::move(brush), rstd::move(undo), rstd::move(clear)});
             if (width >= 620)
                 items.push(label("Shift locks axis"_str, 13, muted));
-            controls = cx::Row{rstd::move(items)}.gap(group_gap);
+            controls = cx::row({ .gap = group_gap }, rstd::move(items));
         } else if (width >= paired_selects_width) {
-            auto items = cx::Row{rstd::move(stroke), rstd::move(brush)}.gap(group_gap);
-            auto commands = cx::Row{rstd::move(undo), rstd::move(clear)}.gap(gap);
-            controls = cx::Column{rstd::move(items), rstd::move(commands)}.gap(gap);
+            auto items = cx::row({ .gap = group_gap }, { rstd::move(stroke), rstd::move(brush) });
+            auto commands = cx::row({ .gap = gap }, { rstd::move(undo), rstd::move(clear) });
+            controls = cx::column({ .gap = gap }, { rstd::move(items), rstd::move(commands) });
         } else {
             controls =
-                cx::Column{
-                    cx::Row{rstd::move(stroke), rstd::move(undo)}.gap(gap),
-                    cx::Row{rstd::move(brush), rstd::move(clear)}.gap(gap),
-                }
-                    .gap(gap);
+                cx::column({ .gap = gap }, {
+                                               cx::row({ .gap = gap }, { rstd::move(stroke), rstd::move(undo) }),
+                                               cx::row({ .gap = gap }, { rstd::move(brush), rstd::move(clear) }),
+                                           });
         }
         scene = painting_canvas(options.painting);
         break;
@@ -469,13 +465,15 @@ auto canvas_workload(cx::Borrowed<state::Cell<CanvasOptions>> settings, cx::Borr
     if (options.scene != CanvasScene::Spirv && options.scene != CanvasScene::Svg)
         toolbar_items.push(rstd::move(controls));
     // Reflow the toolbar without unmounting a popup's focus target.
-    auto strip = layout_part(CanvasToolbarLayout{}, rstd::move(toolbar_items))
-                     .style(NodeStyleBuilder{}.horizontal(Alignment::Stretch).hit_self(false).build());
+    auto strip = layout_part(CanvasToolbarLayout {}, rstd::move(toolbar_items))
+                     .hit_self(false)
+                     .modifier(cx::Modifier {}.width(cx::Fill));
     auto toolbar_rows = cx::elements({rstd::move(strip)});
     if (!legend->is_empty())
         toolbar_rows.push(label(legend, 13, muted));
-    auto toolbar = cx::Column{rstd::move(toolbar_rows)}.gap(gap);
-    return layout_part(CanvasLayout{}, cx::elements({rstd::move(toolbar), rstd::move(scene)}))
-        .style(fill().hit_self(false).build());
+    auto toolbar = cx::column({ .gap = gap }, rstd::move(toolbar_rows));
+    return layout_part(CanvasLayout {}, cx::elements({ rstd::move(toolbar), rstd::move(scene) }))
+        .hit_self(false)
+        .modifier(fill_size());
 }
 } // namespace examples::gallery::detail

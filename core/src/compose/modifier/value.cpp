@@ -11,8 +11,7 @@ using vui::compose::detail::make_composition_rc;
 namespace vui::compose::detail {
 struct [[pmacro::derive("rstd::PartialEq")]] PreferredSize {
     using Node = PreferredSize;
-    Option<Scalar> width;
-    Option<Scalar> height;
+    SizeSpec spec;
 
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
@@ -21,7 +20,15 @@ struct [[pmacro::derive("rstd::PartialEq")]] PreferredSize {
     }
 
     auto measure(ModifierMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
-        return context.measure_sized_content(limits, width, height);
+        auto axis = context.intrinsic_axis();
+        auto resolved = sizing::resolve(spec, limits, axis, [&](IntrinsicAxis target, LayoutConstraints range) {
+            return context.query_content(target, range);
+        });
+        if (!resolved)
+            return Err(resolved.unwrap_err());
+        if (axis)
+            return Ok(Size { resolved->min_width, resolved->min_height });
+        return context.measure_content(*resolved);
     }
 
     auto arrange(ModifierArrangeContext &context, Size size) -> Result<empty, UiError> {
@@ -35,7 +42,6 @@ struct [[pmacro::derive("rstd::PartialEq")]] Padding {
     [[pmacro::helper("rstd::PartialEq", skip)]]
     Insets insets;
 
-    auto extent() const -> Size { return { insets.left + insets.right, insets.top + insets.bottom }; }
     auto create() const -> ComposeResult<Node> { return Ok(*this); }
     auto update(Node &node, BehaviorContext &) const -> ComposeResult<empty> {
         node.values = values;
@@ -67,13 +73,12 @@ struct [[pmacro::derive("rstd::PartialEq")]] Padding {
     }
 
     auto arrange(ModifierArrangeContext &context, Size size) -> Result<empty, UiError> {
-        const auto total = extent();
-        auto offset = [](Scalar start, Scalar sum, Scalar available) {
-            return sum > available ? (start / sum) * available : start;
+        const auto offset = [](Scalar start, Scalar end, Scalar available) {
+            return start + end > available ? start / (start + end) * available : start;
         };
-        const auto x = offset(insets.left, total.width, size.width);
-        const auto y = offset(insets.top, total.height, size.height);
-        const Size content { max(Scalar(0), size.width - total.width), max(Scalar(0), size.height - total.height) };
+        const auto x = offset(insets.left, insets.right, size.width);
+        const auto y = offset(insets.top, insets.bottom, size.height);
+        const auto content = context.desired_content();
         return context.place_content({ { x, y, content.width, content.height }, content, {} });
     }
 };
@@ -190,25 +195,15 @@ auto Modifier::then(BehaviorDeclaration value) && -> Modifier {
     return rstd::move(*this);
 }
 
-auto Modifier::width(Scalar value) const & -> Modifier { return clone().width(value); }
-auto Modifier::width(Scalar value) && -> Modifier {
-    if (!finite(value) || value < 0)
+auto Modifier::size(SizeSpec value) && -> Modifier {
+    if (!value.width.valid() || !value.height.valid())
         fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(detail::PreferredSize { Some(value), {} });
-}
-
-auto Modifier::height(Scalar value) const & -> Modifier { return clone().height(value); }
-auto Modifier::height(Scalar value) && -> Modifier {
-    if (!finite(value) || value < 0)
-        fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(detail::PreferredSize { {}, Some(value) });
+    return rstd::move(*this).then(detail::PreferredSize { value });
 }
 
 auto Modifier::size(Size value) const & -> Modifier { return clone().size(value); }
 auto Modifier::size(Size value) && -> Modifier {
-    if (!value.valid())
-        fail(ComposeError(ComposeStage::Evaluation, Some(UiError::InvalidValue)));
-    return rstd::move(*this).then(detail::PreferredSize { Some(value.width), Some(value.height) });
+    return rstd::move(*this).size(SizeSpec { .width = { .prefer = value.width }, .height = { .prefer = value.height } });
 }
 
 auto Modifier::padding(Scalar amount) const & -> Modifier { return clone().padding(amount); }
