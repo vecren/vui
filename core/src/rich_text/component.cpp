@@ -207,12 +207,14 @@ void paint_shadow(Canvas &canvas, const veccss::PaintedShadow &shadow) {
             if (shadow.sigma > 0)
                 canvas.restore();
         }
-    } else if (bounds.width == caster.bounds.width && bounds.height == caster.bounds.height) {
-        canvas.shadow(box, { color, { caster.bounds.x - bounds.x, caster.bounds.y - bounds.y }, shadow.sigma, true });
     } else if (auto clip = shadow_cutout(canvas_rect(shadow.ink), shadow.box)) {
-        // Spread changes the caster, but the original border box still occludes the shadow.
+        // Clip the blurred result, so the occluded interior still contributes at rounded corners.
         canvas.clip_path(clip.unwrap(), PathFillRule::EvenOdd);
-        canvas.shadow(caster, { color, {}, shadow.sigma });
+        if (shadow.sigma > 0)
+            canvas.save_layer({ .filter = blur_filter(shadow.sigma), .region = Some(canvas_rect(shadow.ink)) });
+        canvas.fill(caster, color);
+        if (shadow.sigma > 0)
+            canvas.restore();
     }
     if (composite)
         canvas.restore();
@@ -508,89 +510,50 @@ struct TextAdapter {
 
 }
 
-void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect> viewport,
-                              Option<ref<veccss::Layout::FramePaint>> frames,
-                              Option<ref<veccss::Layout::BorderPaint>> borders) const {
-    const auto border = [&](const veccss::SolidBorder &edge) {
-        rich_text_detail::paint_color(canvas, edge.color.alpha > 0 && edge.color.alpha < 255, [&] {
-            rich_text_detail::paint_border(canvas, edge);
-        });
-    };
-    if (!borders)
-        borders = Some(veccss::Layout::BorderPaint::from_ref(border).as_ref());
-    const auto local = canvas.local_transform();
-    const auto snap = [&](veccss::Rect rect) -> veccss::Rect {
-        // Adjacent fills must round the same shared edge, independent of each box's width.
-        const auto edge = [](Scalar value, Scalar offset, Scalar scale) {
-            return f64((value + offset) * scale + 0.5).floor().to_primitive() / scale - offset;
-        };
-        const auto x = edge(rect.x, local.tx, pixel_scale->x);
-        const auto y = edge(rect.y, local.ty, pixel_scale->y);
-        const auto right = edge(rect.x + rect.width, local.tx, pixel_scale->x);
-        const auto bottom = edge(rect.y + rect.height, local.ty, pixel_scale->y);
-        return { x, y, right - x, bottom - y };
-    };
-    Option<ref<veccss::Layout::SnapBackground>> snap_background;
-    if (pixel_scale && pixel_scale->x > 0 && pixel_scale->y > 0 && finite(pixel_scale->x) && finite(pixel_scale->y) &&
-        local.a == 1 && local.b == 0 && local.c == 0 && local.d == 1)
-        snap_background = Some(veccss::Layout::SnapBackground::from_ref(snap).as_ref());
-    using Clips = veccss::Layout::ClipPaint;
-    const auto push = [&](const veccss::RoundedClip &clip) {
-        canvas.save();
-        canvas.clip(Shape::rounded_rect(rich_text_detail::canvas_rect(clip.bounds), clip.radius));
-    };
-    const auto pop = [&] {
-        canvas.restore();
-    };
-    const auto mask = [&](veccss::Layout::MaskOp op) {
-        switch (op) {
-        case veccss::Layout::MaskOp::BeginLayer:
-            canvas.save_layer({ .mask = MaskMode::Alpha });
-            break;
-        case veccss::Layout::MaskOp::BeginMask:
-            canvas.begin_layer_mask();
-            break;
-        case veccss::Layout::MaskOp::EndLayer:
+namespace vui::rich_text_detail {
+struct TextBatch {
+    Canvas &canvas;
+    mutable Option<Rect> bounds;
+
+    void finish() const {
+        if (bounds.take())
             canvas.restore();
-            break;
+    }
+
+    void include(Rect ink) const {
+        // Intersecting glyphs need the previous paragraph as their sRGB backdrop.
+        if (bounds && ink.x < bounds->x + bounds->width + 1 && bounds->x < ink.x + ink.width + 1 &&
+            ink.y < bounds->y + bounds->height + 1 && bounds->y < ink.y + ink.height + 1)
+            finish();
+        if (!bounds) {
+            canvas.save_layer({ .blend_space = LayerColorSpace::Srgb });
+            bounds = Some(Rect(ink));
+            return;
         }
-    };
-    const auto backdrop = [&](const veccss::PaintedBackdrop &value) {
-        canvas.save();
-        if (value.clip)
-            canvas.clip(Shape::rectangle(rich_text_detail::canvas_rect(*value.clip)));
-        canvas.backdrop_blur(Shape::rounded_rect(rich_text_detail::canvas_rect(value.box.bounds), value.box.radius), value.sigma, { .opacity = value.opacity, .mirror = true, .color_space = LayerColorSpace::Srgb });
-        canvas.restore();
-    };
-    const auto shadow = [&](const veccss::PaintedShadow &value) {
-        rich_text_detail::paint_shadow(canvas, value);
-    };
-    layout.paint(dyn<veccss::PaintSink>::from_ref(*this).as_ref(), viewport, frames, borders, Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()), Some(veccss::Layout::BackdropPaint::from_ref(backdrop).as_ref()));
-}
+        const auto x = rstd::cmp::min(bounds->x, ink.x), y = rstd::cmp::min(bounds->y, ink.y);
+        const auto right = rstd::cmp::max(bounds->x + bounds->width, ink.x + ink.width);
+        const auto bottom = rstd::cmp::max(bounds->y + bounds->height, ink.y + ink.height);
+        *bounds = { x, y, right - x, bottom - y };
+    }
+};
 
-namespace rstd {
-using namespace vui::rich_text_detail;
-
-auto Impl<veccss::TextBackend, vui::CssTextBackend>::layout(const veccss::TextRequest &request) const
-    -> Result<veccss::ParagraphLayout, veccss::Error> {
-    return TextAdapter { self().document }.layout(request);
-}
-
-void Impl<veccss::PaintSink, vui::CssPaintSink>::fill(veccss::Rect rect, veccss::Color color, veccss::Scalar radius) const {
-    const auto value = canvas_color(color);
-    paint_color(self().canvas, translucent(value), [&] {
-        self().canvas.rect(canvas_rect(rect), value, radius);
-    });
-}
-
-void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLayout &paragraph,
-                                                      veccss::Point point) const {
+void paint_text(const CssPaintSink &sink, const veccss::ParagraphLayout &paragraph, veccss::Point point, const TextBatch *batch = nullptr) {
     if (!paragraph.data)
         return;
     auto data = rstd::any::downcast_ref<Paragraph>(paragraph.data->deref());
     if (!data)
         return;
-    auto &canvas = self().canvas;
+    auto &canvas = sink.canvas;
+    bool grouped = false;
+    if (batch) {
+        if (!paragraph.glyph_mask && paragraph.paint_scale == 1 && (*data)->shadows.is_empty() &&
+            (*data)->inline_images.images().is_empty() && (*data)->decorations.spans().is_empty()) {
+            const auto ink = (*data)->layout.ink_bounds();
+            batch->include({ point.x + ink.x, point.y + ink.y, ink.width, ink.height });
+            grouped = true;
+        } else
+            batch->finish();
+    }
     const auto scale = paragraph.paint_scale;
     if (paragraph.clip || scale != 1)
         canvas.save();
@@ -622,14 +585,135 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLay
         if (composite)
             canvas.restore();
     }
-    bool composite = translucent((*data)->base);
+    bool composite = sink.text_blend_space == vui::LayerColorSpace::Srgb || translucent((*data)->base);
     for (const auto &span : (*data)->colors.spans())
         composite |= translucent(span.color);
-    paint_color(canvas, composite, [&] {
+    paint_color(canvas, composite && !grouped, [&] {
         canvas.text(vui::TextLayout((*data)->layout), { point.x, point.y }, (*data)->base, {}, vui::TextColors((*data)->colors), vui::TextDecorations((*data)->decorations), vui::TextInlineImages((*data)->inline_images));
     });
     if (paragraph.clip || scale != 1)
         canvas.restore();
+}
+
+struct PaintPass {
+    const CssPaintSink &sink;
+    TextBatch &batch;
+};
+}
+
+namespace rstd {
+template <>
+struct Impl<veccss::PaintSink, vui::rich_text_detail::PaintPass> : ImplBase<vui::rich_text_detail::PaintPass> {
+    void fill(veccss::Rect rect, veccss::Color color, veccss::Scalar radius) const {
+        self().batch.finish();
+        dyn<veccss::PaintSink>::from_ref(self().sink).as_ref()->fill(rect, color, radius);
+    }
+    void image(ref<str> source, veccss::Rect rect, veccss::ImagePaint paint) const {
+        self().batch.finish();
+        dyn<veccss::PaintSink>::from_ref(self().sink).as_ref()->image(source, rect, paint);
+    }
+    void text(const veccss::ParagraphLayout &paragraph, veccss::Point point) const {
+        vui::rich_text_detail::paint_text(self().sink, paragraph, point, &self().batch);
+    }
+};
+}
+
+void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect> viewport,
+                              Option<ref<veccss::Layout::FramePaint>> frames,
+                              Option<ref<veccss::Layout::BorderPaint>> borders) const {
+    rich_text_detail::TextBatch batch { canvas };
+    const auto frame = [&](veccss::NodeHandle node, veccss::Rect rect, veccss::Rect clip, veccss::Scalar opacity) {
+        batch.finish();
+        (**frames)(node, rect, clip, opacity);
+    };
+    const auto border = [&](const veccss::SolidBorder &edge) {
+        batch.finish();
+        if (borders) {
+            (**borders)(edge);
+            return;
+        }
+        rich_text_detail::paint_color(canvas, edge.color.alpha > 0 && edge.color.alpha < 255, [&] {
+            rich_text_detail::paint_border(canvas, edge);
+        });
+    };
+    const auto local = canvas.local_transform();
+    const auto snap = [&](veccss::Rect rect) -> veccss::Rect {
+        // Adjacent fills must round the same shared edge, independent of each box's width.
+        const auto edge = [](Scalar value, Scalar offset, Scalar scale) {
+            return f64((value + offset) * scale + 0.5).floor().to_primitive() / scale - offset;
+        };
+        const auto x = edge(rect.x, local.tx, pixel_scale->x);
+        const auto y = edge(rect.y, local.ty, pixel_scale->y);
+        const auto right = edge(rect.x + rect.width, local.tx, pixel_scale->x);
+        const auto bottom = edge(rect.y + rect.height, local.ty, pixel_scale->y);
+        return { x, y, right - x, bottom - y };
+    };
+    Option<ref<veccss::Layout::SnapBackground>> snap_background;
+    if (pixel_scale && pixel_scale->x > 0 && pixel_scale->y > 0 && finite(pixel_scale->x) && finite(pixel_scale->y) &&
+        local.a == 1 && local.b == 0 && local.c == 0 && local.d == 1)
+        snap_background = Some(veccss::Layout::SnapBackground::from_ref(snap).as_ref());
+    using Clips = veccss::Layout::ClipPaint;
+    const auto push = [&](const veccss::RoundedClip &clip) {
+        batch.finish();
+        canvas.save();
+        canvas.clip(Shape::rounded_rect(rich_text_detail::canvas_rect(clip.bounds), clip.radius));
+    };
+    const auto pop = [&] {
+        batch.finish();
+        canvas.restore();
+    };
+    const auto mask = [&](veccss::Layout::MaskOp op) {
+        batch.finish();
+        switch (op) {
+        case veccss::Layout::MaskOp::BeginLayer:
+            canvas.save_layer({ .mask = MaskMode::Alpha });
+            break;
+        case veccss::Layout::MaskOp::BeginMask:
+            canvas.begin_layer_mask();
+            break;
+        case veccss::Layout::MaskOp::EndLayer:
+            canvas.restore();
+            break;
+        }
+    };
+    const auto backdrop = [&](const veccss::PaintedBackdrop &value) {
+        batch.finish();
+        canvas.save();
+        if (value.clip)
+            canvas.clip(Shape::rectangle(rich_text_detail::canvas_rect(*value.clip)));
+        canvas.backdrop_blur(Shape::rounded_rect(rich_text_detail::canvas_rect(value.box.bounds), value.box.radius), value.sigma, { .opacity = value.opacity, .mirror = true, .color_space = LayerColorSpace::Srgb });
+        canvas.restore();
+    };
+    const auto shadow = [&](const veccss::PaintedShadow &value) {
+        batch.finish();
+        rich_text_detail::paint_shadow(canvas, value);
+    };
+    const rich_text_detail::PaintPass pass { *this, batch };
+    auto delegate = dyn<veccss::PaintSink>::from_ref(*this);
+    auto batched = dyn<veccss::PaintSink>::from_ref(pass);
+    auto sink = text_blend_space == LayerColorSpace::Srgb ? batched.as_ref() : delegate.as_ref();
+    layout.paint(sink, viewport, frames ? Some(veccss::Layout::FramePaint::from_ref(frame).as_ref()) : None<ref<veccss::Layout::FramePaint>>(), Some(veccss::Layout::BorderPaint::from_ref(border).as_ref()), Some(Clips { Clips::Push::from_ref(push).as_ref(), Clips::Pop::from_ref(pop).as_ref() }), Some(veccss::Layout::MaskPaint::from_ref(mask).as_ref()), snap_background, Some(veccss::Layout::ShadowPaint::from_ref(shadow).as_ref()), Some(veccss::Layout::BackdropPaint::from_ref(backdrop).as_ref()));
+    batch.finish();
+}
+
+namespace rstd {
+using namespace vui::rich_text_detail;
+
+auto Impl<veccss::TextBackend, vui::CssTextBackend>::layout(const veccss::TextRequest &request) const
+    -> Result<veccss::ParagraphLayout, veccss::Error> {
+    return TextAdapter { self().document }.layout(request);
+}
+
+void Impl<veccss::PaintSink, vui::CssPaintSink>::fill(veccss::Rect rect, veccss::Color color, veccss::Scalar radius) const {
+    const auto value = canvas_color(color);
+    paint_color(self().canvas, translucent(value), [&] {
+        self().canvas.rect(canvas_rect(rect), value, radius);
+    });
+}
+
+void Impl<veccss::PaintSink, vui::CssPaintSink>::text(const veccss::ParagraphLayout &paragraph,
+                                                      veccss::Point point) const {
+    paint_text(self(), paragraph, point);
 }
 
 void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::Rect rect, veccss::ImagePaint paint) const {

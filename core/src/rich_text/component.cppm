@@ -28,6 +28,7 @@ struct CssPaintSink {
     Option<ref<ImageLookup>> mask_lookup;
     Option<ref<VectorImage>> mask_vector;
     Option<Point> pixel_scale;
+    LayerColorSpace text_blend_space { LayerColorSpace::LinearRgb };
     void paint(const veccss::Layout &layout, Option<veccss::Rect> viewport = {},
                Option<ref<veccss::Layout::FramePaint>> frames = {},
                Option<ref<veccss::Layout::BorderPaint>> borders = {}) const;
