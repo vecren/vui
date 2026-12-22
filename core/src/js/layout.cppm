@@ -35,7 +35,7 @@ struct LayoutEnums {
     static constexpr auto describe(MainAxisArrangement *) { return arrangement<MainAxisArrangement>(); }
     static constexpr auto describe(cx::LazyArrangement *) { return arrangement<cx::LazyArrangement>(); }
     static constexpr auto describe(CursorShape *) {
-        return NativeEnum<NativeCase<CursorShape::Arrow, "arrow">, NativeCase<CursorShape::Grab, "grab">, NativeCase<CursorShape::Grabbing, "grabbing">, NativeCase<CursorShape::PointingHand, "pointingHand">> {};
+        return NativeEnum<NativeCase<CursorShape::Arrow, "arrow">, NativeCase<CursorShape::Grab, "grab">, NativeCase<CursorShape::Grabbing, "grabbing">, NativeCase<CursorShape::PointingHand, "pointingHand">, NativeCase<CursorShape::Text, "text">> {};
     }
     static constexpr auto describe(Placement *) {
         return NativeEnum<NativeCase<Placement::BelowStart, "belowStart">, NativeCase<Placement::BelowEnd, "belowEnd">, NativeCase<Placement::AboveStart, "aboveStart">, NativeCase<Placement::AboveEnd, "aboveEnd">> {};

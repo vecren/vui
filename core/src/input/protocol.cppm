@@ -79,7 +79,8 @@ enum class PointerKind { Mouse,
 enum class CursorShape { Arrow,
                          Grab,
                          Grabbing,
-                         PointingHand };
+                         PointingHand,
+                         Text };
 struct PointerCursors {
     Option<CursorShape> hover, capture;
     auto operator==(const PointerCursors &) const -> bool = default;

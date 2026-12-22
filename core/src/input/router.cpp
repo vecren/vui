@@ -696,7 +696,7 @@ auto EventRouter::set_pointer_cursors(UiId target, PointerCursors cursors) -> Re
     if (!document_.valid(target))
         return Err(InputError::InvalidId);
     auto valid = [](Option<CursorShape> shape) {
-        return !shape || unsigned(*shape) <= unsigned(CursorShape::PointingHand);
+        return !shape || unsigned(*shape) <= unsigned(CursorShape::Text);
     };
     if (!valid(cursors.hover) || !valid(cursors.capture))
         return Err(InputError::InvalidEvent);
@@ -742,7 +742,12 @@ void EventRouter::refresh_pointer_cursor() {
                     const auto &policy = (*entry)->cursors;
                     const auto shape = captured && policy.capture ? policy.capture : policy.hover;
                     if (shape) {
-                        next = Some(PointerCursorState { *shape, captured });
+                        auto cursor = *shape;
+                        if (!captured && cursor == CursorShape::Text && node->text_links_revision)
+                            if (auto transform = update_->local_to_surface(*target))
+                                if (auto inverse = transform->inverse(); inverse && node->text_link_at(inverse->map(mouse->position)))
+                                    cursor = CursorShape::PointingHand;
+                        next = Some(PointerCursorState { cursor, captured });
                         break;
                     }
                 }

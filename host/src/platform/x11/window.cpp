@@ -520,6 +520,8 @@ auto X11Window::load_control_cursor(CursorShape shape) -> ffi::Cursor {
             }
         }
     }
+    if (shape == CursorShape::Text)
+        return api().XCreateFontCursor(display(), ffi::XC_xterm);
     if (shape == CursorShape::PointingHand) {
         if (load_cursor_)
             for (const auto *name : { "pointing_hand", "pointer", "hand1" })

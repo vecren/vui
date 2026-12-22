@@ -1,7 +1,7 @@
 declare module "vui" {
   export type Alignment = "start" | "center" | "end"
   export type MainAxisArrangement = "start" | "center" | "end" | "spaceBetween" | "spaceAround" | "spaceEvenly"
-  export type CursorShape = "arrow" | "grab" | "grabbing" | "pointingHand"
+  export type CursorShape = "arrow" | "grab" | "grabbing" | "pointingHand" | "text"
 
   export interface NodeRef {
     readonly __vuiNodeRef: unique symbol

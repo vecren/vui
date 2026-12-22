@@ -64,10 +64,33 @@ struct RichTextLink {
 using RichTextLinkAction = compose::Action<void(const RichTextLink &)>;
 using RichTextImageResolver = compose::Action<Option<ImageData>(ref<str>)>;
 
+namespace rich_text_detail {
+struct ReadSelection;
+}
+
+// Share one group between independently selectable regions in a window.
+class SelectionGroup {
+    rstd::rc::Weak<rich_text_detail::ReadSelection> current_;
+    friend struct rich_text_detail::ReadSelection;
+
+  public:
+    void clear();
+    auto select_paragraph() -> bool;
+    auto selected() const -> bool;
+};
+
+struct ReadSelectionOptions {
+    rstd::rc::Rc<SelectionGroup> group;
+    Color highlight;
+    compose::OptionalAction<void(Point, const String &, const String &)> on_context;
+    compose::OptionalAction<void(bool)> on_copy;
+};
+
 struct RichTextOptions {
     compose::OptionalAction<RichTextLinkAction::Signature> on_link;
     // Called during composition. Missing images retain their document layout size.
     compose::OptionalAction<RichTextImageResolver::Signature> image;
+    Option<ReadSelectionOptions> selection;
 };
 
 }
@@ -86,6 +109,8 @@ struct Impl<veccss::PaintSink, vui::CssPaintSink> : ImplBase<vui::CssPaintSink> 
 }
 
 export namespace vui::compose {
+
+auto selectable_text(UiTextValue value, const ReadSelectionOptions &options, source_location source = source_location::current()) -> Element;
 
 // The parent or the element's style supplies a finite width for document layout.
 auto rich_text(RichTextDocument document, const RichTextOptions &options = {},

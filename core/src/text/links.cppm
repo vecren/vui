@@ -27,19 +27,22 @@ struct VisibleTextLink {
 class TextLinkProjection {
     using Data = rstd::sync::Arc<Vec<VisibleTextLink>>;
     Option<Data> data_;
+    bool selectable_ {};
     explicit TextLinkProjection(Vec<VisibleTextLink> links)
         : data_(Some(Data::make_in(memory_allocator(MemoryKind::Text), rstd::move(links)))) {}
     friend class TextLinks;
 
   public:
     TextLinkProjection() = default;
-    TextLinkProjection(const TextLinkProjection &other) : data_(other.data_.clone()) {}
+    TextLinkProjection(const TextLinkProjection &other) : data_(other.data_.clone()), selectable_(other.selectable_) {}
     TextLinkProjection(TextLinkProjection &&) = default;
     auto operator=(TextLinkProjection other) -> TextLinkProjection & {
         data_ = rstd::move(other.data_);
+        selectable_ = other.selectable_;
         return *this;
     }
-    static auto from_regions(Vec<VisibleTextLink> links) -> Result<TextLinkProjection, TextError> {
+    auto selectable() const -> bool { return selectable_; }
+    static auto from_regions(Vec<VisibleTextLink> links, bool selectable = false) -> Result<TextLinkProjection, TextError> {
         rstd::collections::HashSet<Serial> ids;
         for (const auto &link : links) {
             if (link.boxes.is_empty() || !ids.insert(link.id))
@@ -48,7 +51,9 @@ class TextLinkProjection {
                 if (!box.bounds.valid() || !finite(box.baseline))
                     return Err(TextError::InvalidValue);
         }
-        return Ok(links.is_empty() ? TextLinkProjection {} : TextLinkProjection(rstd::move(links)));
+        auto projection = links.is_empty() ? TextLinkProjection {} : TextLinkProjection(rstd::move(links));
+        projection.selectable_ = selectable;
+        return Ok(rstd::move(projection));
     }
     auto links() const -> slice<VisibleTextLink> {
         return data_ ? (*data_)->as_slice() : slice<VisibleTextLink> {};
@@ -69,6 +74,8 @@ class TextLinkProjection {
         return result;
     }
     auto operator==(const TextLinkProjection &other) const -> bool {
+        if (selectable_ != other.selectable_)
+            return false;
         if (!data_ || !other.data_)
             return !data_ && !other.data_;
         return Data::ptr_eq(*data_, *other.data_) || links() == other.links();

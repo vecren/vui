@@ -15,6 +15,7 @@ inline constexpr auto alias_XC_top_left_corner = XC_top_left_corner;
 inline constexpr auto alias_XC_top_right_corner = XC_top_right_corner;
 inline constexpr auto alias_XC_bottom_left_corner = XC_bottom_left_corner;
 inline constexpr auto alias_XC_bottom_right_corner = XC_bottom_right_corner;
+inline constexpr auto alias_XC_xterm = XC_xterm;
 inline constexpr auto alias_XC_hand1 = XC_hand1;
 inline constexpr auto alias_XC_hand2 = XC_hand2;
 #undef XC_top_side
@@ -25,6 +26,7 @@ inline constexpr auto alias_XC_hand2 = XC_hand2;
 #undef XC_top_right_corner
 #undef XC_bottom_left_corner
 #undef XC_bottom_right_corner
+#undef XC_xterm
 #undef XC_hand1
 #undef XC_hand2
 
@@ -199,6 +201,7 @@ inline constexpr auto XC_top_left_corner = alias_XC_top_left_corner;
 inline constexpr auto XC_top_right_corner = alias_XC_top_right_corner;
 inline constexpr auto XC_bottom_left_corner = alias_XC_bottom_left_corner;
 inline constexpr auto XC_bottom_right_corner = alias_XC_bottom_right_corner;
+inline constexpr auto XC_xterm = alias_XC_xterm;
 inline constexpr auto XC_hand1 = alias_XC_hand1;
 inline constexpr auto XC_hand2 = alias_XC_hand2;
 using ::XClassHint;

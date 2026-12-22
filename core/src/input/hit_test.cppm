@@ -58,7 +58,7 @@ class HitTest {
             }
         }
         const bool ordinary = node->hit_self && node->layout_bounds.contains(local) &&
-                              (!node->text_links_revision || node->text_link_at(local).is_some());
+                              (!node->text_links_revision || node->text_links.selectable() || node->text_link_at(local).is_some());
         const bool hit = self(*node, local, ordinary);
         observe_node(observe, *node, local, hit);
         return hit ? Some(UiId(id)) : None<UiId>();

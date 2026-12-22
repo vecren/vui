@@ -670,6 +670,8 @@ void WaylandInput::update_pointer_cursor() {
     if (pointer_focused_ && pointer_cursor_) {
         if (pointer_cursor_->shape == CursorShape::PointingHand)
             shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
+        else if (pointer_cursor_->shape == CursorShape::Text)
+            shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT;
         else if (pointer_cursor_->shape == CursorShape::Grab)
             shape = ffi::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB;
         else if (pointer_cursor_->shape == CursorShape::Grabbing)

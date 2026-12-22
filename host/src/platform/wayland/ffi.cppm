@@ -284,6 +284,7 @@ using ::wp_cursor_shape_manager_v1;
 using ::wp_cursor_shape_device_v1;
 inline const auto &wp_cursor_shape_manager_v1_interface = ::vui_wp_cursor_shape_manager_v1_interface;
 using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT;
 using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
 using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB;
 using ::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING;

@@ -690,6 +690,8 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
 namespace vui::rich_text_detail {
 
 struct View {
+    rstd::rc::Weak<ReadSelection> selection;
+    bool selectable {};
     RichTextDocument source;
     compose::OptionalAction<RichTextLinkAction::Signature> on_link;
     HashMap<ref<str>, ImageData> images;
@@ -697,7 +699,7 @@ struct View {
     Option<Rc<veccss::Layout>> placed;
 
     View(RichTextDocument source, const RichTextOptions &options)
-        : source(rstd::move(source)), on_link(options.on_link) {
+        : selectable(options.selection.is_some()), source(rstd::move(source)), on_link(options.on_link) {
         if (options.image)
             for (auto resource : this->source.image_sources())
                 if (auto image = (*options.image)(resource))
@@ -735,6 +737,437 @@ struct View {
                 (*on_link)(RichTextLink { id, String::make(box.target.as_str()), String::make(link.label.as_str()) });
                 return;
             }
+    }
+};
+
+struct Segment {
+    TextLayout layout;
+    Point origin;
+    Scalar scale;
+};
+
+struct ParagraphCollector {
+    Vec<Segment> &segments;
+};
+}
+namespace rstd {
+template <>
+struct Impl<veccss::PaintSink, vui::rich_text_detail::ParagraphCollector> : ImplBase<vui::rich_text_detail::ParagraphCollector> {
+    void fill(veccss::Rect, veccss::Color, veccss::Scalar) const {}
+    void image(ref<str>, veccss::Rect, veccss::ImagePaint) const {}
+    void text(const veccss::ParagraphLayout &paragraph, veccss::Point point) const {
+        if (!paragraph.data)
+            return;
+        auto data = rstd::any::downcast_ref<vui::rich_text_detail::Paragraph>(paragraph.data->deref());
+        if (data && !(*data)->layout.text()->is_empty())
+            self().segments.push({ (*data)->layout, { point.x, point.y }, paragraph.paint_scale });
+    }
+};
+}
+
+namespace vui::rich_text_detail {
+struct ReadSelection {
+    struct Position {
+        Index segment {}, byte {};
+        auto operator==(const Position &) const -> bool = default;
+        auto before(Position other) const -> bool {
+            return segment < other.segment || (segment == other.segment && byte < other.byte);
+        }
+    };
+    ReadSelectionOptions options;
+    Rc<View> view;
+    rstd::rc::Weak<ReadSelection> weak;
+    UiSession *session {};
+    UiId id {};
+    Vec<Segment> segments;
+    const veccss::Layout *projection {};
+    Position anchor, cursor, menu;
+    Option<PointerKey> pointer;
+    Point down;
+    Serial last {};
+    Index clicks {};
+    bool dragging {}, keeping_selection {}, scroll_pending {};
+    Point drag_position;
+    Option<MotionRegistration> scrolling;
+    void queue_scroll() {
+        if (scroll_pending)
+            return;
+        auto queued = session->defer_after_input([receiver = weak.clone()] {
+            auto node = receiver.upgrade();
+            if (!node)
+                return false;
+            auto &selection = *node->get();
+            selection.scroll_pending = false;
+            return selection.scroll();
+        });
+        scroll_pending = queued.is_ok();
+    }
+    auto sample(MotionContext &context, FrameTiming) -> Result<MotionStatus, MotionError> {
+        if (!pointer || !dragging || !scrolling)
+            return Ok(MotionStatus::Finished);
+        queue_scroll();
+        context.request_frame().unwrap();
+        return Ok(MotionStatus::Running);
+    }
+    auto scroll() -> bool {
+        if (!pointer || !dragging || session->input().captured(pointer->pointer, pointer->device) != Some(id)) {
+            scrolling = None();
+            return false;
+        }
+        auto snapshot = session->input().snapshot();
+        if (!snapshot)
+            return false;
+        auto transform = snapshot->local_to_surface(id);
+        if (!transform || !transform->inverse())
+            return false;
+        auto local = transform->inverse()->map(drag_position);
+        auto position = snapshot->get(id)->content_position(local);
+        if (!position)
+            return false;
+        bool changed = false;
+        if (auto at = hit(*position); at && *at != cursor) {
+            cursor = *at;
+            invalidate();
+            changed = true;
+        }
+        auto reveal = session->document().bring_into_view(*snapshot, id, Some(Rect { local.x, local.y, 1, 1 }));
+        if (!reveal || !reveal->scrolled_viewports)
+            scrolling = None();
+        else if (!scrolling) {
+            auto motion = session->motion().bind(weak.clone(), { .notify_end = false });
+            if (motion)
+                scrolling = Some(motion.unwrap());
+        }
+        return changed || scrolling.is_some();
+    }
+    Option<Serial> pending;
+    Option<Serial> pressed_link;
+
+    auto active() const -> bool { return anchor != cursor; }
+    void invalidate() {
+        if (session)
+            (void)session->document().invalidate_paint(id);
+    }
+    void reset() {
+        anchor = cursor = {};
+        pointer = None();
+        scrolling = None();
+        pressed_link = None();
+        invalidate();
+    }
+    void claim() {
+        auto &current = options.group.get()->current_;
+        if (auto old = current.upgrade(); old && old->get() != this)
+            old->get()->reset();
+        current = weak.clone();
+    }
+    auto refresh() -> bool {
+        if (view.get()) {
+            if (!view->placed)
+                return false;
+            auto next = (*view->placed).get();
+            if (projection != next) {
+                segments.clear();
+                const ParagraphCollector collector { segments };
+                next->paint(dyn<veccss::PaintSink>::from_ref(collector).as_ref());
+                projection = next;
+            }
+        } else {
+            auto plain = session->document().text_placement(id);
+            if (!plain)
+                return false;
+            segments.clear();
+            segments.push({ plain->layout, plain->origin, 1 });
+        }
+        return !segments.is_empty();
+    }
+    auto valid(Position at) const -> bool {
+        return usize(at.segment) < segments.len() && usize(at.byte) <= segments[usize(at.segment)].layout.text()->len();
+    }
+    auto hit(Point pt, bool exact = false) const -> Option<Position> {
+        Scalar best {};
+        Option<Position> found;
+        for (usize i {}; i < segments.len(); ++i) {
+            const auto &part = segments[i];
+            auto x = (pt.x - part.origin.x) / part.scale, y = (pt.y - part.origin.y) / part.scale;
+            const auto bounds = part.layout.logical_bounds();
+            auto dx = x < bounds.x ? bounds.x - x : rstd::cmp::max(Scalar(0), x - bounds.x - bounds.width);
+            auto dy = y < bounds.y ? bounds.y - y : rstd::cmp::max(Scalar(0), y - bounds.y - bounds.height);
+            const auto distance = dx * dx + dy * dy;
+            if (found && distance >= best)
+                continue;
+            auto at = part.layout.hit_grapheme({ x, y });
+            if (!at || (exact && !at->inside))
+                continue;
+            best = distance;
+            found = Some(Position { Index(i.to_primitive()), at->byte_index });
+            if (distance == 0)
+                break;
+        }
+        return found;
+    }
+    template <class F>
+    void visit(F callback) const {
+        if (!active() || !valid(anchor) || !valid(cursor))
+            return;
+        const bool forward = anchor.before(cursor);
+        const auto a = forward ? anchor : cursor, b = forward ? cursor : anchor;
+        for (Index n = a.segment; n <= b.segment; ++n) {
+            const auto &part = segments[usize(n)];
+            callback(part, TextRange { n == a.segment ? a.byte : 0, n == b.segment ? b.byte : Index(part.layout.text()->len().to_primitive()) });
+        }
+    }
+    auto text() const -> String {
+        String result;
+        visit([&](const Segment &part, TextRange range) {
+            if (auto value = part.layout.text()->get(usize(range.start), usize(range.end))) {
+                if (!result.is_empty())
+                    result.push_str("\n"_str);
+                result.push_str(*value);
+            }
+        });
+        return result;
+    }
+    void paint(Canvas &canvas) {
+        if (!active() || (view.get() && !refresh()))
+            return;
+        visit([&](const Segment &part, TextRange range) {
+            if (auto boxes = part.layout.range_boxes(range))
+                for (const auto &box : *boxes) {
+                    auto r = box.bounds;
+                    canvas.rect({ part.origin.x + r.x * part.scale, part.origin.y + r.y * part.scale, r.width * part.scale, r.height * part.scale }, options.highlight, 2);
+                }
+        });
+    }
+    void expand(Position at, bool word) {
+        if (!valid(at))
+            return;
+        const auto &layout = segments[usize(at.segment)].layout;
+        anchor = cursor = at;
+        if (word) {
+            if (auto span = layout.boundaries().word_at(at.byte)) {
+                anchor.byte = span->range.start;
+                cursor.byte = span->range.end;
+            }
+        } else {
+            auto bytes = layout.text().as_bytes();
+            while (anchor.byte && bytes[usize(anchor.byte - 1)] != u8('\n'))
+                --anchor.byte;
+            while (usize(cursor.byte) < bytes.len() && bytes[usize(cursor.byte)] != u8('\n'))
+                ++cursor.byte;
+        }
+        invalidate();
+    }
+    void feedback(bool ok) {
+        if (options.on_copy)
+            (*options.on_copy)(ok);
+    }
+    void handle(EventContext &context, const RoutedEvent &event);
+    auto attach(compose::BehaviorContext &context, rstd::rc::Weak<ReadSelection> receiver) -> compose::ComposeResult<compose::EffectLease>;
+};
+}
+namespace vui {
+void SelectionGroup::clear() {
+    if (auto node = current_.upgrade())
+        node->get()->reset();
+    current_ = {};
+}
+auto SelectionGroup::selected() const -> bool {
+    auto node = current_.upgrade();
+    return node && (*node)->active();
+}
+auto SelectionGroup::select_paragraph() -> bool {
+    auto node = current_.upgrade();
+    if (!node || !node->get()->refresh())
+        return false;
+    node->get()->expand((*node)->menu, false);
+    return selected();
+}
+}
+namespace vui::rich_text_detail {
+void ReadSelection::handle(EventContext &context, const RoutedEvent &event) {
+    if (event.phase != RoutePhase::Target)
+        return;
+    const auto &input = event.input;
+    if (input.type == EventType::ClipboardWriteResult && pending == Some(Serial(input.clipboard_request))) {
+        pending = None();
+        feedback(!input.clipboard_error);
+        return;
+    }
+    if (input.type == EventType::FocusGained)
+        keeping_selection = false;
+    if (input.type == EventType::FocusLost && !keeping_selection)
+        reset();
+    if (input.type == EventType::KeyDown && active() && (input.key == Key::C || input.key == Key::Escape)) {
+        if (input.key == Key::Escape)
+            reset();
+        else if ((input.modifiers.control || input.modifiers.meta) && input.key == Key::C) {
+            auto value = text();
+            auto request = context.request_clipboard_write(value.as_str());
+            if (request)
+                pending = Some(request.unwrap());
+            else if (request.unwrap_err() == ClipboardError::Unsupported)
+                feedback(context.write_clipboard(value.as_str()).is_ok());
+            else
+                feedback(false);
+        } else
+            return;
+        context.prevent_default();
+        context.stop_propagation();
+        return;
+    }
+    if (auto request = context.context_menu_request(); request && options.on_context && refresh()) {
+        Point local = context.content_position().unwrap_or(request->local);
+        auto position = request->position;
+        if (request->keyboard && valid(cursor)) {
+            const auto &part = segments[usize(cursor.segment)];
+            if (auto caret = part.layout.caret(cursor.byte)) {
+                local = { part.origin.x + caret->bounds.x * part.scale, part.origin.y + (caret->bounds.y + caret->bounds.height) * part.scale };
+                position = request->window_position(local);
+            }
+        }
+        auto at = request->keyboard ? Some(Position(cursor)) : hit(local, true);
+        String link;
+        if (view.get() && view->placed) {
+            if (request->keyboard) {
+                if (auto focused = context.focused_text_link())
+                    for (const auto &occurrence : (*view->placed)->link_occurrences()) {
+                        if (Serial(occurrence.id) != *focused)
+                            continue;
+                        const auto &box = (*view->placed)->links()[usize(occurrence.boxes[usize()])];
+                        link = String::make(box.target.as_str());
+                        position = request->window_position({ box.bounds.x, box.bounds.y + box.bounds.height });
+                        break;
+                    }
+            } else if (auto url = (*view->placed)->link_at({ local.x, local.y }))
+                link = String::make(*url);
+        }
+        if (!at && link.is_empty())
+            return;
+        claim();
+        menu = at.unwrap_or(Position {});
+        if (!request->keyboard && (menu.before(anchor) == menu.before(cursor)))
+            reset();
+        keeping_selection = true;
+        if (!request->keyboard)
+            (void)context.focus();
+        context.retain_focus_on_pointer_press();
+        context.prevent_default();
+        context.stop_propagation();
+        (*options.on_context)(position, text(), link);
+        return;
+    }
+    PointerKey key { input.device, input.pointer };
+    if (input.type == EventType::PointerDown && input.button == PointerButton::Primary && input.pointer_kind == PointerKind::Mouse) {
+        if (!refresh())
+            return;
+        auto at = hit(context.content_position().unwrap_or(event.local));
+        if (!at || context.capture_pointer(PointerCaptureMode::Exclusive).is_err())
+            return;
+        auto previous = options.group->current_.upgrade();
+        const bool extending = input.modifiers.shift && previous && previous->get() == this && valid(anchor);
+        claim();
+        (void)context.focus();
+        pointer = Some(key);
+        dragging = false;
+        auto now = input.sample_time.nanoseconds;
+        auto dx = event.local.x - down.x, dy = event.local.y - down.y;
+        clicks = last && now >= last && now - last < 450000000 && dx * dx + dy * dy < 25 ? clicks % 3 + 1 : 1;
+        last = now;
+        down = event.local;
+        pressed_link = None();
+        if (extending)
+            cursor = *at;
+        else if (clicks > 1)
+            expand(*at, clicks == 2);
+        else {
+            anchor = cursor = *at;
+            if (auto *visual = context.visual(id))
+                pressed_link = visual->text_link_at(event.local);
+        }
+    } else if (pointer && key == *pointer) {
+        if (input.type == EventType::PointerMove || input.type == EventType::PointerUp) {
+            auto dx = event.local.x - down.x, dy = event.local.y - down.y;
+            if (dx * dx + dy * dy >= 16)
+                dragging = true;
+            if (dragging) {
+                if (auto at = hit(context.content_position().unwrap_or(event.local)))
+                    cursor = *at;
+                drag_position = input.position;
+                queue_scroll();
+            }
+            if (input.type == EventType::PointerUp) {
+                pointer = None();
+                scrolling = None();
+                (void)context.release_pointer();
+                if (!dragging && pressed_link && context.hit_within()) {
+                    if (auto *visual = context.visual(id); visual && visual->text_link_at(event.local) == pressed_link)
+                        (void)context.activate_text_link(*pressed_link);
+                }
+                pressed_link = None();
+            }
+        } else if (input.type == EventType::PointerCancel || input.type == EventType::CaptureLost) {
+            pointer = None();
+            scrolling = None();
+            pressed_link = None();
+            return;
+        } else
+            return;
+    } else
+        return;
+    invalidate();
+    context.prevent_default();
+    context.stop_propagation();
+}
+}
+namespace rstd {
+template <>
+struct Impl<vui::Behavior, vui::rich_text_detail::ReadSelection> : ImplBase<vui::rich_text_detail::ReadSelection> {
+    void handle(vui::EventContext &ctx, const vui::RoutedEvent &event) { self().handle(ctx, event); }
+};
+template <>
+struct Impl<vui::Paint, vui::rich_text_detail::ReadSelection> : ImplBase<vui::rich_text_detail::ReadSelection> {
+    auto paint(vui::PaintContext &context) -> Result<empty, vui::UiError> {
+        self().paint(context.canvas());
+        return Ok(empty {});
+    }
+};
+}
+namespace vui::rich_text_detail {
+auto ReadSelection::attach(compose::BehaviorContext &context, rstd::rc::Weak<ReadSelection> receiver) -> compose::ComposeResult<compose::EffectLease> {
+    weak = receiver.clone();
+    id = context.target();
+    session = &context.session();
+    if (view.get()) {
+        view.get()->selection = receiver.clone();
+        return Ok(compose::EffectLease {});
+    }
+    auto binding = context.document().bind_paint(id, receiver.clone());
+    if (!binding)
+        return Err(compose::ComposeError(compose::ComposeStage::Effect, Some(binding.unwrap_err())));
+    auto layout = context.document().on_text_layout_changed(id, [receiver](const Option<TextLayout> &) {
+        if (auto node = receiver.upgrade(); node && (*node)->active())
+            node->get()->refresh();
+    });
+    if (!layout)
+        return Err(compose::ComposeError(compose::ComposeStage::Effect, Some(layout.unwrap_err())));
+    return Ok(compose::EffectLease([a = binding.unwrap(), b = layout.unwrap()]() mutable {
+        a.disconnect();
+        b.disconnect();
+    }));
+}
+struct SelectionBehavior {
+    using Node = ReadSelection;
+    ReadSelectionOptions options;
+    Rc<View> view;
+    auto create() const -> compose::ComposeResult<Node> { return Ok(Node { options, view.clone() }); }
+    auto update(Node &node, compose::BehaviorContext &) const -> compose::ComposeResult<empty> {
+        node.options = options;
+        node.view = view.clone();
+        node.projection = nullptr;
+        if (view.get())
+            node.view.get()->selection = node.weak.clone();
+        return Ok(empty {});
     }
 };
 
@@ -778,7 +1211,7 @@ struct RichTextLayout {
         }
 
         TextLinkProjection links;
-        if (content.on_link) {
+        if (content.on_link || content.selectable) {
             Vec<VisibleTextLink> regions;
             for (const auto &link : layout->link_occurrences()) {
                 Vec<TextRangeBox> boxes;
@@ -794,7 +1227,7 @@ struct RichTextLayout {
                 if (!boxes.is_empty())
                     regions.push({ Serial(link.id), {}, String::make(link.label.as_str()), rstd::move(boxes) });
             }
-            auto projection = TextLinkProjection::from_regions(rstd::move(regions));
+            auto projection = TextLinkProjection::from_regions(rstd::move(regions), content.selectable);
             if (projection.is_err())
                 return Err(UiError::LayoutFailed);
             links = projection.unwrap();
@@ -840,6 +1273,8 @@ struct RichTextPaint {
         };
         const CssPaintSink adapter { canvas, Some(CssPaintSink::ImageLookup::from_ref(lookup).as_ref()) };
         adapter.paint(**view->placed, Some(veccss::Rect { 0, 0, content.width, content.height }));
+        if (auto selection = view->selection.upgrade())
+            selection->get()->paint(canvas);
         canvas.restore();
         return Ok(empty {});
     }
@@ -899,13 +1334,19 @@ auto RichTextElement::prepare(compose::PrepareContext &context, Option<UiId> pre
 }
 
 namespace vui::compose {
+auto selectable_text(UiTextValue value, const ReadSelectionOptions &options, source_location source) -> Element {
+    auto semantics = SemanticsProperties { .role = SemanticsRole::Text, .label = String::make(value.text()), .merge_descendants = true };
+    return with_semantics(with_pointer_cursors(focusable(text(rstd::move(value), source).hit_self(true).behavior(rich_text_detail::SelectionBehavior { options, {} })), { Some(CursorShape::Text), Some(CursorShape::Text) }), rstd::move(semantics));
+}
 auto rich_text(RichTextDocument document, const RichTextOptions &options, source_location source) -> Element {
     using namespace rich_text_detail;
     const bool interactive = options.on_link.is_some();
     const auto view = rstd::rc::make_rc<View>(rstd::move(document), options);
     auto result = element(RichTextElement { view.clone() }, {}, source)
                       .behavior(RichTextPaint { view.clone() })
-                      .hit_self(interactive);
+                      .hit_self(interactive || options.selection.is_some());
+    if (options.selection)
+        result = with_pointer_cursors(focusable(rstd::move(result).behavior(SelectionBehavior { *options.selection, view.clone() })), { Some(CursorShape::Text), Some(CursorShape::Text) });
     if (!interactive)
         return result;
     return with_text_link_action(rstd::move(result), TextLinkAction([view](Serial id) {
