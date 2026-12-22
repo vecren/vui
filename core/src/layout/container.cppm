@@ -104,6 +104,8 @@ struct ContainerLayout {
                     const auto fill = context.child_parent_data(i)->get(row ? row_child_weight_fill : column_child_weight_fill);
                     end = Some(boundary - previous);
                     start = !fill || *fill ? *end : 0;
+                    if constexpr (requires { context.report_weight(i, w, *end, true); })
+                        context.report_weight(i, w, *end, !fill || *fill);
                     previous = boundary;
                 }
                 auto result = accept(context.measure_child(i, available), w);
@@ -120,6 +122,11 @@ struct ContainerLayout {
     }
 
     auto arrange(LayoutArrangeContext &context, Size size) const -> Result<empty, UiError> {
+        return arrange_children(context, size);
+    }
+
+    template <class Context>
+    auto arrange_children(Context &context, Size size) const -> Result<empty, UiError> {
         const auto count = context.child_count();
         if (count == usize())
             return Ok(empty {});

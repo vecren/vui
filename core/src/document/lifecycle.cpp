@@ -50,6 +50,7 @@ void UiDocument::sweep_bindings() {
         bool cleaned = modifiers_changed;
         if (node.layout_binding.is_some() && !node.layout_binding->alive()) {
             cleaned = true;
+            reset_layout_relations(node);
             node.layout_strategy = None();
             node.layout_binding = None();
             changed(true, Some(id));

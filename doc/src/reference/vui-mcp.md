@@ -8,15 +8,30 @@ application running.
 | --- | --- | --- |
 | `vui-mcp --port PORT` | TCP on `127.0.0.1`, port 1–65535 | `VUI_DEBUG_TOKEN` shared with the application |
 | `vui-mcp --connect PATH` | Absolute Unix socket path on Linux | `PATH.key` |
+| `vui-mcp --inspect-port PORT` | TCP inspection on `127.0.0.1` | `VUI_DEBUG_INSPECT_TOKEN` |
+| `vui-mcp --inspect PATH` | Unix socket inspection on Linux | `PATH.inspect-key` |
 
-Both modes expose `ui_snapshot` and `ui_wait` by default. When the window grants
-`write` access, `tools/list` also includes `ui_act`.
+Automation connections expose `ui_snapshot` and `ui_wait` by default. When the
+window grants `write` access, `tools/list` also includes `ui_act`. An inspection
+connection exposes only `debug_inspect` and requires the window to enable `inspect`.
 
 The bridge exchanges one JSON-RPC message per line. It accepts per-request
 metadata for protocol version `2026-07-28` and the initialization handshake for
 `2025-11-25`. Read the tool result from `structuredContent`. Check `isError`
 before using the returned data. The examples below show the `arguments` object
 of a `tools/call` request.
+
+## debug_inspect
+
+Call with `{}` or an optional `limit` from 1 to 512. The reply contains semantic
+`nodes`, visual `layout` entries and the last completed `frame` identity when
+available. Match entries by `object` within the sample. These identifiers
+cannot be used as action references.
+
+Each layout entry includes `layoutRect`, an optional `layoutSlot`, and an
+optional [measurement](../guide/debugging.md#inspect-a-measurement). A page
+can end early when measurements contain many queries or modifiers. If
+`truncated` is true, pass only `window` and `cursor` to continue that sample.
 
 ## ui_snapshot
 

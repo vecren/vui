@@ -152,7 +152,9 @@ struct TextTag {};
 export auto styled_text(Props props, cx::CallIdentity identity, cx::CompositionContext &scope) -> cx::Element {
     if (props.boolean("selectable"_str, false) || props.get("children"_str).is_Object())
         return cx::component<TextTag>(rstd::move(identity), [props = rstd::move(props)](cx::CompositionContext &scope) {
-            return NativeProps(props).bind_root(build(props, scope), scope);
+            return at_site(props.site, [&] {
+                return NativeProps(props).bind_root(build(props, scope), scope);
+            });
         });
     return NativeProps(props).bind_root(build(props, scope), scope).identity(rstd::move(identity));
 }

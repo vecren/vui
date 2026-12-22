@@ -1,5 +1,6 @@
 export module vui:layout.types;
 import :types;
+import :node.state;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::rc::Rc;
@@ -103,26 +104,46 @@ struct SizeSpec {
     auto operator==(const SizeSpec &) const -> bool = default;
 };
 
+enum class SizeLimit : unsigned char { None,
+                                       Minimum,
+                                       Maximum,
+                                       Preferred,
+                                       Intrinsic,
+                                       Padding };
+struct SizeLimits {
+    SizeLimit width {}, height {};
+};
+
 template <class Query>
-auto resolve(const SizeSpec &spec, LayoutConstraints limits, Option<IntrinsicAxis> axis, Query &&query)
+auto resolve(const SizeSpec &spec, LayoutConstraints limits, Option<IntrinsicAxis> axis, Query &&query,
+             SizeLimits *inspection = nullptr)
     -> Result<LayoutConstraints, UiError> {
     using rstd::cmp::min;
     using rstd::cmp::max;
     struct Range {
         Scalar &low;
         Option<Scalar> &high;
+        SizeLimit *reason;
         auto bound(Scalar value) const -> Scalar { return max(low, min(value, high.unwrap_or(value))); }
         auto tight() const -> bool { return high && low == *high; }
-        void fix(Scalar value) {
+        void fix(Scalar value, SizeLimit cause) {
             low = bound(value);
+            if (reason && low != value && *reason == SizeLimit::None)
+                *reason = cause;
             high = Some(low);
         }
         void project(const Axis &axis, bool queried) {
+            if (reason) {
+                if (high && axis.min > *high)
+                    *reason = SizeLimit::Minimum;
+                else if (axis.max.value && *axis.max.value < low)
+                    *reason = SizeLimit::Maximum;
+            }
             low = bound(axis.min);
             if (axis.max.value)
                 high = Some(bound(*axis.max.value));
             if (axis.prefer.kind == Preferred::Kind::Exact)
-                fix(axis.prefer.length);
+                fix(axis.prefer.length, SizeLimit::Preferred);
             else if (!queried && axis.prefer == Fill && high)
                 low = *high;
         }
@@ -130,8 +151,8 @@ auto resolve(const SizeSpec &spec, LayoutConstraints limits, Option<IntrinsicAxi
 
     const bool query_width = axis == Some(IntrinsicAxis::Width);
     const bool query_height = axis == Some(IntrinsicAxis::Height);
-    Range width { limits.min_width, limits.max_width };
-    Range height { limits.min_height, limits.max_height };
+    Range width { limits.min_width, limits.max_width, inspection ? &inspection->width : nullptr };
+    Range height { limits.min_height, limits.max_height, inspection ? &inspection->height : nullptr };
     width.project(spec.width, query_width);
     height.project(spec.height, query_height);
     if ((query_width && width.tight()) || (query_height && height.tight()))
@@ -140,13 +161,13 @@ auto resolve(const SizeSpec &spec, LayoutConstraints limits, Option<IntrinsicAxi
         auto demand = query(IntrinsicAxis::Width, limits);
         if (!demand)
             return Err(demand.unwrap_err());
-        width.fix(*demand);
+        width.fix(*demand, SizeLimit::Intrinsic);
     }
     if (!query_width && (query_height || spec.height.prefer == MaxContent) && !height.tight()) {
         auto demand = query(IntrinsicAxis::Height, limits);
         if (!demand)
             return Err(demand.unwrap_err());
-        height.fix(*demand);
+        height.fix(*demand, SizeLimit::Intrinsic);
     }
     return Ok(limits);
 }
@@ -175,7 +196,39 @@ struct LayoutStyle {
         return size.width.valid() && size.height.valid() && finite(padding) && padding >= 0;
     }
 };
+enum class MeasureReason : unsigned char { Initial,
+                                           Constraints,
+                                           Invalidated,
+                                           Padding };
+struct LayoutBoundary {
+    LayoutConstraints input, content;
+    Size output;
+    sizing::SizeLimits limits;
+};
+struct LayoutQuery {
+    Option<IntrinsicAxis> axis;
+    Option<usize> modifier, child;
+    LayoutConstraints input;
+    Size output;
+};
+struct LayoutAllocation {
+    usize child;
+    Scalar weight, share;
+    bool fill;
+};
+struct LayoutMeasurement {
+    MeasureReason reason {};
+    LayoutBoundary frame;
+    Vec<LayoutBoundary> modifiers;
+    Vec<LayoutQuery> queries;
+    Vec<LayoutAllocation> allocations;
+    bool truncated {};
+    auto clone() const -> LayoutMeasurement {
+        return { reason, frame, modifiers.clone(), queries.clone(), allocations.clone(), truncated };
+    }
+};
 enum class LayoutIssue { ConstraintConflict,
+                         UnsupportedIntrinsic,
                          Strategy,
                          MissingChild,
                          InvalidChild,
@@ -186,11 +239,17 @@ struct LayoutDiagnostic {
     // Operation and reason are static labels. Child indices include zero.
     ref<str> operation { "layout"_str }, reason { ""_str };
     Option<usize> child {};
+    Option<IntrinsicAxis> axis {};
+    Option<UiId> requester {};
+    Option<usize> modifier {};
+    Option<NodeStateKey> role {};
 
     auto issue_name() const -> ref<str> {
         switch (issue) {
         case LayoutIssue::ConstraintConflict:
             return "ConstraintConflict"_str;
+        case LayoutIssue::UnsupportedIntrinsic:
+            return "UnsupportedIntrinsic"_str;
         case LayoutIssue::Strategy:
             return "Strategy"_str;
         case LayoutIssue::MissingChild:

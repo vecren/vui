@@ -515,6 +515,7 @@ auto UiDocument::update_impl(Size viewport, bool recording, detail::DocumentVect
         if (++layout_subcomposition_attempt_ == 0)
             rstd::panic("vui layout subcomposition attempts exhausted");
         for (Index pass {}; pass < 16; ++pass) {
+            phase_transaction.repeated_layout = pass != 0;
             ++stats_.layout_passes;
             layout_again_ = false;
             layout_requester_ = None();
@@ -686,7 +687,12 @@ auto UiDocument::update(Size viewport, DiagnosticsOptions options, bool recordin
     CpuTimer timer(active_timings_ ? &sample.update : nullptr);
     detail::DocumentVector<UiId> inverse_changes { detail::document_allocator() };
     Option<FullCollectReason> full_reason;
+    auto inspection = layout_inspection_.upgrade();
+    inspection_ = inspection ? inspection->get() : nullptr;
     auto result = update_impl(viewport, recording, inverse_changes, full_reason);
+    if (inspection_ && result)
+        inspection_->publish();
+    inspection_ = nullptr;
     timer.pause();
     active_timings_ = nullptr;
     updating_ = false;

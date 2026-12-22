@@ -71,14 +71,16 @@ struct IntrinsicInset {
     auto measure(LayoutMeasureContext &context, LayoutConstraints limits) -> Result<Size, UiError> {
         if (context.child_count() != usize(1))
             return Err(UiError::InvalidValue);
-        auto natural = context.probe_child(usize());
-        if (!natural)
-            return Err(natural.unwrap_err());
-        const auto content_width = options.ceil_content_width ? Scalar(f64(natural->width).ceil().to_primitive())
-                                                              : natural->width;
-        const auto width = bounded(content_width + 2 * options.horizontal, limits.min_width, limits.max_width);
         const auto limit = options.height ? Some(bounded(*options.height, limits.min_height, limits.max_height))
                                           : limits.max_height;
+        auto width = limits.min_width;
+        if (!limits.max_width || *limits.max_width > width) {
+            auto natural = context.query_child(usize(), IntrinsicAxis::Width, { {}, limit });
+            if (!natural)
+                return Err(natural.unwrap_err());
+            const auto content = options.ceil_content_width ? Scalar(f64(*natural).ceil().to_primitive()) : *natural;
+            width = bounded(content + 2 * options.horizontal, limits.min_width, limits.max_width);
+        }
         auto child = context.measure_child(usize(), { Some(max(Scalar(0), width - 2 * options.horizontal)), limit });
         if (!child)
             return Err(child.unwrap_err());

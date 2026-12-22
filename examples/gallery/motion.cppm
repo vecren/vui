@@ -312,8 +312,8 @@ auto image_layer_card(cx::Borrowed<UiSession> session, cx::NodeRef image, Rc<Mot
                                          label("Graphics layer"_str, 16, foreground, true),
                                          cx::row({ .gap = 10 }, { rstd::move(play), cx::row_item({ .weight = 1 }, rstd::move(seek)) }),
                                          rstd::move(surface),
-                                     }))
-        .style(NodeStyleBuilder {}.gap(8).radius(panel_radius).build())
+                                     }), {}, { .gap = 8 })
+        .style(NodeStyleBuilder {}.radius(panel_radius).build())
         .modifier(cx::Modifier {}.width(cx::Fill).padding(panel_padding))
         .behavior(FadeDriver { player });
 }
@@ -351,8 +351,8 @@ auto motion(cx::Borrowed<UiSession> session, cx::NodeRef image, Scalar width) ->
         glass(LayoutKind::Column, cx::elements({
                                       cx::row({ .gap = 12 }, { label("Drag"_str, 16, foreground, true), rstd::move(reset) }),
                                       cx::element(Arena {}, cx::elements({ rstd::move(drag), rstd::move(lens_area) })).style(NodeStyleBuilder {}.background({ 0, 0, 0, .52f }).radius(9).clip({ true, { 0, 0, canvas_width, canvas_height }, 9 }).build()).modifier(cx::Modifier {}.width(cx::Fill).height(canvas_height)).reference(canvas),
-                                  }))
-            .style(NodeStyleBuilder {}.gap(12).radius(panel_radius).build())
+                                  }), {}, { .gap = 12 })
+            .style(NodeStyleBuilder {}.radius(panel_radius).build())
             .modifier(cx::Modifier {}.width(cx::Fill).padding(panel_padding));
     auto image_card = image_layer_card(session, image, demo, width);
     return cx::scroll_view(cx::column({ .gap = 12 }, { rstd::move(drag_card), rstd::move(image_card) })

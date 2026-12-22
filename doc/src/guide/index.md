@@ -5,6 +5,14 @@
 [Layout in Compose and TSX](layout.md) shows how to size a panel to its
 contents, share space between siblings and keep a menu inside its host.
 
+[Layout for static JSX hosts](static-jsx.md) shows how an editor can lay out
+a JSX tree without mounting a window.
+
+## Native components
+
+[Native components in TSX](native-components.md) covers binding generation,
+root modifiers and input ownership.
+
 ## Window automation
 
 [Debug a window](debugging.md) explains how to attach a service to a UI session

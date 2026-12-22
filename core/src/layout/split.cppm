@@ -82,7 +82,10 @@ struct SplitLayout {
             const auto offset = i == usize(0) ? 0 : i == usize(1) ? geometry.trailing_offset()
                                                                   : divider_offset(geometry, main, extent);
             const auto slot = horizontal() ? Rect { offset, 0, extent, cross } : Rect { 0, offset, cross, extent };
-            auto placed = context.place_child(i, { slot, { slot.width, slot.height }, {} });
+            auto measured = context.desired_child(i);
+            if (!measured)
+                return Err(measured.unwrap_err());
+            auto placed = context.place_child(i, { slot, *measured, {} });
             if (!placed)
                 return placed;
         }

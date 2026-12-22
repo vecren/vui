@@ -12,6 +12,7 @@ class ModifierMeasureContext : public PaddingContext {
     virtual auto role() const -> NodeStateKey = 0;
     virtual auto measuring_intrinsics() const -> bool { return false; }
     virtual auto intrinsic_axis() const -> Option<IntrinsicAxis> { return None(); }
+    virtual auto size_limits() -> sizing::SizeLimits * { return nullptr; }
     // A query starts at the next modifier, with the requested axis unbounded.
     virtual auto query_content(IntrinsicAxis, LayoutConstraints) -> Result<Scalar, UiError> {
         return Err(UiError::InvalidValue);

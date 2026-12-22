@@ -46,29 +46,52 @@ class AnchorLayout {
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
         if (!context.measuring_intrinsics())
             parameters_.retain(context);
-        Size desired;
-        for (usize i {}; i < context.child_count(); ++i) {
-            auto stored = parameters_.get(context.child_relation(i).unwrap());
-            auto spec = stored ? *stored : AnchorSpec {};
+        auto spec_at = [&](usize index) {
+            auto stored = parameters_.get(context.child_relation(index).unwrap());
+            return stored ? *stored : AnchorSpec {};
+        };
+        auto allocation = [](AnchorSpec spec, LayoutConstraints bounds) {
             auto width = spec.width, height = spec.height;
-            if (spec.anchor_min.x != spec.anchor_max.x && constraints.max_width.is_some())
-                width = Some(axis(spec.anchor_min.x, spec.anchor_max.x, spec.offset_min.x, spec.offset_max.x, spec.pivot.x, {}, *constraints.max_width, 0)
-                                 .y);
-            if (spec.anchor_min.y != spec.anchor_max.y && constraints.max_height.is_some())
-                height = Some(axis(spec.anchor_min.y, spec.anchor_max.y, spec.offset_min.y, spec.offset_max.y, spec.pivot.y, {}, *constraints.max_height, 0)
-                                  .y);
-            LayoutConstraints allocated { width, height, width.unwrap_or(0), height.unwrap_or(0) };
+            if (spec.anchor_min.x != spec.anchor_max.x && bounds.max_width)
+                width = Some(axis(spec.anchor_min.x, spec.anchor_max.x, spec.offset_min.x, spec.offset_max.x, spec.pivot.x, {}, *bounds.max_width, 0).y);
+            if (spec.anchor_min.y != spec.anchor_max.y && bounds.max_height)
+                height = Some(axis(spec.anchor_min.y, spec.anchor_max.y, spec.offset_min.y, spec.offset_max.y, spec.pivot.y, {}, *bounds.max_height, 0).y);
+            return LayoutConstraints { width, height, width.unwrap_or(0), height.unwrap_or(0) };
+        };
+        bool resolve_width {}, resolve_height {};
+        if (!constraints.max_width || !constraints.max_height)
+            for (usize i {}; i < context.child_count(); ++i) {
+                const auto spec = spec_at(i);
+                resolve_width |= !constraints.max_width && spec.anchor_min.x != spec.anchor_max.x;
+                resolve_height |= !constraints.max_height && spec.anchor_min.y != spec.anchor_max.y;
+            }
+        if (resolve_width || resolve_height) {
+            // Resolve the reference extent before assigning fractions of an unbounded axis.
+            Size natural { constraints.min_width, constraints.min_height };
+            for (usize i {}; i < context.child_count(); ++i) {
+                auto probe = context.probe_child(i, allocation(spec_at(i), constraints));
+                if (!probe)
+                    return Err(probe.unwrap_err());
+                natural.width = rstd::cmp::max(natural.width, probe->width);
+                natural.height = rstd::cmp::max(natural.height, probe->height);
+            }
+            if (resolve_width)
+                constraints.max_width = Some(natural.width);
+            if (resolve_height)
+                constraints.max_height = Some(natural.height);
+        }
+        Size desired { constraints.min_width, constraints.min_height };
+        for (usize i {}; i < context.child_count(); ++i) {
+            auto allocated = allocation(spec_at(i), constraints);
             if (!allocated.valid())
                 return Err(UiError::InvalidValue);
-            auto result = context.measure_child(i, allocated);
-            if (result.is_err())
-                return Err(result.unwrap_err());
-            auto child = result.unwrap();
-            desired.width = rstd::cmp::max(desired.width, child.width);
-            desired.height = rstd::cmp::max(desired.height, child.height);
+            auto child = context.measure_child(i, allocated);
+            if (!child)
+                return Err(child.unwrap_err());
+            desired.width = rstd::cmp::max(desired.width, child->width);
+            desired.height = rstd::cmp::max(desired.height, child->height);
         }
-        return Ok(
-            Size { constraints.max_width.unwrap_or(desired.width), constraints.max_height.unwrap_or(desired.height) });
+        return Ok(Size { constraints.max_width.unwrap_or(desired.width), constraints.max_height.unwrap_or(desired.height) });
     }
     auto arrange(LayoutArrangeContext &context, Size size) -> Result<empty, UiError> {
         for (usize i {}; i < context.child_count(); ++i) {

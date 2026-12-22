@@ -27,7 +27,7 @@ declare module "vui" {
   /** Keep the returned state in remember or in the owner of the draft. */
   export function createTextFieldState(initial?: string, options?: TextFieldStateOptions): TextFieldState
 
-  export interface TextFieldInputProps {
+  export interface TextFieldInputProps extends InputProps {
     state: TextFieldState
     placeholder?: string
     label?: string

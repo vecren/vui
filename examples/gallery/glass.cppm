@@ -171,8 +171,8 @@ struct BackdropPaint {
     }
 };
 
-auto glass(LayoutKind layout, Vec<cx::Element> children, GlassPaint material = {}) -> cx::Element {
+auto glass(LayoutKind layout, Vec<cx::Element> children, GlassPaint material = {}, ContainerOptions container = {}) -> cx::Element {
     auto mount = [material](UiSession &session, UiId id) { return session.document().install_paint(id, material); };
-    return cx::element(MountedPart{layout, mount}, rstd::move(children));
+    return cx::element(MountedPart{layout, mount}, {.style = {.container = container}}, rstd::move(children));
 }
 } // namespace examples::gallery::detail

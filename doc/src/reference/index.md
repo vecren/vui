@@ -8,6 +8,8 @@ Use the module name in C++ `import` declarations.
 | --- | --- | --- |
 | `vui` | `vui` | UI sessions, documents, layout, input, and semantics |
 | `vui` | `vui.compose` | Components, state, effects, and composition |
+| `vui` | `vui.jsx` | JSX runtime and layout module sources for [static hosts](../guide/static-jsx.md) |
+| `vui` | `vui.js` | VecJS pages and native bindings with the `js` feature |
 | `vui` | `vui.testing` | In-process UI tests |
 | `vui-render` | `vui.render` | Rendering |
 | `vui-host` | `vui.host` | Windows, the application loop, and frame events |

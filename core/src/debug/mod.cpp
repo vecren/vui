@@ -44,6 +44,7 @@ struct Endpoint::Service {
     UiSession &session;
     Serial window, sample {}, sequence {};
     Option<FrameIdentity> frame;
+    Option<LayoutInspector> inspection;
     Vec<Pending> pending;
     Vec<Page> pages;
     Transport transport;
@@ -218,7 +219,7 @@ struct Endpoint::Service {
             }
             Page page { .peer = request.peer, .expires = time + reference_lifetime_ns, .limit = command.limit, .sample = observed, .state = *state, .indices = rstd::move(result.indices), .inspection = command.tool == Tool::Inspect };
             if (page.inspection)
-                page.inspect(*input, omissions.as_slice(), sequence);
+                page.inspect(*input, omissions.as_slice(), sequence, inspection);
             auto reply = page.issue(sequence);
             reply.barrier = entry.barrier;
             reply.dispatch = entry.status();
@@ -265,6 +266,8 @@ auto Endpoint::listen(UiSession &session, Options options) -> Result<empty, Stri
     auto started = service->transport.start(options, service->receiver->sender(), service->disconnected->sender());
     if (!started)
         return Err(started.unwrap_err());
+    if (options.inspect)
+        service->inspection = Some(session.document().inspect_layout());
     service_ = Some(rstd::move(service));
     return Ok(empty {});
 }

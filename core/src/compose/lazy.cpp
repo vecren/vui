@@ -2887,8 +2887,8 @@ static auto make_lazy_layout(LazyOptions options, LazyContent content, bool hori
         collection.rows = Some(horizontal ? Index(1) : content.count());
         collection.columns = Some(horizontal ? content.count() : Index(1));
     }
-    auto viewport = scroll_view(rstd::move(body).style(body_style), scroll, source)
-                        .modifier(horizontal ? Modifier {}.width(Fill) : Modifier {}.height(Fill));
+    auto viewport = with_outer_modifier(scroll_view(rstd::move(body).style(body_style), scroll, source),
+                                        horizontal ? Modifier {}.width(Fill) : Modifier {}.height(Fill));
     if (reference)
         viewport = rstd::move(viewport).reference(rstd::move(*reference));
     return with_semantics(

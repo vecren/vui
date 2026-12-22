@@ -94,30 +94,13 @@ auto UiDocument::start_animation(UiId id, AnimationProperty property, AnimationV
         return Err(AnimationError::InvalidValue);
     if (animation_reservations() >= usize(4096) || next_animation_ == ~Serial {})
         return Err(AnimationError::Limit);
-    revoke_property(*node, static_cast<PresentationProperty>(static_cast<unsigned>(property)));
-    auto style = effective_style(*node);
-    auto from = AnimationValue::Number(0);
-    switch (property) {
-    case AnimationProperty::Transform:
-        from = AnimationValue::Matrix(style.transform);
-        break;
-    case AnimationProperty::Opacity:
-        from = AnimationValue::Number(style.opacity);
-        break;
-    case AnimationProperty::Background:
-        from = AnimationValue::Tint(style.background);
-        break;
-    case AnimationProperty::Width:
-        if (style.layout.size.width.prefer.kind != sizing::Preferred::Kind::Exact && layout_dirty_)
-            return Err(AnimationError::LayoutPending);
-        from = AnimationValue::Number(style.layout.size.width.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.width.prefer.length : node->measured.width);
-        break;
-    case AnimationProperty::Height:
-        if (style.layout.size.height.prefer.kind != sizing::Preferred::Kind::Exact && layout_dirty_)
-            return Err(AnimationError::LayoutPending);
-        from = AnimationValue::Number(style.layout.size.height.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.height.prefer.length : node->measured.height);
-        break;
-    }
+    const auto presented = static_cast<PresentationProperty>(static_cast<unsigned>(property));
+    auto start = read_property(id, *node, presented, false);
+    const bool measured = start.size_preference && start.size_preference->kind != sizing::Preferred::Kind::Exact;
+    if (measured && layout_dirty_)
+        return Err(AnimationError::LayoutPending);
+    revoke_property(*node, presented);
+    const auto &from = start.value;
     for (usize i {}; i < animations_.len(); ++i)
         if (animations_[i].state.target == id && animations_[i].state.property == property) {
             end_animation(i, AnimationEndReason::Replaced, false);
@@ -128,7 +111,9 @@ auto UiDocument::start_animation(UiId id, AnimationProperty property, AnimationV
         { handle, id, property, AnimationValue(from), rstd::move(to), options, animation_time_, node->mount_generation },
         AnimationValue(from),
         {} });
-    apply_overlay(id, *node, property, &from);
+    // Defer freezing a natural size until sampling so both axes can start from the same frame.
+    if (!measured)
+        apply_overlay(id, *node, property, &from);
     return Ok(handle);
 }
 

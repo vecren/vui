@@ -104,6 +104,8 @@ void UiDocument::remount(UiId id, slice<UiId> preserved) {
     for (auto root : preserved)
         if (root == id)
             return;
+    if (auto inspection = layout_inspection_.upgrade())
+        inspection->get()->forget(id);
     detach_animations(id);
     invalidate_input(id);
     auto &node = *resolve(id);
@@ -142,6 +144,8 @@ auto UiDocument::mounted(UiId id) const -> bool {
 }
 
 void UiDocument::erase(UiId id, PreparedEdit *rebind) {
+    if (auto inspection = layout_inspection_.upgrade())
+        inspection->get()->forget(id);
     invalidate_input(id);
     auto &slot = slots_[usize(id.slot)];
     if (slot.node->viewport.is_some() && (*slot.node->viewport)->observer.is_some())

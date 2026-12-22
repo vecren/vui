@@ -9,8 +9,7 @@ using rstd::rc::Rc;
 export namespace vui {
 enum class UiPhase { Measure,
                      Placement,
-                     Paint,
-                     IntrinsicMeasure };
+                     Paint };
 struct UiPhaseDiagnostic {
     UiId target;
     UiPhase phase;
@@ -19,6 +18,24 @@ struct UiPhaseDiagnostic {
 }
 
 namespace vui {
+struct DocumentQueryDependency {
+    state::GraphView graph;
+    state::NodeId value;
+    state::Version version;
+};
+struct DocumentQueryReads {
+    detail::DocumentVector<DocumentQueryDependency> values { detail::document_allocator() };
+    auto current() const -> bool;
+    auto replay() const -> Option<UiError>;
+};
+class DocumentQueryScope final : public state::ReadObserver {
+    state::ReadObserver *consumer_ { state::ReadTracking::current() };
+    state::ReadTracking tracking_ { *this };
+
+  public:
+    DocumentQueryReads reads;
+    auto observed(const state::GraphView &, const state::NodeId &, state::Version) -> Option<state::StateError> override;
+};
 struct DocumentPhaseDependency {
     state::GraphView graph;
     state::NodeId value;
@@ -54,7 +71,7 @@ class DocumentPhaseTransaction {
 
   public:
     detail::DocumentVector<DocumentPhaseCandidate> candidates { detail::document_allocator() };
-    bool published {};
+    bool published {}, repeated_layout {};
     explicit DocumentPhaseTransaction(detail::DocumentVector<UiPhaseDiagnostic> &diagnostics) : diagnostics_(diagnostics) {}
     auto protect(state::GraphView graph) -> Option<state::StateError>;
     auto observe_composition(state::GraphView) -> Result<state::ObservationBatch, state::StateError>;

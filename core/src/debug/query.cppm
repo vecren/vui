@@ -176,10 +176,19 @@ struct Page {
         return {};
     }
 
-    void inspect(const InputSnapshot &input, slice<SemanticsOmission> omissions, Serial &sequence) {
+    void inspect(const InputSnapshot &input, slice<SemanticsOmission> omissions, Serial &sequence,
+                 const Option<LayoutInspector> &inspector) {
         rstd::collections::HashMap<UiId, SemanticsOmissionReason> reasons;
-        for (const auto &entry : omissions)
+        rstd::collections::HashSet<UiId> redacted;
+        for (const auto &entry : omissions) {
             reasons.insert(entry.node, entry.reason);
+            if (entry.reason == SemanticsOmissionReason::Sensitive) {
+                // A parent's queries and allocations can expose the size of an omitted child.
+                auto *node = input.get(entry.node);
+                while (node && node->parent && redacted.insert(*node->parent))
+                    node = input.get(*node->parent);
+            }
+        }
         for (const auto &visual : input.visuals()) {
             // The visual traversal visits a parent before its children.
             const auto reason = reasons.get(visual.id);
@@ -193,6 +202,8 @@ struct Page {
             out.layout_rect = visual.layout_rect;
             out.layout_slot = visual.layout_slot;
             out.hit_test_visible = visual.hit_test_visible;
+            if (inspector && !redacted.contains(visual.id))
+                out.measurement = inspector->get(visual.id);
             if (reason)
                 out.reason = reason_name(**reason);
             layout.push(rstd::move(out));
@@ -204,7 +215,17 @@ struct Page {
         Reply out { .window = s.window, .sample = s.sample, .revision = s.revision, .generation = s.generation, .size = s.size, .matched = unsigned(indices.len().to_primitive()), .inspection = inspection };
         if (inspection)
             out.frame = s.frame;
-        const auto end = offset + usize(limit);
+        auto end = offset + usize(limit);
+        if (inspection) {
+            usize entries {};
+            for (auto i = offset; i < layout.len() && i < end; ++i) {
+                const auto &sample = layout[i].measurement;
+                if (sample)
+                    entries += usize(1) + sample->modifiers.len() + sample->queries.len() + sample->allocations.len();
+                if (entries > usize(1024))
+                    end = i;
+            }
+        }
         for (auto i = offset; i < indices.len() && i < end; ++i) {
             const auto &node = state.nodes()[indices[i]];
             const auto token = inspection ? Serial() : ++sequence;

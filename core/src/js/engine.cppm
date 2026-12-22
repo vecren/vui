@@ -78,7 +78,7 @@ struct Engine {
     auto call_action(Value function, rstd::initializer_list<Value> args) -> cx::ComposeResult<empty>;
     auto text(Value value, unsigned depth = 0) -> String;
     auto render(Value value, cx::CompositionContext &scope) -> cx::Element;
-    auto component(Value function, Value props) -> cx::Element;
+    auto component(Value function, Value props, Serial site = 0) -> cx::Element;
     auto local(Value id) -> cx::CompositionLocal<Option<Stored>> &;
     auto native_tag(NativeView render) -> Root;
     void install(rstd::initializer_list<NativeModule> modules);
@@ -175,9 +175,20 @@ void handle_property(Engine &vm, const Root &object, ref<str> key, F fn, bool wr
                 "cannot define handle property"_str);
 }
 
+auto at_site(Serial site, auto build) -> cx::Element {
+    try {
+        return build();
+    } catch (cx::ComposeError &failure) {
+        if (failure.path.is_empty())
+            failure.path = rstd::format("JSX site {}", site);
+        throw;
+    }
+}
+
 struct Props {
     mutable Rc<Engine> engine;
     Root values;
+    Serial site {};
     auto get(ref<str> name) const -> Value;
     auto number(ref<str> name, Scalar fallback = 0) const -> Scalar;
     auto boolean(ref<str> name, bool fallback) const -> bool;

@@ -47,13 +47,14 @@ declare module "vui" {
     readonly alt: boolean
     readonly meta: boolean
   }
-  export interface RootProps {
+  export interface InputProps {
     /** Return true to consume the event before the control's default action. */
     onKeyDown?: (event: KeyboardEvent) => boolean | void
     onKeyUp?: (event: KeyboardEvent) => boolean | void
     onFocusChange?: (focused: boolean) => void
+  }
+  export interface RootProps extends InputProps {
     onHoverChange?: (hovered: boolean) => void
-    key?: Key
     modifier?: Modifier
     /** Return false to offer the request to an ancestor. */
     onContextMenu?: (event: ContextMenuEvent) => boolean | void

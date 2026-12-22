@@ -33,12 +33,7 @@ auto runtime_type(const bindgento::Type &type) -> std::string_view {
     return {};
 }
 
-constexpr std::string_view root_fields[] {
-    "modifier", "nodeRef", "cursor", "captureCursor", "onContextMenu", "onKeyDown", "onKeyUp", "onFocusChange", "onHoverChange", "dragData", "onDragStart", "onDragMove", "onDragEnd", "onDragCancel", "onDragEnter", "onDragOver", "onDragLeave", "onDrop"
-};
-constexpr std::string_view editor_fields[] {
-    "state", "label", "placeholder", "readOnly", "minLines", "maxLines", "selectAllOnFocus", "blurOnSubmit", "onChange", "onSubmit"
-};
+#include "js-properties.hpp"
 
 struct Property {
     std::string field, name;
@@ -93,6 +88,11 @@ struct View {
         cpp << "auto render_" << renderer
             << "(const NativeProps &input, vui::compose::CompositionContext &" << (root || editor ? "scope" : "")
             << ") -> vui::compose::Element {\n";
+        cpp << "    input.validate(\"" << alias << "\"_str, {";
+        for (const auto &field : fields)
+            if (field.runtime != editor_input)
+                cpp << " \"" << field.name << "\"_str,";
+        cpp << " }, { .root = " << (root ? "true" : "false") << ", .editor = " << (editor ? "true" : "false") << " });\n";
         ts << "  export function " << alias << "(props: ";
         if (root)
             ts << "RootProps & ";

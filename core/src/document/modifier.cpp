@@ -8,13 +8,30 @@ struct UiDocument::ModifierMeasure final : DocumentModifierMeasure {
     UiDocument &document;
     UiId id;
     usize index;
+    sizing::SizeLimits limits;
     ModifierMeasure(UiDocument &owner, UiId target, usize position, MeasureMode pass)
         : DocumentModifierMeasure(owner.measure_padding_, pass), document(owner), id(target), index(position) {}
     auto node_id() const -> UiId override { return id; }
     auto role() const -> NodeStateKey override { return document.resolve(id)->modifiers[index].role; }
     auto measuring_intrinsics() const -> bool override { return mode != MeasureMode::Normal; }
+    auto boundary() -> LayoutBoundary * {
+        auto *sample = document.inspection_ && mode == MeasureMode::Normal ? document.inspection_->current : nullptr;
+        return sample && index < sample->modifiers.len() ? &sample->modifiers[index] : nullptr;
+    }
+    auto size_limits() -> sizing::SizeLimits * override {
+        return boundary() ? &limits : nullptr;
+    }
     auto next_modifier(LayoutConstraints constraints, MeasureMode pass) -> Result<Size, UiError> override {
+        const bool query = mode == MeasureMode::Normal && pass != MeasureMode::Normal;
+        if (query)
+            document.layout_diagnostics_.start_request();
+        if (pass == MeasureMode::Normal) {
+            if (auto *entry = boundary())
+                entry->content = constraints;
+        }
         auto result = document.measure_modifier(id, index + usize(1), constraints, pass);
+        if (query)
+            document.note_query(id, pass, constraints, result, None(), Some(index));
         if (result && pass == MeasureMode::Normal)
             document.resolve(id)->modifiers[index].content_desired = *result;
         return result;
@@ -30,6 +47,8 @@ auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constr
     if (!entry.binding.alive())
         return Err(UiError::Cancelled);
     ModifierMeasure context(*this, id, index, mode);
+    if (mode == MeasureMode::Normal && inspection_ && inspection_->current)
+        inspection_->current->append(inspection_->current->modifiers, LayoutBoundary { constraints });
     auto result = measure_modifier_step(context, constraints, [&](auto &next, auto limits) {
         return entry.receiver->layout() ? entry.receiver->measure(next, limits) : next.measure_content(limits);
     });
@@ -39,6 +58,10 @@ auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constr
     if (mode == MeasureMode::Normal) {
         node.subtree_reads_padding |= context.reads_padding;
         entry.desired = size;
+        if (auto *boundary = context.boundary()) {
+            boundary->output = size;
+            boundary->limits = context.limits;
+        }
     }
     return result;
 }

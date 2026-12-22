@@ -194,12 +194,12 @@ auto UiDocument::read_property(UiId id, Node &node, PresentationProperty propert
         result.value = AnimationValue::Number(style.opacity);
         break;
     case PresentationProperty::Width:
-        result.value = AnimationValue::Number(style.layout.size.width.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.width.prefer.length : node.measured.width);
+        result.value = AnimationValue::Number(style.layout.size.width.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.width.prefer.length : node.frame_size().width);
         result.size_preference = Some(style.layout.size.width.prefer);
         break;
     case PresentationProperty::Height:
         result.value =
-            AnimationValue::Number(style.layout.size.height.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.height.prefer.length : node.measured.height);
+            AnimationValue::Number(style.layout.size.height.prefer.kind == sizing::Preferred::Kind::Exact ? style.layout.size.height.prefer.length : node.frame_size().height);
         result.size_preference = Some(style.layout.size.height.prefer);
         break;
     case PresentationProperty::Background:

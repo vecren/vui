@@ -16,14 +16,16 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::js::detail {
-auto Engine::component(Value function, Value props) -> cx::Element {
+auto Engine::component(Value function, Value props, Serial site) -> cx::Element {
     cx::require(function.is_Object(), "invalid component"_str);
     auto id = function.as_Object().id;
     if (!callable(function)) {
         auto control = controls.get(id.slot);
         cx::require(control && (**control).type == id, "unknown native component"_str);
-        return cx::component((**control).identity, None<cx::Key>(), [view = (**control).render, inputs = Props { weak.upgrade().unwrap(), pin(props) }](cx::CompositionContext &scope) {
-            return view(NativeProps(inputs), scope);
+        return cx::component((**control).identity, None<cx::Key>(), [view = (**control).render, inputs = Props { weak.upgrade().unwrap(), pin(props), site }](cx::CompositionContext &scope) {
+            return at_site(inputs.site, [&] {
+                return view(NativeProps(inputs), scope);
+            });
         });
     }
     return cx::component(cx::DynamicComponentType { id }, None<cx::Key>(), [owner = weak.upgrade().unwrap(), body = pin(function), props = pin(props)](cx::CompositionContext &scope) mutable {
@@ -46,7 +48,7 @@ auto NativeProps::bind_outer(compose::Element value, compose::CompositionContext
 }
 
 auto NativeProps::bind_root(compose::Element value, compose::CompositionContext &scope) const -> compose::Element {
-    return bind_outer(rstd::move(value), scope).modifier(detail::input_events(props_, scope));
+    return compose::with_outer_modifier(bind_outer(rstd::move(value), scope), detail::input_events(props_, scope));
 }
 }
 
@@ -77,14 +79,14 @@ struct Render {
         return result;
     }
 
-    auto native(const JsString &tag, Props props, cx::CallIdentity identity, unsigned depth) -> cx::Element {
-        validate_layout_props(tag, props);
+    auto native(const Value &jsx, const JsString &tag, Props props, cx::CallIdentity identity, unsigned depth) -> cx::Element {
+        validate_builtin_props(tag, props);
         if (tag == name("Slot"_str)) {
             cx::require(vm.callable(props.get("children"_str)), "Slot expects a content function"_str);
             return NativeProps(props).content().compose(cx::Key { 0 }).identity(rstd::move(identity));
         }
         if (tag == name("Provider"_str)) {
-            auto &local = vm.local(props.get("token"_str));
+            auto &local = vm.local(vm.field(jsx, name("token"_str)));
             auto binding = local.provides(Some(Stored { vm.pin(props.get("value"_str)) }));
             return cx::provide({ binding }, cx::fragment(children(props.get("children"_str), depth)))
                 .identity(rstd::move(identity));
@@ -92,7 +94,9 @@ struct Render {
         if (tag == name("LazyColumn"_str))
             return cx::component<LazyColumnTag>(rstd::move(identity),
                                                 [props = rstd::move(props)](cx::CompositionContext &scope) {
-                                                    return NativeProps(props).bind_root(lazy_column(props), scope);
+                                                    return at_site(props.site, [&] {
+                                                        return NativeProps(props).bind_root(lazy_column(props), scope);
+                                                    });
                                                 });
         if (tag == name("Text"_str))
             return styled_text(rstd::move(props), rstd::move(identity), scope);
@@ -103,7 +107,7 @@ struct Render {
         };
         auto body = props.get("children"_str);
         if (tag == name("RowItem"_str) || tag == name("ColumnItem"_str) || tag == name("StackItem"_str))
-            return layout_item(tag, props, single(body));
+            return layout_item(tag, props, single(body)).identity(rstd::move(identity));
         if (tag == name("PopupHost"_str))
             return cx::window_popup_host(single(body)).identity(rstd::move(identity));
         if (tag == name("Popup"_str))
@@ -168,19 +172,22 @@ struct Render {
         cx::require(props.is_Object() && site.is_Number() && site.as_Number().value >= 0 &&
                         site.as_Number().value <= 9007199254740991.,
                     "expected a JSX element"_str);
-        auto identity = scope.identity(Serial(site.as_Number().value) + 1);
+        auto call_site = Serial(site.as_Number().value);
+        auto identity = scope.identity(call_site + 1);
         auto build = [&]() -> cx::Element {
             if (type.is_Null())
                 return cx::fragment(children(vm.field(props, name("children"_str)), depth))
                     .identity(rstd::move(identity));
             if (type.is_String())
-                return native(type.as_String().value, { vm.weak.upgrade().unwrap(), vm.pin(props) }, rstd::move(identity), depth);
-            return vm.component(type, props).identity(rstd::move(identity));
+                return native(value, type.as_String().value, { vm.weak.upgrade().unwrap(), vm.pin(props), call_site }, rstd::move(identity), depth);
+            return vm.component(type, props, call_site).identity(rstd::move(identity));
         };
-        auto result = build();
-        if (!absent(user_key))
-            return rstd::move(result).key(vm.key(user_key));
-        return result;
+        return at_site(call_site, [&] {
+            auto result = build();
+            if (!absent(user_key))
+                return rstd::move(result).key(vm.key(user_key));
+            return result;
+        });
     }
 };
 }

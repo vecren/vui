@@ -72,6 +72,41 @@ By default, clients can read public semantics and wait for changes. Set
 The service excludes password subtrees before merging semantics. Other labels
 and values may be sensitive. Only expose windows suitable for these clients.
 
+## Inspect a measurement
+
+Set `.inspect = true` when attaching the service. For TCP, supply a second,
+distinct key in `VUI_DEBUG_INSPECT_TOKEN` and use `vui-mcp --inspect-port 7810`.
+For a Unix socket, use `vui-mcp --inspect PATH`. The inspection client can
+call `debug_inspect` to read layout and semantics together. It cannot dispatch
+actions. Inspection omits sensitive subtrees and withholds measurements from
+their ancestors.
+
+The optional `measurement` on a layout entry describes the last successful
+measurement. Read `modifiers` from the outside in, then `frame` for the native
+node. Each boundary has `input` and `content` constraints in the order
+`[minWidth, maxWidth, minHeight, maxHeight]`. A null maximum means unbounded.
+`output` gives the width and height returned to the caller. If a request was
+clamped, `widthLimit` or `heightLimit` identifies the affected minimum, maximum,
+preferred length, intrinsic demand or padding.
+
+For example, a menu can query a natural width of 420 and receive a maximum
+width of 360. In that case the query reports 420, the sizing modifier reports
+`widthLimit: "intrinsic"`, and its output width is 360.
+
+- `reason` distinguishes initial measurement, a change in constraints,
+  invalidation and a change in inherited padding. A cache hit keeps the
+  previous measurement.
+- `queries` records the requested axis, input and result. A probe returns both
+  dimensions. Modifier and direct child indices start at zero.
+- `allocations` shows each weighted child's share of the available space and
+  whether the child must fill it.
+
+Each list retains up to 32 entries per node. Check `measurement.truncated` for
+omitted details. Use the reply's `window` and `cursor` to continue a page.
+
+For local C++ inspection and failed intrinsic queries, see
+[Layout inspection](layout-inspection.md).
+
 ## Use a custom event loop
 
 If you drive a `UiSession` yourself, import `vui.debug` and keep a

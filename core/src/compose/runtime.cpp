@@ -105,6 +105,15 @@ auto SavedScopeCursor::address(Key key) const -> SavedAddress {
         auto position = [&]() -> Key {
             if (data.kind == ElementKind::Movable)
                 return Key(rstd::format("m{}", data.movable->identity).as_str());
+            if (data.has_item_identity()) {
+                auto outer = data.item->key ? rstd::format("k{}", data.item->key->encoded().as_str())
+                                            : data.item->identity->memory_key().encoded();
+                auto inner = data.key ? data.key->encoded() : String {};
+                // The item's only child keeps its slot when the item moves between occurrences of a loop.
+                if (data.identity)
+                    inner = rstd::format("c{}", data.identity->memory_key(Some(Key(inner.as_str()))).encoded().as_str());
+                return Key(rstd::format("i{}/{}", outer.as_str(), inner.as_str()).as_str());
+            }
             if (data.identity)
                 return data.identity->memory_key(data.key ? Some(Key(*data.key)) : None<Key>());
             if (data.key)
@@ -1057,8 +1066,8 @@ auto CompositionRuntime::resolve(ComposeDraft &draft, const UiDocument::Prepared
             auto error = ComposeError(ComposeStage::Closed);
             error.operation = String::make(link->alive ? "node_ref_already_mounted"_str : "node_ref_closed"_str);
             error.source = element_data(draft.element).source;
-            if (element_data(draft.element).key)
-                error.path = element_data(draft.element).key->label();
+            if (element_data(draft.element).sibling_key())
+                error.path = element_data(draft.element).sibling_key()->label();
             return Err(rstd::move(error));
         }
     }
@@ -1884,7 +1893,7 @@ auto CompositionRuntime::locate(ComposeDraft &draft, UiNodeRef ref, ComposeError
     for (usize i {}; i < draft.children.len(); ++i) {
         auto &child = draft.children[i];
         if (locate(*child.get(), ref, error)) {
-            const auto &key = element_data(child->element).key;
+            const auto &key = element_data(child->element).sibling_key();
             auto label = key.is_some() ? key->label() : rstd::format("{}", child->position);
             error.path = rstd::format("{}/{}", label.as_str(), error.path.as_str());
             return true;
@@ -2230,6 +2239,11 @@ auto Composition::set_content(Element value, rstd::source_location source) -> Co
 auto compatible(const ElementData &a, const ElementData &b) -> bool {
     if (a.kind != b.kind)
         return false;
+    if (a.has_item_identity() || b.has_item_identity()) {
+        if (a.key != b.key || a.identity.is_some() != b.identity.is_some() ||
+            (a.identity && !a.identity->same_group(*b.identity)))
+            return false;
+    }
     if ((a.overlay == OverlayRole::Portal) != (b.overlay == OverlayRole::Portal))
         return false;
     if (a.precompose && !b.precompose && !a.retain_native)
@@ -2249,6 +2263,12 @@ auto compatible(const ElementData &a, const ElementData &b) -> bool {
 }
 
 auto same_identity(const ElementData &a, const ElementData &b) -> bool {
+    if (a.has_item_identity() || b.has_item_identity()) {
+        if (a.sibling_key() || b.sibling_key())
+            return a.sibling_key() == b.sibling_key();
+        return a.has_item_identity() && b.has_item_identity() &&
+               a.item->identity->same_group(*b.item->identity) && a.item->identity->occurrence == b.item->identity->occurrence;
+    }
     if (a.kind == ElementKind::Movable || b.kind == ElementKind::Movable)
         return a.kind == b.kind && a.movable.get() == b.movable.get();
     if (a.identity.is_some() != b.identity.is_some() || a.key.is_some() != b.key.is_some())
@@ -2258,6 +2278,18 @@ auto same_identity(const ElementData &a, const ElementData &b) -> bool {
     if (a.key.is_some())
         return *a.key == *b.key;
     return a.identity.is_some() && a.identity->occurrence == b.identity->occurrence;
+}
+
+static auto sibling_label(const ElementData &child, usize position) -> String {
+    const auto &key = child.sibling_key();
+    const auto &identity = child.sibling_identity();
+    if (key && identity && child.item)
+        return rstd::format("{}@{}", key->label().as_str(), identity->site);
+    if (key)
+        return key->label();
+    if (identity)
+        return rstd::format("{}#{}", identity->site, identity->occurrence);
+    return rstd::format("{}", position);
 }
 
 auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &positions,
@@ -2277,10 +2309,7 @@ auto ComposeBuild::reconcile_children(ComposeDraft &draft, const Vec<usize> &pos
             auto error = built.unwrap_err();
             if (!error.source.line())
                 error.source = child.source;
-            auto label = child.key ? child.key->label()
-                         : child.identity
-                             ? rstd::format("{}#{}", child.identity->site, child.identity->occurrence)
-                             : rstd::format("{}", i);
+            auto label = sibling_label(child, i);
             error.path = rstd::format("{}/{}", label.as_str(), error.path.as_str());
             return Err(rstd::move(error));
         }
@@ -2324,8 +2353,13 @@ auto ComposeBuild::replace_children(ComposeDraft &draft, const Vec<Element> &chi
         const auto &child = element_data(children[i]);
         if (identified(child))
             for (usize j {}; j < i; ++j)
-                if (same_identity(child, element_data(children[j])))
-                    return Err(ComposeError(ComposeStage::Key));
+                if (same_identity(child, element_data(children[j]))) {
+                    auto error = ComposeError(ComposeStage::Key);
+                    error.operation = String::make("duplicate sibling identity"_str);
+                    error.source = child.source;
+                    error.path = sibling_label(child, i);
+                    return Err(rstd::move(error));
+                }
         Rc<ComposeInstance> old;
         for (usize j {}; j < draft.instance->children.len(); ++j) {
             if (used[j])
@@ -2487,7 +2521,7 @@ void ComposeBuild::trace_lazy_slot(const SubcomposeSlot &slot, const ComposeDraf
 }
 
 static auto same_item(const ElementData &a, const ElementData &b) -> bool {
-    return a.item.get() == b.item.get() || (a.item && b.item && *a.item == *b.item);
+    return a.item.get() == b.item.get() || (a.item && b.item && a.item->parent == b.item->parent && a.item->data == b.item->data);
 }
 
 auto ComposeBuild::stage_child(ComposeDraft &draft, const Element &declaration, Rc<ComposeInstance> old, usize position,
@@ -2497,7 +2531,7 @@ auto ComposeBuild::stage_child(ComposeDraft &draft, const Element &declaration, 
     -> ComposeResult<empty> {
     const auto &child = element_data(declaration);
     // A detached child did not inherit the enclosing saveable cursor.
-    if (!old && !speculative && !saved.item && child.key && draft.instance->detached_children)
+    if (!old && !speculative && !saved.item && child.sibling_key() && draft.instance->detached_children)
         for (const auto &candidate : (*draft.instance->detached_children)->slots)
             if (same_identity(child, element_data(candidate->element)) && compatible(child, element_data(candidate->element))) {
                 old = candidate.clone();
@@ -2534,10 +2568,7 @@ auto ComposeBuild::stage_child(ComposeDraft &draft, const Element &declaration, 
         auto error = built.unwrap_err();
         if (!error.source.line())
             error.source = child.source;
-        auto label = child.key ? child.key->label()
-                     : child.identity
-                         ? rstd::format("{}#{}", child.identity->site, child.identity->occurrence)
-                         : rstd::format("{}", position);
+        auto label = sibling_label(child, position);
         error.path = rstd::format("{}/{}", label.as_str(), error.path.as_str());
         return Err(rstd::move(error));
     }
@@ -2868,15 +2899,10 @@ auto ComposeBuild::prepare_output(ComposeDraft &draft, bool force, Vec<Element> 
         for (const auto &child : data.children)
             children.push(Element(child));
     if ((data.kind == ElementKind::Fragment || data.kind == ElementKind::Provider) && !data.modifiers.is_empty()) {
-        if (children.len() != usize(1)) {
-            auto error = ComposeError(ComposeStage::Type);
-            error.operation = String::make("component modifiers require exactly one root"_str);
-            return Err(rstd::move(error));
-        }
-        auto modified = apply_modifiers(rstd::move(children[usize()]), data.modifiers.as_slice());
-        if (modified.is_err())
-            return Err(modified.unwrap_err());
-        children[usize()] = modified.unwrap();
+        auto error = ComposeError(ComposeStage::Type);
+        error.operation = String::make("apply modifiers to a concrete root inside Fragment or Provider"_str);
+        error.source = data.source;
+        return Err(rstd::move(error));
     }
     if (data.kind == ElementKind::Native) {
         const bool container = data.layout == LayoutKind::Row || data.layout == LayoutKind::Column || data.layout == LayoutKind::Stack;
@@ -2953,6 +2979,12 @@ auto ComposeBuild::prepare_bindings(ComposeDraft &draft, const CompositionEnviro
         ParentData parent_data;
         for (auto i = draft.attached.len(); i > usize(); --i)
             draft.attached[i - usize(1)].element->modify_parent_data(parent_data);
+        if (parent_data.has_container_options()) {
+            auto error = ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue));
+            error.operation = String::make("built-in child options require a layout item"_str);
+            error.source = data.source;
+            return Err(rstd::move(error));
+        }
         if (!draft.node)
             draft.node = Some(edit.existing(*draft.instance->id));
         if (scope.item)
@@ -3021,8 +3053,14 @@ auto ComposeBuild::begin_reconcile(const Element &value, Rc<ComposeInstance> pre
                 return Err(ComposeError(ComposeStage::Prepare, Some(UiError::StaleBase)));
             return Ok(ReconcileStart { rstd::move(draft), saved, {}, force, true });
         }
-    if (data.invalid)
-        return Err(ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue)));
+    if (data.error != ElementError::None) {
+        auto error = ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue));
+        error.operation = String::make(data.error == ElementError::ContainerStyle
+                                           ? "Element::style cannot set container options, configure the container when creating it"_str
+                                           : "text modifier requires a text root"_str);
+        error.source = data.source;
+        return Err(rstd::move(error));
+    }
     if (data.kind == ElementKind::Movable && !data.movable)
         return Err(ComposeError(ComposeStage::Type));
     if (previous && previous->id.is_some() && !session.document().valid(*previous->id))
@@ -3110,7 +3148,7 @@ auto ComposeBuild::reconcile(Element value, Rc<ComposeInstance> prior, bool forc
     -> ComposeResult<Rc<ComposeDraft>> {
     const auto &declaration = element_data(value);
     if (declaration.item && (item_scope_.item || item_scope_.parent != declaration.item->parent ||
-                             declaration.overlay == OverlayRole::Portal || declaration.invalid)) {
+                             declaration.overlay == OverlayRole::Portal || declaration.error == ElementError::LayoutItem)) {
         auto error = ComposeError(ComposeStage::Prepare, Some(UiError::InvalidValue));
         const auto role = declaration.item->parent == LayoutKind::Row ? "RowItem"_str : declaration.item->parent == LayoutKind::Column ? "ColumnItem"_str
                                                                                                                                        : "StackItem"_str;

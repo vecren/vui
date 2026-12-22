@@ -66,6 +66,11 @@ class ParentData {
         set_entry(writable(), { key.identity_, Rc<Value>(new Stored<T>(rstd::move(value))) });
     }
 
+    auto has_container_options() const -> bool {
+        return entries_ && (get(row_child_weight) || get(column_child_weight) || get(row_child_weight_fill) ||
+                            get(column_child_weight_fill) || get(row_child_alignment) || get(column_child_alignment) ||
+                            get(stack_child_alignment) || get(stack_child_match_parent));
+    }
     void merge(const ParentData &outer);
     friend auto operator==(const ParentData &left, const ParentData &right) -> bool;
 };

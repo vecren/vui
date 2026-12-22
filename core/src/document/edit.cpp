@@ -622,6 +622,7 @@ auto UiDocument::prepare(UiEditBatch edit) -> Result<PreparedEdit, UiEditError> 
         auto node = entry.existing ? resolve(prepared.id) : prepared.reuse_storage ? &*vacant
                                                                                    : &*prepared.fresh;
         if (entry.parent_data) {
+            prepared.parent_data_declared = true;
             operation = UiEditOperation::State;
             auto reading = acquire_read();
             if (reading.is_err())
@@ -970,6 +971,13 @@ auto UiDocument::publish(PreparedEdit edit) -> Result<UiCommitReport, UiError> {
             slots_[usize(entry.id.slot)].node = rstd::move(entry.fresh);
             ++report.created;
         }
+    for (auto &entry : edit.entries_) {
+        if (!entry.layout || entry.created)
+            continue;
+        auto &node = *resolve(entry.id);
+        if (!node.layout_strategy || node.layout_strategy->as_ref().concrete_type_id() != entry.layout->as_ref().concrete_type_id())
+            reset_layout_relations(node, &edit);
+    }
     for (auto &entry : edit.entries_) {
         auto node = resolve(entry.id);
         entry.updated = entry.style.is_some() || entry.text.is_some() || entry.image.is_some() ||

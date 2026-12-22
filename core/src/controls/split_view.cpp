@@ -183,7 +183,10 @@ struct SplitState {
             auto extent = host_layout_extent(i, main_extent(size));
             auto start = i == usize(0) && pane_visible(usize(1)) ? main_extent(size) - extent : Scalar {};
             auto slot = horizontal() ? Rect { start, 0, extent, size.height } : Rect { 0, start, size.width, extent };
-            return context.place_child(usize(0), { slot, { slot.width, slot.height }, {} });
+            auto measured = context.desired_child(usize(0));
+            if (!measured)
+                return Err(measured.unwrap_err());
+            return context.place_child(usize(0), { slot, *measured, {} });
         }
         if (viewport != Some(size))
             for (auto &pane : panes)

@@ -920,7 +920,7 @@ class PrepareContext {
 };
 auto compatible(const ElementData &a, const ElementData &b) -> bool;
 inline auto identified(const ElementData &value) -> bool {
-    return value.kind == ElementKind::Movable || value.key.is_some() || value.identity.is_some();
+    return value.kind == ElementKind::Movable || value.sibling_key().is_some() || value.sibling_identity().is_some();
 }
 auto same_identity(const ElementData &a, const ElementData &b) -> bool;
 

@@ -148,10 +148,38 @@ struct DocumentModifierMeasure : DocumentMeasureContext<ModifierMeasureContext> 
     }
 };
 
+struct DocumentLayoutInspection {
+    struct Sample : LayoutMeasurement {
+        UiId node;
+        template <class T>
+        void append(Vec<T> &entries, T value) {
+            if (entries.len() < usize(32))
+                entries.push(rstd::move(value));
+            else
+                truncated = true;
+        }
+    };
+    // A later retry can reuse successful child measurements from an interrupted update.
+    rstd::collections::HashMap<UiId, Rc<Sample>> committed, staged;
+    Sample *current {};
+
+    void forget(UiId id) {
+        committed.remove(id);
+        staged.remove(id);
+    }
+    void publish() {
+        auto samples = staged.values();
+        while (auto sample = samples.next())
+            committed.insert((**sample)->node, **sample);
+        staged.clear();
+    }
+};
+
 class DocumentLayoutDiagnostics {
     rstd::collections::BTreeMap<Index, UiId> conflicts_;
     detail::DocumentVector<LayoutDiagnostic> failures_ { detail::document_allocator() };
     mutable Option<detail::DocumentVector<LayoutDiagnostic>> combined_;
+    Option<LayoutDiagnostic> rejection_;
 
   public:
     void conflict(UiId id, bool present) {
@@ -169,7 +197,29 @@ class DocumentLayoutDiagnostics {
         clear_failures();
         combined_ = None();
     }
-    void clear_failures() { restore_failures(usize()); }
+    void clear_failures() {
+        rejection_ = None();
+        restore_failures(usize());
+    }
+    void refuse(UiId id, MeasureMode mode, ref<str> reason) {
+        if (!rejection_)
+            rejection_ = Some(LayoutDiagnostic { id, LayoutIssue::UnsupportedIntrinsic, "query"_str, reason, {}, query_axis(mode) });
+        else if (!rejection_->axis)
+            rejection_->axis = query_axis(mode);
+    }
+    void request(UiId id, Option<usize> child, Option<usize> modifier, Option<NodeStateKey> role) {
+        if (rejection_ && !rejection_->requester) {
+            rejection_->requester = Some(id);
+            rejection_->child = child;
+            rejection_->modifier = modifier;
+            rejection_->role = role;
+        }
+    }
+    void start_request() { rejection_ = None(); }
+    auto rejection() const -> Option<LayoutDiagnostic> { return rejection_; }
+    auto rejected() const -> bool {
+        return !failures_.is_empty() && failures_[failures_.len() - usize(1)].issue == LayoutIssue::UnsupportedIntrinsic;
+    }
     void push(LayoutDiagnostic value) {
         failures_.push(rstd::move(value));
         combined_ = None();

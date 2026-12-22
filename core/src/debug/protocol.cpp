@@ -15,6 +15,10 @@ using Name = ref<str>;
 constexpr auto modern = "2026-07-28"_str;
 constexpr auto legacy = "2025-11-25"_str;
 constexpr auto max_reply_bytes = usize(2 * 1024 * 1024);
+constexpr Name measure_reasons[] = { "initial"_str, "constraints"_str, "invalidated"_str, "padding"_str };
+constexpr Name size_limits[] = { "none"_str, "minimum"_str, "maximum"_str, "preferred"_str, "intrinsic"_str, "padding"_str };
+static_assert(sizeof(measure_reasons) / sizeof(Name) == unsigned(MeasureReason::Padding) + 1);
+static_assert(sizeof(size_limits) / sizeof(Name) == unsigned(sizing::SizeLimit::Padding) + 1);
 constexpr Name roles[] = {
     "generic"_str, "text"_str, "button"_str, "slider"_str, "textField"_str, "scrollArea"_str, "dialog"_str, "switch"_str, "image"_str, "radioButton"_str, "checkbox"_str, "progressBar"_str, "tab"_str, "tabList"_str, "link"_str, "comboBox"_str, "menu"_str, "menuItem"_str
 };
@@ -317,6 +321,16 @@ auto node_schema(bool inspection, bool visual) -> Json {
         props["hitTestVisible"_str] = type("boolean"_str);
         props["layoutRect"_str] = props["bounds"_str].clone();
         props["layoutSlot"_str] = props["bounds"_str].clone();
+        auto &measurement = props["measurement"_str];
+        measurement = type("object"_str);
+        auto &fields = measurement["properties"_str];
+        fields["reason"_str] = enumeration(measure_reasons);
+        fields["frame"_str] = type("object"_str);
+        fields["modifiers"_str] = type("array"_str);
+        fields["queries"_str] = type("array"_str);
+        fields["allocations"_str] = type("array"_str);
+        fields["truncated"_str] = type("boolean"_str);
+        measurement["description"_str] = text("Latest successful measurement. Input and content are [minWidth, maxWidth, minHeight, maxHeight], null is unbounded. Output is [width, height]. Modifier and child indices start at zero."_str);
         props["reason"_str] = type("string"_str);
         item["required"_str] = strings(key, "parent"_str, "bounds"_str, "enabled"_str, "visible"_str, "reason"_str);
     } else {
@@ -463,6 +477,69 @@ auto semantic(const Item &item, bool inspection) -> Json {
     }
     return out;
 }
+auto constraints(LayoutConstraints limits) -> Json {
+    Array values;
+    values.push(number(limits.min_width));
+    values.push(limits.max_width ? number(*limits.max_width) : Json::Null());
+    values.push(number(limits.min_height));
+    values.push(limits.max_height ? number(*limits.max_height) : Json::Null());
+    return Json::Array(rstd::move(values));
+}
+auto dimensions(Size size) -> Json {
+    Array values;
+    values.push(number(size.width));
+    values.push(number(size.height));
+    return Json::Array(rstd::move(values));
+}
+auto boundary(const LayoutBoundary &value) -> Json {
+    auto out = object();
+    out["input"_str] = constraints(value.input);
+    out["content"_str] = constraints(value.content);
+    out["output"_str] = dimensions(value.output);
+    if (value.limits.width != sizing::SizeLimit::None)
+        out["widthLimit"_str] = text(size_limits[unsigned(value.limits.width)]);
+    if (value.limits.height != sizing::SizeLimit::None)
+        out["heightLimit"_str] = text(size_limits[unsigned(value.limits.height)]);
+    return out;
+}
+auto measurement(const LayoutMeasurement &sample) -> Json {
+    auto out = object();
+    out["reason"_str] = text(measure_reasons[unsigned(sample.reason)]);
+    out["frame"_str] = boundary(sample.frame);
+    Array modifiers, queries, allocations;
+    for (const auto &modifier : sample.modifiers)
+        modifiers.push(boundary(modifier));
+    for (const auto &query : sample.queries) {
+        auto item = object();
+        if (query.modifier)
+            item["modifier"_str] = integer(query.modifier->to_primitive());
+        if (query.child)
+            item["child"_str] = integer(query.child->to_primitive());
+        item["input"_str] = constraints(query.input);
+        if (query.axis) {
+            const bool width = *query.axis == IntrinsicAxis::Width;
+            item["axis"_str] = text(width ? "width"_str : "height"_str);
+            item["result"_str] = number(width ? query.output.width : query.output.height);
+        } else {
+            item["axis"_str] = text("probe"_str);
+            item["result"_str] = dimensions(query.output);
+        }
+        queries.push(rstd::move(item));
+    }
+    for (const auto &allocation : sample.allocations) {
+        auto item = object();
+        item["child"_str] = integer(allocation.child.to_primitive());
+        item["weight"_str] = number(allocation.weight);
+        item["share"_str] = number(allocation.share);
+        item["fill"_str] = Json::Bool(allocation.fill);
+        allocations.push(rstd::move(item));
+    }
+    out["modifiers"_str] = Json::Array(rstd::move(modifiers));
+    out["queries"_str] = Json::Array(rstd::move(queries));
+    out["allocations"_str] = Json::Array(rstd::move(allocations));
+    out["truncated"_str] = Json::Bool(sample.truncated);
+    return out;
+}
 auto inspection_data(const Reply &reply, Json &out) -> void {
     Array layout;
     for (const auto &visual : reply.layout) {
@@ -475,6 +552,8 @@ auto inspection_data(const Reply &reply, Json &out) -> void {
         item["layoutRect"_str] = bounds(visual.layout_rect);
         if (visual.layout_slot)
             item["layoutSlot"_str] = bounds(*visual.layout_slot);
+        if (visual.measurement)
+            item["measurement"_str] = measurement(*visual.measurement);
         item["hitTestVisible"_str] = Json::Bool(visual.hit_test_visible);
         item["reason"_str] = text(visual.reason.as_str());
         layout.push(rstd::move(item));

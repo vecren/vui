@@ -279,8 +279,10 @@ class View {
                                                                   : 19;
         auto tint = value.value == 32 || value.value == 64 || value.value > 2048 ? Color { 1, 1, 1, 1 } : ink;
         auto style = NodeStyleBuilder { examples::block(cell, cell, color(value.value), 10) }.transform(position(value.cell)).hit_test_visible(false).build();
-        style.container.stack_alignment = { Alignment::Center, Alignment::Center };
-        return cx::Stack { label(number.as_str(), size, {}, true, tint) }.style(style).reference(value.node);
+        return cx::stack({ .align = { cx::Align::Center, cx::Align::Center } },
+                         { label(number.as_str(), size, {}, true, tint) })
+            .style(style)
+            .reference(value.node);
     }
     [[vui::compose]]
     static auto content(cx::Borrowed<View> owner, state::Value<Rc<Model>> source, bool wide) -> cx::Element {

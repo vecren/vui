@@ -116,12 +116,14 @@ enum class OverlayRole { None,
 class [[clang::annotate("vui.compose.element.v1")]] Element {
     Rc<ElementData> data_;
     auto copy() const -> Element;
+    auto attach_chain(const Modifier &, bool outer) && -> Element;
     auto owned() && -> Element;
     template <ModifierKind Kind, class Update>
     auto with_style_update(Update update) && -> Element;
     template <ModifierKind Kind, class T, class Style>
     auto with_style_field(T Style::*field, T value) && -> Element;
     auto with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element;
+    friend auto with_outer_modifier(Element, const Modifier &) -> Element;
     friend auto apply_modifiers(Element, slice<ElementModifier>) -> ComposeResult<Element>;
     friend auto with_saved_item(Element, Rc<SaveableStateHolder>, Key, SaveableAccess) -> Element;
     friend auto set_overlay_role(Element, OverlayRole) -> Element;
@@ -159,7 +161,7 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto reference(NodeRef) && -> Element;
     auto behavior(BehaviorDeclaration) const & -> Element;
     auto behavior(BehaviorDeclaration) && -> Element;
-    // Wraps this element's existing modifier chain.
+    // Repeated calls concatenate declarations from the outside in.
     auto modifier(const Modifier &) const & -> Element;
     auto modifier(const Modifier &) && -> Element;
     auto with_focus(ElementFocus) && -> Element;
@@ -205,13 +207,33 @@ namespace vui::compose {
 struct LayoutItem {
     LayoutKind parent;
     ParentData data;
-    bool operator==(const LayoutItem &) const = default;
+    Option<Key> key;
+    Option<CallIdentity> identity;
+    auto copy() const -> LayoutItem {
+        return { parent, data, key ? Some(Key(*key)) : None<Key>(), identity ? Some(CallIdentity(*identity)) : None<CallIdentity>() };
+    }
 };
+enum class ElementError { None,
+                          TextRoot,
+                          ContainerStyle,
+                          LayoutItem };
 struct ElementData {
     ElementKind kind { ElementKind::Fragment };
     LayoutKind layout { LayoutKind::Item };
     NodeStyle style;
     Rc<LayoutItem> item;
+    auto writable_item() -> LayoutItem & {
+        if (!item.is_unique())
+            item = make_composition_rc<LayoutItem>(item->copy());
+        return *item.get();
+    }
+    auto has_item_identity() const -> bool { return item && (item->key || item->identity); }
+    auto sibling_key() const -> const Option<Key> & {
+        return has_item_identity() ? item->key : key;
+    }
+    auto sibling_identity() const -> const Option<CallIdentity> & {
+        return has_item_identity() ? item->identity : identity;
+    }
     Option<Key> key;
     Option<CallIdentity> identity;
     MemoryVector<ElementModifier> modifiers { composition_allocator() };
@@ -234,10 +256,12 @@ struct ElementData {
     Option<SavedItemSource> saved_item;
     RecomposeReason activation_reason {};
     OverlayRole overlay { OverlayRole::None };
+    // End of the current public chain in behaviors, or in modifiers for a deferred root.
+    usize declared_modifiers {};
     bool retain_native {};
     bool reuse_when_shared {};
     bool precompose {};
-    bool invalid {};
+    ElementError error {};
     rstd::source_location source;
     const char *diagnostic_label {};
     ElementData();
@@ -250,6 +274,11 @@ struct ElementData {
 };
 struct ElementAccess {
     static auto item(Element, LayoutKind, ParentData, bool valid) -> Element;
+    static auto initialize(Element element, NodeStyle style) -> Element {
+        auto value = rstd::move(element).owned();
+        value.data_.get()->style = style;
+        return value;
+    }
     static auto read(const Element &value) -> const ElementData & { return *value.data_.get(); }
     static auto make(Rc<ElementData> data) -> Element { return Element(rstd::move(data)); }
 };
@@ -274,7 +303,8 @@ inline auto Element::behavior(BehaviorDeclaration value) const & -> Element {
 
 inline auto Element::key(Key value) && -> Element {
     auto next = rstd::move(*this).owned();
-    next.data_.get()->key = Some(rstd::move(value));
+    auto &data = *next.data_.get();
+    (data.item ? data.writable_item().key : data.key) = Some(rstd::move(value));
     return next;
 }
 inline auto Element::diagnostic_name(const char *name) && -> Element {
@@ -284,11 +314,18 @@ inline auto Element::diagnostic_name(const char *name) && -> Element {
 }
 inline auto Element::identity(CallIdentity value) && -> Element {
     auto next = rstd::move(*this).owned();
-    next.data_.get()->identity = Some(rstd::move(value));
-    next.data_.get()->key = None<Key>();
+    auto &data = *next.data_.get();
+    if (data.item)
+        data.writable_item().identity = Some(rstd::move(value));
+    else {
+        data.identity = Some(rstd::move(value));
+        data.key = None<Key>();
+    }
     return next;
 }
 
+// A component binds its caller's chain outside its own defaults.
+auto with_outer_modifier(Element element, const Modifier &modifier) -> Element;
 // Replaces the semantics of the element's root, including defaults supplied by a component.
 auto with_semantics(Element element, SemanticsProperties properties) -> Element;
 // Outer patches take precedence for supplied properties and combine their actions.

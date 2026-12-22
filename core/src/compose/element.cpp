@@ -52,8 +52,8 @@ ElementData::ElementData(const ElementData &other)
       premeasure(other.premeasure),
       saved_item(other.saved_item ? Some(SavedItemSource(*other.saved_item)) : None<SavedItemSource>()),
       activation_reason(other.activation_reason), overlay(other.overlay),
-      retain_native(other.retain_native), reuse_when_shared(other.reuse_when_shared), precompose(other.precompose),
-      invalid(other.invalid), source(other.source), diagnostic_label(other.diagnostic_label) {
+      declared_modifiers(other.declared_modifiers), retain_native(other.retain_native), reuse_when_shared(other.reuse_when_shared), precompose(other.precompose),
+      error(other.error), source(other.source), diagnostic_label(other.diagnostic_label) {
     if (other.image.is_some()) {
         const auto &source = *other.image;
         image = Some(UiImageValue { source.data.is_some() ? Some(ImageData(*source.data)) : None<ImageData>(), source.fit, source.sampling, source.tint, source.radial });
@@ -116,8 +116,15 @@ auto Element::with_style_update(Update update) && -> Element {
 }
 
 auto Element::style(NodeStyle value) && -> Element {
+    if (value.container != ContainerOptions {}) {
+        auto next = rstd::move(*this).owned();
+        next.data_.get()->error = ElementError::ContainerStyle;
+        return next;
+    }
     return rstd::move(*this).with_style_update<ModifierKind::Style>([&](NodeStyle &style) {
+        const auto container = style.container;
         style = rstd::move(value);
+        style.container = container;
     });
 }
 
@@ -150,7 +157,7 @@ auto Element::format(TextFormat value) && -> Element {
     } else if (next.data_->text.is_some())
         next.data_.get()->text->set_format(value);
     else
-        next.data_.get()->invalid = true;
+        next.data_.get()->error = ElementError::TextRoot;
     return next;
 }
 
@@ -163,7 +170,7 @@ auto Element::color(Color value) && -> Element {
     } else if (next.data_->text.is_some())
         next.data_.get()->text->color = value;
     else
-        next.data_.get()->invalid = true;
+        next.data_.get()->error = ElementError::TextRoot;
     return next;
 }
 
@@ -185,20 +192,43 @@ auto Element::behavior(BehaviorDeclaration value) && -> Element {
 auto Element::modifier(const Modifier &value) const & -> Element { return Element(*this).modifier(value); }
 
 auto Element::modifier(const Modifier &value) && -> Element {
+    return rstd::move(*this).attach_chain(value, false);
+}
+
+auto with_outer_modifier(Element element, const Modifier &modifier) -> Element {
+    return rstd::move(element).attach_chain(modifier, true);
+}
+
+auto Element::attach_chain(const Modifier &value, bool outer) && -> Element {
     if (value.is_empty())
         return rstd::move(*this);
     auto next = rstd::move(*this).owned();
     auto &data = *next.data_.get();
     if (forwards_modifiers(data.kind)) {
-        ElementModifier pending(ModifierKind::OuterChain);
-        pending.chain = value;
-        data.modifiers.push(rstd::move(pending));
+        if (!outer && data.declared_modifiers != usize()) {
+            auto &pending = data.modifiers[data.declared_modifiers - usize(1)];
+            pending.chain = rstd::move(pending.chain).then(value);
+        } else {
+            ElementModifier pending(ModifierKind::OuterChain);
+            pending.chain = value;
+            data.modifiers.push(rstd::move(pending));
+            data.declared_modifiers = outer ? usize() : data.modifiers.len();
+        }
     } else {
-        MemoryVector<BehaviorDeclaration> chain { composition_allocator() };
-        chain.reserve(value.elements().len() + data.behaviors.len());
-        chain.extend_from_slice(value.elements());
-        chain.append(data.behaviors);
-        data.behaviors = rstd::move(chain);
+        const auto prefix = outer ? usize() : data.declared_modifiers;
+        if (prefix == data.behaviors.len())
+            data.behaviors.extend_from_slice(value.elements());
+        else {
+            MemoryVector<BehaviorDeclaration> chain { composition_allocator() };
+            chain.reserve(value.elements().len() + data.behaviors.len());
+            for (usize i {}; i < prefix; ++i)
+                chain.push(rstd::move(data.behaviors[i]));
+            chain.extend_from_slice(value.elements());
+            for (auto i = prefix; i < data.behaviors.len(); ++i)
+                chain.push(rstd::move(data.behaviors[i]));
+            data.behaviors = rstd::move(chain);
+        }
+        data.declared_modifiers = outer ? usize() : prefix + value.elements().len();
     }
     return next;
 }
@@ -277,7 +307,7 @@ auto with_semantics(Element element, SemanticsProperties properties) -> Element 
         .long_press_label = Some(rstd::move(properties.long_press_label)),
     };
     auto modifier = Modifier {}.then(SemanticsModifier { rstd::move(patch), SemanticsMerge::Replace });
-    return rstd::move(element).modifier(modifier);
+    return with_outer_modifier(rstd::move(element), modifier);
 }
 
 auto native(LayoutKind kind, Vec<Element> children, rstd::source_location source) -> Element {
@@ -333,7 +363,8 @@ auto describe_container(LayoutKind kind, const auto &options, ContainerOptions l
 auto ElementAccess::item(Element child, LayoutKind parent, ParentData options, bool valid) -> Element {
     auto result = rstd::move(child).owned();
     auto &data = *result.data_.get();
-    data.invalid |= !valid || bool(data.item);
+    if (!valid || data.item)
+        data.error = ElementError::LayoutItem;
     data.item = make_composition_rc<LayoutItem>(LayoutItem { parent, rstd::move(options) });
     return result;
 }
@@ -371,7 +402,7 @@ auto native(LayoutKind kind, NativeOptions options, Vec<Element> children, rstd:
 }
 auto detail::apply_native_options(Element value, NodeStyle style, const Modifier &modifier,
                                   const Option<NodeRef> &reference) -> Element {
-    auto root = rstd::move(value).style(style).modifier(modifier);
+    auto root = ElementAccess::initialize(rstd::move(value), style).modifier(modifier);
     if (reference)
         return rstd::move(root).reference(*reference);
     return root;
@@ -494,13 +525,13 @@ auto apply_modifiers(Element value, slice<ElementModifier> modifiers) -> Compose
             value = rstd::move(value).with_behavior(BehaviorDeclaration(*modifier.behavior), modifier.kind);
             break;
         case ModifierKind::OuterChain:
-            value = rstd::move(value).modifier(modifier.chain);
+            value = with_outer_modifier(rstd::move(value), modifier.chain);
             break;
         case ModifierKind::Focus:
             value = rstd::move(value).with_focus(*modifier.focus);
             break;
         }
-        if (element_data(value).invalid) {
+        if (element_data(value).error == ElementError::TextRoot) {
             auto error = ComposeError(ComposeStage::Type);
             error.operation = String::make("component text modifier requires a text root"_str);
             return Err(rstd::move(error));

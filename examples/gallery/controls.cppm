@@ -356,7 +356,7 @@ auto action_button(ref<str> name, bool primary, auto action, bool enabled = true
 
 auto settings_panel(ref<str> name, Vec<cx::Element> items, Scalar width) -> cx::Element {
     items.insert(usize(), label(name, 18, foreground, true));
-    return glass(LayoutKind::Column, rstd::move(items)).style(NodeStyleBuilder {}.gap(10).radius(panel_radius).build()).modifier(cx::Modifier {}.width(width).padding(panel_padding));
+    return glass(LayoutKind::Column, rstd::move(items), {}, { .gap = 10 }).style(NodeStyleBuilder {}.radius(panel_radius).build()).modifier(cx::Modifier {}.width(width).padding(panel_padding));
 }
 
 struct OrderLayoutProbe {
@@ -651,8 +651,9 @@ auto controls_dialog(cx::Borrowed<state::Cell<bool>> shown, state::Value<Insets>
     auto panel = cx::with_semantics(glass(LayoutKind::Column,
                                           cx::elements({ label("Clear text?"_str, 20, foreground, true),
                                                          cx::row({ .gap = 8 }, { rstd::move(cancel), rstd::move(clear) }) }),
-                                          { .blur = 12, .tint = Color::from_srgba8(16, 16, 16, 168).unwrap() })
-                                        .style(NodeStyleBuilder {}.radius(panel_radius).gap(14).build())
+                                          { .blur = 12, .tint = Color::from_srgba8(16, 16, 16, 168).unwrap() },
+                                          { .gap = 14 })
+                                        .style(NodeStyleBuilder {}.radius(panel_radius).build())
                                         .modifier(cx::Modifier {}.width(280).padding(18)),
                                     { .role = SemanticsRole::Dialog, .label = String::make("Clear text?"_str) });
     cx::PopupOptions options;

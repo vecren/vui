@@ -46,6 +46,22 @@ auto UiDocument::reposition_child(UiRelation relation, Point origin) -> Result<e
     return Ok(empty {});
 }
 
+void UiDocument::reset_layout_relations(Node &node, PreparedEdit *edit) {
+    if (!node.layout_strategy && (node.kind == LayoutKind::Custom || node.kind == LayoutKind::Item))
+        return;
+    for (auto id : node.children) {
+        auto child = resolve(id);
+        if (!child)
+            continue;
+        auto staged = edit ? edit->lookup(id) : nullptr;
+        if (staged && staged->relation_changed)
+            continue;
+        ++child->relation_generation;
+        if (!staged || !staged->parent_data_declared)
+            child->parent_data = {};
+    }
+}
+
 void UiDocument::dirty_measure(UiId id) {
     auto cursor = Some(id);
     while (cursor.is_some()) {
@@ -97,6 +113,22 @@ auto UiDocument::layout_failure(LayoutDiagnostic diagnostic, UiError error) -> O
     layout_diagnostics_.push(rstd::move(diagnostic));
     dirty_measure(id);
     return Some(error);
+}
+
+void UiDocument::note_query(UiId id, MeasureMode mode, LayoutConstraints limits, const Result<Size, UiError> &result,
+                            Option<usize> child, Option<usize> modifier) {
+    if (!result) {
+        if (result.as_ref().unwrap_err() == UiError::UnsupportedIntrinsic) {
+            layout_diagnostics_.refuse(child ? resolve(id)->children[*child] : id, mode, "unsupported"_str);
+            auto role = modifier ? Some(NodeStateKey(resolve(id)->modifiers[*modifier].role)) : None<NodeStateKey>();
+            layout_diagnostics_.request(id, child, modifier, role);
+        }
+        return;
+    }
+    if (inspection_ && inspection_->current) {
+        auto &sample = *inspection_->current;
+        sample.append(sample.queries, LayoutQuery { query_axis(mode), modifier, child, limits, *result });
+    }
 }
 
 struct UiDocument::MeasureContext final : DocumentMeasureContext<LayoutMeasureContext> {
@@ -194,11 +226,22 @@ struct UiDocument::MeasureContext final : DocumentMeasureContext<LayoutMeasureCo
     }
     auto measuring_intrinsics() const -> bool override { return intrinsic; }
     auto intrinsic_axis() const -> Option<IntrinsicAxis> override { return query_axis(mode); }
+    void report_weight(usize index, Scalar weight, Scalar share, bool fill) {
+        if (!intrinsic && document.inspection_ && document.inspection_->current) {
+            auto &sample = *document.inspection_->current;
+            sample.append(sample.allocations, LayoutAllocation { index, weight, share, fill });
+        }
+    }
     auto query_child(usize index, IntrinsicAxis axis, LayoutConstraints constraints) -> Result<Scalar, UiError> override {
         if (index >= child_count() || !constraints.valid() || axis > IntrinsicAxis::Height)
             return Err(UiError::InvalidValue);
         reads_padding = true;
-        auto result = document.measure_intrinsic(node.children[index], query_limits(constraints, axis), query_mode(axis));
+        const auto limits = query_limits(constraints, axis);
+        if (!intrinsic)
+            document.layout_diagnostics_.start_request();
+        auto result = document.measure_intrinsic(node.children[index], limits, query_mode(axis));
+        if (!intrinsic)
+            document.note_query(id, query_mode(axis), limits, result, Some(index));
         if (!result)
             return Err(result.unwrap_err());
         return Ok(Scalar(axis == IntrinsicAxis::Width ? result->width : result->height));
@@ -207,7 +250,12 @@ struct UiDocument::MeasureContext final : DocumentMeasureContext<LayoutMeasureCo
         if (index >= child_count() || !constraints.valid())
             return Err(UiError::InvalidValue);
         reads_padding = true;
-        return document.measure_intrinsic(node.children[index], constraints);
+        if (!intrinsic)
+            document.layout_diagnostics_.start_request();
+        auto result = document.measure_intrinsic(node.children[index], constraints);
+        if (!intrinsic)
+            document.note_query(id, MeasureMode::Intrinsic, constraints, result, Some(index));
+        return result;
     }
     auto subcompose_measurements(LayoutMeasurements measurements) -> Result<empty, UiError> override {
         if (intrinsic)
@@ -544,8 +592,10 @@ auto UiDocument::measure_content(UiId id, LayoutConstraints limits, MeasureMode 
     auto &viewport = **node.viewport;
     if (viewport.requires_bounds &&
         ((viewport.axes.horizontal && !limits.max_width) || (viewport.axes.vertical && !limits.max_height))) {
-        if (intrinsic)
+        if (intrinsic) {
+            layout_diagnostics_.refuse(id, mode, "unbounded_viewport"_str);
             return Err(UiError::UnsupportedIntrinsic);
+        }
         layout_failure({ id, LayoutIssue::ConstraintConflict, "measure"_str, "unbounded_viewport"_str }, UiError::InvalidValue);
         return Err(UiError::InvalidValue);
     }
@@ -581,8 +631,10 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, MeasureM
     auto *node = resolve(id);
     const auto *entry = Draft ? draft->entry(id) : nullptr;
     const auto *preview = Draft ? draft->preview_entry(id) : nullptr;
-    if (intrinsic && !Draft && !node->subcomposition.expired())
+    if (intrinsic && !Draft && !node->subcomposition.expired()) {
+        layout_diagnostics_.refuse(id, mode, "subcomposition"_str);
         return Err(UiError::UnsupportedIntrinsic);
+    }
     if (!intrinsic && !Draft) {
         auto subcomposed = require_subcomposition(id, inner);
         if (subcomposed.is_err())
@@ -610,7 +662,7 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, MeasureM
     const auto kind = preview ? preview->kind : entry ? entry->kind
                                                       : node->kind;
     auto fail = [&](LayoutIssue issue, ref<str> reason, UiError error = UiError::LayoutFailed, Option<usize> child = {}) -> Result<Size, UiError> {
-        if (!intrinsic && !Draft)
+        if (!intrinsic && !Draft && error != UiError::UnsupportedIntrinsic)
             layout_failure({ id, issue, "measure"_str, reason, child }, error);
         return Err(error);
     };
@@ -766,7 +818,7 @@ auto UiDocument::measure_content_impl(UiId id, LayoutConstraints inner, MeasureM
             return fail(LayoutIssue::Strategy, "missing_strategy"_str);
         MeasureContext context(*this, *node, id, mode);
         auto result = node->layout_strategy ? (*node->layout_strategy)->measure(context, inner)
-                                            : container(kind, options).measure(context, inner);
+                                            : container(kind, options).measure_children(context, inner);
         if (!intrinsic)
             node->subtree_reads_padding |= context.reads_padding;
         if (context.error)
@@ -858,12 +910,25 @@ auto UiDocument::measure(UiId id, LayoutConstraints available) -> Option<UiError
         (!node.subtree_reads_padding || node.measure_padding == measure_padding_)) {
         ++stats_.measure_cache_hits;
     } else {
+        Rc<DocumentLayoutInspection::Sample> sample;
+        DocumentLayoutInspection::Sample *parent {};
+        if (inspection_) {
+            sample = rstd::rc::make_rc<DocumentLayoutInspection::Sample>();
+            sample.get()->node = id;
+            sample.get()->reason = !node.measure_constraints                ? MeasureReason::Initial
+                                   : *node.measure_constraints != available ? MeasureReason::Constraints
+                                   : node.measure_dirty                     ? MeasureReason::Invalidated
+                                                                            : MeasureReason::Padding;
+            parent = rstd::exchange(inspection_->current, sample.get());
+        }
         node.measure_dirty = true;
         node.arrange_dirty = true;
         node.subtree_reads_padding = false;
         auto observation = observe_phase(id, UiPhase::Measure);
         ++stats_.measurements;
         auto measured = measure_node(id, available, MeasureMode::Normal);
+        if (inspection_)
+            inspection_->current = parent;
         if (measured.is_err())
             return Some(measured.unwrap_err());
         if (auto error = observation.finish())
@@ -871,6 +936,8 @@ auto UiDocument::measure(UiId id, LayoutConstraints available) -> Option<UiError
         node.desired = measured.unwrap();
         node.measure_constraints = Some(available);
         node.measure_dirty = false;
+        if (inspection_)
+            inspection_->staged.insert(id, rstd::move(sample));
     }
     node.measure_padding = measure_padding_;
     // A cache hit can contribute a dependency to a newly measured or reparented ancestor.
@@ -893,30 +960,32 @@ auto UiDocument::measure_intrinsic(UiId id, LayoutConstraints available, Measure
     auto &node = *resolve(id);
     if (node.intrinsic_size) {
         const auto &cached = (*node.intrinsic_size)->select(mode);
-        if (cached && cached->constraints == available && cached->padding == measure_padding_) {
+        if (cached && cached->constraints == available && cached->padding == measure_padding_ && cached->reads.current()) {
+            if (auto error = cached->reads.replay())
+                return Err(*error);
             ++stats_.measure_cache_hits;
             return Ok(Size(cached->size));
         }
-        // A different mode can have a cache hit above this subtree.
-        const auto &prior = node.phase_observations[static_cast<unsigned>(UiPhase::IntrinsicMeasure)];
-        if (prior)
-            phase_transaction_->stage(prior.clone(), true);
     }
-    auto observation = observe_phase(id, UiPhase::IntrinsicMeasure);
+    DocumentQueryScope query;
     ++stats_.measurements;
     auto measured = measure_node(id, available, mode);
-    if (measured.is_err())
+    if (!measured)
         return measured;
-    if (auto error = observation.finish())
-        return Err(*error);
     if (!node.intrinsic_size)
         node.intrinsic_size = Some(detail::document_box<DocumentIntrinsicSize>());
-    (*node.intrinsic_size)->select(mode) = Some(DocumentIntrinsicSize::Entry { available, *measured, measure_padding_ });
+    (*node.intrinsic_size)->select(mode) = Some(DocumentIntrinsicSize::Entry { available, *measured, measure_padding_, rstd::move(query.reads) });
     return measured;
 }
 
 auto UiDocument::measure_node(UiId id, LayoutConstraints available, MeasureMode mode) -> Result<Size, UiError> {
     auto result = measure_modifier(id, usize(), available, mode);
+    if (!result && result.unwrap_err() == UiError::UnsupportedIntrinsic) {
+        layout_diagnostics_.refuse(id, mode, "unsupported"_str);
+        if (mode == MeasureMode::Normal && !layout_diagnostics_.rejected())
+            layout_failure(*layout_diagnostics_.rejection(), UiError::UnsupportedIntrinsic);
+        return result;
+    }
     if (!result && mode == MeasureMode::Normal && result.unwrap_err() != UiError::LayoutPending &&
         !resolve(id)->modifiers.is_empty() && !layout_diagnostics_.last_failure_on(id))
         layout_failure({ id, LayoutIssue::Strategy, "measure_modifier"_str, "content_error"_str }, result.unwrap_err());
@@ -934,6 +1003,9 @@ auto UiDocument::measure_frame_impl(UiId id, LayoutConstraints available, Measur
     auto *node = resolve(id);
     const auto style = (Draft ? draft->style(id, node) : effective_style(*node)).layout;
     const auto padding = 2 * style.padding;
+    auto *frame = !intrinsic && !Draft && inspection_ && inspection_->current ? &inspection_->current->frame : nullptr;
+    if (frame)
+        frame->input = available;
     if (!intrinsic && !Draft) {
         auto conflicts = [](const sizing::Axis &axis, Scalar low, Option<Scalar> high) {
             return (high && (axis.min > *high ||
@@ -951,16 +1023,28 @@ auto UiDocument::measure_frame_impl(UiId id, LayoutConstraints available, Measur
             return measure_content_impl<true>(id, inner, pass, draft);
         if (!intrinsic && pass != MeasureMode::Normal)
             node->subtree_reads_padding = true;
+        if (frame && pass == MeasureMode::Normal)
+            frame->content = inner;
         return measure_content(id, inner, pass);
     };
     if (style.size != sizing::SizeSpec {}) {
         auto axis = query_axis(mode);
         auto resolved = sizing::resolve(style.size, available, axis, [&](IntrinsicAxis target, LayoutConstraints limits) -> Result<Scalar, UiError> {
-            auto natural = measure_inner(query_limits(limits, target), query_mode(target));
+            const auto input = query_limits(limits, target);
+            if (!Draft && !intrinsic)
+                layout_diagnostics_.start_request();
+            auto natural = measure_inner(input, query_mode(target));
+            if (natural) {
+                natural->width += padding;
+                natural->height += padding;
+            }
+            if (!Draft && !intrinsic)
+                note_query(id, query_mode(target), input, natural);
             if (!natural)
                 return Err(natural.unwrap_err());
-            return Ok((target == IntrinsicAxis::Width ? natural->width : natural->height) + padding);
-        });
+            return Ok(Scalar(target == IntrinsicAxis::Width ? natural->width : natural->height));
+        },
+                                        frame ? &frame->limits : nullptr);
         if (!resolved)
             return Err(resolved.unwrap_err());
         available = *resolved;
@@ -978,8 +1062,16 @@ auto UiDocument::measure_frame_impl(UiId id, LayoutConstraints available, Measur
             layout_failure({ id, LayoutIssue::Strategy, "measure"_str, "invalid_padded_size"_str }, UiError::InvalidValue);
         return Err(UiError::InvalidValue);
     }
-    return Ok(Size { bounded(desired.width, available.min_width, available.max_width),
-                     bounded(desired.height, available.min_height, available.max_height) });
+    const Size output { bounded(desired.width, available.min_width, available.max_width),
+                        bounded(desired.height, available.min_height, available.max_height) };
+    if (frame) {
+        frame->output = output;
+        if (padding > output.width && frame->limits.width == sizing::SizeLimit::None)
+            frame->limits.width = sizing::SizeLimit::Padding;
+        if (padding > output.height && frame->limits.height == sizing::SizeLimit::None)
+            frame->limits.height = sizing::SizeLimit::Padding;
+    }
+    return Ok(output);
 }
 
 auto UiDocument::arrange_content(UiId id, Size inner, Scalar padding, Transform mapping) -> Option<UiError> {

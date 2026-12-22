@@ -39,6 +39,10 @@ struct BoundCallback {
 }
 
 export namespace vui::js {
+struct PropGroups {
+    bool root {}, editor {};
+};
+
 class NativeProps {
     const detail::Props &props_;
     auto runtime() const -> vecjs::Runtime &;
@@ -109,6 +113,7 @@ class NativeProps {
   public:
     explicit NativeProps(const detail::Props &props) : props_(props) {}
     NativeProps(const NativeProps &) = delete;
+    void validate(ref<str> component, rstd::initializer_list<ref<str>> fields, PropGroups groups = {}) const;
     template <class T, class... Policy>
     auto optional(ref<str> name) const -> Option<T> {
         auto execution = read(name);

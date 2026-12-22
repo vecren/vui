@@ -24,6 +24,11 @@ jobs:
       - name: Install clang-format
         run: python -m pip install clang-format==22.1.8
 
+      - name: Check JS component properties
+        run: |
+          npm install --prefix "$RUNNER_TEMP/vui-types" --ignore-scripts --no-save --no-package-lock typescript@5.9.3
+          NODE_PATH="$RUNNER_TEMP/vui-types/node_modules" node tools/generate-js-props.cjs --check
+
       - name: Check formatting
         uses: hypengw/lito-action@v0.1.4
         with:

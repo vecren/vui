@@ -31,6 +31,19 @@ using namespace rstd::literals;
 using rstd::rc::Rc;
 
 export namespace vui {
+class LayoutInspector {
+    friend class UiDocument;
+    Rc<DocumentLayoutInspection> state_;
+    explicit LayoutInspector(Rc<DocumentLayoutInspection> state) : state_(rstd::move(state)) {}
+
+  public:
+    auto get(UiId id) const -> Option<LayoutMeasurement> {
+        if (auto record = state_->committed.get(id))
+            return Some((**record)->clone());
+        return None();
+    }
+};
+
 class UiDocument {
   public:
     class PreparedEdit;
@@ -98,6 +111,8 @@ class UiDocument {
     Serial layout_work_ {};
     DocumentPadding measure_padding_;
     DocumentLayoutDiagnostics layout_diagnostics_;
+    rstd::rc::Weak<DocumentLayoutInspection> layout_inspection_;
+    DocumentLayoutInspection *inspection_ {};
     Size viewport_;
     Option<Box<TextService>> text_service_;
     Option<Size> default_text_line_size_;
@@ -197,6 +212,7 @@ class UiDocument {
     auto resolve(UiId id) -> Node * {
         return const_cast<Node *>(static_cast<const UiDocument &>(*this).resolve(id));
     }
+    void reset_layout_relations(Node &node, PreparedEdit *edit = nullptr);
     void dirty_measure(UiId id);
     void dirty_arrange(UiId id);
     auto observe_phase(UiId id, UiPhase phase) -> DocumentPhaseReadScope;
@@ -317,6 +333,8 @@ class UiDocument {
     auto measure(UiId id, LayoutConstraints available) -> Option<UiError>;
     auto measure_intrinsic(UiId, LayoutConstraints, MeasureMode = MeasureMode::Intrinsic) -> Result<Size, UiError>;
     auto measure_node(UiId, LayoutConstraints, MeasureMode) -> Result<Size, UiError>;
+    void note_query(UiId, MeasureMode, LayoutConstraints, const Result<Size, UiError> &, Option<usize> child = {},
+                    Option<usize> modifier = {});
     auto measure_frame(UiId, LayoutConstraints, MeasureMode) -> Result<Size, UiError>;
     template <bool Draft>
     auto measure_frame_impl(UiId, LayoutConstraints, MeasureMode, MeasureDraft *) -> Result<Size, UiError>;
@@ -366,6 +384,7 @@ class UiDocument {
             detail::DocumentVector<UiId> children { detail::document_allocator() };
             Option<UiId> parent;
             Option<ParentData> parent_data;
+            bool parent_data_declared {};
             bool relation_changed {}, children_changed {}, created {}, updated {};
             bool preserve_mount {}, remount_required {}, premeasured {};
             bool reuse_storage {};
@@ -880,7 +899,11 @@ class UiDocument {
         auto node = resolve(id);
         if (!node)
             return Err(UiError::InvalidId);
-        node->layout_strategy = Some(detail::document_box<rstd::dyn<Layout>>(rstd::move(strategy)));
+        auto replacement = detail::document_box<rstd::dyn<Layout>>(rstd::move(strategy));
+        reset_layout_relations(*node);
+        if (node->layout_binding)
+            node->layout_binding->disconnect();
+        node->layout_strategy = Some(rstd::move(replacement));
         node->layout_binding = None();
         changed(true, Some(id));
         return Ok(empty {});
@@ -1018,6 +1041,13 @@ class UiDocument {
   public:
     auto invalidate_layout(UiId id) -> Result<empty, UiError>;
     auto layout_diagnostics() const -> slice<LayoutDiagnostic> { return layout_diagnostics_.view(); }
+    auto inspect_layout() -> LayoutInspector {
+        if (auto shared = layout_inspection_.upgrade())
+            return LayoutInspector(*shared);
+        auto state = rstd::rc::make_rc<DocumentLayoutInspection>();
+        layout_inspection_ = state.downgrade();
+        return LayoutInspector(rstd::move(state));
+    }
     // Failures from the last layout pass, excluding non-fatal constraint conflicts.
     auto layout_failures() const -> slice<LayoutDiagnostic> { return layout_diagnostics_.failures(); }
     auto patch_style(UiId id, const NodeStylePatch &patch) -> Result<empty, UiError>;

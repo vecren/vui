@@ -54,7 +54,7 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
     static thread_local const auto factory = parse(jsx::runtime_name, jsx::runtime);
     static thread_local const auto layout = parse("vui:layout"_str, jsx::layout);
     static thread_local const auto ui = parse("vui"_str, R"JS(
-        import { jsx, native } from "vui/jsx-runtime"
+        import { native } from "vui/jsx-runtime"
         import { create, read } from "vui:hooks"
         export { Column, Row, Stack, RowItem, ColumnItem, StackItem, loose, Text, modifier } from "vui:layout"
         export { state, remember, effect, useLocale, createNodeRef, createTextFieldState } from "vui:hooks"
@@ -70,9 +70,7 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
 
         export function createLocal(fallback) {
             const token = create()
-            function Provider({ value, children }) {
-                return jsx("Provider", { token, value, children }, 0)
-            }
+            const Provider = native("Provider", token)
             return { Provider, read: () => read(token, fallback) }
         }
     )JS"_str);

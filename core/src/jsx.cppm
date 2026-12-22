@@ -7,9 +7,9 @@ export namespace vui::jsx {
 inline constexpr auto runtime_name = "vui/jsx-runtime"_str;
 inline constexpr auto runtime = R"JS(
     const tags = new WeakMap()
-    export function native(name, annotate) {
+    export function native(name, token) {
         const component = props => jsx(component, props, 0)
-        tags.set(component, { name, annotate })
+        tags.set(component, { name, token })
         return component
     }
     export function jsx(type, props, site) {
@@ -20,7 +20,7 @@ inline constexpr auto runtime = R"JS(
             element.key = key
             element.props = values
         }
-        if (native?.annotate) native.annotate(element.props, site)
+        if (native?.token !== undefined) element.token = native.token
         return element
     }
 )JS"_str;
@@ -61,5 +61,16 @@ inline constexpr auto layout = R"JS(
         })
     }
     export function modifier() { return chain([]) }
+
+    // Static JSX consumers have no mounted native view to bind a modifier to.
+    export function visitModifier(value, visit) {
+        for (const [name, ...args] of value.ops) visit(name, ...args)
+    }
+    export function itemWeight(weight) {
+        if (typeof weight === "number") return { value: weight, fill: true }
+        if (!weight || Object.keys(weight).length !== 1 || typeof weight.loose !== "number")
+            throw new TypeError("Expected a number or loose(weight)")
+        return { value: weight.loose, fill: false }
+    }
 )JS"_str;
 }

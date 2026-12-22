@@ -25,6 +25,7 @@ struct DocumentIntrinsicSize {
         LayoutConstraints constraints;
         Size size;
         DocumentPadding padding;
+        DocumentQueryReads reads;
     };
     Option<Entry> width, height, probe;
     auto select(MeasureMode mode) -> Option<Entry> & {
@@ -57,6 +58,9 @@ struct DocumentNode {
     Option<BindingGuard> paint_binding;
     detail::DocumentVector<DocumentModifier> modifiers { detail::document_allocator() };
     Size modifier_content_desired, modifier_content_size;
+    auto frame_size() const -> Size {
+        return modifiers.is_empty() ? measured : modifiers[modifiers.len() - usize(1)].content_placement.local_size;
+    }
     Transform modifier_content_transform;
     Point position;
     Transform layout_mapping;
@@ -70,7 +74,7 @@ struct DocumentNode {
     bool paint_dirty { true };
     Serial repaint_mount {};
     bool premeasured {};
-    Rc<DocumentPhaseObservation> phase_observations[4];
+    Rc<DocumentPhaseObservation> phase_observations[3];
     DisplayList content;
     Option<detail::DocumentBox<RenderProperties>> frozen_paint;
     Serial mount_generation { 1 }, relation_generation { 1 };

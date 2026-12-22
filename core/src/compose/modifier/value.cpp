@@ -23,7 +23,8 @@ struct [[pmacro::derive("rstd::PartialEq")]] PreferredSize {
         auto axis = context.intrinsic_axis();
         auto resolved = sizing::resolve(spec, limits, axis, [&](IntrinsicAxis target, LayoutConstraints range) {
             return context.query_content(target, range);
-        });
+        },
+                                        context.size_limits());
         if (!resolved)
             return Err(resolved.unwrap_err());
         if (axis)
@@ -68,8 +69,15 @@ struct [[pmacro::derive("rstd::PartialEq")]] Padding {
             outer = max(outer, minimum);
             return min(outer, maximum.unwrap_or(outer));
         };
-        return Ok(Size { fit(inner->width + total.width, limits.min_width, limits.max_width),
-                         fit(inner->height + total.height, limits.min_height, limits.max_height) });
+        const Size output { fit(inner->width + total.width, limits.min_width, limits.max_width),
+                            fit(inner->height + total.height, limits.min_height, limits.max_height) };
+        if (auto *reasons = context.size_limits()) {
+            if (total.width > output.width)
+                reasons->width = sizing::SizeLimit::Padding;
+            if (total.height > output.height)
+                reasons->height = sizing::SizeLimit::Padding;
+        }
+        return Ok(output);
     }
 
     auto arrange(ModifierArrangeContext &context, Size size) -> Result<empty, UiError> {

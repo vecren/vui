@@ -48,6 +48,7 @@ struct Visual {
     Rect layout_rect;
     Option<Rect> layout_slot;
     bool hit_test_visible {};
+    Option<LayoutMeasurement> measurement;
 };
 enum class Dispatch { NotStarted,
                       Handled,
