@@ -380,6 +380,7 @@ struct TextAdapter {
         TextRequest shape {
             .text = request.text,
             .family = base_family,
+            .language = request.language,
             .size = request.style.font_size,
             .width = width,
             .wrap = unwrapped ? TextWrap::None : request.emergency_wrap() ? TextWrap::WordOrCharacter

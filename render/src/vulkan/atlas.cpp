@@ -35,7 +35,7 @@ auto encoded_coverage_lut() -> const std::array<unsigned char, 256> & {
 }
 
 auto AtlasPage::prepare_upload(GlyphCoverageMode mode) const -> Result<vrento::texture::TextureUpload, Error> {
-    if (format == AtlasFormat::Color)
+    if (format == AtlasFormat::Color || mode == GlyphCoverageMode::Raw)
         return Ok(make_upload(**gpu, pixels.as_slice()));
 
     // Outlines read the original coverage from the CPU page.

@@ -176,7 +176,8 @@ struct ImageCacheStats {
     Index retained_entries {};
 };
 enum class GlyphCoverageMode { UniformContrast,
-                               LuminanceAdaptive };
+                               LuminanceAdaptive,
+                               Raw };
 struct DrawOptions {
     bool batching { true }, culling { true }, timings { false };
     bool scissor { true }, clip_elision {};
