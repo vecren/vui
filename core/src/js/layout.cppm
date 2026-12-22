@@ -79,8 +79,18 @@ auto enum_prop(const NativeProps &props, ref<str> key) -> Option<T> {
 
 auto dimension(const Value &v) -> Scalar {
     cx::require(v.is_Number() && finite(v.as_Number().value) && v.as_Number().value >= 0,
-                "expected a nonnegative modifier dimension"_str);
+                "expected a nonnegative dimension"_str);
     return v.as_Number().value;
+}
+
+void layout_size(const Value &v, auto apply) {
+    if (v.is_Undefined())
+        return;
+    if (v.is_String()) {
+        cx::require(v.as_String().value == name("max-content"_str), "expected a nonnegative dimension or max-content"_str);
+        apply(IntrinsicSize::Max);
+    } else
+        apply(dimension(v));
 }
 
 auto alpha(Scalar value) -> Scalar {
@@ -165,10 +175,12 @@ auto create_node_ref(Engine &vm, slice<Value> args) -> Value {
 
 auto styled_layout(cx::Element value, const Props &props, cx::CompositionContext &) -> cx::Element {
     const NativeProps p(props);
-    if (p.has("width"_str))
-        value = rstd::move(value).width(props.number("width"_str));
-    if (p.has("height"_str))
-        value = rstd::move(value).height(props.number("height"_str));
+    layout_size(props.get("width"_str), [&](auto width) {
+        value = rstd::move(value).width(width);
+    });
+    layout_size(props.get("height"_str), [&](auto height) {
+        value = rstd::move(value).height(height);
+    });
     if (p.has("minWidth"_str))
         value = rstd::move(value).min_width(props.number("minWidth"_str));
     if (p.has("minHeight"_str))
@@ -177,8 +189,8 @@ auto styled_layout(cx::Element value, const Props &props, cx::CompositionContext
         value = rstd::move(value).max_width(props.number("maxWidth"_str));
     if (p.has("maxHeight"_str))
         value = rstd::move(value).max_height(props.number("maxHeight"_str));
-    if (p.has("weight"_str))
-        value = rstd::move(value).weight(props.number("weight"_str));
+    if (auto weight = props.get("weight"_str); !weight.is_Undefined())
+        value = rstd::move(value).weight(dimension(weight), props.boolean("weightFill"_str, true));
     if (p.has("gap"_str))
         value = rstd::move(value).gap(props.number("gap"_str));
     if (p.has("padding"_str))

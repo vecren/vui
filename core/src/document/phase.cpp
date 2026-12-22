@@ -44,7 +44,9 @@ void DocumentPhaseTransaction::report(UiId node, UiPhase phase, state::StateErro
 void DocumentPhaseTransaction::stage(Rc<DocumentPhaseObservation> observation, bool completed) {
     for (auto &entry : candidates)
         if (entry.observation->target == observation->target && entry.observation->phase == observation->phase) {
-            entry = { rstd::move(observation), completed };
+            // Cached reads cannot replace a fresh observation in the same transaction.
+            if (!observation->active)
+                entry = { rstd::move(observation), completed };
             return;
         }
     candidates.push({ rstd::move(observation), completed });
@@ -88,8 +90,22 @@ auto DocumentPhaseReadScope::finish(bool executed) -> Option<UiError> {
     if (finished_)
         return error_.is_some() ? Some(UiError::InvalidValue) : None<UiError>();
     finished_ = true;
-    if (executed && (previous_ || !observation_->dependencies.is_empty()))
+    if (executed && (previous_ || !observation_->dependencies.is_empty())) {
+        // A parent may depend on separate width and height probes of the same child.
+        if (observation_->phase == UiPhase::IntrinsicMeasure) {
+            for (const auto &entry : transaction_.candidates) {
+                const auto &prior = *entry.observation.get();
+                if (!entry.completed || prior.target != observation_->target || prior.phase != observation_->phase ||
+                    prior.mount != observation_->mount)
+                    continue;
+                for (const auto &dependency : prior.dependencies)
+                    if (observed(dependency.graph, dependency.value, {}))
+                        break;
+                break;
+            }
+        }
         transaction_.stage(observation_.clone(), error_.is_none());
+    }
     return error_.is_some() ? Some(UiError::InvalidValue) : None<UiError>();
 }
 

@@ -61,8 +61,8 @@ declare module "vui" {
     onFocusChange?: (focused: boolean) => void
     onHoverChange?: (hovered: boolean) => void
     key?: Key
-    width?: number
-    height?: number
+    width?: LayoutSize
+    height?: LayoutSize
     gap?: number
     padding?: number
     modifier?: Modifier
@@ -77,7 +77,12 @@ declare module "vui" {
   export function Column(props: ContainerProps): Element
   export function Row(props: ContainerProps): Element
   export function Stack(props: ContainerProps): Element
-  export interface ScrollViewProps extends ContainerProps { children: Element, fitHeight?: boolean }
+  export interface ScrollViewProps extends ContainerProps {
+    children: Element
+    /** Size the viewport to the measured content within the available width. */
+    fitWidth?: boolean
+    fitHeight?: boolean
+  }
   export function ScrollView(props: ScrollViewProps): Element
   export function PopupHost(props: { children: Element }): Element
   export interface PopupProps {

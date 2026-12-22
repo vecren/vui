@@ -132,6 +132,8 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     Rc<ElementData> data_;
     auto copy() const -> Element;
     auto owned() && -> Element;
+    template <ModifierKind Kind, class Update>
+    auto with_style_update(Update update) && -> Element;
     template <ModifierKind Kind, class T, class Style>
     auto with_style_field(T Style::*field, T value) && -> Element;
     auto with_behavior(BehaviorDeclaration value, ModifierKind kind) && -> Element;
@@ -163,14 +165,18 @@ class [[clang::annotate("vui.compose.element.v1")]] Element {
     auto cross_axis_alignment(Option<Alignment>) && -> Element;
     auto cross_axis_alignment(Alignment) const & -> Element;
     auto cross_axis_alignment(Alignment) && -> Element;
-    auto weight(Scalar) const & -> Element;
-    auto weight(Scalar) && -> Element;
+    auto weight(Scalar, bool fill = true) const & -> Element;
+    auto weight(Scalar, bool fill = true) && -> Element;
     auto width(Option<Scalar>) const & -> Element;
     auto width(Option<Scalar>) && -> Element;
+    auto width(IntrinsicSize) const & -> Element;
+    auto width(IntrinsicSize) && -> Element;
     auto width(Scalar) const & -> Element;
     auto width(Scalar) && -> Element;
     auto height(Option<Scalar>) const & -> Element;
     auto height(Option<Scalar>) && -> Element;
+    auto height(IntrinsicSize) const & -> Element;
+    auto height(IntrinsicSize) && -> Element;
     auto height(Scalar) const & -> Element;
     auto height(Scalar) && -> Element;
     auto min_width(Scalar) const & -> Element;
@@ -319,11 +325,13 @@ inline auto Element::cross_axis_alignment(Alignment value) const & -> Element {
 inline auto Element::cross_axis_alignment(Alignment value) && -> Element {
     return rstd::move(*this).cross_axis_alignment(Some(value));
 }
-inline auto Element::weight(Scalar value) const & -> Element { return copy().weight(value); }
+inline auto Element::weight(Scalar value, bool fill) const & -> Element { return copy().weight(value, fill); }
 inline auto Element::width(Option<Scalar> value) const & -> Element { return copy().width(value); }
+inline auto Element::width(IntrinsicSize value) const & -> Element { return copy().width(value); }
 inline auto Element::width(Scalar value) const & -> Element { return width(Some(value)); }
 inline auto Element::width(Scalar value) && -> Element { return rstd::move(*this).width(Some(value)); }
 inline auto Element::height(Option<Scalar> value) const & -> Element { return copy().height(value); }
+inline auto Element::height(IntrinsicSize value) const & -> Element { return copy().height(value); }
 inline auto Element::height(Scalar value) const & -> Element { return height(Some(value)); }
 inline auto Element::height(Scalar value) && -> Element { return rstd::move(*this).height(Some(value)); }
 inline auto Element::min_width(Scalar value) const & -> Element { return copy().min_width(value); }
@@ -437,7 +445,7 @@ class RowScope final : public Children {
     RowScope() = default;
 
   public:
-    auto weight(Scalar value) const -> Modifier;
+    auto weight(Scalar value, bool fill = true) const -> Modifier;
     auto align(Alignment value) const -> Modifier;
 };
 class ColumnScope final : public Children {
@@ -445,7 +453,7 @@ class ColumnScope final : public Children {
     ColumnScope() = default;
 
   public:
-    auto weight(Scalar value) const -> Modifier;
+    auto weight(Scalar value, bool fill = true) const -> Modifier;
     auto align(Alignment value) const -> Modifier;
 };
 class StackScope final : public Children {

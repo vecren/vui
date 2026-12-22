@@ -140,6 +140,7 @@ auto create_scroll_state(Engine &vm, slice<Value> args) -> Value {
 
 auto scroll_view(cx::Element child, const Props &props) -> cx::Element {
     ScrollStyle style;
+    style.viewport_layout.fit_width = props.boolean("fitWidth"_str, false);
     style.viewport_layout.fit_height = props.boolean("fitHeight"_str, false);
     style.user_scroll_enabled = props.boolean("userScrollEnabled"_str, true);
     auto state = NativeProps(props).optional<cx::ScrollState>("state"_str);

@@ -12,8 +12,10 @@ auto UiDocument::validate_style(Node &node, const NodeStylePatch &patch) -> Resu
     if (!value.valid() || (node.viewport.is_some() && value.clip.enabled))
         return Err(UiError::InvalidValue);
     const auto &old = node.style;
-    if ((value.layout.width != old.layout.width && property_occupied(node, PresentationProperty::Width)) ||
-        (value.layout.height != old.layout.height && property_occupied(node, PresentationProperty::Height)) ||
+    if (((value.layout.width != old.layout.width || value.layout.intrinsic_width != old.layout.intrinsic_width) &&
+         property_occupied(node, PresentationProperty::Width)) ||
+        ((value.layout.height != old.layout.height || value.layout.intrinsic_height != old.layout.intrinsic_height) &&
+         property_occupied(node, PresentationProperty::Height)) ||
         (value.transform != old.transform && property_occupied(node, PresentationProperty::Transform)) ||
         (value.opacity != old.opacity && property_occupied(node, PresentationProperty::Opacity)) ||
         ((value.background != old.background || value.radius != old.radius) &&

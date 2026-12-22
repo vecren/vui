@@ -63,6 +63,8 @@ class LayoutMeasurements {
         return true;
     }
 };
+enum class IntrinsicSize : unsigned char { Auto,
+                                           Max };
 struct LayoutStyle {
     Option<Scalar> width, height;
     Scalar gap {}, padding {};
@@ -70,11 +72,15 @@ struct LayoutStyle {
     Option<Scalar> max_width, max_height;
     Alignment horizontal { Alignment::Start }, vertical { Alignment::Start };
     LinearLayoutOptions linear;
-    // Consumed only by a built-in Row or Column parent with a finite main axis.
+    // Only Row and Column consume weight. Unused space from a non-filling child stays free.
     Scalar weight {};
+    bool weight_fill { true };
+    // A numeric dimension takes precedence, including while an animation is active.
+    IntrinsicSize intrinsic_width { IntrinsicSize::Auto }, intrinsic_height { IntrinsicSize::Auto };
     friend auto operator==(const LayoutStyle &, const LayoutStyle &) -> bool = default;
     auto valid() const -> bool {
-        return (width.is_none() || (finite(*width) && *width >= 0)) &&
+        return intrinsic_width <= IntrinsicSize::Max && intrinsic_height <= IntrinsicSize::Max &&
+               (width.is_none() || (finite(*width) && *width >= 0)) &&
                (height.is_none() || (finite(*height) && *height >= 0)) && finite(gap) && finite(padding) && gap >= 0 &&
                padding >= 0 && LayoutConstraints { max_width, max_height, min_width, min_height }.valid() &&
                valid_alignment(horizontal) && valid_alignment(vertical) && linear.valid() && finite(weight) &&

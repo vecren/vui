@@ -8,25 +8,25 @@ struct UiDocument::ModifierMeasure final : DocumentModifierMeasure {
     UiDocument &document;
     UiId id;
     usize index;
-    bool intrinsic;
+    MeasureMode mode;
     bool called {};
-    ModifierMeasure(UiDocument &owner, UiId target, usize position, bool probe)
-        : DocumentModifierMeasure(owner.measure_padding_), document(owner), id(target), index(position), intrinsic(probe) {}
+    ModifierMeasure(UiDocument &owner, UiId target, usize position, MeasureMode pass)
+        : DocumentModifierMeasure(owner.measure_padding_), document(owner), id(target), index(position), mode(pass) {}
     auto node_id() const -> UiId override { return id; }
     auto role() const -> NodeStateKey override { return document.resolve(id)->modifiers[index].role; }
-    auto measuring_intrinsics() const -> bool override { return intrinsic; }
+    auto measuring_intrinsics() const -> bool override { return mode != MeasureMode::Normal; }
     auto measure_content(LayoutConstraints constraints) -> Result<Size, UiError> override {
         if (called || !constraints.valid()) {
             error = Some(UiError::InvalidValue);
             return Err(*error);
         }
         called = true;
-        auto result = document.measure_modifier(id, index + usize(1), constraints, intrinsic);
+        auto result = document.measure_modifier(id, index + usize(1), constraints, mode);
         if (result.is_err()) {
             error = Some(result.unwrap_err());
             return Err(*error);
         }
-        if (!intrinsic) {
+        if (mode == MeasureMode::Normal) {
             auto &node = *document.resolve(id);
             node.modifiers[index].content_desired = *result;
             node.modifier_fixed_width |= fixed_width_;
@@ -36,22 +36,22 @@ struct UiDocument::ModifierMeasure final : DocumentModifierMeasure {
     }
 };
 
-auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constraints, bool intrinsic)
+auto UiDocument::measure_modifier(UiId id, usize index, LayoutConstraints constraints, MeasureMode mode)
     -> Result<Size, UiError> {
     auto &node = *resolve(id);
     if (index == node.modifiers.len())
-        return measure_content(id, constraints, intrinsic);
+        return measure_content(id, constraints, mode);
     auto &entry = node.modifiers[index];
     if (!entry.binding.alive())
         return Err(UiError::Cancelled);
-    ModifierMeasure context(*this, id, index, intrinsic);
+    ModifierMeasure context(*this, id, index, mode);
     auto result = measure_modifier_step(context, constraints, [&](auto &next, auto limits) {
         return entry.receiver->layout() ? entry.receiver->measure(next, limits) : next.measure_content(limits);
     });
     if (result.is_err())
         return result;
     auto size = result.unwrap();
-    if (!intrinsic) {
+    if (mode == MeasureMode::Normal) {
         node.subtree_reads_padding |= context.reads_padding;
         entry.desired = size;
     }

@@ -34,7 +34,7 @@ auto runtime_type(const bindgento::Type &type) -> std::string_view {
 }
 
 constexpr std::string_view layout_fields[] {
-    "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "weight", "fillWidth", "fillHeight", "alignX", "alignY", "gap", "padding", "modifier", "nodeRef", "cursor", "captureCursor", "onContextMenu", "onKeyDown", "onKeyUp", "onFocusChange", "onHoverChange", "dragData", "onDragStart", "onDragMove", "onDragEnd", "onDragCancel", "onDragEnter", "onDragOver", "onDragLeave", "onDrop"
+    "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "weight", "weightFill", "fillWidth", "fillHeight", "alignX", "alignY", "gap", "padding", "modifier", "nodeRef", "cursor", "captureCursor", "onContextMenu", "onKeyDown", "onKeyUp", "onFocusChange", "onHoverChange", "dragData", "onDragStart", "onDragMove", "onDragEnd", "onDragCancel", "onDragEnter", "onDragOver", "onDragLeave", "onDrop"
 };
 constexpr std::string_view editor_fields[] {
     "state", "label", "placeholder", "readOnly", "minLines", "maxLines", "selectAllOnFocus", "blurOnSubmit", "onChange", "onSubmit"

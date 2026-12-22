@@ -19,6 +19,7 @@ struct StackChildAlignment {
 };
 
 inline const ParentDataKey<Scalar> row_child_weight, column_child_weight;
+inline const ParentDataKey<bool> row_child_weight_fill, column_child_weight_fill;
 inline const ParentDataKey<Alignment> row_child_alignment, column_child_alignment;
 inline const ParentDataKey<StackChildAlignment> stack_child_alignment;
 

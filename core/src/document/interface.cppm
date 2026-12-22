@@ -294,10 +294,10 @@ class UiDocument {
     struct ModifierMeasure;
     struct ModifierArrange;
     struct ModifierDraw;
-    auto measure_content(UiId, LayoutConstraints, bool intrinsic) -> Result<Size, UiError>;
+    auto measure_content(UiId, LayoutConstraints, MeasureMode) -> Result<Size, UiError>;
     template <bool Draft>
-    auto measure_content_impl(UiId, LayoutConstraints, bool intrinsic, MeasureDraft *) -> Result<Size, UiError>;
-    auto measure_modifier(UiId, usize, LayoutConstraints, bool intrinsic) -> Result<Size, UiError>;
+    auto measure_content_impl(UiId, LayoutConstraints, MeasureMode, MeasureDraft *) -> Result<Size, UiError>;
+    auto measure_modifier(UiId, usize, LayoutConstraints, MeasureMode) -> Result<Size, UiError>;
     auto arrange_content(UiId, Size, Scalar, Transform = {}) -> Option<UiError>;
     auto arrange_modifier(UiId, usize, Size, Transform) -> Option<UiError>;
     auto paint_content(UiId, Node &, DisplayListRecorder &, bool &) -> Option<UiError>;
@@ -315,10 +315,10 @@ class UiDocument {
     void report_subcomposition_limit();
     void close_subcompositions();
     auto measure(UiId id, LayoutConstraints available) -> Option<UiError>;
-    auto measure_intrinsic(UiId, LayoutConstraints) -> Result<Size, UiError>;
-    auto measure_node(UiId, LayoutConstraints, bool intrinsic) -> Result<Size, UiError>;
+    auto measure_intrinsic(UiId, LayoutConstraints, MeasureMode = MeasureMode::Intrinsic) -> Result<Size, UiError>;
+    auto measure_node(UiId, LayoutConstraints, MeasureMode) -> Result<Size, UiError>;
     template <bool Draft>
-    auto measure_node_impl(UiId, LayoutConstraints, bool intrinsic, MeasureDraft *) -> Result<Size, UiError>;
+    auto measure_node_impl(UiId, LayoutConstraints, MeasureMode, MeasureDraft *) -> Result<Size, UiError>;
     static auto aligned_offset(Scalar remaining, Alignment align) -> Scalar {
         return align == Alignment::Center ? remaining / 2 : align == Alignment::End ? remaining
                                                                                     : 0;

@@ -68,9 +68,9 @@ class NodeStylePatch {
     }
     static auto difference(const NodeStyle &before, NodeStyle value) -> NodeStylePatch {
         NodeStylePatch patch;
-        if (before.layout.width != value.layout.width)
+        if (before.layout.width != value.layout.width || before.layout.intrinsic_width != value.layout.intrinsic_width)
             patch.fields_ |= bit(NodeStyleField::Width);
-        if (before.layout.height != value.layout.height)
+        if (before.layout.height != value.layout.height || before.layout.intrinsic_height != value.layout.intrinsic_height)
             patch.fields_ |= bit(NodeStyleField::Height);
         if (before.layout.gap != value.layout.gap)
             patch.fields_ |= bit(NodeStyleField::Gap);
@@ -90,7 +90,7 @@ class NodeStylePatch {
             patch.fields_ |= bit(NodeStyleField::Vertical);
         if (before.layout.linear != value.layout.linear)
             patch.fields_ |= bit(NodeStyleField::LinearLayout);
-        if (before.layout.weight != value.layout.weight)
+        if (before.layout.weight != value.layout.weight || before.layout.weight_fill != value.layout.weight_fill)
             patch.fields_ |= bit(NodeStyleField::Weight);
         if (before.background != value.background)
             patch.fields_ |= bit(NodeStyleField::Background);
@@ -133,10 +133,14 @@ class NodeStylePatch {
         return unsigned(field) < unsigned(NodeStyleField::Count) && (fields_ & bit(field));
     }
     auto apply(NodeStyle current) const -> NodeStyle {
-        if (contains(NodeStyleField::Width))
+        if (contains(NodeStyleField::Width)) {
             current.layout.width = value_.layout.width;
-        if (contains(NodeStyleField::Height))
+            current.layout.intrinsic_width = value_.layout.intrinsic_width;
+        }
+        if (contains(NodeStyleField::Height)) {
             current.layout.height = value_.layout.height;
+            current.layout.intrinsic_height = value_.layout.intrinsic_height;
+        }
         if (contains(NodeStyleField::Gap))
             current.layout.gap = value_.layout.gap;
         if (contains(NodeStyleField::Padding))
@@ -155,8 +159,10 @@ class NodeStylePatch {
             current.layout.vertical = value_.layout.vertical;
         if (contains(NodeStyleField::LinearLayout))
             current.layout.linear = value_.layout.linear;
-        if (contains(NodeStyleField::Weight))
+        if (contains(NodeStyleField::Weight)) {
             current.layout.weight = value_.layout.weight;
+            current.layout.weight_fill = value_.layout.weight_fill;
+        }
         if (contains(NodeStyleField::Background))
             current.background = value_.background;
         if (contains(NodeStyleField::Radius))

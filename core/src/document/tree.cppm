@@ -21,6 +21,7 @@ using rstd::rc::Rc;
 
 namespace vui {
 struct DocumentIntrinsicSize {
+    MeasureMode mode;
     LayoutConstraints constraints;
     Size size;
     DocumentPadding padding;

@@ -9,9 +9,13 @@ declare module "vui" {
   /** Retain with remember in the component owning the target. Unmount closes the reference. */
   export function createNodeRef(): NodeRef
 
+  /** max-content measures the natural extent, then fixes it within parent and min/max constraints. */
+  export type LayoutSize = number | "max-content"
   export interface LayoutProps {
     /** Share the remaining main-axis space of a bounded row or column. */
     weight?: number
+    /** Defaults to true. Set false to allow a weighted child to use less than its share. */
+    weightFill?: boolean
     minWidth?: number
     maxWidth?: number
     minHeight?: number

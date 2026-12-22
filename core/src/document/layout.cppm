@@ -12,6 +12,11 @@ using namespace rstd::literals;
 using rstd::rc::Rc;
 
 namespace vui {
+enum class MeasureMode : unsigned char { Normal,
+                                         Intrinsic,
+                                         MaxWidth,
+                                         MaxHeight };
+
 class DocumentPadding {
     struct Entry {
         Rc<Entry> parent;
