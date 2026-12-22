@@ -637,9 +637,27 @@ void Impl<veccss::PaintSink, vui::CssPaintSink>::image(ref<str> source, veccss::
         const auto &image = *paint.gradient;
         Vec<vui::GradientStop> stops;
         stops.reserve(image.stops.len());
-        for (const auto &stop : image.stops)
-            stops.push({ stop.offset, canvas_color(stop.current ? image.current : stop.color) });
-        auto gradient = vui::Gradient::linear({ image.start.x, image.start.y }, { image.end.x, image.end.y }, stops.as_slice(), vui::GradientSpread::Pad, vui::GradientInterpolation::Srgb);
+        const auto color_at = [&](usize i) {
+            const auto &stop = image.stops[i];
+            return canvas_color(stop.current ? image.current : stop.color);
+        };
+        for (usize i {}; i < image.stops.len(); ++i) {
+            const auto offset = image.stops[i].offset;
+            const auto color = color_at(i);
+            if (color.a > 0) {
+                stops.push({ offset, color });
+                continue;
+            }
+            // A transparent endpoint retains its neighbor's hue on each side of the stop.
+            if (i > usize())
+                stops.push({ offset, color_at(i - usize(1)), 0 });
+            if (i + usize(1) < image.stops.len())
+                stops.push({ offset, color_at(i + usize(1)), 0 });
+        }
+        const vui::Point start { image.start.x, image.start.y }, end { image.end.x, image.end.y };
+        auto gradient = image.radius > 0
+                            ? vui::Gradient::radial(start, 0, end, image.radius, stops.as_slice(), vui::GradientSpread::Pad, vui::GradientInterpolation::Srgb)
+                            : vui::Gradient::linear(start, end, stops.as_slice(), vui::GradientSpread::Pad, vui::GradientInterpolation::Srgb);
         if (gradient)
             self().canvas.fill(vui::Shape::rectangle(canvas_rect(rect)), vui::GradientPaint { gradient.unwrap(), {}, modulation });
         return;
