@@ -32,11 +32,11 @@ auto read_error(const liimage::Error &error) -> ImageReadError {
     return { ImageReadStage::Decode };
 }
 
-auto read_limits(Serial input_size, const ImageReadOptions &options)
+auto decode_limits(const ImageReadOptions &options)
     -> Result<liimage::Limits, ImageReadError> {
-    if (!finite(options.density) || options.density <= 0 || input_size == 0)
+    if (!finite(options.density) || options.density <= 0)
         return Err(ImageReadError { ImageReadStage::InvalidInput });
-    if (input_size > options.max_encoded_bytes || !options.max_working_bytes)
+    if (!options.max_encoded_bytes || !options.max_working_bytes)
         return Err(ImageReadError { ImageReadStage::Limit });
 
     const auto platform_limit = Serial(usize::MAX.to_primitive());
@@ -50,6 +50,16 @@ auto read_limits(Serial input_size, const ImageReadOptions &options)
                                 .max_jpeg_coefficient_bytes = working,
                                 .require_jpeg_eof = options.require_jpeg_eof,
                                 .account_fixed_working_bytes = true });
+}
+
+auto read_limits(Serial input_size, const ImageReadOptions &options)
+    -> Result<liimage::Limits, ImageReadError> {
+    if (!input_size)
+        return Err(ImageReadError { ImageReadStage::InvalidInput });
+    auto limits = rstd_try(decode_limits(options));
+    if (input_size > limits.max_input_bytes.to_primitive())
+        return Err(ImageReadError { ImageReadStage::Limit });
+    return Ok(rstd::move(limits));
 }
 
 auto decode_memory(usize limit, SharedAllocator upstream) -> Result<SharedAllocator, ImageReadError> {
@@ -145,6 +155,65 @@ auto decode_image(Source &&source, Serial input_size, const ImageDecodeSpec &spe
     return Ok(rstd::move(result));
 }
 } // namespace
+
+struct IncrementalImageReader::State {
+    ImageDecodeSpec spec;
+    usize working;
+    liimage::IncrementalDecoder decoder;
+};
+
+IncrementalImageReader::IncrementalImageReader(Storage state) : state_(Some(rstd::move(state))) {}
+IncrementalImageReader::IncrementalImageReader(IncrementalImageReader &&other) noexcept : state_(other.state_.take()) {}
+auto IncrementalImageReader::operator=(IncrementalImageReader &&other) noexcept -> IncrementalImageReader & {
+    if (this != &other)
+        state_ = other.state_.take();
+    return *this;
+}
+IncrementalImageReader::~IncrementalImageReader() = default;
+
+auto IncrementalImageReader::make(const ImageDecodeSpec &spec, SharedAllocator working)
+    -> Result<IncrementalImageReader, ImageReadError> {
+    // Resizing may require codec-native downsampling to stay within the decode budget.
+    if (spec.max_width || spec.max_height || spec.cover)
+        return Err(ImageReadError { ImageReadStage::Unsupported });
+    auto limits = rstd_try(decode_limits(spec.options));
+    auto pixels = rstd::min(spec.options.max_decoded_bytes, Serial(limits.max_working_bytes.to_primitive())) / 4;
+    if (spec.options.max_source_pixels)
+        pixels = rstd::min(pixels, spec.options.max_source_pixels);
+    limits.max_raster_bytes = usize(pixels * 4);
+    auto budget = rstd_try(decode_memory(limits.max_working_bytes, rstd::move(working)));
+    auto decoder = rstd_try(liimage::IncrementalDecoder::make(limits, decode_allocators(rstd::move(budget))),
+                            Err(read_error(_e)));
+    auto state = rstd_try(Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
+                                               State { spec, limits.max_working_bytes, rstd::move(decoder) }),
+                          Err(ImageReadError { ImageReadStage::Limit }));
+    return Ok(IncrementalImageReader(rstd::move(state)));
+}
+
+auto IncrementalImageReader::advance(slice<u8> prefix, bool final) -> Result<IncrementalImageUpdate, ImageReadError> {
+    if (!state_)
+        return Err(ImageReadError { ImageReadStage::InvalidInput });
+    auto state = state_.take().unwrap();
+    auto update = rstd_try(state->decoder.advance(prefix, final), Err(read_error(_e)));
+    IncrementalImageUpdate result;
+    if (update.info) {
+        result.intrinsic_width = update.info->width.to_primitive();
+        result.intrinsic_height = update.info->height.to_primitive();
+    }
+    if (update.frame) {
+        result.frame = Some(rstd_try(prepare_thumbnail(update.frame.take().unwrap(), state->spec, state->working)));
+        if (update.complete && state->spec.compress_texture)
+            result.frame->compress_texture();
+        result.x = update.dirty.x.to_primitive();
+        result.y = update.dirty.y.to_primitive();
+        result.width = update.dirty.width.to_primitive();
+        result.height = update.dirty.height.to_primitive();
+    }
+    result.complete = update.complete;
+    if (!result.complete)
+        state_ = Some(rstd::move(state));
+    return Ok(rstd::move(result));
+}
 
 struct ImageAnimation::State {
     Bytes bytes;

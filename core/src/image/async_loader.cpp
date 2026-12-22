@@ -12,6 +12,9 @@ using rstd::async::RuntimeHandle;
 using rstd::async::Semaphore;
 using rstd::async::coro;
 using rstd::bytes::Bytes;
+using rstd::bytes::BytesMut;
+using rstd::time::Instant;
+using rstd::time::Duration;
 using rstd::collections::HashMap;
 using rstd::io::ReadRange;
 using rstd::sync::Arc;
@@ -19,6 +22,12 @@ using rstd::sync::Mutex;
 using rstd::sync::Weak;
 
 namespace vui {
+struct ImageStreamPublisher {
+    static void publish(ImageData &image, const ImageData *previous, const ImageRegionUpdate &dirty, bool preview) {
+        image.set_update(previous, dirty.x, dirty.y, dirty.width, dirty.height, preview);
+    }
+};
+
 namespace {
 template <class T>
 using ImageVector = Vec<T, SharedAllocator>;
@@ -64,7 +73,7 @@ auto requested_scale(const AsyncImageRequest &request, Index width, Index height
 }
 
 auto decode_spec(const AsyncImageSource &source, const AsyncImageRequest &request) -> ImageDecodeSpec {
-    ImageDecodeSpec spec { .options = source.options, .allow_gif_first_frame = source.allow_gif_first_frame };
+    ImageDecodeSpec spec { .options = source.options, .allow_gif_first_frame = source.playback == ImagePlayback::FirstFrame || (source.playback == ImagePlayback::Still && source.allow_gif_first_frame) };
     spec.options.density = request.configuration.density;
     if (covers_bounds(request)) {
         spec.cover = Some(ImageCoverTarget { request.configuration.pixel_width, request.configuration.pixel_height });
@@ -185,11 +194,28 @@ void AsyncImageCancellation::cancel() const {
 }
 
 namespace {
+struct IncrementalWork {
+    BytesMut prefix { BytesMut::make_in(image_allocator(ImageMemoryKind::Decode)) };
+    Option<IncrementalImageReader> reader;
+    Option<Bytes> final_input;
+};
+
+struct DecodeOutput {
+    Option<DecodedImage> decoded;
+    Option<IncrementalWork> incremental;
+    Index width {}, height {};
+    bool partial {};
+    Option<ImageRegionUpdate> dirty;
+    Option<ImageAnimation> animation;
+    Duration duration {};
+    bool advancing {};
+};
+
 struct Completion {
     ImageKey key;
     Serial id;
     Option<AsyncImageInput> input;
-    Option<DecodedImage> decoded;
+    DecodeOutput output;
     Option<ImageReadStage> error;
     bool decoding {};
 };
@@ -220,7 +246,7 @@ auto open_image(Arc<Inbox> inbox, ImageKey key, Serial id, Arc<AsyncImageSource>
     auto error = ImageReadStage::Io;
     try {
         if (!cancel.cancelled()) {
-            auto opened = co_await (*source->open)(cancel.clone());
+            auto opened = co_await (**source->open.callback)(cancel.clone());
             if (opened.is_err())
                 error = opened.unwrap_err().stage;
             else if (!cancel.cancelled())
@@ -254,11 +280,107 @@ auto acquire_decode_slot(const Semaphore &slots, const AsyncImageCancellation &c
     co_return Ok(rstd::move(acquired).unwrap());
 }
 
+struct DecodeTask {
+    Option<IncrementalWork> incremental;
+    Option<ImageAnimation> animation;
+    ImageAnimationCache cache;
+
+    auto run(const AsyncImageInput *input, const AsyncImageSource &source, const ImageDecodeSpec &spec,
+             SharedAllocator working, const AsyncImageCancellation &cancel) -> Result<DecodeOutput, ImageReadStage> {
+        DecodeOutput out;
+        if (animation) {
+            out.advancing = true;
+            auto next = animation->next();
+            if (next && *next) {
+                out.duration = (**next).duration;
+                out.decoded = Some(rstd::move((**next).frame));
+                out.animation = animation.take();
+            }
+            return Ok(rstd::move(out));
+        }
+        if (incremental) {
+            auto &work = *incremental;
+            out.partial = !work.final_input;
+            if (!work.reader) {
+                auto made = IncrementalImageReader::make(spec, working.clone());
+                if (made)
+                    work.reader = Some(rstd::move(made).unwrap());
+                else if (made.unwrap_err().stage != ImageReadStage::Unsupported)
+                    return Err(made.unwrap_err().stage);
+            }
+            if (work.reader) {
+                auto progress = work.reader->advance(work.final_input ? work.final_input->as_slice() : work.prefix.as_slice(), !out.partial);
+                if (progress) {
+                    out.width = progress->intrinsic_width;
+                    out.height = progress->intrinsic_height;
+                    out.decoded = progress->frame.take();
+                    if (out.decoded)
+                        out.dirty = Some(ImageRegionUpdate { 0, progress->x, progress->y, progress->width, progress->height });
+                    if (out.partial) {
+                        out.incremental = incremental.take();
+                        return Ok(rstd::move(out));
+                    }
+                    if (!progress->complete || !out.decoded)
+                        return Err(ImageReadStage::Decode);
+                } else if (progress.unwrap_err().stage != ImageReadStage::Unsupported)
+                    return Err(progress.unwrap_err().stage);
+            }
+            if (out.partial)
+                return Ok(rstd::move(out));
+        }
+        if (!input)
+            return Err(ImageReadStage::InvalidInput);
+        AsyncImageCacheLookup cached;
+        if (source.lookup) {
+            cached = (**source.lookup)(spec, working.clone());
+            if (cancel.cancelled())
+                return Err(ImageReadStage::Cancelled);
+        }
+        const bool hit = cached.hit && source.playback != ImagePlayback::Animated;
+        if (hit)
+            out.decoded = cached.hit.take();
+        if (!out.decoded) {
+            auto result = source.decode ? (**source.decode)(*input, spec, working.clone(), cancel)
+                                        : input->decode(spec, working.clone());
+            if (cancel.cancelled())
+                return Err(ImageReadStage::Cancelled);
+            if (result)
+                out.decoded = Some(rstd::move(result).unwrap());
+            else if (!source.decode && source.playback != ImagePlayback::Still &&
+                     result.unwrap_err().stage == ImageReadStage::Unsupported) {
+                auto opened = input->open_animation(spec, rstd::move(working), ImageAnimationLoop::Source, rstd::move(cache));
+                if (!opened)
+                    return Err(opened.unwrap_err().stage);
+                auto first = opened->next();
+                if (!first)
+                    return Err(first.unwrap_err().stage);
+                if (!*first)
+                    return Err(ImageReadStage::Decode);
+                out.duration = (**first).duration;
+                out.decoded = Some(rstd::move((**first).frame));
+                if (source.playback == ImagePlayback::Animated)
+                    out.animation = Some(rstd::move(opened).unwrap());
+            } else
+                return Err(result.unwrap_err().stage);
+        }
+        if (source.validate) {
+            auto checked = (**source.validate)();
+            if (checked.is_err())
+                return Err(checked.unwrap_err().stage);
+        }
+        if (!hit && cached.store && !cancel.cancelled())
+            (**cached.store)(*out.decoded);
+        if (source.compress_texture && !cancel.cancelled())
+            out.decoded->compress_texture();
+        return Ok(rstd::move(out));
+    }
+};
+
 auto decode_image(Arc<Inbox> inbox, RuntimeHandle runtime, ImageKey key, Serial id,
-                  Arc<AsyncImageInput> input, Arc<AsyncImageSource> source, ImageDecodeSpec spec,
+                  Option<Arc<AsyncImageInput>> input, Arc<AsyncImageSource> source, ImageDecodeSpec spec, DecodeTask task,
                   SharedAllocator working, Option<Arc<Semaphore>> decode_slots,
                   AsyncImageCancellation cancel) -> coro<void> {
-    Option<DecodedImage> image;
+    DecodeOutput output;
     Option<ImageReadStage> error;
     Option<OwnedSemaphorePermit> permit;
     if (decode_slots && !cancel.cancelled()) {
@@ -269,38 +391,11 @@ auto decode_image(Arc<Inbox> inbox, RuntimeHandle runtime, ImageKey key, Serial 
             permit = Some(rstd::move(admission).unwrap());
     }
     if (!error && !cancel.cancelled()) {
-        auto pending = runtime.spawn_blocking([input = rstd::move(input), source = rstd::move(source), spec, working = rstd::move(working), cancel = cancel.clone(), permit = rstd::move(permit)]() mutable -> Result<DecodedImage, ImageReadStage> {
+        auto pending = runtime.spawn_blocking([input = rstd::move(input), source = rstd::move(source), task = rstd::move(task), spec, working = rstd::move(working), cancel = cancel.clone(), permit = rstd::move(permit)]() mutable -> Result<DecodeOutput, ImageReadStage> {
             [[maybe_unused]] auto occupied = permit.take();
             if (cancel.cancelled())
                 return Err(ImageReadStage::Cancelled);
-            AsyncImageCacheLookup cached;
-            if (source->lookup) {
-                cached = (**source->lookup)(spec, working.clone());
-                if (cancel.cancelled())
-                    return Err(ImageReadStage::Cancelled);
-            }
-            auto decoded = cached.hit.take();
-            const bool miss = !decoded;
-            if (miss) {
-                auto result = source->decode
-                                  ? (**source->decode)(*input, spec, rstd::move(working), cancel)
-                                  : input->decode(spec, rstd::move(working));
-                if (cancel.cancelled())
-                    return Err(ImageReadStage::Cancelled);
-                if (result.is_err())
-                    return Err(result.unwrap_err().stage);
-                decoded = Some(rstd::move(result).unwrap());
-            }
-            if (source->validate) {
-                auto checked = (**source->validate)();
-                if (checked.is_err())
-                    return Err(checked.unwrap_err().stage);
-            }
-            if (miss && cached.store && !cancel.cancelled())
-                (**cached.store)(*decoded);
-            if (source->compress_texture && !cancel.cancelled())
-                decoded->compress_texture();
-            return Ok(decoded.take().unwrap());
+            return task.run(input ? &**input : nullptr, *source, spec, rstd::move(working), cancel);
         });
         if (pending.is_ok()) {
             auto result = co_await rstd::move(pending).unwrap();
@@ -309,15 +404,15 @@ auto decode_image(Arc<Inbox> inbox, RuntimeHandle runtime, ImageKey key, Serial 
             else if (result->is_err())
                 error = Some(result->unwrap_err());
             else
-                image = Some(rstd::move(result).unwrap().unwrap());
+                output = rstd::move(result).unwrap().unwrap();
         } else
             error = Some(ImageReadStage::Limit);
     }
     if (cancel.cancelled()) {
-        image = None();
+        output = {};
         error = Some(ImageReadStage::Cancelled);
     }
-    inbox->publish({ .key = rstd::move(key), .id = id, .decoded = rstd::move(image), .error = error, .decoding = true });
+    inbox->publish({ .key = rstd::move(key), .id = id, .output = rstd::move(output), .error = error, .decoding = true });
 }
 
 struct ImageJob {
@@ -370,6 +465,26 @@ enum class Retention { Still,
 using Retained = rstd::Choice<rstd::choice_case<Retention::Still, ImageData>,
                               rstd::choice_case<Retention::Animation, RetainedAnimation>>;
 
+struct Stream {
+    Option<IncrementalWork> work;
+    BytesMut pending { BytesMut::make_in(image_allocator(ImageMemoryKind::Decode)) };
+    Option<Bytes> complete;
+    Option<ImageData> preview;
+    Option<Instant> next;
+    Option<ImageReadStage> failure;
+    bool unsupported {};
+    Serial received {};
+};
+
+struct Playback {
+    AsyncImageRequest request;
+    Option<ImageAnimation> cursor;
+    Option<DecodedImage> next;
+    Option<ImageData> current;
+    ImagePlaybackClock clock;
+    Duration hold {};
+};
+
 struct Entry {
     ImageVector<Observation> observations { image_vector<Observation>() };
     ImageVector<Variant> variants { image_vector<Variant>() };
@@ -379,6 +494,9 @@ struct Entry {
     Option<Arc<AsyncImageSource>> source;
     Option<Arc<AsyncImageInput>> input;
     Option<ImageJob> job;
+    Option<Stream> stream;
+    Option<Playback> playback;
+    bool playing { true };
     Serial touch {};
     Index width {}, height {};
     unsigned fetching {};
@@ -437,6 +555,8 @@ struct LoaderState {
     }
 
     auto sample(const Entry &entry, const AsyncImageRequest &request) const -> AsyncImageSample {
+        if (entry.playback && entry.playback->current && same_request(entry.playback->request, request, entry.width, entry.height))
+            return { AsyncImageState::Ready, Some(ImageData(*entry.playback->current)), None(), entry.width, entry.height, {}, true };
         const auto error = entry.open_error ? entry.open_error : entry.decode_error(request);
         if (auto selected = best(entry, request)) {
             const auto &variant = entry.variants[*selected];
@@ -445,10 +565,17 @@ struct LoaderState {
                 return { AsyncImageState::Ready, Some(ImageData(**image)), None(), entry.width, entry.height, error, sufficient };
             return { AsyncImageState::Ready, None(), variant.resident, entry.width, entry.height, error, sufficient, variant.resident_bound };
         }
+        if (!error && entry.stream && entry.width) {
+            if (entry.stream->preview)
+                return { AsyncImageState::Partial, Some(ImageData(*entry.stream->preview)), None(), entry.width, entry.height };
+            return { .status = AsyncImageState::Metadata, .intrinsic_width = entry.width, .intrinsic_height = entry.height };
+        }
         return { .status = error ? AsyncImageState::Failed : AsyncImageState::Pending, .error = error };
     }
 
     auto pending(const Entry &entry) const -> Option<AsyncImageRequest> {
+        if (entry.stream && !entry.input && (entry.stream->unsupported || entry.stream->failure || entry.stream->pending.len() == usize() || entry.stream->next))
+            return None();
         Option<AsyncImageRequest> next;
         for (const auto &item : entry.observations.as_slice()) {
             if (!item.fetch || entry.decode_error(item.request))
@@ -460,6 +587,8 @@ struct LoaderState {
             if (!next || earlier(item.request, *next, entry.width, entry.height))
                 next = Some(AsyncImageRequest(item.request));
         }
+        if (!next && entry.playing && entry.playback && entry.playback->cursor && !entry.playback->next)
+            return Some(AsyncImageRequest(entry.playback->request));
         return next;
     }
 
@@ -548,11 +677,44 @@ struct LoaderState {
                 entry.open_error = result.error;
             return;
         }
-        if (!result.decoded) {
+        auto &out = result.output;
+        if (out.advancing || (entry.playback && !entry.playback->cursor && result.error)) {
+            if (entry.playback) {
+                entry.playback->cursor = out.animation.take();
+                entry.playback->hold = out.duration;
+                entry.playback->next = out.decoded.take();
+            }
+            return;
+        }
+        if (entry.stream && out.decoded && out.dirty)
+            ImageStreamPublisher::publish(out.decoded->image, entry.stream->preview ? &*entry.stream->preview : nullptr, *out.dirty, out.partial);
+        if (entry.stream && (out.partial || (result.error && !entry.input))) {
+            auto &stream = *entry.stream;
+            stream.work = out.incremental.take();
+            if (result.error)
+                stream.failure = result.error;
+            stream.unsupported = !stream.work;
+            if (out.width && out.height) {
+                entry.width = out.width;
+                entry.height = out.height;
+            }
+            if (out.decoded) {
+                stream.preview = Some(out.decoded->image.with_gpu_retention(entry.retain_gpu));
+                stream.next = Instant::now().checked_add(Duration::from_millis(u64(120)));
+            }
+            return;
+        }
+        entry.stream = None();
+        if (!out.decoded) {
             entry.failed.push({ job.decode.take().unwrap(), result.error.unwrap_or(ImageReadStage::Io) });
             return;
         }
-        auto &decoded = *result.decoded;
+        if (out.animation) {
+            entry.playback = Some(Playback { *job.decode, out.animation.take() });
+            entry.playback->hold = out.duration;
+            entry.playback->clock.update(Instant::now(), entry.playing, out.duration);
+        }
+        auto &decoded = *out.decoded;
         entry.width = decoded.intrinsic_width;
         entry.height = decoded.intrinsic_height;
         const auto scale = requested_scale(*job.decode, entry.width, entry.height);
@@ -586,6 +748,8 @@ struct AsyncImageLoaderState {
     const usize max_sources;
     const unsigned concurrency;
     const unsigned opening_concurrency;
+    mutable Option<Instant> deadline;
+    mutable Option<rstd::async::JoinHandle<void>> alarm;
     SharedAllocator working_allocator;
     Option<Arc<Semaphore>> decode_slots;
 
@@ -630,6 +794,9 @@ struct AsyncImageLoaderState {
     }
 
     void reset() const {
+        if (alarm)
+            alarm.take()->abort();
+        deadline = None();
         auto cancel = image_vector<AsyncImageCancellation>();
         {
             auto state = local.lock().unwrap();
@@ -663,7 +830,9 @@ struct AsyncImageLoaderState {
         notify(notifications);
     }
 
-    void start(LoaderState &state, const ImageKey &key, Entry &entry, AsyncImageRequest request) const {
+    auto cache(const ImageKey &key, Entry &entry, Weak<AsyncImageLoaderState> owner) const -> ImageAnimationCache;
+
+    void start(LoaderState &state, const ImageKey &key, Entry &entry, AsyncImageRequest request, Weak<AsyncImageLoaderState> owner) const {
         const auto id = new_session();
         auto allocated = AsyncImageCancellation::try_make();
         if (!allocated) {
@@ -674,11 +843,39 @@ struct AsyncImageLoaderState {
             return;
         }
         auto cancel = allocated.take().unwrap();
-        if (entry.input) {
+        if (entry.input || entry.stream) {
             const auto spec = decode_spec(**entry.source, request);
+            DecodeTask task;
+            if (entry.stream) {
+                auto &stream = *entry.stream;
+                if (entry.input && stream.failure) {
+                    entry.failed.push({ request, *stream.failure });
+                    entry.stream = None();
+                    return;
+                }
+                if (!entry.input || stream.work) {
+                    auto work = stream.work.take().unwrap_or(IncrementalWork {});
+                    if (entry.input) {
+                        work.final_input = stream.complete.take();
+                        work.prefix = BytesMut::make();
+                    } else {
+                        if (work.prefix.try_reserve(stream.pending.len()).is_err()) {
+                            stream.failure = Some(ImageReadStage::Limit);
+                            return;
+                        }
+                        work.prefix.put_slice(stream.pending.as_slice());
+                        stream.pending.clear();
+                    }
+                    task.incremental = Some(rstd::move(work));
+                }
+            }
+            if (entry.playback && same_request(entry.playback->request, request, entry.width, entry.height))
+                task.animation = entry.playback->cursor.take();
+            else if ((*entry.source)->playback == ImagePlayback::Animated)
+                task.cache = cache(key, entry, rstd::move(owner));
             (void)runtime.spawn_with(
-                [inbox = inbox.clone(), runtime = runtime.clone(), key = key.clone(), id, input = (*entry.input).clone(), source = (*entry.source).clone(), spec, working = working_allocator.clone(), slots = decode_slots.clone(), cancel = cancel.clone()]() mutable {
-                    return decode_image(rstd::move(inbox), rstd::move(runtime), rstd::move(key), id, rstd::move(input), rstd::move(source), spec, rstd::move(working), rstd::move(slots), rstd::move(cancel));
+                [inbox = inbox.clone(), runtime = runtime.clone(), key = key.clone(), id, task = rstd::move(task), input = entry.input.clone(), source = (*entry.source).clone(), spec, working = working_allocator.clone(), slots = decode_slots.clone(), cancel = cancel.clone()]() mutable {
+                    return decode_image(rstd::move(inbox), rstd::move(runtime), rstd::move(key), id, rstd::move(input), rstd::move(source), spec, rstd::move(task), rstd::move(working), rstd::move(slots), rstd::move(cancel));
                 });
             entry.job = Some(ImageJob { id, Some(request), rstd::move(cancel) });
             ++state.decoding;
@@ -692,13 +889,20 @@ struct AsyncImageLoaderState {
         }
     }
 
-    void advance() const {
+    static auto wait_until(Instant at, Arc<rstd::dyn<Fn<void()>>> wake) -> coro<void> {
+        auto now = Instant::now();
+        if (now < at)
+            co_await rstd::async::sleep(at - now);
+        (*wake)();
+    }
+
+    void advance(const Arc<AsyncImageLoaderState> &owner) const {
         auto completed = inbox->take();
         auto notifications = image_vector<Arc<Changed>>();
         auto cancel = image_vector<AsyncImageCancellation>();
         {
             auto state = local.lock().unwrap();
-            if (!rstd::exchange(state->dirty, false) && completed.is_empty())
+            if (!rstd::exchange(state->dirty, false) && completed.is_empty() && (!deadline || Instant::now() < *deadline))
                 return;
             // A composition commit can release one request and immediately watch another for the same source.
             for (auto [_, entry] : state->sources.iter_mut()) {
@@ -707,6 +911,14 @@ struct AsyncImageLoaderState {
                 if (entry->job)
                     cancel.push(entry->job->cancel.clone());
                 entry->source = None();
+                entry->stream = None();
+                if (entry->playback) {
+                    for (const auto &variant : entry->variants.as_slice())
+                        (void)state->retained.take(variant.cache_key);
+                    entry->variants.clear();
+                    entry->playback = None();
+                }
+                entry->playing = true;
                 entry->input = None();
                 entry->open_error = None();
                 entry->failed.clear();
@@ -718,6 +930,36 @@ struct AsyncImageLoaderState {
             auto state = local.lock().unwrap();
             for (auto &item : completed)
                 state->finish(rstd::move(item));
+            Option<Instant> earliest;
+            const auto now = Instant::now();
+            auto schedule = [&](Instant time) {
+                if (!earliest || time < *earliest)
+                    earliest = Some(time);
+            };
+            for (auto [_, entry] : state->sources.iter_mut()) {
+                if (entry->stream && entry->stream->next && !entry->input) {
+                    if (now >= *entry->stream->next)
+                        entry->stream->next = None();
+                    else if (entry->stream->pending.len() != usize())
+                        schedule(*entry->stream->next);
+                }
+                if (!entry->playback || !entry->playing)
+                    continue;
+                auto &play = *entry->playback;
+                if (play.next && play.clock.due(now)) {
+                    play.current = Some(play.next.take()->image.with_gpu_retention(entry->retain_animation_gpu));
+                    play.clock.presented(now, play.hold);
+                }
+                if (play.next && play.clock.deadline())
+                    schedule(*play.clock.deadline());
+            }
+            if (earliest != deadline) {
+                if (alarm)
+                    alarm.take()->abort();
+                deadline = earliest;
+                if (deadline)
+                    alarm = Some(runtime.spawn(wait_until(*deadline, inbox->wake.clone())));
+            }
             state->pin_active_pixels();
             state->retain_idle_pixels();
             state->prune(max_sources);
@@ -727,10 +969,10 @@ struct AsyncImageLoaderState {
                 if (!entry->source || entry->job || entry->open_error)
                     continue;
                 if (opening_concurrency &&
-                    (entry->input ? state->decoding >= concurrency : state->opening >= opening_concurrency))
+                    ((entry->input || entry->stream) ? state->decoding >= concurrency : state->opening >= opening_concurrency))
                     continue;
                 if (auto request = state->pending(*entry))
-                    start(*state, *key, *entry, *request);
+                    start(*state, *key, *entry, *request, owner.downgrade());
             }
             state->collect_changes(notifications);
         }
@@ -804,10 +1046,16 @@ auto AsyncImageLoader::animation_cache(const ImageKey &key) -> ImageAnimationCac
         return {};
     auto &entry = **found;
     entry.touch = touch;
+    return state_->cache(key, entry, state_.downgrade());
+}
+
+auto AsyncImageLoaderState::cache(const ImageKey &key, Entry &entry, Weak<AsyncImageLoaderState> owner) const -> ImageAnimationCache {
+    if (!entry.retain_cpu)
+        return {};
     if (!entry.animation_generation)
-        entry.animation_generation = touch;
+        entry.animation_generation = new_session();
     auto handle = ImageAnimationCache::Storage::try_make_in(image_allocator(ImageMemoryKind::Control),
-                                                            state_.downgrade(),
+                                                            rstd::move(owner),
                                                             key.clone(),
                                                             entry.animation_generation,
                                                             entry.retain_animation_gpu);
@@ -967,6 +1215,8 @@ auto AsyncImageLoader::watch(ImageKey key, AsyncImageRequest request, Option<Asy
         if (fetch) {
             ++entry.fetching;
             if (!entry.source) {
+                if (!source->open.callback)
+                    entry.stream = Some(Stream {});
                 entry.retain_cpu = source->retain_cpu;
                 entry.retain_gpu = source->retain_gpu;
                 entry.retain_animation_gpu = source->retain_animation_gpu.unwrap_or(source->retain_gpu);
@@ -987,7 +1237,63 @@ auto AsyncImageLoader::watch(ImageKey key, AsyncImageRequest request, Option<Asy
     return AsyncImageLease(state_.downgrade(), rstd::move(key), id);
 }
 
-void AsyncImageLoader::advance() { state_->advance(); }
+void AsyncImageLoader::append(const ImageKey &key, Bytes bytes) {
+    if (bytes.is_empty())
+        return;
+    {
+        auto local = state_->local.lock().unwrap();
+        auto slot = local->sources.get_mut(key);
+        if (!slot || !(**slot).stream || (**slot).input)
+            return;
+        auto &entry = **slot;
+        auto &stream = *entry.stream;
+        if (stream.unsupported || stream.failure || (*entry.source)->decode || (*entry.source)->validate || (*entry.source)->lookup)
+            return;
+        const auto limit = (*entry.source)->options.max_encoded_bytes;
+        if (bytes.len().to_primitive() > limit || stream.received > limit - bytes.len().to_primitive() ||
+            stream.pending.try_reserve(bytes.len()).is_err()) {
+            stream.failure = Some(ImageReadStage::Limit);
+            return;
+        }
+        stream.received += bytes.len().to_primitive();
+        stream.pending.put_slice(bytes.as_slice());
+        local->dirty = true;
+    }
+    (*state_->inbox->wake)();
+}
+
+void AsyncImageLoader::finish(const ImageKey &key, Bytes complete) {
+    {
+        auto local = state_->local.lock().unwrap();
+        auto slot = local->sources.get_mut(key);
+        if (!slot || !(**slot).stream || (**slot).input)
+            return;
+        auto &entry = **slot;
+        entry.stream->complete = Some(complete.clone());
+        entry.input = Some(Arc<AsyncImageInput>::make_in(image_allocator(ImageMemoryKind::Control),
+                                                         AsyncImageInput(rstd::move(complete))));
+        local->dirty = true;
+    }
+    (*state_->inbox->wake)();
+}
+
+void AsyncImageLoader::set_playing(const ImageKey &key, bool playing) {
+    {
+        auto local = state_->local.lock().unwrap();
+        auto slot = local->sources.get_mut(key);
+        if (!slot || (**slot).playing == playing)
+            return;
+        auto &entry = **slot;
+        entry.playing = playing;
+        if (!entry.playback)
+            return;
+        entry.playback->clock.update(Instant::now(), playing, entry.playback->hold);
+        local->dirty = true;
+    }
+    (*state_->inbox->wake)();
+}
+
+void AsyncImageLoader::advance() { state_->advance(state_); }
 void AsyncImageLoader::invalidate(const ImageKey &key) { state_->invalidate(key); }
 void AsyncImageLoader::reset() { state_->reset(); }
 

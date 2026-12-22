@@ -15,6 +15,7 @@ struct PreparedImage {
 };
 struct ImageRegistry {
     auto reuse(Serial id) -> Option<rstd::sync::Arc<SampledImage>>;
+    auto update(const ImageData &source) -> Option<PreparedImage>;
     auto upload(vk::TextureContext &textures, const ImageData &source) -> Result<PreparedImage, Error>;
     void submitted(Serial id, const rstd::sync::Arc<SampledImage> &image);
     void sampled(Serial id, const rstd::sync::Arc<SampledImage> &image, bool retain);

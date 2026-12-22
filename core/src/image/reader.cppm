@@ -72,6 +72,31 @@ struct ImageDecoder {
     using Funcs = rstd::TraitFuncs<&T::decode>;
 };
 #if !(defined(__wasm32__) && __is_target_os(unknown))
+struct IncrementalImageUpdate {
+    Index intrinsic_width {}, intrinsic_height {};
+    Option<DecodedImage> frame;
+    Index x {}, y {}, width {}, height {};
+    bool complete {};
+};
+
+class IncrementalImageReader {
+    struct State;
+    using Storage = ::alloc::boxed::Box<State, rstd::alloc::SharedAllocator>;
+    Option<Storage> state_;
+    explicit IncrementalImageReader(Storage state);
+
+  public:
+    IncrementalImageReader(IncrementalImageReader &&other) noexcept;
+    auto operator=(IncrementalImageReader &&other) noexcept -> IncrementalImageReader &;
+    ~IncrementalImageReader();
+
+    static auto make(const ImageDecodeSpec &spec,
+                     rstd::alloc::SharedAllocator working = image_allocator(ImageMemoryKind::Decode))
+        -> Result<IncrementalImageReader, ImageReadError>;
+    // Supply the entire growing prefix. Frames own their pixels and may outlive the reader.
+    auto advance(slice<u8> prefix, bool final) -> Result<IncrementalImageUpdate, ImageReadError>;
+};
+
 class ImageReader {
     ImageReadOptions options_;
 

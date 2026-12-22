@@ -43,6 +43,47 @@ auto ImageRegistry::reuse(Serial id) -> Option<rstd::sync::Arc<SampledImage>> {
     return None();
 }
 
+auto ImageRegistry::update(const ImageData &source) -> Option<PreparedImage> {
+    const auto update = source.region_update();
+    if (!update.previous)
+        return None();
+    {
+        auto found = images_.peek(update.previous);
+        if (!found || !(**found).idle || !(**found).retained)
+            return None();
+        const auto &gpu = *(**found).retained;
+        if (gpu.strong_count() != usize(1) || gpu.weak_count() != usize(1) ||
+            gpu->binding.strong_count() != usize(1) || !gpu->image.ready().valid())
+            return None();
+    }
+    auto level = image_upload::premultiply_srgb(source, 0, Some(ImageRegionUpdate(update)));
+    if (!level)
+        return None();
+    // A queued external draw may still hold a weak reference. Reuse only after
+    // dropping the registry's own weak reference and proving exclusive access.
+    PreparedImage prepared { [&] {
+        auto entry = images_.remove(update.previous).unwrap();
+        stats_.gpu_bytes -= entry.bytes;
+        stats_.retained_bytes -= entry.bytes;
+        return entry.retained.take().unwrap();
+    }() };
+    auto data = prepared.gpu.get_mut();
+    if (!data)
+        return None();
+    auto &gpu = **data;
+    gpu.upload_counted.store(false, rstd::sync::atomic::Ordering::Relaxed);
+    gpu.upload_bytes = level->pixels.len().to_primitive();
+    vrento::texture::TextureUpload upload;
+    upload.target = gpu.view;
+    upload.x = update.x;
+    upload.y = update.y;
+    upload.width = level->width;
+    upload.height = level->height;
+    upload.bytes = rstd::move(level->pixels);
+    prepared.uploads.push(rstd::move(upload));
+    return Some(rstd::move(prepared));
+}
+
 auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source) -> Result<PreparedImage, Error> {
     using Format = vrento::TextureFormat;
     auto allocate = [&](Format format) {
@@ -82,6 +123,7 @@ auto ImageRegistry::upload(vk::TextureContext &textures, const ImageData &source
             prepared.uploads.push(make_upload(*data, rstd::move(level.pixels), mip));
         }
     }
+    data->upload_bytes = data->bytes;
     return Ok(rstd::move(prepared));
 }
 
@@ -89,7 +131,7 @@ void ImageRegistry::submitted(Serial id, const rstd::sync::Arc<SampledImage> &im
     if (image->upload_counted.exchange(true, rstd::sync::atomic::Ordering::Relaxed))
         return;
     ++stats_.uploads;
-    stats_.uploaded_bytes += image->bytes;
+    stats_.uploaded_bytes += image->upload_bytes;
     stats_.gpu_bytes += image->bytes;
     Entry entry { image.downgrade(), image->bytes };
     if (auto found = images_.peek_mut(id)) {

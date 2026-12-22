@@ -96,7 +96,13 @@ struct ImageResidentResult {
     bool bound {};
     auto operator==(const ImageResidentResult &) const -> bool = default;
 };
+struct ImageRegionUpdate {
+    Serial previous {};
+    Index x {}, y {}, width {}, height {};
+    bool preview {};
+};
 class ImageData {
+    friend struct ImageStreamPublisher;
     using Levels = ::alloc::vec::Vec<rstd::bytes::Bytes, rstd::alloc::SharedAllocator>;
     struct Data {
         Serial id { new_session() };
@@ -106,6 +112,7 @@ class ImageData {
         Levels levels;
         Serial bytes;
         ImageFormat format;
+        ImageRegionUpdate update;
         Data(Index w, Index h, Scalar d, ImageTextureOptions o, Levels p, Serial b, ImageFormat f)
             : width(w), height(h), density(d), options(o), levels(rstd::move(p)), bytes(b), format(f) {}
     };
@@ -113,6 +120,19 @@ class ImageData {
     Option<detail::FrameMetadata> metadata_;
     bool retain_on_gpu_ {};
     explicit ImageData(rstd::sync::Arc<Data> data) : data_(rstd::move(data)) {}
+    void set_update(const ImageData *previous, Index x, Index y, Index w, Index h, bool preview) {
+        if (format() != ImageFormat::Rgba8Srgb || mip_count() != 1 || texture_options() != ImageTextureOptions {})
+            return;
+        auto data = data_.get_mut();
+        if (!data)
+            return;
+        auto &next = **data;
+        next.update.preview = preview;
+        if (previous && previous->data_->update.preview && previous->width() == next.width && previous->height() == next.height &&
+            w && h && x < next.width && y < next.height && w <= next.width - x && h <= next.height - y &&
+            (w != next.width || h != next.height))
+            next.update = { previous->id(), x, y, w, h, preview };
+    }
     static auto make(Index width, Index height, Scalar density, ImageTextureOptions options, Levels levels, Serial bytes,
                      ImageFormat format = ImageFormat::Rgba8Srgb) -> Result<ImageData, ImageError>;
 
@@ -150,6 +170,7 @@ class ImageData {
     }
     auto valid() const -> bool { return bool(data_); }
     auto id() const -> Serial { return data_->id; }
+    auto region_update() const -> ImageRegionUpdate { return data_->update; }
     auto operator==(const ImageData &other) const -> bool;
     // Opts a sampled use into retaining the uploaded pixels without changing their identity.
     auto with_gpu_retention(bool keep = true) const -> ImageData {

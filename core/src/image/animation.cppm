@@ -31,6 +31,7 @@ struct DecodedAnimationFrame {
 // A source-scoped handle. The loader owns the pixels and can evict them at any time.
 class ImageAnimationCache {
     friend class AsyncImageLoader;
+    friend struct AsyncImageLoaderState;
     friend class ImageAnimation;
     struct State;
     using Storage = ::alloc::boxed::Box<State, SharedAllocator>;

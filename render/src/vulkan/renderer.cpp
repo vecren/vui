@@ -3422,8 +3422,22 @@ auto prepare_images(OwnedFrame &frame, DrawPreparation &prep, ImageRegistry &ima
         auto make = [&]() -> Result<PreparedImage, Error> {
             if (ready)
                 return Ok(PreparedImage { ready.take().unwrap() });
-            if (auto found = sources->get(id))
-                return images.upload(textures, ***found);
+            if (auto found = sources->get(id)) {
+                const auto &source = ***found;
+                const auto previous = source.region_update().previous;
+                if (previous && !sources->get(previous)) {
+                    bool requested = false;
+                    for (const auto &request : frame.resident_requests)
+                        if (request.image.id() == previous) {
+                            requested = true;
+                            break;
+                        }
+                    if (!requested)
+                        if (auto updated = images.update(source))
+                            return Ok(updated.take().unwrap());
+                }
+                return images.upload(textures, source);
+            }
             return Err(Error { Stage::State });
         };
         auto image = rstd_try(make());
@@ -3432,7 +3446,7 @@ auto prepare_images(OwnedFrame &frame, DrawPreparation &prep, ImageRegistry &ima
         if (image.gpu->linear)
             frame.gpu_mut().image_samplers.push(tex::SamplerRef(image.gpu->linear->lease));
         if (!image.uploads.is_empty())
-            frame.image_staging_bytes += image.gpu->bytes;
+            frame.image_staging_bytes += image.gpu->upload_bytes;
         const auto index = Index(frame.samples.len().to_primitive());
         frame.samples.push({ DrawKind::Image, index, rstd::move(image.gpu), rstd::move(image.uploads), {}, {}, id, retain });
         bound.insert(id, index);

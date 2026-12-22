@@ -17,6 +17,8 @@ using rstd::sync::Weak;
 export namespace vui {
 enum class AsyncImageState { Absent,
                              Pending,
+                             Metadata,
+                             Partial,
                              Ready,
                              Failed };
 
@@ -94,11 +96,22 @@ struct AsyncImageCacheLookup {
     Option<Box<Store>> store;
 };
 
+enum class ImagePlayback { Still,
+                           FirstFrame,
+                           Animated };
+
 struct AsyncImageSource {
+    struct Open {
+        using Callback = rstd::dyn<Fn<coro<Result<AsyncImageInput, ImageReadError>>(AsyncImageCancellation)>>;
+        Option<Box<Callback>> callback;
+        Open() = default;
+        Open(Box<Callback> value) : callback(Some(rstd::move(value))) {}
+    };
     using Decode = rstd::dyn<Fn<Result<DecodedImage, ImageReadError>(
         const AsyncImageInput &, const ImageDecodeSpec &, rstd::alloc::SharedAllocator, const AsyncImageCancellation &)>>;
     using Lookup = rstd::dyn<Fn<AsyncImageCacheLookup(const ImageDecodeSpec &, rstd::alloc::SharedAllocator)>>;
-    Box<rstd::dyn<Fn<coro<Result<AsyncImageInput, ImageReadError>>(AsyncImageCancellation)>>> open;
+    // Leave open empty for a push source supplied through append and finish.
+    Open open;
     ImageReadOptions options;
     bool allow_gif_first_frame {};
     bool retain_cpu { true };
@@ -113,6 +126,7 @@ struct AsyncImageSource {
     bool compress_texture {};
     // Cached animation frames inherit retain_gpu unless the source specifies a separate policy.
     Option<bool> retain_animation_gpu;
+    ImagePlayback playback { ImagePlayback::Still };
 };
 
 struct AsyncImageLoaderOptions {
@@ -160,6 +174,10 @@ class AsyncImageLoader {
     // Omitting source observes results without requesting work.
     auto watch(ImageKey key, AsyncImageRequest request, Option<AsyncImageSource> source,
                AsyncImageStamp seen, Box<rstd::dyn<Fn<void()>>> changed) -> AsyncImageLease;
+    // Feed disjoint pieces, then supply the authoritative complete input once.
+    void append(const ImageKey &key, rstd::bytes::Bytes chunk);
+    void finish(const ImageKey &key, rstd::bytes::Bytes complete);
+    void set_playing(const ImageKey &key, bool playing);
     void advance();
     // Cancels work and invalidates outstanding leases for one source.
     void invalidate(const ImageKey &key);
