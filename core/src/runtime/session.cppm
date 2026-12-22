@@ -178,7 +178,8 @@ class UiSession {
                 return Ok(true);
         }
         if (revealed_focus_ != input_.focus_revision()) {
-            if (auto target = input_.focused(); target.is_some()) {
+            // Closing a focus scope restores the previous control at the user's current scroll position.
+            if (auto target = input_.focused(); target && input_.scope_restore_revision_ != input_.focus_revision()) {
                 auto revealed = document_.bring_into_view(snapshot, *target, input_.focused_text_link_bounds());
                 if (revealed.is_err())
                     return Err(SessionError { SessionStage::Update, Some(revealed.unwrap_err()) });

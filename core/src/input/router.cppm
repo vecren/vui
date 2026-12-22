@@ -288,7 +288,7 @@ class EventRouter {
         TextLinkActivation activate;
     };
     rstd::collections::HashMap<Index, TextLinkBinding> text_link_actions_;
-    Serial focus_revision_ {};
+    Serial focus_revision_ {}, scope_restore_revision_ {};
     InputMode input_mode_ { InputMode::Keyboard };
     AutoClearFocusBehavior auto_clear_focus_ { AutoClearFocusBehavior::Default };
     ContextMenuTrigger context_menu_trigger_ { ContextMenuTrigger::Press };

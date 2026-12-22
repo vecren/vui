@@ -2634,9 +2634,12 @@ auto EventRouter::synchronize_snapshot(InputSnapshot update, bool defer_hover) -
         change_focus(None());
     controls_ = true;
     if (window_focused_) {
-        if (restore.is_some())
+        if (restore.is_some()) {
+            const auto revision = focus_revision_;
             change_focus(scopes_.restore_target(*update_, *restore, can_focus), CancelReason::FocusLost, FocusOrigin::Restored);
-        else if (focus_ && previous_focus_scope != scopes_.focus_scope())
+            if (focus_revision_ != revision && focus_origin_ == FocusOrigin::Restored)
+                scope_restore_revision_ = focus_revision_;
+        } else if (focus_ && previous_focus_scope != scopes_.focus_scope())
             scopes_.remember_focus(*update_, *focus_);
     }
     scopes_.resolve_focus(*update_, window_focused_, [&](UiId target, Option<UiId> scope, FocusRequestTarget kind) -> Result<empty, InputError> {
