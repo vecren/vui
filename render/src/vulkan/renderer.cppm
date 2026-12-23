@@ -257,6 +257,9 @@ class Renderer {
     auto initialize(bool validation = false) -> Result<empty, Error>;
     auto initialize(SurfaceHost &, bool validation = false, bool readback = false) -> Result<empty, Error>;
     auto initialize(vrento::vulkan::DeviceSession, bool readback = true) -> Result<empty, Error>;
+    // Copies each completed frame into an image leased from the output. Headless renderers only.
+    // An unavailable lease defers submission with Stage::Acquire and VK_NOT_READY.
+    auto set_output(Option<vrento::ExSwapchainOwner> output) -> Result<empty, Error>;
     auto set_pipeline_preparation_mode(vrento::vulkan::PipelinePreparationMode) -> Result<empty, Error>;
     auto device_lost() const -> bool;
     auto device_epoch() const -> Serial;

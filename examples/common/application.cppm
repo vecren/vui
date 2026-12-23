@@ -74,6 +74,15 @@ class Application {
         if (path.is_some() && !path->is_empty())
             capture_path_ = Some(rstd::path::PathBuf::from(rstd::move(path).unwrap()));
         options.readback |= capture_path_.is_some();
+        // VUI_EMBED_SOCKET draws for an embedder such as vui-embed-viewer instead of a window.
+        Option<rstd::ffi::CString> embed_socket;
+        if (auto socket = rstd::env::var("VUI_EMBED_SOCKET"_str); socket.is_ok() && !socket->is_empty()) {
+            auto encoded = rstd::ffi::CString::make(Vec<u8>::from(socket->as_str().as_bytes()));
+            if (encoded.is_ok()) {
+                embed_socket = Some(rstd::move(encoded).unwrap());
+                options.embed_socket = embed_socket->as_ptr();
+            }
+        }
         auto opened = application_.open(options);
         if (opened.is_err()) {
             report(opened.unwrap_err());

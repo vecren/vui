@@ -19,6 +19,9 @@ struct ApplicationOptions {
     const char *app_id {};
     bool diagnostics {};
     WindowIcon icon;
+    // Linux: draw for an embedder listening on this Unix socket instead of opening a window.
+    // Title, size, decoration and icon are ignored; the embedder configures the surface.
+    const char *embed_socket {};
 };
 struct WindowDriver {
     Window &window;
@@ -39,6 +42,8 @@ class Application {
     using WakeCallback = dyn<rstd::FnMut<Result<bool, UiError>(const HostEvents &)>>;
     using ErrorCallback = dyn<rstd::FnMut<void(const RunError &)>>;
     auto observe_impl(detail::RunObserver callbacks) -> Option<ObservationLease>;
+    auto open_embedded(const ApplicationOptions &options) -> Result<empty, gpu::Error>;
+    auto start(const ApplicationOptions &options, bool windowed) -> Result<empty, gpu::Error>;
     auto run_with_hooks(mut_ref<dyn<RunHooks>> hooks, mut_ref<WakeCallback> wake, mut_ref<ErrorCallback> before_error_close)
         -> Result<RunStats, RunError>;
 

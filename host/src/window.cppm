@@ -10,7 +10,9 @@ enum class WindowBackend { Automatic,
                            Wayland,
                            X11,
                            Win32,
-                           Cocoa };
+                           Cocoa,
+                           // Drawn offscreen for another process; see Window::open_embedded.
+                           Embedded };
 enum class WindowDecoration { System,
                               Client,
                               Frameless };
@@ -93,6 +95,10 @@ class Window final : public gpu::SurfaceHost {
     void set_gpu_icon(WindowIcon, const gpu::Renderer &);
 #endif
     auto make_waker(detail::WindowWake) const -> Option<FrameWaker>;
+#if defined(__linux__) && !defined(__ANDROID__)
+    // Frames for an embedded window go to this output instead of a Vulkan surface.
+    auto make_embedded_output(vrento::vulkan::DeviceSession session) -> Option<vrento::ExSwapchainOwner>;
+#endif
 
   public:
     Window();
@@ -108,6 +114,11 @@ class Window final : public gpu::SurfaceHost {
               WindowTransparency transparency = WindowTransparency::Default, const char *app_id = nullptr,
               WindowIcon icon = {})
         -> Result<empty, gpu::Error>;
+#if defined(__linux__) && !defined(__ANDROID__)
+    // Connects to an embedder listening on a SOCK_SEQPACKET Unix socket instead of opening a
+    // native window. The embedder owns size, scale and input; frames leave as DMA-BUF images.
+    auto open_embedded(const char *socket) -> Result<empty, gpu::Error>;
+#endif
     void close();
     auto backend() const -> WindowBackend;
     auto configured() const -> bool;

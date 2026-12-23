@@ -402,6 +402,9 @@ struct FrameOutput {
     bool window_shadow {};
     Index image_index {};
     bool acquired {}, presented {}, suboptimal {}, presentation_accepted {};
+    // Headless frames copy into an image leased from Renderer::Impl::output.
+    Option<vrento::FrameSurfaceLease> external;
+    Option<vrento::FrameSurfaceCompletionCapability> external_completion;
     explicit FrameOutput(vk::DeviceSession session)
         : fence(rstd::sync::Arc<FrameFence>::make_in(memory_allocator(MemoryKind::RenderFrame), rstd::move(session))) {}
 };
@@ -4022,6 +4025,7 @@ struct Renderer::Impl {
     PFN_vkCmdWriteTimestamp write_timestamp {};
     bool windowed {}, initialized {}, readback_enabled { true };
     vrento::TextureFormat bitmap_scene_format { vrento::TextureFormat::RGBA8_SRGB };
+    Option<vrento::ExSwapchainOwner> output;
     bool presentation_timing_enabled {};
     PresentationTiming presentation_timing;
     VkCompositeAlphaFlagBitsKHR preferred_composite_alpha { VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR };
@@ -4410,6 +4414,13 @@ auto Renderer::initialize_session_impl(vk::DeviceSession session, bool readback)
     self.readback_enabled = readback;
     self.session = Some(rstd::move(session));
     return finish_initialize();
+}
+auto Renderer::set_output(Option<vrento::ExSwapchainOwner> output) -> Result<empty, Error> {
+    auto &self = *impl_;
+    if (self.windowed || self.state == Impl::State::Prepared || self.state == Impl::State::Submitted)
+        return Err(Error { Stage::State });
+    self.output = rstd::move(output);
+    return Ok(empty {});
 }
 auto Renderer::device_epoch() const -> Serial { return impl_->session.is_some() ? impl_->session->epoch() : 0; }
 auto Renderer::device_lost() const -> bool {
@@ -5395,6 +5406,17 @@ auto Renderer::submit_impl() -> Result<Serial, Error> {
             sync.pending = false;
         }
     }
+    if (!self.windowed && self.output && frame.output.external.is_none()) {
+        auto leased = (*self.output)->AsSwapchain().acquireRenderTarget();
+        if (leased.status == vrento::FrameSurfaceAcquireStatus::Busy ||
+            leased.status == vrento::FrameSurfaceAcquireStatus::NotReady)
+            return Err(Error { Stage::Acquire, VK_NOT_READY });
+        if (!leased.acquired())
+            return Err(Error { leased.status == vrento::FrameSurfaceAcquireStatus::SessionLost ? Stage::Lost : Stage::Acquire,
+                               leased.status == vrento::FrameSurfaceAcquireStatus::SessionLost ? VK_ERROR_DEVICE_LOST : VK_ERROR_UNKNOWN });
+        frame.output.external = Some(rstd::move(leased.lease));
+        frame.output.external_completion = Some(rstd::move(leased.completion));
+    }
     CpuSample record(frame.metric(&FrameTimings::record));
     if (!frame.execution.owned_submission)
         return Err(Error { Stage::State });
@@ -5433,6 +5455,26 @@ auto Renderer::submit_impl() -> Result<Serial, Error> {
     };
     if (self.readback_enabled && !self.windowed)
         capture_image(source.unwrap());
+    if (frame.output.external) {
+        const auto &lease = *frame.output.external;
+        auto destination = vk::native_access({ tex::Access::TransferDestination, tex::Stages::Transfer });
+        destination.queue_family = self.device().graphics_queue().family_index;
+        auto owner = rstd::sync::Arc<dyn<rstd::any::Any>>::make_in(memory_allocator(MemoryKind::RenderFrame),
+                                                                   self.frame->clone());
+        auto acquired = vk::recordAcquire(work, *self.session, lease, rstd::move(owner), destination);
+        if (acquired.is_err())
+            return Err(Error { Stage::Record, VkResult(acquired.unwrap_err().native) });
+        // A copy keeps the encoded sRGB bytes; the consumer samples them as display-referred pixels.
+        VkImageCopy copy {};
+        copy.srcSubresource = copy.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        copy.extent = { rstd::cmp::min(frame.extent.width, lease.image.extent.width),
+                        rstd::cmp::min(frame.extent.height, lease.image.extent.height),
+                        1 };
+        d.vkCmdCopyImage(command, source.unwrap(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, lease.image.handle, destination.layout, 1, &copy);
+        auto released = vk::recordRelease(work, *self.session, lease);
+        if (released.is_err())
+            return Err(Error { Stage::Record, VkResult(released.unwrap_err().native) });
+    }
     if (self.windowed) {
         vrento::FrameSurfaceLease surface;
         surface.identity = { u64(self.session->epoch()), u32(frame.output.image_index), u64(self.submission + 1) };
@@ -5568,6 +5610,8 @@ auto Renderer::poll_impl() -> Result<Option<Completion>, Error> {
             return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
         frame.release_uploads();
         frame.recyclable = true;
+        if (auto completion = frame.output.external_completion.take())
+            (void)completion->Submit(-1);
         self.state = Impl::State::Complete;
         self.trim_retained_images();
     }
@@ -5614,6 +5658,8 @@ auto Renderer::wait_impl(Serial timeout_nanoseconds) -> Result<Completion, Error
             return Err(Error { Stage::Lost, VK_ERROR_DEVICE_LOST });
         frame.release_uploads();
         frame.recyclable = true;
+        if (auto completion = frame.output.external_completion.take())
+            (void)completion->Submit(-1);
         self.state = Impl::State::Complete;
         self.trim_retained_images();
     }
