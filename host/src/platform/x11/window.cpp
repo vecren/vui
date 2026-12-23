@@ -11,6 +11,7 @@ import :platform.x11.clipboard;
 import :platform.x11.clipboard_owner;
 import :platform.x11.state;
 import :platform.x11.displays;
+import :platform.x11.icon;
 import :platform.x11.ffi.xlib;
 import :platform.x11.ffi.xi2;
 import :platform.xkb;
@@ -71,7 +72,7 @@ auto X11Window::native_time(rstd::uint32_t value) -> SampleTime {
 
 auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display,
                      WindowDecoration decoration, const char *app_id, ClientShadow shadow, Scalar corner_radius,
-                     WindowTransparency transparency) -> Result<empty, X11WindowError> {
+                     WindowTransparency transparency, WindowIcon icon) -> Result<empty, X11WindowError> {
     if (window_)
         return Err(X11WindowError::State);
     if (!title || !width || !height || width > 32768 || height > 32768)
@@ -106,6 +107,7 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     maximized_horizontal_atom_ = api().XInternAtom(native, "_NET_WM_STATE_MAXIMIZED_HORZ", 0);
     maximized_vertical_atom_ = api().XInternAtom(native, "_NET_WM_STATE_MAXIMIZED_VERT", 0);
     move_resize_atom_ = api().XInternAtom(native, "_NET_WM_MOVERESIZE", 0);
+    icon_atom_ = api().XInternAtom(native, "_NET_WM_ICON", 0);
     auto wm_state = api().XInternAtom(native, "WM_STATE", 0);
     auto desktop = api().XInternAtom(native, "_NET_CURRENT_DESKTOP", 0);
     auto workarea = api().XInternAtom(native, "_NET_WORKAREA", 0);
@@ -138,6 +140,7 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     int supported {};
     detectable_repeat_ = api().XkbSetDetectableAutoRepeat(native, 1, &supported) && supported;
     api().XStoreName(native, window_, title);
+    set_icon(icon);
     auto event_mask = ffi::StructureNotifyMask | ffi::PointerMotionMask | ffi::ButtonPressMask |
                       ffi::ButtonReleaseMask | ffi::FocusChangeMask | ffi::EnterWindowMask | ffi::LeaveWindowMask |
                       ffi::KeyPressMask | ffi::KeyReleaseMask;
@@ -162,6 +165,13 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     api().XMapWindow(native, window_);
     api().XFlush(native);
     return Ok(empty {});
+}
+
+void X11Window::set_icon(const WindowIcon &icon, const gpu::Renderer *renderer) {
+    if (!window_)
+        return;
+    set_net_wm_icon(api(), display(), window_, icon_atom_, icon, renderer);
+    flush();
 }
 
 auto X11Window::content_insets() const -> Insets {
@@ -1031,7 +1041,7 @@ void X11Window::close() {
     colormap_ = 0;
     connection_.close();
     appearance_.close();
-    frame_extents_atom_ = 0;
+    frame_extents_atom_ = icon_atom_ = 0;
     input_shape_ = transparent_ = constrained_ = focused_ = false;
     shadow_insets_ = {};
     *pending_transparency_.lock().unwrap() = None();

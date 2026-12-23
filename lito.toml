@@ -3,6 +3,7 @@ name = "vui"
 members = [
   "core",
   "host",
+  "host/tests",
   "render",
   "plugin",
   "plugin/metadata",
