@@ -90,6 +90,7 @@ struct WakeStats {
 class Window final : public gpu::SurfaceHost {
     struct Impl;
     Box<Impl> impl_;
+    Serial embed_parent_ {};
     friend class Application;
 #if defined(__linux__) && !defined(__ANDROID__)
     void set_gpu_icon(WindowIcon, const gpu::Renderer &);
@@ -120,6 +121,10 @@ class Window final : public gpu::SurfaceHost {
     auto open_embedded(const char *socket) -> Result<empty, gpu::Error>;
 #endif
     void close();
+    // Native window to embed into on the next open(); zero opens a top-level window.
+    // Only X11 window IDs are supported: open() then selects the X11 backend and fails elsewhere.
+    void set_embed_parent(Serial native) { embed_parent_ = native; }
+    auto embed_parent() const -> Serial { return embed_parent_; }
     auto backend() const -> WindowBackend;
     auto configured() const -> bool;
     auto actual_transparency() const -> Option<WindowTransparency>;

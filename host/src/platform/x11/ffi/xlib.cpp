@@ -83,6 +83,7 @@ auto XlibDispatch::open() -> Option<XlibDispatch> {
     LOAD(XDisplayString);
     LOAD(XPending);
     LOAD(XResizeWindow);
+    LOAD(XGetGeometry);
     LOAD(XRootWindow);
     LOAD(XSelectInput);
     LOAD(XSendEvent);

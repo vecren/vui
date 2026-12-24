@@ -74,7 +74,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
                   ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *,
                   WindowIcon)
     -> Result<empty, gpu::Error> {
-    if (!detail::MacosWindow::on_main_thread() || impl_->native.is_some() || !title || !width || !height ||
+    if (embed_parent_ || !detail::MacosWindow::on_main_thread() || impl_->native.is_some() || !title || !width || !height ||
         width > 32768 || height > 32768 || (backend != WindowBackend::Automatic && backend != WindowBackend::Cocoa) ||
         unsigned(decoration) > unsigned(WindowDecoration::Frameless) ||
         unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||

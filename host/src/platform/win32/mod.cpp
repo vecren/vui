@@ -84,7 +84,7 @@ auto Window::open(const char *title, Index width, Index height, WindowBackend ba
                   ClientShadow shadow, Scalar client_corner_radius, WindowTransparency transparency, const char *,
                   WindowIcon)
     -> Result<empty, gpu::Error> {
-    if (impl_->native.is_some() || !title || !width || !height || width > 32768 || height > 32768 ||
+    if (embed_parent_ || impl_->native.is_some() || !title || !width || !height || width > 32768 || height > 32768 ||
         (backend != WindowBackend::Automatic && backend != WindowBackend::Win32) ||
         unsigned(decoration) > unsigned(WindowDecoration::Frameless) ||
         unsigned(transparency) > unsigned(WindowTransparency::Transparent) ||

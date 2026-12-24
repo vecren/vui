@@ -72,7 +72,7 @@ auto X11Window::native_time(rstd::uint32_t value) -> SampleTime {
 
 auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t height, const char *display,
                      WindowDecoration decoration, const char *app_id, ClientShadow shadow, Scalar corner_radius,
-                     WindowTransparency transparency, WindowIcon icon) -> Result<empty, X11WindowError> {
+                     WindowTransparency transparency, WindowIcon icon, ffi::Window parent) -> Result<empty, X11WindowError> {
     if (window_)
         return Err(X11WindowError::State);
     if (!title || !width || !height || width > 32768 || height > 32768)
@@ -82,11 +82,26 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
     auto native = connection_.display();
     auto screen = api().XDefaultScreen(native);
     auto root = api().XRootWindow(native, screen);
+    if (parent) {
+        // The embedder owns the frame, position and size: fill its window.
+        ffi::Window parent_root {};
+        int x {}, y {};
+        unsigned parent_width {}, parent_height {}, border {}, depth {};
+        if (!api().XGetGeometry(native, parent, &parent_root, &x, &y, &parent_width, &parent_height, &border, &depth))
+            return fail(X11WindowError::Window);
+        if (parent_width && parent_height && parent_width <= 32768 && parent_height <= 32768) {
+            width = parent_width;
+            height = parent_height;
+        }
+        decoration = WindowDecoration::System;
+        transparency = WindowTransparency::Opaque;
+    }
+    const auto container = parent ? parent : root;
     if (transparency == WindowTransparency::Transparent ||
         (transparency == WindowTransparency::Default && decoration != WindowDecoration::System))
-        window_ = appearance_.create_window(api(), native, screen, root, width, height, colormap_);
+        window_ = appearance_.create_window(api(), native, screen, container, width, height, colormap_);
     if (!window_)
-        window_ = api().XCreateSimpleWindow(native, root, 0, 0, width, height, 0, 0, 0);
+        window_ = api().XCreateSimpleWindow(native, container, 0, 0, width, height, 0, 0, 0);
     if (!window_)
         return fail(X11WindowError::Window);
     if (app_id) {
@@ -145,6 +160,16 @@ auto X11Window::open(const char *title, rstd::uint32_t width, rstd::uint32_t hei
                       ffi::ButtonReleaseMask | ffi::FocusChangeMask | ffi::EnterWindowMask | ffi::LeaveWindowMask |
                       ffi::KeyPressMask | ffi::KeyReleaseMask;
     api().XSelectInput(native, window_, event_mask);
+    if (parent) {
+        parent_ = parent;
+        // Follow the embedder's size. Other clients may select StructureNotify on the same window.
+        api().XSelectInput(native, parent, ffi::StructureNotifyMask);
+        // XEmbed protocol version 0, XEMBED_MAPPED.
+        auto xembed_info = api().XInternAtom(native, "_XEMBED_INFO", 0);
+        const unsigned long info[] { 0, 1 };
+        if (xembed_info)
+            api().XChangeProperty(native, window_, xembed_info, xembed_info, 32, ffi::PropModeReplace, reinterpret_cast<const unsigned char *>(info), 2);
+    }
     api().XSync(native, 0);
     (void)state_.open(api().XDisplayString(native), root, window_, supported_atom_, state_atom_, fullscreen_atom_, wm_state, maximized_horizontal_atom_, maximized_vertical_atom_, move_resize_atom_, frame_extents_atom_, edge_constraints);
     (void)displays_.open(api().XDisplayString(native), root, window_, desktop, workarea);
@@ -275,11 +300,26 @@ void X11Window::set_focused(bool focused) {
         ++revision_;
 }
 
+void X11Window::focus_embedded(rstd::uint32_t time) {
+    if (!window_ || !parent_ || focused_)
+        return;
+    // Without a window manager in between, nothing else gives the embedded window focus,
+    // and input is ignored while the window is unfocused.
+    api().XSetInputFocus(display(), window_, ffi::RevertToParent, time);
+    set_focused(true);
+    text_.focus(true);
+    InputEvent input;
+    input.type = EventType::WindowFocusGained;
+    emit(rstd::move(input));
+}
+
 auto X11Window::resize(rstd::uint32_t width, rstd::uint32_t height) -> Result<empty, X11WindowError> {
     if (!window_)
         return Err(X11WindowError::State);
     if (!width || !height || width > 32768 || height > 32768)
         return Err(X11WindowError::InvalidSize);
+    if (parent_)
+        return Ok(empty {}); // The embedder decides the size.
     api().XResizeWindow(display(), window_, width + unsigned(shadow_insets_.left + shadow_insets_.right), height + unsigned(shadow_insets_.top + shadow_insets_.bottom));
     api().XFlush(connection_.display());
     return Ok(empty {});
@@ -325,6 +365,8 @@ auto X11Window::position() const -> Option<Point> {
 
 auto X11Window::set_position(int x, int y) -> Result<empty, X11WindowError> {
     if (!window_)
+        return Err(X11WindowError::State);
+    if (parent_)
         return Err(X11WindowError::State);
     const auto insets = content_insets();
     constexpr auto minimum = -2147483647 - 1;
@@ -725,6 +767,8 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
         if (event.type == ffi::GenericEvent) {
             auto &cookie = event.xcookie;
             if (xi_.enabled() && cookie.extension == xi_.opcode() && api().XGetEventData(display, &cookie)) {
+                if (parent_ && cookie.evtype == ffi::XI_ButtonPress)
+                    focus_embedded(rstd::uint32_t(static_cast<const ffi::XIDeviceEvent *>(cookie.data)->time));
                 xi_.event(cookie.evtype, cookie.data);
                 api().XFreeEventData(display, &cookie);
             }
@@ -735,8 +779,16 @@ auto X11Window::dispatch(bool bounded) -> Result<empty, X11WindowError> {
                 break;
             continue;
         }
+        if (parent_ && event.xany.window == parent_) {
+            if (event.type == ffi::ConfigureNotify && event.xconfigure.width > 0 && event.xconfigure.height > 0 &&
+                (unsigned(event.xconfigure.width) != width_ || unsigned(event.xconfigure.height) != height_))
+                api().XResizeWindow(display, window_, unsigned(event.xconfigure.width), unsigned(event.xconfigure.height));
+            continue;
+        }
         if (event.xany.window != window_)
             continue;
+        if (parent_ && event.type == ffi::ButtonPress)
+            focus_embedded(rstd::uint32_t(event.xbutton.time));
         if (event.type == ffi::ConfigureNotify && event.xconfigure.width > 0 && event.xconfigure.height > 0) {
             displays_.window_changed();
             auto width = rstd::uint32_t(event.xconfigure.width), height = rstd::uint32_t(event.xconfigure.height);
@@ -1036,6 +1088,7 @@ void X11Window::close() {
     if (window_)
         api().XDestroyWindow(connection_.display(), window_);
     window_ = 0;
+    parent_ = 0;
     if (colormap_)
         api().XFreeColormap(display(), colormap_);
     colormap_ = 0;
