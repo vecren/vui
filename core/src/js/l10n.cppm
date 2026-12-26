@@ -15,14 +15,14 @@ auto messages(Engine &vm, MessageBundle bundle, ref<str> locale) -> Root {
         for (auto entry : bundle.entries) {
             cx::require(entry.format && !entry.name.is_empty(), "invalid message descriptor"_str);
             if (!entry.arity) {
-                define(entry.name, Value::String(name(entry.format(locale, {}).as_str())));
+                define(entry.name, vecjs::text(vm.realm, entry.format(locale, {}).as_str()));
                 continue;
             }
-            auto fn = host(vm, entry.name, entry.arity, [entry, locale](Engine &, slice<Value> args) {
+            auto fn = host(vm, entry.name, entry.arity, [entry, locale](Engine &vm, slice<Value> args) {
                 cx::require(args.len() == usize(entry.arity), "wrong message argument count"_str);
-                return Value::String(name(entry.format(locale, args).as_str()));
+                return vecjs::text(vm.realm, entry.format(locale, args).as_str());
             });
-            define(entry.name, fn.value());
+            define(entry.name, fn.get());
         }
     });
 }
@@ -32,22 +32,24 @@ auto use_locale(Engine &vm, slice<Value> args) -> Value {
     cx::require(args.is_empty(), "useLocale expects no arguments"_str);
     auto locale = cx::read_locale(*cx::compiler::context());
     auto object = frozen_record(vm, [&](auto define) {
-        define("messageLocale"_str, Value::String(name(locale.message_locale.as_str())));
-        define("formatLocale"_str, Value::String(name(locale.format_locale.as_str())));
+        define("messageLocale"_str, vecjs::text(vm.realm, locale.message_locale.as_str()));
+        define("formatLocale"_str, vecjs::text(vm.realm, locale.format_locale.as_str()));
         auto rtl = locale.layout_direction == cx::LayoutDirection::RightToLeft;
-        define("layoutDirection"_str, Value::String(name(rtl ? "rtl"_str : "ltr"_str)));
+        define("layoutDirection"_str, vecjs::text(vm.realm, rtl ? "rtl"_str : "ltr"_str));
     });
-    return object.value();
+    return object.get();
 }
 
 auto bind_messages(Engine &vm, MessageBundle bundle) -> vecjs::HostModuleExport {
     cx::require(!bundle.locales.is_empty(), "missing message locales"_str);
     auto id = vm.bundles.len();
     Engine::Bundle stored { bundle, {} };
-    stored.cache.resize(bundle.locales.len(), {});
+    stored.cache.resize_with(bundle.locales.len(), [] {
+        return None<Root>();
+    });
     vm.bundles.push(rstd::move(stored));
     constexpr auto hook = "useMessages"_str;
-    return { name(hook), host(vm, hook, 0, [id](Engine &engine, slice<Value> args) {
+    return { String::make(hook), host(vm, hook, 0, [id](Engine &engine, slice<Value> args) {
                  cx::require(args.is_empty(), "useMessages expects no arguments"_str);
                  auto locale = cx::read_locale(*cx::compiler::context());
                  auto &binding = engine.bundles[id];
@@ -56,7 +58,7 @@ auto bind_messages(Engine &vm, MessageBundle bundle) -> vecjs::HostModuleExport 
                  auto &cached = binding.cache[index];
                  if (!cached)
                      cached = Some(messages(engine, binding.messages, supported[index]));
-                 return cached->value();
+                 return cached->get();
              }) };
 }
 }

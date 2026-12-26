@@ -19,7 +19,7 @@ namespace vui::js::detail {
 namespace {
 struct LazyItems {
     rstd::rc::Rc<Engine> engine;
-    Root items, item, item_key;
+    Stored items, item, item_key;
     rstd::collections::HashMap<Index, cx::ComposeError> failures;
 
     explicit LazyItems(const Props &props)
@@ -27,22 +27,22 @@ struct LazyItems {
           items(engine.get()->pin(props.get("items"_str))),
           item(engine.get()->pin(props.get("item"_str))),
           item_key(engine.get()->pin(props.get("itemKey"_str))) {
-        cx::require(engine.get()->callable(item.value()), "LazyColumn requires an item function"_str);
-        cx::require(item_key.value().is_Undefined() || engine.get()->callable(item_key.value()),
+        cx::require(vecjs::callable(item.get()), "LazyColumn requires an item function"_str);
+        cx::require(item_key.get().is_undefined() || vecjs::callable(item_key.get()),
                     "LazyColumn itemKey must be a function"_str);
     }
 
-    auto invoke(const Root &function, Index index) -> Root {
+    auto invoke(const Stored &function, Index index) -> Root {
         auto &vm = *engine.get();
-        return vm.call(function.value(), { vm.at(items.value(), index), Value::Number(double(index)) });
+        return vm.call(function.get(), { vm.at(items.get(), index), Value::number(double(index)) });
     }
 
     auto describe(Index index) -> cx::LazyItemInfo {
-        if (item_key.value().is_Undefined() || failures.contains_key(index))
+        if (item_key.get().is_undefined() || failures.contains_key(index))
             return {};
         try {
             auto result = invoke(item_key, index);
-            return { .key = Some(engine.get()->key(result.value())) };
+            return { .key = Some(engine.get()->key(result.get())) };
         } catch (cx::ComposeError &failure) {
             // Layout can query metadata outside an evaluation. Report errors when the item is composed.
             failures.insert(Index(index), rstd::move(failure));
@@ -54,14 +54,14 @@ struct LazyItems {
         if (auto failure = failures.get(index))
             cx::fail(cx::ComposeError(**failure), scope.source());
         auto result = invoke(item, index);
-        return engine.get()->render(result.value(), scope);
+        return engine.get()->render(result.get(), scope);
     }
 };
 }
 
 auto lazy_content(const Props &props) -> cx::LazyContent {
     auto items = rstd::rc::make_rc<LazyItems>(props);
-    const auto count = props.engine.get()->length(items->items.value());
+    const auto count = props.engine.get()->length(items->items.get());
     cx::LazyContent content;
     cx::require(content.items(count, [items](cx::CompositionContext &scope, Index index) mutable {
         return items.get()->build(scope, index);
@@ -88,7 +88,7 @@ auto lazy_column(const Props &props) -> cx::Element {
 
 auto with_context_menu(cx::Element value, const Props &props, Value handler, cx::CompositionContext &scope) -> cx::Element {
     auto &vm = *props.engine.get();
-    cx::require(vm.callable(handler), "expected a function for onContextMenu"_str);
+    cx::require(vecjs::callable(handler), "expected a function for onContextMenu"_str);
     auto request = [owner = props.engine.clone(), callback = vm.pin(handler), signal = scope.signal()](
                        const cx::ContextMenuRequest &event) mutable -> bool {
         auto live = signal.upgrade();
@@ -96,15 +96,15 @@ auto with_context_menu(cx::Element value, const Props &props, Value handler, cx:
             return false;
         try {
             auto input = frozen_record(*owner.get(), [&](auto define) {
-                define("x"_str, Value::Number(event.position.x));
-                define("y"_str, Value::Number(event.position.y));
-                define("localX"_str, Value::Number(event.local.x));
-                define("localY"_str, Value::Number(event.local.y));
-                define("keyboard"_str, Value::Boolean(event.keyboard));
+                define("x"_str, Value::number(event.position.x));
+                define("y"_str, Value::number(event.position.y));
+                define("localX"_str, Value::number(event.local.x));
+                define("localY"_str, Value::number(event.local.y));
+                define("keyboard"_str, Value::boolean(event.keyboard));
             });
-            auto result = owner.get()->call(callback.value(), { input.value() });
-            auto answer = result.value();
-            return !answer.is_Boolean() || answer.as_Boolean().value;
+            auto result = owner.get()->call(callback.get(), { input.get() });
+            auto answer = result.get();
+            return answer != Value::boolean(false);
         } catch (cx::ComposeError &failure) {
             failure.stage = cx::ComposeStage::Action;
             live->get()->report(rstd::move(failure));

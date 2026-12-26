@@ -55,7 +55,7 @@ for (const [name, s] of api) {
 }
 components.set("Provider", fields(argument(declared("Local").getProperty("Provider"))))
 
-cpp += '\nvoid validate(const JsString &tag, const NativeProps &props) {\n'
+cpp += '\nvoid validate(ref<str> tag, const NativeProps &props) {\n'
 for (const [name, keys] of components) {
   const local = new Set(keys)
   if (local.has("key")) throw new Error("Reserved JSX key in " + name)
@@ -67,9 +67,9 @@ for (const [name, keys] of components) {
   }
   const args = [JSON.stringify(name) + "_str", local.size ? "{ " + literals([...local]) + " }" : "{}"]
   if (groups.length) args.push("{ " + groups.join(", ") + " }")
-  cpp += '    if (tag.equals_ascii(' + args[0] + '))\n        return props.validate(' + args.join(", ") + ');\n'
+  cpp += '    if (tag == ' + args[0] + ')\n        return props.validate(' + args.join(", ") + ');\n'
 }
-cpp += '    error(rstd::format("unknown JSX tag {}", tag.to_utf8_lossy().as_str()));\n}\n'
+cpp += '    error(rstd::format("unknown JSX tag {}", tag));\n}\n'
 
 function write(file, contents) {
   const full = path.join(root, file)

@@ -14,7 +14,7 @@ export namespace vui::js {
 using PageInputs = vecjs::host::BuildInputs;
 
 struct PageOptions {
-    bool bytecode { vecjs::RunOptions {}.bytecode };
+    bool optimize { true };
     // Only enable when the host guarantees the origin and integrity of the package.
     bool trusted_package {};
     // Borrowed only during file loading, including unsuccessful attempts.
@@ -35,7 +35,6 @@ class Page {
     static auto load_package(slice<u8> bytes, rstd::initializer_list<NativeModule> modules = {}, PageOptions options = {})
         -> Result<Page, String>;
     auto package_stats() const -> vecjs::host::PackageStats;
-    auto bytecode_stats() const -> vecjs::BytecodeStats;
     auto parsed_builtins() const -> usize;
     auto content() const -> compose::Element;
     auto invoke(ref<str> export_name) const -> compose::ComposeResult<empty>;

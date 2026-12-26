@@ -31,44 +31,44 @@ void placement_anchor(const Props &props) {
     fields(props, { "anchor"_str, "gap"_str, "kind"_str, "side"_str, "widthPolicy"_str });
 }
 
-void validate(const JsString &tag, const NativeProps &props) {
-    if (tag.equals_ascii("Row"_str))
+void validate(ref<str> tag, const NativeProps &props) {
+    if (tag == "Row"_str)
         return props.validate("Row"_str, { "align"_str, "arrangement"_str, "children"_str, "gap"_str, "role"_str }, { .root = true });
-    if (tag.equals_ascii("Column"_str))
+    if (tag == "Column"_str)
         return props.validate("Column"_str, { "align"_str, "arrangement"_str, "children"_str, "gap"_str, "role"_str }, { .root = true });
-    if (tag.equals_ascii("Stack"_str))
+    if (tag == "Stack"_str)
         return props.validate("Stack"_str, { "align"_str, "children"_str, "role"_str }, { .root = true });
-    if (tag.equals_ascii("RowItem"_str))
+    if (tag == "RowItem"_str)
         return props.validate("RowItem"_str, { "align"_str, "children"_str, "weight"_str });
-    if (tag.equals_ascii("ColumnItem"_str))
+    if (tag == "ColumnItem"_str)
         return props.validate("ColumnItem"_str, { "align"_str, "children"_str, "weight"_str });
-    if (tag.equals_ascii("StackItem"_str))
+    if (tag == "StackItem"_str)
         return props.validate("StackItem"_str, { "align"_str, "children"_str, "matchParent"_str });
-    if (tag.equals_ascii("WithConstraints"_str))
+    if (tag == "WithConstraints"_str)
         return props.validate("WithConstraints"_str, { "children"_str }, { .root = true });
-    if (tag.equals_ascii("TextField"_str))
+    if (tag == "TextField"_str)
         return props.validate("TextField"_str, { "caretColor"_str, "color"_str, "family"_str, "lineHeight"_str, "placeholderColor"_str, "size"_str }, { .root = true, .editor = true });
-    if (tag.equals_ascii("Svg"_str))
+    if (tag == "Svg"_str)
         return props.validate("Svg"_str, { "color"_str, "picture"_str, "size"_str }, { .root = true });
-    if (tag.equals_ascii("Image"_str))
+    if (tag == "Image"_str)
         return props.validate("Image"_str, { "fit"_str, "source"_str }, { .root = true });
-    if (tag.equals_ascii("ScrollView"_str))
+    if (tag == "ScrollView"_str)
         return props.validate("ScrollView"_str, { "axis"_str, "children"_str, "state"_str, "userScrollEnabled"_str }, { .root = true });
-    if (tag.equals_ascii("PopupHost"_str))
+    if (tag == "PopupHost"_str)
         return props.validate("PopupHost"_str, { "children"_str });
-    if (tag.equals_ascii("Popup"_str))
+    if (tag == "Popup"_str)
         return props.validate("Popup"_str, { "backdropAlpha"_str, "backdropColor"_str, "children"_str, "dismissOnOutsidePress"_str, "dismissOnWindowBlur"_str, "focusFirst"_str, "inset"_str, "modal"_str, "onDismiss"_str, "placement"_str });
-    if (tag.equals_ascii("Text"_str))
+    if (tag == "Text"_str)
         return props.validate("Text"_str, { "bold"_str, "children"_str, "color"_str, "family"_str, "fontWeight"_str, "italic"_str, "lineHeight"_str, "maxLines"_str, "onLink"_str, "overflow"_str, "selectable"_str, "size"_str, "textAlign"_str, "wrap"_str }, { .root = true });
-    if (tag.equals_ascii("Button"_str))
+    if (tag == "Button"_str)
         return props.validate("Button"_str, { "background"_str, "children"_str, "copyText"_str, "enabled"_str, "focusedBackground"_str, "hoveredBackground"_str, "label"_str, "onClick"_str, "onCopyResult"_str, "pressedBackground"_str, "radius"_str, "role"_str }, { .root = true });
-    if (tag.equals_ascii("Slot"_str))
+    if (tag == "Slot"_str)
         return props.validate("Slot"_str, { "children"_str });
-    if (tag.equals_ascii("AnimatedContent"_str))
+    if (tag == "AnimatedContent"_str)
         return props.validate("AnimatedContent"_str, { "children"_str, "durationMs"_str, "onEnd"_str, "target"_str }, { .root = true });
-    if (tag.equals_ascii("LazyColumn"_str))
+    if (tag == "LazyColumn"_str)
         return props.validate("LazyColumn"_str, { "arrangement"_str, "estimatedExtent"_str, "item"_str, "itemKey"_str, "items"_str, "prefetch"_str, "reverseLayout"_str, "spacing"_str, "state"_str, "userScrollEnabled"_str }, { .root = true });
-    if (tag.equals_ascii("Provider"_str))
+    if (tag == "Provider"_str)
         return props.validate("Provider"_str, { "children"_str, "value"_str });
-    error(rstd::format("unknown JSX tag {}", tag.to_utf8_lossy().as_str()));
+    error(rstd::format("unknown JSX tag {}", tag));
 }

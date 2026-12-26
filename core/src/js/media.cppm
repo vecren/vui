@@ -15,7 +15,7 @@ export namespace vui::js::detail {
 auto svg_available(Engine &, slice<Value>) -> Value;
 auto create_svg(Engine &, slice<Value>) -> Value;
 auto create_image(Engine &, slice<Value>) -> Value;
-auto media_element(const JsString &, const Props &) -> cx::Element;
+auto media_element(ref<str>, const Props &) -> cx::Element;
 }
 
 namespace vui::js::detail {
@@ -76,9 +76,9 @@ auto svg_element(const Props &props) -> cx::Element {
 
 auto svg_available(Engine &, slice<Value>) -> Value {
 #if LITO_FEAT_SVG
-    return Value::Boolean(true);
+    return Value::boolean(true);
 #else
-    return Value::Boolean(false);
+    return Value::boolean(false);
 #endif
 }
 
@@ -90,7 +90,7 @@ auto create_svg(Engine &vm, slice<Value> args) -> Value {
     cx::require(document.is_ok(), "invalid SVG source"_str);
     auto picture = svg::prepare(*document);
     cx::require(picture.is_ok(), "unsupported SVG picture"_str);
-    return make_handle(vm, rstd::rc::make_rc<svg::Picture>(picture.unwrap())).value();
+    return vecjs::host::make_handle(vm.realm, rstd::rc::make_rc<svg::Picture>(picture.unwrap())).get();
 #else
     unavailable();
 #endif
@@ -103,31 +103,22 @@ auto create_image(Engine &vm, slice<Value> args) -> Value {
     cx::require(ImageData::validate_dimensions(width, height).is_ok(), "invalid image dimensions"_str);
     auto length = usize(width) * usize(height) * usize(4);
     const auto &pixels = args[usize(2)];
-    cx::require(pixels.is_Object(), "expected Uint8Array pixels"_str);
-    auto id = pixels.as_Object().id;
-    auto &heap = vm.runtime.heap();
-    auto bounds = heap.typed_array_bounds(id);
-    cx::require(bounds.is_ok(), "invalid image pixel buffer"_str);
-    auto view = bounds.unwrap();
-    cx::require(view && !view->out_of_bounds && view->type == vecjs::binary_numeric::ElementType::Uint8,
-                "expected Uint8Array pixels"_str);
-    cx::require(view->length == length, "expected four bytes per pixel"_str);
-    auto copied = heap.copy_bytes(id, length);
-    cx::require(copied && *copied, "cannot copy image pixels"_str);
-    auto image = ImageData::rgba8_srgb_owned(width, height, rstd::bytes::Bytes::from_vec(copied.unwrap().unwrap()));
+    auto copied = vecjs::copy_uint8(vm.realm, pixels, length);
+    cx::require(copied && copied->len() == length, "expected a Uint8Array with four bytes per pixel"_str);
+    auto image = ImageData::rgba8_srgb_owned(width, height, rstd::bytes::Bytes::from_vec(copied.unwrap()));
     cx::require(image.is_ok(), "cannot create image"_str);
-    return make_handle(vm, image.unwrap()).value();
+    return vecjs::host::make_handle(vm.realm, image.unwrap()).get();
 }
 
-auto media_element(const JsString &tag, const Props &props) -> cx::Element {
-    if (tag == name("Svg"_str)) {
+auto media_element(ref<str> tag, const Props &props) -> cx::Element {
+    if (tag == "Svg"_str) {
 #if LITO_FEAT_SVG
         return svg_element(props);
 #else
         unavailable();
 #endif
     }
-    cx::require(tag == name("Image"_str), "unknown media element"_str);
+    cx::require(tag == "Image"_str, "unknown media element"_str);
     auto fit = NativeProps(props).optional<ImageFit, ImageEnums>("fit"_str).unwrap_or(ImageFit::Contain);
     auto image = get_handle<ImageData>(*props.engine.get(), props.get("source"_str), "expected an ImageSource"_str);
     return cx::image(rstd::move(image), fit);

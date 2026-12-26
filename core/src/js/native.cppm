@@ -10,9 +10,28 @@ export namespace vui::js::detail {
 struct Props;
 struct Engine;
 
+// Compose values and callbacks can be copied while their JS references remain live.
+class Stored {
+    vecjs::Root root;
+
+  public:
+    Stored(vecjs::Realm &realm, vecjs::Value value) : root(realm, value) {
+        compose::require(root.exit == vecjs::Exit::Return, "foreign JS reference"_str);
+    }
+    Stored(const Stored &other) {
+        if (other.root.owner)
+            root = vecjs::Root(*other.root.owner, other.get());
+    }
+    Stored(Stored &&) noexcept = default;
+    auto operator=(const Stored &other) -> Stored & { return *this = Stored(other); }
+    auto operator=(Stored &&) noexcept -> Stored & = default;
+    auto get() const -> vecjs::Value { return root.get(); }
+    auto operator==(const Stored &other) const -> bool { return vecjs::same_value(get(), other.get()); }
+};
+
 struct BoundCallback {
     mutable rstd::rc::Rc<Engine> owner;
-    vecjs::Root function;
+    Stored function;
     rstd::rc::Weak<compose::ComposeSignal> signal;
     bool callable;
 
@@ -22,9 +41,9 @@ struct BoundCallback {
     auto operator=(BoundCallback &&) noexcept -> BoundCallback &;
     BoundCallback(BoundCallback &&) noexcept;
     ~BoundCallback();
-    auto runtime() -> vecjs::Runtime &;
+    auto realm() -> vecjs::Realm &;
     auto active() const -> bool;
-    auto checked(Result<vecjs::Execution, vecjs::Diagnostic> result) -> vecjs::Root;
+    auto checked(vecjs::Root result) -> vecjs::Root;
     auto invoke(rstd::initializer_list<vecjs::Value> args) -> compose::ComposeResult<empty>;
     void report(compose::ComposeError error) const;
     auto render(compose::CompositionContext &scope, rstd::initializer_list<vecjs::Value> args) -> compose::Element;
@@ -33,7 +52,7 @@ struct BoundCallback {
         ref<str> path {};
         if constexpr (requires { Policy::path(0); })
             path = Policy::path(0);
-        return checked(vecjs::host::encode_native<T, Policy>(runtime(), value, path));
+        return checked(vecjs::host::encode_native<T, Policy>(realm(), value, path));
     }
 };
 }
@@ -45,8 +64,8 @@ struct PropGroups {
 
 class NativeProps {
     const detail::Props &props_;
-    auto runtime() const -> vecjs::Runtime &;
-    auto read(ref<str> name) const -> vecjs::Execution;
+    auto realm() const -> vecjs::Realm &;
+    auto read(ref<str> name) const -> vecjs::Root;
     auto decode(compose::Modifier *, const vecjs::Value &) const -> compose::Modifier;
     auto decode(compose::NodeRef *, const vecjs::Value &) const -> compose::NodeRef;
     auto decode(compose::LazyState *, const vecjs::Value &) const -> compose::LazyState;
@@ -62,9 +81,9 @@ class NativeProps {
                     return Ok(empty {});
                 try {
                     if constexpr (!sizeof...(Policy) || !sizeof...(A))
-                        return fn.invoke({ fn.template argument<void>(args).value()... });
+                        return fn.invoke({ fn.template argument<void>(args).get()... });
                     else
-                        return fn.invoke({ fn.template argument<Policy>(args).value()... });
+                        return fn.invoke({ fn.template argument<Policy>(args).get()... });
                 } catch (compose::ComposeError &failure) {
                     failure.stage = compose::ComposeStage::Action;
                     return Err(rstd::move(failure));
@@ -86,9 +105,9 @@ class NativeProps {
             if (!fn.callable)
                 return fn.render(scope, {});
             if constexpr (!sizeof...(Policy) || !sizeof...(A))
-                return fn.render(scope, { fn.template argument<void>(args).value()... });
+                return fn.render(scope, { fn.template argument<void>(args).get()... });
             else
-                return fn.render(scope, { fn.template argument<Policy>(args).value()... });
+                return fn.render(scope, { fn.template argument<Policy>(args).get()... });
         };
     }
 
@@ -104,7 +123,7 @@ class NativeProps {
     auto decode_value(ref<str> name, const vecjs::Value &value) const -> T {
         if constexpr (requires { Policy::path(0); })
             name = Policy::path(0);
-        auto decoded = vecjs::host::decode_native<T, Policy>(runtime(), value, name);
+        auto decoded = vecjs::host::decode_native<T, Policy>(realm(), value, name);
         if (decoded.is_err())
             compose::require(false, decoded.unwrap_err().as_str());
         return decoded.unwrap();
@@ -116,17 +135,17 @@ class NativeProps {
     void validate(ref<str> component, rstd::initializer_list<ref<str>> fields, PropGroups groups = {}) const;
     template <class T, class... Policy>
     auto optional(ref<str> name) const -> Option<T> {
-        auto execution = read(name);
-        const auto &value = execution.completion().value();
-        if (!value || value->is_Undefined())
+        auto root = read(name);
+        auto value = root.get();
+        if (value.is_undefined())
             return None<T>();
         auto type = static_cast<T *>(nullptr);
-        if constexpr (requires { bind<Policy...>(type, name, *value); })
-            return Some(bind<Policy...>(type, name, *value));
-        else if constexpr (requires { decode(type, *value); })
-            return Some(decode(type, *value));
+        if constexpr (requires { bind<Policy...>(type, name, value); })
+            return Some(bind<Policy...>(type, name, value));
+        else if constexpr (requires { decode(type, value); })
+            return Some(decode(type, value));
         else
-            return Some(decode_value<T, Policy...>(name, *value));
+            return Some(decode_value<T, Policy...>(name, value));
     }
 
     template <class T, class... Policy>

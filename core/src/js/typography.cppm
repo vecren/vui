@@ -12,7 +12,7 @@ namespace vui::js::detail {
 namespace {
 struct Link {
     Serial id;
-    JsString target;
+    Stored target;
 };
 
 struct Paragraph {
@@ -24,9 +24,9 @@ struct Paragraph {
 
     void append(const Props &p, cx::CompositionContext &scope) {
         auto content = p.get("text"_str);
-        cx::require(content.is_String(), "expected TextRun.text"_str);
+        cx::require(vecjs::as_text(content), "expected TextRun.text"_str);
         const auto first = Index(text.len().to_primitive());
-        text.push_str(content.as_String().value.to_utf8_lossy().as_str());
+        text.push_str(vecjs::as_text(content)->utf8());
         const auto end = Index(text.len().to_primitive());
         if (first == end)
             return;
@@ -35,16 +35,16 @@ struct Paragraph {
         auto bold = values.optional<bool>("bold"_str);
         auto italic = values.optional<bool>("italic"_str);
         Option<Scalar> size;
-        if (!p.get("size"_str).is_Undefined())
+        if (!p.get("size"_str).is_undefined())
             size = Some(p.number("size"_str));
         if (bold || italic || size)
             fonts.push(TextFontSpan { range, bold, italic, size });
-        if (!p.get("color"_str).is_Undefined())
+        if (!p.get("color"_str).is_undefined())
             colors.push(TextColorSpan { range, rgb(p.number("color"_str)) });
         auto link = p.get("link"_str);
-        if (link.is_Undefined())
+        if (link.is_undefined())
             return;
-        cx::require(link.is_String(), "expected TextRun.link"_str);
+        cx::require(vecjs::as_text(link), "expected TextRun.link"_str);
         auto &vm = *p.engine.get();
         auto keys = cx::EffectKeys { cx::StableValue<cx::Key> { vm.key(link) } };
         auto saved = cx::require(scope.remember<Serial>(cx::Key { links.len().to_primitive() }, rstd::move(keys), [&]() -> cx::ComposeResult<Serial> {
@@ -52,7 +52,7 @@ struct Paragraph {
         }));
         auto id = *cx::require(saved.get());
         links.push(TextLinkSpan { range, id });
-        actions.push(Link { id, link.as_String().value });
+        actions.push(Link { id, vm.pin(link) });
     }
 
     auto format(const Props &p) const -> UiTextValue {
@@ -67,9 +67,9 @@ struct Paragraph {
             builder.weight(weight->to_primitive());
         if (auto limit = values.optional<u32>("maxLines"_str))
             builder.max_lines(limit->to_primitive());
-        if (!p.get("lineHeight"_str).is_Undefined())
+        if (!p.get("lineHeight"_str).is_undefined())
             builder.line_height(p.number("lineHeight"_str));
-        if (!p.get("wrap"_str).is_Undefined())
+        if (!p.get("wrap"_str).is_undefined())
             builder.wrap(p.boolean("wrap"_str, true) ? TextWrap::WordOrCharacter : TextWrap::None);
         if (alignment) {
             if (alignment->as_str() == "center"_str)
@@ -115,12 +115,12 @@ auto build(const Props &p, cx::CompositionContext &scope) -> cx::Element {
     auto &vm = *p.engine.get();
     const auto children = p.get("children"_str);
     Paragraph data;
-    if (vm.runtime.heap().is_array(children).unwrap_or(false)) {
+    if (vecjs::is_array(children)) {
         const auto count = vm.length(children);
         cx::require(count <= 65536, "too many text runs"_str);
         for (Index i {}; i < count; ++i) {
             auto run = vm.at(children, i);
-            if (run.is_Object() && !vm.runtime.heap().is_array(run).unwrap_or(false))
+            if (vecjs::as_object(run) && !vecjs::is_array(run))
                 data.append(Props { p.engine.clone(), vm.pin(run) }, scope);
             else
                 data.text.push_str(vm.text(run).as_str());
@@ -137,7 +137,7 @@ auto build(const Props &p, cx::CompositionContext &scope) -> cx::Element {
             for (const auto &entry : *actions)
                 if (id == entry.id) {
                     callback.invoke([&](Engine &vm) {
-                        return vm.pin(Value::String(entry.target));
+                        return entry.target;
                     });
                     return;
                 }
@@ -150,7 +150,7 @@ struct TextTag {};
 }
 
 export auto styled_text(Props props, cx::CallIdentity identity, cx::CompositionContext &scope) -> cx::Element {
-    if (props.boolean("selectable"_str, false) || props.get("children"_str).is_Object())
+    if (props.boolean("selectable"_str, false) || vecjs::as_object(props.get("children"_str)))
         return cx::component<TextTag>(rstd::move(identity), [props = rstd::move(props)](cx::CompositionContext &scope) {
             return at_site(props.site, [&] {
                 return NativeProps(props).bind_root(build(props, scope), scope);

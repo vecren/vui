@@ -32,10 +32,10 @@ auto index_arg(const Value &value) -> Index {
 }
 
 auto number_arg(slice<Value> args, usize at, Scalar fallback) -> Scalar {
-    if (at >= args.len() || args[at].is_Undefined())
+    if (at >= args.len() || args[at].is_undefined())
         return fallback;
-    cx::require(args[at].is_Number() && finite(args[at].as_Number().value), "expected a finite number"_str);
-    return args[at].as_Number().value;
+    cx::require(args[at].is_number() && finite(args[at].as_number()), "expected a finite number"_str);
+    return args[at].as_number();
 }
 
 auto duration(slice<Value> args, usize at) -> Serial {
@@ -46,7 +46,7 @@ auto duration(slice<Value> args, usize at) -> Serial {
 
 void require_scroll(slice<Value> args) {
     cx::require(!cx::compiler::current(), "cannot scroll while composing"_str);
-    cx::require(!args.is_empty() && !args[usize()].is_Undefined(), "missing scroll target"_str);
+    cx::require(!args.is_empty() && !args[usize()].is_undefined(), "missing scroll target"_str);
 }
 
 auto viewport(Engine &vm, const Value &self) -> cx::ScrollState & {
@@ -55,10 +55,10 @@ auto viewport(Engine &vm, const Value &self) -> cx::ScrollState & {
 
 void boundaries(Engine &vm, const Root &object, auto read) {
     handle_property(vm, object, "canScrollForward"_str, [read](Engine &vm, const Value &self, slice<Value>) {
-        return Value::Boolean(read(vm, self).can_scroll_forward);
+        return Value::boolean(read(vm, self).can_scroll_forward);
     });
     handle_property(vm, object, "canScrollBackward"_str, [read](Engine &vm, const Value &self, slice<Value>) {
-        return Value::Boolean(read(vm, self).can_scroll_backward);
+        return Value::boolean(read(vm, self).can_scroll_backward);
     });
 }
 }
@@ -67,34 +67,34 @@ void boundaries(Engine &vm, const Root &object, auto read) {
 export namespace vui::js::detail {
 auto create_lazy_state(Engine &vm, slice<Value> args) -> Value {
     cx::require(args.is_empty(), "createLazyState expects no arguments"_str);
-    auto object = make_handle(vm, cx::LazyState {});
+    auto object = vecjs::host::make_handle(vm.realm, cx::LazyState {});
     boundaries(vm, object, [](Engine &vm, const Value &self) {
         return observe(cx::require(lazy(vm, self).scroll_availability_value(), cx::state_error));
     });
     handle_property(vm, object, "firstVisibleIndex"_str, [](Engine &vm, const Value &self, slice<Value>) {
-        return Value::Number(observe(cx::require(lazy(vm, self).first_visible_index_value(), cx::state_error)));
+        return Value::number(observe(cx::require(lazy(vm, self).first_visible_index_value(), cx::state_error)));
     });
     handle_property(vm, object, "firstVisibleOffset"_str, [](Engine &vm, const Value &self, slice<Value>) {
-        return Value::Number(layout(lazy(vm, self)).first_visible_offset);
+        return Value::number(layout(lazy(vm, self)).first_visible_offset);
     });
     handle_property(vm, object, "lastVisibleIndex"_str, [](Engine &vm, const Value &self, slice<Value>) {
         auto info = layout(lazy(vm, self));
         double last = -1;
         for (const auto &item : info.visible_items())
             last = rstd::cmp::max(last, double(item.index));
-        return Value::Number(last);
+        return Value::number(last);
     });
     handle_property(vm, object, "itemCount"_str, [](Engine &vm, const Value &self, slice<Value>) {
-        return Value::Number(layout(lazy(vm, self)).item_count);
+        return Value::number(layout(lazy(vm, self)).item_count);
     });
     handle_method(vm, object, "nearEnd"_str, 0, [](Engine &vm, const Value &self, slice<Value> args) {
-        auto remaining = args.is_empty() || args[usize()].is_Undefined() ? 0 : index_arg(args[usize()]);
+        auto remaining = args.is_empty() || args[usize()].is_undefined() ? 0 : index_arg(args[usize()]);
         auto &list = lazy(vm, self);
         if (!cx::compiler::current()) {
             auto current = list.current_layout_info();
-            return Value::Boolean(current && current->near_end(remaining));
+            return Value::boolean(current && current->near_end(remaining));
         }
-        return Value::Boolean(layout(list).near_end(remaining));
+        return Value::boolean(layout(list).near_end(remaining));
     });
     for (bool animate : { false, true }) {
         handle_method(vm, object, animate ? "animateScrollToItem"_str : "scrollToItem"_str, 1, [animate](Engine &vm, const Value &self, slice<Value> args) {
@@ -106,23 +106,23 @@ auto create_lazy_state(Engine &vm, slice<Value> args) -> Value {
             auto result = ns ? list.animate_scroll_to_item(index, offset, ns)
                              : list.request_scroll_to_item(index, offset);
             cx::require(result.is_ok(), "invalid LazyColumn scroll target"_str);
-            return Value {};
+            return Value::undefined();
         });
     }
-    return object.value();
+    return object.get();
 }
 
 auto create_scroll_state(Engine &vm, slice<Value> args) -> Value {
     cx::require(args.is_empty(), "createScrollState expects no arguments"_str);
-    auto object = make_handle(vm, cx::ScrollState {});
+    auto object = vecjs::host::make_handle(vm.realm, cx::ScrollState {});
     boundaries(vm, object, [](Engine &vm, const Value &self) {
         return observe(cx::require(viewport(vm, self).scroll_availability_value(), cx::state_error));
     });
     handle_property(vm, object, "offset"_str, [](Engine &vm, const Value &self, slice<Value>) {
-        return Value::Number(observe(cx::require(viewport(vm, self).position_value(), cx::state_error)).offset);
+        return Value::number(observe(cx::require(viewport(vm, self).position_value(), cx::state_error)).offset);
     });
     handle_property(vm, object, "maxOffset"_str, [](Engine &vm, const Value &self, slice<Value>) {
-        return Value::Number(observe(cx::require(viewport(vm, self).position_value(), cx::state_error)).maximum);
+        return Value::number(observe(cx::require(viewport(vm, self).position_value(), cx::state_error)).maximum);
     });
     for (bool animate : { false, true }) {
         handle_method(vm, object, animate ? "animateScrollTo"_str : "scrollTo"_str, 1, [animate](Engine &vm, const Value &self, slice<Value> args) {
@@ -132,10 +132,10 @@ auto create_scroll_state(Engine &vm, slice<Value> args) -> Value {
             auto &view = viewport(vm, self);
             auto result = ns ? view.animate_scroll_to(value, ns) : view.scroll_to(value);
             cx::require(result.is_ok(), "cannot scroll this ScrollView"_str);
-            return Value {};
+            return Value::undefined();
         });
     }
-    return object.value();
+    return object.get();
 }
 
 auto scroll_view(cx::Element child, const Props &props) -> cx::Element {

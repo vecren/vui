@@ -11,20 +11,20 @@ using rstd::rc::Weak;
 namespace vui::js::detail {
 namespace {
 struct DragEvent {
-    Root data;
+    Stored data;
     Point origin, position;
 
     void send(const Callback &handler, Point local, bool dropped = false) const {
         handler.invoke([&](Engine &vm) {
             return frozen_record(vm, [&](auto define) {
-                define("data"_str, data.value());
-                define("x"_str, Value::Number(position.x));
-                define("y"_str, Value::Number(position.y));
-                define("localX"_str, Value::Number(local.x));
-                define("localY"_str, Value::Number(local.y));
-                define("startX"_str, Value::Number(origin.x));
-                define("startY"_str, Value::Number(origin.y));
-                define("dropped"_str, Value::Boolean(dropped));
+                define("data"_str, data.get());
+                define("x"_str, Value::number(position.x));
+                define("y"_str, Value::number(position.y));
+                define("localX"_str, Value::number(local.x));
+                define("localY"_str, Value::number(local.y));
+                define("startX"_str, Value::number(origin.x));
+                define("startY"_str, Value::number(origin.y));
+                define("dropped"_str, Value::boolean(dropped));
             });
         });
     }
@@ -105,7 +105,7 @@ auto hit_target(UiSession &session, const Engine &vm, Point position) -> DropHit
 
 struct DragHandlers {
     Rc<Engine> owner;
-    Root data;
+    Stored data;
     Option<Callback> start, move, end, cancel;
 };
 
@@ -265,17 +265,17 @@ struct DragSource {
 export namespace vui::js::detail {
 auto with_drag(cx::Element value, const Props &props, cx::CompositionContext &scope) -> cx::Element {
     auto handler = [&](ref<str> key) -> Option<Callback> {
-        return props.get(key).is_Undefined() ? None<Callback>() : Some(Callback(props, key, scope));
+        return props.get(key).is_undefined() ? None<Callback>() : Some(Callback(props, key, scope));
     };
-    const auto drop = !props.get("onDrop"_str).is_Undefined();
+    const auto drop = !props.get("onDrop"_str).is_undefined();
     auto data = props.get("dragData"_str);
-    if ((!drop && data.is_Undefined()) || !props.boolean("enabled"_str, true))
+    if ((!drop && data.is_undefined()) || !props.boolean("enabled"_str, true))
         return value;
     if (drop) {
         DropHandlers callbacks { Callback(props, "onDrop"_str, scope), handler("onDragEnter"_str), handler("onDragOver"_str), handler("onDragLeave"_str) };
         value = rstd::move(value).behavior(DropTarget { rstd::rc::make_rc<DropHandlers>(rstd::move(callbacks)) });
     }
-    if (!data.is_Undefined()) {
+    if (!data.is_undefined()) {
         DragHandlers callbacks { props.engine.clone(), props.engine.get()->pin(data), handler("onDragStart"_str), handler("onDragMove"_str), handler("onDragEnd"_str), handler("onDragCancel"_str) };
         value = rstd::move(value).behavior(DragSource { rstd::rc::make_rc<DragHandlers>(rstd::move(callbacks)) });
     }

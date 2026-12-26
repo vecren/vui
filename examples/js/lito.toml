@@ -11,14 +11,11 @@ link-stdlib = false
 [features.bundle]
 default = false
 
-[build-tools.vecjs]
-path = "vecjs"
-condition = "feature.bundle"
-
 [usage]
 options = ["-Wall", "-Wextra", "-Wno-missing-field-initializers"]
 
 [dependencies]
+vecjs-host = { version = "0.1.3", usage = "tool", condition = "feature.bundle" }
 vui-examples = { workspace = true }
 vui = { workspace = true, features = ["js"] }
 rstd-std = { workspace = true }

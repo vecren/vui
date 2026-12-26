@@ -7,9 +7,9 @@ export namespace vui::jsx {
 inline constexpr auto runtime_name = "vui/jsx-runtime"_str;
 inline constexpr auto runtime = R"JS(
     const tags = new WeakMap()
-    export function native(name, token) {
+    export function native(name, token, onDeclare) {
         const component = props => jsx(component, props, 0)
-        tags.set(component, { name, token })
+        tags.set(component, { name, token, onDeclare })
         return component
     }
     export function jsx(type, props, site) {
@@ -21,6 +21,7 @@ inline constexpr auto runtime = R"JS(
             element.props = values
         }
         if (native?.token !== undefined) element.token = native.token
+        if (native?.onDeclare !== undefined) native.onDeclare(element.props)
         return element
     }
 )JS"_str;

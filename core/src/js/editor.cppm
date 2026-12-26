@@ -36,7 +36,7 @@ void require_action() {
 }
 
 auto unsigned_number(const Value &value, Index fallback = 0) -> Index {
-    return value.is_Undefined() ? fallback : require_native(vecjs::host::decode_native<u32>(value)).to_primitive();
+    return value.is_undefined() ? fallback : require_native(vecjs::host::decode_native<u32>(value)).to_primitive();
 }
 
 // Selection in JS indexes UTF-16, while TextEdit validates UTF-8 grapheme boundaries.
@@ -62,11 +62,11 @@ auto selection_offsets(ref<str> text, TextSelection selection, bool to_bytes) ->
 auto text_property(Engine &vm, const Value &self, slice<Value> args) -> Value {
     auto &field = editor(vm, self);
     if (args.is_empty())
-        return Value::String(name(field.snapshot().text.text()));
+        return vecjs::text(vm.realm, field.snapshot().text.text());
     require_action();
     auto value = require_native(vecjs::host::decode_native<String>(args[usize()]));
     cx::require(field.edit.set_text(value.as_str()).is_ok(), "invalid TextField text"_str);
-    return {};
+    return Value::undefined();
 }
 
 auto selection_property(Engine &vm, const Value &self, slice<Value> args) -> Value {
@@ -75,31 +75,31 @@ auto selection_property(Engine &vm, const Value &self, slice<Value> args) -> Val
     if (args.is_empty()) {
         auto selection = selection_offsets(state.text.text(), state.selection, false);
         auto object = frozen_record(vm, [&](auto define) {
-            define("anchor"_str, Value::Number(selection.anchor));
-            define("cursor"_str, Value::Number(selection.cursor));
+            define("anchor"_str, Value::number(selection.anchor));
+            define("cursor"_str, Value::number(selection.cursor));
         });
-        return object.value();
+        return object.get();
     }
     require_action();
     auto offset = [&](ref<str> property) {
-        auto value = vm.field(args[usize()], name(property));
+        auto value = vm.field(args[usize()], property);
         return require_native(vecjs::host::decode_native<u32>(value)).to_primitive();
     };
     auto selection = selection_offsets(state.text.text(), { offset("anchor"_str), offset("cursor"_str) }, true);
     cx::require(field.edit.select(selection).is_ok(), "selection must be on grapheme boundaries"_str);
-    return {};
+    return Value::undefined();
 }
 
 auto handler(const Props &props, cx::CompositionContext &scope, ref<str> property, bool with_text)
     -> cx::OptionalAction<void(const TextEditState &)> {
     auto function = props.get(property);
-    if (function.is_Undefined())
+    if (function.is_undefined())
         return {};
     return [callback = BoundCallback(props, property, rstd::move(function), false, scope), with_text](
                const TextEditState &value) mutable {
         if (!callback.active())
             return;
-        auto result = with_text ? callback.invoke({ Value::String(name(value.text.text())) }) : callback.invoke({});
+        auto result = with_text ? callback.invoke({ vecjs::text(callback.realm(), value.text.text()) }) : callback.invoke({});
         if (result.is_err())
             callback.report(result.unwrap_err());
     };
@@ -111,11 +111,11 @@ export namespace vui::js::detail {
 auto create_text_field_state(Engine &vm, slice<Value> args) -> Value {
     cx::require(args.len() <= usize(2), "createTextFieldState expects initial text and options"_str);
     String initial;
-    if (!args.is_empty() && !args[usize()].is_Undefined())
+    if (!args.is_empty() && !args[usize()].is_undefined())
         initial = require_native(vecjs::host::decode_native<String>(args[usize()]));
     TextEditOptions options;
     bool secure = false;
-    if (args.len() == usize(2) && !args[usize(1)].is_Undefined()) {
+    if (args.len() == usize(2) && !args[usize(1)].is_undefined()) {
         Props props { vm.weak.upgrade().unwrap(), vm.pin(args[usize(1)]) };
         options.single_line = !props.boolean("multiline"_str, false);
         secure = props.boolean("secure"_str, false);
@@ -125,22 +125,22 @@ auto create_text_field_state(Engine &vm, slice<Value> args) -> Value {
     }
     auto edit = TextEdit::create(initial.as_str(), options);
     cx::require(edit.is_ok(), "invalid TextField initial text or history limit"_str);
-    auto object = make_handle(vm, Editor { edit.unwrap(), secure, {} });
+    auto object = vecjs::host::make_handle(vm.realm, Editor { edit.unwrap(), secure, {} });
     handle_property(vm, object, "text"_str, text_property, true);
     handle_property(vm, object, "selection"_str, selection_property, true);
     handle_property(vm, object, "composing"_str, [](Engine &vm, const Value &self, slice<Value>) {
-        return Value::Boolean(editor(vm, self).snapshot().composing);
+        return Value::boolean(editor(vm, self).snapshot().composing);
     });
     handle_method(vm, object, "requestFocus"_str, 0, [](Engine &vm, const Value &self, slice<Value>) {
         require_action();
-        return Value::Boolean(editor(vm, self).focus.request_focus().is_ok());
+        return Value::boolean(editor(vm, self).focus.request_focus().is_ok());
     });
     handle_method(vm, object, "selectAll"_str, 0, [](Engine &vm, const Value &self, slice<Value>) {
         require_action();
         cx::require(editor(vm, self).edit.select_all().is_ok(), "cannot select TextField text"_str);
-        return Value {};
+        return Value::undefined();
     });
-    return object.value();
+    return object.get();
 }
 
 }

@@ -7,13 +7,6 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::js::detail {
-void Engine::sweep_handles() {
-    handles.retain([&](const auto &, const auto &entry) {
-        return runtime.heap().host_object_id(Value::Object(entry.object), handle_brand).is_some();
-    });
-    new_handles = 0;
-}
-
 auto rgb(Scalar n) -> Color {
     cx::require(n >= 0 && n <= 0xffffff && Scalar(unsigned(n)) == n, "expected a 24-bit RGB color"_str);
     const auto color = unsigned(n);
@@ -21,7 +14,7 @@ auto rgb(Scalar n) -> Color {
 }
 
 auto prop_color(const Props &props, ref<str> key, Color fallback) -> Color {
-    if (props.get(key).is_Undefined())
+    if (props.get(key).is_undefined())
         return fallback;
     return rgb(props.number(key));
 }
@@ -32,61 +25,47 @@ auto prop_color(const Props &props, ref<str> key, Color fallback) -> Color {
     cx::fail(rstd::move(failure));
 }
 
-[[noreturn]] void diagnostic(const vecjs::Diagnostic &failure) {
-    if (failure.source) {
-        auto pos = failure.source->position(failure.span.begin);
-        error(rstd::format("{}:{}:{} {}", failure.source->name(), pos.line, pos.column, failure.message));
-    }
-    error(String::make(failure.message));
-}
-
-auto Engine::pin(Value value) -> Root {
-    auto result = runtime.heap().root(rstd::move(value));
-    cx::require(result.is_ok(), "invalid JS reference"_str);
-    return result.unwrap();
-}
-
-auto Engine::field(const Value &object, const JsString &property) -> Value {
-    cx::require(object.is_Object(), "expected an object"_str);
-    auto entry = runtime.heap().own_property(object.as_Object().id, property);
-    cx::require(entry.is_ok(), "expected a plain object"_str);
-    auto data = entry.unwrap();
-    cx::require(!data || !data->accessor, "expected a data property"_str);
-    return data ? data->value : Value {};
+auto Engine::field(Value object, ref<str> property) -> Value {
+    auto target = vecjs::as_object(object);
+    cx::require(target != nullptr, "expected an object"_str);
+    vecjs::Descriptor entry;
+    if (!vecjs::own_descriptor(realm, target, property, entry))
+        return Value::undefined();
+    cx::require(!entry.accessor, "expected a data property"_str);
+    return entry.value;
 }
 
 auto Engine::length(Value array) -> Index {
-    cx::require(runtime.heap().is_array(array).unwrap_or(false), "expected an array"_str);
-    auto size = field(array, name("length"_str));
-    cx::require(size.is_Number(), "expected an array length"_str);
-    return Index(size.as_Number().value);
+    cx::require(vecjs::is_array(array), "expected an array"_str);
+    return Index(field(array, "length"_str).as_number());
 }
 
 auto Engine::at(Value array, Index index) -> Value {
-    return field(array, vecjs::number::to_string(index));
+    auto target = vecjs::as_object(array);
+    cx::require(target && vecjs::is_array(array), "expected an array"_str);
+    vecjs::Descriptor entry;
+    if (!vecjs::own_index(*target, index, entry))
+        return Value::undefined();
+    cx::require(!entry.accessor, "expected a data property"_str);
+    return entry.value;
 }
 
 auto Engine::key(Value value) -> cx::Key {
-    if (value.is_String()) {
-        auto &key = value.as_String().value;
-        cx::require(key.is_well_formed(), "invalid string key"_str);
-        return cx::Key { key.to_utf8_lossy().as_str() };
+    if (auto key = vecjs::as_text(value)) {
+        cx::require(!key->unpaired, "invalid string key"_str);
+        return cx::Key { key->utf8() };
     }
-    cx::require(value.is_Number(), "expected a string or numeric key"_str);
-    const auto number = value.as_Number().value;
+    cx::require(value.is_number(), "expected a string or numeric key"_str);
+    const auto number = value.as_number();
     cx::require(number >= -9007199254740991. && number <= 9007199254740991. &&
                     double(rstd::int64_t(number)) == number,
                 "expected a safe integer key"_str);
     return cx::Key { Serial(rstd::int64_t(number)) };
 }
 
-auto Engine::callable(Value value) -> bool {
-    return runtime.heap().is_callable(value).unwrap_or(false);
-}
-
 auto Engine::local(Value id) -> cx::CompositionLocal<Option<Stored>> & {
-    cx::require(id.is_Number(), "invalid composition local"_str);
-    auto index = id.as_Number().value;
+    cx::require(id.is_number(), "invalid composition local"_str);
+    auto index = id.as_number();
     cx::require(index >= 0 && index < double(locals.len().to_primitive()) &&
                     double(Index(index)) == index,
                 "unknown composition local"_str);
@@ -94,26 +73,18 @@ auto Engine::local(Value id) -> cx::CompositionLocal<Option<Stored>> & {
 }
 
 auto Engine::resolve(ref<str> symbol) -> Root {
-    cx::require(!closed && linked.is_some(), "page is closed"_str);
-    auto read = runtime.read_module_graph_export(*linked, name(symbol));
-    if (read.is_err())
-        diagnostic(read.unwrap_err());
-    auto result = read.unwrap();
-    return pin(checked(result, "module export unavailable"_str));
+    cx::require(!closed, "page is closed"_str);
+    auto result = loader.read_export(symbol);
+    check(result, "module export unavailable"_str);
+    return result;
 }
 
 auto Engine::call(Value function, rstd::initializer_list<Value> args) -> Root {
     cx::require(!closed, "page is closed"_str);
-    cx::require(callable(function), "expected a JS function"_str);
-    auto called = runtime.call(function, {}, slice<Value>::from_raw_parts(args.begin(), usize(args.size())), run_options);
-    if (called.is_err()) {
-        auto failure = called.unwrap_err();
-        if (failure.is_Diagnostic())
-            diagnostic(failure.as_Diagnostic().error);
-        error(String::make("invalid JS callback"_str));
-    }
-    auto execution = called.unwrap();
-    return pin(checked(execution, "JS callback threw"_str));
+    cx::require(vecjs::callable(function), "expected a JS function"_str);
+    auto result = vecjs::call(realm, function, Value::undefined(), args.begin(), args.size());
+    check(result, "JS callback threw"_str);
+    return result;
 }
 
 auto Engine::call_action(Value function, rstd::initializer_list<Value> args) -> cx::ComposeResult<empty> {
@@ -126,30 +97,31 @@ auto Engine::call_action(Value function, rstd::initializer_list<Value> args) -> 
     }
 }
 
-auto Engine::checked(const vecjs::Execution &execution, ref<str> operation) -> Value {
-    auto &completion = execution.completion();
-    auto result = completion.value() ? *completion.value() : Value {};
-    if (completion.abrupt()) {
-        if (result.is_Object()) {
-            auto message = runtime.heap().own_data_property(result.as_Object().id, name("message"_str));
-            if (message.is_ok() && *message)
-                result = (*message)->value;
-        }
-        if (result.is_String())
-            error(result.as_String().value.to_utf8_lossy());
-        error(String::make(operation));
+void Engine::check(const Root &result, ref<str> operation) {
+    if (result.exit == vecjs::Exit::Return)
+        return;
+    auto value = result.get();
+    if (auto object = vecjs::as_object(value)) {
+        vecjs::Descriptor message;
+        if (vecjs::own_descriptor(realm, object, "message"_str, message) && !message.accessor)
+            value = message.value;
     }
-    return result;
+    if (auto text = vecjs::as_text(value))
+        error(String::make(text->utf8()));
+    error(String::make(operation));
 }
 
 auto Engine::text(Value value, unsigned depth) -> String {
     cx::require(depth < 128, "text children are too deeply nested"_str);
-    if (absent(value) || value.is_Boolean())
+    if (vecjs::nullish(value) || vecjs::is_boolean(value))
         return {};
-    if (value.is_String())
-        return value.as_String().value.to_utf8_lossy();
-    if (value.is_Number())
-        return vecjs::number::to_string(value.as_Number().value).to_utf8_lossy();
+    if (auto string = vecjs::as_text(value))
+        return String::make(string->utf8());
+    if (value.is_number()) {
+        Root converted(realm, vecjs::host_string(realm, value));
+        check(converted, "cannot format number"_str);
+        return String::make(vecjs::as_text(converted.get())->utf8());
+    }
     auto count = length(value);
     cx::require(count <= 65536, "too many text children"_str);
     String label;
@@ -159,44 +131,43 @@ auto Engine::text(Value value, unsigned depth) -> String {
 }
 
 auto Props::get(ref<str> property) const -> Value {
-    return engine.get()->field(values.value(), name(property));
+    return engine.get()->field(values.get(), property);
 }
 
 auto Props::number(ref<str> property, Scalar fallback) const -> Scalar {
     auto value = get(property);
-    if (value.is_Undefined())
+    if (value.is_undefined())
         return fallback;
-    cx::require(value.is_Number() && finite(Scalar(value.as_Number().value)) && value.as_Number().value >= 0,
+    cx::require(value.is_number() && finite(Scalar(value.as_number())) && value.as_number() >= 0,
                 "expected a nonnegative dimension"_str);
-    return Scalar(value.as_Number().value);
+    return Scalar(value.as_number());
 }
 
 auto Props::boolean(ref<str> property, bool fallback) const -> bool {
     auto value = get(property);
-    if (value.is_Undefined())
+    if (value.is_undefined())
         return fallback;
     return require_native(vecjs::host::decode_native<bool>(value));
 }
 
 auto Props::label() const -> String {
     auto label = get("label"_str);
-    return engine.get()->text(label.is_Undefined() ? get("children"_str) : label);
+    return engine.get()->text(label.is_undefined() ? get("children"_str) : label);
 }
 
 }
 
 namespace vui::js {
-auto NativeProps::runtime() const -> vecjs::Runtime & { return props_.engine.get()->runtime; }
-auto NativeProps::read(ref<str> name) const -> vecjs::Execution {
+auto NativeProps::realm() const -> vecjs::Realm & { return props_.engine.get()->realm; }
+auto NativeProps::read(ref<str> name) const -> vecjs::Root {
     auto &engine = *props_.engine.get();
     compose::require(!engine.closed, "page is closed"_str);
-    auto result = runtime().get(props_.values.value(), detail::name(name));
-    if (result.is_err())
-        detail::diagnostic(result.unwrap_err());
-    auto execution = result.unwrap();
-    if (execution.completion().abrupt())
-        engine.checked(execution, rstd::format("getter for {} threw", name).as_str());
-    return execution;
+    auto object = vecjs::as_object(props_.values.get());
+    compose::require(object != nullptr, "expected props object"_str);
+    vecjs::Root result(realm(), vecjs::get(realm(), object, name));
+    if (result.exit != vecjs::Exit::Return)
+        engine.check(result, rstd::format("getter for {} threw", name).as_str());
+    return result;
 }
 auto NativeProps::decode(compose::NodeRef *, const vecjs::Value &value) const -> compose::NodeRef {
     return detail::get_handle<compose::NodeRef>(*props_.engine.get(), value, "invalid nodeRef"_str);
@@ -209,7 +180,7 @@ auto NativeProps::decode(compose::ScrollState *, const vecjs::Value &value) cons
 }
 detail::BoundCallback::BoundCallback(const Props &props, ref<str> name, vecjs::Value value, bool content, compose::CompositionContext &scope)
     : owner(props.engine.clone()), function(owner.get()->pin(rstd::move(value))), signal(scope.signal()),
-      callable(owner.get()->callable(function.value())) {
+      callable(vecjs::callable(function.get())) {
     if (!content && !callable)
         error(rstd::format("expected a function for {}", name));
 }
@@ -218,18 +189,17 @@ detail::BoundCallback::BoundCallback(BoundCallback &&) noexcept = default;
 auto detail::BoundCallback::operator=(const BoundCallback &) -> BoundCallback & = default;
 auto detail::BoundCallback::operator=(BoundCallback &&) noexcept -> BoundCallback & = default;
 detail::BoundCallback::~BoundCallback() = default;
-auto detail::BoundCallback::runtime() -> vecjs::Runtime & { return owner.get()->runtime; }
+auto detail::BoundCallback::realm() -> vecjs::Realm & { return owner.get()->realm; }
 auto detail::BoundCallback::active() const -> bool {
     auto live = signal.upgrade();
     return live && !live->get()->closed && !owner->closed;
 }
-auto detail::BoundCallback::checked(Result<vecjs::Execution, vecjs::Diagnostic> result) -> vecjs::Root {
-    if (result.is_err())
-        detail::diagnostic(result.unwrap_err());
-    return owner.get()->pin(owner.get()->checked(*result, "cannot encode callback argument"_str));
+auto detail::BoundCallback::checked(vecjs::Root result) -> vecjs::Root {
+    owner.get()->check(result, "cannot encode callback argument"_str);
+    return result;
 }
 auto detail::BoundCallback::invoke(rstd::initializer_list<vecjs::Value> args) -> compose::ComposeResult<empty> {
-    return owner.get()->call_action(function.value(), args);
+    return owner.get()->call_action(function.get(), args);
 }
 void detail::BoundCallback::report(compose::ComposeError error) const {
     if (auto live = signal.upgrade(); live && !live->get()->closed)
@@ -239,11 +209,11 @@ auto detail::BoundCallback::render(compose::CompositionContext &scope, rstd::ini
     -> compose::Element {
     auto &vm = *owner.get();
     if (!callable)
-        return vm.render(function.value(), scope);
-    auto result = vm.call(function.value(), args);
-    return vm.render(result.value(), scope);
+        return vm.render(function.get(), scope);
+    auto result = vm.call(function.get(), args);
+    return vm.render(result.get(), scope);
 }
-auto NativeProps::has(ref<str> name) const -> bool { return !props_.get(name).is_Undefined(); }
+auto NativeProps::has(ref<str> name) const -> bool { return !props_.get(name).is_undefined(); }
 auto NativeProps::string(ref<str> name) const -> String {
     return detail::require_native(vecjs::host::decode_native<String>(props_.get(name)));
 }
@@ -255,10 +225,10 @@ auto NativeProps::text(ref<str> name) const -> String {
 }
 auto NativeProps::number(ref<str> name, Scalar fallback) const -> Scalar {
     auto value = props_.get(name);
-    if (value.is_Undefined())
+    if (value.is_undefined())
         return fallback;
-    compose::require(value.is_Number() && finite(value.as_Number().value), "expected a finite number"_str);
-    return value.as_Number().value;
+    compose::require(value.is_number() && finite(value.as_number()), "expected a finite number"_str);
+    return value.as_number();
 }
 auto NativeProps::boolean(ref<str> name, bool fallback) const -> bool { return props_.boolean(name, fallback); }
 auto NativeProps::action(ref<str> name) const -> compose::Action<compose::ComposeResult<empty>()> {

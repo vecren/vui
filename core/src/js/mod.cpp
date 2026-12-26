@@ -20,16 +20,15 @@ auto Page::load_with(ref<rstd::path::Path> path, rstd::initializer_list<NativeMo
     auto file = detail::FileModuleLoader::canonical_path(path);
     if (!file)
         return Err(String::make("page file not found"_str));
-    auto engine = rstd::rc::make_rc<detail::Engine>(detail::FileModuleLoader::parent_directory(*file),
-                                                    vecjs::RunOptions { .bytecode = options.bytecode },
-                                                    options.inputs);
+    auto directory = detail::FileModuleLoader::parent_directory(file->as_str());
+    auto engine = rstd::rc::make_rc<detail::Engine>(options.optimize, directory.as_str(), options.inputs);
     return initialize(rstd::move(engine), modules, options, [path](auto &loader, bool trusted) {
         return loader.load_entry(path, trusted);
     });
 }
 
 auto Page::load_package(slice<u8> bytes, rstd::initializer_list<NativeModule> modules, PageOptions options) -> Result<Page, String> {
-    auto engine = rstd::rc::make_rc<detail::Engine>(vecjs::RunOptions { .bytecode = options.bytecode });
+    auto engine = rstd::rc::make_rc<detail::Engine>(options.optimize);
     return initialize(rstd::move(engine), modules, options, [bytes](auto &loader, bool trusted) {
         return loader.load_package(bytes, trusted);
     });
@@ -43,7 +42,9 @@ auto Page::initialize(rstd::rc::Rc<detail::Engine> engine, rstd::initializer_lis
         auto &loader = engine.get()->loader;
         auto loaded = load(loader, options.trusted_package);
         loader.detach_inputs();
-        engine.get()->evaluate(rstd::move(loaded), options.trusted_package);
+        if (loaded.is_err())
+            return Err(loaded.unwrap_err());
+        engine.get()->evaluate();
         return Ok(Page(rstd::move(engine)));
     } catch (compose::ComposeError &failure) {
         return Err(rstd::move(failure.operation));
@@ -51,20 +52,18 @@ auto Page::initialize(rstd::rc::Rc<detail::Engine> engine, rstd::initializer_lis
 }
 
 auto Page::package_stats() const -> vecjs::host::PackageStats { return engine_->loader.package_stats(); }
-auto Page::bytecode_stats() const -> vecjs::BytecodeStats { return engine_->runtime.bytecode_stats(); }
 auto Page::parsed_builtins() const -> usize { return engine_->parsed_builtins; }
 
 auto Page::content() const -> compose::Element {
     auto root = engine_.get()->resolve("default"_str);
-    auto props = engine_.get()->runtime.heap().make_object();
-    compose::require(props.is_ok(), "cannot create root props"_str);
-    return engine_.get()->component(root.value(), props->value());
+    auto props = vecjs::Value::ref(vecjs::object(engine_.get()->realm));
+    return engine_.get()->component(root.get(), props);
 }
 
 auto Page::invoke(ref<str> export_name) const -> compose::ComposeResult<empty> {
     try {
         auto function = engine_.get()->resolve(export_name);
-        engine_.get()->call(function.value(), {});
+        engine_.get()->call(function.get(), {});
         return Ok(empty {});
     } catch (compose::ComposeError &failure) {
         return Err(rstd::move(failure));
@@ -72,16 +71,12 @@ auto Page::invoke(ref<str> export_name) const -> compose::ComposeResult<empty> {
 }
 
 void Page::collect() {
-    auto &runtime = engine_.get()->runtime;
-    auto cleared = runtime.clear_kept_objects();
-    if (cleared.is_err())
-        detail::diagnostic(cleared.unwrap_err());
-    runtime.heap().collect();
-    engine_.get()->sweep_handles();
+    auto &realm = engine_.get()->realm;
+    vecjs::clear_kept_objects(realm);
+    vecjs::collect(realm);
 }
 void Page::close() {
     engine_.get()->closed = true;
-    engine_.get()->handles.clear();
 }
 auto Page::take_cleanup_error() -> String { return rstd::exchange(engine_.get()->cleanup_error, String {}); }
 }

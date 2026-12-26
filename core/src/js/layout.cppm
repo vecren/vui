@@ -3,6 +3,7 @@ import :engine;
 import :native;
 import vui.compose;
 import vecjs;
+import vecjs.host;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -10,9 +11,9 @@ using namespace rstd::literals;
 export namespace vui::js::detail {
 auto create_node_ref(Engine &, slice<Value>) -> Value;
 auto root_bindings(cx::Element, const Props &) -> cx::Element;
-void validate_builtin_props(const JsString &, const Props &);
-auto layout_item(const JsString &, const Props &, cx::Element) -> cx::Element;
-auto layout_container(const JsString &, const Props &, Vec<cx::Element>) -> cx::Element;
+void validate_builtin_props(ref<str>, const Props &);
+auto layout_item(ref<str>, const Props &, cx::Element) -> cx::Element;
+auto layout_container(ref<str>, const Props &, Vec<cx::Element>) -> cx::Element;
 auto lazy_arrangement(const Props &) -> cx::LazyArrangement;
 auto popup_placement(cx::PopupOptions &, const Props &, cx::CompositionContext &) -> void;
 }
@@ -80,32 +81,36 @@ auto enum_prop(const NativeProps &props, ref<str> key) -> Option<T> {
 }
 
 auto dimension(const Value &v) -> Scalar {
-    cx::require(v.is_Number() && finite(v.as_Number().value) && v.as_Number().value >= 0,
+    cx::require(v.is_number() && finite(v.as_number()) && v.as_number() >= 0,
                 "expected a nonnegative dimension"_str);
-    return v.as_Number().value;
+    return v.as_number();
 }
 
 auto record(Engine &vm, Value value) -> Props {
-    cx::require(value.is_Object() && !vm.runtime.heap().is_array(value).unwrap_or(true) && !vm.callable(value),
+    cx::require(vecjs::as_object(value) && !vecjs::is_array(value) && !vecjs::callable(value),
                 "expected a layout record"_str);
     return { vm.weak.upgrade().unwrap(), vm.pin(value) };
 }
 
 template <class F>
 void each_field(const Props &props, F visit) {
-    auto keys = props.engine.get()->runtime.heap().own_keys(props.values.value().as_Object().id);
-    cx::require(keys.is_ok(), "cannot enumerate properties"_str);
-    for (const auto &key : *keys)
-        if (key.is_string())
-            visit(key.string());
+    auto &realm = props.engine.get()->realm;
+    vecjs::RootedValues keys(realm);
+    auto object = vecjs::as_object(props.values.get());
+    cx::require(object != nullptr, "expected props object"_str);
+    auto result = vecjs::unpack_exit(realm, vecjs::own_keys(realm, object, keys, false, false));
+    cx::require(result.exit == vecjs::Exit::Return, "cannot enumerate properties"_str);
+    for (auto key : keys.values)
+        if (auto text = vecjs::as_text(key))
+            visit(text->utf8());
 }
 
 void fields(const Props &props, rstd::initializer_list<ref<str>> accepted) {
-    each_field(props, [&](const JsString &key) {
+    each_field(props, [&](ref<str> key) {
         for (auto field : accepted)
-            if (key.equals_ascii(field))
+            if (key == field)
                 return;
-        error(rstd::format("unknown layout property {}", key.to_utf8_lossy().as_str()));
+        error(rstd::format("unknown layout property {}", key));
     });
 }
 
@@ -114,29 +119,29 @@ namespace schema {
 }
 
 auto preferred(const Value &value) -> cx::Preferred {
-    if (value.is_Number())
+    if (value.is_number())
         return dimension(value);
-    if (value.is_String()) {
-        const auto &text = value.as_String().value;
-        if (text.equals_ascii("auto"_str))
+    if (auto string = vecjs::as_text(value)) {
+        auto text = string->utf8();
+        if (text == "auto"_str)
             return cx::Auto;
-        if (text.equals_ascii("fill"_str))
+        if (text == "fill"_str)
             return cx::Fill;
-        if (text.equals_ascii("max-content"_str))
+        if (text == "max-content"_str)
             return cx::MaxContent;
     }
     error(String::make("expected a nonnegative dimension, auto, fill or max-content"_str));
 }
 
 auto axis(Engine &vm, Value value) -> cx::Axis {
-    if (!value.is_Object())
+    if (!vecjs::as_object(value))
         return { .prefer = preferred(value) };
     auto input = record(vm, value);
     schema::axis(input);
     cx::Axis spec { .min = input.number("min"_str) };
-    if (auto max = input.get("max"_str); !max.is_Undefined())
+    if (auto max = input.get("max"_str); !max.is_undefined())
         spec.max = dimension(max);
-    if (auto prefer = input.get("prefer"_str); !prefer.is_Undefined())
+    if (auto prefer = input.get("prefer"_str); !prefer.is_undefined())
         spec.prefer = preferred(prefer);
     cx::require(spec.valid(), "invalid size interval"_str);
     return spec;
@@ -161,54 +166,54 @@ auto shadow(const Props &p) -> Decoration {
 }
 
 auto modifier_chain(Engine &vm, Value modifier) -> cx::Modifier {
-    auto ops = vm.field(modifier, name("ops"_str));
+    auto ops = vm.field(modifier, "ops"_str);
     auto count = vm.length(ops);
     cx::require(count <= 1024, "too many modifiers"_str);
     cx::Modifier chain;
     for (Index i {}; i < count; ++i) {
         auto op = vm.at(ops, i);
         auto tag = vm.at(op, 0);
-        cx::require(tag.is_String(), "invalid modifier"_str);
-        const auto &kind = tag.as_String().value;
+        cx::require(vecjs::as_text(tag), "invalid modifier"_str);
+        auto kind = vecjs::as_text(tag)->utf8();
         auto arg = [&](Index index) {
             return dimension(vm.at(op, index));
         };
-        if (kind.equals_ascii("width"_str))
+        if (kind == "width"_str)
             chain = rstd::move(chain).width(axis(vm, vm.at(op, 1)));
-        else if (kind.equals_ascii("height"_str))
+        else if (kind == "height"_str)
             chain = rstd::move(chain).height(axis(vm, vm.at(op, 1)));
-        else if (kind.equals_ascii("size"_str)) {
+        else if (kind == "size"_str) {
             auto size = record(vm, vm.at(op, 1));
             schema::size(size);
             auto width = size.get("width"_str);
             auto height = size.get("height"_str);
             cx::SizeSpec spec;
-            if (!width.is_Undefined())
+            if (!width.is_undefined())
                 spec.width = axis(vm, width);
-            if (!height.is_Undefined())
+            if (!height.is_undefined())
                 spec.height = axis(vm, height);
             chain = rstd::move(chain).size(spec);
-        } else if (kind.equals_ascii("padding"_str)) {
+        } else if (kind == "padding"_str) {
             auto padding = vm.at(op, 1);
-            if (padding.is_Number())
+            if (padding.is_number())
                 chain = rstd::move(chain).padding(dimension(padding));
             else {
                 auto edges = record(vm, padding);
                 schema::insets(edges);
                 chain = rstd::move(chain).padding(insets(edges));
             }
-        } else if (kind.equals_ascii("clip"_str))
+        } else if (kind == "clip"_str)
             chain = rstd::move(chain).clip(arg(1));
-        else if (kind.equals_ascii("background"_str)) {
+        else if (kind == "background"_str) {
             auto radius = vm.at(op, 2);
-            chain = rstd::move(chain).background(rgb(arg(1)), radius.is_Undefined() ? 0 : dimension(radius));
-        } else if (kind.equals_ascii("border"_str))
+            chain = rstd::move(chain).background(rgb(arg(1)), radius.is_undefined() ? 0 : dimension(radius));
+        } else if (kind == "border"_str)
             chain = rstd::move(chain).then(Decoration { Decoration::Kind::Border, arg(3), arg(1), rgb(arg(2)) });
-        else if (kind.equals_ascii("shadow"_str))
+        else if (kind == "shadow"_str)
             chain = rstd::move(chain).then(shadow(record(vm, vm.at(op, 1))));
-        else if (kind.equals_ascii("opacity"_str))
+        else if (kind == "opacity"_str)
             chain = rstd::move(chain).then(cx::graphics_layer(GraphicsLayerProperties { .opacity = alpha(arg(1)) }));
-        else if (kind.equals_ascii("animateContentSize"_str))
+        else if (kind == "animateContentSize"_str)
             chain = rstd::move(chain).animate_content_size();
         else
             error(String::make("unknown modifier"_str));
@@ -219,29 +224,29 @@ auto modifier_chain(Engine &vm, Value modifier) -> cx::Modifier {
 auto constraint_content(const Props &props) -> cx::Element {
     auto &vm = *props.engine.get();
     auto body = props.get("children"_str);
-    cx::require(vm.callable(body), "WithConstraints expects a content function"_str);
+    cx::require(vecjs::callable(body), "WithConstraints expects a content function"_str);
     return cx::with_constraints(cx::Key { 0 }, [owner = props.engine.clone(), fn = vm.pin(body)](cx::CompositionContext &scope, LayoutConstraints bounds) mutable {
         auto &engine = *owner.get();
         auto value = frozen_record(engine, [&](auto define) {
-            define("minWidth"_str, Value::Number(bounds.min_width));
-            define("minHeight"_str, Value::Number(bounds.min_height));
+            define("minWidth"_str, Value::number(bounds.min_width));
+            define("minHeight"_str, Value::number(bounds.min_height));
             if (bounds.max_width)
-                define("maxWidth"_str, Value::Number(*bounds.max_width));
+                define("maxWidth"_str, Value::number(*bounds.max_width));
             if (bounds.max_height)
-                define("maxHeight"_str, Value::Number(*bounds.max_height));
+                define("maxHeight"_str, Value::number(*bounds.max_height));
         });
-        auto result = engine.call(fn.value(), { value.value() });
-        return engine.render(result.value(), scope);
+        auto result = engine.call(fn.get(), { value.get() });
+        return engine.render(result.get(), scope);
     });
 }
 }
 
 auto create_node_ref(Engine &vm, slice<Value> args) -> Value {
     cx::require(args.is_empty(), "createNodeRef expects no arguments"_str);
-    return make_handle(vm, cx::NodeRef {}).value();
+    return vecjs::host::make_handle(vm.realm, cx::NodeRef {}).get();
 }
 
-void validate_builtin_props(const JsString &tag, const Props &props) {
+void validate_builtin_props(ref<str> tag, const Props &props) {
     schema::validate(tag, NativeProps(props));
 }
 
@@ -265,7 +270,7 @@ auto lazy_arrangement(const Props &props) -> cx::LazyArrangement {
 namespace {
 void stack_alignment(const Props &props, auto &align) {
     auto value = props.get("align"_str);
-    if (value.is_Undefined())
+    if (value.is_undefined())
         return;
     auto pair = record(*props.engine.get(), value);
     schema::stack_alignment(pair);
@@ -277,11 +282,11 @@ void stack_alignment(const Props &props, auto &align) {
 }
 }
 
-auto layout_item(const JsString &tag, const Props &props, cx::Element child) -> cx::Element {
-    if (tag.equals_ascii("StackItem"_str)) {
+auto layout_item(ref<str> tag, const Props &props, cx::Element child) -> cx::Element {
+    if (tag == "StackItem"_str) {
         cx::StackItemOptions options;
         options.match_parent = props.boolean("matchParent"_str, false);
-        cx::require(!options.match_parent || props.get("align"_str).is_Undefined(),
+        cx::require(!options.match_parent || props.get("align"_str).is_undefined(),
                     "matchParent cannot specify alignment"_str);
         stack_alignment(props, options.align);
         return cx::stack_item(options, rstd::move(child)).into_element();
@@ -289,8 +294,8 @@ auto layout_item(const JsString &tag, const Props &props, cx::Element child) -> 
     cx::LinearItemOptions options;
     if (auto align = enum_prop<cx::Align>(NativeProps(props), "align"_str))
         options.align = *align;
-    if (auto weight = props.get("weight"_str); !weight.is_Undefined()) {
-        if (weight.is_Number()) {
+    if (auto weight = props.get("weight"_str); !weight.is_undefined()) {
+        if (weight.is_number()) {
             auto w = dimension(weight);
             cx::require(w > 0, "weight must be positive"_str);
             options.weight = w;
@@ -302,15 +307,15 @@ auto layout_item(const JsString &tag, const Props &props, cx::Element child) -> 
             options.weight = cx::loose(w);
         }
     }
-    if (tag.equals_ascii("RowItem"_str))
+    if (tag == "RowItem"_str)
         return cx::row_item(options, rstd::move(child)).into_element();
     return cx::column_item(options, rstd::move(child)).into_element();
 }
 
-auto layout_container(const JsString &tag, const Props &props, Vec<cx::Element> children) -> cx::Element {
-    if (tag.equals_ascii("WithConstraints"_str))
+auto layout_container(ref<str> tag, const Props &props, Vec<cx::Element> children) -> cx::Element {
+    if (tag == "WithConstraints"_str)
         return constraint_content(props);
-    if (tag.equals_ascii("Stack"_str)) {
+    if (tag == "Stack"_str) {
         cx::StackOptions options;
         stack_alignment(props, options.align);
         return cx::stack(options, rstd::move(children));
@@ -319,14 +324,14 @@ auto layout_container(const JsString &tag, const Props &props, Vec<cx::Element> 
     const auto main = enum_prop<MainAxisArrangement>(p, "arrangement"_str).unwrap_or(MainAxisArrangement::Start);
     const auto cross = enum_prop<cx::Align>(p, "align"_str).unwrap_or(cx::Align::Start);
     const auto gap = props.number("gap"_str);
-    if (tag.equals_ascii("Row"_str))
+    if (tag == "Row"_str)
         return cx::row(cx::RowOptions { .gap = gap, .arrangement = main, .align = cross }, rstd::move(children));
     return cx::column(cx::ColumnOptions { .gap = gap, .arrangement = main, .align = cross }, rstd::move(children));
 }
 
 auto popup_placement(cx::PopupOptions &options, const Props &props, cx::CompositionContext &scope) -> void {
     auto value = props.get("placement"_str);
-    if (value.is_Undefined())
+    if (value.is_undefined())
         return;
     auto input = record(*props.engine.get(), value);
     const NativeProps p(input);
@@ -372,16 +377,16 @@ auto vui::js::NativeProps::decode(compose::Modifier *, const vecjs::Value &value
 }
 
 void vui::js::NativeProps::validate(ref<str> component, rstd::initializer_list<ref<str>> fields, PropGroups groups) const {
-    detail::each_field(props_, [&](const detail::JsString &key) {
+    detail::each_field(props_, [&](ref<str> key) {
         auto contains = [&](const auto &names) {
             for (auto name : names)
-                if (key.equals_ascii(name))
+                if (key == name)
                     return true;
             return false;
         };
         if (contains(fields) || (groups.root && contains(detail::schema::root_fields)) ||
             (groups.editor && contains(detail::schema::editor_fields)))
             return;
-        detail::error(rstd::format("unsupported property {}.{}", component, key.to_utf8_lossy().as_str()));
+        detail::error(rstd::format("unsupported property {}.{}", component, key));
     });
 }

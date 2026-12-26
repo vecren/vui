@@ -17,9 +17,9 @@ struct Callback : BoundCallback {
         try {
             auto &vm = *owner.get();
             auto value = arguments(vm);
-            auto result = vm.call(function.value(), { value.value() });
-            auto answer = result.value();
-            return answer.is_Boolean() && answer.as_Boolean().value;
+            auto result = vm.call(function.get(), { value.get() });
+            auto answer = result.get();
+            return answer == Value::boolean(true);
         } catch (cx::ComposeError &failure) {
             failure.stage = cx::ComposeStage::Action;
             report(rstd::move(failure));
@@ -28,7 +28,7 @@ struct Callback : BoundCallback {
     }
     void notify(bool value) const {
         invoke([&](Engine &vm) {
-            return vm.pin(Value::Boolean(value));
+            return vm.pin(Value::boolean(value));
         });
     }
 };
@@ -113,12 +113,12 @@ struct Listener {
                 bool consumed = node.handler.invoke([&](Engine &vm) {
                     const auto &key = event.input;
                     return frozen_record(vm, [&](auto define) {
-                        define("key"_str, Value::String(name(key_name(key.key))));
-                        define("repeat"_str, Value::Boolean(key.repeat));
-                        define("shift"_str, Value::Boolean(key.modifiers.shift));
-                        define("control"_str, Value::Boolean(key.modifiers.control));
-                        define("alt"_str, Value::Boolean(key.modifiers.alt));
-                        define("meta"_str, Value::Boolean(key.modifiers.meta));
+                        define("key"_str, vecjs::text(vm.realm, key_name(key.key)));
+                        define("repeat"_str, Value::boolean(key.repeat));
+                        define("shift"_str, Value::boolean(key.modifiers.shift));
+                        define("control"_str, Value::boolean(key.modifiers.control));
+                        define("alt"_str, Value::boolean(key.modifiers.alt));
+                        define("meta"_str, Value::boolean(key.modifiers.meta));
                     });
                 });
                 if (consumed) {
@@ -142,7 +142,7 @@ struct Listener {
 }
 
 auto with_hover(cx::Element node, const Props &props, cx::CompositionContext &scope) -> cx::Element {
-    if (props.get("onHoverChange"_str).is_Undefined())
+    if (props.get("onHoverChange"_str).is_undefined())
         return node;
     auto callback = Callback(props, "onHoverChange"_str, scope);
     return rstd::move(node).behavior(Listener<EventType::PointerEnter> { callback }).behavior(Listener<EventType::PointerLeave> { callback });
@@ -151,7 +151,7 @@ auto with_hover(cx::Element node, const Props &props, cx::CompositionContext &sc
 auto input_events(const Props &props, cx::CompositionContext &scope) -> cx::Modifier {
     cx::Modifier input;
     auto add = [&]<EventType... types>(ref<str> key) {
-        if (!props.get(key).is_Undefined()) {
+        if (!props.get(key).is_undefined()) {
             auto callback = Callback(props, key, scope);
             ((input = rstd::move(input).then(Listener<types> { callback })), ...);
         }
@@ -168,23 +168,23 @@ auto button_style(const Props &props) -> ButtonStyle {
     style.pressed = prop_color(props, "pressedBackground"_str, style.pressed);
     style.focused = prop_color(props, "focusedBackground"_str, style.focused);
     style.radius = props.number("radius"_str, style.radius);
-    if (!props.get("hoveredBackground"_str).is_Undefined())
+    if (!props.get("hoveredBackground"_str).is_undefined())
         style.hovered = Some(rgb(props.number("hoveredBackground"_str)));
     return style;
 }
 
 auto clipboard(cx::Element button, const Props &props, cx::CompositionContext &scope) -> cx::Element {
     auto text = props.get("copyText"_str);
-    auto report = !props.get("onCopyResult"_str).is_Undefined();
-    if (text.is_Undefined()) {
+    auto report = !props.get("onCopyResult"_str).is_undefined();
+    if (text.is_undefined()) {
         cx::require(!report, "onCopyResult requires copyText"_str);
         return button;
     }
-    cx::require(text.is_String(), "copyText must be a string"_str);
+    cx::require(vecjs::as_text(text), "copyText must be a string"_str);
     Option<Callback> complete;
     if (report)
         complete = Some(Callback(props, "onCopyResult"_str, scope));
-    return cx::with_clipboard_write(rstd::move(button), text.as_String().value.to_utf8_lossy(), [complete = rstd::move(complete)](Result<empty, ClipboardError> result) {
+    return cx::with_clipboard_write(rstd::move(button), String::make(vecjs::as_text(text)->utf8()), [complete = rstd::move(complete)](Result<empty, ClipboardError> result) {
         if (complete)
             complete->notify(result.is_ok());
     });
@@ -200,7 +200,7 @@ auto animated(const Props &props, cx::CompositionContext &scope) -> cx::Element 
                                          .outgoing = { .opacity = 1 - value.progress } };
         } },
         .duration_ns = Serial(duration * 1000000) });
-    if (!props.get("onEnd"_str).is_Undefined())
+    if (!props.get("onEnd"_str).is_undefined())
         options.on_end = [callback = Callback(props, "onEnd"_str, scope)](const cx::ContentTransitionEvent &event) {
             callback.notify(event.reason == AnimationEndReason::Finished);
         };

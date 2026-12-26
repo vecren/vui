@@ -12,48 +12,58 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vui::js::detail {
-auto Engine::native_tag(NativeView render) -> Root {
-    for (auto entry : controls.values())
-        if (entry->render == render)
-            return pin(Value::Object(entry->type));
-    auto tag = runtime.heap().make_object();
-    cx::require(tag.is_ok(), "cannot create native component"_str);
-    auto id = tag->value().as_Object().id;
-    (void)controls.insert(id.slot, Control { id, render, cx::DynamicComponentType { id } });
-    return tag.unwrap();
-}
-
 void Engine::install(rstd::initializer_list<NativeModule> modules) {
+    Vec<Root> controls;
+    auto native_tag = [&](NativeView render) {
+        for (const auto &tag : controls)
+            if (*vecjs::host::handle<NativeView>(tag.get()) == render)
+                return Root(realm, tag.get());
+        auto tag = vecjs::host::make_handle(realm, render);
+        controls.push(Root(realm, tag.get()));
+        return tag;
+    };
+    auto registered = [](Result<empty, String> result) {
+        if (result.is_err())
+            error(result.unwrap_err());
+    };
     for (const auto &bindings : modules) {
         auto exports = Vec<vecjs::HostModuleExport>::with_capacity(bindings.components.len() + bindings.host.functions.len());
         for (const auto &component : bindings.components) {
             cx::require(component.render && !component.name.is_empty(), "invalid native component"_str);
-            exports.push({ name(component.name), native_tag(component.render) });
+            exports.push({ String::make(component.name), native_tag(component.render) });
         }
         if (bindings.messages)
             exports.push(bind_messages(*this, *bindings.messages));
-        auto added = bindings.host.install_with(runtime, loader, rstd::move(exports), [this](NativeFunction::Invoke invoke) {
-            return page_callback(*this, [invoke](Engine &, vecjs::HostContext context, const Value &, slice<Value> args) {
-                return invoke(context, args);
+        registered(bindings.host.install_with(realm, loader, rstd::move(exports), [this](NativeFunction::Invoke invoke) {
+            return page_callback(*this, [invoke](Engine &vm, Value self, uint32_t n, const Value *argv) {
+                return invoke(vm.realm, self, n, argv);
             });
-        });
-        if (added.is_err())
-            diagnostic(added.unwrap_err());
+        }));
     }
-    auto native = loader.register_builtin(name("vui:hooks"_str), hooks(*this));
-    if (native.is_err())
-        diagnostic(native.unwrap_err());
-    auto parse = [this](ref<str> id, ref<str> source) {
-        auto parsed = vecjs::parse_module(vecjs::Source(name(source), String::make(id)));
-        if (parsed.is_err())
-            diagnostic(parsed.unwrap_err());
-        ++parsed_builtins;
-        return parsed.unwrap();
+    registered(loader.register_builtin("vui:hooks"_str, vecjs::BuiltinModule::Exports(hooks(*this))));
+
+    // Modules share compiled code only. Every page owns its bindings and native exports.
+    auto install_script = [&](ref<str> id, ref<str> source, Option<vecjs::Module> &module) {
+        if (!module) {
+            auto compiled = vecjs::compile_module(reinterpret_cast<const char *>(source.as_bytes().as_raw_ptr()),
+                                                  {},
+                                                  source.len(),
+                                                  realm.bytecode_options);
+            if (!compiled)
+                error(rstd::format("cannot compile {}: {}", id, compiled.unwrap_err()));
+            module = compiled.ok();
+            ++parsed_builtins;
+        }
+        registered(loader.register_builtin(id, vecjs::BuiltinModule::Code(vecjs::Module(*module))));
     };
-    // Script uses non-atomic Rc. Each page still links fresh bindings in its own realm.
-    static thread_local const auto factory = parse(jsx::runtime_name, jsx::runtime);
-    static thread_local const auto layout = parse("vui:layout"_str, jsx::layout);
-    static thread_local const auto ui = parse("vui"_str, R"JS(
+    struct Scripts {
+        Option<vecjs::Module> factory, layout, ui;
+    };
+    static thread_local Scripts cache[2];
+    auto &scripts = cache[realm.bytecode_options.optimize];
+    install_script(jsx::runtime_name, jsx::runtime, scripts.factory);
+    install_script("vui:layout"_str, jsx::layout, scripts.layout);
+    install_script("vui"_str, R"JS(
         import { native } from "vui/jsx-runtime"
         import { create, read } from "vui:hooks"
         export { Column, Row, Stack, RowItem, ColumnItem, StackItem, loose, Text, modifier } from "vui:layout"
@@ -73,32 +83,13 @@ void Engine::install(rstd::initializer_list<NativeModule> modules) {
             const Provider = native("Provider", token)
             return { Provider, read: () => read(token, fallback) }
         }
-    )JS"_str);
-    for (const auto *script : { &factory, &layout, &ui }) {
-        auto registered = loader.register_builtin(name(script->source().name()), *script);
-        if (registered.is_err())
-            diagnostic(registered.unwrap_err());
-    }
+    )JS"_str,
+                   scripts.ui);
 }
 
-void Engine::evaluate(Result<vecjs::ModuleId, vecjs::host::ModuleLoadFailure> loaded, bool trusted_package) {
-    if (loaded.is_err()) {
-        auto failure = loaded.unwrap_err();
-        if (!failure.detail.is_empty())
-            error(rstd::move(failure.detail));
-        diagnostic(failure.diagnostic);
-    }
-    auto graph = runtime.link_module_graph(loader.graph(), loaded.unwrap());
-    if (graph.is_err())
-        diagnostic(graph.unwrap_err());
-    linked = Some(graph.unwrap());
-    if (run_options.bytecode)
-        loader.restore_bytecode(runtime, *linked, trusted_package);
-    auto evaluated = runtime.evaluate_module_graph(*linked, run_options);
-    if (evaluated.is_err())
-        diagnostic(evaluated.unwrap_err());
-    auto result = evaluated.unwrap();
-    checked(result, "page initialization threw"_str);
-    cx::require(callable(resolve("default"_str).value()), "expected a default function component"_str);
+void Engine::evaluate() {
+    auto result = loader.evaluate();
+    check(result, "page initialization threw"_str);
+    cx::require(vecjs::callable(resolve("default"_str).get()), "expected a default function component"_str);
 }
 }
