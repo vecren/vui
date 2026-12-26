@@ -27,11 +27,8 @@ enables = ["vui/svg", "vecdraw-render/svg"]
 
 [features.webgpu]
 default = false
-enables = ["vui/webgpu", "vecdraw-render/shared-gpu"]
+enables = ["vui/webgpu", "vecdraw-render/webgpu"]
 
 [dependencies]
 vecdraw-render = { version = "0.1.0", pub = true, default-features = false }
 vui = { workspace = true, pub = true }
-vectext = { workspace = true, condition = "feature.webgpu" }
-vrento = { workspace = true, pub = true, condition = "feature.webgpu" }
-wasmto = { workspace = true, features = ["web"], pub = true, condition = "feature.webgpu" }
