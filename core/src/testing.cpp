@@ -119,7 +119,8 @@ auto same_draw(const FrameDraw &a, const FrameDraw &b) -> bool {
     }
     if (a.is_BackdropBlur() && b.is_BackdropBlur()) {
         const auto &x = a.as_BackdropBlur(), &y = b.as_BackdropBlur();
-        return x.mask == y.mask && x.sigma == y.sigma && x.transform == y.transform && x.clip == y.clip;
+        return x.mask == y.mask && x.sigma == y.sigma && x.options == y.options &&
+               x.transform == y.transform && x.clip == y.clip;
     }
     if (a.is_BackdropEffect() && b.is_BackdropEffect()) {
         const auto &x = a.as_BackdropEffect(), &y = b.as_BackdropEffect();
