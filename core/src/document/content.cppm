@@ -1,5 +1,5 @@
 export module vui:document.content;
-import :image.types;
+import :types;
 import :content.source;
 using namespace rstd::prelude;
 using namespace rstd::literals;

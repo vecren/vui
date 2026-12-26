@@ -1,6 +1,4 @@
 export module vui:image.reader;
-import :image.memory;
-import :image.types;
 import :types;
 import rstd;
 using namespace rstd::prelude;

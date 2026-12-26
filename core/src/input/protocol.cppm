@@ -1,6 +1,5 @@
 export module vui:input.protocol;
 import :diagnostics;
-import :text.types;
 import :types;
 using namespace rstd::prelude;
 using namespace rstd::literals;

@@ -11,35 +11,27 @@ archive = "vui-render"
 
 [features.cpu]
 default = false
+enables = ["vecdraw-render/cpu"]
 
 [features.compute]
 default = false
-enables = ["vrento/compute"]
+enables = ["vecdraw-render/compute"]
 
 [features.vulkan]
 default = true
+enables = ["vecdraw-render/vulkan"]
 
 [features.svg]
 default = false
-enables = ["vui/svg"]
+enables = ["vui/svg", "vecdraw-render/svg"]
 
 [features.webgpu]
 default = false
-enables = ["vui/webgpu"]
+enables = ["vui/webgpu", "vecdraw-render/shared-gpu"]
 
 [dependencies]
-licolor = { workspace = true, pub = true }
-lito-spirv = { version = "0.1.0", condition = "(feature.vulkan && !feature.webgpu) || feature.compute" }
-spirvto = { version = "0.1.2", condition = "feature.vulkan && !feature.webgpu" }
-vectext = { workspace = true, condition = "feature.webgpu || feature.cpu || feature.compute" }
+vecdraw-render = { version = "0.1.0", pub = true, default-features = false }
 vui = { workspace = true, pub = true }
-vrento = { workspace = true, pub = true, condition = "feature.vulkan || feature.webgpu || feature.compute" }
+vectext = { workspace = true, condition = "feature.webgpu" }
+vrento = { workspace = true, pub = true, condition = "feature.webgpu" }
 wasmto = { workspace = true, features = ["web"], pub = true, condition = "feature.webgpu" }
-
-[build-tools.glslang]
-condition = "feature.vulkan && !feature.webgpu"
-path = "glslangValidator"
-
-[build-tools.glslang-compute]
-condition = "feature.compute"
-path = "glslangValidator"

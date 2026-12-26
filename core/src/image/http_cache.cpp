@@ -10,7 +10,7 @@ import :image.http_cache;
 import :image.http;
 import licrypto;
 import rstd;
-import :image.memory;
+import :types;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;

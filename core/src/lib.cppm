@@ -32,7 +32,6 @@ export import :content;
 export import :scene;
 export import :document;
 export import :frame;
-export import :cpu;
 export import :state;
 export import :input;
 export import :interaction;

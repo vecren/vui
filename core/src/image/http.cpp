@@ -2,7 +2,7 @@ module vui;
 
 #if LITO_FEAT_IMAGE_HTTP
 import :image.http;
-import :image.memory;
+import :types;
 import lihttpto;
 import lifetchto;
 import licrypto;

@@ -101,7 +101,7 @@ auto rich_text_sample() -> cx::Element {
         });
     });
     auto activated = cx::state(String {});
-    auto options = cx::remember([activated] {
+    auto options = cx::remember_ref<RichTextOptions>([activated] {
         auto swatch = default_image_loader().resolve(GalleryDocumentSwatch {}).unwrap();
         return RichTextOptions {
             .on_link = [activated](const RichTextLink &link) {
@@ -117,7 +117,7 @@ auto rich_text_sample() -> cx::Element {
     const auto selection = cx::snapshot(activated);
     auto status = selection.value().is_empty() ? "HTML 4 · CSS"_Str
                                                : rstd::format("Activated {}", selection.value().as_str());
-    auto content = cx::rich_text(rstd::move(document), options).modifier(cx::Modifier {}.width(cx::Fill));
+    auto content = cx::rich_text(rstd::move(document), *cx::require(options.get())).modifier(cx::Modifier {}.width(cx::Fill));
     return cx::column({ .gap = 8 }, { label("Rich Text"_str, 20, foreground, true), label(status.as_str(), 13, muted), rstd::move(content) })
         .hit_self(false)
         .modifier(cx::Modifier {}.width(cx::Fill));

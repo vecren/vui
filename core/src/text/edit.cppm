@@ -1,5 +1,5 @@
 export module vui:text.edit;
-import :text.types;
+import :types;
 import :state.graph;
 import :input.protocol;
 import :memory;

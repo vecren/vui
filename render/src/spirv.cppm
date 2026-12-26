@@ -1,12 +1,6 @@
 export module vui.render.spirv;
-import vrento;
-
+export import vecdraw.render.spirv;
 export namespace vui::gpu::shaders {
-template <decltype(sizeof(0)) N>
-using Code = vrento::SpirvCode<N>;
-
-template <decltype(sizeof(0)) N>
-consteval auto decode(const unsigned char (&bytes)[N]) {
-    return vrento::decode_spirv(bytes);
-}
+using vecdraw::gpu::shaders::Code;
+using vecdraw::gpu::shaders::decode;
 }

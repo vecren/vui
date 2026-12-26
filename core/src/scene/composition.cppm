@@ -1,7 +1,7 @@
 export module vui:scene.composition;
 import :memory;
 import :paint.display_list;
-import :paint.layer;
+import :types;
 using namespace rstd::prelude;
 
 export namespace vui {
@@ -161,7 +161,6 @@ class RenderScene {
         Index parent { no_parent };
         // One for the node's display list and each child subtree that has queries.
         Index query_sources {};
-        usize replay_inset {};
         Serial replay_revision {}, layer_revision {};
         // Sum the already capped child costs without capping the sum, so removals can recover.
         Serial child_replay_cost {};
@@ -299,9 +298,7 @@ class RenderScene {
         auto replay() const -> SubtreeReplay { return slot_->replay(); }
         auto layer_revision() const -> Serial { return slot_->layer_revision; }
         auto operations() const -> slice<DrawOp> {
-            const auto ops = node_->content.operations();
-            const auto inset = slot_->replay_inset;
-            return inset == usize() ? ops : ops.subslice(inset, ops.len() - inset - inset);
+            return node_->content.recording().replay_operations();
         }
     };
     // Like get(), the view is borrowed until the next successful apply or reset.

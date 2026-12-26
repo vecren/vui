@@ -1,6 +1,6 @@
 export module vui:state.targets;
 import :binding.scope;
-import :image.types;
+import :types;
 using namespace rstd::prelude;
 using rstd::rc::Rc;
 

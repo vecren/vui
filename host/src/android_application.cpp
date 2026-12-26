@@ -100,24 +100,13 @@ struct AndroidBridge {
         RunError failure { RunStage::Host, {}, Some(gpu::Error(error)) };
         app.end_observation(&failure);
         __android_log_print(ANDROID_LOG_ERROR, "Vui", "%s failed: stage=%u vk=%d", operation, unsigned(error.stage), int(error.result));
-        if (error.text.is_some())
-            __android_log_print(ANDROID_LOG_ERROR, "Vui", "text error=%u", unsigned(*error.text));
         auto message = [](const char *kind, ref<str> text) {
             __android_log_print(ANDROID_LOG_ERROR, "Vui", "%s: %.*s", kind, int(rstd::cmp::min(text->len(), usize(2048)).to_primitive()), reinterpret_cast<const char *>(text->as_bytes().as_raw_ptr()));
         };
-        auto diagnostic = [&](const vrento::ErrorDiagnostic &value) {
-            message("backend", value.message.as_str());
-            for (const auto &source : value.sources)
-                message("caused by", source.as_str());
-        };
-        if (error.draw_limit)
-            message("renderer", error.draw_limit->as_str());
-        if (error.backend.is_some())
-            diagnostic(*error.backend);
-        if (error.content.is_some())
-            diagnostic(error.content->diagnostic);
-        if (error.graph_error.is_some())
-            diagnostic(error.graph_error->diagnostic);
+        const auto diagnostic = vrento::ErrorDiagnostic::capture(error);
+        message("renderer", diagnostic.message.as_str());
+        for (const auto &source : diagnostic.sources)
+            message("caused by", source.as_str());
     }
     static auto create(JNIEnv *env, jobject view) -> jlong {
         JavaVM *vm {};

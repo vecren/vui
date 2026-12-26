@@ -10,106 +10,10 @@ using namespace rstd::literals;
 
 namespace vui {
 
-auto SurfaceShadow::valid() const -> bool {
-    return finite(offset_y) && finite(sigma) && sigma > 0 && finite(spread) && spread >= 0 &&
-           finite(opacity) && opacity >= 0 && opacity <= 1;
-}
-
-auto SurfaceShadow::insets() const -> Insets {
-    const auto reach = spread + 3 * sigma;
-    const auto edge = [](Scalar distance) {
-        return rstd::f64(rstd::cmp::max(Scalar(1), distance)).ceil().to_primitive();
-    };
-    return { edge(reach), edge(reach - offset_y), edge(reach), edge(reach + offset_y) };
-}
-
-auto SurfacePresentation::valid(PixelSize content) const -> bool {
-    return insets.valid() && (!shadow || shadow->valid()) && content.width && content.height &&
-           content_x <= extent.width &&
-           content_y <= extent.height && content.width <= extent.width - content_x &&
-           content.height <= extent.height - content_y;
-}
-
-auto SurfaceInfo::raster_size() const -> Size {
-    if (pixel_size)
-        return { Scalar(pixel_size->width), Scalar(pixel_size->height) };
-    return { rstd::f64(logical_size.width * scale).ceil().to_primitive(), rstd::f64(logical_size.height * scale).ceil().to_primitive() };
-}
-
-auto SurfaceInfo::valid() const -> bool {
-    return logical_size.valid() && corners.valid() && finite(scale) && scale > 0 && generation != 0 &&
-           finite(logical_size.width * scale) && finite(logical_size.height * scale) &&
-           (!presentation || (pixel_size && presentation->valid(*pixel_size)));
-}
-
-auto FrameDrawPlacement::map_transform(Transform local) const -> Transform {
-    if (translation.x != 0)
-        local.tx += translation.x;
-    if (translation.y != 0)
-        local.ty += translation.y;
-    return local;
-}
-
-FramePlan::Data::Data(FrameIdentity id, SurfaceInfo target, rstd::sync::Arc<Recording> body, Edits changes,
-                      FramePlanningStats stats)
-    : identity(id), surface(target), recording(rstd::move(body)), edits(rstd::move(changes)), planning(stats) {}
-
-FramePlan::FramePlan(FrameIdentity id, SurfaceInfo target, rstd::sync::Arc<Recording> body, Edits changes,
-                     FramePlanningStats stats)
-    : data_(rstd::sync::Arc<Data>::make_in(memory_allocator(MemoryKind::FramePlan),
-                                           id, target, rstd::move(body), rstd::move(changes), stats)) {}
-
-FramePlan::FramePlan(const FramePlan &other) : data_(other.data_.clone()) {}
-
-auto FramePlan::operator=(const FramePlan &other) -> FramePlan & {
-    if (this != &other)
-        data_ = other.data_.clone();
-    return *this;
-}
-
-auto FramePlan::retained_layer(Index pass) const -> Option<RetainedLayerSource> {
-    const auto &passes = data_->recording->passes;
-    return usize(pass) < passes.len() ? passes[usize(pass)].retained_layer : None<RetainedLayerSource>();
-}
-
-auto FramePlanner::push_pass() -> Index {
-    const auto id = static_cast<Index>(output_.passes.len().to_primitive());
-    output_.passes.push(FramePlan::Pass {});
-    return id;
-}
-
 auto FramePlanner::select(const ContentSource &source) -> const ContentSelection & {
-    for (const auto &selected : output_.sources)
-        if (selected.source_id == source.id())
-            return selected;
-    output_.sources.push(ContentSelection { source.id(), source.revision(), source.latest() });
-    return output_.sources[output_.sources.len() - usize(1)];
-}
-
-auto FramePlanner::clip(Shape value, Transform transform, Index parent) -> Index {
-    const auto id = Index(clip_count().to_primitive());
-    output_.clips.push({ value, transform, parent });
-    return id;
-}
-
-auto FramePlanner::clip(const PathClip &value, Transform transform, Index parent) -> Index {
-    const auto id = Index(clip_count().to_primitive());
-    output_.clips.push({ Shape::rectangle(value.bounds()), transform, parent, None(), Some(PathClip(value)) });
-    return id;
-}
-
-auto FramePlanner::clip(Clip value, Transform transform, Index parent, FrameClipCoverage &scope) -> Index {
-    if (!value.enabled)
-        return parent;
-    ClipInstance instance { value.shape.normalized(), transform, parent };
-    if (culling_.restrict_bounds) {
-        if (!scope.empty)
-            scope = culling_.restrict_bounds(scope.bounds, instance, culling_.scale_x, culling_.scale_y);
-        instance.coverage = Some(FrameClipCoverage(scope));
-    }
-    const auto id = Index(clip_count().to_primitive());
-    output_.clips.push(rstd::move(instance));
-    return id;
+    return select_texture(source.id(), [&] {
+        return source.snapshot();
+    });
 }
 
 FramePlanner::FramePlanner(Option<Index> depth_limit, bool retain_local_subtrees,
@@ -127,104 +31,11 @@ void FramePlanner::clear_retained() {
     patch_sites_.clear();
 }
 
-auto image_raster_destination(Rect destination, Transform transform, Scalar scale_x, Scalar scale_y) -> Rect {
-    if (transform.b != 0 || transform.c != 0 || transform.a <= 0 || transform.d <= 0 ||
-        !transform.valid() || !finite(scale_x) || !finite(scale_y) || scale_x <= 0 || scale_y <= 0)
-        return destination;
-
-    // On an exact half-pixel, keep the edge on the side of the pixel the image already covers.
-    const auto snap = [](Scalar value, Scalar scale) {
-        return rstd::f64(value * scale - 0.5).ceil().to_primitive() / scale;
-    };
-    const auto first = transform.map({ destination.x, destination.y });
-    const auto last = transform.map({ destination.x + destination.width, destination.y + destination.height });
-    const auto left = snap(first.x, scale_x), right = snap(last.x, scale_x);
-    const auto top = snap(first.y, scale_y), bottom = snap(last.y, scale_y);
-    const Rect aligned { (left - transform.tx) / transform.a, (top - transform.ty) / transform.d, (right - left) / transform.a, (bottom - top) / transform.d };
-    return aligned.valid() && aligned.width > 0 && aligned.height > 0 ? aligned : destination;
-}
-
-namespace {
-auto placed_draw(const FrameDraw &draw, const FrameDrawPlacement &at) -> FrameDraw {
-    auto gradient = [](const Option<GradientPaint> &paint) -> Option<GradientPaint> {
-        if (!paint)
-            return None();
-        return Some(GradientPaint { Gradient(paint->gradient), paint->transform, paint->modulation });
-    };
-    if (draw.is_Shape()) {
-        const auto &v = draw.as_Shape();
-        return FrameDraw::Shape(v.shape, v.color, v.border_width, at.map_transform(v.transform), at.map_clip(v.clip), v.node, gradient(v.gradient));
-    }
-    if (draw.is_ShapeShadow()) {
-        const auto &v = draw.as_ShapeShadow();
-        return FrameDraw::ShapeShadow(v.shape, v.bounds, v.sigma, v.color, at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.outer);
-    }
-    if (draw.is_Path()) {
-        const auto &v = draw.as_Path();
-        return FrameDraw::Path(Path(v.path), v.color, v.rule, at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.stroke ? Some(v.stroke->clone()) : None<PathStroke>(), gradient(v.gradient));
-    }
-    if (draw.is_LinearWave()) {
-        const auto &v = draw.as_LinearWave();
-        return FrameDraw::LinearWave(v.stroke, v.color, at.map_transform(v.transform), at.map_clip(v.clip), v.node);
-    }
-    if (draw.is_Text()) {
-        const auto &v = draw.as_Text();
-        return FrameDraw::Text(TextLayout(v.layout), v.origin, v.color, at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.effects, TextColors(v.colors), v.tint, v.local_raster || at.local_text_raster);
-    }
-    if (draw.is_Image()) {
-        const auto &v = draw.as_Image();
-        return FrameDraw::Image(ImageData(v.data), v.destination, v.source, v.sampling, v.tint, v.edges, v.clamp_source, at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.blend, v.radial, at.map_transform(v.node_to_surface), v.snap_to_pixel);
-    }
-    if (draw.is_ResidentImage()) {
-        const auto &v = draw.as_ResidentImage();
-        return FrameDraw::ResidentImage(v.image, v.ticket, v.destination, v.source, v.sampling, v.tint, v.edges, v.clamp_source, at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.blend, v.radial, at.map_transform(v.node_to_surface), v.snap_to_pixel);
-    }
-    if (draw.is_BackdropBlur()) {
-        const auto &v = draw.as_BackdropBlur();
-        return FrameDraw::BackdropBlur(v.mask, v.sigma, v.transform, v.clip, v.node, v.options);
-    }
-    if (draw.is_BackdropEffect()) {
-        const auto &v = draw.as_BackdropEffect();
-        return FrameDraw::BackdropEffect(v.mask, v.effect, at.map_transform(v.transform), at.map_clip(v.clip), v.node);
-    }
-    if (draw.is_Effect()) {
-        const auto &v = draw.as_Effect();
-        return FrameDraw::Effect(v.program, v.params, v.shape, at.map_transform(v.transform), at.map_clip(v.clip), v.node, v.backdrop, v.inputs.clone());
-    }
-    if (draw.is_External()) {
-        const auto &v = draw.as_External();
-        return FrameDraw::External(TextureFrame(v.frame), v.source_id, v.destination, v.source, v.sampling, v.transform, v.clip, v.node, v.tint, v.blend);
-    }
-    const auto &v = draw.as_Composite();
-    return FrameDraw::Composite(v.source_pass, v.opacity, v.clip, v.node, v.blend, v.mask, v.mask_pass, v.filter ? Some(LayerFilter(*v.filter)) : None<LayerFilter>(), v.region, v.effect_transform, v.blend_space, v.mask_space, v.source_to_parent);
-}
-} // namespace
-
-auto FramePlan::draw_is_concurrent(const FrameDraw &draw) -> bool {
-    if (draw.is_Text())
-        for (const auto &font : draw.as_Text().layout.fonts())
-            if (!font.concurrent_rasterization())
-                return false;
-    if (draw.is_External())
-        return draw.as_External().frame.concurrent_read();
-    if (draw.is_Image())
-        return draw.as_Image().data.concurrent_read();
-    if (draw.is_Effect()) {
-        for (const auto &input : draw.as_Effect().inputs) {
-            const auto &source = input.source;
-            if (!(source.is_Image() ? source.as_Image().data.concurrent_read()
-                                    : source.as_Frame().frame.concurrent_read()))
-                return false;
-        }
-    }
-    return true;
-}
-
 auto FramePlanner::can_modulate_opacity(slice<DrawOp> operations) -> bool {
     bool seen_draw = false;
     for (const auto &op : operations) {
-        if (op.is_Save() || op.is_Restore() || op.is_Transform() || op.is_Clip() || op.is_ClipLayerContent() ||
-            op.is_Children())
+        if (op.is_Save() || op.is_Restore() || op.is_Transform() || op.is_Clip() || op.is_ClipSlot() ||
+            op.is_Inline())
             continue;
         const bool source_over = op.is_Shape() || (op.is_Image() && op.as_Image().blend == ImageBlend::SourceOver) ||
                                  (op.is_ResidentImage() && op.as_ResidentImage().blend == ImageBlend::SourceOver);
@@ -268,39 +79,10 @@ auto FramePlanner::valid_overlay(slice<FrameDraw> draws) -> bool {
     return true;
 }
 
-auto FramePlan::draws(Index pass) const -> slice<FrameDraw> {
-    const auto index = usize(pass);
-    const auto &recording = *data_->recording;
-    const auto needs_expansion = [&](Index target) {
-        return !recording.passes[usize(target)].instances.is_empty() || data_->edits.get(target);
-    };
-    if (!needs_expansion(pass))
-        return recording.passes[index].draws.as_slice();
-    const auto &passes = *data_->absolute_draws.get_or_init([&] {
-        auto result = detail::frame_vector<Draws>();
-        result.resize_with(pass_count(), [] {
-            return detail::frame_vector<FrameDraw>();
-        });
-        for (usize i {}; i < result.len(); ++i) {
-            if (!needs_expansion(Index(i.to_primitive())))
-                continue;
-            for_each_draw(Index(i.to_primitive()),
-                          [&](const FrameDraw &draw, const FrameDrawPlacement &at) -> Result<empty, FrameError> {
-                              result[i].push(placed_draw(draw, at));
-                              return Ok(empty {});
-                          })
-                .unwrap();
-        }
-        return result;
-    });
-    return passes[index].as_slice();
-}
-
 auto FramePlan::contents() const -> Option<slice<DisplayList>> {
-    const auto &recording = *data_->recording;
-    if (!recording.content_snapshot)
+    if (!snapshot_)
         return None();
-    const auto &snapshot = **recording.content_snapshot;
+    const auto &snapshot = **snapshot_;
     if (snapshot.instances.is_empty())
         return Some(snapshot.direct.as_slice());
     const auto &contents = *snapshot.flattened.get_or_init([&] {
@@ -309,8 +91,7 @@ auto FramePlan::contents() const -> Option<slice<DisplayList>> {
         for (const auto &instance : snapshot.instances) {
             for (; i < instance.before; ++i)
                 result.push(DisplayList(snapshot.direct[i]));
-            const auto &replay = *recording.passes[usize(instance.pass)].instances[instance.instance].replay;
-            for (const auto &content : replay.contents)
+            for (const auto &content : *instance.contents)
                 result.push(DisplayList(content));
         }
         for (; i < snapshot.direct.len(); ++i)
@@ -323,29 +104,6 @@ auto FramePlan::contents() const -> Option<slice<DisplayList>> {
 auto FrameImage::content_position(Point surface, ContentBounds bounds) const -> Option<Point> {
     auto inverse = local_to_surface.inverse();
     return inverse ? placement.content_position(inverse->map(surface), bounds) : None<Point>();
-}
-
-auto FramePlanner::resolve_effect_inputs(slice<EffectTexture> inputs) -> Option<Vec<ResolvedEffectTexture>> {
-    auto resolved = Vec<ResolvedEffectTexture>::with_capacity(inputs.len());
-    for (const auto &input : inputs) {
-        if (input.source.is_Image()) {
-            const auto &image = input.source.as_Image().data;
-            auto pixels = input.pixels_in({ Scalar(image.width()), Scalar(image.height()) });
-            if (pixels)
-                resolved.push({ ResolvedEffectTextureSource::Image(image), *pixels, input.sampling });
-        } else {
-            const auto &selected = select(input.source.as_Content().source);
-            if (!selected.frame)
-                continue;
-            const auto info = selected.frame->info();
-            auto pixels = input.pixels_in({ Scalar(info.width), Scalar(info.height) });
-            if (pixels)
-                resolved.push({ ResolvedEffectTextureSource::Frame(*selected.frame), *pixels, input.sampling, selected.source_id });
-        }
-    }
-    if (resolved.len() != inputs.len())
-        return None();
-    return Some(rstd::move(resolved));
 }
 
 auto FramePlan::image(RenderId node, Serial image_id) const -> Result<Option<FrameImage>, FrameError> {
@@ -521,26 +279,27 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
     if (!hit) {
         FramePlanner local(depth_limit_ ? Some(Index(*depth_limit_ - depth)) : None<Index>());
         local.output_.passes.push(FramePlan::Pass {});
-        if (output_.content_snapshot)
-            local.output_.content_snapshot = Some(FramePlan::ContentBox::make_in(memory_allocator(MemoryKind::FramePlan)));
+        if (snapshot_)
+            local.snapshot_ = Some(FramePlan::ContentBox::make_in(memory_allocator(MemoryKind::FramePlan)));
         auto error = local.append(scene, read, {}, no_clip, {}, 0, 0);
         output_.planning.replayed_ops += local.output_.planning.replayed_ops;
         output_.planning.appended_nodes += local.output_.planning.appended_nodes;
         Option<rstd::sync::Arc<FramePlan::LocalReplay>> value;
+        Option<rstd::sync::Arc<FramePlan::Contents>> contents;
         if (!error && local.output_.passes.len() == usize(1) && local.output_.sources.is_empty()) {
             auto &pass = local.output_.passes[usize()];
             bool concurrent = true;
             for (const auto &draw : pass.draws)
                 concurrent &= FramePlan::draw_is_concurrent(draw);
-            auto contents = detail::frame_vector<DisplayList>();
-            if (local.output_.content_snapshot)
-                contents = rstd::move((*local.output_.content_snapshot)->direct);
+            if (local.snapshot_)
+                contents = Some(rstd::sync::Arc<FramePlan::Contents>::make_in(memory_allocator(MemoryKind::FramePlan),
+                                                                              rstd::move(local.snapshot().direct)));
             value = Some(rstd::sync::Arc<FramePlan::LocalReplay>::make_in(memory_allocator(MemoryKind::FramePlan),
-                                                                          FramePlan::LocalReplay { new_session(), rstd::move(pass.draws), rstd::move(local.output_.clips), rstd::move(contents), concurrent }));
+                                                                          FramePlan::LocalReplay { new_session(), rstd::move(pass.draws), rstd::move(local.output_.clips), concurrent }));
         }
         if (value)
             ++output_.planning.retained_builds;
-        retained_.insert(id.slot, Retained { id.generation, metadata.revision, epoch_, rstd::move(value) });
+        retained_.insert(id.slot, Retained { id.generation, metadata.revision, epoch_, rstd::move(value), rstd::move(contents) });
         entry = retained_.get_mut(id.slot);
     }
     auto &stored = **entry;
@@ -555,9 +314,9 @@ auto FramePlanner::try_retain(const RenderScene &scene, RenderScene::NodeView re
     output_.planning.retained_draws += replay.draws.len().to_primitive();
     const FrameDrawPlacement placement { { parent.tx, parent.ty }, inherited_clip, Index(clip_count().to_primitive()), inherited.animated };
     auto &pass = output_.passes[usize(destination)];
-    if (output_.content_snapshot) {
-        auto &snapshot = **output_.content_snapshot;
-        snapshot.instances.push({ snapshot.direct.len(), destination, pass.instances.len() });
+    if (snapshot_) {
+        auto &capture = snapshot();
+        capture.instances.push({ capture.direct.len(), stored.contents->clone() });
     }
     pass.instances.push({ pass.draws.len(), stored.replay->clone(), placement });
     if (!replay.clips.is_empty()) {
@@ -631,276 +390,10 @@ void FramePlanner::finish_clips() {
 
 namespace {
 using Bounds = FrameClipBounds;
-using Reason = FrameDamageReason;
+using vecdraw::coverage::RasterEnvelope;
+using vecdraw::coverage::enclose;
+using vecdraw::coverage::axis_aligned;
 using rstd::cmp::max;
-using rstd::cmp::min;
-
-auto enclose(Bounds a, Bounds b) -> Bounds {
-    if (b.empty())
-        return a;
-    if (a.empty())
-        return b;
-    return { min(a.left, b.left), min(a.top, b.top), max(a.right, b.right), max(a.bottom, b.bottom) };
-}
-
-auto unsupported_content(const FramePlan &plan, Index first_pass) -> Reason {
-    bool layer = plan.pass_count() != usize(first_pass + 1);
-    bool backdrop {}, complex {};
-    for (usize pass(first_pass); pass < plan.pass_count(); ++pass) {
-        auto inspected = plan.for_each_draw(Index(pass.to_primitive()),
-                                            [&](const FrameDraw &draw, const FrameDrawPlacement &) -> Result<empty, Reason> {
-                                                if (draw.is_External())
-                                                    return Err(Reason::External);
-                                                if (draw.is_BackdropBlur() || draw.is_BackdropEffect() || (draw.is_Effect() && draw.as_Effect().backdrop))
-                                                    backdrop = true;
-                                                else if (draw.is_Composite())
-                                                    layer = true;
-                                                else if (draw.is_Shape())
-                                                    complex |= draw.as_Shape().gradient.is_some();
-                                                else if (draw.is_ResidentImage())
-                                                    complex = true;
-                                                else if (draw.is_Image())
-                                                    complex |= draw.as_Image().blend != ImageBlend::SourceOver;
-                                                else if (!draw.is_Text())
-                                                    complex = true;
-                                                return Ok(empty {});
-                                            });
-        if (inspected.is_err())
-            return inspected.unwrap_err();
-    }
-    return backdrop ? Reason::Backdrop : layer ? Reason::Layer
-                                     : complex ? Reason::Complex
-                                               : Reason::None;
-}
-
-auto axis_aligned(Transform t) -> bool { return t.b == 0 && t.c == 0 && t.a > 0 && t.d > 0; }
-auto magnitude(Scalar value) -> Scalar { return rstd::f64(value).abs().to_primitive(); }
-
-struct RasterEnvelope {
-    Bounds surface;
-    Scalar pixel;
-
-    auto project(Rect rect, Transform t, bool clamp = true) const -> Result<Bounds, Reason> {
-        if (!rect.valid() || !t.valid())
-            return Err(Reason::UncertainBounds);
-        if (!axis_aligned(t))
-            return Err(Reason::Complex);
-        const auto local = magnitude(rect.x) + magnitude(rect.y) + rect.width + rect.height;
-        const auto translation = magnitude(t.tx) + magnitude(t.ty);
-        const auto scale = max(t.a, t.d);
-        if (min(t.a, t.d) < 0x1p-4 || scale > 0x1p4 || local > 0x1p20 || translation > 0x1p24)
-            return Err(Reason::UncertainBounds);
-        if (rect.width == 0 || rect.height == 0)
-            return Ok(Bounds {});
-
-        // Bound the axis-aligned AA quad and rect clip AA (including the local derivative floor).
-        // Extra pixels cover rasterization and final sampling; the magnitude term budgets float conversion and math.
-        const auto slop = (surface.right + surface.bottom + local * scale + translation + pixel) * 0x1p-16;
-        const auto pad = 4 * pixel + 0.0001 * scale + slop;
-        const Bounds result { t.a * rect.x + t.tx - pad, t.d * rect.y + t.ty - pad, t.a * (rect.x + rect.width) + t.tx + pad, t.d * (rect.y + rect.height) + t.ty + pad };
-        return Ok(clamp ? surface.intersect(result) : Bounds(result));
-    }
-};
-
-struct DamageClip {
-    Bounds bounds;
-    Reason reason {};
-};
-
-auto clip_envelopes(slice<ClipInstance> clips, RasterEnvelope raster) -> detail::FrameVector<DamageClip> {
-    auto masks = detail::frame_vector<DamageClip>(MemoryKind::FramePlanner);
-    masks.reserve(clips.len());
-    for (const auto &clip : clips) {
-        const auto parent = clip.parent == no_clip ? DamageClip { raster.surface } : masks[usize(clip.parent)];
-        if (parent.reason != Reason::None) {
-            masks.push(DamageClip(parent));
-        } else if (clip.path || clip.shape.kind != ShapeKind::Rectangle || clip.transform.a != clip.transform.d) {
-            masks.push({ {}, Reason::Complex });
-        } else {
-            // Use the actual clip, not the optional planner culling bounds.
-            auto bounds = raster.project(clip.shape.bounds, clip.transform);
-            masks.push(bounds ? DamageClip { parent.bounds.intersect(*bounds) } : DamageClip { {}, bounds.unwrap_err() });
-        }
-    }
-    return masks;
-}
-
-auto same_clips(slice<ClipInstance> a, Index ai, slice<ClipInstance> b, Index bi) -> bool {
-    while (ai != no_clip && bi != no_clip) {
-        const auto &x = a[usize(ai)], &y = b[usize(bi)];
-        if (x.shape != y.shape || x.transform != y.transform || x.path.is_some() != y.path.is_some() ||
-            (x.path && !x.path->same_content(*y.path)))
-            return false;
-        ai = x.parent;
-        bi = y.parent;
-    }
-    return ai == bi;
-}
-
-struct DamageReplay {
-    slice<FrameDraw> draws;
-    slice<ClipInstance> clips;
-    RasterEnvelope raster;
-    Size pixels_per_logical;
-    detail::FrameVector<DamageClip> masks;
-
-    auto coverage(usize i) -> Result<Bounds, Reason> {
-        const auto &draw = draws[i];
-        const auto bounded = [&](Rect rect, Transform transform, Index clip) -> Result<Bounds, Reason> {
-            const auto bounds = rstd_try(raster.project(rect, transform));
-            if (clip == no_clip)
-                return Ok(Bounds(bounds));
-            if (masks.is_empty())
-                masks = clip_envelopes(clips, raster);
-            const auto &mask = masks[usize(clip)];
-            if (mask.reason != Reason::None)
-                return Err(mask.reason);
-            return Ok(bounds.intersect(mask.bounds));
-        };
-        if (draw.is_Shape()) {
-            const auto &shape = draw.as_Shape();
-            return bounded(shape.shape.bounds, shape.transform, shape.clip);
-        }
-        const auto &image = draw.as_Image();
-        const auto destination = image.snap_to_pixel
-                                     ? image_raster_destination(image.destination, image.transform, pixels_per_logical.width, pixels_per_logical.height)
-                                     : image.destination;
-        return bounded(destination, image.transform, image.clip);
-    }
-
-    auto next_text(usize i) const -> usize {
-        while (i < draws.len() && !draws[i].is_Text())
-            ++i;
-        return i;
-    }
-};
-
-auto same_draw(const DamageReplay &old, usize i, const DamageReplay &now, usize j) -> bool {
-    const auto &before = old.draws[i], &after = now.draws[j];
-    const auto same_placement = [&](const auto &a, const auto &b) {
-        return a.transform == b.transform && same_clips(old.clips, a.clip, now.clips, b.clip);
-    };
-    if (before.is_Shape() && after.is_Shape()) {
-        const auto &a = before.as_Shape(), &b = after.as_Shape();
-        return a.shape == b.shape && a.color == b.color && a.border_width == b.border_width && same_placement(a, b);
-    }
-    if (before.is_Image() && after.is_Image()) {
-        const auto &a = before.as_Image(), &b = after.as_Image();
-        return a.data.id() == b.data.id() && a.destination == b.destination && a.source == b.source &&
-               a.sampling == b.sampling && a.tint == b.tint && a.edges == b.edges && a.clamp_source == b.clamp_source &&
-               a.radial == b.radial && a.snap_to_pixel == b.snap_to_pixel && same_placement(a, b);
-    }
-    if (before.is_Text() && after.is_Text()) {
-        const auto &a = before.as_Text(), &b = after.as_Text();
-        return a.layout.id() == b.layout.id() && a.origin == b.origin && a.color == b.color && a.effects == b.effects &&
-               a.colors == b.colors && a.tint == b.tint && a.local_raster == b.local_raster && same_placement(a, b);
-    }
-    return false;
-}
-
-auto accumulate(Bounds &damage, DamageReplay &old, usize i, usize old_end, DamageReplay &now, usize j, usize new_end)
-    -> Result<empty, Reason> {
-    while (i < old_end && j < new_end && same_draw(old, i, now, j)) {
-        ++i;
-        ++j;
-    }
-    while (i < old_end && j < new_end && same_draw(old, old_end - usize(1), now, new_end - usize(1))) {
-        --old_end;
-        --new_end;
-    }
-    // Match in order, and keep both sides of any change. Do not subtract occlusion.
-    while (i < old_end || j < new_end) {
-        const auto has_old = i < old_end, has_new = j < new_end;
-        if (!has_old || !has_new || !same_draw(old, i, now, j)) {
-            if (has_old)
-                damage = enclose(damage, rstd_try(old.coverage(i)));
-            if (has_new)
-                damage = enclose(damage, rstd_try(now.coverage(j)));
-        }
-        i += usize(has_old ? 1 : 0);
-        j += usize(has_new ? 1 : 0);
-    }
-    return Ok(empty {});
-}
-} // namespace
-
-auto damage_reason_label(FrameDamageReason reason) -> ref<str> {
-    switch (reason) {
-    case Reason::None:
-        return "none"_str;
-    case Reason::NoBaseline:
-        return "no_baseline"_str;
-    case Reason::SurfaceChanged:
-        return "surface_changed"_str;
-    case Reason::Complex:
-        return "complex"_str;
-    case Reason::External:
-        return "external"_str;
-    case Reason::UncertainBounds:
-        return "uncertain_bounds"_str;
-    case Reason::SurfaceCovered:
-        return "surface_covered"_str;
-    case Reason::TextChanged:
-        return "text_changed"_str;
-    case Reason::Layer:
-        return "layer"_str;
-    case Reason::Backdrop:
-        return "backdrop"_str;
-    }
-}
-
-auto FramePlan::damage_from(const FramePlan &previous) const -> FrameDamage {
-    const auto &surface = data_->surface;
-    const auto [width, height] = surface.logical_size;
-    const auto full = [&](Reason reason) -> FrameDamage {
-        return { FrameDamageKind::Full, reason, { 0, 0, width, height } };
-    };
-    if (surface != previous.data_->surface)
-        return full(Reason::SurfaceChanged);
-    if (identity().scene_session != previous.identity().scene_session)
-        return full(Reason::NoBaseline);
-    // The same synthetic surface mask can only reduce scene damage. Do not use it to tighten the bound.
-    const Index old_pass = previous.scene_pass();
-    const Index new_pass = scene_pass();
-    const auto before_reason = unsupported_content(previous, old_pass), after_reason = unsupported_content(*this, new_pass);
-    if (before_reason == Reason::External || after_reason == Reason::External)
-        return full(Reason::External);
-    if (before_reason == Reason::Backdrop || after_reason == Reason::Backdrop)
-        return full(Reason::Backdrop);
-    if (before_reason == Reason::Layer || after_reason == Reason::Layer || old_pass != new_pass)
-        return full(Reason::Layer);
-    if (before_reason != Reason::None || after_reason != Reason::None)
-        return full(Reason::Complex);
-
-    const auto pw = surface.pixel_size ? Scalar(surface.pixel_size->width) : rstd::f64(width * surface.scale).ceil().to_primitive();
-    const auto ph = surface.pixel_size ? Scalar(surface.pixel_size->height) : rstd::f64(height * surface.scale).ceil().to_primitive();
-    if (min(width, height) < 0x1p-8 || max(width, height) > 0x1p20 || min(pw, ph) < 1 || max(pw, ph) > 65535)
-        return full(Reason::UncertainBounds);
-    const RasterEnvelope raster { { 0, 0, width, height }, max(width / pw, height / ph) };
-    const Size pixels_per_logical { pw / width, ph / height };
-    DamageReplay old { previous.draws(old_pass), previous.clips(), raster, pixels_per_logical },
-        now { draws(new_pass), clips(), raster, pixels_per_logical };
-    Bounds damage;
-    usize i {}, j {};
-    while (true) {
-        // Unchanged text is a draw-order anchor, not a source of ink bounds for changed glyphs.
-        const auto old_text = old.next_text(i), new_text = now.next_text(j);
-        const auto old_done = old_text == old.draws.len(), new_done = new_text == now.draws.len();
-        if (old_done != new_done || (!old_done && !same_draw(old, old_text, now, new_text)))
-            return full(Reason::TextChanged);
-        auto changed = accumulate(damage, old, i, old_text, now, j, new_text);
-        if (!changed)
-            return full(changed.unwrap_err());
-        if (old_done)
-            break;
-        i = old_text + usize(1);
-        j = new_text + usize(1);
-    }
-    if (damage.empty())
-        return {};
-    if (damage.left == 0 && damage.top == 0 && damage.right == width && damage.bottom == height)
-        return full(Reason::SurfaceCovered);
-    return { FrameDamageKind::Partial, Reason::None, { damage.left, damage.top, damage.right - damage.left, damage.bottom - damage.top } };
 }
 
 auto FramePlan::content(RenderId node, Serial source_id) const -> Result<Option<FrameContent>, FrameError> {
@@ -961,17 +454,15 @@ auto FramePlanner::layer_raster_transform(const RenderScene &scene, RenderScene:
                 return false;
             bounds = enclose(bounds, clip ? ink->intersect(*clip) : *ink);
         }
-        if (!node.children.values().is_empty())
-            for (const auto &op : view.operations()) {
-                if (!op.is_Children())
-                    continue;
-                at.transform = at.transform * op.as_Children().local_to_node;
-                const auto child_space = place_children(at, node.properties);
-                for (auto child : node.children.values())
-                    if (!self(self, scene.read_node(child), child_space, level + 1, clip))
-                        return false;
-                break;
-            }
+        const auto &summary = node.content.recording().summary();
+        if (!node.children.values().is_empty() && summary.insertion == vecdraw::Insertion::Inserted) {
+            const auto &op = node.content.operations()[usize(summary.insertion_index)];
+            at.transform = at.transform * op.as_Inline().local_to_node;
+            const auto child_space = place_children(at, node.properties);
+            for (auto child : node.children.values())
+                if (!self(self, scene.read_node(child), child_space, level + 1, clip))
+                    return false;
+        }
         return true;
     };
     if (!visit(visit, root, { {}, {}, animated }, depth, {}) || bounds.empty())
@@ -1047,246 +538,49 @@ auto FramePlanner::append_node(SaveStack &stack, const RenderScene &scene, Rende
     const bool patchable = record_patch_sites_ && patch_sites_.len() < usize(4096) &&
                            node->children.values().is_empty() && read.replay().local;
     const auto draw_begin = patchable ? output_.passes[usize(target)].draws.len() : usize();
-    State state { world, base_clip };
-    auto tint_gradient = [](const Option<GradientPaint> &paint, Color tint)
-        -> Option<GradientPaint> {
-        if (!paint)
-            return None();
-        return Some(GradientPaint(paint->gradient, paint->transform, paint->modulation.modulate(tint)));
-    };
-    if (output_.content_snapshot)
-        (*output_.content_snapshot)->direct.push(DisplayList(node->content));
+    if (snapshot_)
+        snapshot().direct.push(DisplayList(node->content));
     auto content_tint = node->properties.content_tint;
     if (modulate_opacity) {
         const auto alpha = static_cast<float>(opacity);
         content_tint = content_tint.modulate({ alpha, alpha, alpha, alpha });
     }
-    usize hidden_layer_depth {};
-    for (const auto &op : read.operations()) {
-        ++output_.planning.replayed_ops;
-        if (hidden_layer_depth != usize()) {
-            if (op.is_Save() || op.is_SaveLayer() || op.is_SaveGraphicsLayer())
-                ++hidden_layer_depth;
-            else if (op.is_Restore())
-                --hidden_layer_depth;
-            continue;
-        }
-        const auto tint = state.masking ? Color { 1, 1, 1, 1 } : content_tint;
-        if (op.is_Save()) {
-            stack.push({ state, scope, target });
-        } else if (op.is_SaveGraphicsLayer()) {
-            const auto *layer = node->properties.graphics_layers.get(op.as_SaveGraphicsLayer().slot);
-            if (!layer)
-                return Some(FrameError::InvalidContent);
-            if (layer->opacity == 0) {
-                hidden_layer_depth = usize(1);
-                continue;
-            }
-            stack.push({ state, scope, target });
-            state.transform = state.transform * layer->transform;
-            if (!state.transform.valid())
-                return Some(FrameError::InvalidTransform);
-            if (layer->opacity < 1) {
-                if (output_.passes.len() >= usize(4096))
-                    return Some(FrameError::Limit);
-                const auto region_clip = clip(layer->clip, state.transform, state.clip, scope);
-                auto &saved = stack[stack.len() - usize(1)];
-                saved.layer_clip = Some(Index(region_clip));
-                saved.paint = Some(LayerPaint { .opacity = layer->opacity });
-                target = push_pass();
-                saved.source = target;
-                state.clip = no_clip;
-                scope = culling_.surface;
-            } else {
-                state.clip = clip(layer->clip, state.transform, state.clip, scope);
-            }
-        } else if (op.is_SaveLayer()) {
-            if (output_.passes.len() >= usize(4096))
-                return Some(FrameError::Limit);
-            const auto source = push_pass();
-            stack.push({ state, scope, target, Some(op.as_SaveLayer().paint.clone()), source });
-            target = source;
-            state.clip = no_clip;
-            scope = culling_.surface;
-        } else if (op.is_BeginMask()) {
-            if (output_.passes.len() >= usize(4096))
-                return Some(FrameError::Limit);
-            auto &layer = stack[stack.len() - usize(1)];
-            layer.mask = push_pass();
-            target = layer.mask;
-            state = { layer.state.transform, no_clip, true };
-            scope = culling_.surface;
-        } else if (op.is_Restore()) {
-            auto saved = stack.pop().unwrap();
-            state = saved.state;
-            scope = saved.coverage;
-            target = saved.target;
-            if (auto paint = rstd::move(saved.paint)) {
-                const auto transform = state.transform * paint->effect_transform;
-                if (!transform.valid())
-                    return Some(FrameError::InvalidTransform);
-                const auto inherited = saved.layer_clip.unwrap_or(state.clip);
-                const auto limit = paint->region ? clip(Shape::rectangle(*paint->region), transform, inherited)
-                                                 : inherited;
-                output_.passes[usize(target)].draws.push(FrameDraw::Composite(
-                    saved.source,
-                    paint->opacity,
-                    limit,
-                    id,
-                    paint->blend,
-                    paint->mask,
-                    saved.mask,
-                    rstd::move(paint->filter),
-                    paint->region,
-                    transform,
-                    paint->blend_space,
-                    paint->mask_space));
-            }
-        } else if (op.is_Transform()) {
-            state.transform = state.transform * op.as_Transform().value;
-            if (!state.transform.valid())
-                return Some(FrameError::InvalidTransform);
-        } else if (op.is_Clip()) {
-            state.clip = clip(op.as_Clip().value, state.transform, state.clip);
-        } else if (op.is_PathClip()) {
-            state.clip = clip(op.as_PathClip().value, state.transform, state.clip);
-        } else if (op.is_ClipLayerContent()) {
-            state.clip = clip(node->properties.layer_viewport_clip, state.transform, state.clip, scope);
-            state.clip = clip(node->properties.layer_layout_clip, state.transform, state.clip, scope);
-        } else if (op.is_Shape()) {
-            const auto &value = op.as_Shape();
-            auto color =
-                value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.color;
-            output_.passes[usize(target)].draws.push(
-                FrameDraw::Shape(value.shape, color.modulate(tint), value.border_width, state.transform, state.clip, id, tint_gradient(value.gradient, tint)));
-        } else if (op.is_Path()) {
-            const auto &value = op.as_Path();
-            auto color =
-                value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.color;
-            output_.passes[usize(target)].draws.push(
-                FrameDraw::Path(Path(value.path), color.modulate(tint), value.rule, state.transform, state.clip, id, value.stroke ? Some(value.stroke->clone()) : Option<PathStroke> {}, tint_gradient(value.gradient, tint)));
-        } else if (op.is_LinearWave()) {
-            const auto &value = op.as_LinearWave();
-            output_.passes[usize(target)].draws.push(
-                FrameDraw::LinearWave(value.stroke, value.color.modulate(tint), state.transform, state.clip, id));
-        } else if (op.is_ShapeShadow()) {
-            const auto &value = op.as_ShapeShadow();
-            output_.passes[usize(target)].draws.push(FrameDraw::ShapeShadow(
-                value.shape,
-                value.bounds,
-                value.sigma,
-                value.color.modulate(tint),
-                state.transform,
-                state.clip,
-                id,
-                value.outer));
-        } else if (op.is_BackdropBlur()) {
-            const auto &value = op.as_BackdropBlur();
-            output_.passes[usize(target)].draws.push(
-                FrameDraw::BackdropBlur(value.mask, value.sigma, state.transform, state.clip, id, value.options));
-        } else if (op.is_BackdropEffect()) {
-            const auto &value = op.as_BackdropEffect();
-            output_.passes[usize(target)].draws.push(
-                FrameDraw::BackdropEffect(value.mask, value.effect, state.transform, state.clip, id));
-        } else if (op.is_Effect()) {
-            const auto &value = op.as_Effect();
-            if (auto inputs = resolve_effect_inputs(value.inputs.as_slice())) {
-                output_.passes[usize(target)].draws.push(FrameDraw::Effect(
-                    value.program,
-                    value.params,
-                    value.shape,
-                    state.transform,
-                    state.clip,
-                    id,
-                    value.backdrop,
-                    rstd::move(*inputs)));
-            }
-        } else if (op.is_Text()) {
-            const auto &value = op.as_Text();
-            output_.passes[usize(target)].draws.push(
-                FrameDraw::Text(TextLayout(value.layout), value.origin, value.color, state.transform, state.clip, id, value.effects, TextColors(value.colors), tint, animated));
-        } else if (op.is_Image()) {
-            const auto &value = op.as_Image();
-            output_.passes[usize(target)].draws.push(FrameDraw::Image(
-                ImageData(value.data),
-                value.destination,
-                value.source,
-                value.sampling,
-                (value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.tint)
-                    .modulate(tint),
-                value.edges,
-                value.clamp_source,
-                state.transform,
-                state.clip,
-                id,
-                value.blend,
-                value.radial,
-                world,
-                value.snap_to_pixel));
-        } else if (op.is_ResidentImage()) {
-            const auto &value = op.as_ResidentImage();
-            output_.passes[usize(target)].draws.push(FrameDraw::ResidentImage(
-                value.request.image,
-                value.request.ticket,
-                value.destination,
-                value.source,
-                value.sampling,
-                (value.color_source == DrawColorSource::Current ? node->properties.paint_color : value.tint)
-                    .modulate(tint),
-                value.edges,
-                value.clamp_source,
-                state.transform,
-                state.clip,
-                id,
-                value.blend,
-                value.radial,
-                world,
-                value.snap_to_pixel));
-        } else if (op.is_External()) {
-            const auto &value = op.as_External();
-            const auto &selected = select(value.source);
-            if (selected.frame.is_some()) {
-                auto info = selected.frame->info();
-                auto placed =
-                    place_image(Size { Scalar(info.width), Scalar(info.height) }, value.destination, value.fit);
-                if (placed.is_err())
-                    return Some(FrameError::InvalidContent);
-                auto placement = placed.unwrap();
-                output_.passes[usize(target)].draws.push(FrameDraw::External(
-                    TextureFrame(*selected.frame),
-                    selected.source_id,
-                    placement.destination,
-                    placement.source,
-                    value.sampling,
-                    state.transform,
-                    state.clip,
-                    id,
-                    tint,
-                    value.blend));
-            } else {
-                output_.passes[usize(target)].draws.push(FrameDraw::Shape(
-                    Shape::rectangle(value.destination),
-                    value.placeholder.modulate(tint),
-                    0,
-                    state.transform,
-                    state.clip,
-                    id));
-            }
-        } else if (op.is_Children()) {
-            const auto child_space = place_children(
-                { state.transform * op.as_Children().parent_coordinates, parent.scroll, animated },
-                node->properties);
-            // Editing a leaf can move the origin of a scaled group's entire raster.
+    const Replay at { world, base_clip, scope, target, id, node->properties.paint_color, content_tint, world, animated };
+    if (node->content.recording().summary().dynamic) {
+        const auto expand = [&](vecdraw::InlineSite site) -> Option<FrameError> {
+            const auto child_space = place_children({ site.transform, parent.scroll, animated }, node->properties);
             const bool patch_children = record_patch_sites_ && source_to_parent == Transform {};
             for (auto child : node->children.values()) {
                 const auto previous = record_patch_sites_;
                 record_patch_sites_ = patch_children;
-                auto error = append_node(stack, scene, scene.read_node(child), child_space, state.clip, scope, target, depth + 1, retain || (retain_local_subtrees_ && node->properties.retain_children));
+                auto error = append_node(stack, scene, scene.read_node(child), child_space, site.clip, site.coverage, site.pass, depth + 1, retain || (retain_local_subtrees_ && node->properties.retain_children));
                 record_patch_sites_ = previous;
-                if (error.is_some())
+                if (error)
                     return error;
             }
-        }
+            return None();
+        };
+        struct Host final {
+            FramePlanner &planner;
+            const RenderNode &node;
+            decltype(expand) &children;
+            Host(FramePlanner &owner, const RenderNode &value, decltype(expand) &visit)
+                : planner(owner), node(value), children(visit) {}
+            auto scope(vecdraw::ScopeSlot slot) const -> const GraphicsLayerProperties * {
+                return node.properties.graphics_layers.get(slot.index);
+            }
+            auto clips(vecdraw::ClipSlot) const -> Option<vecdraw::ClipPair> {
+                return Some(vecdraw::ClipPair { node.properties.layer_viewport_clip, node.properties.layer_layout_clip });
+            }
+            auto texture(vecdraw::TextureSlot slot) -> const ContentSelection * {
+                return &planner.select(node.content.source(slot));
+            }
+            auto insert(vecdraw::InlineSite site) -> Option<FrameError> { return children(site); }
+        } host(*this, *node, expand);
+        if (auto error = replay(stack, read.operations(), at, Some(rstd::dyn<vecdraw::ReplayHost>::from_ref(host))))
+            return error;
+    } else if (auto error = replay(stack, read.operations(), at)) {
+        return error;
     }
     if (isolated) {
         output_.passes[usize(destination)].draws.push(
@@ -1328,26 +622,19 @@ auto FramePlanner::build_with_overlays(const RenderScene &scene, SurfaceInfo sur
     output_ = Output {};
     CpuTimer total(measure_ ? &output_.planning.total : nullptr);
     if (capture_ == FrameContentCapture::Original)
-        output_.content_snapshot = Some(FramePlan::ContentBox::make_in(memory_allocator(MemoryKind::FramePlan)));
+        snapshot_ = Some(FramePlan::ContentBox::make_in(memory_allocator(MemoryKind::FramePlan)));
     if (retain_local_subtrees_) {
         CpuTimer timer(measure_ ? &output_.planning.maintenance : nullptr);
         begin_replay(scene);
     }
     culling_ = culling;
     record_patch_sites_ = retain_local_subtrees_ && capture_ == FrameContentCapture::None && !has_overlay;
-    output_.surface = surface;
+    const auto root = scene.root();
+    const Index destination = begin_surface(surface, root.is_some());
     const auto pixels = surface.raster_size();
     pixel_scale_ = surface.logical_size.width > 0 && surface.logical_size.height > 0
                        ? Point { pixels.width / surface.logical_size.width, pixels.height / surface.logical_size.height }
                        : Point {};
-    output_.passes.push(FramePlan::Pass {});
-    const auto root = scene.root();
-    const bool round = root.is_some() && surface.corners != CornerRadii {};
-    if (round) {
-        output_.scene_pass = Index(output_.passes.len().to_primitive());
-        output_.passes.push(FramePlan::Pass {});
-    }
-    const Index destination = output_.scene_pass;
     if (root.is_some()) {
         CpuTimer walk(measure_ ? &output_.planning.walk : nullptr);
         auto error = append(scene, scene.read_node(*root), {}, no_clip, culling_.surface, destination, 0);
@@ -1355,6 +642,7 @@ auto FramePlanner::build_with_overlays(const RenderScene &scene, SurfaceInfo sur
             clip_runs_.clear();
             retained_clip_count_ = {};
             output_ = Output {};
+            snapshot_ = None();
             patch_sites_.clear();
             return Err(*error);
         }
@@ -1365,34 +653,18 @@ auto FramePlanner::build_with_overlays(const RenderScene &scene, SurfaceInfo sur
         draws.push(rstd::move(draw));
     for (auto &draw : overlay)
         draws.push(rstd::move(draw));
-    if (round) {
-        const auto size = surface.logical_size;
-        const auto mask = clip(Shape::rounded_rect({ 0, 0, size.width, size.height }, surface.corners).normalized(),
-                               {},
-                               no_clip);
-        output_.surface_clip = mask;
-        output_.passes[usize(0)].draws.push(FrameDraw::Composite(destination, 1, mask, *root));
-    }
+    if (root)
+        end_surface(*root);
     if (retain_local_subtrees_) {
         CpuTimer timer(measure_ ? &output_.planning.clips : nullptr);
         finish_clips();
     }
-    for (const auto &pass : output_.passes) {
-        for (const auto &instance : pass.instances)
-            output_.concurrent &= instance.replay->concurrent;
-        for (const auto &draw : pass.draws)
-            output_.concurrent &= FramePlan::draw_is_concurrent(draw);
-        if (!output_.concurrent)
-            break;
-    }
-    auto recording = rstd::sync::Arc<FramePlan::Recording>::make_in(
-        memory_allocator(MemoryKind::FramePlan),
-        rstd::move(static_cast<FramePlan::Recording &>(output_)));
+    auto recording = freeze();
     if (record_patch_sites_ && !patch_sites_.is_empty() && recording->sources.is_empty() && recording->concurrent)
         incremental_ = Some(Incremental { recording.clone(), {}, scene.replay_identity(), identity.scene_session, identity.scene_revision, surface, clip_policy, culling });
     else
         patch_sites_.clear();
     total.pause();
-    return Ok(FramePlan(identity, surface, rstd::move(recording), {}, output_.planning));
+    return Ok(FramePlan(identity, surface, rstd::move(recording), {}, output_.planning, snapshot_.take()));
 }
 } // namespace vui

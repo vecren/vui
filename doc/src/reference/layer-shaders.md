@@ -6,7 +6,9 @@
 
 ## 给图层增加曝光
 
-以下着色器对线性 RGB 乘以增益，保留 Alpha。使用 `render/shaders` 作为包含目录，将 GLSL 编译为 Vulkan 1.1 目标的 SPIR-V。
+以下着色器对线性 RGB 乘以增益，保留 Alpha。将 GLSL 编译为 Vulkan 1.1 目标的 SPIR-V。包含目录需要同时覆盖 Vui 的 `render/shaders` 和 VecDraw 的 `render/include`。前者提供 `effect.glsl` 中的 Vui 名称，后者提供 `vecdraw/effect.glsl` 中的布局与采样函数。
+
+使用 Lito 时，可像 Gallery 的 `build.lua` 一样，将 `lito.target_preprocessor_environment(target).include_directories` 追加到着色器包含目录。目标依赖 `vui-render` 时，VecDraw 会公开它的包含目录。
 
 ```glsl
 #version 450

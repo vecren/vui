@@ -163,10 +163,14 @@ auto Application::open_embedded(const ApplicationOptions &options) -> Result<emp
     auto created = vrento::vulkan::DeviceSession::create(device, None(), Some(memory_allocator(MemoryKind::VulkanHost)), memory_allocator(MemoryKind::RenderCache));
     if (created.is_err()) {
         window_.close();
-        return Err(OpenError { OpenStage::Renderer, WindowBackend::Embedded, gpu::Error::session(created.unwrap_err()) });
+        return Err(OpenError { OpenStage::Renderer, WindowBackend::Embedded, rstd::into<gpu::Error>(created.unwrap_err()) });
     }
     auto session = created.unwrap();
     auto output = window_.make_embedded_output(vrento::vulkan::DeviceSession(session));
+    if (!output) {
+        window_.close();
+        return Err(OpenError { OpenStage::Renderer, WindowBackend::Embedded, gpu::Error { gpu::Stage::Surface } });
+    }
     auto initialized = renderer_.initialize(rstd::move(session), options.readback);
     if (initialized.is_ok())
         initialized = renderer_.set_output(rstd::move(output));

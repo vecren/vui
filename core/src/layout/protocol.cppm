@@ -2,7 +2,7 @@ export module vui:layout.protocol;
 import :layout.types;
 export import :layout.padding;
 import :layout.parent_data;
-import :text.types;
+import :types;
 import :text.links;
 using namespace rstd::prelude;
 

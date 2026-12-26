@@ -1,6 +1,5 @@
 export module vui:document.text;
-import :text.types;
-import :text.images;
+import :types;
 import :text.links;
 using namespace rstd::prelude;
 using namespace rstd::literals;

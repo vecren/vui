@@ -1,7 +1,7 @@
 export module vui:document.modifier;
 import :modifier.protocol;
 import :binding.scope;
-import :paint.layer;
+import :types;
 using namespace rstd::prelude;
 
 namespace vui {

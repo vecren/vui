@@ -1,7 +1,5 @@
 export module vui:image.loader;
 import :image.reader;
-import :image.memory;
-import :image.types;
 import :types;
 import rstd;
 

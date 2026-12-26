@@ -92,34 +92,9 @@ void TransactionBuilder::root(Option<RenderId> value) {
 auto TransactionBuilder::finish() && -> RenderTransaction { return RenderTransaction(rstd::move(data_)); }
 
 void RenderScene::Slot::prepare_content() {
-    const auto ops = node->content.operations();
-    self_replay_cost = static_cast<Index>(
-                           rstd::cmp::min(ops.len(), usize(replay_cost_cap - 1)).to_primitive()) +
-                       1;
-    content_local = node->content.local_replay();
-
-    usize outer {};
-    while (outer < ops.len() / usize(2) && ops[outer].is_Save() &&
-           ops[ops.len() - outer - usize(1)].is_Restore())
-        ++outer;
-    // Do not scan a long, frequently replaced recording to save a few stack operations.
-    constexpr usize inspection_budget { 32 };
-    if (ops.len() - outer - outer > inspection_budget) {
-        replay_inset = {};
-        return;
-    }
-    // Only plain saves still open throughout the interior enclose the whole node replay.
-    replay_inset = outer;
-    auto depth = outer;
-    for (auto i = outer; replay_inset != usize() && i < ops.len() - outer; ++i) {
-        const auto &op = ops[i];
-        if (op.is_Save() || op.is_SaveLayer() || op.is_SaveGraphicsLayer())
-            ++depth;
-        else if (op.is_Restore()) {
-            --depth;
-            replay_inset = rstd::cmp::min(replay_inset, depth);
-        }
-    }
+    const auto &summary = node->content.recording().summary();
+    self_replay_cost = Index(rstd::cmp::min(summary.expanded_ops, Serial(replay_cost_cap - 1))) + 1;
+    content_local = summary.local_replay;
 }
 
 auto RenderScene::Slot::replace_content(const DisplayList &content) -> DisplayList {
@@ -331,7 +306,6 @@ auto RenderScene::apply_to(const RenderTransaction &transaction, bool reset) -> 
             slot.generation = old.generation;
             if (old.node.is_some()) {
                 slot.node = Some(RenderNode(*old.node));
-                slot.replay_inset = old.replay_inset;
                 slot.replay_revision = old.replay_revision;
                 slot.layer_revision = old.layer_revision;
                 slot.self_replay_cost = old.self_replay_cost;

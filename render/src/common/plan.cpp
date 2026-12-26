@@ -1,28 +1,38 @@
 module vui.render;
 import :common.plan;
 import vui;
+import vecdraw.render;
 import rstd;
 
 using namespace rstd::prelude;
 
 namespace vui::canvas {
-auto plan(DisplayList list, SurfaceInfo target, Color current) -> Result<FramePlan, Error> {
-    if (!target.valid() || !current.valid())
-        return Err(Error { ErrorKind::Invalid });
-    RenderScene scene(1);
-    TransactionBuilder edit({ 1, 0, 1, 1 });
-    constexpr RenderId root { 1, 0, 1 };
-    RenderProperties properties;
-    properties.paint_color = current;
-    edit.create(root, properties, rstd::move(list));
-    edit.root(Some(RenderId(root)));
-    if (scene.apply(rstd::move(edit).finish()).is_err())
-        return Err(Error { ErrorKind::Invalid });
-    auto result = FramePlanner {}.build(scene, target, 1);
-    if (result.is_err()) {
-        const auto error = rstd::move(result).unwrap_err();
-        return Err(Error { error == FrameError::Limit ? ErrorKind::Limit : ErrorKind::Invalid });
+namespace {
+class Standalone final : private vecdraw::FrameBuilder {
+    const DisplayList &list_;
+
+  public:
+    auto scope(vecdraw::ScopeSlot) const -> const GraphicsLayerProperties * { return nullptr; }
+    auto clips(vecdraw::ClipSlot) const -> Option<vecdraw::ClipPair> { return None(); }
+    auto insert(vecdraw::InlineSite) -> Option<FrameError> { return Some(FrameError::InvalidContent); }
+    auto texture(vecdraw::TextureSlot slot) -> const ContentSelection * {
+        const auto &source = list_.source(slot);
+        return &select_texture(source.id(), [&] {
+            return source.snapshot();
+        });
     }
-    return Ok(rstd::move(result).unwrap());
+
+    explicit Standalone(const DisplayList &list) : list_(list) {}
+    auto make(SurfaceInfo target, Color current) -> Result<vecdraw::Frame, FrameError> {
+        return build(list_.recording(), target, current, Some(rstd::dyn<vecdraw::ReplayHost>::from_ref(*this)));
+    }
+};
+}
+
+auto plan(const DisplayList &list, SurfaceInfo target, Color current) -> Result<FramePlan, Error> {
+    auto result = Standalone(list).make(target, current);
+    if (!result)
+        return Err(rstd::into<Error>(result.unwrap_err()));
+    return Ok(FramePlan(result.unwrap()));
 }
 }

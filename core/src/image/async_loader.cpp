@@ -22,12 +22,6 @@ using rstd::sync::Mutex;
 using rstd::sync::Weak;
 
 namespace vui {
-struct ImageStreamPublisher {
-    static void publish(ImageData &image, const ImageData *previous, const ImageRegionUpdate &dirty, bool preview) {
-        image.set_update(previous, dirty.x, dirty.y, dirty.width, dirty.height, preview);
-    }
-};
-
 namespace {
 template <class T>
 using ImageVector = Vec<T, SharedAllocator>;
@@ -687,7 +681,7 @@ struct LoaderState {
             return;
         }
         if (entry.stream && out.decoded && out.dirty)
-            ImageStreamPublisher::publish(out.decoded->image, entry.stream->preview ? &*entry.stream->preview : nullptr, *out.dirty, out.partial);
+            out.decoded->image.set_update(entry.stream->preview ? &*entry.stream->preview : nullptr, out.dirty->x, out.dirty->y, out.dirty->width, out.dirty->height, out.partial);
         if (entry.stream && (out.partial || (result.error && !entry.input))) {
             auto &stream = *entry.stream;
             stream.work = out.incremental.take();

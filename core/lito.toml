@@ -18,6 +18,7 @@ default = false
 
 [features.webgpu]
 default = false
+enables = ["vecdraw/webgpu"]
 
 [features.image]
 default = false
@@ -28,6 +29,7 @@ enables = ["image"]
 
 [features.svg]
 default = false
+enables = ["vecdraw/svg"]
 
 [features.rich-text]
 default = false
@@ -42,6 +44,7 @@ default = false
 exceptions = true
 
 [dependencies]
+vecdraw = { version = "0.1.0", pub = true }
 vui-compose-plugin = { workspace = true }
 liimage = { version = "0.1.1", condition = 'feature.image && target.triple != "wasm32-unknown-unknown"' }
 licrypto = { version = "0.2.2", condition = 'feature.image-http || (feature.debug && target.os != "unknown")' }
