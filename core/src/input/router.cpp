@@ -501,6 +501,34 @@ void EventRouter::hover(Pointer &pointer, Option<UiId> target) {
     positioned_hover(pointer);
 }
 
+void EventRouter::prune_hover(Pointer &pointer, const InputSnapshot *next) {
+    // A replaced hit target may still be inside the same hovered parent. Diff surviving
+    // mounts against the next hit instead of sending a transient leave to the entire path.
+    auto retained = [&](UiId id) {
+        return next ? same_mount(*next, id, true) : input_current_mount(document_, *update_, id);
+    };
+    const auto count = pointer.hover_path.len();
+    for (auto i = count; i > usize(); --i) {
+        auto id = pointer.hover_path[i - usize(1)];
+        if (retained(id))
+            continue;
+        if (pointer.hover == Some(id))
+            pointer.hover = None();
+        route(*update_, id, event(EventType::PointerLeave, pointer), true);
+        pointer.hover_path.remove(i - usize(1));
+    }
+    if (pointer.hover_path.len() == count)
+        return;
+    pointer.hover_dirty = true;
+    if (!pointer.positioned_hover.is_empty()) {
+        Vec<PositionedHover> kept;
+        for (const auto &entry : pointer.positioned_hover)
+            if (retained(entry.node))
+                kept.push(PositionedHover(entry));
+        publish_positioned_hover(pointer, rstd::move(kept));
+    }
+}
+
 void EventRouter::positioned_hover(Pointer &pointer) {
     index_routes();
     if (positioned_behaviors_ == usize() && pointer.positioned_hover.is_empty())
@@ -532,6 +560,10 @@ void EventRouter::positioned_hover(Pointer &pointer) {
                 next.push({ id, entry.registration });
         }
     }
+    publish_positioned_hover(pointer, rstd::move(next));
+}
+
+void EventRouter::publish_positioned_hover(Pointer &pointer, Vec<PositionedHover> next) {
     auto contains = [](const Vec<PositionedHover> &set, const PositionedHover &candidate) {
         for (const auto &entry : set)
             if (entry == candidate)
@@ -2501,19 +2533,7 @@ auto EventRouter::cancel_detached() -> Result<empty, InputError> {
         }
         if (lost_capture || lost_sequence || (pointer.capture.is_none() && lost_hover))
             cancel(pointer, CancelReason::Detached);
-        if (lost_hover) {
-            hover(pointer, None());
-            pointer.hit_pending = true;
-        } else if (pointer.hover.is_some()) {
-            for (auto i = pointer.hover_path.len(); i > usize(); --i) {
-                auto id = pointer.hover_path[i - usize(1)];
-                if (!detached(id))
-                    continue;
-                route(*update_, id, event(EventType::PointerLeave, pointer), true);
-                pointer.hover_path.remove(i - usize(1));
-                pointer.hover_dirty = true;
-            }
-        }
+        prune_hover(pointer, nullptr);
     }
     if (focus_.is_some() && detached(*focus_))
         change_focus(None(), CancelReason::Detached);
@@ -2603,8 +2623,8 @@ auto EventRouter::synchronize_snapshot(InputSnapshot update, bool defer_hover) -
                 cancel(state, outside ? CancelReason::ScopeChanged : lost_registration ? CancelReason::ReceiverLost
                                                                                        : CancelReason::Detached);
             }
-            if (lost_hover)
-                hover(state, None());
+            if (lost_hover || (!state.hover && !state.hover_path.is_empty()))
+                prune_hover(state, &update);
         }
         if (focus_.is_some() && !same_mount(update, *focus_, false))
             change_focus(None());

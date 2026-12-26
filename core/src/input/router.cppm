@@ -459,7 +459,9 @@ class EventRouter {
         -> Result<bool, InputError>;
     static auto event(EventType type, const Pointer &pointer) -> InputEvent;
     void hover(Pointer &pointer, Option<UiId> target);
+    void prune_hover(Pointer &, const InputSnapshot *next);
     void positioned_hover(Pointer &);
+    void publish_positioned_hover(Pointer &, Vec<PositionedHover> next);
     void passive_hover(Pointer &pointer, Option<PassiveHoverTarget> target);
     void clear_hover(Pointer &pointer);
     void update_hover(Pointer &pointer);
