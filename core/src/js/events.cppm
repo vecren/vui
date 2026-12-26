@@ -17,8 +17,7 @@ struct Callback : BoundCallback {
         try {
             auto &vm = *owner.get();
             auto value = arguments(vm);
-            auto result = vm.call(function.get(), { value.get() });
-            auto answer = result.get();
+            auto answer = vm.invoke(function.get(), { value.get() });
             return answer == Value::boolean(true);
         } catch (cx::ComposeError &failure) {
             failure.stage = cx::ComposeStage::Action;

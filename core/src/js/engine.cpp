@@ -79,17 +79,23 @@ auto Engine::resolve(ref<str> symbol) -> Root {
     return result;
 }
 
-auto Engine::call(Value function, rstd::initializer_list<Value> args) -> Root {
+auto Engine::invoke(Value function, rstd::initializer_list<Value> args) -> Value {
     cx::require(!closed, "page is closed"_str);
-    cx::require(vecjs::callable(function), "expected a JS function"_str);
-    auto result = vecjs::call(realm, function, Value::undefined(), args.begin(), args.size());
-    check(result, "JS callback threw"_str);
-    return result;
+    auto result = vecjs::host::invoke(realm, function, Value::undefined(), slice<Value>::from_raw_parts(args.begin(), usize(args.size())));
+    if (result.exit != vecjs::Exit::Return) {
+        cx::require(vecjs::callable(function), "expected a JS function"_str);
+        check(Root(realm, result), "JS callback threw"_str);
+    }
+    return result.value;
+}
+
+auto Engine::call(Value function, rstd::initializer_list<Value> args) -> Root {
+    return Root(realm, invoke(function, args));
 }
 
 auto Engine::call_action(Value function, rstd::initializer_list<Value> args) -> cx::ComposeResult<empty> {
     try {
-        call(rstd::move(function), args);
+        invoke(function, args);
         return Ok(empty {});
     } catch (cx::ComposeError &failure) {
         failure.stage = cx::ComposeStage::Action;

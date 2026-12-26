@@ -63,7 +63,7 @@ auto Page::content() const -> compose::Element {
 auto Page::invoke(ref<str> export_name) const -> compose::ComposeResult<empty> {
     try {
         auto function = engine_.get()->resolve(export_name);
-        engine_.get()->call(function.get(), {});
+        engine_.get()->invoke(function.get(), {});
         return Ok(empty {});
     } catch (compose::ComposeError &failure) {
         return Err(rstd::move(failure));

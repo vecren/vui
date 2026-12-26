@@ -102,8 +102,7 @@ auto with_context_menu(cx::Element value, const Props &props, Value handler, cx:
                 define("localY"_str, Value::number(event.local.y));
                 define("keyboard"_str, Value::boolean(event.keyboard));
             });
-            auto result = owner.get()->call(callback.get(), { input.get() });
-            auto answer = result.get();
+            auto answer = owner.get()->invoke(callback.get(), { input.get() });
             return answer != Value::boolean(false);
         } catch (cx::ComposeError &failure) {
             failure.stage = cx::ComposeStage::Action;

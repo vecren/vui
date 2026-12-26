@@ -83,7 +83,7 @@ auto effect(Engine &vm, slice<Value> args) -> Value {
                 if (owner->closed)
                     return;
                 try {
-                    owner.get()->call(stop.get(), {});
+                    owner.get()->invoke(stop.get(), {});
                 } catch (cx::ComposeError &failure) {
                     owner.get()->cleanup_error = rstd::move(failure.operation);
                 }

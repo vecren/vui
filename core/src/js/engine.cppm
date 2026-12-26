@@ -46,6 +46,8 @@ struct Engine {
     auto key(Value value) -> cx::Key;
     void check(const Root &result, ref<str> operation);
     auto resolve(ref<str> symbol) -> Root;
+    // Consume immediately. Use call when the result must survive JS reentry.
+    auto invoke(Value function, rstd::initializer_list<Value> args) -> Value;
     auto call(Value function, rstd::initializer_list<Value> args) -> Root;
     auto call_action(Value function, rstd::initializer_list<Value> args) -> cx::ComposeResult<empty>;
     auto text(Value value, unsigned depth = 0) -> String;
