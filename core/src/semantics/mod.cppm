@@ -25,7 +25,8 @@ enum class SemanticsRole {
     Link,
     ComboBox,
     Menu,
-    MenuItem
+    MenuItem,
+    Toolbar
 };
 
 enum class SemanticsLiveRegion { None,

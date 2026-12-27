@@ -1,10 +1,12 @@
 module vui.compose;
 import :menu_navigation;
+import :focus;
 using namespace rstd::prelude;
 
 namespace vui::compose {
 namespace {
-struct MenuNavigation {
+template <bool Toolbar, bool Vertical>
+struct GroupNavigation {
     struct Node {
         auto attach(BehaviorContext &context, rstd::rc::Weak<Node>) -> ComposeResult<EffectLease> {
             auto &input = context.session().input();
@@ -21,10 +23,10 @@ struct MenuNavigation {
                 case vui::Key::End:
                     step = FocusStep::Last;
                     break;
-                case vui::Key::Up:
+                case (Vertical ? vui::Key::Up : vui::Key::Left):
                     step = FocusStep::Previous;
                     break;
-                case vui::Key::Down:
+                case (Vertical ? vui::Key::Down : vui::Key::Right):
                     step = FocusStep::Next;
                     break;
                 default:
@@ -35,7 +37,7 @@ struct MenuNavigation {
                     event.stop_propagation();
                 }
             },
-                                       RoutePhase::Capture);
+                                       Toolbar ? RoutePhase::Bubble : RoutePhase::Capture);
             if (!registered) {
                 ComposeError error(ComposeStage::Effect);
                 error.input = Some(registered.unwrap_err());
@@ -70,7 +72,15 @@ struct Impl<vui::Behavior, vui::compose::MenuHover::Node> : ImplBase<vui::compos
 
 namespace vui::compose {
 auto menu_navigation(Element panel) -> Element {
-    return rstd::move(panel).behavior(MenuNavigation {}).behavior(semantics({ .role = Some(SemanticsRole::Menu) }));
+    return rstd::move(panel).behavior(GroupNavigation<false, true> {}).behavior(semantics({ .role = Some(SemanticsRole::Menu) }));
+}
+
+auto toolbar_navigation(Element panel, bool vertical) -> Element {
+    auto group = focus_properties(rstd::move(panel), { .group = true, .restore = true, .single_tab_stop = true })
+                     .behavior(semantics({ .role = Some(SemanticsRole::Toolbar) }));
+    if (vertical)
+        return rstd::move(group).behavior(GroupNavigation<true, true> {});
+    return rstd::move(group).behavior(GroupNavigation<true, false> {});
 }
 
 auto menu_item(Element control, String label) -> Element {

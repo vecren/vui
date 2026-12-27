@@ -21,8 +21,8 @@ declare module "vui" {
     gap?: number
     arrangement?: MainAxisArrangement
     align?: Alignment
-    /** Cycle through focusable descendants with Up, Down, Home and End. */
-    role?: "menu"
+    /** Menus cycle vertically. Toolbars form one Tab stop with arrow navigation along the layout axis. */
+    role?: "menu" | "toolbar"
   }
   export function Row(props: LinearProps): Element
   export function Column(props: LinearProps): Element
@@ -80,6 +80,11 @@ declare module "vui" {
     shadow(options: {
       color: number, blur: number, radius?: number,
       offsetX?: number, offsetY?: number, alpha?: number
+    }): Modifier
+    /** Hover covers the whole control. Press follows the host button or an explicit primary button. */
+    interactionLayer(options: {
+      color: number, hoverAlpha: number, pressAlpha: number,
+      radius?: number, pressDurationMs?: number, pressSource?: NodeRef
     }): Modifier
     animateContentSize(): Modifier
   }

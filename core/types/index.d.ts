@@ -108,6 +108,10 @@ declare module "vui" {
   export function Text(props: TextProps): Element
   export type ButtonProps = RootProps & {
     background?: number
+    /** Opacity of the resting background only (0 to 1). */
+    backgroundAlpha?: number
+    /** Time for the background to transition into and out of the pressed state. */
+    pressDurationMs?: number
     pressedBackground?: number
     focusedBackground?: number
     hoveredBackground?: number

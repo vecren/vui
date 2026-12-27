@@ -56,6 +56,8 @@ struct FocusProperties {
     Serial restoration_key {};
     Option<Rect> focus_rect;
     bool retain_on_pointer_press_inside {};
+    // Tab leaves the group. Explicit traversal within it can still reach every child.
+    bool single_tab_stop {};
 
     auto operator==(const FocusProperties &) const -> bool = default;
 };

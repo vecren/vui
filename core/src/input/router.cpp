@@ -2277,6 +2277,16 @@ auto EventRouter::focus_neighbor(FocusDirection direction, bool wrap, Option<UiI
         return None();
     }
     const bool backwards = direction == FocusDirection::Previous;
+    Option<UiId> tab_group;
+    if (!within && focus_) {
+        for (auto id = update_->get(*focus_)->parent; id; id = update_->get(*id)->parent) {
+            const auto *policy = focus_policy(*id);
+            if (policy && policy->properties.single_tab_stop) {
+                tab_group = id;
+                break;
+            }
+        }
+    }
     Option<UiId> first, last;
     bool found {};
     for (const auto &visual : update_->visuals()) {
@@ -2289,7 +2299,7 @@ auto EventRouter::focus_neighbor(FocusDirection direction, bool wrap, Option<UiI
                 return last;
             continue;
         }
-        if (!focus_accepted(id))
+        if ((tab_group && input_descendant(*update_, *tab_group, id)) || !focus_accepted(id))
             continue;
         if (found && !backwards)
             return Some(UiId(id));

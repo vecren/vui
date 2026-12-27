@@ -41,7 +41,7 @@ function record(name, type) {
 record("axis", declared("Axis").types.find(t => t.flags & ts.TypeFlags.Object))
 record("insets", declared("Insets"))
 record("stack_alignment", declared("StackAlignment"))
-for (const name of ["size", "shadow"]) record(name, argument(declared("Modifier").getProperty(name)))
+for (const name of ["size", "shadow", "interactionLayer"]) record(name, argument(declared("Modifier").getProperty(name)))
 for (const variant of declared("PopupPlacement").types)
   record("placement_" + typeOf(variant.getProperty("kind")).value, variant)
 

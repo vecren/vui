@@ -58,6 +58,7 @@ inline constexpr auto layout = R"JS(
             border: (width, rgb, radius = 0) => append("border", width, rgb, radius),
             opacity: alpha => append("opacity", alpha),
             shadow: options => append("shadow", snapshot(options)),
+            interactionLayer: options => append("interactionLayer", snapshot(options)),
             animateContentSize: () => append("animateContentSize")
         })
     }

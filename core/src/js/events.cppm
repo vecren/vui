@@ -163,7 +163,9 @@ auto input_events(const Props &props, cx::CompositionContext &scope) -> cx::Modi
 
 auto button_style(const Props &props) -> ButtonStyle {
     ButtonStyle style;
-    style.normal = prop_color(props, "background"_str, style.normal);
+    auto alpha = props.number("backgroundAlpha"_str, 1);
+    cx::require(alpha >= 0 && alpha <= 1, "invalid button background alpha"_str);
+    style.normal = prop_color(props, "background"_str, style.normal).opacity(alpha);
     style.pressed = prop_color(props, "pressedBackground"_str, style.pressed);
     style.focused = prop_color(props, "focusedBackground"_str, style.focused);
     style.radius = props.number("radius"_str, style.radius);

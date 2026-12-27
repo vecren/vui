@@ -10,6 +10,7 @@ using namespace rstd::literals;
 
 export namespace vui::js::detail {
 auto create_node_ref(Engine &, slice<Value>) -> Value;
+auto press_duration(const Props &) -> Serial;
 auto root_bindings(cx::Element, const Props &) -> cx::Element;
 void validate_builtin_props(ref<str>, const Props &);
 auto layout_item(ref<str>, const Props &, cx::Element) -> cx::Element;
@@ -211,7 +212,15 @@ auto modifier_chain(Engine &vm, Value modifier) -> cx::Modifier {
             chain = rstd::move(chain).then(Decoration { Decoration::Kind::Border, arg(3), arg(1), rgb(arg(2)) });
         else if (kind == "shadow"_str)
             chain = rstd::move(chain).then(shadow(record(vm, vm.at(op, 1))));
-        else if (kind == "opacity"_str)
+        else if (kind == "interactionLayer"_str) {
+            const auto options = record(vm, vm.at(op, 1));
+            schema::interactionLayer(options);
+            const auto color = rgb(dimension(options.get("color"_str)));
+            const auto hovered = color.opacity(alpha(dimension(options.get("hoverAlpha"_str))));
+            const auto pressed = color.opacity(alpha(dimension(options.get("pressAlpha"_str))));
+            auto source = NativeProps(options).optional<cx::NodeRef>("pressSource"_str);
+            chain = rstd::move(chain).then(cx::interaction_layer({ hovered, pressed, options.number("radius"_str), press_duration(options), source ? cx::OptionalNodeRef(*source) : cx::OptionalNodeRef {} }));
+        } else if (kind == "opacity"_str)
             chain = rstd::move(chain).then(cx::graphics_layer(GraphicsLayerProperties { .opacity = alpha(arg(1)) }));
         else if (kind == "animateContentSize"_str)
             chain = rstd::move(chain).animate_content_size();
@@ -239,6 +248,12 @@ auto constraint_content(const Props &props) -> cx::Element {
         return engine.render(result.get(), scope);
     });
 }
+}
+
+auto press_duration(const Props &props) -> Serial {
+    const auto ms = props.number("pressDurationMs"_str);
+    cx::require(ms >= 0 && ms <= 60000, "invalid press duration"_str);
+    return Serial(ms * 1'000'000);
 }
 
 auto create_node_ref(Engine &vm, slice<Value> args) -> Value {

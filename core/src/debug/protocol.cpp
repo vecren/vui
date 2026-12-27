@@ -20,12 +20,12 @@ constexpr Name size_limits[] = { "none"_str, "minimum"_str, "maximum"_str, "pref
 static_assert(sizeof(measure_reasons) / sizeof(Name) == unsigned(MeasureReason::Padding) + 1);
 static_assert(sizeof(size_limits) / sizeof(Name) == unsigned(sizing::SizeLimit::Padding) + 1);
 constexpr Name roles[] = {
-    "generic"_str, "text"_str, "button"_str, "slider"_str, "textField"_str, "scrollArea"_str, "dialog"_str, "switch"_str, "image"_str, "radioButton"_str, "checkbox"_str, "progressBar"_str, "tab"_str, "tabList"_str, "link"_str, "comboBox"_str, "menu"_str, "menuItem"_str
+    "generic"_str, "text"_str, "button"_str, "slider"_str, "textField"_str, "scrollArea"_str, "dialog"_str, "switch"_str, "image"_str, "radioButton"_str, "checkbox"_str, "progressBar"_str, "tab"_str, "tabList"_str, "link"_str, "comboBox"_str, "menu"_str, "menuItem"_str, "toolbar"_str
 };
 constexpr Name actions[] = {
     "activate"_str, "increment"_str, "decrement"_str, "scrollForward"_str, "scrollBackward"_str, "focus"_str, "scrollToPosition"_str, "longPress"_str
 };
-static_assert(sizeof(roles) / sizeof(Name) == unsigned(SemanticsRole::MenuItem) + 1);
+static_assert(sizeof(roles) / sizeof(Name) == unsigned(SemanticsRole::Toolbar) + 1);
 static_assert(sizeof(actions) / sizeof(Name) == unsigned(SemanticsAction::LongPress) + 1);
 struct Definition {
     Tool tool;

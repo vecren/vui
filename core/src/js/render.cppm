@@ -119,7 +119,9 @@ struct Render {
                 const bool item = !role.is_undefined();
                 cx::require(!item || (vecjs::as_text(role) && vecjs::as_text(role)->utf8() == "menuitem"_str),
                             "unsupported button role"_str);
-                const ButtonOptions options { .focus_on_press = item };
+                const auto duration = press_duration(props);
+                const ButtonOptions options { .focus_on_press = item,
+                                              .appearance = duration ? ButtonAppearance::Custom : ButtonAppearance::Default };
                 auto title = props.get("label"_str);
                 cx::require(!vecjs::as_object(body) || vecjs::as_text(title), "custom button content requires a label"_str);
                 auto label = vm.text(title.is_undefined() ? body : title);
@@ -127,6 +129,8 @@ struct Render {
                 auto button = vecjs::as_object(body)
                                   ? cx::button(single(body).hit_test_visible(false), input.action("onClick"_str), style, options)
                                   : cx::button(label.as_str(), input.action("onClick"_str), style, options);
+                if (duration)
+                    button = cx::with_outer_modifier(rstd::move(button), cx::button_background(style, duration));
                 button = clipboard(rstd::move(button).style(NodeStyleBuilder {}.enabled(enabled).build()), props, scope);
                 if (item)
                     return cx::menu_item(rstd::move(button), rstd::move(label));
@@ -150,8 +154,13 @@ struct Render {
         };
         auto element = tag == "TextField"_str ? input.bind_outer(build(), scope) : input.bind_root(build(), scope);
         if (!role.is_undefined() && tag != "Button"_str) {
-            cx::require(vecjs::as_text(role) && vecjs::as_text(role)->utf8() == "menu"_str, "unsupported container role"_str);
-            element = cx::menu_navigation(rstd::move(element));
+            auto name = vecjs::as_text(role);
+            if (name && name->utf8() == "toolbar"_str && (tag == "Row"_str || tag == "Column"_str))
+                element = cx::toolbar_navigation(rstd::move(element), tag == "Column"_str);
+            else {
+                cx::require(name && name->utf8() == "menu"_str, "unsupported container role"_str);
+                element = cx::menu_navigation(rstd::move(element));
+            }
         }
         return rstd::move(element).identity(rstd::move(identity));
     }

@@ -21,6 +21,9 @@ void size(const Props &props) {
 void shadow(const Props &props) {
     fields(props, { "alpha"_str, "blur"_str, "color"_str, "offsetX"_str, "offsetY"_str, "radius"_str });
 }
+void interactionLayer(const Props &props) {
+    fields(props, { "color"_str, "hoverAlpha"_str, "pressAlpha"_str, "pressDurationMs"_str, "pressSource"_str, "radius"_str });
+}
 void placement_center(const Props &props) {
     fields(props, { "kind"_str });
 }
@@ -61,7 +64,7 @@ void validate(ref<str> tag, const NativeProps &props) {
     if (tag == "Text"_str)
         return props.validate("Text"_str, { "bold"_str, "children"_str, "color"_str, "family"_str, "fontWeight"_str, "italic"_str, "lineHeight"_str, "maxLines"_str, "onLink"_str, "overflow"_str, "selectable"_str, "size"_str, "textAlign"_str, "wrap"_str }, { .root = true });
     if (tag == "Button"_str)
-        return props.validate("Button"_str, { "background"_str, "children"_str, "copyText"_str, "enabled"_str, "focusedBackground"_str, "hoveredBackground"_str, "label"_str, "onClick"_str, "onCopyResult"_str, "pressedBackground"_str, "radius"_str, "role"_str }, { .root = true });
+        return props.validate("Button"_str, { "background"_str, "backgroundAlpha"_str, "children"_str, "copyText"_str, "enabled"_str, "focusedBackground"_str, "hoveredBackground"_str, "label"_str, "onClick"_str, "onCopyResult"_str, "pressDurationMs"_str, "pressedBackground"_str, "radius"_str, "role"_str }, { .root = true });
     if (tag == "Slot"_str)
         return props.validate("Slot"_str, { "children"_str });
     if (tag == "AnimatedContent"_str)

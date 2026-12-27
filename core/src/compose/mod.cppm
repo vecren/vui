@@ -28,6 +28,7 @@ export import :animation;
 export import :transition;
 export import :navigation;
 export import :controls;
+export import :indication;
 export import :scroll_state;
 export import :long_press;
 export import :clipboard;
