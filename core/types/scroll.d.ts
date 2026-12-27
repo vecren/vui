@@ -15,6 +15,8 @@ declare module "vui" {
   export interface ScrollViewProps {
     state?: ScrollState
     userScrollEnabled?: boolean
+    /** Enable drag and fling in addition to wheel scrolling. Defaults to false. */
+    dragScrollEnabled?: boolean
   }
 
   export interface LazyState extends ScrollBoundaries {

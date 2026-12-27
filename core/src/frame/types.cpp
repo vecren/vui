@@ -58,7 +58,8 @@ auto FramePlanner::valid_overlay(slice<FrameDraw> draws) -> bool {
             const auto &shadow = draw.as_ShapeShadow();
             if (shadow.node.valid() || shadow.clip != no_clip || !shadow.shape.valid() ||
                 !shadow.bounds.valid() || !shadow.color.valid() || !shadow.transform.valid() ||
-                !finite(shadow.sigma) || shadow.sigma < 0)
+                !finite(shadow.sigma) || shadow.sigma < 0 || !finite(shadow.dither) ||
+                shadow.dither < 0 || shadow.dither > 1)
                 return false;
         } else if (draw.is_Path()) {
             const auto &path = draw.as_Path();

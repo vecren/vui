@@ -79,7 +79,9 @@ declare module "vui" {
     opacity(alpha: number): Modifier
     shadow(options: {
       color: number, blur: number, radius?: number,
-      offsetX?: number, offsetY?: number, alpha?: number
+      offsetX?: number, offsetY?: number, alpha?: number,
+      /** Maximum variation in blurred coverage, from 0 (default) to 1. */
+      dither?: number
     }): Modifier
     /** Hover covers the whole control. Press follows the host button or an explicit primary button. */
     interactionLayer(options: {

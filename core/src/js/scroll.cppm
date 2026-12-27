@@ -148,6 +148,7 @@ auto scroll_view(cx::Element child, const Props &props) -> cx::Element {
         style.axes = { axis.as_str() == "horizontal"_str, axis.as_str() == "vertical"_str };
     }
     style.user_scroll_enabled = props.boolean("userScrollEnabled"_str, true);
+    style.motion.enabled = props.boolean("dragScrollEnabled"_str, false);
     auto state = NativeProps(props).optional<cx::ScrollState>("state"_str);
     return state ? cx::scroll_view(rstd::move(child), style, *state)
                  : cx::scroll_view(rstd::move(child), style);

@@ -19,7 +19,7 @@ void size(const Props &props) {
     fields(props, { "height"_str, "width"_str });
 }
 void shadow(const Props &props) {
-    fields(props, { "alpha"_str, "blur"_str, "color"_str, "offsetX"_str, "offsetY"_str, "radius"_str });
+    fields(props, { "alpha"_str, "blur"_str, "color"_str, "dither"_str, "offsetX"_str, "offsetY"_str, "radius"_str });
 }
 void interactionLayer(const Props &props) {
     fields(props, { "color"_str, "hoverAlpha"_str, "pressAlpha"_str, "pressDurationMs"_str, "pressSource"_str, "radius"_str });
@@ -56,7 +56,7 @@ void validate(ref<str> tag, const NativeProps &props) {
     if (tag == "Image"_str)
         return props.validate("Image"_str, { "fit"_str, "source"_str }, { .root = true });
     if (tag == "ScrollView"_str)
-        return props.validate("ScrollView"_str, { "axis"_str, "children"_str, "state"_str, "userScrollEnabled"_str }, { .root = true });
+        return props.validate("ScrollView"_str, { "axis"_str, "children"_str, "dragScrollEnabled"_str, "state"_str, "userScrollEnabled"_str }, { .root = true });
     if (tag == "PopupHost"_str)
         return props.validate("PopupHost"_str, { "children"_str });
     if (tag == "Popup"_str)

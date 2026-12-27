@@ -52,6 +52,7 @@ struct Decoration {
     Scalar radius, width;
     Color color;
     Point offset {};
+    Scalar dither {};
 
     auto operator==(const Decoration &) const -> bool = default;
     auto create() const -> cx::ComposeResult<Node> { return Ok(*this); }
@@ -64,7 +65,7 @@ struct Decoration {
         const auto size = context.paint().size();
         const auto shape = Shape::rounded_rect({ 0, 0, size.width, size.height }, radius);
         if (kind == Kind::Shadow) {
-            context.paint().canvas().shadow(shape, { color, offset, width, true });
+            context.paint().canvas().shadow(shape, { color, offset, width, true, dither });
             return context.draw_content();
         }
         auto result = context.draw_content();
@@ -163,7 +164,7 @@ auto shadow(const Props &p) -> Decoration {
     schema::shadow(p);
     const auto color = rgb(dimension(p.get("color"_str)));
     const NativeProps fields(p);
-    return { Decoration::Kind::Shadow, p.number("radius"_str), dimension(p.get("blur"_str)), color.opacity(float(alpha(p.number("alpha"_str, 1)))), { fields.number("offsetX"_str), fields.number("offsetY"_str) } };
+    return { Decoration::Kind::Shadow, p.number("radius"_str), dimension(p.get("blur"_str)), color.opacity(float(alpha(p.number("alpha"_str, 1)))), { fields.number("offsetX"_str), fields.number("offsetY"_str) }, alpha(p.number("dither"_str)) };
 }
 
 auto modifier_chain(Engine &vm, Value modifier) -> cx::Modifier {

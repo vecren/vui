@@ -115,7 +115,7 @@ auto same_draw(const FrameDraw &a, const FrameDraw &b) -> bool {
     if (a.is_ShapeShadow() && b.is_ShapeShadow()) {
         const auto &x = a.as_ShapeShadow(), &y = b.as_ShapeShadow();
         return x.shape == y.shape && x.bounds == y.bounds && x.sigma == y.sigma && x.color == y.color &&
-               x.transform == y.transform && x.clip == y.clip && x.outer == y.outer;
+               x.transform == y.transform && x.clip == y.clip && x.outer == y.outer && x.dither == y.dither;
     }
     if (a.is_BackdropBlur() && b.is_BackdropBlur()) {
         const auto &x = a.as_BackdropBlur(), &y = b.as_BackdropBlur();
