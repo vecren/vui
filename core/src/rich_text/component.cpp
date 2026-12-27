@@ -808,7 +808,6 @@ struct View {
     RichTextDocument source;
     compose::OptionalAction<RichTextLinkAction::Signature> on_link;
     HashMap<ref<str>, ImageData> images;
-    Option<Rc<veccss::Layout>> measured;
     Option<Rc<veccss::Layout>> placed;
 
     View(RichTextDocument source, const RichTextOptions &options)
@@ -1284,9 +1283,26 @@ struct SelectionBehavior {
     }
 };
 
+struct RichTextMeasurement {
+    Serial revision {}, fonts {};
+    Scalar width {};
+    Rc<veccss::Layout> layout;
+
+    auto resolve(const View &view, UiDocument &document, Scalar requested) -> Result<Rc<veccss::Layout>, UiError> {
+        if (layout.get() && revision == view.revision() && fonts == document.text_fonts_revision() && width == requested)
+            return Ok(layout.clone());
+        layout = rstd_try(view.layout(document, requested));
+        revision = view.revision();
+        fonts = document.text_fonts_revision();
+        width = requested;
+        return Ok(layout.clone());
+    }
+};
+
 struct RichTextLayout {
     Rc<View> view;
     UiDocument &document;
+    Rc<RichTextMeasurement> measurement;
 
     auto measure(LayoutMeasureContext &context, LayoutConstraints constraints) -> Result<Size, UiError> {
         auto width = constraints.max_width;
@@ -1295,15 +1311,10 @@ struct RichTextLayout {
                 width = viewport->max_width;
         if (!width)
             return Err(UiError::InvalidValue);
-        if (*width == 0) {
-            if (!context.measuring_intrinsics())
-                view.get()->measured = None();
+        if (*width == 0)
             return Ok(Size {});
-        }
-        auto layout = rstd_try(view.get()->layout(document, *width));
+        auto layout = rstd_try(measurement.get()->resolve(*view, document, *width));
         const auto size = layout->size();
-        if (!context.measuring_intrinsics())
-            view.get()->measured = Some(rstd::move(layout));
         return Ok(Size { size.width, size.height });
     }
 
@@ -1315,13 +1326,7 @@ struct RichTextLayout {
             return context.set_text_link_projection({}, content.revision());
         }
 
-        Rc<veccss::Layout> layout;
-        if (content.measured && (*content.measured)->size().width == size.width) {
-            layout = content.measured->clone();
-        } else {
-            layout = rstd_try(content.layout(document, size.width));
-            content.measured = Some(layout.clone());
-        }
+        auto layout = rstd_try(measurement.get()->resolve(content, document, size.width));
 
         TextLinkProjection links;
         if (content.on_link || content.selectable) {
@@ -1441,7 +1446,13 @@ auto RichTextElement::prepare(compose::PrepareContext &context, Option<UiId> pre
     -> compose::ComposeResult<UiNodeRef> {
     const auto node = previous ? context.edit().existing(*previous) : context.edit().create(LayoutKind::Custom, style);
     context.style(node, style);
-    context.edit().layout(node, RichTextLayout { view.clone(), context.document() });
+    // Resolved image sizes belong to this view and may change independently of the document.
+    auto measurement = view->images.is_empty()
+                           ? rstd_try(context.runtime<RichTextMeasurement>([]() -> compose::ComposeResult<Rc<RichTextMeasurement>> {
+                                 return Ok(rstd::rc::make_rc<RichTextMeasurement>());
+                             }))
+                           : rstd::rc::make_rc<RichTextMeasurement>();
+    context.edit().layout(node, RichTextLayout { view.clone(), context.document(), rstd::move(measurement) });
     return Ok(node);
 }
 }

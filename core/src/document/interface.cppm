@@ -115,6 +115,7 @@ class UiDocument {
     DocumentLayoutInspection *inspection_ {};
     Size viewport_;
     Option<Box<TextService>> text_service_;
+    Serial text_fonts_revision_ {};
     Option<Size> default_text_line_size_;
     bool observes_default_text_line_size_ {};
     void measure_default_text_line_size();
@@ -762,6 +763,7 @@ class UiDocument {
     auto image_placement(UiId id) -> Result<Option<ImagePlacement>, UiError>;
     auto set_text_service(Box<TextService> service) -> Result<empty, UiError>;
     auto text_fonts_changed() -> Result<empty, UiError>;
+    auto text_fonts_revision() const -> Serial { return text_fonts_revision_; }
     auto default_text_line_size() -> Option<Size>;
     auto shape_text(TextRequest request) -> Result<TextLayout, UiError>;
     auto set_text(UiId id, ref<str> value) -> Result<empty, UiError>;

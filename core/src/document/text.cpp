@@ -192,6 +192,7 @@ auto UiDocument::default_text_line_size() -> Option<Size> {
 auto UiDocument::text_fonts_changed() -> Result<empty, UiError> {
     if (routing_ || (layout_active_ || painting_ || evaluating_ || editing_))
         return Err(UiError::Routing);
+    ++text_fonts_revision_;
     if (observes_default_text_line_size_)
         measure_default_text_line_size();
     for (usize index {}; index < slots_.len(); ++index) {
