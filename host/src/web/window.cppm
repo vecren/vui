@@ -161,10 +161,10 @@ class Window {
         return renderer_ ? renderer_->take_resident_image_results() : Vec<ImageResidentResult> {};
     }
 
-    auto complete() -> Result<bool, JsError> {
+    auto complete(Vec<ImageResidentResult> *feedback = nullptr) -> Result<bool, JsError> {
         if (submitted_.is_empty())
             return Err(failure("No submitted Vui frame"_str));
-        rstd_try(renderer_->complete(submitted_[usize {}].ticket));
+        rstd_try(renderer_->complete(submitted_[usize {}].ticket, feedback));
         auto done = session_.complete_frame(submitted_.remove(usize {}).frame);
         if (!done)
             return Err(failure("Could not acknowledge the Vui frame"_str));

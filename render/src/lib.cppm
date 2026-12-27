@@ -17,6 +17,7 @@ using vecdraw::Bitmap;
 export namespace vui::gpu {
 namespace wg = vrento::webgpu;
 using vecdraw::gpu::DrawStats;
+using vecdraw::gpu::GraphSample;
 using vecdraw::gpu::Renderer;
 using vecdraw::gpu::WebGPUTextureFrame;
 using vecdraw::gpu::frame_clip_culling;

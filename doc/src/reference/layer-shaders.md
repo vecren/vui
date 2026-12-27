@@ -1,6 +1,6 @@
 # 图层片元着色器
 
-在 Vulkan Raster 渲染器中，`Canvas::save_layer` 与 `restore` 之间的绘制结果可以作为自定义片元程序的输入。文字、路径、图像与嵌套图层都可以一起处理。过滤发生在应用图层的遮罩、不透明度与混合模式之前。
+在 Vulkan Raster 和 WebGPU 渲染器中，`Canvas::save_layer` 与 `restore` 之间的绘制结果可以作为自定义片元程序的输入。文字、路径、图像与嵌套图层都可以一起处理。过滤发生在应用图层的遮罩、不透明度与混合模式之前。
 
 已有独立图像或内容纹理时，可用 `Canvas::texture_effect`。读取画布上已绘制的背景时，用 `BackdropEffect`。三者共用 `EffectProgram` 与 `EffectParams`，输入编号各自独立。
 
@@ -66,11 +66,31 @@ void draw(Canvas &canvas, const LayerFilter &filter, Rect bounds) {
 }
 ```
 
-## 接口约定
+## Vulkan 接口约定
 
 - 仅加载来自受信任构建的 SPIR-V 1.0 至 1.3。加载器检查 VUI 的接口和指令限制，不提供安全沙箱或完整的 Vulkan 校验。程序包含单个片元入口，默认名为 `main`，使用 `OriginUpperLeft`。位置 0 输入 `vec2`，位置 0 输出线性光、预乘 Alpha 的 `vec4`。透明像素输出全零。禁止使用 `discard`、存储缓冲区或自定义推送常量。
 - 所有描述符使用集合 0。绑定 0 由 `effect.glsl` 提供几何信息。绑定 1 是可选的 `std140` 参数块，按含填充的实际大小设置 `params_bytes`，须为 16 的倍数且最大 1024。无参数时省略绑定 1，使用 `effect_params(program, {})`。参数与创建它的程序绑定。
 - 从绑定 2 开始连续声明独立的 `sampler2D`，数量等于 `sampler_count`。ABI 1 支持 1 至 4 个输入。需要更多输入时，在包含 `effect.glsl` 前定义 `VUI_EFFECT_ABI 2`，并将 `abi_version` 设为 2，最多 8 个输入。
+
+## WebGPU 程序
+
+为应用直接声明启用了 `webgpu` 的 `vui-render` 依赖并导入 `vui.render.effect`。将上例中的 `load_gain` 换成下方程序，即可复用 `gain_filter` 和 `draw`。WGSL 函数接收归一化坐标，返回线性预乘颜色。输入用 `vui_sample_N(uv)` 采样，参数按 `vec4f` 排列。
+
+```cpp
+auto load_gain() {
+    return load_wgsl_effect({
+        R"wgsl(
+fn gain(uv: vec2f) -> vec4f {
+    let src = vui_sample_0(uv);
+    return vec4f(src.rgb * vui_params[0].x, src.a);
+}
+)wgsl"_str,
+        "gain"_str, { .params_bytes = 16 },
+    });
+}
+```
+
+WebGPU 图层使用 RGBA16F 中间纹理。每条滤镜链最多 `LayerFilter::max_steps` 步。需要玻璃背景时导入 `vui.render.glass` 并用 `make_glass_effect` 构造背景效果。宿主可以用 `vui::host::Window::complete(&feedback)` 在确认队首提交时领取该帧的常驻图像反馈。
 
 ## 输入、裁切与精度
 
@@ -78,11 +98,11 @@ void draw(Canvas &canvas, const LayerFilter &filter, Rect bounds) {
 
 自定义步骤保持 `FilterStep::input`、`input2`、`region`、`srgb` 为默认值。用 `LayerPaint::region` 统一指定作用域，光晕等外溢效果应预留边距。归一化坐标以该区域变换后的像素包围盒为基准，未设置时使用整个表面。只绘制与表面相交的部分，裁切不会重新拉伸坐标。
 
-`vui_effect.output_size.xy` 给出作用域的逻辑宽高。对每个输入槽位使用 `vui_effect_uv(slot, uv)` 转为对应纹理的坐标。`bounds` 给出有效矩形的左上、右下边界。界外返回透明，界内用 `vui_effect_clamp` 限制采样中心，采样偏移以 `vui_effect_texel(slot)` 为一个输入像素。输入纹理可能只覆盖局部区域，直接用输出 UV 采样会发生偏移。
+在 Vulkan 中，`vui_effect.output_size.xy` 给出作用域的逻辑宽高。对每个输入槽位使用 `vui_effect_uv(slot, uv)` 转为对应纹理的坐标。`bounds` 给出有效矩形的左上、右下边界。界外返回透明，界内用 `vui_effect_clamp` 限制采样中心，采样偏移以 `vui_effect_texel(slot)` 为一个输入像素。输入纹理可能只覆盖局部区域，直接用输出 UV 采样会发生偏移。
 
-`EffectScale::Half` 只用于随后由自定义步骤采样的中间结果，不能直接传给内置滤镜或作为最后输出。需要时用一个全分辨率自定义步骤进行上采样。`FilterPrecision::Float16` 为源图层与中间结果选择 RGBA16F，允许中间 RGB 超过 1。各内置滤镜仍遵循自身的钳位规则，最终合成目标格式单独指定。WebGPU 拒绝自定义图层程序及这种精度请求。CPU 和 Compute 路径不实现此效果链。
+`EffectScale::Half` 只用于随后由自定义步骤采样的中间结果，不能直接传给内置滤镜或作为最后输出。需要时用一个全分辨率自定义步骤进行上采样。`FilterPrecision::Float16` 为源图层与中间结果选择 RGBA16F，允许中间 RGB 超过 1。各内置滤镜仍遵循自身的钳位规则，最终合成目标格式单独指定。CPU 和 Compute 路径不实现此效果链。
 
-## 保留 GPU 纹理
+## 在 Vulkan 中保留 GPU 纹理
 
 已有一帧 GPU 图像时，使用离屏渲染器的 `canvas::filter_texture`。输入为 `TextureFrame`，输出为同一 Vulkan 设备上的另一个 `TextureViewRef`。输出宽高须与输入一致，单采样并可作为颜色附件，格式为 RGBA8、RGBA8_SRGB 或 RGBA16F。要继续采样，请给输出纹理同时开启 `Sampled`。同一纹理不能同时作为输入和输出。
 
