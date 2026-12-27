@@ -91,6 +91,10 @@ void paint_color(Canvas &canvas, bool composite, auto paint) {
 
 auto css_rect(vectext::Rect rect) -> veccss::Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 auto canvas_rect(veccss::Rect rect) -> Rect { return { rect.x, rect.y, rect.width, rect.height }; }
+auto canvas_shape(veccss::RoundedClip clip) -> Shape {
+    const auto &[tl, tr, br, bl] = clip.radius;
+    return Shape::rounded_rect(canvas_rect(clip.bounds), CornerRadii { tl, tr, br, bl });
+}
 
 auto border_path(const veccss::SolidBorder &border) -> Result<Path, PathError> {
     auto commands = Vec<PathCommand>::with_capacity(usize(border.segment ? 5 : 20));
@@ -141,7 +145,7 @@ void paint_border(Canvas &canvas, const veccss::SolidBorder &border) {
             canvas.clip_path(rstd::move(path).unwrap());
     }
     if (!border.segment)
-        canvas.border(Shape::rounded_rect(canvas_rect(border.bounds), border.radius), border.width, color);
+        canvas.border(canvas_shape({ border.bounds, border.radius }), border.width, color);
     canvas.restore();
 }
 
@@ -150,23 +154,23 @@ auto shadow_cutout(Rect area, veccss::RoundedClip hole) -> Result<Path, PathErro
     const auto right = x + width, bottom = y + height;
     const auto left = rstd::cmp::min(x, area.x), top = rstd::cmp::min(y, area.y);
     const auto end = rstd::cmp::max(right, area.x + area.width), base = rstd::cmp::max(bottom, area.y + area.height);
-    const auto r = hole.radius;
-    const auto k = r * (1 - 0.5522847498307936);
+    const auto &[tl, tr, br, bl] = hole.radius;
+    constexpr auto k = 1 - 0.5522847498307936;
     const PathCommand outline[] {
         { PathVerb::Move, { left, top } },
         { PathVerb::Line, { end, top } },
         { PathVerb::Line, { end, base } },
         { PathVerb::Line, { left, base } },
         { PathVerb::Close },
-        { PathVerb::Move, { x + r, y } },
-        { PathVerb::Line, { right - r, y } },
-        { PathVerb::Cubic, { right, y + r }, { right - k, y }, { right, y + k } },
-        { PathVerb::Line, { right, bottom - r } },
-        { PathVerb::Cubic, { right - r, bottom }, { right, bottom - k }, { right - k, bottom } },
-        { PathVerb::Line, { x + r, bottom } },
-        { PathVerb::Cubic, { x, bottom - r }, { x + k, bottom }, { x, bottom - k } },
-        { PathVerb::Line, { x, y + r } },
-        { PathVerb::Cubic, { x + r, y }, { x, y + k }, { x + k, y } },
+        { PathVerb::Move, { x + tl, y } },
+        { PathVerb::Line, { right - tr, y } },
+        { PathVerb::Cubic, { right, y + tr }, { right - tr * k, y }, { right, y + tr * k } },
+        { PathVerb::Line, { right, bottom - br } },
+        { PathVerb::Cubic, { right - br, bottom }, { right, bottom - br * k }, { right - br * k, bottom } },
+        { PathVerb::Line, { x + bl, bottom } },
+        { PathVerb::Cubic, { x, bottom - bl }, { x + bl * k, bottom }, { x, bottom - bl * k } },
+        { PathVerb::Line, { x, y + tl } },
+        { PathVerb::Cubic, { x + tl, y }, { x, y + tl * k }, { x + tl * k, y } },
         { PathVerb::Close },
     };
     return Path::create(slice<PathCommand>::from_array(outline));
@@ -182,8 +186,8 @@ auto blur_filter(Scalar sigma) -> Option<LayerFilter> {
 
 void paint_shadow(Canvas &canvas, const veccss::PaintedShadow &shadow) {
     const auto bounds = canvas_rect(shadow.box.bounds);
-    const auto box = Shape::rounded_rect(bounds, shadow.box.radius);
-    const auto caster = Shape::rounded_rect(canvas_rect(shadow.caster.bounds), shadow.caster.radius);
+    const auto box = canvas_shape(shadow.box);
+    const auto caster = canvas_shape(shadow.caster);
     const auto color = canvas_color(shadow.color);
     canvas.save();
     if (shadow.clip)
@@ -306,27 +310,29 @@ struct TextAdapter {
             return style.font_family->is_empty() ? "sans"_str : style.font_family;
         };
         const auto base_family = family(request.style);
-        MemoryVector<MemoryVector<vectext::FontFeature>> settings { allocator.clone() };
-        const auto features = [&](const veccss::TextStyle &style) -> slice<vectext::FontFeature> {
-            if (style.font_features.is_empty())
+        MemoryVector<MemoryVector<vectext::FontFeature>> features { allocator.clone() };
+        MemoryVector<MemoryVector<vectext::FontVariation>> variations { allocator.clone() };
+        const auto settings = [&]<class T>(MemoryVector<MemoryVector<T>> &storage, auto input) -> slice<T> {
+            if (input.is_empty())
                 return {};
-            MemoryVector<vectext::FontFeature> list { allocator.clone() };
-            list.reserve(style.font_features.len());
-            for (const auto &f : style.font_features)
+            MemoryVector<T> list { allocator.clone() };
+            list.reserve(input.len());
+            for (const auto &f : input)
                 list.push({ f.tag, f.value });
-            settings.push(rstd::move(list));
-            return settings[settings.len() - usize(1)].as_slice();
+            storage.push(rstd::move(list));
+            return storage[storage.len() - usize(1)].as_slice();
         };
         if (request.spans.is_empty() && !request.style.font_features.is_empty() && !request.text->is_empty())
-            fonts.push({ .range = { 0, Index(request.text->len().to_primitive()) }, .features = features(request.style) });
+            fonts.push({ .range = { 0, Index(request.text->len().to_primitive()) }, .features = settings(features, request.style.font_features) });
         for (const auto &span : request.spans) {
             const TextRange range { span.range.begin, span.range.end };
             const auto &style = span.style;
             const auto color = canvas_color(style.color);
             const auto face = family(style);
             const bool different_family = face != base_family || style.font_fallbacks != request.style.font_fallbacks;
+            const bool different_axes = style.font_variations != request.style.font_variations;
             const auto min_height = style.line_height > request.line_height ? style.line_height : 0.;
-            if (different_family || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
+            if (different_family || different_axes || style.font_weight != request.style.font_weight || style.italic != request.style.italic ||
                 style.font_size != request.style.font_size || style.letter_spacing != request.style.letter_spacing || !style.font_features.is_empty() || min_height > 0) {
                 fonts.push({ .range = range,
                              .italic = Some(bool(style.italic)),
@@ -336,7 +342,8 @@ struct TextAdapter {
                              .fallback_families = different_family ? style.font_fallbacks : slice<String> {},
                              .min_line_height = min_height,
                              .character_spacing = Some(Scalar(style.letter_spacing)),
-                             .features = features(style) });
+                             .features = settings(features, style.font_features),
+                             .variations = different_axes ? Some(settings(variations, style.font_variations)) : None<slice<vectext::FontVariation>>() });
             }
             if (style.color != request.style.color)
                 colors.push({ range, color });
@@ -400,6 +407,8 @@ struct TextAdapter {
             .line_advance = request.line_height > 0 && request.images.is_empty()
                                 ? vectext::TextLineAdvance::ExactHeight
                                 : vectext::TextLineAdvance::LineBox,
+            .variations = settings(variations, request.style.font_variations),
+            .variation_mode = vectext::FontVariationMode::MatchAxes,
             .line_height = request.line_height > 0 ? Some(Scalar(request.line_height)) : None<Scalar>(),
             .weight = Some(unsigned(request.style.font_weight)),
             .fallback_families = request.style.font_fallbacks,
@@ -656,7 +665,7 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
     const auto push = [&](const veccss::RoundedClip &clip) {
         batch.finish();
         canvas.save();
-        canvas.clip(Shape::rounded_rect(rich_text_detail::canvas_rect(clip.bounds), clip.radius));
+        canvas.clip(rich_text_detail::canvas_shape(clip));
     };
     const auto pop = [&] {
         batch.finish();
@@ -681,7 +690,7 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
         canvas.save();
         if (value.clip)
             canvas.clip(Shape::rectangle(rich_text_detail::canvas_rect(*value.clip)));
-        canvas.backdrop_blur(Shape::rounded_rect(rich_text_detail::canvas_rect(value.box.bounds), value.box.radius), value.sigma, { .opacity = value.opacity, .mirror = true, .color_space = LayerColorSpace::Srgb });
+        canvas.backdrop_blur(rich_text_detail::canvas_shape(value.box), value.sigma, { .opacity = value.opacity, .mirror = true, .color_space = LayerColorSpace::Srgb });
         canvas.restore();
     };
     const auto shadow = [&](const veccss::PaintedShadow &value) {
