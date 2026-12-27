@@ -91,9 +91,51 @@ void paint_color(Canvas &canvas, bool composite, auto paint) {
 
 auto css_rect(vectext::Rect rect) -> veccss::Rect { return { rect.x, rect.y, rect.width, rect.height }; }
 auto canvas_rect(veccss::Rect rect) -> Rect { return { rect.x, rect.y, rect.width, rect.height }; }
-auto canvas_shape(veccss::RoundedClip clip) -> Shape {
+auto canvas_shape(veccss::RoundedClip clip) -> Option<Shape> {
+    if (!clip.radius.circular())
+        return None();
     const auto &[tl, tr, br, bl] = clip.radius;
-    return Shape::rounded_rect(canvas_rect(clip.bounds), CornerRadii { tl, tr, br, bl });
+    auto shape = Shape::rounded_rect(canvas_rect(clip.bounds), CornerRadii { tl.x, tr.x, br.x, bl.x });
+    return shape.radii == shape.normalized().radii ? Some(shape) : None<Shape>();
+}
+
+void append_outline(Vec<PathCommand> &commands, veccss::RoundedClip clip) {
+    const auto [x, y, width, height] = clip.bounds;
+    const auto right = x + width, bottom = y + height;
+    const auto &[tl, tr, br, bl] = clip.radius;
+    constexpr auto k = 1 - 0.5522847498307936;
+    commands.push({ PathVerb::Move, { x + tl.x, y } });
+    commands.push({ PathVerb::Line, { right - tr.x, y } });
+    commands.push({ PathVerb::Cubic, { right, y + tr.y }, { right - tr.x * k, y }, { right, y + tr.y * k } });
+    commands.push({ PathVerb::Line, { right, bottom - br.y } });
+    commands.push({ PathVerb::Cubic, { right - br.x, bottom }, { right, bottom - br.y * k }, { right - br.x * k, bottom } });
+    commands.push({ PathVerb::Line, { x + bl.x, bottom } });
+    commands.push({ PathVerb::Cubic, { x, bottom - bl.y }, { x + bl.x * k, bottom }, { x, bottom - bl.y * k } });
+    commands.push({ PathVerb::Line, { x, y + tl.y } });
+    commands.push({ PathVerb::Cubic, { x + tl.x, y }, { x, y + tl.y * k }, { x + tl.x * k, y } });
+    commands.push({ PathVerb::Close });
+}
+
+auto box_path(veccss::RoundedClip outer, Option<veccss::RoundedClip> hole = {}) -> Result<Path, PathError> {
+    auto commands = Vec<PathCommand>::with_capacity(usize(hole ? 20 : 10));
+    append_outline(commands, outer);
+    if (hole && hole->bounds.width > 0 && hole->bounds.height > 0)
+        append_outline(commands, *hole);
+    return Path::create(commands.as_slice());
+}
+
+void clip_box(Canvas &canvas, veccss::RoundedClip box) {
+    if (auto shape = canvas_shape(box))
+        canvas.clip(*shape);
+    else if (auto path = box_path(box))
+        canvas.clip_path(path.unwrap());
+}
+
+void fill_box(Canvas &canvas, veccss::RoundedClip box, Color color) {
+    if (auto shape = canvas_shape(box))
+        canvas.fill(*shape, color);
+    else if (auto path = box_path(box))
+        canvas.fill_path(path.unwrap(), color);
 }
 
 auto border_path(const veccss::SolidBorder &border) -> Result<Path, PathError> {
@@ -144,8 +186,18 @@ void paint_border(Canvas &canvas, const veccss::SolidBorder &border) {
         else
             canvas.clip_path(rstd::move(path).unwrap());
     }
-    if (!border.segment)
-        canvas.border(canvas_shape({ border.bounds, border.radius }), border.width, color);
+    if (!border.segment) {
+        const veccss::RoundedClip box { border.bounds, border.radius };
+        if (auto shape = canvas_shape(box))
+            canvas.border(*shape, border.width, color);
+        else {
+            const auto [x, y, width, height] = border.bounds;
+            const auto d = border.width;
+            const veccss::Rect inner { x + d, y + d, width - 2 * d, height - 2 * d };
+            if (auto path = box_path(box, Some(veccss::RoundedClip { inner, border.radius.inner(border.bounds, inner) })))
+                canvas.fill_path(path.unwrap(), color, PathFillRule::EvenOdd);
+        }
+    }
     canvas.restore();
 }
 
@@ -154,26 +206,7 @@ auto shadow_cutout(Rect area, veccss::RoundedClip hole) -> Result<Path, PathErro
     const auto right = x + width, bottom = y + height;
     const auto left = rstd::cmp::min(x, area.x), top = rstd::cmp::min(y, area.y);
     const auto end = rstd::cmp::max(right, area.x + area.width), base = rstd::cmp::max(bottom, area.y + area.height);
-    const auto &[tl, tr, br, bl] = hole.radius;
-    constexpr auto k = 1 - 0.5522847498307936;
-    const PathCommand outline[] {
-        { PathVerb::Move, { left, top } },
-        { PathVerb::Line, { end, top } },
-        { PathVerb::Line, { end, base } },
-        { PathVerb::Line, { left, base } },
-        { PathVerb::Close },
-        { PathVerb::Move, { x + tl, y } },
-        { PathVerb::Line, { right - tr, y } },
-        { PathVerb::Cubic, { right, y + tr }, { right - tr * k, y }, { right, y + tr * k } },
-        { PathVerb::Line, { right, bottom - br } },
-        { PathVerb::Cubic, { right - br, bottom }, { right, bottom - br * k }, { right - br * k, bottom } },
-        { PathVerb::Line, { x + bl, bottom } },
-        { PathVerb::Cubic, { x, bottom - bl }, { x + bl * k, bottom }, { x, bottom - bl * k } },
-        { PathVerb::Line, { x, y + tl } },
-        { PathVerb::Cubic, { x + tl, y }, { x, y + tl * k }, { x + tl * k, y } },
-        { PathVerb::Close },
-    };
-    return Path::create(slice<PathCommand>::from_array(outline));
+    return box_path({ { left, top, end - left, base - top }, {} }, Some(veccss::RoundedClip(hole)));
 }
 
 auto blur_filter(Scalar sigma) -> Option<LayerFilter> {
@@ -195,13 +228,13 @@ void paint_shadow(Canvas &canvas, const veccss::PaintedShadow &shadow) {
     const bool composite = color.a < 1 || shadow.sigma > 0;
     if (composite)
         canvas.save_layer({ .region = Some(canvas_rect(shadow.ink)), .blend_space = LayerColorSpace::Srgb });
-    const auto thickness = (bounds.width - caster.bounds.width) / 2;
-    if (shadow.inset && caster.empty())
-        canvas.fill(box, color);
-    else if (shadow.inset && shadow.sigma == 0 && thickness >= 0 && box.inset(thickness) == caster.normalized())
-        canvas.border(box, thickness, color);
+    const auto thickness = (bounds.width - shadow.caster.bounds.width) / 2;
+    if (shadow.inset && (shadow.caster.bounds.width <= 0 || shadow.caster.bounds.height <= 0))
+        fill_box(canvas, shadow.box, color);
+    else if (shadow.inset && shadow.sigma == 0 && thickness >= 0 && box && caster && box->inset(thickness) == caster->normalized())
+        canvas.border(*box, thickness, color);
     else if (shadow.inset) {
-        canvas.clip(box);
+        clip_box(canvas, shadow.box);
         const auto edge = shadow.sigma * 3;
         const Rect area { bounds.x - edge, bounds.y - edge, bounds.width + edge * 2, bounds.height + edge * 2 };
         if (auto path = shadow_cutout(area, shadow.caster)) {
@@ -216,7 +249,7 @@ void paint_shadow(Canvas &canvas, const veccss::PaintedShadow &shadow) {
         canvas.clip_path(clip.unwrap(), PathFillRule::EvenOdd);
         if (shadow.sigma > 0)
             canvas.save_layer({ .filter = blur_filter(shadow.sigma), .region = Some(canvas_rect(shadow.ink)) });
-        canvas.fill(caster, color);
+        fill_box(canvas, shadow.caster, color);
         if (shadow.sigma > 0)
             canvas.restore();
     }
@@ -665,7 +698,7 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
     const auto push = [&](const veccss::RoundedClip &clip) {
         batch.finish();
         canvas.save();
-        canvas.clip(rich_text_detail::canvas_shape(clip));
+        rich_text_detail::clip_box(canvas, clip);
     };
     const auto pop = [&] {
         batch.finish();
@@ -690,7 +723,10 @@ void vui::CssPaintSink::paint(const veccss::Layout &layout, Option<veccss::Rect>
         canvas.save();
         if (value.clip)
             canvas.clip(Shape::rectangle(rich_text_detail::canvas_rect(*value.clip)));
-        canvas.backdrop_blur(rich_text_detail::canvas_shape(value.box), value.sigma, { .opacity = value.opacity, .mirror = true, .color_space = LayerColorSpace::Srgb });
+        const auto shape = rich_text_detail::canvas_shape(value.box);
+        if (!shape)
+            rich_text_detail::clip_box(canvas, value.box);
+        canvas.backdrop_blur(shape ? *shape : Shape::rectangle(rich_text_detail::canvas_rect(value.box.bounds)), value.sigma, { .opacity = value.opacity, .mirror = true, .color_space = LayerColorSpace::Srgb });
         canvas.restore();
     };
     const auto shadow = [&](const veccss::PaintedShadow &value) {
